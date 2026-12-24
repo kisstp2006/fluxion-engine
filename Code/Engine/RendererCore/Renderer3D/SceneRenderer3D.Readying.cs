@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Threading;
+using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
 // A scene or a model on its way taken in before it is drawn: its meshes, materials and pictures onto the GPU, the shaders its
-// materials ask for, and its meshes' distance fields where it has light from everywhere.
+// materials ask for, and its meshes' distance fields where it has light from everywhere; and a renderer made without a window
+// standing still for it.
 public sealed partial class SceneRenderer3D : ISceneReadier
 {
     /// <summary>What a scene with light from everywhere calls the component that says so.</summary>
@@ -94,4 +98,35 @@ public sealed partial class SceneRenderer3D : ISceneReadier
         RemakeShading();
         return _litNext is null && ShadesAsAsked && (Materials.Features & MaterialFeatures.Compiled & ~_lit.Features) == 0;
     }
+
+    /// <summary>Compiles, beside the frames of <paramref name="graphics"/>, what a renderer made there waits for: a program whose
+    /// window must not stand still makes its renderer once this is done, and gives it <see cref="NeverWaits"/>. Nothing is left to
+    /// do where an earlier run on the machine kept them.</summary>
+    public static Task CompileAhead(GraphicsDevice graphics)
+    {
+        var device = graphics.Device;
+        var path = FastestPath(device);
+        var library = new ShaderLibrary3D(device);
+        const uint Extras = (uint)MaterialFeatures.FrameExtras;
+        var shade = ShadeNameOf(path, (device.Caps.Features & Features.Bindless) != 0);
+        var lit = library.Optimise(shade, [new(shade, NoExtensions), new(shade, Extras)]);
+        return Task.WhenAll(lit.Usable, Task.Factory.StartNew(() => library.Prepare(PassShaders(device, path)), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), BackgroundWork.Run(LightingTables.MakeAhead));
+    }
+
+    /// <summary>A renderer on its way for a program whose window must not stand still: <see cref="RendererOpening3D.Continue"/> is asked each
+    /// frame and says when it is there.</summary>
+    public static RendererOpening3D Begin(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(graphics);
+        ArgumentNullException.ThrowIfNull(resources);
+        return new RendererOpening3D(graphics, resources, path);
+    }
+
+    /// <summary>For a program whose window must not stand still: the first frames too are drawn plain while the shaders their materials
+    /// ask for are compiled. A game waits for them there, as nothing is seen of it before.</summary>
+    public bool NeverWaits { get; set; }
+
+    /// <summary>The pictures of <paramref name="model"/> made ready for this renderer's device, on any thread, so that the
+    /// first frame the model is in does not wait for them.</summary>
+    public void Ready(ModelDrawing3D model) => Materials.Ready(model.Pictures);
 }

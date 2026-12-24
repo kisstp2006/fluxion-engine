@@ -5,6 +5,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.PortableExecutable;
 using Fluxion.Core.Project;
 using Fluxion.Export;
 
@@ -217,8 +218,16 @@ void RunsElsewhere()
         if (progress.About.StartsWith("Fluxion.", StringComparison.Ordinal)) stop.Cancel();
     };
     Check(stopped.Run(stop.Token).Outcome == ExportOutcome.Stopped && !Directory.Exists(copy), "a build under way is stopped");
-    var result = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] }).Run();
+    var going = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] });
+    bool? isAhead = null;
+    going.Progressed += progress =>
+    {
+        if (progress.About.StartsWith("the game's code is compiled ", StringComparison.Ordinal)) isAhead = progress.About.Contains("compiled ahead with");
+    };
+    var result = going.Run();
     Check(result.Outcome == ExportOutcome.Done && result.Missing.Count == 0, "the smallest starter is exported: " + string.Join('\n', result.Faults));
+    using (var library = new PEReader(File.OpenRead(Path.Combine(copy, "Fluxion.Core.dll"))))
+        Check(isAhead == library.PEHeaders.CorHeader!.ManagedNativeHeaderDirectory.Size > 0, $"it says whether its code is compiled ahead: {isAhead}");
     var again = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] }).Run();
     Check(again is { Outcome: ExportOutcome.Done, Copied: 0, Removed: 0 }, $"published again, nothing is copied: {again.Copied} {string.Join('\n', again.Faults)}");
     // What joins a game to an editor is for those who make it. Its launch profiles were beside it, as every starter has them.

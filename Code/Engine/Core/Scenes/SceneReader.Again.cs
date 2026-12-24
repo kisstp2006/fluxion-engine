@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Files;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -19,8 +20,8 @@ public sealed partial class SceneReader
     /// <summary>See <see cref="Scene.Follow"/>.</summary>
     internal static unsafe List<string>? Follow(GameWorld world, EntityId entity, ReadOnlySpan<byte> before, ReadOnlySpan<byte> now, SceneLoadOptions options, int index)
     {
-        using var was = before.IsEmpty ? null : JsonDocument.Parse(before.ToArray(), DocumentOptions);
-        using var parsed = JsonDocument.Parse(now.ToArray(), DocumentOptions);
+        using var was = before.IsEmpty ? null : JsonDocument.Parse(before.ToArray(), HandWrittenJson.Document);
+        using var parsed = JsonDocument.Parse(now.ToArray(), HandWrittenJson.Document);
         var isInstance = parsed.RootElement.TryGetProperty(Scene.InstanceKey, out _);
         var changed = new List<string>();
         var gone = new List<string>();
@@ -59,13 +60,11 @@ public sealed partial class SceneReader
         if (!reader.MayUse(beside.GetType())) return false;
         try
         {
-            var json = new Utf8JsonReader(given, Options);
+            var json = new Utf8JsonReader(given, HandWrittenJson.Reader);
             return json.Read() && beside.ReadSome(reader, entity, ref json, order);
         }
         catch (Exception wrong) when (wrong is SceneException or FormatException or JsonException) { return false; }
     }
-
-    private static readonly JsonDocumentOptions DocumentOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
     /// <summary>Whether a key's new value read over the old one leaves what it would have made alone. On an instance what is no
     /// longer said would come from its own scene again, which is not known here.</summary>
@@ -114,7 +113,7 @@ public sealed partial class SceneReader
     private void ReadChanged(EntityId entity, List<string> changed, bool isInstance)
     {
         var tree = World.Tree;
-        var json = new Utf8JsonReader(Whole, Options);
+        var json = new Utf8JsonReader(Whole, HandWrittenJson.Reader);
         json.Read();
         Span<char> buffer = stackalloc char[MostKeyLength];
         while (NextField(ref json))

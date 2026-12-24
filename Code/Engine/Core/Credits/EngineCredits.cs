@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text.Json;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Core.Credits;
 

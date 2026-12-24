@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Files;
+
 namespace Fluxion.Core.Graphics;
 
 /// <summary>The engine's icons: each a character of one font, which both the tool interface and a game's own draw text

@@ -7,7 +7,7 @@
 
 texture2d lights : 3;
 
-// A light's texels, as Renderer3D's LightList and ShadowAtlas3D write them; they name them the same (LightTexel).
+// A light's texels, as Renderer3D's LightList and ShadowPlanner write them; they name them the same (LightTexel).
 // Where it is (xyz), how far it reaches.
 const uint light_texel_place = 0u;
 // The way it shines (xyz), its kind.

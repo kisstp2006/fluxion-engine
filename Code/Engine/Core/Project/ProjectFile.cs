@@ -41,8 +41,6 @@ public sealed class ProjectFile : IDisposable
     private const string NameKey = "name";
     private const string MainSceneKey = "main_scene";
 
-    private static readonly JsonDocumentOptions Lenient = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-
     /// <summary>A file a person reads: indented, and its letters as they are written.</summary>
     private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -95,7 +93,7 @@ public sealed class ProjectFile : IDisposable
     {
         try
         {
-            return JsonDocument.Parse(bytes, Lenient);
+            return JsonDocument.Parse(bytes, HandWrittenJson.Document);
         }
         catch (JsonException wrong)
         {
@@ -178,7 +176,7 @@ public sealed class ProjectFile : IDisposable
     }
 
     private static JsonObject RootOf(JsonDocument? document) =>
-        document is null ? [] : JsonNode.Parse(document.RootElement.GetRawText(), documentOptions: Lenient)!.AsObject();
+        document is null ? [] : JsonNode.Parse(document.RootElement.GetRawText(), documentOptions: HandWrittenJson.Document)!.AsObject();
 
     private static JsonObject SectionOf(JsonObject root, string name)
     {
