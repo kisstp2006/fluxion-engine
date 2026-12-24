@@ -164,7 +164,10 @@ public sealed class ProjectCatalog
     }
 
     /// <summary>Required modules come first, even if a user selects them more than once or indirectly.</summary>
-    public IReadOnlyList<ProjectModule> Resolve(ProjectStarter starter, IEnumerable<string> selected)
+    public IReadOnlyList<ProjectModule> Resolve(ProjectStarter starter, IEnumerable<string> selected) => Resolve([.. starter.Requires, .. selected]);
+
+    /// <summary>These modules and all that they need, each behind what it needs.</summary>
+    public IReadOnlyList<ProjectModule> Resolve(IEnumerable<string> selected)
     {
         var order = new List<ProjectModule>();
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -178,7 +181,6 @@ public sealed class ProjectCatalog
             visiting.Remove(id);
             order.Add(module);
         }
-        foreach (var id in starter.Requires) Add(id);
         foreach (var id in selected) Add(id);
         return order;
     }

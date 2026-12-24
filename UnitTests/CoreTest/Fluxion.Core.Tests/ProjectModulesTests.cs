@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A project that began with nothing gets plugins later, as if it had been made with them, and keeps every byte that is its own.
+using System.Text;
+using System.Xml.Linq;
+using Fluxion.Core.Project;
+
+internal static partial class Program
+{
+    private static void PluginsForProjects()
+    {
+        var catalog = new ProjectCatalog(EngineFolder());
+        string Make(string name, params string[] modules)
+        {
+            var folder = NewFolder(name);
+            ProjectTemplate.Plan(catalog, folder, "Later", "empty", modules).Create();
+            return folder;
+        }
+        static string[] Named(string file, string element, string attribute) => [.. XDocument.Load(file).Descendants(element).Select(each => (string)each.Attribute(attribute)!).Order(StringComparer.Ordinal)];
+
+        // Of the kinds of lines and marks that editors for code leave behind.
+        foreach (var (mark, end) in ((string, string)[])[("", "\n"), ("\uFEFF", "\r\n")])
+        {
+            var (from, whole) = (Make("with-nothing"), Make("with-plugins", "Physics2D", "UI"));
+            var (project, solution) = (Path.Combine(from, ProjectTemplate.PluginsProject), Path.Combine(from, "Later.slnx"));
+            foreach (var file in (string[])[project, solution])
+                File.WriteAllBytes(file, Encoding.UTF8.GetBytes(mark + File.ReadAllText(file).Replace("\n", "\n<!-- ő > -->\n").Replace("\n", end)));
+            var before = File.ReadAllBytes(project);
+
+            var found = ProjectModules.For(from, ["Physics2D", "UI"]);
+            Check(found.Plugins.SequenceEqual(["Renderer2D", "Physics2D", "UI"]) && found.Files.Count == 2, "what it needs, and what that needs before it: " + string.Join(' ', found.Plugins));
+            Check(File.ReadAllBytes(project).AsSpan().SequenceEqual(before) && found.Files[0].Before.AsSpan().SequenceEqual(before), "nothing is written by asking");
+            foreach (var file in found.Files) File.WriteAllBytes(file.Path, file.After);
+            Check(Named(project, "ProjectReference", "Include").SequenceEqual(Named(Path.Combine(whole, ProjectTemplate.PluginsProject), "ProjectReference", "Include")), "the same plugins as one made with them: " + File.ReadAllText(project));
+            Check(Named(solution, "Project", "Path").SequenceEqual(Named(Path.Combine(whole, "Later.slnx"), "Project", "Path")), "and the same solution");
+            var now = File.ReadAllBytes(project);
+            Check(Encoding.UTF8.GetString(now).StartsWith(mark + "<Project") && Encoding.UTF8.GetString(now).Split("<!-- ő > -->" + end).Length == Encoding.UTF8.GetString(before).Split("<!-- ő > -->" + end).Length, "comments and ends of lines stay");
+            Check(ProjectModules.For(from, ["UI", "Physics2D"]).Files.Count == 0, "a second time there is nothing to do");
+            Check(ProjectModules.For(from, ["Audio"]) is { Files: [{ Path: var one }, ..] } && one == project, "one more");
+        }
+
+        // A group with a condition is let be, and a plugin that the game itself names is not named twice.
+        var own = Make("own-groups");
+        var plugins = Path.Combine(own, ProjectTemplate.PluginsProject);
+        File.WriteAllText(plugins, "<Project>\n  <ItemGroup Condition=\"false\" />\n</Project>\n");
+        Check(Encoding.UTF8.GetString(ProjectModules.For(own, ["UI"]).Files[0].After) is var text && XElement.Parse(text).Elements("ItemGroup").ToArray() is [{ HasAttributes: false } first, _] && first.Elements().Count() == 1, "a group of its own: " + text);
+        File.WriteAllText(plugins, "<Project");
+        Check(Throws<InvalidDataException>(() => ProjectModules.For(own, ["UI"])), "a project that cannot be read");
+        Check(Throws<ArgumentException>(() => ProjectModules.For(own, ["Nowhere"])), "a plugin that the engine has not");
+    }
+}

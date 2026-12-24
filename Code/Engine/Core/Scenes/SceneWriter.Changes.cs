@@ -220,7 +220,7 @@ public sealed partial class SceneWriter
             var every = Captured(() => component.WriteAll(this, entity), all: true).AsObject();
             var given = Captured(() => component.Write(this, entity, disabled: !on), all: false).AsObject();
             foreach (var nothing in every.Where(field => field.Value is null && !given.ContainsKey(field.Key)).Select(field => field.Key).ToList()) every.Remove(nothing);
-            if (on) every.Remove(Scene.EnabledKey);
+            if (every[Scene.EnabledKey]?.GetValue<bool>() == true) every.Remove(Scene.EnabledKey);
             all[component.Name] = every;
         }
         foreach (var beside in SceneBeside.All)
@@ -290,6 +290,29 @@ public sealed partial class SceneWriter
 
     /// <summary>What <paramref name="write"/> writes, apart from the scene; with <paramref name="all"/> fields that hold their
     /// defaults too.</summary>
+    /// <summary>Writes the object that <paramref name="write"/> writes, where two of its values are under the word for a switch, with one of them: on where both are.</summary>
+    internal void WriteOneSwitch(string key, Action write)
+    {
+        var (json, text) = (Json, new ArrayBufferWriter<byte>());
+        Json = new Utf8JsonWriter(text, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        try
+        {
+            write();
+            Json.Flush();
+        }
+        finally
+        {
+            Json = json;
+        }
+        using var written = JsonDocument.Parse(text.WrittenMemory);
+        var fields = written.RootElement.EnumerateObject().ToList();
+        json.WriteStartObject();
+        json.WriteBoolean(key, fields.Where(field => field.NameEquals(key)).All(field => field.Value.GetBoolean()));
+        foreach (var field in fields)
+            if (!field.NameEquals(key)) field.WriteTo(json);
+        json.WriteEndObject();
+    }
+
     private JsonNode Captured(Action write, bool all)
     {
         var (json, writesAll) = (Json, WritesAll);

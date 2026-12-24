@@ -60,8 +60,13 @@ public sealed class SceneEntity
     public string? Json(string path)
     {
         var names = SceneSyntax.Split(path);
-        if (FieldsNow is var fields && fields.IndexOf(names[0]) is not (>= 0 and var index)) return null;
-        var found = fields.All[index];
+        SceneItem found;
+        if (Index?.Fields is { } fields)
+        {
+            if (fields.IndexOf(names[0]) is not (>= 0 and var index)) return null;
+            found = fields.All[index];
+        }
+        else if (!SceneSyntax.TryFind(_text.Span, Start, names.AsSpan(..1), out found)) return null;
         return names.Length == 1 || SceneSyntax.TryFind(_text.Span, found.ValueStart, names.AsSpan(1..), out found) ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
     }
 
