@@ -7,6 +7,7 @@ using Fluxion.Plugins.Kernel.Tests;
 (string Name, Action<Checks> Run)[] groups =
 [
     ("cards", CardTests.Run),
+    ("order", OrderTests.Run),
 ];
 var watch = Stopwatch.StartNew();
 var checks = new Checks();
