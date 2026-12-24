@@ -14,7 +14,7 @@ namespace Fluxion.Core.Scenes;
 
 /// <summary>Writes one scene: what the generated code of each component writes its fields with. Entities go parents
 /// first, each family in its order; every entity written, and every one a component points at, is given a UUID.</summary>
-public sealed class SceneWriter
+public sealed partial class SceneWriter
 {
     /// <summary>How <see cref="PauseBehavior"/>'s members are written.</summary>
     internal static readonly string[] PauseNames = ["pausable", "when_paused", "always"];
@@ -39,31 +39,46 @@ public sealed class SceneWriter
     }
 
     public GameWorld World { get; }
-    public Utf8JsonWriter Json { get; }
+    public Utf8JsonWriter Json { get; private set; }
 
     /// <summary>Whether every field is written, those at their defaults too, as an inspector lists them: what keeps
     /// fields beside a component then writes each it has. A value no JSON holds, such as infinity, is then
     /// <c>null</c>.</summary>
-    public bool WritesAll { get; init; }
+    public bool WritesAll { get; internal set; }
 
     internal void WriteWhole()
     {
-        var entities = World.Entities;
-        for (var archetype = 0; archetype < entities.ArchetypeCount; archetype++)
-            foreach (var entity in entities.EntitiesIn(archetype)) _archetypeOf[entity] = archetype;
+        World.Tree.PlaceTheRest();
+        _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
         if (World.TryGetModule<SceneKept>(out var kept))
         {
             _kept = kept;
             kept.Prune();
         }
-        _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
-        World.Tree.PlaceTheRest();
+        try
+        {
+            MakeTemplates();
+            WriteDocument();
+        }
+        finally
+        {
+            foreach (var holder in _holders) World.Tree.Destroy(holder);
+        }
+    }
 
+    private void WriteDocument()
+    {
+        var entities = World.Entities;
+        for (var archetype = 0; archetype < entities.ArchetypeCount; archetype++)
+            foreach (var entity in entities.EntitiesIn(archetype)) _archetypeOf[entity] = archetype;
         Json.WriteStartObject();
         Json.WriteNumber(Scene.Header, Scene.Version);
         Json.WriteStartArray("entities");
         if (_options.Root.IsNone)
-            foreach (var root in World.Tree.ChildrenOf(default)) WriteBranch(root.Id, writeParent: false);
+            foreach (var root in World.Tree.ChildrenOf(default))
+            {
+                if (!_holders.Contains(root.Id)) WriteBranch(root.Id, writeParent: false);
+            }
         else WriteBranch(_options.Root, writeParent: false);
         Json.WriteEndArray();
         Json.WriteEndObject();
@@ -72,19 +87,26 @@ public sealed class SceneWriter
 
     private void WriteBranch(EntityId entity, bool writeParent)
     {
-        var tree = World.Tree;
-        var inside = _kept?.IsInsideInstance(entity) == true;
-        if (!inside) WriteEntity(entity, writeParent);
-        foreach (var child in tree.ChildrenOf(entity)) WriteBranch(child.Id, writeParent: true);
+        if (_kept?.IsInsideInstance(entity) != true)
+        {
+            if (_kept?.InstanceOf(entity) is { } path && _templates.TryGetValue(path, out var template) && !template.IsNone) WriteInstance(entity, writeParent, path, template);
+            else WriteEntity(entity, writeParent);
+        }
+        foreach (var child in World.Tree.ChildrenOf(entity)) WriteBranch(child.Id, writeParent: true);
+    }
+
+    private void WriteNames(EntityId entity, bool writeParent)
+    {
+        Json.WriteString(Scene.UuidKey, UuidInFile(entity).ToString());
+        var parent = World.Tree.ParentOf(entity);
+        if (writeParent && !parent.IsNone) Json.WriteString(Scene.ParentKey, UuidInFile(parent).ToString());
     }
 
     private void WriteEntity(EntityId entity, bool writeParent)
     {
         var tree = World.Tree;
         Json.WriteStartObject();
-        Json.WriteString(Scene.UuidKey, tree.UuidOrNew(entity).ToString());
-        var parent = tree.ParentOf(entity);
-        if (writeParent && !parent.IsNone) Json.WriteString(Scene.ParentKey, tree.UuidOrNew(parent).ToString());
+        WriteNames(entity, writeParent);
         if (tree.NameOf(entity) is { } name) Json.WriteString(Scene.NameKey, name);
         if (!tree.IsEnabled(entity)) Json.WriteBoolean(Scene.EnabledKey, false);
         var groups = tree.GroupsOf(entity);
@@ -96,11 +118,7 @@ public sealed class SceneWriter
         }
         if (_kept?.InstanceOf(entity) is { } instance) Json.WriteString(Scene.InstanceKey, instance);
 
-        _written.Clear();
-        if (_archetypeOf.TryGetValue(entity, out var archetype))
-            foreach (var id in World.Entities.ComponentsOf(archetype))
-                if (Describe(id) is { Component: { } component } described) _written.Add((component, described.Disabled));
-        _written.Sort(static (first, second) => string.CompareOrdinal(first.Component.Name, second.Component.Name));
+        ListComponents(entity);
         foreach (var (component, disabled) in _written)
         {
             Json.WritePropertyName(component.Name);
@@ -115,6 +133,16 @@ public sealed class SceneWriter
                 Json.WriteRawValue(json, skipInputValidation: true);
             }
         Json.WriteEndObject();
+    }
+
+    /// <summary>Puts the components of the entity a scene can hold into <see cref="_written"/>, by their names.</summary>
+    private void ListComponents(EntityId entity)
+    {
+        _written.Clear();
+        if (_archetypeOf.TryGetValue(entity, out var archetype))
+            foreach (var id in World.Entities.ComponentsOf(archetype))
+                if (Describe(id) is { Component: { } component } described) _written.Add((component, described.Disabled));
+        _written.Sort(static (first, second) => string.CompareOrdinal(first.Component.Name, second.Component.Name));
     }
 
     /// <summary>The entity's scripts a scene can make again, in the order they were added, then the ones kept of types
@@ -176,7 +204,7 @@ public sealed class SceneWriter
     public void Entity(string key, EntityId entity)
     {
         if (entity.IsNone || !World.Entities.IsAlive(entity)) Json.WriteNull(key);
-        else Json.WriteString(key, World.Tree.UuidOrNew(entity).ToString());
+        else Json.WriteString(key, UuidInFile(entity).ToString());
     }
 
     /// <summary>An asset by its id alone: <c>uid://…</c>; <c>null</c> for none.</summary>
@@ -251,7 +279,7 @@ public sealed class SceneWriter
     public void EntityValue(EntityId entity)
     {
         if (entity.IsNone || !World.Entities.IsAlive(entity)) Json.WriteNullValue();
-        else Json.WriteStringValue(World.Tree.UuidOrNew(entity).ToString());
+        else Json.WriteStringValue(UuidInFile(entity).ToString());
     }
 
     /// <summary>An entity of this world by its UUID; <c>null</c> for none, or one of another world.</summary>
