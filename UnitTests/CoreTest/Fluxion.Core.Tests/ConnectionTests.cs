@@ -79,6 +79,19 @@ namespace Fluxion.Core.Tests.Connected
 
         public void NotMarked() { }
     }
+
+    /// <summary>Counts itself when it is taken.</summary>
+    public sealed class Coin : Script, IHears<Scored>
+    {
+        public static int Counted;
+        public bool GoesItself;
+
+        public void OnMessage(in Scored message)
+        {
+            Counted++;
+            if (GoesItself) Entity.Despawn();
+        }
+    }
 }
 
 internal static partial class Program
@@ -246,6 +259,25 @@ internal static partial class Program
             other.Send(new Timer.Timeout());
             world.Step();
             Check(portal.GetScript<Portal>()!.Seen.Count == 1, "and calls no more");
+        }
+    }
+
+    /// <summary>What a thing's own code hears comes before its rows, though a scene has the rows before its scripts start.</summary>
+    private static void ConnectionsComeAfterCode()
+    {
+        const string CoinType = "Fluxion.Core.Tests.Connected.Coin";
+        foreach (var goesItself in new[] { false, true })
+        {
+            using var world = ConnectedWorld("");
+            var coin = Scene.Load(world, Encoding.UTF8.GetBytes($$"""
+                { "fluxion_scene": 3, "entities": [ { "scripts": [ { "type": "{{CoinType}}", "GoesItself": {{(goesItself ? "true" : "false")}} } ],
+                  "connections": [ { "on": "Scored", "call": "Entity.Despawn" }, { "on": "Scored", "to": "{{PortalUuid}}", "call": "Fluxion.Core.Tests.Connected.Portal.Open" } ] } ] }
+                """))[0];
+            world.Step();
+            Coin.Counted = 0;
+            coin.Send(new Scored());
+            world.Step();
+            Check(Coin.Counted == 1 && !coin.IsAlive && PortalIn(world).Seen.Count == 1, $"a coin counts itself before a row lets it go, and every row is called: {Coin.Counted} counted, {PortalIn(world).Seen.Count} called");
         }
     }
 
