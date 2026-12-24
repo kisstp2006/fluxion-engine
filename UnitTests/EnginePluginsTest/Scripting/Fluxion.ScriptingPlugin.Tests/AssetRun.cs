@@ -23,6 +23,11 @@ static class AssetRun
             }
         }
         """;
+    private const string Start = """
+        using var application = new GameApplication(GameApplicationOptions.FromArguments(args));
+        application.SetState(new Meadow.MainState());
+        application.Run();
+        """;
     private static readonly TimeSpan Longest = TimeSpan.FromSeconds(60);
 
     public static void Run(Action<bool, string> check)
@@ -36,6 +41,7 @@ static class AssetRun
             ProjectTemplate.Create(folder, "Meadow", engine);
             var state = Path.Combine(folder, "Game", "MainState.cs");
             File.WriteAllText(state, State);
+            File.WriteAllText(Path.Combine(folder, "Game", "Program.cs"), Start);
             Directory.CreateDirectory(Path.Combine(folder, "art"));
             File.WriteAllText(Path.Combine(folder, "art", "hero.txt"), "hero");
             var assets = new AssetDatabase(folder);
