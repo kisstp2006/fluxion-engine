@@ -373,6 +373,8 @@ static class EditorView
         picker.PickAt(world, ray.From, ray.Along, met);
         check(met.Count == 1, $"{path}: what is hidden is not met");
         check(picker.PickAt(world, new Vector3(0, 10, 0), Vector3.UnitY) is null, $"{path}: nor is what lies behind the ray");
+        var nearest = picker.PickAt(world, ray.From, ray.Along)!.Value;
+        check(picker.PickAt(nearest.Entity, ray.From, ray.Along) is { } alone && alone == nearest && picker.PickAt(nearest.Entity, ray.From, -ray.Along) is null, $"{path}: one thing asked alone is met where it is in the world, and no other is");
         check(view.PixelOf(Vector3.Zero, Width, Height) is { } middle && Vector2.Distance(middle, new Vector2(Width, Height) / 2) < 0.1f, $"{path}: a point of the world is found on the picture");
         var bounds = picker.BoundsOf(behind)!.Value.Upright;
         check(Vector3.Distance(bounds.High - bounds.Low, new Vector3(2)) < 0.001f, $"{path}: a mesh's box is as large as it is placed");
