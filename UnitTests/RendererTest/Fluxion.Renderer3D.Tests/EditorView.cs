@@ -357,6 +357,46 @@ static class EditorView
         outline.Draw([nothing, Entity.None], view, new RenderTarget(default, picture, Width, Height, null));
         check(new Picker3D(resources).PickAt(world, Vector3.UnitZ * 9, -Vector3.UnitZ) is { } met && met.Entity != nothing, $"{path}: a mesh of no triangles is neither outlined nor met");
         nothing.Despawn();
+        SeveralShapes(graphics, resources, renderer, world, view, picture, outline, path, check);
+    }
+
+    /// <summary>Things of two shapes, each outlined where it stands, once though it is chosen twice, and ten thousand quickly.</summary>
+    private static void SeveralShapes(GraphicsDevice graphics, ResourceManager resources, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture,
+                                      Outline3D outline, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Many = 10_000, LeastOfEdge = 20, Around = 40, MostTime = 60;
+        Handle<Mesh3D> cube = resources.Add("small cube", Mesh3D.Box(new Vector3(0.3f))), slab = resources.Add("slab", Mesh3D.Box(new Vector3(0.4f, 0.1f, 0.3f)));
+        var (forward, right) = (Vector3.Transform(-Vector3.UnitZ, view.Placed.Rotation), Vector3.Transform(Vector3.UnitX, view.Placed.Rotation));
+        var middle = view.Placed.Position + forward * 4;
+        (Vector3 Place, Handle<Mesh3D> Mesh)[] wanted = [(middle - right, cube), (middle, slab), (middle + right, cube)];
+        List<Entity> things = [.. wanted.Select(each => world.Spawn(Transform3D.At(each.Place.X, each.Place.Y, each.Place.Z), MeshInstance3D.Of(each.Mesh)))];
+        Drawn(graphics, renderer, world, view, picture);
+        outline.Draw([.. things, things[0]], view, new RenderTarget(default, picture, Width, Height, null));
+        var drawn = Read(graphics, picture);
+        Save(drawn, "outline-several");
+        var seen = CameraView3D.From(view.Lens, view.Placed, Width, Height, 0).PlainViewProjection;
+        foreach (var (place, _) in wanted)
+        {
+            var clip = Vector4.Transform(new Vector4(place, 1), seen);
+            var (atX, atY, orange) = ((int)((clip.X / clip.W + 1) / 2 * Width), (int)((1 - clip.Y / clip.W) / 2 * Height), 0);
+            for (var y = Math.Max(atY - Around, 0); y < Math.Min(atY + Around, (int)Height); y++)
+                for (var x = Math.Max(atX - Around, 0); x < Math.Min(atX + Around, (int)Width); x++)
+                {
+                    var pixel = (y * (int)Width + x) * 4;
+                    if (drawn[pixel] > 200 && drawn[pixel + 1] is > 110 and < 230 && drawn[pixel + 2] < 80) orange++;
+                }
+            check(orange > LeastOfEdge, $"{path}: each of several is outlined where it stands, {orange} pixels at {atX}, {atY}");
+        }
+        for (var index = things.Count; index < Many; index++) things.Add(world.Spawn(Transform3D.At(index % 100 - 50, -5, -index / 100), MeshInstance3D.Of(cube)));
+        var best = double.MaxValue;
+        for (var time = 0; time < 5; time++)
+        {
+            var started = Stopwatch.GetTimestamp();
+            outline.Draw(things, view, new RenderTarget(default, picture, Width, Height, null));
+            best = Math.Min(best, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+        check(best < MostTime, $"{path}: {Many} things are outlined in {best:0.0} ms");
+        foreach (var thing in things) thing.Despawn();
     }
 
     private static void Pick(ResourceManager resources, GameWorld world, ViewCamera3D view, Handle<Mesh3D> box, GeometryPath3D path, Action<bool, string> check)
