@@ -454,6 +454,15 @@ using (var application = new GameApplication(new GameApplicationOptions
     Check(crate.Get<Transform2D>().Value.X > 1 && MathF.Abs(crate.Get<Transform2D>().Value.Y) < 1e-3f, "and things fall that way");
 }
 
+// ---- Any world into a picture ------------------------------------------------------------------
+
+{
+    using var application = Make(capture: true);
+    application.SetState(new Empty());
+    application.RunFrame();
+    AnyWorld.Run(application, Check);
+}
+
 Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");
 return 0;
 
