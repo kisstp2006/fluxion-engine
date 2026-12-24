@@ -92,18 +92,10 @@ public sealed class ComponentChanges<T>(bool switchedOffToo = false) where T : u
             }
             entities.CopyTo(_entities.AsSpan(_count));
             now.CopyTo(_values.AsSpan(_count));
-            for (var row = 0; row < now.Length; row++)
+            for (var from = 0; from < now.Length; from += Block)
             {
-                var entity = entities[row];
-                if (entity.Index >= (uint)_rowOf.Length) Array.Resize(ref _rowOf, (int)Math.Max(entity.Index + 1, _rowOf.Length * 2));
-                var was = _rowOf[entity.Index];
-                if (was >= before || _entitiesBefore[was] != entity) Changed.Add(entity);
-                else
-                {
-                    if (!Same(now.Slice(row, 1), _valuesBefore.AsSpan(was, 1))) Changed.Add(entity);
-                    _entitiesBefore[was] = default;
-                }
-                _rowOf[entity.Index] = _count + row;
+                var rows = Math.Min(Block, now.Length - from);
+                if (!TakeAsBefore(entities.Slice(from, rows), now.Slice(from, rows), _count + from, before)) TakeEach(entities.Slice(from, rows), now.Slice(from, rows), _count + from, before);
             }
             _count += now.Length;
         }
@@ -111,6 +103,43 @@ public sealed class ComponentChanges<T>(bool switchedOffToo = false) where T : u
             if (!entity.IsNone) Gone.Add(entity);
     }
 
-    private static bool Same(ReadOnlySpan<T> now, ReadOnlySpan<T> kept) =>
+    /// <summary>A block of the new layout, its first row at <paramref name="first"/>, where the same entities stood together
+    /// among the <paramref name="before"/> rows there were, as nearly all do; false where they did not.</summary>
+    private bool TakeAsBefore(ReadOnlySpan<EntityId> entities, ReadOnlySpan<T> now, int first, int before)
+    {
+        if (entities[0].Index >= (uint)_rowOf.Length) return false;
+        var was = _rowOf[entities[0].Index];
+        if (was + entities.Length > before) return false;
+        var stood = _entitiesBefore.AsSpan(was, entities.Length);
+        if (!Same<EntityId>(entities, stood)) return false;
+        stood.Clear();
+        if (was != first)
+            for (var row = 0; row < entities.Length; row++) _rowOf[entities[row].Index] = first + row;
+        var values = _valuesBefore.AsSpan(was, now.Length);
+        if (Same(now, values)) return true;
+        for (var row = 0; row < now.Length; row++)
+            if (!Same(now.Slice(row, 1), values.Slice(row, 1))) Changed.Add(entities[row]);
+        return true;
+    }
+
+    /// <summary>A block whose entities stood apart, or were not there: each looked up by itself.</summary>
+    private void TakeEach(ReadOnlySpan<EntityId> entities, ReadOnlySpan<T> now, int first, int before)
+    {
+        for (var row = 0; row < now.Length; row++)
+        {
+            var entity = entities[row];
+            if (entity.Index >= (uint)_rowOf.Length) Array.Resize(ref _rowOf, (int)Math.Max(entity.Index + 1, _rowOf.Length * 2));
+            var was = _rowOf[entity.Index];
+            if (was >= before || _entitiesBefore[was] != entity) Changed.Add(entity);
+            else
+            {
+                if (!Same(now.Slice(row, 1), _valuesBefore.AsSpan(was, 1))) Changed.Add(entity);
+                _entitiesBefore[was] = default;
+            }
+            _rowOf[entity.Index] = first + row;
+        }
+    }
+
+    private static bool Same<TRow>(ReadOnlySpan<TRow> now, ReadOnlySpan<TRow> kept) where TRow : unmanaged =>
         MemoryMarshal.AsBytes(now).SequenceEqual(MemoryMarshal.AsBytes(kept));
 }
