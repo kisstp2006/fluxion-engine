@@ -1,0 +1,19 @@
+{
+  "profiles": {
+    "Play": {
+      "commandName": "Project",
+      "environmentVariables": { "DOTNET_STARTUP_HOOKS": "Fluxion.PlayJoin" }
+    },
+    "Play the open scene": {
+      "commandName": "Project",
+      "environmentVariables": { "DOTNET_STARTUP_HOOKS": "Fluxion.PlayJoin", "FLUXION_PLAY": "scene" }
+    },
+    "Play from here": {
+      "commandName": "Project",
+      "environmentVariables": { "DOTNET_STARTUP_HOOKS": "Fluxion.PlayJoin", "FLUXION_PLAY": "here" }
+    },
+    "Game alone": {
+      "commandName": "Project"
+    }
+  }
+}
