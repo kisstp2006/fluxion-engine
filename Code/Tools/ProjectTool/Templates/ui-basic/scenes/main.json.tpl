@@ -38,7 +38,7 @@
       "parent": "43cfe1cb-6f44-477e-abed-fbbe36345f09",
       "Control": {"width": {"mode": "grow"}, "height": {"mode": "fixed", "value": 130}},
       "PanelContainer": {},
-      "ThemeOverride": {"override_background": true, "override_corners": true, "corner_radius": 12, "override_padding": true, "padding": {"left": 18, "top": 10, "right": 18, "bottom": 10}},
+      "ThemeOverride": {"override_background": true, "background": {"r": 1, "g": 0.9764706, "b": 0.92941177, "a": 1}, "override_corners": true, "corner_radius": 12, "override_padding": true, "padding": {"left": 18, "top": 10, "right": 18, "bottom": 10}},
       "BoxContainer": {"alignment_y": "center"}
     },
     {
@@ -46,7 +46,7 @@
       "parent": "5c3c2808-1633-4c9b-a59d-ce66c6e79a76",
       "Control": {"width": {"mode": "grow"}},
       "Label": {"text": "Morning light spilled over the rooftops as the city slowly woke up."},
-      "ThemeOverride": {"override_font_size": true, "font_size": 20, "override_font_color": true}
+      "ThemeOverride": {"override_font_size": true, "font_size": 20, "override_font_color": true, "font_color": {"r": 0.15686275, "g": 0.21176471, "b": 0.25882354, "a": 1}}
     },
     {
       "name": "SizeLabel", "uuid": "9ca44bcb-02d4-439a-a0a0-3d599e654844",
