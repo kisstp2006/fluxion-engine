@@ -394,6 +394,7 @@ internal static partial class Program
         LayersComeAndGo();
         NewProjects();
         OlderProjectsForIdes();
+        PluginsForProjects();
         GraphicsCaptured();
         FlatLayersApart();
         ProjectObeyed();
