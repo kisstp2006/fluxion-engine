@@ -69,11 +69,13 @@ public sealed class SceneEntity
     public ReadOnlyMemory<byte> Object => _text[Read().Start..];
 
     /// <summary>Whether a value somewhere in it is one of these UUIDs, its own and its parent's left out.</summary>
-    public bool Names(IReadOnlySet<Guid> uuids)
+    public bool Names(IReadOnlySet<Guid> uuids) => Names(uuids.Contains);
+
+    internal bool Names(Func<Guid, bool> isWanted)
     {
         _named ??= FindNamed(Body);
         foreach (var uuid in _named)
-            if (uuids.Contains(uuid)) return true;
+            if (isWanted(uuid)) return true;
         return false;
     }
 

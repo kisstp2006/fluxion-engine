@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>Fluxion.Assets</RootNamespace>
+    <Description>What a tool knows of a project's assets: what names what in every file, what a move changes in code, and how a picture is cut into frames.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <!-- The rule by which GameAssets is written, so that its names are found as they are made. -->
+    <Compile Include="../Generators/AssetNames.cs" />
+    <InternalsVisibleTo Include="Fluxion.Assets.Tests" />
+  </ItemGroup>
+</Project>

@@ -36,13 +36,37 @@ internal static class SceneSyntax
     public const string Header = "fluxion_scene", Entities = "entities";
     public const string Uuid = "uuid", Parent = "parent", Name = "name", Instance = "instance";
     public const string Removed = "removed", RemovedGroups = "removed_groups", Scripts = "scripts", Changes = "changes";
-    public const string Path = "path", Deleted = "deleted";
+    public const string Path = "path", Deleted = "deleted", Type = "type";
     public const int Version = 3;
     private const int Quotes = 2;
     private const int UuidLength = 36, UuidLengthBare = 32, UuidLengthInBraces = 38;
 
     public static readonly JsonReaderOptions Reading = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
     private static readonly JsonDocumentOptions ReadingValues = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+
+    private static ReadOnlySpan<byte> ByteOrderMark => [0xEF, 0xBB, 0xBF];
+
+    /// <summary>Where a file's text starts, behind the mark some editors put before it.</summary>
+    public static int StartOf(ReadOnlySpan<byte> text) => text.StartsWith(ByteOrderMark) ? ByteOrderMark.Length : 0;
+
+    /// <summary>How a text ends its lines.</summary>
+    public static string NewLineOf(ReadOnlySpan<byte> text) => text.IndexOf((byte)'\n') is > 0 and var end && text[end - 1] == '\r' ? "\r\n" : "\n";
+
+    /// <summary>The first place where a text is not UTF-8; -1 for none.</summary>
+    public static int IndexOfNoLetter(byte[] text)
+    {
+        try
+        {
+            StrictUtf8.GetCharCount(text);
+            return -1;
+        }
+        catch (DecoderFallbackException wrong)
+        {
+            return wrong.Index;
+        }
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>What the object or list at <paramref name="start"/> holds; null when neither starts there.</summary>
     public static SceneItems? ItemsAt(ReadOnlySpan<byte> text, int start)
@@ -92,12 +116,19 @@ internal static class SceneSyntax
         return true;
     }
 
-    /// <summary>A path's parts: <c>scripts/0/Health</c> is three.</summary>
+    /// <summary>A path's parts: <c>scripts/0/Health</c> is three. A key with a slash in it is <c>Body~1Skin</c>, and one with a
+    /// tilde <c>~0</c>.</summary>
     public static string[] Split(string path)
     {
         var names = path.Split('/');
-        return names.Contains("") ? throw new ArgumentException($"\"{path}\" is no path of a value, such as Sprite/color") : names;
+        if (names.Contains("")) throw new ArgumentException($"\"{path}\" is no path of a value, such as Sprite/color");
+        if (path.Contains('~'))
+            for (var at = 0; at < names.Length; at++) names[at] = names[at].Replace("~1", "/").Replace("~0", "~");
+        return names;
     }
+
+    /// <summary>A key as it stands in a path.</summary>
+    public static string PathOf(string key) => key.Contains('~') || key.Contains('/') ? key.Replace("~", "~0").Replace("/", "~1") : key;
 
     /// <summary>Whether two values mean the same, however they are written: 1 is 1.0. Those with half a letter in an escape are
     /// not compared.</summary>

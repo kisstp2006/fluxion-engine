@@ -208,6 +208,21 @@ public sealed partial class ProjectCompiler : IDisposable
             : new ProjectBuildResult(_project, null, problems);
     }
 
+    /// <summary>The file and the line, from one, where the project's own sources declare a type, or a <paramref name="member"/> of
+    /// it. Of a type in several parts it is the one with a constructor, else the first.</summary>
+    /// <param name="type">As <see cref="Type.FullName"/> has it.</param>
+    internal (string File, int Line)? PlaceOf(string type, string? member)
+    {
+        // The code before the generators added theirs, so that no file of theirs is given.
+        if (_compilation.Assembly.GetTypeByMetadataName(type) is not { } declared) return null;
+        var places = member is null ? declared.Locations : [.. declared.GetMembers(member).SelectMany(static found => found.Locations)];
+        if (member is null && places.Length > 1 && declared.InstanceConstructors.FirstOrDefault(static constructor => !constructor.IsImplicitlyDeclared) is { } made)
+            places = [.. places.OrderBy(place => place.SourceTree != made.Locations[0].SourceTree)];
+        if (places.FirstOrDefault(static place => place.IsInSource) is not { } first) return null;
+        var line = first.GetLineSpan();
+        return (line.Path, line.StartLinePosition.Line + 1);
+    }
+
     /// <summary>Compiles from now on against <paramref name="image"/> in place of the reference to the assembly named
     /// <paramref name="assembly"/>: the newer code of another project this one uses, compiled in memory. Whether this
     /// project references it.</summary>

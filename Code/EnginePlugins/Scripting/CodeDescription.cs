@@ -8,8 +8,9 @@ namespace Fluxion.Plugins.Scripting;
 
 /// <summary>
 /// What a tool knows of a game's code without loading it: its components and scripts, the engine's among them, with
-/// their fields, defaults and connections; what was wrong as it was built; and the scripting API, as the graphs'
-/// palette reads it. Kept as a file that is the same for the same code.
+/// their fields, defaults, connections and places; how kinds of files are imported; what was wrong as it was built; and the
+/// scripting API, as the graphs' palette reads it. Kept as a file that is the same for the same code, but for a script that
+/// cannot be made any more, which keeps the defaults it had.
 /// <code>
 /// var code = CodeDescription.Read("Meadow/.fluxion/code/description.json");
 /// var guard = code.Parts.First(part => part.Name == "Meadow.Guard");
@@ -19,8 +20,14 @@ namespace Fluxion.Plugins.Scripting;
 public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription> Parts, IReadOnlyList<CodeProblem> Problems,
     [property: JsonConverter(typeof(RawJson))] string Api)
 {
+    /// <summary>What a connection may have any entity do, whatever is on it: <c>Entity.Despawn</c>.</summary>
+    public IReadOnlyList<MethodDescription> EntityAnswers { get; init; } = [];
+
+    /// <summary>The settings kinds of files are imported by, by the kind.</summary>
+    public IReadOnlyList<ImportDescription> Imports { get; init; } = [];
+
     /// <summary>The version of the file this writes and reads.</summary>
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     private const int MostTries = 100;
     private static readonly TimeSpan TryAgain = TimeSpan.FromMilliseconds(20);
@@ -28,7 +35,10 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
     /// <summary>Describes the code loaded in this program, one of each script made for its defaults, and the scripting
     /// API of <paramref name="scripting"/>.</summary>
     public static CodeDescription OfLoaded(ScriptingHost scripting, IReadOnlyList<CodeProblem>? problems = null) =>
-        new(CurrentVersion, new CodeDescriber().Describe(), problems ?? [], scripting.Api.Describe());
+        Of(new CodeDescriber(), problems ?? [], scripting);
+
+    internal static CodeDescription Of(CodeDescriber describer, IReadOnlyList<CodeProblem> problems, ScriptingHost scripting) =>
+        new(CurrentVersion, describer.Describe(), problems, scripting.Api.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports() };
 
     /// <summary>Writes it whole or not at all: another program may read the file at any time.</summary>
     public void Write(string file)
@@ -75,9 +85,41 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
 /// <param name="OfTheGame">Of the game's own code, rather than the engine's.</param>
 /// <param name="Hears">The messages a script hears (<c>IHears</c>), by the names the scripting API has for them.</param>
 /// <param name="Raises">Its public events.</param>
-/// <param name="Fault">Why none can be made, so that its fields have no defaults; null when one can.</param>
+/// <param name="Fault">Why none can be made; null when one can. Its fields have the defaults last known then, or none.</param>
 public sealed record PartDescription(string Name, bool IsScript, bool OfTheGame, string? Doc, string? Category, IReadOnlyList<string> FormerNames,
-    IReadOnlyList<FieldDescription> Fields, IReadOnlyList<string> Hears, IReadOnlyList<EventDescription> Raises, string? Fault);
+    IReadOnlyList<FieldDescription> Fields, IReadOnlyList<string> Hears, IReadOnlyList<EventDescription> Raises, string? Fault)
+{
+    /// <summary>Where the game's code declares it; null for the engine's.</summary>
+    public CodePlace? Place { get; init; }
+
+    /// <summary>Whether a scene can hold one: false for a script whose constructors all take arguments.</summary>
+    public bool CanCreate { get; init; } = true;
+
+    /// <summary>Whether the defaults are of the code before, as none can be made of the code now.</summary>
+    public bool HasOldDefaults { get; init; }
+
+    /// <summary>The messages it sends, by the names a connection is made on.</summary>
+    public IReadOnlyList<MessageDescription> Sends { get; init; } = [];
+
+    /// <summary>What a connection may have it do.</summary>
+    public IReadOnlyList<MethodDescription> Answers { get; init; } = [];
+}
+
+/// <summary>Where something stands in the game's code.</summary>
+/// <param name="File">From the game's folder, with <c>/</c> between.</param>
+/// <param name="Line">From one.</param>
+public sealed record CodePlace(string File, int Line);
+
+/// <summary>A message a part sends, <c>Timer.Timeout</c>, and what it holds.</summary>
+public sealed record MessageDescription(string Name, string? Doc, IReadOnlyList<FieldDescription> Fields);
+
+/// <summary>A method a connection calls. A parameter without a default has to be given.</summary>
+public sealed record MethodDescription(string Name, string? Doc, IReadOnlyList<FieldDescription> Parameters);
+
+/// <summary>The settings files of a kind are imported by.</summary>
+/// <param name="Kind">As <c>picture</c>.</param>
+/// <param name="Endings">Of the files, as <c>.png</c>.</param>
+public sealed record ImportDescription(string Kind, IReadOnlyList<string> Endings, IReadOnlyList<FieldDescription> Fields);
 
 /// <summary>A field a scene holds.</summary>
 /// <param name="Key">What a scene keys it by; the keys joined by <c>", "</c> for a vector saved under one each.</param>
@@ -89,10 +131,14 @@ public sealed record PartDescription(string Name, bool IsScript, bool OfTheGame,
 /// <param name="Hints">What the code says of it, by the hint's name: <c>unit</c> is <c>m</c>, <c>range.minimum</c>
 /// is <c>0</c>, <c>multiline</c> is <c>true</c>.</param>
 /// <param name="Fields">The fields of a <see cref="FieldShape.Group"/>, each keyed inside it.</param>
-/// <param name="Item">What each item of a <see cref="FieldShape.List"/> is; null for any other shape.</param>
+/// <param name="Item">What each item of a <see cref="FieldShape.List"/> is, its default what a new one starts as; null for any other shape.</param>
 public sealed record FieldDescription(string Key, string Member, FieldShape Shape, string? Of, [property: JsonConverter(typeof(RawJson))] string? Default, string? Doc,
     IReadOnlyList<ChoiceDescription> Choices, IReadOnlyDictionary<string, string> Hints, IReadOnlyList<string> FormerNames,
-    IReadOnlyList<FieldDescription> Fields, FieldDescription? Item);
+    IReadOnlyList<FieldDescription> Fields, FieldDescription? Item)
+{
+    /// <summary>Where the game's code declares it; null for the engine's, and for a list's item.</summary>
+    public CodePlace? Place { get; init; }
+}
 
 /// <summary>What an inspector shows a field as.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<FieldShape>))]
@@ -114,6 +160,7 @@ public sealed record CodeProblem(string File, int Line, int Column, string Messa
 }
 
 [JsonSerializable(typeof(CodeDescription))]
+[JsonSerializable(typeof(string))]
 internal sealed partial class CodeJson : JsonSerializerContext
 {
     /// <summary>With text as it is, rather than its accents escaped.</summary>
