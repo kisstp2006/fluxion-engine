@@ -239,7 +239,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
 
     /// <summary>The files below <paramref name="folder"/> with one of <paramref name="endings"/>, none a build made. The
     /// folders are read once and say when each file was written: thousands of files are looked at with each save.</summary>
-    private static List<FileInfo> FilesIn(string folder, HashSet<string> endings)
+    internal static List<FileInfo> FilesIn(string folder, HashSet<string> endings)
     {
         var found = new List<FileInfo>();
         var folders = new Stack<DirectoryInfo>([new DirectoryInfo(folder)]);
