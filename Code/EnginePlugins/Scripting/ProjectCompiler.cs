@@ -51,6 +51,7 @@ public sealed partial class ProjectCompiler : IDisposable
         OutputPath = inputs.Output;
         Uses = inputs.Uses;
         Generators = inputs.Generators;
+        Made = inputs.Made;
         var said = File.ReadAllText(project);
         _allOf = EndingsTaken(said);
         _parse = new CSharpParseOptions(inputs.Language, DocumentationMode.Parse, SourceCodeKind.Regular, inputs.Defines);
@@ -82,6 +83,17 @@ public sealed partial class ProjectCompiler : IDisposable
 
     /// <summary>The files of its source generators.</summary>
     internal IReadOnlyList<string> Generators { get; }
+
+    /// <summary>What the program is made of beside what the compiler is given.</summary>
+    internal ProgramParts Made { get; }
+
+    /// <summary>What a build says a program is made of beside the code and the assemblies it uses.</summary>
+    /// <param name="Engine">The folder of the engine.</param>
+    /// <param name="Libraries">The folder with the libraries the engine is made of, each in one of its own.</param>
+    /// <param name="Makers">The projects its generators are built from.</param>
+    /// <param name="Inside">Files put into its assembly.</param>
+    /// <param name="Beside">Files copied beside it, and its icon.</param>
+    internal sealed record ProgramParts(string Engine, string Libraries, IReadOnlyList<string> Makers, IReadOnlyList<string> Inside, IReadOnlyList<string> Beside);
 
     /// <summary>An assembly's file, and the project it was built from; empty for a package's and .NET's own.</summary>
     internal sealed record UsedAssembly(string File, string Project);
@@ -266,12 +278,13 @@ public sealed partial class ProjectCompiler : IDisposable
     /// <summary>What a build wrote of its compiler's inputs.</summary>
     private sealed class CompileInputs
     {
-        public string Assembly = "", Output = "";
+        public string Assembly = "", Output = "", Engine = "", Libraries = "";
         public readonly List<UsedAssembly> Uses = [];
         public LanguageVersion Language = LanguageVersion.Default;
         public string[] Defines = [];
         public CSharpCompilationOptions Options = new(OutputKind.DynamicallyLinkedLibrary);
-        public readonly List<string> Sources = [], References = [], Generators = [], OptionFiles = [], Additional = [];
+        public readonly List<string> Sources = [], References = [], Generators = [], OptionFiles = [], Additional = [], Makers = [], Inside = [], Beside = [];
+        public ProgramParts Made => new(Engine, Libraries, Makers, Inside, Beside);
 
         public static CompileInputs Read(string[] lines)
         {
@@ -303,6 +316,11 @@ public sealed partial class ProjectCompiler : IDisposable
                     case "generator": inputs.Generators.Add(value); break;
                     case "options": inputs.OptionFiles.Add(value); break;
                     case "additional": inputs.Additional.Add(value); break;
+                    case "engine": inputs.Engine = value; break;
+                    case "libraries": inputs.Libraries = value; break;
+                    case "maker" when value.Length > 0: inputs.Makers.Add(value); break;
+                    case "inside": inputs.Inside.Add(value); break;
+                    case "beside": inputs.Beside.Add(value); break;
                 }
             }
             inputs.Options = new CSharpCompilationOptions(

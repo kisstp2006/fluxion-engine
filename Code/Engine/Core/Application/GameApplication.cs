@@ -11,6 +11,7 @@ using Fluxion.Core.Input;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 using Fluxion.Platform;
@@ -61,6 +62,7 @@ public class GameApplication : IDisposable
         // The plugins start last, so their services find the window and the GPU.
         try
         {
+            WorkInTurns.MayPause();
             if (options.Supervised) Supervise();
             if (options.Supervisor is { } supervisor) Log.AddWriter(_supervisor = new SupervisorLink(supervisor, _commands.Enqueue, SupervisorGone));
             SettingsProblems = IsGuest ? [] : [.. CVars.LoadFrom(Files), .. Input.Actions.Player.LoadFrom(Files)];
@@ -69,6 +71,7 @@ public class GameApplication : IDisposable
             _settingsAsLoaded = CVars.Save();
             _bindingsAsLoaded = Input.Actions.Player.Write();
             if (!IsGuest) ConsoleWindow.Start(options.ShowConsole);
+            if (_supervisor is { } joined) ConsoleWindow.Echo((level, line) => joined.Write(new LogEntry(level, line, 0)));
             if (options.LogToFile ?? (options.Backend != Backend.None && !IsGuest && _frameLimit is null && _capturePath is null)) StartLogFile();
             Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
             Log.AddWriter(Errors);
@@ -109,6 +112,7 @@ public class GameApplication : IDisposable
                 Graphics.AddLayer(_diagnostics);
             }
             unreadable?.Throw();
+            WorkInTurns.MayPause();
             using (Log.Group("Plugins"))
             {
                 Plugins.Start(project, this, EngineVersion, options.Plugins, options.PluginProblems);
@@ -288,6 +292,7 @@ public class GameApplication : IDisposable
     {
         if (_supervisor is null) return;
         Log.RemoveWriter(_supervisor);
+        ConsoleWindow.Echo(null);
         _supervisor.Dispose();
     }
 

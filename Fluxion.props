@@ -1,13 +1,16 @@
 <Project>
   <!-- What a game's projects build with, imported by the Directory.Build.props a new game is given: the engine's
        core and its generators, the project's folder for them, and the engine's namespaces. -->
-  <!-- A game's project read for a tool that describes its code: what it builds goes to a folder of its own, beside any
-       build of an IDE's, and its compiler is given its inputs and not run. -->
+  <!-- A game's project for a tool that follows its code: what it builds goes to a folder of its own, beside any build of
+       an IDE's. -->
   <PropertyGroup Condition="'$(FluxionCodeFolder)' != '' and '$(FluxionProjectRoot)' != ''">
     <BaseIntermediateOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath>
     <BaseOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/bin/</BaseOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+  </PropertyGroup>
+  <!-- One read only for what its compiler is given, which is then not run. -->
+  <PropertyGroup Condition="'$(FluxionCodeFolder)' != '' and '$(FluxionProjectRoot)' != '' and '$(FluxionInputsAlone)' == 'true'">
     <SkipCopyBuildProduct>true</SkipCopyBuildProduct>
     <UseCommonOutputDirectory>true</UseCommonOutputDirectory>
     <SkipCompilerExecution>true</SkipCompilerExecution>
@@ -64,10 +67,16 @@
   </ItemGroup>
 
   <!-- What the compiler was given, for a development run to compile a saved change in its own process with the same
-       inputs: the sources, references, generators and their options, one "kind=value" a line. -->
+       inputs: the sources, references, generators and their options, one "kind=value" a line. Then what else the program is
+       made of, by which a tool knows whether it is still that of these files: where the engine is, the projects of the generators,
+       what is put into the assembly and what is copied beside it. -->
   <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true'">
+    <ItemGroup>
+      <_FluxionBeside Include="@(None->HasMetadata('CopyToOutputDirectory'));@(Content->HasMetadata('CopyToOutputDirectory'))" />
+      <_FluxionBeside Include="$(ApplicationIcon);$(ApplicationManifest);$(Win32Resource)" />
+    </ItemGroup>
     <WriteLinesToFile File="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'fluxion-compile.txt'))"
                       Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="assembly=$(AssemblyName);output=$(TargetPath);kind=$(OutputType);language=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);optimize=$(Optimize);checked=$(CheckForOverflowUnderflow);defines=$(DefineConstants.Replace(';', ','));nowarn=$(NoWarn.Replace(';', ','));@(Compile->'source=%(FullPath)');@(ReferencePathWithRefAssemblies->'reference=%(FullPath)');@(ReferencePath->'uses=%(FullPath)|%(MSBuildSourceProjectFile)');@(Analyzer->'generator=%(FullPath)');@(EditorConfigFiles->'options=%(FullPath)');@(AdditionalFiles->'additional=%(FullPath)')" />
+                      Lines="assembly=$(AssemblyName);output=$(TargetPath);kind=$(OutputType);language=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);optimize=$(Optimize);checked=$(CheckForOverflowUnderflow);defines=$(DefineConstants.Replace(';', ','));nowarn=$(NoWarn.Replace(';', ','));@(Compile->'source=%(FullPath)');@(ReferencePathWithRefAssemblies->'reference=%(FullPath)');@(ReferencePath->'uses=%(FullPath)|%(MSBuildSourceProjectFile)');@(Analyzer->'generator=%(FullPath)');@(EditorConfigFiles->'options=%(FullPath)');@(AdditionalFiles->'additional=%(FullPath)');engine=$(FluxionEngine);libraries=$(FluxionDeps);@(Analyzer->'maker=%(MSBuildSourceProjectFile)');@(EmbeddedResource->'inside=%(FullPath)');@(_FluxionBeside->'beside=%(FullPath)')" />
   </Target>
 </Project>

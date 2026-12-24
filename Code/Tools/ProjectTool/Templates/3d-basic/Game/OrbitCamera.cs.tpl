@@ -10,11 +10,11 @@ public sealed class OrbitCamera : Script
     /// <summary>What it turns round. The camera looks at it in the scene.</summary>
     public Component<Transform3D> Around;
     /// <summary>How fast it turns and climbs.</summary>
-    [Range(0, 6), Unit("°/s")] public float Speed = 1;
+    [Range(0, 2 * MathF.PI), Unit("°/s")] public float Speed = float.DegreesToRadians(60);
     /// <summary>How low it goes over the floor.</summary>
-    [Range(0, 1.5), Unit("°")] public float Lowest = 0.15f;
+    [Range(0, MathF.PI / 2), Unit("°")] public float Lowest = float.DegreesToRadians(10);
     /// <summary>How high it climbs: a quarter turn is straight above.</summary>
-    [Range(0, 1.5), Unit("°")] public float Highest = 1.4f;
+    [Range(0, MathF.PI / 2), Unit("°")] public float Highest = float.DegreesToRadians(80);
 
     protected override void OnUpdate(float delta)
     {
