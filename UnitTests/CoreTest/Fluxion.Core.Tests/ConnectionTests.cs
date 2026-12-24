@@ -259,7 +259,7 @@ internal static partial class Program
             ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.NotMarked" }""", "call", "marked [Connectable]"),
             ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "Old.Thing.Open", "with": {"a":[1 ,2]} }""", "call", "no code here has a part"),
             ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "speed": "fast" } }""", "with/speed", "a number"),
-            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "haste": 1 } }""", "with/haste", "takes no"),
+            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "haste": 1 } }""", "with/haste", "takes no \"haste\", but speed"),
             ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Count" }""", "with/points", "has to be given"),
             ($$"""{ "on": "Scored", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "speed": { "from": "Points" } } }""", "with/speed", "is int"),
             ("""{ "on": "Timer.Timeout", "to": "somewhere", "call": "Timer.Stop" }""", "to", "the UUID"),
@@ -462,6 +462,7 @@ internal static partial class Program
         byte[] Text(string beside) => Encoding.UTF8.GetBytes($$"""{ "uuid": "{{ButtonUuid}}", "name": "Button"{{beside}} }""");
         const string One = """, "connections": [ { "on": "Timer.Timeout", "call": "Some.Game.Open" } ]""", Two = """, "connections": [ { "on": "Timer.Timeout", "call": "Some.Game.Close" }, { "on": "Timer.Timeout", "call": "Some.Game.Open", "once": true } ]""";
         var button = Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{Encoding.UTF8.GetString(Text(""))}} ] }"""), options)[0];
+        Check(!world.TryGetModule<SceneConnections>(out _), "a world without connections has nothing of them");
         IReadOnlyList<SceneConnection> Rows() => world.ModuleOrAdd<SceneConnections>().Of(button);
         Check(Scene.Follow(world, button.Id, Text(""), Text(One), options) is not null && Rows() is [{ Call: "Some.Game.Open" }], "a connection written into the text is there");
         Check(Scene.Follow(world, button.Id, Text(One), Text(Two), options) is not null && Rows() is [{ Call: "Some.Game.Close" }, { Once: true }], "a change of the list");
