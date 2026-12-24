@@ -3,32 +3,42 @@
 // groups whose names begin with it.
 using System.Diagnostics;
 using Fluxion.Plugins.Kernel.Tests;
+using Fluxion.Plugins.Kernel.Tests.Shared;
 
 (string Name, Action<Checks> Run)[] groups =
 [
     ("cards", CardTests.Run),
     ("order", OrderTests.Run),
+    ("rows", HostTests.Run),
+    ("faults", FaultTests.Run),
+    ("speed", SpeedTests.Run),
 ];
+bool Wanted(string name) => args.Length == 0 || name.StartsWith(args[0], StringComparison.Ordinal);
+
 var watch = Stopwatch.StartNew();
 var checks = new Checks();
-foreach (var (name, run) in groups)
+try
 {
-    if (args.Length > 0 && !name.StartsWith(args[0], StringComparison.Ordinal)) continue;
-    var (before, since) = (checks.Passed, watch.ElapsedMilliseconds);
-    try
+    foreach (var (name, run) in groups)
     {
-        run(checks);
+        if (!Wanted(name)) continue;
+        var since = watch.ElapsedMilliseconds;
+        try
+        {
+            run(checks);
+        }
+        finally
+        {
+            Toys.Clear();
+            Editor.Take();
+        }
+        Console.WriteLine($"  {name} in {watch.ElapsedMilliseconds - since} ms");
     }
-    catch (Exception error)
-    {
-        Console.Error.WriteLine($"{name}: {error}");
-        return 1;
-    }
-    finally
-    {
-        Toys.Clear();
-    }
-    Console.WriteLine($"  {name}: {checks.Passed - before} checks in {watch.ElapsedMilliseconds - since} ms");
 }
-Console.WriteLine($"Fluxion.Plugins.Kernel: {checks.Passed} checks passed");
-return 0;
+catch (Exception error)
+{
+    Console.Error.WriteLine(error);
+    return 1;
+}
+Console.WriteLine($"Fluxion.Plugins.Kernel: {checks.Passed} checks passed in {watch.Elapsed.TotalSeconds:0.0} s");
+return checks.Passed > 0 ? 0 : 1;

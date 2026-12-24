@@ -4,12 +4,14 @@ namespace Fluxion.Plugins.Kernel.Tests;
 /// <summary>Counts what holds and ends the run at what does not.</summary>
 sealed class Checks
 {
-    public int Passed { get; private set; }
+    private int _passed;
+
+    public int Passed => _passed;
 
     public void That(bool condition, string what)
     {
         if (!condition) throw new InvalidOperationException("check failed: " + what);
-        Passed++;
+        Interlocked.Increment(ref _passed);
     }
 
     public void Same<T>(T found, T wanted, string what) =>

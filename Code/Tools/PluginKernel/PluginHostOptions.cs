@@ -1,9 +1,39 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Plugins.Kernel;
 
+public sealed record PluginHostOptions
+{
+    /// <summary>Where plugins are looked for. A plugin found twice is taken from the earlier place.</summary>
+    public IReadOnlyList<PluginFolder> Folders { get; init; } = [];
+    public PluginChoices Choices { get; init; } = new();
+}
+
 /// <summary>A place plugins are looked for in: a plugin's own folder, or one with plugins up to two folders deep, as the
 /// installed ones lie by id and version.</summary>
 /// <param name="FromSource">Its plugins are being written: they are loaded from memory, so that no build finds its DLL held
-/// and Windows does not look each new one over first, and they may be reloaded.</param>
+/// and Windows does not look each new one over first, and newer code can take the place of theirs.</param>
 /// <param name="Ours">Its plugins come with the program.</param>
 public sealed record PluginFolder(string Path, bool FromSource, bool Ours);
+
+/// <summary>Something that went wrong in a plugin.</summary>
+/// <param name="Doing">What it was doing, as "starting".</param>
+/// <param name="Fault">The first time it did.</param>
+/// <param name="Times">How often it did.</param>
+public sealed record PluginProblem(string PluginId, string Doing, Exception Fault, int Times);
+
+/// <summary>A fault of a plugin as text. The exception itself would hold the plugin's code in memory after it is gone.</summary>
+public sealed class PluginFaultException(Exception fault) : Exception(fault.Message)
+{
+    private readonly string _all = fault.ToString();
+
+    public override string? StackTrace { get; } = fault.StackTrace;
+
+    public override string ToString() => _all;
+}
+
+/// <summary>No plugin gives what was asked for.</summary>
+/// <param name="brokenPlugin">The one that would, and failed.</param>
+internal sealed class ServiceMissingException(string message, string? brokenPlugin) : InvalidOperationException(message)
+{
+    public string? BrokenPlugin { get; } = brokenPlugin;
+}
