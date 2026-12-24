@@ -94,6 +94,7 @@ and runs them side by side: those that what you changed since the last push can 
 
 ```bash
 dotnet run --project Code/Tools/RunTests -c Release                  # what your changes reach
+dotnet run --project Code/Tools/RunTests -c Release -- --near        # the short ones of them, between two steps
 dotnet run --project Code/Tools/RunTests -c Release -- all           # everything, before a push
 dotnet run --project Code/Tools/RunTests -c Release -- --failed      # what failed the last time
 dotnet run --project Code/Tools/RunTests -c Release -- --only 3D --groups toon,decals
@@ -101,8 +102,9 @@ dotnet run --project Code/Tools/RunTests -c Release -- --only 3D --groups toon,d
 
 It follows the references between the projects, so a change to the 3D physics runs the tests of what is built
 on it alone. A change to the 3D renderer is drawn on Direct3D 12, and on Vulkan, Direct3D 11 and the processor
-too where shaders or the way to the graphics card changed; `all` always runs those. `--list` only says what
-would run. One alone:
+too where shaders or the way to the graphics card changed; `all` always runs those. `--near` runs a few groups of
+the 3D renderer's tests and those `--groups` names, leaves out the long runs whose own files did not change, and says
+what it left out. `--list` only says what would run. One alone:
 
 ```bash
 dotnet run --project UnitTests/CoreTest/Fluxion.Core.Tests -c Release
