@@ -36,6 +36,15 @@ public static class SceneParts
         return names;
     }
 
+    /// <summary>All that an entity has, as the object a scene would have for it if it stood there by itself: its name, whether it is on, its
+    /// groups, each component with all its fields, its scripts and what is kept beside them. What an instance is made of is told so, as no
+    /// scene's text has it. A script kept as its text names others as its own file does.</summary>
+    public static string All(Entity entity)
+    {
+        if (!entity.IsAlive) throw new ArgumentException("the entity is not alive", nameof(entity));
+        return Written(entity.World, null, writesAll: false, writer => writer.WriteAllOf(entity.Id));
+    }
+
     /// <summary>As <see cref="Get"/>, with every field, and whether it is switched on.</summary>
     internal static string? GetAll(Entity entity, string component)
     {
