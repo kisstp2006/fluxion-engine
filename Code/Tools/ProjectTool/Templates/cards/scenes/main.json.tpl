@@ -36,7 +36,7 @@
       "uuid": "3b9d51e4-77c2-4f13-8a60-5d21f0001003",
       "parent": "3b9d51e4-77c2-4f13-8a60-5d21f0001002",
       "name": "Cards",
-      "Control": { "width": { "mode": "fixed", "value": 532 } },
+      "Control": { "width": { "mode": "fixed", "value": 540 } },
       "BoxContainer": { "direction": "horizontal", "wrap": true, "separation": 12, "wrap_separation": 12 }
     },
     { "uuid": "3b9d51e4-77c2-4f13-8a60-5d21f0000001", "parent": "3b9d51e4-77c2-4f13-8a60-5d21f0001003", "name": "Card 1", "instance": "{{Asset:scenes/card.json}}" },
