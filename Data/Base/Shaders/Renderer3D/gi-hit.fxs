@@ -106,7 +106,9 @@ private vec3 hit_colour;
 // The light of a surface at p facing n before any bounce, in nits: of the lights that reach it, and what it gives off.
 vec3 hit_direct(vec3 p, vec3 n, float owner, float voxel) {
     hit_colour = hit_albedo(owner, p);
-    return hit_colour * hit_irradiance(p, n, voxel) * inverse_pi + hit_emitted;
+    // What scatters nothing, a bare metal or a black picture, asks no light for what it would not show.
+    bool scatters = max(hit_colour.r, max(hit_colour.g, hit_colour.b)) > 0.0;
+    return scatters ? hit_colour * hit_irradiance(p, n, voxel) * inverse_pi + hit_emitted : hit_emitted;
 }
 
 // The light a ray along dir brings back from where it met a surface at p, in a field of `voxel` voxels, its probes'
