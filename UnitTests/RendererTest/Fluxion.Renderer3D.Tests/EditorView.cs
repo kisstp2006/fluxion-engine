@@ -365,6 +365,8 @@ static class EditorView
         var behind = world.Spawn(new Transform3D { Position = -view.Placed.Position, Scale = new Vector3(2) }, MeshInstance3D.Of(box));
         var ray = view.RayThrough(new Vector2(Width, Height) / 2, Width, Height)!.Value;
         var met = new List<Picked3D>();
+        var sorted = picker.Ready(world, ray.From, ray.Along);
+        check(sorted.Wait(TimeSpan.FromSeconds(10)) && picker.Ready(world, ray.From, ray.Along).IsCompleted, $"{path}: the meshes a ray could meet are sorted beside the game, and once");
         picker.PickAt(world, ray.From, ray.Along, met);
         check(met.Count == 2 && met[0].Distance < met[1].Distance && met[1].Entity == behind, $"{path}: a ray meets what it goes through, the nearest first");
         check(Vector3.Dot(met[0].Normal, ray.Along) < 0 && MathF.Abs(MathF.Max(MathF.Abs(met[0].Point.X), MathF.Max(MathF.Abs(met[0].Point.Y), MathF.Abs(met[0].Point.Z))) - 0.5f) < 0.01f,
