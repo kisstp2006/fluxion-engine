@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Project;
 using Fluxion.Graph.Compiler;
@@ -43,7 +44,8 @@ public sealed class DevelopmentRun : IDisposable
     private FileSystemWatcher? _watcher;
     private Thread? _builder;
     private readonly Dictionary<string, ProjectCompiler> _compilers = new(StringComparer.OrdinalIgnoreCase);
-    private bool _gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved, _disposed;
+    private bool _gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved, _idsChanged, _disposed;
+    private GameApplication? _application;
     private long _changedAt;
 
     private DevelopmentRun(string folder)
@@ -136,6 +138,7 @@ public sealed class DevelopmentRun : IDisposable
 
     private void Joined(GameApplication application)
     {
+        _application = application;
         if (OperatingSystem.IsWindows() && application.Window is { } window && _gameAssembly is not null)
             (_icons ??= new DevelopmentIcons(_gameAssembly)).Apply(window.NativeHandle);
         Scripting.CSharp.Attach(application);
@@ -153,22 +156,33 @@ public sealed class DevelopmentRun : IDisposable
         _output is { } output && Path.Combine(output, name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll") is var path
             && File.Exists(path) ? NativeLibrary.Load(path) : 0;
 
-    /// <summary>Watches the project's C# files; each change is built after the files stay quiet.</summary>
+    /// <summary>Watches the project's C# files and the ids of its assets; each change is built after the files stay quiet.</summary>
     public void Watch()
     {
         if (_watcher is not null) return;
-        _watcher = new FileSystemWatcher(ProjectFolder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName };
+        _watcher = new FileSystemWatcher(ProjectFolder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName };
         _watcher.Changed += (_, change) => FileChanged(change.FullPath, change.ChangeType);
-        _watcher.Created += (_, change) => FileChanged(change.FullPath, change.ChangeType);
+        _watcher.Created += (_, change) => Came(change.FullPath);
         _watcher.Deleted += (_, change) => FileChanged(change.FullPath, change.ChangeType);
         _watcher.Renamed += (_, change) =>
         {
             FileChanged(change.OldFullPath, WatcherChangeTypes.Deleted);
-            FileChanged(change.FullPath, WatcherChangeTypes.Created);
+            Came(change.FullPath);
         };
         _watcher.EnableRaisingEvents = true;
         _builder = new Thread(BuildChanges) { IsBackground = true, Name = "fluxion run: builds" };
         _builder.Start();
+    }
+
+    /// <summary>A file is there that was not, or a folder: of what is in one that was moved, Windows tells nothing.</summary>
+    private void Came(string path)
+    {
+        if (ProjectCompiler.IsBuilt(Path.GetRelativePath(ProjectFolder, Path.Combine(path, "any")))) return;
+        try
+        {
+            foreach (var file in Directory.Exists(path) ? Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories) : [path]) FileChanged(file, WatcherChangeTypes.Created);
+        }
+        catch (Exception gone) when (gone is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>A file of the project's that was written, made, taken away or renamed: what the next build takes.
@@ -183,6 +197,16 @@ public sealed class DevelopmentRun : IDisposable
             lock (_guard)
             {
                 if (change != WatcherChangeTypes.Deleted) _graphsChanged.Add(Path.GetFullPath(path));
+                _changedAt = Stopwatch.GetTimestamp();
+            }
+            _changed.Set();
+            return;
+        }
+        if (extension.Equals(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_guard)
+            {
+                _idsChanged = true;
                 _changedAt = Stopwatch.GetTimestamp();
             }
             _changed.Set();
@@ -223,13 +247,18 @@ public sealed class DevelopmentRun : IDisposable
     /// <summary>Builds, on this thread, what changed since the last build; <see cref="LoadBuilt"/> then loads it.</summary>
     public void BuildPending()
     {
-        bool game, plugins, restore, moved;
+        bool game, plugins, restore, moved, ids;
         lock (_guard)
         {
-            (game, plugins, restore, moved) = (_gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved);
-            _gameChanged = _pluginsChanged = _projectFileChanged = _sourcesMoved = false;
+            (game, plugins, restore, moved, ids) = (_gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved, _idsChanged);
+            _gameChanged = _pluginsChanged = _projectFileChanged = _sourcesMoved = _idsChanged = false;
             _graphsReady.UnionWith(_graphsChanged);
             _graphsChanged.Clear();
+        }
+        if (ids)
+        {
+            TakeAssets();
+            (game, plugins) = (game || TakesIds(_game), plugins || TakesIds(_plugins));
         }
         if (plugins && PluginsModule != 0)
         {
@@ -250,6 +279,27 @@ public sealed class DevelopmentRun : IDisposable
         }
         if (game) Build(_game, GameModule, restore, moved);
     }
+
+    /// <summary>An asset was renamed, came or went: the running game finds it where it is now, and the projects whose code
+    /// names assets are given the <c>.uid</c> files there are now. The folder is gone through here, on the building thread.</summary>
+    private void TakeAssets()
+    {
+        try
+        {
+            if (_application?.Files.Assets is { } assets) assets.Take(new AssetDatabase(assets.ProjectRoot, assets.OverlayRoot).List());
+            foreach (var (project, compiler) in _compilers)
+                if (ProjectCompiler.EndingsTaken(File.ReadAllText(project)) is { Count: > 0 } endings)
+                    compiler.TakeFiles(null, [.. GameCode.FilesIn(ProjectFolder, endings).Select(file => file.FullName)]);
+        }
+        catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
+        {
+            // Files still come and go: whoever moves them is not done, and the next change looks again.
+            Log.Warning($"the assets could not be followed: {gone.Message}");
+        }
+    }
+
+    private static bool TakesIds(string project) =>
+        File.Exists(project) && ProjectCompiler.EndingsTaken(File.ReadAllText(project)).Contains(AssetDatabase.UidExtension);
 
     /// <summary>Builds a project, in this process unless MSBuild is needed, and hands the build to the C# runtime:
     /// loaded by <see cref="LoadBuilt"/> when <paramref name="load"/>, otherwise taken by the reload of the project

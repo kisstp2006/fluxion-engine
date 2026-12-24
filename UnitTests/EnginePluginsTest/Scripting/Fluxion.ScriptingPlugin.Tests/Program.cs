@@ -39,6 +39,11 @@ void Check(bool condition, string what)
     checks++;
 }
 
+if (args is ["assets"])
+{
+    AssetRun.Run(Check);
+    return;
+}
 if (args is ["bench", "graph"])
 {
     GraphBench();
