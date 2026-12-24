@@ -66,6 +66,8 @@ public sealed record ExportResult(ExportOutcome Outcome)
     public IReadOnlyList<NamedPlace> Missing { get; init; } = [];
     /// <summary>Paths into the project's folder on this computer, which no other computer has.</summary>
     public IReadOnlyList<NamedPlace> OnlyHere { get; init; } = [];
+    /// <summary>Whether the project's secret settings are in the copy, where whoever has it can read them.</summary>
+    public bool HasSecrets { get; init; }
     /// <summary>Engine plugins the game's projects are built with and the project file leaves off. They are in the copy,
     /// as the program loads what it was built with; taking the reference out of the C# project leaves them out.</summary>
     public IReadOnlyList<string> UnusedPlugins { get; init; } = [];

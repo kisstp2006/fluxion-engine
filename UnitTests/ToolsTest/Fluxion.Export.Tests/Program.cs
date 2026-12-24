@@ -119,6 +119,7 @@ void CopiesWhatAGameReads(string project, string program, string copy)
     Check(result.Bytes == files.Where(file => file != "fluxion-export.json").Sum(file => new FileInfo(Path.Combine(copy, file)).Length), "it knows its size");
     Check(result.Program == Path.Combine(copy, "Night Flight.exe") && File.ReadAllText(result.Program) == "a program", "the program is called as the game is");
     Check(result is { WithRuntime: false, Runtime: "Microsoft.NETCore.App 10.0.0" }, "it says which .NET it needs");
+    Check(result.HasSecrets, "it says that the secret settings are in the copy");
     Check(result is { Missing: [], OnlyHere: [] }, "nothing is missing: " + string.Join(", ", result.Missing));
     Check(steps.Distinct().SequenceEqual([ExportStep.Reading, ExportStep.Copying, ExportStep.Checking]), "it tells its steps in order");
 
