@@ -379,6 +379,8 @@ internal static partial class Program
         ResourcesLoaded();
         ResourcesInTheBackground();
         ImportsRead();
+        FilesLaidOver();
+        ResourcesReadAgain();
         PluginsRegistered();
         PluginsStarted();
         TransformChanges();

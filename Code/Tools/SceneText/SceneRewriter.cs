@@ -7,7 +7,8 @@ namespace Fluxion.SceneText;
 
 /// <summary>Changes one value in an entity's text, and leaves every byte it need not touch. What is added looks like
 /// what stands beside it.</summary>
-internal readonly struct SceneRewriter(string newLine)
+/// <param name="isOfEntity">Whether new parts are put where the engine writes them in an entity, rather than behind the last.</param>
+internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
 {
     /// <summary>When more items than this come or go at once, a value is written anew as a whole: putting them in one by
     /// one would take long.</summary>
@@ -63,7 +64,7 @@ internal readonly struct SceneRewriter(string newLine)
                 if (int.TryParse(names[inner], out _)) throw new ArgumentException($"{path}: there is no list {names[inner - 1]} yet; give the whole list");
                 value = [.. "{ "u8, .. Key(names[inner]), .. ": "u8, .. value, .. " }"u8];
             }
-            return Add(text, items, name, value, depth == 0 ? PlaceOfPart(items, name) : items.All.Count);
+            return Add(text, items, name, value, isOfEntity && depth == 0 ? PlaceOfPart(items, name) : items.All.Count);
         }
     }
 
@@ -177,6 +178,67 @@ internal readonly struct SceneRewriter(string newLine)
         return text;
     }
 
+    /// <summary>Puts an item of the list at a path to another place in it, with the comments about it; every other byte of the items
+    /// stays.</summary>
+    /// <param name="to">Its place afterwards.</param>
+    public byte[] MoveItem(byte[] text, int start, string path, int from, int to)
+    {
+        if (!SceneSyntax.TryFind(text, start, SceneSyntax.Split(path), out var holder) || SceneSyntax.ItemsAt(text, holder.ValueStart) is not { IsList: true } items)
+            throw new ArgumentException($"{path} is no list here");
+        var count = items.All.Count;
+        if (from < 0 || from >= count || to < 0 || to >= count) throw new ArgumentException($"{path}: the list has {count} items, and none goes from {from} to {to}");
+        if (from == to) return text;
+        var (first, last) = (Math.Min(from, to), Math.Max(from, to));
+        if (!Enumerable.Range(first, last - first + 2).Any(gap => SceneGaps.HasComment(text.AsSpan(items.EndBefore(gap)..items.StartOf(gap)))))
+        {
+            // Without comments the gaps stay as they are, and only the items between them change places.
+            var order = Enumerable.Range(first, last - first + 1).Where(index => index != from).ToList();
+            order.Insert(to - first, from);
+            var moved = new List<byte>(items.All[last].ValueEnd - items.All[first].Start);
+            for (var place = first; place <= last; place++)
+            {
+                if (place > first) moved.AddRange(text.AsSpan(items.EndBefore(place)..items.All[place].Start));
+                moved.AddRange(text.AsSpan(items.All[order[place - first]].Start..items.All[order[place - first]].ValueEnd));
+            }
+            return [.. text.AsSpan(..items.All[first].Start), .. moved, .. text.AsSpan(items.All[last].ValueEnd..)];
+        }
+
+        var item = items.All[from];
+        ReadOnlySpan<byte> before = text.AsSpan(items.EndBefore(from)..item.Start), after = text.AsSpan(item.ValueEnd..items.StartOf(from + 1));
+        var (above, behind, own) = (SceneGaps.NotesAbove(before), SceneGaps.NotesBehind(after), SceneGaps.SeparatorOf(before));
+        byte[] body = [.. above, .. text.AsSpan(item.ValueStart..item.ValueEnd)];
+        text = RemoveAt(text, items, from);
+        items = SceneSyntax.ItemsAt(text, holder.ValueStart)!;
+        count--;
+
+        var gap = text.AsSpan(items.EndBefore(to)..items.StartOf(to));
+        var separator = SeparatorAt(text, items, to);
+        // A comment ends with its line, so where there is one the item comes on a line of its own.
+        if ((above.Length > 0 || behind.Length > 0 || SceneGaps.NotesBehind(gap).Length > 0) && !SceneGaps.HasLineBreak(separator))
+            separator = SceneGaps.HasLineBreak(own) ? own : [.. _newLine, .. IndentAt(text, holder.ValueStart)];
+        var (gapBefore, gapAfter) = SceneGaps.ForNewItem(gap, separator, to > 0, to < count, behind);
+        if (!own.AsSpan().SequenceEqual(separator)) body = Fit(body, SceneGaps.HasLineBreak(separator) ? SceneGaps.IndentOf(separator) : IndentAt(text, items.EndBefore(to)));
+        return [.. text.AsSpan(..items.EndBefore(to)), .. gapBefore, .. body, .. gapAfter, .. text.AsSpan(items.StartOf(to)..)];
+    }
+
+    /// <summary>Gives the field at a path another key, in its place and with its value as it is; the text as it is when there is no
+    /// such field.</summary>
+    public static byte[] RenameKey(byte[] text, int start, string path, string newKey)
+    {
+        var names = SceneSyntax.Split(path);
+        if (names.Length > 1)
+        {
+            if (!SceneSyntax.TryFind(text, start, names.AsSpan(..^1), out var holder)) return text;
+            start = holder.ValueStart;
+        }
+        if (SceneSyntax.ItemsAt(text, start) is not { } items || items.IndexOf(names[^1]) < 0 || names[^1] == newKey) return text;
+        if (items.IsList) throw new ArgumentException($"{path} is an item of a list, which has no key");
+        if (items.IndexOf(newKey) >= 0) throw new ArgumentException($"{path} cannot be called {newKey}, as there is one already");
+        // A key may be there twice. From the last, so that the places of those before stay right.
+        foreach (var item in items.All.Where(item => item.Name == names[^1]).Reverse()) text = [.. text.AsSpan(..item.Start), .. Key(newKey), .. text.AsSpan(item.KeyEnd..)];
+        return text;
+    }
+
     /// <summary>Gives a value's lines the indent of the place they come to, and the file's line breaks.</summary>
     public byte[] Fit(byte[] value, ReadOnlySpan<byte> indent)
     {
@@ -239,13 +301,11 @@ internal readonly struct SceneRewriter(string newLine)
     {
         var (count, start) = (items.All.Count, items.EndBefore(index));
         var gap = text[start..items.StartOf(index)];
-        // The first item may stand on the line of the bracket, so where there is another, that one shows the way.
-        var neighbour = index > 1 || index == count ? index - 1 : index;
-        var separator = count == 0 ? " "u8 : SceneGaps.SeparatorOf(text[items.EndBefore(neighbour)..items.StartOf(neighbour)]);
+        var separator = SeparatorAt(text, items, index);
         var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, index < count);
         if (gap.IsEmpty && count == 0) after = [(byte)' '];
         var indent = SceneGaps.HasLineBreak(separator) ? SceneGaps.IndentOf(separator) : IndentAt(text, start);
-        byte[] colon = [.. count == 0 ? ": "u8 : ColonOf(text, items.All[neighbour])];
+        byte[] colon = [.. count == 0 ? ": "u8 : ColonOf(text, items.All[NeighbourOf(items, index)])];
         var added = new List<byte>();
         foreach (var (name, value) in values)
         {
@@ -254,6 +314,18 @@ internal readonly struct SceneRewriter(string newLine)
             added.AddRange(Fit(value, indent));
         }
         return (before, added, after);
+    }
+
+    /// <summary>The item that shows how one put in at a place is written. The first may stand on the line of the bracket, so where there
+    /// is another, that one shows the way.</summary>
+    private static int NeighbourOf(SceneItems items, int index) => index > 1 || index == items.All.Count ? index - 1 : index;
+
+    /// <summary>What sets an item put in at a place apart from the one before.</summary>
+    private static byte[] SeparatorAt(ReadOnlySpan<byte> text, SceneItems items, int index)
+    {
+        if (items.All.Count == 0) return [(byte)' '];
+        var neighbour = NeighbourOf(items, index);
+        return SceneGaps.SeparatorOf(text[items.EndBefore(neighbour)..items.StartOf(neighbour)]);
     }
 
     private static byte[] RemoveAt(byte[] text, SceneItems items, int index)
