@@ -72,7 +72,7 @@
        what is put into the assembly and what is copied beside it. -->
   <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true'">
     <ItemGroup>
-      <_FluxionBeside Include="@(None);@(Content)" Condition="'%(CopyToOutputDirectory)' != '' and '%(CopyToOutputDirectory)' != 'Never'" />
+      <_FluxionBeside Include="@(None->HasMetadata('CopyToOutputDirectory'));@(Content->HasMetadata('CopyToOutputDirectory'))" />
       <_FluxionBeside Include="$(ApplicationIcon);$(ApplicationManifest);$(Win32Resource)" />
     </ItemGroup>
     <WriteLinesToFile File="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'fluxion-compile.txt'))"

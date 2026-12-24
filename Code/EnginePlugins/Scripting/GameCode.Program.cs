@@ -23,9 +23,9 @@ internal sealed partial class GameCode
     /// project itself makes it whole, or where it was not made.</summary>
     public string? Program() => _projects[^1].Compiler is { } game && !NeedsMSBuild() && IsProgramWhole() ? game.OutputPath : null;
 
-    /// <summary>Whether the program is to be built anew, for a file of the engine or one that lies beside the program is another
-    /// by now. The next compile has MSBuild do so.</summary>
-    public bool WantsProgram() => _isProgramWanted = _projects[^1].Compiler is not null && !NeedsMSBuild() && !IsProgramWhole();
+    /// <summary>Whether a program that is not whole can be made so by building it anew, as when a file of the engine or one that lies
+    /// beside the program is another by now. The next compile has MSBuild do so.</summary>
+    public bool WantsProgram() => _isProgramWanted = _projects[^1].Compiler is not null && !NeedsMSBuild();
 
     private string ProgramFile => Path.Combine(codeFolder, "program.txt");
 
@@ -63,8 +63,10 @@ internal sealed partial class GameCode
     private List<FileInfo> ProgramSources()
     {
         var made = _projects.Select(project => project.Compiler).OfType<ProjectCompiler>().Select(compiler => compiler.Made).ToList();
-        var folders = Uses.Select(used => EngineFolderOf(used.Project, made)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
-        return [.. folders.SelectMany(folder => FilesIn(folder, _ => true)), .. made.SelectMany(parts => parts.Beside).Select(file => new FileInfo(file))];
+        var folders = Uses.Where(used => used.Project.Length > 0).Select(used => EngineFolderOf(used.Project, made)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
+        // What the build itself made there, as the program's starter, is none of what it is made of.
+        var ownFolder = Path.GetFullPath(codeFolder) + Path.DirectorySeparatorChar;
+        return [.. folders.SelectMany(folder => FilesIn(folder, _ => true)), .. made.SelectMany(parts => parts.Beside).Where(file => !file.StartsWith(ownFolder, StringComparison.OrdinalIgnoreCase)).Select(file => new FileInfo(file))];
     }
 
     /// <summary>The folder of the engine, or of the one of its libraries, that a project lies in; null for another's.</summary>
