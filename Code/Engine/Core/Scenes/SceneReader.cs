@@ -192,6 +192,26 @@ public sealed partial class SceneReader
         while (NextField(ref from)) beside.Read(reader, entity.Id, ref from);
     }
 
+    /// <summary>Reads the fields of a script on no entity.</summary>
+    internal static unsafe void ReadFields(GameWorld world, Script script, ReadOnlySpan<byte> json)
+    {
+        const string Source = "a script";
+        fixed (byte* whole = json)
+        {
+            var reader = new SceneReader(world, new SceneLoadOptions(), Source, [], []) { _whole = whole, _length = json.Length };
+            try
+            {
+                var from = new Utf8JsonReader(json, Options);
+                from.Read();
+                while (NextField(ref from)) reader.ReadField(ref from, script.ScriptType, script);
+            }
+            catch (JsonException wrong)
+            {
+                throw new SceneException($"{Source}: {wrong.Message}");
+            }
+        }
+    }
+
     private unsafe void PointAt(byte* whole, int length)
     {
         _whole = whole;
