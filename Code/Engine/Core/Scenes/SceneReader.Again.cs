@@ -39,7 +39,7 @@ public sealed partial class SceneReader
             if (had && !CanReadOver(member.Name, old, member.Value, isInstance)) return null;
         }
         foreach (var name in gone)
-            if (name is Scene.UuidKey or Scene.InstanceKey || isInstance && name is not Scene.ParentKey || SceneBeside.Find(name) is not null) return null;
+            if (name is Scene.UuidKey or Scene.InstanceKey || isInstance && name is not Scene.ParentKey) return null;
 
         fixed (byte* whole = now)
         {
@@ -102,6 +102,7 @@ public sealed partial class SceneReader
                 return;
         }
         if (SceneComponents.Find(name) is { } component && MayUse(component.Type)) component.Remove(World.Entities, entity);
+        else if (SceneBeside.Find(name) is { } beside && MayUse(beside.GetType())) beside.TakeOff(World, entity);
         else if (World.TryGetModule<SceneKept>(out var kept)) kept.Drop(entity, name);
     }
 

@@ -523,6 +523,7 @@ public sealed class SceneLayers : WorldModule
         layer.WasOn = World.Tree.IsEnabled(entity) || layer.State == LayerState.Making && layer.WasOn;
         foreach (var component in SceneComponents.All)
             if (!SceneReader.IsOfOutline(component.Name)) component.Remove(World.Entities, entity);
+        foreach (var beside in SceneBeside.All) beside.TakeOff(World, entity);
         foreach (var script in layer.Entity.Scripts.ToList()) script.Remove();
         foreach (var group in World.Tree.GroupsOf(entity).ToArray())
             if (Array.IndexOf(layer.Groups, group) < 0) World.Tree.RemoveFromGroup(entity, group);

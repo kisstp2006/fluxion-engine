@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
+
+namespace Fluxion.Core.Scenes;
+
+/// <summary>A message a connection hears, and the assembly's part of the API that describes it.</summary>
+internal sealed record ConnectionMessage(ApiEvent Event, ScriptApiPart Part);
+
+/// <summary>A method a connection calls: a script's, or a component's, which takes the entity it is on first.</summary>
+internal sealed record ConnectionMethod(string Part, string Name, ApiParameter[] Parameters, ScriptApiPart? Described)
+{
+    public ScriptType? Script { get; init; }
+    public ScriptAnswer? Answer { get; init; }
+    /// <summary>The component the entity must have; null for a method of the entity itself.</summary>
+    public ApiComponent? Component { get; init; }
+    public ApiFunction? Function { get; init; }
+}
+
+/// <summary>Finds messages, methods and types by the names a scene gives them, in the tables the generators wrote. What was
+/// found is kept: many entities say the same.</summary>
+internal sealed class ConnectionNames
+{
+    private const string EntityClass = "Entity";
+
+    private readonly Dictionary<string, ConnectionMessage> _messages = [];
+    private readonly Dictionary<string, ConnectionMethod> _methods = [];
+
+    /// <summary>Lets go of what was found: the code it is of is about to be replaced.</summary>
+    public void Forget()
+    {
+        _messages.Clear();
+        _methods.Clear();
+    }
+
+    public ConnectionMessage? FindMessage(string name, out string wrong)
+    {
+        wrong = "";
+        if (_messages.TryGetValue(name, out var known)) return known;
+        ConnectionMessage? found = null;
+        foreach (var part in ScriptApiParts.All)
+            foreach (var message in part.Events)
+            {
+                if (message.Name != name) continue;
+                if (found is not null)
+                {
+                    wrong = $"{found.Part.Assembly} and {part.Assembly} both have a message \"{name}\", and which is meant is not known: one needs another name";
+                    return null;
+                }
+                found = new(message, part);
+            }
+        if (found is null) wrong = $"no code here has a message \"{name}\"";
+        else _messages[name] = found;
+        return found;
+    }
+
+    public ConnectionMethod? FindMethod(string call, out string wrong)
+    {
+        if (_methods.TryGetValue(call, out var known))
+        {
+            wrong = "";
+            return known;
+        }
+        var dot = call.LastIndexOf('.');
+        if (dot <= 0)
+        {
+            wrong = $"\"{call}\" is no part and its method, as \"Timer.Start\"";
+            return null;
+        }
+        var found = FindMethod(call[..dot], call[(dot + 1)..], out wrong);
+        if (found is not null) _methods[call] = found;
+        return found;
+    }
+
+    private static ConnectionMethod? FindMethod(string part, string name, out string wrong)
+    {
+        wrong = "";
+        if (ScriptTypes.Find(part) is { } script)
+        {
+            if (script.Answer(name) is { } answer) return new(part, name, answer.Parameters, PartOf(script.Type)) { Script = script, Answer = answer };
+            wrong = $"{part} has no method \"{name}\" marked [Connectable]";
+            return null;
+        }
+        var component = SceneComponents.Find(part);
+        if (component is null && part != EntityClass)
+        {
+            wrong = $"no code here has a part \"{part}\"";
+            return null;
+        }
+        var described = PartOf(component?.Type ?? typeof(World.Entity));
+        var held = component is null ? null : Array.Find(described?.Components ?? [], each => each.Component == component.Type);
+        var className = component is null ? EntityClass : held?.Name;
+        var methods = Array.Find(described?.Classes ?? [], each => each.Name == className)?.Methods ?? [];
+        if (Array.Find(methods, method => method.Name == name) is { } function) return new(part, name, function.Parameters, described) { Component = held, Function = function };
+        wrong = $"{part} has no method \"{name}\" in the scripting API";
+        return null;
+    }
+
+    private static ScriptApiPart? PartOf(Type type) => ScriptApiParts.Of(type.Assembly.GetName().Name ?? "");
+
+    /// <summary>An enum or a record by its name, sought first where what names it is described.</summary>
+    public static ApiType? FindType(string name, ScriptApiPart? near)
+    {
+        if (near is not null && Array.Find(near.Types, type => type.Name == name) is { } type) return type;
+        foreach (var part in ScriptApiParts.All)
+            if (Array.Find(part.Types, each => each.Name == name) is { } found) return found;
+        return null;
+    }
+}
