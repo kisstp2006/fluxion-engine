@@ -55,16 +55,19 @@ internal sealed class SolverAttempt
     private void StandIn(PluginCard card)
     {
         if (!IsOn(card)) return;
-        foreach (var replaced in card.StandsInFor.Keys.Where(id => id != card.Id))
+        string[] places = [.. card.StandsInFor.Keys.Where(id => id != card.Id)];
+        // It takes all the places or none: with one of them it would run beside the plugin that has the other.
+        if (places.FirstOrDefault(_standInFor.ContainsKey) is { } taken)
         {
-            if (_standInFor.TryGetValue(replaced, out var first))
-                _states.TryAdd(card.Id, new(PluginStatus.Replaced, $"{card.Title} stands in for {Title(replaced)}, as {first.Title} does already.", [first.Id]));
-            else
-            {
-                _standInFor[replaced] = card;
-                if (_cards.TryGetValue(replaced, out var original))
-                    _states.TryAdd(replaced, new(PluginStatus.Replaced, $"{original.Title} is replaced by {card.Title}.", [card.Id]));
-            }
+            var first = _standInFor[taken];
+            _states.TryAdd(card.Id, new(PluginStatus.Replaced, $"{card.Title} stands in for {Title(taken)}, as {first.Title} does already.", [first.Id]));
+            return;
+        }
+        foreach (var replaced in places)
+        {
+            _standInFor[replaced] = card;
+            if (_cards.TryGetValue(replaced, out var original))
+                _states.TryAdd(replaced, new(PluginStatus.Replaced, $"{original.Title} is replaced by {card.Title}.", [card.Id]));
         }
     }
 
