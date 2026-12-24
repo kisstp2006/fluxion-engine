@@ -243,11 +243,24 @@ internal static partial class Program
         {
             var root = stats.RootElement;
             Check(root.GetProperty("fluxion_frame_stats").GetInt32() == FrameStats.FormatVersion && root.GetProperty("frames").GetInt32() == 3
-                  && root.GetProperty("work_ms").GetProperty("max").GetDouble() > 0 && root.GetProperty("slowest").GetArrayLength() == 3,
+                  && root.GetProperty("work_ms").GetProperty("max").GetDouble() > 0 && root.GetProperty("slowest").GetArrayLength() == 3
+                  && root.GetProperty("allocated_bytes").GetProperty("max").GetDouble() >= 0 && root.GetProperty("collections").GetInt32() >= 0,
                   "a report of what each frame cost, every frame of a run too short to leave a warm-up out");
         }
         Check(Fluxion.Core.Graphics.GraphicsDevice.VerticalSync.Value == false, "this run's frames do not wait for the screen");
         Fluxion.Core.Graphics.GraphicsDevice.VerticalSync.Reset();
+        const int TakenBytes = 100_000;
+        var taking = new FrameStats(report, 1);
+        taking.Add(default);
+        // Longer than there is room for, which the frames must not be charged with.
+        taking.Add(default);
+        var taken = new byte[TakenBytes];
+        GC.Collect();
+        taking.Add(default);
+        GC.KeepAlive(taken);
+        taking.Add(default);
+        Check(taking.Frames is [_, { AllocatedBytes: 0 }, { AllocatedBytes: >= TakenBytes and < TakenBytes * 2, Collections: >= 1 }, { AllocatedBytes: 0 }],
+              $"each frame's memory and collections are its own, without the report's own room: {string.Join(", ", taking.Frames.ToArray())}");
         var spread = FrameStats.Spread.Of([5, 1, 4, 2, 3, 100, 6, 7, 8, 9]);
         Check(Math.Abs(spread.Mean - 14.5) < 1e-9 && spread.P50 == 6 && spread.P95 == 100 && spread.Max == 100,
               "the spread of a frame's times: the mean, the middle, the slow ones, the slowest");
