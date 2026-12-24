@@ -37,6 +37,8 @@ var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
 var waitAtMost = TimeSpan.FromMinutes(10);
+// A constructor that overflows the stack tells each call before it ends, which takes a busy computer longer than a tool waits.
+var patience = TimeSpan.FromSeconds(8);
 var work = Directory.CreateTempSubdirectory("Égi út ");
 try
 {
@@ -47,7 +49,7 @@ try
     File.WriteAllText(bad, BadCode);
     File.WriteAllText(Path.Combine(root, "Game", "Where.cs"), WhereCode);
     EndsWithItsStarter(root);
-    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
+    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions { Patience = patience }))
     {
         if (Environment.GetEnvironmentVariable("FLUXION_TEST_SHOW") is not null) worker.Changed += () => Said($"{worker.State} {string.Join(", ", worker.Problems)}");
         Constructors(worker);
@@ -63,7 +65,7 @@ try
         LaterEnd(worker);
         ProjectFile(worker);
     }
-    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
+    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions { Patience = patience }))
         Check(Part(worker, "Meadow.Guard").Fields.Count == 2, "another worker knows at once what the last one knew");
     Console.WriteLine($"Fluxion code worker: {checks} checks passed");
 
@@ -71,7 +73,7 @@ try
     {
         Settle(worker);
         Check(worker.State == CodeWorkerState.Ready && worker.Problems.Count == 0, "scripts that cannot be made are no errors of the code: " + string.Join("\n", worker.Problems));
-        Check(Part(worker, "Meadow.Guard") is { IsScript: true, OfTheGame: true, Doc: "Walks to and fro.", Fault: null, Raises: [{ Name: "Noticed" }], Fields: [{ Key: "Speed", Default: "3" }, { Key: "Mood", Default: "\"alert\"" }] }, "a script is described");
+        Check(Part(worker, "Meadow.Guard") is { IsScript: true, OfTheGame: true, Doc: "Walks to and fro.", Fault: null, Raises: [{ Name: "Noticed" }], Fields: [{ Key: "Speed", Default: "3" }, { Key: "Mood", Default: "\"alert\"" }] }, "a script is described: " + JsonSerializer.Serialize(Part(worker, "Meadow.Guard")));
         Check(Part(worker, "Meadow.Post") is { IsScript: false, OfTheGame: true } && Part(worker, "Transform3D") is { OfTheGame: false }, "a component, and the engine's");
         Check(Part(worker, "Meadow.Endless") is { Fault: "its constructor did not return", Fields: [{ Key: "Kept", Default: null }] }, "one that never returns: " + Part(worker, "Meadow.Endless").Fault);
         Check(Part(worker, "Meadow.Deep").Fault == "ended the program", "one that overflows the stack: " + Part(worker, "Meadow.Deep").Fault);
