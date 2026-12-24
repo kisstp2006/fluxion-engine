@@ -22,7 +22,8 @@ internal static class JsonFile
             var message = error.Message.Split(" LineNumber:")[0];
             throw new PluginCardException(file, error.LineNumber is { } line ? $"line {line + 1}: {message}" : message);
         }
-        catch (FormatException error) when (error is not PluginCardException)
+        // The second is what .NET throws for a text with half a character in it, as "\ud800".
+        catch (Exception error) when (error is FormatException and not PluginCardException or InvalidOperationException)
         {
             throw new PluginCardException(file, error.Message);
         }
