@@ -38,7 +38,8 @@ public sealed class SceneGenerator : IIncrementalGenerator
         "FXCORE003", "A component no scene can hold", "{0} is left out of scenes: {1}",
         "Fluxion.Core", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    private sealed record Described(string TypeName, string Name, string? Read, string? Write, string Extra, string Fields, string? Problem, Location? Where);
+    private sealed record Described(string TypeName, string Name, string? Read, string? Write, string Extra, string Hints, string Fields, string Former,
+        string? Problem, Location? Where);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -76,8 +77,9 @@ public sealed class SceneGenerator : IIncrementalGenerator
         var writing = new Writing(StableNumber(typeName));
         WriteFields(writing, type, "value", "defaults", snakeCase, compare: true, depth: 0);
         return writing.Problem != null
-            ? new Described(typeName, name, null, null, "", "", writing.Problem, where)
-            : new Described(typeName, name, writing.Read.ToString(), writing.Write.ToString(), writing.Extra.ToString(), ListFields(type, snakeCase), null, where);
+            ? new Described(typeName, name, null, null, "", "", "", "", writing.Problem, where)
+            : new Described(typeName, name, writing.Read.ToString(), writing.Write.ToString(), writing.Extra.ToString(), ApiGenerator.HintsOf(type) ?? "null",
+                            ListFields(type, snakeCase), FormerNames.Joined(type), null, where);
     }
 
     /// <summary>The component's fields for an inspector, each as a scene keys it (a struct saved as several keys by all
@@ -88,8 +90,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
         foreach (var field in Fields(type))
         {
             var name = NameOf(field);
-            var savedAs = SavedAs(field);
-            var key = savedAs is { Count: > 0 } ? string.Join(", ", savedAs) : snakeCase ? SnakeCase(name) : name;
+            var key = string.Join(", ", KeysOf(field, snakeCase));
             var hints = ApiGenerator.HintsOf(field.AssociatedSymbol ?? field) ?? "global::Fluxion.Core.Scripting.FieldHints.None";
             fields.Append(", new ").Append(Scenes).Append("SceneField(").Append(Literal(key)).Append(", ").Append(Literal(name)).Append(", typeof(")
                   .Append(TypeOf(field.Type)).Append("), ").Append(hints).Append(')');
@@ -136,6 +137,9 @@ public sealed class SceneGenerator : IIncrementalGenerator
         return names.Count == 0 ? null : names;
     }
 
+    /// <summary>What a scene keys a field by: its [SavedAs] names, or its own.</summary>
+    private static IReadOnlyList<string> KeysOf(IFieldSymbol field, bool snakeCase) => SavedAs(field) ?? [snakeCase ? SnakeCase(NameOf(field)) : NameOf(field)];
+
     /// <summary>An expression that is a <c>ref</c> to <paramref name="field"/> of <paramref name="owner"/>: the field
     /// itself when code can write it, else an accessor the generated class declares.</summary>
     private static string Access(Writing writing, IFieldSymbol field, string owner, bool readOnlyOwner)
@@ -162,6 +166,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
             writing.Problem ??= "it nests too deeply";
             return;
         }
+        var keys = Fields(type).SelectMany(field => KeysOf(field, snakeCase)).ToList();
         foreach (var field in Fields(type))
         {
             if (writing.Problem != null) return;
@@ -186,13 +191,14 @@ public sealed class SceneGenerator : IIncrementalGenerator
                 foreach (var part in Fields(parts))
                 {
                     var key = savedAs[at++];
-                    WriteValue(writing, part.Type, key, Access(writing, part, readTarget, false), Access(writing, part, writeSource, true),
+                    WriteValue(writing, part.Type, key, $"json.ValueTextEquals({Literal(key)}u8)", Access(writing, part, readTarget, false), Access(writing, part, writeSource, true),
                                writeDefault == null ? null : Access(writing, part, writeDefault, true), snakeCase, depth + 1);
                 }
                 continue;
             }
-            var saved = savedAs is { Count: 1 } ? savedAs[0] : snakeCase ? SnakeCase(fieldName) : fieldName;
-            WriteValue(writing, field.Type, saved, readTarget, writeSource, writeDefault, snakeCase, depth + 1);
+            var saved = KeysOf(field, snakeCase)[0];
+            var isAt = FormerNames.IsAt(saved, field.AssociatedSymbol ?? field, snakeCase, keys);
+            WriteValue(writing, field.Type, saved, isAt, readTarget, writeSource, writeDefault, snakeCase, depth + 1);
         }
     }
 
@@ -213,20 +219,21 @@ public sealed class SceneGenerator : IIncrementalGenerator
     };
 
     /// <summary>One value: read from the scene into <paramref name="target"/>, written from <paramref name="source"/>
-    /// unless it is <paramref name="defaults"/>'s, or always when there are none to hold it against.</summary>
-    private static void WriteValue(Writing writing, ITypeSymbol type, string key, string target, string source, string? defaults, bool snakeCase, int depth)
+    /// unless it is <paramref name="defaults"/>'s, or always when there are none to hold it against. <paramref name="isAt"/> is
+    /// the condition that the reader is at its key.</summary>
+    private static void WriteValue(Writing writing, ITypeSymbol type, string key, string isAt, string target, string source, string? defaults, bool snakeCase, int depth)
     {
         var keyText = Literal(key);
         var read = writing.Read;
         var write = writing.Write;
-        read.Append("        if (json.ValueTextEquals(").Append(keyText).Append("u8)) { json.Read(); ");
+        read.Append("        if (").Append(isAt).Append(") { json.Read(); ");
         string? differs = null;
         if (Scalar(type) is { } scalar)
         {
             read.Append(target).Append(" = reader.").Append(scalar).Append("(ref json, ").Append(keyText).AppendLine("); return true; }");
             if (defaults != null) differs = $"{source} != {defaults}";
-            var call = scalar == "Boolean" ? "WriteBoolean" : "WriteNumber";
-            Guarded(write, differs, $"writer.Json.{call}({keyText}, {source});");
+            var call = scalar is "Single" or "Double" ? "Number" : scalar == "Boolean" ? "Json.WriteBoolean" : "Json.WriteNumber";
+            Guarded(write, differs, $"writer.{call}({keyText}, {source});");
             return;
         }
         var display = type.OriginalDefinition.ToDisplayString();
@@ -249,10 +256,8 @@ public sealed class SceneGenerator : IIncrementalGenerator
         if (named.TypeKind == TypeKind.Enum)
         {
             var names = $"Members{writing.Number}_{writing.Locals++}";
-            var members = named.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue)
-                               .OrderBy(member => System.Convert.ToInt64(member.ConstantValue)).Select(member => Literal(SnakeCase(member.Name)));
-            writing.Extra.Append("    private static readonly string[] ").Append(names).Append(" = [").Append(string.Join(", ", members)).AppendLine("];");
-            read.Append(target).Append(" = (").Append(TypeOf(type)).Append(")reader.Member(ref json, ").Append(keyText).Append(", ").Append(names).AppendLine("); return true; }");
+            var others = FormerNames.DeclareMembers(writing.Extra, names, named);
+            read.Append(target).Append(" = (").Append(TypeOf(type)).Append(")reader.Member(ref json, ").Append(keyText).Append(", ").Append(names).Append(others).AppendLine("); return true; }");
             if (defaults != null) differs = $"{source} != {defaults}";
             Guarded(write, differs, $"writer.Member({keyText}, (long){source}, {names});");
             return;
@@ -285,10 +290,10 @@ public sealed class SceneGenerator : IIncrementalGenerator
                 .Append(items).Append('[').Append(index).Append("++] = reader.").Append(item).Append("(ref json, ").Append(keyText).AppendLine("); else json.Skip();")
                 .AppendLine("            return true;")
                 .AppendLine("        }");
-            var call = item == "Boolean" ? "WriteBooleanValue" : "WriteNumberValue";
+            var call = item is "Single" or "Double" ? "Number" : item == "Boolean" ? "Json.WriteBooleanValue" : "Json.WriteNumberValue";
             var last = defaults == null ? $"{length}"
                 : $"{Scenes}SceneValues.End({readSpan}, global::System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref {Unsafe}.As<{TypeOf(type)}, {TypeOf(element)}>(ref {Unsafe}.AsRef(in {defaults})), {length}))";
-            Guarded(write, differs, $"{{ var all = {readSpan}; writer.Json.WriteStartArray({keyText}); for (var at = 0; at < {last}; at++) writer.Json.{call}(all[at]); writer.Json.WriteEndArray(); }}");
+            Guarded(write, differs, $"{{ var all = {readSpan}; writer.Json.WriteStartArray({keyText}); for (var at = 0; at < {last}; at++) writer.{call}(all[at]); writer.Json.WriteEndArray(); }}");
             return;
         }
         if (named.SpecialType != SpecialType.None)
@@ -344,6 +349,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
     {
         var components = all.Where(component => component != null).Select(component => component!).GroupBy(component => component.TypeName).Select(group => group.First()).ToList();
         if (components.Count == 0) return;
+        FormerNames.Check(output, components.Select(component => (component.TypeName, component.Former, component.Where)));
         var source = new StringBuilder();
         source.AppendLine("// <auto-generated/> by Fluxion.Core.Generators: how a scene holds each component.");
         source.AppendLine("#pragma warning disable CS8618, CS0649");
@@ -362,7 +368,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
                 continue;
             }
             source.Append("        ").Append(Scenes).Append("SceneComponents.Add<").Append(component.TypeName).Append(">(").Append(Literal(component.Name))
-                  .Append(", new ").Append(component.TypeName).Append("(), Read").Append(number).Append(", Write").Append(number).Append(component.Fields).AppendLine(");");
+                  .Append(", new ").Append(component.TypeName).Append("(), Read").Append(number).Append(", Write").Append(number).Append(", ").Append(component.Hints).Append(component.Fields).AppendLine(");");
             number++;
         }
         source.AppendLine("    }");

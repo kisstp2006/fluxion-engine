@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Fluxion.Core.Project;
+using Fluxion.Plugins.Scripting;
 
 // Run the actual CLI outside the engine and the games, like a build agent would. FLUXION_TEST_STARTERS names the starters
 // made and run, apart by commas; all of them where it is not set.
@@ -16,20 +17,20 @@ try
 {
     (int Expected, string[] Command)[] wrong =
     [
-        (2, ["new", "--unknown"]), (2, ["run", "--unknown"]), (2, ["api", "--unknown"]), (2, ["api", "--out"]),
-        (2, ["api", "--out", "a.json", "--out", "b.json"]), (1, ["api", "missing"]), (1, ["run", "missing"]), (2, ["new", "Test", "--engine"]),
+        (2, ["new", "--unknown"]), (2, ["run", "--unknown"]), (2, ["describe", "--unknown"]), (2, ["describe", "--out"]),
+        (2, ["describe", "--out", "a.json", "--out", "b.json"]), (1, ["describe", "missing"]), (1, ["run", "missing"]), (2, ["new", "Test", "--engine"]),
         (1, ["new", "Test", "--modules", "missing-module"]),
         (2, ["scene"]), (2, ["scene", "list"]), (2, ["scene", "set", "a.json", "Lamp", "name"]), (1, ["scene", "list", "missing.json"]),
     ];
     var few = new ParallelOptions { MaxDegreeOfParallelism = CommandsAtOnce };
     Parallel.ForEach(wrong, few, each => Invoke(each.Expected, each.Command));
-    Parallel.ForEach(["new", "run", "api", "scene"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
+    Parallel.ForEach(["new", "run", "describe", "scene"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
     Check(!work.EnumerateFileSystemInfos().Any(), "invalid commands wrote files");
 
     var list = Invoke(0, "new", "--list", "--engine", catalog.EngineFolder);
     Check(catalog.Modules.All(m => list.Contains(m.Id)), "missing modules in --list");
-    using var engineApi = JsonDocument.Parse(Invoke(0, "api"));
-    Check(engineApi.RootElement.GetProperty("functions").GetArrayLength() > 0, "empty engine API");
+    using var engineCode = JsonDocument.Parse(Invoke(0, "describe"));
+    Check(engineCode.RootElement.GetProperty("api").GetProperty("functions").GetArrayLength() > 0, "empty engine API");
 
     EditScene();
 
@@ -56,13 +57,13 @@ try
             "--console", "off", "--stats", stats);
         using var report = JsonDocument.Parse(File.ReadAllText(stats));
         Check(report.RootElement.GetProperty("frames").GetInt32() == 3, "game arguments");
-        Said(starter.Id + " made, built and run");
+        var described = Path.Combine(work.FullName, "output " + starter.Id, "code.json");
+        Check(Invoke(0, "describe", folder, "--out", described).Length == 0, "unexpected stdout for --out");
+        var code = CodeDescription.Read(described);
+        Check(code.Problems.Count == 0 && code.Parts.Where(part => part.Fault is null).SelectMany(part => part.Fields).All(field => field.Default is not null), "each part of " + starter.Id + " is described with its defaults");
+        Check(code.Api.Contains("\"functions\""), "its scripting API");
+        Said(starter.Id + " made, built, run and described");
     });
-    var game = Path.Combine(work.FullName, starters[0].Id);
-    var file = Path.Combine(work.FullName, "output", "api.json");
-    Check(Invoke(0, "api", game, "--out", file).Length == 0, "unexpected stdout for --out");
-    using var gameApi = JsonDocument.Parse(File.ReadAllText(file));
-    Check(gameApi.RootElement.GetProperty("functions").GetArrayLength() > 0, "empty game API");
     Console.WriteLine($"Fluxion CLI: {checks} checks passed");
 }
 finally

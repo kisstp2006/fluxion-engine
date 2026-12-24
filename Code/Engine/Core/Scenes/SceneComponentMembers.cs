@@ -12,11 +12,14 @@ public static class SceneComponentMembers<T> where T : unmanaged
 
     internal static ReadMember? Read { get; private set; }
     internal static WriteMembers? Write { get; private set; }
+    internal static SceneField[] Fields { get; private set; } = [];
 
-    /// <summary>Registers the component assembly's reader and writer for its additional fields.</summary>
-    public static void Register(ReadMember read, WriteMembers write)
+    /// <summary>Registers the component assembly's reader and writer for its additional fields, and the
+    /// fields for an inspector, in the order the writer writes them.</summary>
+    public static void Register(ReadMember read, WriteMembers write, params SceneField[] fields)
     {
         Read = read;
         Write = write;
+        Fields = fields;
     }
 }

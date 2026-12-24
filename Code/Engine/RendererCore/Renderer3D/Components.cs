@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
@@ -72,11 +73,11 @@ public struct Camera3D
     public const float UsualFieldOfView = 75 * MathF.PI / 180, UsualNear = 0.05f, UsualFar = 4000;
     public Projection3D Projection;
     /// <summary>Radians, top to bottom.</summary>
-    public float FieldOfView = UsualFieldOfView;
+    [Unit("°")] public float FieldOfView = UsualFieldOfView;
     /// <summary>Metres, top to bottom, for an orthographic camera.</summary>
-    public float Size = 1;
-    public float Near = UsualNear;
-    public float Far = UsualFar;
+    [Unit("m")] public float Size = 1;
+    [Unit("m")] public float Near = UsualNear;
+    [Unit("m")] public float Far = UsualFar;
     public bool Current = true;
     public short Priority;
     /// <summary>The render layers it draws.</summary>
@@ -87,7 +88,7 @@ public struct Camera3D
     /// <summary>The f-number, the shutter's time in seconds and the film's ISO, which an <see cref="Exposure3D"/> of
     /// <see cref="ExposureMode3D.Camera"/> exposes with: the sunny sixteen rule by default.</summary>
     public float Aperture = 16;
-    public float Shutter = 1f / 125;
+    [Unit("s")] public float Shutter = 1f / 125;
     public float Iso = 100;
 
     public Camera3D() { }
@@ -119,14 +120,14 @@ public struct Background3D
 public struct DepthOfField3D
 {
     /// <summary>Metres from the camera.</summary>
-    public float FocusDistance = 10;
+    [Unit("m")] public float FocusDistance = 10;
     /// <summary>The film's height in metres: a full frame's 24 millimetres by default.</summary>
-    public float SensorHeight = 0.024f;
+    [Unit("m")] public float SensorHeight = 0.024f;
     /// <summary>The aperture's blades, three or more, or nought for a round one; and how far they are turned, in radians.</summary>
     public int Blades = 6;
-    public float BladeRotation;
+    [Unit("°")] public float BladeRotation;
     /// <summary>The widest a point blurs, as a share of the picture's height.</summary>
-    [SavedAs("most_blur")] public float MaxBlur = 0.02f;
+    [Range(0, 1)] [SavedAs("most_blur")] public float MaxBlur = 0.02f;
 
     public DepthOfField3D() { }
 }

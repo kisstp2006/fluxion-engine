@@ -25,6 +25,8 @@ public struct FontId : IEquatable<FontId>, ISceneNamed<FontId>
     public static bool operator ==(FontId left, FontId right) => left.Index == right.Index;
     public static bool operator !=(FontId left, FontId right) => left.Index != right.Index;
 
+    static bool ISceneNamed<FontId>.NamesAsset => true;
+
     static FontId ISceneNamed<FontId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         var asset = Graphics2D.AssetIn(reader, ref json, key);

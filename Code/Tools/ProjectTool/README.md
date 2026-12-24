@@ -30,9 +30,9 @@ From the engine folder, with the C# engine's dependencies installed, run the int
 dotnet run --project UnitTests/ToolsTest/Fluxion.ProjectTool.Tests
 ```
 
-The checks use temporary directories. They read the active catalog, preview and create every starter, launch each game without a window and verify API export and failure exit codes.
+The checks use temporary directories. They read the active catalog, preview and create every starter, launch each game without a window and verify the code's description and failure exit codes.
 
-`fluxion run <folder> -- --headless --frames 3` runs a short game check. `fluxion api <folder> --out output/api.json` creates the output directory as needed. Omit `--out` for JSON on stdout. The fingerprint goes to stderr. Outside a game, `fluxion api` exports the engine API.
+`fluxion run <folder> -- --headless --frames 3` runs a short game check. `fluxion describe <folder> --out output/code.json` describes the game's components and scripts, with their fields, defaults, messages and events, and holds the scripting API as its `api` member. It creates the output directory as needed. Omit `--out` for JSON on stdout. Outside a game, `fluxion describe` describes the engine. When the game does not build, its errors go to stderr and into `problems`, and the exit code is 1.
 
 `fluxion scene list <file>` lists a scene's entities, and `fluxion scene set <file> Room/Lamp SpotLight3D/intensity 900` changes one value and leaves the rest of the file as it is, byte for byte. The entity is given by its UUID, its name or a path of names. The value is JSON, so a text needs its quotes: `'"Lamp"'`. In a project, the last ten versions before are in `.fluxion/older`.
 

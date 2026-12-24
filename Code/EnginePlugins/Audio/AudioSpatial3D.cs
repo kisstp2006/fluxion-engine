@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Spatial;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Audio;
@@ -17,12 +18,12 @@ public struct AudioSpatial3D
     private const float LeastDistance = 1e-4f;
 
     /// <summary>Within this many metres it is heard as loud as it is; at twice as many half as loud, and so on.</summary>
-    public float UnitSize = 10;
+    [Unit("m")] public float UnitSize = 10;
     /// <summary>Past this many metres it is not heard at all, fading out over the last tenth of them; 0 is no
     /// limit.</summary>
-    public float MaxDistance;
+    [Unit("m")] public float MaxDistance;
     /// <summary>How far to the side it is panned, from none to all the way.</summary>
-    public float Panning = 1;
+    [Range(0, 1)] public float Panning = 1;
 
     public AudioSpatial3D() { }
 

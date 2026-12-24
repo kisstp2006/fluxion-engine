@@ -403,6 +403,14 @@ internal static partial class Program
         ScriptScenesKeptAndRefused();
         ScriptsMadeOtherwise();
         ScriptsOnInstances();
+        EveryComponentByName();
+        OneFieldGiven();
+        FormerNamesRead();
+        EnumsWithGaps();
+        EveryFieldOfAScript();
+        FormerNamesClaimedTwice();
+        FaultsListed();
+        ReadWithoutCode();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

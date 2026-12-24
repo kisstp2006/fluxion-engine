@@ -30,6 +30,8 @@ public readonly record struct AudioClipId(uint Index) : ISceneNamed<AudioClipId>
 {
     public bool IsNone => Index == 0;
 
+    static bool ISceneNamed<AudioClipId>.NamesAsset => true;
+
     static AudioClipId ISceneNamed<AudioClipId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         var asset = reader.Asset(ref json, key);
@@ -49,6 +51,7 @@ public readonly record struct AudioBusId(byte Index) : ISceneNamed<AudioBusId>
     static AudioBusId ISceneNamed<AudioBusId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         var name = reader.Text(ref json, key);
+        if (name == Sounds.MasterName) return Master;
         if (WorldSounds.Of(reader, key).Buses.TryGet(name, out var bus)) return bus;
         Log.Warning($"no bus is called \"{name}\": what a scene has on it is mixed on the master");
         return Master;
@@ -73,7 +76,7 @@ public struct AudioPlayer
 {
     public AudioClipId Clip;
     /// <summary>0 plays the clip as loud as it is; -6 about half as loud.</summary>
-    public float VolumeDb;
+    [Unit("dB"), Range(Sounds.SilentDb, Sounds.LoudestDb)] public float VolumeDb;
     /// <summary>Above 1 faster and higher, below 1 slower and lower: 2 is an octave up at twice the speed.</summary>
     public float Pitch = 1;
     public AudioBusId Bus;
@@ -86,10 +89,10 @@ public struct AudioPlayer
     /// <summary>Whether it plays - held or not - as of this frame's audio pass, and at once from a play.</summary>
     public bool Playing;
     /// <summary>Seconds into the clip, as of this frame's audio pass.</summary>
-    public float Position;
+    [Unit("s")] public float Position;
     public AudioRequest Request;
     /// <summary>Where a play or a seek asked to go, in seconds.</summary>
-    public float From;
+    [Unit("s")] public float From;
     /// <summary>Whether the audio pass has looked at it yet, and so at <see cref="Autoplay"/>.</summary>
     public bool Started;
     /// <summary>The device's voice playing it, or nought.</summary>
@@ -133,7 +136,7 @@ public struct AudioSpatial2D
     /// <summary>How it falls off: 1 evenly with the distance, more sooner, less later.</summary>
     public float Attenuation = 1;
     /// <summary>How far to the side it is panned, from none to all the way.</summary>
-    public float Panning = 1;
+    [Range(0, 1)] public float Panning = 1;
 
     public AudioSpatial2D() { }
 }
