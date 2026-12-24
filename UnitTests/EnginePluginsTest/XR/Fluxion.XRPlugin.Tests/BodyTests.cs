@@ -17,6 +17,24 @@ internal static class BodyTests
     /// often are, which must not show.</summary>
     private static (HumanoidRig Rig, SkeletonPose Pose) Person()
     {
+        var places = Places();
+        var order = places.Keys.ToList();
+        var bones = new Bone[order.Count];
+        var rig = new HumanoidRig { HipsRest = places[HumanBone.Hips].Place };
+        BoneTransform AtRest(HumanBone bone) => new(places[bone].Place, Quaternion.CreateFromYawPitchRoll((int)bone, 0.3f * (int)bone, 0.1f), Vector3.One);
+        for (var at = 0; at < bones.Length; at++)
+        {
+            var parent = places[order[at]].Parent;
+            var above = parent is { } name ? AtRest(name) : BoneTransform.Identity;
+            bones[at] = new Bone(order[at].ToString(), parent is { } known ? order.IndexOf(known) : -1) { Rest = AtRest(order[at]).RelativeTo(above) };
+            rig.SetBone(order[at], new BonePlace("", order[at].ToString()));
+        }
+        return (rig, new SkeletonPose(new Skeleton(bones), default));
+    }
+
+    /// <summary>Its bones, each with the one it hangs from and its place at rest.</summary>
+    private static Dictionary<HumanBone, (HumanBone? Parent, Vector3 Place)> Places()
+    {
         var places = new Dictionary<HumanBone, (HumanBone? Parent, Vector3 Place)>
         {
             [HumanBone.Hips] = (null, new(0, 0.95f, 0)), [HumanBone.Spine] = (HumanBone.Hips, new(0, 1.05f, 0)),
@@ -31,19 +49,30 @@ internal static class BodyTests
         };
         foreach (var (bone, (parent, place)) in places.ToArray())
             if (HumanBones.MirrorOf(bone) != bone) places[HumanBones.MirrorOf(bone)] = (HumanBones.MirrorOf(parent!.Value), HumanBones.Mirrored(place));
+        return places;
+    }
 
+    /// <summary>The same person as a model's file, of bones alone.</summary>
+    public static string PersonFile()
+    {
+        var places = Places();
         var order = places.Keys.ToList();
-        var bones = new Bone[order.Count];
-        var rig = new HumanoidRig { HipsRest = places[HumanBone.Hips].Place };
-        BoneTransform AtRest(HumanBone bone) => new(places[bone].Place, Quaternion.CreateFromYawPitchRoll((int)bone, 0.3f * (int)bone, 0.1f), Vector3.One);
-        for (var at = 0; at < bones.Length; at++)
+        static string NameOf(HumanBone bone) => char.ToLowerInvariant(bone.ToString()[0]) + bone.ToString()[1..];
+        var nodes = order.Select(bone =>
         {
-            var parent = places[order[at]].Parent;
-            var above = parent is { } name ? AtRest(name) : BoneTransform.Identity;
-            bones[at] = new Bone(order[at].ToString(), parent is { } known ? order.IndexOf(known) : -1) { Rest = AtRest(order[at]).RelativeTo(above) };
-            rig.SetBone(order[at], new BonePlace("", order[at].ToString()));
-        }
-        return (rig, new SkeletonPose(new Skeleton(bones), default));
+            var (parent, place) = places[bone];
+            var at = parent is { } above ? place - places[above].Place : place;
+            var children = string.Join(",", order.Where(other => places[other].Parent == bone).Select(other => order.IndexOf(other)));
+            var hung = children.Length > 0 ? $",\"children\":[{children}]" : "";
+            return FormattableString.Invariant($"{{\"name\":\"{NameOf(bone)}\",\"translation\":[{at.X},{at.Y},{at.Z}]{hung}}}");
+        });
+        var bones = string.Join(",", order.Select(bone => $"\"{NameOf(bone)}\":{{\"node\":{order.IndexOf(bone)}}}"));
+        return """
+            { "asset": { "version": "2.0" }, "extensionsUsed": [ "VRMC_vrm" ], "scene": 0, "scenes": [ { "nodes": [ 0 ] } ],
+              "nodes": [ NODES ], "skins": [ { "joints": [ JOINTS ] } ],
+              "extensions": { "VRMC_vrm": { "specVersion": "1.0", "meta": { "name": "Person", "authors": [ "Test" ], "licenseUrl": "https://vrm.dev/licenses/1.0/" },
+                "humanoid": { "humanBones": { BONES } } } } }
+            """.Replace("NODES", string.Join(",", nodes)).Replace("JOINTS", string.Join(",", Enumerable.Range(0, order.Count))).Replace("BONES", bones);
     }
 
     public static void Run(Action<bool, string> check)
