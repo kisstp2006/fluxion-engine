@@ -434,6 +434,7 @@ internal static partial class Program
         ConnectionsFollow();
         ConnectionsAllocateNothing();
         FaultsListed();
+        WrongScriptsPlayed();
         ReadWithoutCode();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
