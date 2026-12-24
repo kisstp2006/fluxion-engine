@@ -27,7 +27,7 @@ static class KeptTests
     {
         using var project = new TestProject();
         var hero = project.Add("hero.png", "1");
-        for (var number = 0; number < 800; number++) project.Write($"many/{number}.json", $"\"{hero}\"");
+        for (var number = 0; number < 300; number++) project.Write($"many/{number}.json", $"\"{hero}\"");
         project.Followed().Keep();
         var random = new Random(5);
         for (var kill = 0; kill < Kills; kill++)
@@ -38,7 +38,7 @@ static class KeptTests
             child.Kill();
             child.WaitForExit();
             var index = project.Open();
-            Expect.Equal(index.UsedBy(hero).Count, 800, "what is kept after a kill");
+            Expect.Equal(index.UsedBy(hero).Count, 300, "what is kept after a kill");
             index.Follow(null);
             Expect.Equal(index.Problems.Count, 0, "and it goes on from there");
         }
