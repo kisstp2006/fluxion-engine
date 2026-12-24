@@ -14,6 +14,7 @@ public sealed class SceneEntity
     private ReadOnlyMemory<byte> _text;
     private Facts? _facts;
     private Guid[]? _named;
+    private string[]? _parts;
 
     internal SceneEntity(Guid key, ReadOnlyMemory<byte> text)
     {
@@ -32,9 +33,11 @@ public sealed class SceneEntity
 
     /// <summary>The names of what it is made of, in the file's order: its components, <c>scripts</c>, <c>groups</c> and
     /// whatever else is written beside its UUID, parent, name and instance.</summary>
-    public IEnumerable<string> Parts =>
-        SceneSyntax.ItemsAt(_text.Span, Read().Start)!.All.Select(item => item.Name).Distinct()
-            .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance));
+    public IEnumerable<string> Parts => _parts ??=
+    [
+        .. SceneSyntax.ItemsAt(_text.Span, Read().Start)!.All.Select(item => item.Name).Distinct()
+            .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance)),
+    ];
 
     /// <summary>The value at a path such as <c>SpotLight3D/intensity</c> or <c>scripts/0/Health</c>, as the file has it;
     /// null when it is not written there.</summary>
@@ -72,7 +75,7 @@ public sealed class SceneEntity
     internal ReadOnlyMemory<byte> Text
     {
         get => _text;
-        set => (_text, _facts, _named) = (value, null, null);
+        set => (_text, _facts, _named, _parts) = (value, null, null, null);
     }
 
     internal int Start => Read().Start;

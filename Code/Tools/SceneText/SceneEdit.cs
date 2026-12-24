@@ -36,6 +36,17 @@ public sealed class SceneEdit : IDisposable
         Rewrite(target, _rewriter.Set(target.Text.ToArray(), target.Start, path, SceneRewriter.ValueOf(json)));
     }
 
+    /// <summary>Gives several fields of the object at a path at once, and takes away those whose value is null: the same as one
+    /// after the other, but the entity's text is gone over once, as the chunks of a large tile map need it. An object that is
+    /// left with nothing goes too.</summary>
+    /// <param name="path">As <c>cells</c>. It is made where it is not there.</param>
+    public void SetWithin(Guid entity, string path, IReadOnlyList<KeyValuePair<string, string?>> values)
+    {
+        var target = Target(entity, path);
+        Rewrite(target, _rewriter.SetWithin(target.Text.ToArray(), target.Start, path,
+            [.. values.Select(value => new KeyValuePair<string, byte[]?>(value.Key, value.Value is { } json ? SceneRewriter.ValueOf(json) : null))]));
+    }
+
     /// <summary>Takes away a component, a field or an item of a list; nothing when it is not there.</summary>
     public void Remove(Guid entity, string path)
     {
