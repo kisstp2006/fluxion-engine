@@ -358,13 +358,18 @@ public sealed class SceneLayers : WorldModule
     /// <summary>How far a place is from the layer's box, in 3D for a layer that stands in 3D, else in 2D.</summary>
     private float DistanceFrom(LoadedLayer layer, Vector3? at3D, Vector2? at2D)
     {
-        var (entity, said) = (layer.Entity.Id, SaidOf(layer));
+        var (said, stands) = (SaidOf(layer), layer.State == LayerState.Making ? layer.Stands : StandingOf(layer.Entity.Id));
+        if (!stands.IsIn2D) return at3D is { } place ? said.DistanceTo(place, stands.Position, stands.Rotation, stands.Scale) : float.PositiveInfinity;
+        return at2D is not { } flat ? float.PositiveInfinity
+            : (said with { Middle = said.Middle with { Z = 0 } }).DistanceTo(new(flat, 0), stands.Position, stands.Rotation, stands.Scale);
+    }
+
+    private LayerStanding StandingOf(EntityId entity)
+    {
         if (_seen2D.TryPlace(entity, out var position, out var rotation, out var scale))
-            return at2D is not { } flat ? float.PositiveInfinity
-                : (said with { Middle = said.Middle with { Z = 0 } }).DistanceTo(new(flat, 0), new(position, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, rotation), new(scale, 1));
-        if (at3D is not { } place) return float.PositiveInfinity;
-        return _transforms.TryWorldTransform(entity, out var placed) ? said.DistanceTo(place, placed.Position, placed.Rotation, placed.Scale)
-            : said.DistanceTo(place, Vector3.Zero, Quaternion.Identity, Vector3.One);
+            return new(true, new(position, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, rotation), new(scale, 1));
+        return _transforms.TryWorldTransform(entity, out var placed) ? new(false, placed.Position, placed.Rotation, placed.Scale)
+            : new(false, Vector3.Zero, Quaternion.Identity, Vector3.One);
     }
 
     /// <summary>Goes on reading or making the layer until <paramref name="until"/>: whether it is done with.</summary>
@@ -406,6 +411,8 @@ public sealed class SceneLayers : WorldModule
         var entity = layer.Entity.Id;
         // What the game has done with the entity while the layer was away holds over what the file says.
         layer.MovedTo = MovedPlacesOf(layer);
+        // The instance's file may have another place for its root, until the scene's is read over it.
+        (layer.Stands, layer.PlacesBefore) = (StandingOf(entity), PlacesOf(layer));
         layer.IsSwitched = tree.IsEnabled(entity) != layer.WasOn;
         (layer.WasOn, layer.IsOn) = (tree.IsEnabled(entity), tree.IsEnabled(entity));
         layer.State = LayerState.Making;
@@ -466,6 +473,7 @@ public sealed class SceneLayers : WorldModule
             var children = new List<EntityId>();
             foreach (var child in tree.ChildrenOf(entity)) children.Add(child.Id);
             foreach (var child in children) tree.Destroy(child);
+            if (layer.State == LayerState.Making) PutBackPlaces(layer);
             Strip(layer);
             tree.SetEnabled(entity, layer.WasOn);
         }
@@ -477,6 +485,14 @@ public sealed class SceneLayers : WorldModule
         foreach (var link in emptied)
             if (World.Entities.IsAlive(link.Owner)) ReadAgain(link, options);
         layer.Held.LetGo();
+    }
+
+    /// <summary>Stands the entity of a layer that was let go half made where it stood.</summary>
+    private static void PutBackPlaces(LoadedLayer layer)
+    {
+        foreach (var component in PlacesOf(layer).Keys)
+            if (layer.PlacesBefore.TryGetValue(component, out var before)) SceneParts.Set(layer.Entity, component, before);
+            else SceneParts.Remove(layer.Entity, component);
     }
 
     /// <summary>Takes off the layer's entity all that came with the layer.</summary>
