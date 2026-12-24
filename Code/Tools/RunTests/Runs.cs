@@ -37,8 +37,8 @@ sealed class Runs(string engine, string libraries)
         ["Data/Base/Shaders/", "Code/Engine/Core/Graphics/", "Code/Engine/RendererCore/Renderer3D/ShaderLibrary3D.cs", "Code/Engine/RendererCore/Renderer3D/DriverShaders3D.cs",
             "Code/Engine/RendererCore/Renderer3D/RenderGraph"];
     private static readonly string[] CardLibraries = ["fluxion-rhi/", "fluxion-shader/"];
-    /// <summary>What no C# test reads: the documentation, the CI, and the engine as it was in Zig.</summary>
-    private static readonly string[] Untested = [".github/", ".gitignore", ".gitattributes", "LICENSE", "src/", "tests/", "tools/", "examples/", "runtime/", "Scenes/", "build.zig"];
+    /// <summary>What no C# test reads: the documentation, the CI, the benches and what fetches large scenes.</summary>
+    private static readonly string[] Untested = [".github/", ".gitignore", ".gitattributes", "LICENSE", "Code/Tools/Bench/", "Scenes/"];
 
     private readonly Projects _projects = Projects.Of(engine, libraries);
 

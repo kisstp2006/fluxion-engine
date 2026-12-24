@@ -4,7 +4,7 @@
     <AssemblyName>creatures</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="../../../examples/atlas.png" Link="atlas.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="atlas.png" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="$(EngineCode)Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
     <ProjectReference Include="$(EngineCode)EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
   </ItemGroup>

@@ -9,8 +9,8 @@ namespace Fluxion.Export;
 internal static class LicenceFiles
 {
     private const string Folder = "Licences/", List = Folder + "Credits.txt";
-    /// <summary>Parts of the engine that are in no game for a computer: the tools' and those for a browser.</summary>
-    private static readonly string[] NotInGames = ["Code/Tools/", "runtime/web/"];
+    /// <summary>Where the parts of the engine are that no game has: the tools.</summary>
+    private const string NotInGames = "Code/Tools/";
 
     /// <summary>Those a copy with <paramref name="files"/> needs. One too many does no harm, so only what is surely not in
     /// the copy is left out.</summary>
@@ -30,5 +30,5 @@ internal static class LicenceFiles
     }
 
     /// <summary>A part named with no folder is a library beside the program, which is seen to be there or not.</summary>
-    private static bool MayBeIn(string part, HashSet<string> files) => part.Contains('/') ? !Array.Exists(NotInGames, part.StartsWith) : files.Contains(part);
+    private static bool MayBeIn(string part, HashSet<string> files) => part.Contains('/') ? !part.StartsWith(NotInGames, StringComparison.Ordinal) : files.Contains(part);
 }

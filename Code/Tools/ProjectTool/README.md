@@ -24,7 +24,7 @@ Choose an engine with **Change engine** or `fluxion new --engine <folder>`. Othe
 
 ## CLI checks
 
-From the engine folder, with the C# engine's dependencies installed, run the integration checks locally or in a build job.
+From the engine folder, with the engine's dependencies installed, run the integration checks locally or in a build job.
 
 ```sh
 dotnet run --project UnitTests/ToolsTest/Fluxion.ProjectTool.Tests
