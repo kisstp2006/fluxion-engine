@@ -153,7 +153,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         if (headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics)
         {
             world = _surrounded && renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
-            if (world) _vignette.Draw(graphics, headset, application.State!.World.ModuleOrAdd<XrTracking3D>().Vignette);
+            if (world && application.State!.World.ModuleOrAdd<XrTracking3D>() is var tracking) _vignette.Draw(graphics, headset, tracking.Vignette, tracking.Fade);
             if (!_surrounded) _flat.DrawRoom(headset, headset.Floor);
             _flat.DrawScreen(headset);
         }

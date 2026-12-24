@@ -15,8 +15,14 @@ public enum XrMoving : byte { None, Teleport, Walk }
 /// <summary>How a stick turns the player: not at all, by steps, or smoothly.</summary>
 public enum XrTurning : byte { None, Snap, Smooth }
 
+/// <summary>Which way a stick pushed forward walks: where the head looks, or where the moving hand points.</summary>
+public enum XrWalkingWay : byte { Head, Hand }
+
 /// <summary>Moves the play space by the controllers' sticks: beside an <see cref="XrOrigin3D"/>. The player stops at walls,
-/// steps up kerbs and stairs, and never walks off an edge higher than a step.</summary>
+/// steps up kerbs and stairs, and never walks off an edge higher than a step.
+/// <para>With a <see cref="Body"/> the player is that character of the game's own instead, which may fall, jump and ride
+/// what moves, and carries the play space with it. Every distance here is then of the play space, whose scale makes it
+/// longer or shorter in the world.</para></summary>
 [Component(Name = "XrLocomotion3D", SnakeCaseFields = true)]
 public struct XrLocomotion3D
 {
@@ -40,6 +46,16 @@ public struct XrLocomotion3D
     public float BodyRadius = 0.2f;
     /// <summary>The layers whose colliders are floors and walls to the player.</summary>
     public uint CollisionMask = 1;
+
+    /// <summary>Whether walking goes where the head looks or where the moving hand points.</summary>
+    public XrWalkingWay WalkingWay;
+    /// <summary>The entity with the <see cref="CharacterBody3D"/> that carries the play space; none for a play space that
+    /// moves by itself. The stick gives the body its velocity and gravity pulls it, so the game itself only moves it to
+    /// jump, by its velocity, or to put it elsewhere; with <see cref="XrMoving.None"/> the game does all the moving. The body
+    /// follows the head as the player walks about their room, as far as walls let it, and is as tall as they stand, but no
+    /// taller than the game made it. The view goes dark while the head is in a wall. How steep a floor and how high a step
+    /// it takes, and how wide it is, are the body's own.</summary>
+    public EntityId Body;
 
     public XrLocomotion3D() { }
 
@@ -97,6 +113,7 @@ public sealed class MoveXrPlayer3D : GameSystem
     private Transforms3D _transforms = null!;
     private PhysicsWorld3D _physics = null!;
     private TeleportAim3D _aim = null!;
+    private XrCarrier3D _carrier = null!;
     /// <summary>Whether the turning stick is still out from the last snap.</summary>
     private bool _snapped;
 
@@ -106,6 +123,7 @@ public sealed class MoveXrPlayer3D : GameSystem
         _transforms = World.ModuleOrAdd<Transforms3D>();
         _physics = World.ModuleOrAdd<PhysicsWorld3D>();
         _aim = World.ModuleOrAdd<TeleportAim3D>();
+        _carrier = World.ModuleOrAdd<XrCarrier3D>();
     }
 
     protected override void Update()
@@ -114,25 +132,37 @@ public sealed class MoveXrPlayer3D : GameSystem
         {
             if (chunk.Length == 0) continue;
             if (_tracking.Running) Move(chunk.Entities[0], chunk.Column<XrLocomotion3D>(0)[0]);
-            else _aim.Clear();
+            else Rest();
             return;
         }
-        _aim.Clear();
+        Rest();
     }
 
-    private void Move(EntityId origin, in XrLocomotion3D rules)
+    private void Rest()
+    {
+        _aim.Clear();
+        _carrier.LetGo();
+    }
+
+    private void Move(EntityId origin, XrLocomotion3D rules)
     {
         if (!_transforms.TryWorldTransform(origin, out var placed)) return;
         var before = placed;
+        var carried = _carrier.Carry(origin, rules.Body, ref placed);
+        if (carried) rules = _carrier.Fitted(rules);
         var darkened = Turn(rules, ref placed);
-        if (rules.Moving == XrMoving.Walk) darkened |= Walk(rules, ref placed);
-        if (rules.Moving == XrMoving.Teleport && Aim(rules, placed) is { } floor)
+        var walking = rules.Moving == XrMoving.Walk ? Walking(rules, placed, carried && _carrier.Floats) : Vector3.Zero;
+        if (carried && rules.Moving != XrMoving.None) darkened |= _carrier.Walk(walking, ref placed);
+        else if (walking != Vector3.Zero) darkened |= Walk(rules, walking, ref placed);
+        if (rules.Moving == XrMoving.Teleport && Aim(rules, placed, carried ? _carrier.Scale : 1) is { } floor)
         {
-            placed.Position += floor - Feet(rules, placed);
+            if (carried) _carrier.StandAt(floor, ref placed);
+            else placed.Position += floor - Feet(rules, placed);
             _tracking.Buzz(rules.MoveHand, LandBuzz, BuzzSeconds);
             World.EntityOf(origin).Send(new XrLocomotion3D.Teleported(floor));
         }
         if (rules.Moving != XrMoving.Teleport) _aim.Clear();
+        if (carried) _carrier.FollowHead(rules, ref placed);
         if (placed.Position != before.Position || placed.Rotation != before.Rotation) _transforms.TrySetWorld(origin, placed.Position, placed.Rotation);
 
         var wanted = darkened ? rules.Vignette : 0;
@@ -140,7 +170,7 @@ public sealed class MoveXrPlayer3D : GameSystem
         _tracking.Vignette += Math.Clamp(wanted - _tracking.Vignette, -change, change);
     }
 
-    private PlayerSpace3D Space(in XrLocomotion3D rules) => new(_physics, rules.CollisionMask);
+    private PlayerSpace3D Space(in XrLocomotion3D rules) => new(_physics, rules.CollisionMask, _carrier.Body);
 
     /// <summary>Where the head is in the world with the play space at <paramref name="origin"/>.</summary>
     private Vector3 HeadIn(in Transform3D origin) => origin.Apply(_tracking.Head.Position);
@@ -177,8 +207,7 @@ public sealed class MoveXrPlayer3D : GameSystem
         var head = HeadIn(origin);
         // To the right is clockwise seen from above.
         var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -float.DegreesToRadians(degrees));
-        origin.Position = head + Vector3.Transform(origin.Position - head, turn);
-        origin.Rotation = Quaternion.Normalize(turn * origin.Rotation);
+        XrCarrier3D.TurnAbout(head, turn, ref origin);
         return rules.Turning == XrTurning.Smooth;
     }
 
@@ -187,15 +216,23 @@ public sealed class MoveXrPlayer3D : GameSystem
 
     // ---- Walking ------------------------------------------------------------------------------------
 
-    /// <summary>Moves the play space where the stick is pushed, seen from where the head looks. Whether it moved.</summary>
-    private bool Walk(in XrLocomotion3D rules, ref Transform3D origin)
+    /// <summary>The velocity the stick asks for, seen from where the head looks or the hand points: along the floor, or any
+    /// way for a player who <paramref name="floats"/>.</summary>
+    private Vector3 Walking(in XrLocomotion3D rules, in Transform3D origin, bool floats)
     {
         var stick = _tracking.Hand(rules.MoveHand).Stick;
         var push = Past(MathF.Min(stick.Length(), 1));
-        if (push <= 0) return false;
-        var way = Vector3.Transform(Vector3.Normalize(new Vector3(stick.X, 0, -stick.Y)), Turning.Level(origin.Rotation * _tracking.Head.Orientation));
+        if (push <= 0) return Vector3.Zero;
+        var looking = rules.WalkingWay == XrWalkingWay.Hand && _tracking.TryHand(rules.MoveHand, XrHandPose.Aim, out var hand) ? hand : _tracking.Head;
+        var facing = origin.Rotation * looking.Orientation;
+        return Vector3.Transform(Vector3.Normalize(new Vector3(stick.X, 0, -stick.Y)), floats ? facing : Turning.Level(facing)) * (push * rules.WalkSpeed);
+    }
+
+    /// <summary>Moves the play space at <paramref name="velocity"/>. Whether it moved.</summary>
+    private bool Walk(in XrLocomotion3D rules, Vector3 velocity, ref Transform3D origin)
+    {
         var feet = Feet(rules, origin);
-        var step = SlideAlongWalls(rules, feet, HeadIn(origin).Y, way * (push * rules.WalkSpeed * Time.Delta));
+        var step = SlideAlongWalls(rules, feet, HeadIn(origin).Y, velocity * Time.Delta);
         var ahead = Feet(rules, origin with { Position = origin.Position + step });
         var climb = ahead.Y - feet.Y;
         if (step == Vector3.Zero || MathF.Abs(climb) > rules.MaxStepHeight) return false;
@@ -228,8 +265,9 @@ public sealed class MoveXrPlayer3D : GameSystem
 
     // ---- Teleporting --------------------------------------------------------------------------------
 
-    /// <summary>Aims while the stick is pushed forward. As it is let go over a place to stand, that place.</summary>
-    private Vector3? Aim(in XrLocomotion3D rules, in Transform3D origin)
+    /// <summary>Aims while the stick is pushed forward. As it is let go over a place to stand, that place. The
+    /// arc is as many times larger as <paramref name="scale"/> says.</summary>
+    private Vector3? Aim(in XrLocomotion3D rules, in Transform3D origin, float scale)
     {
         var stick = _tracking.Hand(rules.MoveHand).Stick;
         var held = _aim.Aiming ? stick.Length() >= StickLetGo : stick.Y >= StickPushed && stick.Y > MathF.Abs(stick.X);
@@ -244,7 +282,7 @@ public sealed class MoveXrPlayer3D : GameSystem
         _aim.Aiming = true;
         var point = origin.Apply(hand.Position);
         var velocity = Vector3.Transform(-Vector3.UnitZ, origin.Rotation * hand.Orientation) * rules.ArcSpeed;
-        var fall = -Vector3.UnitY * PhysicsWorld3D.DefaultGravity;
+        var fall = -Vector3.UnitY * (PhysicsWorld3D.DefaultGravity * scale);
         _aim.Add(point);
         while (_aim.Arc.Length < TeleportAim3D.MostPoints)
         {
