@@ -265,10 +265,12 @@ public sealed class GraphicsDevice : IDisposable
     private void MakeOffscreen()
     {
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
-        _offscreen = MakeFrameTexture("frame", _windowWidth, _windowHeight);
+        _offscreen = CreatePicture(_windowWidth, _windowHeight, "frame");
     }
 
-    private Texture MakeFrameTexture(string label, uint width, uint height) => Device.CreateTexture(new TextureDesc
+    /// <summary>A texture of <see cref="ColorFormat"/> to draw a picture into and show elsewhere, in a tool's window for one; whoever
+    /// asks for it destroys it.</summary>
+    public Texture CreatePicture(uint width, uint height, string label) => Device.CreateTexture(new TextureDesc
     {
         Dimension = Dimension.D2, Width = width, Height = height, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
     }, label: label);
@@ -279,7 +281,7 @@ public sealed class GraphicsDevice : IDisposable
         if (!_picture.IsNone && (_pictureWidth, _pictureHeight) == (Area.Width, Area.Height)) return;
         ForgetPicture();
         (_pictureWidth, _pictureHeight) = (Area.Width, Area.Height);
-        _picture = MakeFrameTexture("game", _pictureWidth, _pictureHeight);
+        _picture = CreatePicture(_pictureWidth, _pictureHeight, "game");
     }
 
     private void ForgetPicture()

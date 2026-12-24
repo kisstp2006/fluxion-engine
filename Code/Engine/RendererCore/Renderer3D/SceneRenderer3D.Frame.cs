@@ -294,10 +294,10 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>The lux a white wall facing the camera needs to be as bright as the exposure of <paramref name="looksLike"/> is
-    /// set to by hand, or an indoor lamp's for one that follows the light.</summary>
+    /// set to by hand, or, for one that follows the light, about as much as the usual light from everywhere, so that sides show.</summary>
     private static float HeadlampLux(Entity looksLike, in Camera3D lens)
     {
-        const float IndoorLux = 1000, WallShare = 0.8f;
+        const float IndoorLux = 3000, WallShare = 0.8f;
         if (looksLike.IsNone || !looksLike.TryGet<Exposure3D>(out var exposure)) return IndoorLux;
         return exposure.Value.Mode switch
         {

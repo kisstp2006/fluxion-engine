@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Where the things to be outlined are on the picture: each drawn whole, whatever stands before it, as one.
+
+attribute vec3 position_in : 0;
+
+uniform placed : 0 {
+    mat4 place_on_picture;
+}
+
+vertex {
+    position = place_on_picture * vec4(position_in, 1.0);
+}
+
+fragment {
+    target = vec4(1.0);
+}
