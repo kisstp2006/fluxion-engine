@@ -32,6 +32,8 @@ public static class CardMaker
             {
                 var method = plugin.Reader.GetMethodDefinition(handle);
                 CodeAttribute[] ofMethod = [.. plugin.Attributes(method.GetCustomAttributes())];
+                if (ofMethod.Any(attribute => attribute.Is<WrapsAttribute>()) && (method.Attributes.HasFlag(MethodAttributes.Static) || all.Any(attribute => attribute.Is<ServiceAttribute>())))
+                    throw new PluginCardException(dll, $"{type.Name}.{plugin.Reader.GetString(method.Name)} wraps a row, and is to be a method of an object in a class that is no service: its constructor is handed what is wrapped");
                 rows.AddRange(ofMethod.Where(attribute => attribute.IsA<RowAttribute>()).Select(mark => (type, (string?)plugin.Reader.GetString(method.Name), mark, ofMethod)));
             }
         }

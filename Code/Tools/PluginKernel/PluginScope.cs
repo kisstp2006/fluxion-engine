@@ -10,6 +10,8 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     /// <summary>How long its jobs are waited for when it goes.</summary>
     private static readonly TimeSpan JobsMayTake = TimeSpan.FromSeconds(2);
 
+    private static readonly AsyncLocal<bool> Beside = new();
+
     private readonly Lock _guard = new();
     private readonly List<Owned> _things = [];
     private readonly List<(string Title, Task Work)> _jobs = [];
@@ -21,6 +23,9 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     public PluginCard? Card => card;
     public PluginCode? Code => code;
     public IReadOnlyList<PluginScope> BuiltOn => builtOn;
+
+    /// <summary>Whether what runs here is work that a plugin runs beside the window.</summary>
+    public static bool IsBesideWindow => Beside.Value;
 
     /// <summary>Cancelled when it goes.</summary>
     public CancellationToken Stopping => _stop.Token;
@@ -57,7 +62,11 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
         lock (_guard)
         {
             ObjectDisposedException.ThrowIf(_going, this);
-            var job = Task.Run(() => work(_stop.Token));
+            var job = Task.Run(() =>
+            {
+                Beside.Value = true;
+                return work(_stop.Token);
+            });
             _jobs.RemoveAll(each => each.Work.IsCompleted);
             _jobs.Add((title, job));
             job.ContinueWith(failed => host.JobFailed(this, title, failed.Exception!.InnerException!), TaskContinuationOptions.OnlyOnFaulted);
@@ -159,5 +168,6 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
 }
 
 /// <summary>A service that a plugin holds, and how it was made: by which rows, and by which plugins as they were then.</summary>
-/// <param name="UpTo">Where the plugin wraps the service and holds what is inside: the id of the row that wraps.</param>
-internal sealed record ServiceUse(Type Service, string? UpTo, IReadOnlyList<PluginRow> Rows, IReadOnlyList<PluginScope> Givers);
+/// <param name="Service">What the plugin asked for; null where it was handed what one of its rows wraps.</param>
+/// <param name="Wrapping">That row, where it was.</param>
+internal sealed record ServiceUse(Type? Service, PluginRow? Wrapping, IReadOnlyList<PluginRow> Rows, IReadOnlyList<PluginScope> Givers);

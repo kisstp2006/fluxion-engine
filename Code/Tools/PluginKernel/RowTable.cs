@@ -8,23 +8,30 @@ internal sealed class RowTable
 {
     private readonly Dictionary<string, PluginRow> _byId = [];
     private readonly Dictionary<string, string> _replacedBy = [];
+    /// <summary>What each row that wraps is put round. One that replaces such a row has its place here too.</summary>
+    private readonly Dictionary<string, string> _wraps = [];
     private readonly Dictionary<string, List<PluginRow>> _roundIt = [];
+    private readonly HashSet<string> _hidden;
     private readonly PluginRow[] _shown;
 
-    /// <param name="rows">In the order of their plugins: of two that want the same, the first has it.</param>
+    /// <param name="given">In the order of their plugins: of two that want the same, the first has it.</param>
     /// <param name="hidden">The ids of rows that are not to be shown.</param>
-    public RowTable(IReadOnlyList<PluginRow> rows, IEnumerable<string> hidden)
+    public RowTable(IReadOnlyList<PluginRow> given, IEnumerable<string> hidden)
     {
-        foreach (var row in rows)
-            if (!_byId.TryAdd(row.Card.Id, row)) Refuse(row, $"{_byId[row.Card.Id].PluginId} has a row called {row.Card.Id} already");
+        var rows = new List<PluginRow>();
+        foreach (var row in given)
+            if (_byId.TryAdd(row.Card.Id, row)) rows.Add(row);
+            else Refuse(row, $"{_byId[row.Card.Id].PluginId} has a row called {row.Card.Id} already");
         foreach (var row in rows)
             if (row.Card.Replaces is { } replaced) Replace(row, replaced);
+        _hidden = [.. hidden.Select(Standing)];
+        foreach (var row in rows)
+            if (row.Card.Wraps is { } wrapped) _wraps[Standing(row.Card.Id)] = wrapped;
         foreach (var row in rows)
             if (row.Card.Wraps is { } wrapped) Wrap(row, wrapped);
-        var away = hidden.Select(Follow).ToHashSet();
-        _shown = [.. rows.Where(row => _byId[row.Card.Id] == row && row.Card.Wraps is null && !_replacedBy.ContainsKey(row.Card.Id) && !away.Contains(row.Card.Id))
+        _shown = [.. rows.Where(row => !_replacedBy.ContainsKey(row.Card.Id) && !_wraps.ContainsKey(row.Card.Id) && !_hidden.Contains(row.Card.Id))
             .OrderBy(row => int.TryParse(row.Card.Values.GetValueOrDefault("order"), CultureInfo.InvariantCulture, out var place) ? place : 0)];
-        foreach (var giving in _shown.Where(row => row.Card.Kind == ServiceAttribute.Kind).GroupBy(row => row.Card.Values.GetValueOrDefault(ServiceAttribute.GivesValue)).Where(group => group.Key is not null))
+        foreach (var giving in _shown.Where(row => row.Card.Kind == ServiceAttribute.Kind).GroupBy(row => row.Card.Gives).Where(group => group.Key is not null))
             foreach (var second in giving.Skip(1)) Refuse(second, $"{giving.First().PluginId} gives {giving.Key} already, and that one is used");
     }
 
@@ -36,21 +43,28 @@ internal sealed class RowTable
     /// <summary>The row an id leads to, or null where it is not shown.</summary>
     public PluginRow? Find(string id)
     {
-        var last = Follow(id);
+        if (_hidden.Contains(Standing(id))) return null;
+        var last = Inside(id);
         return Array.Find(_shown, row => row.Card.Id == last);
     }
 
     /// <summary>The rows that wrap one, from the inside out.</summary>
     public IReadOnlyList<PluginRow> RoundIt(PluginRow row) => _roundIt.GetValueOrDefault(row.Card.Id) ?? [];
 
+    /// <summary>The rows that one is put round, from the inside out: none for a row that wraps nothing.</summary>
+    public IReadOnlyList<PluginRow> Under(PluginRow row)
+    {
+        var place = Standing(row.Card.Id);
+        if (!_wraps.ContainsKey(place) || Inside(place) is not { } inside || !_byId.TryGetValue(inside, out var original)) return [];
+        return [original, .. RoundIt(original).TakeWhile(round => round.Card.Id != place)];
+    }
+
     private void Refuse(PluginRow row, string why) => Refused.Add((row, why));
 
     private void Replace(PluginRow row, string replaced)
     {
-        if (_byId.TryGetValue(replaced, out var original) && original.Card.Kind != row.Card.Kind)
-            Refuse(row, $"{replaced} is a {original.Card.Kind} and {row.Card.Id} a {row.Card.Kind}, so it cannot take its place");
-        else if (Follow(row.Card.Id) == replaced)
-            Refuse(row, $"{row.Card.Id} and {replaced} want to replace each other");
+        if (_byId.TryGetValue(replaced, out var original) && Unlike(original, row) is { } unlike) Refuse(row, unlike + ", so it cannot take its place");
+        else if (Standing(row.Card.Id) == replaced) Refuse(row, $"{row.Card.Id} and {replaced} want to replace each other");
         else if (!_replacedBy.TryAdd(replaced, row.Card.Id))
         {
             Refuse(row, $"{replaced} is replaced by {_replacedBy[replaced]} already");
@@ -61,24 +75,44 @@ internal sealed class RowTable
 
     private void Wrap(PluginRow row, string wrapped)
     {
-        var inner = Follow(wrapped);
-        // Whose plugin is off: there is nothing to wrap.
-        if (!_byId.TryGetValue(inner, out var original)) return;
-        if (original.Card.Wraps is not null) Refuse(row, $"{row.Card.Id} and {wrapped} want to wrap each other");
-        else if (original.Card.Kind != row.Card.Kind) Refuse(row, $"{wrapped} is a {original.Card.Kind} and {row.Card.Id} a {row.Card.Kind}, so it cannot wrap it");
-        else if (_roundIt.TryGetValue(inner, out var round)) round.Add(row);
-        else _roundIt[inner] = [row];
+        if (Inside(wrapped) is not { } inside) Refuse(row, $"{row.Card.Id} and {wrapped} want to wrap each other");
+        // Else its plugin is off, and there is nothing to wrap.
+        else if (_byId.TryGetValue(inside, out var original))
+        {
+            var place = Standing(row.Card.Id);
+            if (Unlike(original, row) is { } unlike) Refuse(row, unlike + ", so it cannot wrap it");
+            else if (_hidden.Contains(place)) return;
+            else if (_roundIt.TryGetValue(inside, out var round)) round.Add(_byId[place]);
+            else _roundIt[inside] = [_byId[place]];
+        }
     }
 
-    /// <summary>The id of what stands where one is looked for: what replaced it, or what is inside where it wraps.</summary>
-    private string Follow(string id)
+    /// <summary>Why one row cannot do for another, or null where it can.</summary>
+    private static string? Unlike(PluginRow original, PluginRow row)
+    {
+        var (first, second) = (original.Card, row.Card);
+        if (first.Kind != second.Kind) return $"{first.Id} is a {first.Kind} and {second.Id} a {second.Kind}";
+        return first.Kind == ServiceAttribute.Kind && first.Gives != second.Gives ? $"{first.Id} gives {first.Gives} and {second.Id} gives {second.Gives}" : null;
+    }
+
+    /// <summary>The id of what has the place of a row: its own, or that of what replaced it.</summary>
+    private string Standing(string id)
     {
         var passed = new HashSet<string>();
-        while (passed.Add(id))
-        {
-            if (_replacedBy.TryGetValue(id, out var next)) id = next;
-            else if (_byId.TryGetValue(id, out var row) && row.Card.Wraps is { } inner) id = inner;
-        }
+        while (passed.Add(id) && _replacedBy.TryGetValue(id, out var next)) id = next;
         return id;
+    }
+
+    /// <summary>The id of what stands where one is looked for, and within all that wraps it. Null where rows wrap each other
+    /// in a circle.</summary>
+    private string? Inside(string id)
+    {
+        var passed = new HashSet<string>();
+        while (passed.Add(id = Standing(id)))
+        {
+            if (!_wraps.TryGetValue(id, out var inner)) return id;
+            id = inner;
+        }
+        return null;
     }
 }

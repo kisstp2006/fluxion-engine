@@ -12,7 +12,11 @@ static class HostTests
     public static void Run(Checks check)
     {
         Services(check);
+        Handed(check);
         Rows(check);
+        RoundWrappers(check);
+        RoundCommands(check);
+        WrappedService(check);
         SwitchedOff(check);
         Reloaded(check);
         Installed(check);
@@ -85,6 +89,39 @@ static class HostTests
 
     private sealed record Selection(string Name) : ISelection;
 
+    /// <summary>What constructors and methods are handed and called as.</summary>
+    private static void Handed(Checks check)
+    {
+        var folder = Folder("handed");
+        Toys.Plugin("A", """
+            public interface IGives<TThing> { }
+            public sealed class Thing { }
+            [EditorPlugin("a")] public sealed class Plugin : EditorPlugin { }
+            [Service(typeof(IGives<Dictionary<string, Thing[]>>))] public sealed class Generic : IGives<Dictionary<string, Thing[]>> { }
+            [Panel("sizes")] public sealed class Sizes(IGives<Dictionary<string, Thing[]>> gives, int size = 5, string name = "five", Place place = Place.Bottom, Thing thing = null) : Panel
+            {
+                public override string Draw() => $"{gives is not null} {size} {name} {place} {thing is null}";
+            }
+            public sealed class Checking : IDisposable
+            {
+                public void Check(int times) => Editor.Do("wrong");
+                [Command("check", "")] public void Check() => Editor.Do("check");
+                [Command("twice", "")] public void Check(string word) => Editor.Do(word + word);
+                public void Dispose() => Editor.Do("disposed");
+            }
+            """, folder);
+        using var host = Start(folder);
+        check.Same(Draw(host, "a.sizes"), "True 5 five Bottom True", "a service given as a generic interface over a class of the plugin, and values that nobody gives");
+        var once = host.Context.Make<Action>(host.Context.FindRow("a.check")!)!;
+        once();
+        host.Context.Make<Action<string>>(host.Context.FindRow("a.twice")!)!("ha");
+        check.Same(Editor.Take(), "check haha", "of several methods of one name each row calls its own");
+        AllWell(check, host);
+        host.SwitchOff("a");
+        check.Same(Editor.Take(), "disposed disposed", "what was made for a method goes with its plugin");
+        GC.KeepAlive(once);
+    }
+
     private static void Rows(Checks check)
     {
         var folder = Folder("rows");
@@ -140,6 +177,120 @@ static class HostTests
         host.SwitchOff("b");
         check.Same($"{Ids<PanelAttribute>(host)} {Draw(host, "a.tree")} {Draw(host, "f.held")}", "a.tree a.news f.held c(tree) c(one)", "and all is as it was");
         foreach (var (id, state) in host.Order.States) check.That(state.Status is PluginStatus.On or PluginStatus.Off, $"{id}, {state.Reason}");
+    }
+
+    private const string Trees = """
+        [EditorPlugin("a")] public sealed class Plugin : EditorPlugin { }
+        [Panel("tree")] public sealed class Tree : Panel { public override string Draw() => "tree"; }
+        [Service(typeof(ISelection))] public sealed class Selected : ISelection, IDisposable { private string _name = "one"; public string Name => _name; public void Dispose() => _name = "disposed"; }
+        public sealed class Runs { [Command("run", "")] public void Run() => Editor.Do("run"); }
+        """;
+
+    /// <summary>A row that wraps another can be replaced and hidden itself.</summary>
+    private static void RoundWrappers(Checks check)
+    {
+        var folder = Folder("wrappers");
+        Toys.Plugin("A", Trees, folder);
+        static string Round(string id) => $$"""
+            [EditorPlugin("{{id}}")] public sealed class Plugin : EditorPlugin { }
+            [Panel("notes"), Wraps("a.tree")] public sealed class Notes(Panel inner) : Panel { public override string Draw() => "{{id}}(" + inner.Draw() + ")"; }
+            """;
+        Toys.Plugin("B", Round("b"), folder);
+        Toys.Plugin("C", Round("c"), folder);
+        Toys.Plugin("D", """
+            [EditorPlugin("d")] public sealed class Plugin : EditorPlugin { }
+            [Panel("better"), Replaces("b.notes")] public sealed class Better(Panel inner) : Panel { public override string Draw() => "d[" + inner.Draw() + "]"; }
+            """, folder);
+        Toys.Plugin("E", """[EditorPlugin("e"), Hides("b.notes")] public sealed class Plugin : EditorPlugin { }""", folder);
+        Toys.Plugin("F", """
+            [EditorPlugin("f")] public sealed class Plugin : EditorPlugin { }
+            [Panel("alone"), Replaces("b.notes")] public sealed class Alone : Panel { public override string Draw() => "f"; }
+            """, folder);
+        using var host = Start(folder, choices: new() { Off = new HashSet<string> { "d", "e", "f" } });
+        string All() => $"{Ids<PanelAttribute>(host)}: {Draw(host, "a.tree")} {Draw(host, "b.notes")}";
+        check.Same(All(), "a.tree: c(b(tree)) c(b(tree))", "wrapped twice");
+        host.SwitchOn("d");
+        check.Same($"{All()} {Draw(host, "d.better")}", "a.tree: c(d[tree]) c(d[tree]) c(d[tree])", "what replaces one that wraps has its place, and is handed the same");
+        host.SwitchOn("e");
+        check.Same(All(), "a.tree: c(tree) ", "one that wraps and is hidden leaves what is in it, also where it was replaced");
+        host.SwitchOff("d");
+        check.Same(All(), "a.tree: c(tree) ", "or was not");
+        host.SwitchOff("e");
+        host.SwitchOff("c");
+        host.SwitchOn("f");
+        check.Same(All(), "a.tree: f f", "one that replaces does not have to ask for what is in it");
+        NobodyFails(check, host);
+    }
+
+    /// <summary>Commands are wrapped as all else is.</summary>
+    private static void RoundCommands(Checks check)
+    {
+        var folder = Folder("commands");
+        Toys.Plugin("A", Trees, folder);
+        Toys.Plugin("B", """
+            [EditorPlugin("b")] public sealed class Plugin : EditorPlugin { }
+            public sealed class Logged(Action inner) { [Command("log", ""), Wraps("a.run")] public void Log() { Editor.Do("before"); inner(); Editor.Do("after"); } }
+            """, folder);
+        Toys.Plugin("C", """
+            [EditorPlugin("c")] public sealed class Plugin : EditorPlugin { }
+            public sealed class Deaf { [Command("log", ""), Wraps("a.run")] public void Log() => Editor.Do("instead"); }
+            """, folder);
+        using var host = Start(folder);
+        check.Same(string.Join(' ', host.Context.Rows<CommandAttribute>().Select(row => row.Card.Id)), "a.run", "a method that wraps is no row of its own");
+        host.Context.Make<Action>(host.Context.FindRow("a.run")!)!();
+        check.Same(Editor.Take(), "before run after", "a command round another");
+        check.That(host.Order.States["c"] is { Status: PluginStatus.Broken } state && state.Reason.Contains("c.log wraps a.run"), $"one that would swallow it is left out, and it is said: {host.Order.States["c"].Reason}");
+        check.That(host.Problems.Single().PluginId == "c", "and nobody else is off");
+    }
+
+    /// <summary>A service that wraps one, however it is first asked for.</summary>
+    private static void WrappedService(Checks check)
+    {
+        var folder = Folder("wrapped-service");
+        Toys.Plugin("A", Trees, folder);
+        Toys.Plugin("B", """
+            [EditorPlugin("b")] public sealed class Plugin : EditorPlugin { }
+            [Service(typeof(ISelection)), Wraps("a.selected")] public sealed class Selected(ISelection inner) : ISelection
+            {
+                public string Name => "b(" + inner.Name + ")";
+                [Command("say", "")] public void Say() => Editor.Do(Name);
+            }
+            """, folder);
+        using (var host = Start(folder))
+        {
+            host.Context.Make<Action>(host.Context.FindRow("b.say")!)!();
+            check.Same($"{Editor.Take()} {host.Context.Service<ISelection>().Name}", "b(one) b(one)", "by a command on it");
+            AllWell(check, host);
+        }
+        using (var host = Start(folder))
+        {
+            check.That(IsMade(host, "a.selected"), "by its row, as any object");
+            host.Reload("a");
+            check.Same(host.Context.Service<ISelection>().Name, "b(one)", "it does not keep what it wrapped after that was reloaded");
+            AllWell(check, host);
+            Forget(host);
+            check.Same(host.OldCodeHeld, 0, "nor its code");
+        }
+        // A service in the place of one that is asked for by something else would leave that one's users with nothing.
+        Toys.Plugin("D", """
+            [EditorPlugin("d")] public sealed class Plugin : EditorPlugin { }
+            [Service, Replaces("a.selected")] public sealed class Selected : ISelection { public string Name => "d"; }
+            """, folder);
+        using (var host = Start(folder))
+        {
+            check.Same(host.Context.FindService<ISelection>()?.Name, "b(one)", "a service stays that another cannot do for");
+            check.That(host.Problems.Single() is { PluginId: "d" } problem && problem.Fault.Message.Contains("a.selected gives"), "which is said of the one that wanted its place: " + string.Join("; ", host.Problems));
+        }
+    }
+
+    /// <summary>Makes something and lets go of it, so that no frame of a test still holds it.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool IsMade(PluginHost host, string row) => host.Context.Make<object>(host.Context.FindRow(row)!) is not null;
+
+    private static void NobodyFails(Checks check, PluginHost host)
+    {
+        foreach (var (id, state) in host.Order.States) check.That(state.Status is PluginStatus.On or PluginStatus.Off, $"{id}, {state.Reason}");
+        check.Same(string.Join("; ", host.Problems), "", "problems");
     }
 
     private const string Busy = """
@@ -263,6 +414,7 @@ static class HostTests
         using (var host = PluginHost.Start(options))
         {
             check.Same(Draw(host, "acme.named.name"), "1.10.0", "the newest version that this program can serve");
+            check.Same(CodeFile(host), Path.Combine(installed, "1.10.0", "Named", "Named.dll"), "it is loaded from its file, so that Windows' own checks hold and code compiled ahead of time is used");
             host.Reload("acme.named");
             host.SwitchOff("acme.named");
             host.SwitchOn("acme.named");
@@ -271,8 +423,13 @@ static class HostTests
             AllWell(check, host);
         }
         using (var host = PluginHost.Start(options with { Folders = [new(written, FromSource: true, Ours: false), .. options.Folders, new(Folder("nowhere"), false, false)] }))
+        {
             check.Same(Draw(host, "acme.named.name"), "0.1.0", "an earlier place wins, and one that is not there is no fault");
+            check.Same(CodeFile(host), "", "one being written is loaded from memory, so that no build finds its file held");
+        }
         var order = PluginHost.Look(options);
         check.Same(order.Started.Single().Version.ToString(), "1.10.0", "the same can be looked at with nothing run");
+
+        static string CodeFile(PluginHost host) => host.Context.Make<Panel>(host.Context.FindRow("acme.named.name")!)!.GetType().Assembly.Location;
     }
 }

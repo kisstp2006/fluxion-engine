@@ -58,7 +58,8 @@ public sealed class ReplacesAttribute(string row) : Attribute
     public string Row { get; } = row;
 }
 
-/// <summary>On a row or service: it is put round that one, which its constructor is handed.</summary>
+/// <summary>On a row or service: it is put round that one, which its constructor is handed. For a method it is the
+/// constructor of its class, <c>class Logged(Action inner)</c>.</summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = false)]
 public sealed class WrapsAttribute(string row) : Attribute
 {

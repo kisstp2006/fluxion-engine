@@ -52,12 +52,34 @@ static class FaultTests
                 File.Delete(Path.Combine(host.Order.Started.First(card => card.Id == "acme.bad").Folder, "Bad.dll"));
                 host.Context.Make<Panel>(host.Context.FindRow("acme.user.user")!);
             }, PluginStatus.DllMissing, "Bad.dll");
+        One(check, "a library of machine code that is gone", """
+            [EditorPlugin("acme.bad")] public sealed class Plugin : EditorPlugin { [System.Runtime.InteropServices.DllImport("speech")] public static extern void Speak(); }
+            [Service] public sealed class Given { }
+            """, host => { }, PluginStatus.DllMissing, "speech.dll", problems: 0, change: folder =>
+            {
+                var library = Path.Combine(folder, "speech.dll");
+                File.WriteAllText(library, "");
+                CardMaker.Make(Path.Combine(folder, "Bad.dll")).Write(Path.Combine(folder, PluginCard.FileName));
+                File.Delete(library);
+            });
+        One(check, "an exception that throws itself", """
+            [EditorPlugin("acme.bad")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => throw new Worse(); }
+            public sealed class Worse : Exception { public override string Message => throw new Exception("no message"); public override string ToString() => throw new Exception("no text"); }
+            [Service] public sealed class Given { }
+            """, host => { }, PluginStatus.Broken, "Worse");
         LettingGo(check);
         Wrapping(check);
         TryAgain(check);
         Tangled(check);
+        ReplacerFails(check);
+        GiverMended(check);
+        AskedWrongly(check);
+        CommandOnBadService(check);
         UnreadableCard(check);
+        TornWhileReloading(check);
         OnItsThread(check);
+        BesideTheWindow(check);
+        WhileItCloses(check);
     }
 
     /// <summary>Starts a plugin that fails beside one that needs it and one that does not.</summary>
@@ -180,18 +202,148 @@ static class FaultTests
         check.That(host.Problems.Single().Fault.Message.Contains("acme.knot.left"), host.Problems[0].Fault.Message);
     }
 
+    private const string Selects = """
+        [EditorPlugin("a")] public sealed class Plugin : EditorPlugin { }
+        [Panel("tree")] public sealed class Tree : Panel { public override string Draw() => "tree"; }
+        [Service(typeof(ISelection))] public sealed class Selected : ISelection { public string Name => "one"; [Command("run", "")] public void Run() => Editor.Do("run"); }
+        """;
+
+    private static string States(PluginHost host) => string.Join(' ', host.Order.States.OrderBy(state => state.Key).Select(state => $"{state.Key}:{state.Value.Status}"));
+
+    /// <summary>What was to take the place of a service and fails gives it back, and nobody who uses it is off for that.</summary>
+    private static void ReplacerFails(Checks check)
+    {
+        var folder = Path.Combine(Toys.Folder, "replacer");
+        Toys.Plugin("A", Selects, folder);
+        Toys.Plugin("D", """
+            [EditorPlugin("d")] public sealed class Plugin : EditorPlugin { }
+            [Service(typeof(ISelection)), Replaces("a.selected")] public sealed class Selected : ISelection { public Selected() => throw new Exception("no selection"); public string Name => "d"; }
+            """, folder);
+        Toys.Plugin("F", """[EditorPlugin("f"), Needs("a", "1.0")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => Editor.Do(editor.Service<ISelection>().Name); }""", folder);
+        Toys.Plugin("G", """[EditorPlugin("g")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => Editor.Do(editor.FindService<ISelection>()?.Name ?? "nobody"); }""", folder);
+        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)], Choices = new() { Off = new HashSet<string> { "d" } } });
+        check.Same($"{States(host)} {Editor.Take()}", "a:On d:Off f:On g:On one one", "before it comes");
+        host.SwitchOn("d");
+        check.Same($"{States(host)} {Editor.Take()}", "a:On d:Broken f:On g:On one one", "only the one that failed is off");
+        check.Same(string.Join(' ', host.Problems.Select(problem => problem.PluginId)), "d", "and only it has a problem");
+    }
+
+    /// <summary>One that asks for a service without saying whom it needs waits for it, and comes on with it.</summary>
+    private static void GiverMended(Checks check)
+    {
+        var folder = Path.Combine(Toys.Folder, "giver");
+        static string Giver(string making) => $$"""
+            [EditorPlugin("a", Title = "Selecting")] public sealed class Plugin : EditorPlugin { }
+            [Service(typeof(ISelection))] public sealed class Selected : ISelection { public Selected() { {{making}} } public string Name => "one"; }
+            """;
+        Toys.Plugin("A", Giver("throw new Exception(\"no selection\");"), folder);
+        Toys.Plugin("F", """
+            [EditorPlugin("f")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) { editor.Own(() => Editor.Do("undone")); Editor.Do(editor.Service<ISelection>().Name); } }
+            """, folder);
+        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        check.Same($"{States(host)} {Editor.Take()}", "a:Broken f:Waiting undone", "one whose service failed");
+        check.That(host.Order.States["f"] is { Because: ["a"] } waits && waits.Reason.Contains("ISelection") && waits.Reason.Contains("Selecting"), "it says for what it waits: " + host.Order.States["f"].Reason);
+        Toys.Plugin("A", Giver(""), folder);
+        host.Reload("a");
+        check.Same($"{States(host)} {Editor.Take()}", "a:On f:On one", "both run once that is mended");
+        host.SwitchOff("a");
+        check.Same($"{States(host)} {Editor.Take()}", "a:Off f:Waiting undone undone", "it waits again when that goes");
+        using (host.Context.Add("service", "selection", new Picked()))
+            check.Same($"{States(host)} {Editor.Take()}", "a:Off f:On picked", "and takes the service from anybody who gives it");
+        check.Same($"{States(host)} {Editor.Take()}", "a:Off f:Waiting undone undone", "until that is taken back");
+        check.Same(string.Join(' ', host.Problems.Select(problem => problem.PluginId)), "a", "to wait is no problem");
+    }
+
+    private sealed class Picked : Shared.ISelection
+    {
+        public string Name => "picked";
+    }
+
+    /// <summary>Who asks for a row as something it is not has made a mistake, and the row's plugin none.</summary>
+    private static void AskedWrongly(Checks check)
+    {
+        var folder = Path.Combine(Toys.Folder, "wrongly");
+        Toys.Plugin("A", Selects, folder);
+        Toys.Plugin("B", """
+            [EditorPlugin("b")] public sealed class Plugin : EditorPlugin
+            {
+                public override void Start(IEditorContext editor)
+                {
+                    foreach (var made in new object[] { editor.Make<IDisposable>(editor.FindRow("a.tree")), editor.Make<IDisposable>(editor.FindRow("a.selected")),
+                        editor.Make<Action<int>>(editor.FindRow("a.run")), editor.Make<Panel>(editor.FindRow("a.run")), editor.Make<Delegate>(editor.FindRow("a.run")) })
+                        Editor.Do(made is null ? "null" : "made");
+                }
+            }
+            """, folder);
+        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        check.Same($"{States(host)} {Editor.Take()}", "a:On b:On null null null null null", "nobody is off for it");
+        check.That(host.Problems.Count == 5 && host.Problems.All(problem => problem.PluginId == "b" && problem.Doing.StartsWith("making a.")), "each is a problem of the one that asked: " + string.Join("; ", host.Problems));
+        var changes = 0;
+        host.Changed += () => changes++;
+        for (var time = 0; time < 2; time++) check.That(host.Context.Make<IDisposable>(host.Context.FindRow("a.tree")!) is null, "the program itself is told so too");
+        check.Same(changes, 1, "once, as it may ask again whenever something changed");
+        check.Same(host.Context.Make<Panel>(host.Context.FindRow("a.tree")!)?.Draw(), "tree", "and the row is there for all others");
+
+        // A service that is not what its card says is its own plugin's mistake.
+        Toys.Plugin("C", """[EditorPlugin("c")] public sealed class Plugin : EditorPlugin { } [Service(typeof(IComparable))] public sealed class Forgot { }""", folder);
+        using var second = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        check.That(second.Context.FindService<IComparable>() is null, "a service that is not what it is given as");
+        check.Same(States(second), "a:On b:On c:Broken", "puts off the plugin that gives it");
+        Editor.Take();
+    }
+
+    private static void CommandOnBadService(Checks check)
+    {
+        var folder = Path.Combine(Toys.Folder, "bad-service");
+        Toys.Plugin("A", """
+            [EditorPlugin("a")] public sealed class Plugin : EditorPlugin { }
+            [Service] public sealed class Speaker { private int _said; public Speaker() => throw new Exception("no voice"); [Command("say", "")] public void Say() => Editor.Do("said" + _said); }
+            """, folder);
+        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        check.That(host.Context.Make<Action>(host.Context.FindRow("a.say")!) is null, "a command on a service that fails is null");
+        check.That(States(host) == "a:Broken" && host.Problems.Single().Fault.Message == "no voice", "and the service's fault is the one that is told");
+    }
+
     private static void UnreadableCard(Checks check)
     {
         var folder = Path.Combine(Toys.Folder, "cards");
-        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "torn")).FullName, PluginCard.FileName);
-        File.WriteAllText(file, "{ \"id\": ");
-        File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "whole")).FullName, PluginCard.FileName), """{ "id": "acme.whole" }""");
-        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: false, Ours: true)] });
-        check.That(host.Order.States["torn"] is { Status: PluginStatus.Broken } state && state.Reason.Contains(PluginCard.FileName), "a card that cannot be read is listed by its folder");
+        string Write(string plugin, string card)
+        {
+            var into = Directory.CreateDirectory(Path.Combine(folder, plugin)).FullName;
+            File.WriteAllText(Path.Combine(into, PluginCard.FileName), card);
+            return into;
+        }
+        string[] torn = [Write("one/net10.0", "{ \"id\": "), Write("two/net10.0", "{ \"id\": "), Write("half", """{ "id": "acme.half", "title": "\ud800" }""")];
+        Write("whole", """{ "id": "acme.whole" }""");
+        Write("empty", """{ "id": "acme.empty", "rows": [ { "kind": "service" } ] }""");
+        // Only Windows itself may look into this one.
+        var closed = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "System Volume Information");
+        using var host = PluginHost.Start(new() { Folders = [new(closed, FromSource: false, Ours: true), new(folder, FromSource: false, Ours: true)] });
+        foreach (var plugin in torn)
+            check.That(host.Order.States.GetValueOrDefault(plugin) is { Status: PluginStatus.Broken } state && state.Reason.Contains(Path.Combine(plugin, PluginCard.FileName)), "a card that cannot be read is listed by its whole folder: " + plugin);
+        check.Same(host.Order.States.GetValueOrDefault(closed)?.Status, PluginStatus.Broken, "so is a folder that may not be opened");
+        check.Same(host.Order.States.Count, torn.Length + 3, "each one by itself");
         check.Same(host.Order.States["acme.whole"].Status, PluginStatus.On, "beside the others");
-        File.WriteAllText(file, """{ "id": "acme.torn" }""");
-        host.Reload("torn");
+        Write("one/net10.0", """{ "id": "acme.torn" }""");
+        host.Reload(torn[0]);
         check.Same(string.Join(' ', host.Order.Started.Select(card => card.Id)), "acme.torn acme.whole", "and is there once it is mended");
+    }
+
+    /// <summary>A build writes the card while the program reads it.</summary>
+    private static void TornWhileReloading(Checks check)
+    {
+        var folder = Path.Combine(Toys.Folder, "tearing");
+        var card = Path.Combine(Path.GetDirectoryName(Toys.Plugin("A", Selects, folder))!, PluginCard.FileName);
+        Toys.Plugin("F", """[EditorPlugin("f"), Needs("a", "1.0")] public sealed class Plugin : EditorPlugin { }""", folder);
+        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        var whole = File.ReadAllText(card);
+        File.WriteAllText(card, "{");
+        host.Reload("a");
+        check.Same(States(host), "a:Broken f:Waiting", "a plugin whose card is torn keeps its id");
+        check.That(host.Order.States["f"].Reason.Contains("a, which is broken"), host.Order.States["f"].Reason);
+        File.WriteAllText(card, whole);
+        host.Reload("a");
+        check.Same(States(host), "a:On f:On", "and comes back by it");
     }
 
     /// <summary>A program with a window hears of a fault in work on the window's thread, when that comes to it.</summary>
@@ -204,8 +356,8 @@ static class FaultTests
         try
         {
             using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
-            check.That(window.Posted.Wait(TimeSpan.FromSeconds(10)) && host.Order.States["acme.bad"].Status == PluginStatus.On, "nothing changes under the window's hands");
-            window.Do!();
+            check.That(window.Waits(1) && host.Order.States["acme.bad"].Status == PluginStatus.On, "nothing changes under the window's hands");
+            window.DoAll();
             check.Same(host.Order.States["acme.bad"].Status, PluginStatus.Broken, "but when it looks");
         }
         finally
@@ -214,15 +366,86 @@ static class FaultTests
         }
     }
 
+    /// <summary>Work beside the window asks for something that fails. What is closed for that is closed on the window's
+    /// thread, and nobody waits for the work that is still asking.</summary>
+    private static void BesideTheWindow(Checks check)
+    {
+        var folder = Path.Combine(Toys.Folder, "beside");
+        const string Thread = "(Environment.CurrentManagedThreadId == Main ? \"window\" : \"other\")";
+        Toys.Plugin("A", $$"""
+            [EditorPlugin("a")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => editor.Run("work", async stop => { await Task.Yield(); Editor.Do(editor.Make<Panel>(editor.FindRow("b.bad")) is null ? "null" : "made"); }); }
+            """, folder);
+        Toys.Plugin("B", $$"""
+            [EditorPlugin("b")] public sealed class Plugin : EditorPlugin, IDisposable
+            {
+                private static int Main;
+                public override void Start(IEditorContext editor) => Main = Environment.CurrentManagedThreadId;
+                public void Dispose() => Editor.Do("disposed-" + {{Thread}});
+            }
+            [Panel("bad")] public sealed class Bad : Panel { public Bad() => throw new Exception("no panel"); public override string Draw() => ""; }
+            """, folder);
+        var window = new Window();
+        SynchronizationContext.SetSynchronizationContext(window);
+        try
+        {
+            var main = Environment.CurrentManagedThreadId;
+            using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+            host.Changed += () => Editor.Do(Environment.CurrentManagedThreadId == main ? "changed-window" : "changed-other");
+            check.That(window.Waits(1), "the window is asked to put things right");
+            SpinWait.SpinUntil(() => host.Problems.Count > 0, TimeSpan.FromSeconds(10));
+            window.DoAll();
+            // The work may still be on its last word.
+            var done = "";
+            SpinWait.SpinUntil(() => (done += " " + Editor.Take()).Contains("null"), TimeSpan.FromSeconds(10));
+            check.That(done.Contains("disposed-window") && done.Contains("changed-window") && !done.Contains("other"), "what is closed for work beside the window is closed on its thread:" + done);
+            check.Same(States(host), "a:On b:Broken", "and only the one that failed");
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(null);
+        }
+
+        // Without a window, and with a fault of the plugin whose work it is.
+        folder = Path.Combine(Toys.Folder, "own");
+        Toys.Plugin("A", """
+            [EditorPlugin("a")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => editor.Run("work", async stop => { await Task.Yield(); editor.Make<Panel>(editor.FindRow("a.bad")); }); }
+            [Panel("bad")] public sealed class Bad : Panel { public Bad() => throw new Exception("no panel"); public override string Draw() => ""; }
+            """, folder);
+        using var alone = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        check.That(SpinWait.SpinUntil(() => alone.Order.States["a"].Status == PluginStatus.Broken, TimeSpan.FromSeconds(10)), "a plugin whose own work meets its fault goes off");
+        check.Same(string.Join("; ", alone.Problems.Select(problem => problem.Doing)), "making a.bad", "without waiting for the work that asked");
+    }
+
+    /// <summary>Work that asks the program for something while its plugin is closed is stopped, as the one that closes it
+    /// waits for the work.</summary>
+    private static void WhileItCloses(Checks check)
+    {
+        const int Times = 5;
+        var folder = Path.Combine(Toys.Folder, "closing");
+        Toys.Plugin("A", """
+            [EditorPlugin("a")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => editor.Run("asking", _ => { Editor.Do("asks"); while (true) editor.FindRow("a.tree"); }); }
+            """, folder);
+        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        for (var time = 0; time < Times; time++)
+        {
+            check.That(SpinWait.SpinUntil(() => Editor.Take() == "asks", TimeSpan.FromSeconds(10)), "the work asks and asks");
+            host.Reload("a");
+        }
+        check.That(States(host) == "a:On" && !host.Problems.Any(problem => problem.Fault.Message.Contains("did not stop")), "it does not hold up the reload: " + string.Join("; ", host.Problems));
+    }
+
+    /// <summary>A window that does what it is handed when the test says so.</summary>
     private sealed class Window : SynchronizationContext
     {
-        public ManualResetEventSlim Posted { get; } = new();
-        public Action? Do { get; private set; }
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = [];
 
-        public override void Post(SendOrPostCallback act, object? state)
+        public override void Post(SendOrPostCallback act, object? state) => _posted.Enqueue(() => act(state));
+
+        public bool Waits(int count) => SpinWait.SpinUntil(() => _posted.Count >= count, TimeSpan.FromSeconds(10));
+
+        public void DoAll()
         {
-            Do = () => act(state);
-            Posted.Set();
+            while (_posted.TryDequeue(out var act)) act();
         }
     }
 }

@@ -26,18 +26,25 @@ public sealed record PluginFolder(string Path, bool FromSource, bool Ours);
 public sealed record PluginProblem(string PluginId, string Doing, Exception Fault, int Times);
 
 /// <summary>A fault of a plugin as text. The exception itself would hold the plugin's code in memory after it is gone.</summary>
-public sealed class PluginFaultException(Exception fault) : Exception(fault.Message)
+public sealed class PluginFaultException(Exception fault) : Exception(Said(fault, static fault => fault.Message))
 {
-    private readonly string _all = fault.ToString();
+    private readonly string _all = Said(fault, static fault => fault.ToString());
 
-    public override string? StackTrace { get; } = fault.StackTrace;
+    public override string? StackTrace { get; } = Said(fault, static fault => fault.StackTrace ?? "");
 
     public override string ToString() => _all;
+
+    /// <summary>What the plugin's exception says of itself: that is code of the plugin too, and may throw.</summary>
+    private static string Said(Exception fault, Func<Exception, string> ask)
+    {
+        try { return ask(fault); }
+        catch (Exception) { return $"{fault.GetType()}, which throws when it is asked what happened"; }
+    }
 }
 
-/// <summary>No plugin gives what was asked for.</summary>
-/// <param name="brokenPlugin">The one that would, and failed.</param>
-internal sealed class ServiceMissingException(string message, string? brokenPlugin) : InvalidOperationException(message)
+/// <summary>No plugin that is on gives what was asked for.</summary>
+/// <param name="service">The class or interface it was asked for by.</param>
+internal sealed class ServiceMissingException(string service) : InvalidOperationException($"no plugin that is on gives {service}")
 {
-    public string? BrokenPlugin { get; } = brokenPlugin;
+    public string Service { get; } = service;
 }

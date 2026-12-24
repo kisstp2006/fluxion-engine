@@ -109,6 +109,9 @@ static class CardTests
         Wrong("a wrong version", """[EditorPlugin("acme.wrong", Version = "new")] public sealed class Wrong : EditorPlugin { }""", "new");
         Wrong("a row that replaces and wraps", Plugin + """[Panel("one"), Replaces("x.a"), Wraps("x.b")] public sealed class First { }""", "acme.wrong.one");
 
+        Wrong("a method that wraps on a service", Plugin + """[Service] public sealed class First { [Command("one", ""), Wraps("x.b")] public void Go() { } }""", "First.Go", "constructor");
+        Wrong("one that has no object", Plugin + """public sealed class First { [Command("one", ""), Wraps("x.b")] public static void Go() { } }""", "First.Go", "constructor");
+
         var kinds = Toys.Compile("Kinds", "public sealed class ToolAttribute(string id) : RowAttribute(id) { }");
         var user = Toys.Compile("User", Plugin + """[Tool("brush")] public sealed class Brush { }""", null, kinds);
         check.Throws<PluginCardException>(() => CardMaker.Make(user), "a kind that is not found", "ToolAttribute", "Kinds.dll");
@@ -149,6 +152,9 @@ static class CardTests
         Wrong("a version as a number", """{ "id": "acme.a", "version": 1.2 }""", "version");
         Wrong("a version that is none", """{ "id": "acme.a", "needs": { "fluxion.scene": "new" } }""", "new");
         Wrong("a row without a kind", """{ "id": "acme.a", "rows": [ { "id": "b" } ] }""", "kind");
+        Wrong("a service without a class", """{ "id": "acme.a", "rows": [ { "kind": "service", "id": "b" } ] }""", "acme.a.b");
+        Wrong("half a character", """{ "id": "acme.a", "title": "\ud800" }""");
+        Wrong("half a character in a name", """{ "id": "acme.a", "needs": { "\ud800": "1.0" } }""");
         Wrong("two rows of one id", """{ "id": "acme.a", "rows": [ { "kind": "panel", "id": "b", "type": "One" }, { "kind": "tool", "id": "acme.a.b", "type": "Two" } ] }""", "One", "Two");
     }
 }
