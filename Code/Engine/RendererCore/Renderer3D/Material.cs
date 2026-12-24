@@ -154,8 +154,8 @@ public sealed class Material
     /// changes too fast or is too thin to gather (hair cards, leaves in wind).</summary>
     public float Reactive { get; set; }
 
-    /// <summary>Where it is kept on the GPU; -1 until it is.</summary>
-    internal int GpuIndex { get; set; } = -1;
+    /// <summary>Where each renderer keeps it on the GPU.</summary>
+    internal GpuPlaces Places;
     /// <summary>Counts up with each change, for the table to write it again.</summary>
     internal int Revision { get; private set; }
 
@@ -163,7 +163,7 @@ public sealed class Material
     internal Material Copy()
     {
         var copy = (Material)MemberwiseClone();
-        copy.GpuIndex = -1;
+        copy.Places = default;
         return copy;
     }
 
@@ -213,8 +213,8 @@ public sealed class Picture
     /// that draws into a picture of its own; white until it has drawn. None for a picture of its own texels.</summary>
     public EntityId View { get; init; }
 
-    /// <summary>Where it is kept on the GPU; -1 until it is.</summary>
-    internal int GpuIndex { get; set; } = -1;
+    /// <summary>Where each renderer keeps it on the GPU.</summary>
+    internal GpuPlaces Places;
     /// <summary>It as a layer of the materials' picture array, where it was made ahead (<see cref="SceneRenderer3D.Ready"/>).</summary>
     internal byte[][]? Layer { get; set; }
     /// <summary>What read it from its file, kept as long as it is (<see cref="PictureFiles"/>).</summary>

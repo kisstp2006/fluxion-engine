@@ -89,7 +89,8 @@ internal sealed class LightList : IDisposable
     }
 
     /// <summary>The lights of <paramref name="world"/> that light what <paramref name="camera"/> sees.</summary>
-    public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, SkyRenderer3D? sky = null, ProbeRenderer3D? probes = null, bool shadowsEnabled = true)
+    public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, SkyRenderer3D? sky = null, ProbeRenderer3D? probes = null, bool shadowsEnabled = true,
+                       float headlampLux = 0)
     {
         DirectionalCount = 0;
         BinnedCount = 0;
@@ -190,8 +191,27 @@ internal sealed class LightList : IDisposable
                         light.Range, 0.5f * MathF.Max(light.Width, light.Height), 0, shadows[row]);
             }
         }
+        if (headlampLux > 0 && !HasLights(world))
+        {
+            var record = NextSun();
+            record.Put(LightTexel.Way, camera.Forward, KindSun);
+            record.Put(LightTexel.Color, new Vector3(headlampLux), 1);
+            record.Put(LightTexel.Shape, Vector3.Zero, NoPicture);
+            record.Put(LightTexel.Up, Vector3.Zero, 0);
+        }
         if (probes is not null)
             foreach (var probe in probes.Ready) AddProbe(probe, viewRow);
+    }
+
+    /// <summary>Whether <paramref name="world"/> has a light anywhere, seen or not.</summary>
+    private static bool HasLights(GameWorld world) =>
+        Any<DirectionalLight3D>(world) || Any<PointLight3D>(world) || Any<SpotLight3D>(world) || Any<AreaLight3D>(world);
+
+    private static bool Any<T>(GameWorld world) where T : unmanaged
+    {
+        foreach (var chunk in world.Entities.Query<T>())
+            if (chunk.Length > 0) return true;
+        return false;
     }
 
     /// <summary>Light <paramref name="index"/>'s record as the lights texture has it, the suns first: once uploaded.</summary>
@@ -430,6 +450,7 @@ internal sealed class LightList : IDisposable
 
     public void Dispose()
     {
+        _profiles.Forget();
         _device.Destroy(Texture);
         _device.Destroy(Spheres);
     }
@@ -446,7 +467,8 @@ internal sealed class ProfileAtlas(LightingTables tables)
 
     public float BandOf(IesProfile profile)
     {
-        if (profile.GpuIndex < 0)
+        var band = profile.Places.In(this);
+        if (band < 0)
         {
             if (_profiles.Count >= LightingTables.ProfileBands)
             {
@@ -454,10 +476,17 @@ internal sealed class ProfileAtlas(LightingTables tables)
                 _warned = true;
                 return -1;
             }
-            profile.GpuIndex = _profiles.Count;
+            band = _profiles.Count;
+            profile.Places.Put(this, band);
             _profiles.Add(profile);
         }
-        return profile.GpuIndex;
+        return band;
+    }
+
+    /// <summary>The profiles stay, for another atlas to take in, and know this one no more.</summary>
+    public void Forget()
+    {
+        foreach (var profile in _profiles) profile.Places.Forget(this);
     }
 
     public void Upload()

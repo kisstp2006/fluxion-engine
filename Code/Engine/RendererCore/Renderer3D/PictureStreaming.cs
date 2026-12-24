@@ -82,6 +82,9 @@ internal sealed class PictureStreaming : IDisposable
         return streamed.Texture;
     }
 
+    /// <summary>The texture a streamed picture is read from now; none for another.</summary>
+    public Texture TextureOf(Picture picture) => _byPicture.TryGetValue(picture, out var streamed) ? streamed.Texture : default;
+
     /// <summary>A picture let go of: its texture, for the table to destroy, or none where it is not streamed.</summary>
     public Texture Remove(Picture picture)
     {
@@ -216,8 +219,9 @@ internal sealed class PictureStreaming : IDisposable
             _device.Destroy(texture);
             return false;
         }
-        _retiring.Add((streamed.Texture, picture.GpuIndex, _frame));
-        (streamed.Texture, picture.GpuIndex, streamed.First) = (texture, place, first);
+        _retiring.Add((streamed.Texture, picture.Places.In(_table), _frame));
+        picture.Places.Put(_table, place);
+        (streamed.Texture, streamed.First) = (texture, first);
         _table.PictureMoved();
         var bytes = BytesFrom(picture, first);
         _keptBytes += bytes - streamed.Bytes;

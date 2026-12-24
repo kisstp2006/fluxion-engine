@@ -53,6 +53,10 @@ public sealed class Interface : WorldModule
 
     protected override void Initialize() => Controls = new ControlTree(World);
 
+    /// <summary>The scene theme under those the world's controls name themselves, while it is the running state's: null, as
+    /// it starts, is the project's, and nothing is none, for a tool that looks the same whatever project it works on.</summary>
+    public string? Theme { get; set; }
+
     /// <summary>What the frame's layout is declared on; null when the plugin is not on.</summary>
     public Ui? Ui => Service?.Ui;
 
@@ -88,16 +92,18 @@ public sealed class UserInterface : GameService
     private readonly WorldLayer _worldLayer;
     private WorldInterfaces? _worldInterfaces;
     // Made once with the world interfaces: a method group turned into a delegate every frame is garbage every frame.
-    private Func<Fluxion.Ecs.EntityId, InterfaceAssets.Picture?>? _viewPicture;
+    private Func<Entity, InterfaceAssets.Picture?>? _viewPicture;
     private Func<CanvasShader, bool>? _canDraw;
     private InterfaceRenderer? _renderer;
     private InterfaceAssets? _assets;
-    private readonly SceneThemes _themes;
+    /// <summary>The themes worked out so far, by the file under them all.</summary>
+    private readonly Dictionary<string, SceneThemes> _themes = new(StringComparer.Ordinal);
     private readonly string _themePath;
     private bool _frameOpen;
     private double _time;
     private float _seconds, _scale = 1;
     private Vector2 _extent;
+    private Interface? _activeInterface;
     private ControlTree? _activeControls;
     private byte _cursor;
     private readonly byte[] _typed = new byte[8];
@@ -109,7 +115,7 @@ public sealed class UserInterface : GameService
         if (_settings.Font.Length == 0) _settings.Font = legacy.Font;
         if (_settings.Scale == 1) _settings.Scale = legacy.Scale;
         _themePath = _settings.Theme.Length > 0 ? _settings.Theme : legacy.Theme;
-        _themes = new SceneThemes(application.Files, _themePath);
+
         _listener = OnEvent;
         _layer = new Layer(this);
         _worldLayer = new WorldLayer(this);
@@ -118,6 +124,21 @@ public sealed class UserInterface : GameService
     }
 
     internal ResourceManager Resources => _application.Resources;
+    internal InterfaceRenderer? Renderer => _renderer;
+    internal InterfaceAssets? Assets => _assets;
+
+    /// <summary>The themes with <paramref name="theme"/> under them all, or the project's for null.</summary>
+    internal SceneThemes ThemesOf(string? theme)
+    {
+        var path = theme ?? _themePath;
+        if (!_themes.TryGetValue(path, out var themes)) _themes[path] = themes = new SceneThemes(_application.Files, path);
+        return themes;
+    }
+
+    private SceneThemes ActiveThemes => ThemesOf(_activeInterface?.Theme);
+
+    internal InterfaceAssets.Picture? PictureOf(Entity drawer) => _worldInterfaces?.PictureOf(drawer);
+    internal void Forget(GameWorld world) => _worldInterfaces?.Forget(world);
 
     public Ui Ui { get; }
 
@@ -149,7 +170,7 @@ public sealed class UserInterface : GameService
             {
                 _renderer = new InterfaceRenderer(graphics, primary);
                 _assets.Attach(graphics.Device, _renderer.Batcher);
-                _worldInterfaces = new WorldInterfaces(application: _application, graphics, _renderer, _assets, _themes);
+                _worldInterfaces = new WorldInterfaces(application: _application, graphics, _renderer, _assets, () => ActiveThemes);
                 _viewPicture = _worldInterfaces.PictureOf;
                 _canDraw = _renderer.CanDraw;
                 graphics.AddLayer(_worldLayer);
@@ -200,7 +221,8 @@ public sealed class UserInterface : GameService
         scale *= _application.Graphics?.Area.Scale ?? 1;
         surface.Scale = _scale = scale;
         _extent = new(width / scale, height / scale);
-        var controls = _application.State?.World is { } world && world.TryGetModule<Interface>(out var layer) ? layer.Controls : null;
+        _activeInterface = _application.State?.World is { } world && world.TryGetModule<Interface>(out var layer) ? layer : null;
+        var controls = _activeInterface?.Controls;
         if (controls != _activeControls)
         {
             Ui.ClearFocus();
@@ -366,7 +388,7 @@ public sealed class UserInterface : GameService
     private void Render(in RenderTarget target)
     {
         if (!_frameOpen || _renderer is null) return;
-        _activeControls?.Draw(Ui, _extent, _scale, _seconds, _assets, _themes);
+        _activeControls?.Draw(Ui, _extent, _scale, _seconds, _assets, ActiveThemes);
         _frameOpen = false;
         var commands = Ui.End();
         _assets?.Upload();

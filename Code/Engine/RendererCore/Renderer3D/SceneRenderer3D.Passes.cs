@@ -34,7 +34,7 @@ public sealed partial class SceneRenderer3D
             Eye = new Vector4(_cullingEye, _cullingOrthographic ? 1 : 0), Forward = new Vector4(_cullingForward, _cullingDetail),
             Screen = new Vector4(_width, _height, 1f / _width, 1f / _height),
             Pyramid = new Vector4(_pyramidWidth, _pyramidHeight, _pyramidLevels, _pyramidHolds ? 1 : 0),
-            InstanceCount = (uint)Scene.Count, ViewLayers = _viewLayers, DebugView = (uint)scene.DebugView, FrameIndex = (uint)_frame,
+            InstanceCount = (uint)Scene.Count, ViewLayers = _viewLayers, DebugView = (uint)_debugView, FrameIndex = (uint)_frame,
             ItemCapacity = _itemCapacity, ClusterCapacity = _clusterCapacity, VertexCapacity = _vertexCapacity, IndexCapacity = _indexCapacity,
         };
         CameraView3D.Planes(_cullingPlain, view.Frustum);

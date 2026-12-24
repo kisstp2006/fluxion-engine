@@ -288,7 +288,7 @@ static class LensEffects
         var own = stage.World.Spawn(Transform3D.At(0, 0, 5), stage.Camera.Get<Camera3D>().Value with { Priority = -1 }, stage.Camera.Get<Exposure3D>().Value,
             RenderView3D.Of(Side, Side), new Lens3D { Vignette = 1 });
         var main = stage.Draw(3);
-        check(graphics.Views.TryGet(own.Id, out var view), $"{path}: a camera with a picture of its own draws it");
+        check(graphics.Views.TryGet(own, out var view), $"{path}: a camera with a picture of its own draws it");
         var seen = new byte[Side * Side * 4];
         graphics.Device.ReadTexture(view.Texture, seen);
         var middle = seen[(Side / 2 * Side + Side / 2) * 4 + 1];

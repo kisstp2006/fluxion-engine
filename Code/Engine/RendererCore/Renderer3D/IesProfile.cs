@@ -33,8 +33,8 @@ public sealed class IesProfile
     /// <summary>The brightest the file says the lamp is, in candela.</summary>
     public float PeakCandela { get; }
 
-    /// <summary>Where it is in the renderer's atlas of profiles; -1 until it is.</summary>
-    internal int GpuIndex { get; set; } = -1;
+    /// <summary>Where it is in each renderer's atlas of profiles.</summary>
+    internal GpuPlaces Places;
 
     /// <summary>A profile from an LM-63 file's text: its photometry type C, the angles as the file lists them and the
     /// candela of every pair, made whole round the light by its symmetry.</summary>

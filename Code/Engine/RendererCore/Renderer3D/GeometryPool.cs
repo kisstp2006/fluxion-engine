@@ -99,8 +99,7 @@ internal sealed class GeometryPool : IDisposable
     public ClusterStreaming Streaming { get; }
     private readonly List<Mesh3D> _leaving = [];
 
-    private Entry? EntryOf(Mesh3D mesh) =>
-        mesh.GpuIndex >= 0 && mesh.GpuIndex < Entries.Count && Entries[mesh.GpuIndex] is { } entry && entry.Mesh == mesh ? entry : null;
+    private Entry? EntryOf(Mesh3D mesh) => mesh.Places.In(this) is >= 0 and var place ? Entries[place] : null;
 
     /// <summary>Whether <paramref name="mesh"/> is on the GPU already.</summary>
     public bool Holds(Mesh3D mesh) => EntryOf(mesh) is not null;
@@ -117,7 +116,7 @@ internal sealed class GeometryPool : IDisposable
             if (entry.PageCount > 0) Streaming.Remove(entry);
             entry.Rooms.GiveBack();
             Entries[entry.Index] = null;
-            mesh.GpuIndex = -1;
+            mesh.Places.Forget(this);
             Revision++;
         }
         _leaving.Clear();
@@ -298,7 +297,7 @@ internal sealed class GeometryPool : IDisposable
             VertexBase = (uint)entry.VertexBase, VertexCount = (uint)vertexCount, MorphBase = morphBase, SkinBase = skinBase,
             FirstLevel = (uint)firstLevel, LevelCount = (uint)levelCount,
         });
-        mesh.GpuIndex = entry.Index;
+        mesh.Places.Put(this, entry.Index);
         mesh.LetGo += _leaving.Add;
         while (Entries.Count <= entry.Index) Entries.Add(null);
         Entries[entry.Index] = entry;
@@ -574,6 +573,13 @@ internal sealed class GeometryPool : IDisposable
 
     public void Dispose()
     {
+        // The meshes stay, for another renderer to take in, and know this one no more.
+        foreach (var entry in Entries)
+        {
+            if (entry is null) continue;
+            entry.Mesh.LetGo -= _leaving.Add;
+            entry.Mesh.Places.Forget(this);
+        }
         Vertices.Dispose();
         Meshlets.Dispose();
         MeshletData.Dispose();

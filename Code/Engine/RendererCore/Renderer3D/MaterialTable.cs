@@ -3,6 +3,7 @@ using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Threading;
+using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Rhi;
 
@@ -59,7 +60,10 @@ internal sealed class MaterialTable : IDisposable
     private const int ChannelsPerCode = 4;
     /// <summary>The first micrometre of a thin film, in the nanometres the shaders take.</summary>
     private const float NanometresPerMicrometre = 1000;
-    private const int FirstRows = 1, FirstLayers = 8, MostPictures = 16384;
+    private const int FirstRows = 1, FirstLayers = 8;
+    /// <summary>The places the picture table begins with, and the most it grows to, twice as large each time it is full:
+    /// a device has room for only so many in all, which the tables of several renderers share.</summary>
+    private const int FirstPictures = 2048, MostPictures = 16384;
     public const int LayerSide = 256;
     public const Format LayerFormat = Format.Rgba8UnormSrgb;
     internal const int SamplerKinds = 8;
@@ -84,7 +88,14 @@ internal sealed class MaterialTable : IDisposable
     private int _changedFrom = int.MaxValue, _changedTo;
     private bool _layersChanged;
     private int _layersWritten;
-    private readonly int _tableSize;
+    private int _tableSize;
+    /// <summary>Whether the table can grow no more: a picture without a place in it has the one past its end.</summary>
+    private bool _tableIsWhole;
+    /// <summary>Tables outgrown, let go once no frame in flight reads them.</summary>
+    private readonly List<(Bindless Table, long Frame)> _outgrown = [];
+    private static int _made;
+    /// <summary>Tells the names this table gives resources from another renderer\x27s.</summary>
+    internal readonly int Number = Interlocked.Increment(ref _made);
     private readonly Stack<int> _freePlaces = new();
     /// <summary>The subsurface profile slot of each material that has one, by its place.</summary>
     private readonly Dictionary<int, int> _profileSlots = [];
@@ -118,8 +129,8 @@ internal sealed class MaterialTable : IDisposable
         MaterialTexture = MakeMaterialTexture();
         if (_bindless)
         {
-            _tableSize = (int)Math.Min(device.Caps.Limits.MaxBindlessTextures, MostPictures);
-            Table = device.CreateBindless((uint)_tableSize, SamplerKinds, "3D pictures");
+            _tableSize = Math.Min(MostPlaces, FirstPictures);
+            Table = MakeTable(_tableSize);
         }
         MakeSamplers();
         Default = new Material { Name = "default" };
@@ -164,7 +175,7 @@ internal sealed class MaterialTable : IDisposable
     public Material Default { get; }
     public Texture MaterialTexture { get; private set; }
     /// <summary>The pictures, where the device has a table.</summary>
-    public Bindless Table { get; }
+    public Bindless Table { get; private set; }
     /// <summary>The pictures as layers, where it has none.</summary>
     public Texture PictureArray { get; private set; }
     /// <summary>What reads the array's layers.</summary>
@@ -193,16 +204,17 @@ internal sealed class MaterialTable : IDisposable
     {
         var material = handle.IsNone ? null : _resources.Get(handle);
         if (material is null) return (0, Default);
-        if (material.GpuIndex < 0) AddMaterial(material);
-        return (material.GpuIndex, material);
+        var place = material.Places.In(this);
+        return (place < 0 ? AddMaterial(material) : place, material);
     }
 
     /// <summary>Whether a material, by its place, is alpha-tested or shows both faces.</summary>
     public Material At(int index) => _materials[index];
 
-    private void AddMaterial(Material material)
+    private int AddMaterial(Material material)
     {
-        material.GpuIndex = _materials.Count;
+        var place = _materials.Count;
+        material.Places.Put(this, place);
         _materials.Add(material);
         _revisions.Add(material.Revision - 1);
         _meetings.Add((material.AlphaMode, material.DoubleSided));
@@ -214,6 +226,7 @@ internal sealed class MaterialTable : IDisposable
             MaterialTexture = MakeMaterialTexture();
             (_changedFrom, _changedTo) = (0, _materials.Count);
         }
+        return place;
     }
 
     private Texture MakeMaterialTexture() => _device.CreateTexture(new TextureDesc
@@ -225,7 +238,7 @@ internal sealed class MaterialTable : IDisposable
     public Handle<Picture> PictureOfView(EntityId view)
     {
         if (!_viewPictures.TryGetValue(view, out var handle))
-            _viewPictures[view] = handle = _resources.Add($"#view-{view.Value:x}", Picture.OfView(view));
+            _viewPictures[view] = handle = _resources.Add($"#view-{Number}-{view.Value:x}", Picture.OfView(view));
         return handle;
     }
 
@@ -235,9 +248,16 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The live pictures given places before the frame is drawn: with a table, each view's picture a copy of
     /// its own, in a place of its own - a new place when the copy changes, so no frame in flight finds its place
     /// changed - and white while the view draws nothing.</summary>
-    public void PlaceLive(ViewPictures views)
+    /// <param name="world">The world drawn, whose views they are.</param>
+    public void PlaceLive(ViewPictures views, GameWorld world)
     {
         _frame++;
+        for (var at = _outgrown.Count - 1; at >= 0; at--)
+        {
+            if (_frame - _outgrown[at].Frame < LeavingFrames) continue;
+            _device.Destroy(_outgrown[at].Table);
+            _outgrown.RemoveAt(at);
+        }
         for (var at = _leaving.Count - 1; at >= 0; at--)
         {
             if (_frame - _leaving[at].Frame < LeavingFrames) continue;
@@ -257,7 +277,7 @@ internal sealed class MaterialTable : IDisposable
         foreach (var live in _live)
         {
             Texture wanted;
-            if (views.TryGet(live.Picture.View, out var drawn))
+            if (views.TryGet(world.EntityOf(live.Picture.View), out var drawn))
             {
                 if (live.Copy.IsNone || live.Width != drawn.Width || live.Height != drawn.Height)
                 {
@@ -281,8 +301,9 @@ internal sealed class MaterialTable : IDisposable
             if (wanted == live.Placed) continue;
             var place = TakePlace(live.Picture, wanted);
             if (place < 0) continue;
-            if (live.Picture.GpuIndex < _tableSize) _leaving.Add((live.Picture.GpuIndex, _frame));
-            (live.Picture.GpuIndex, live.Placed) = (place, wanted);
+            Leave(live.Picture);
+            live.Picture.Places.Put(this, place);
+            live.Placed = wanted;
             moved = true;
         }
         // A moved picture's code is in the materials that show it.
@@ -293,13 +314,13 @@ internal sealed class MaterialTable : IDisposable
 
     /// <summary>Each picture a view drew put where it is read (picture-layer.fxs): into its copy, or without a table
     /// into its layer of the array; and the smaller levels made again from it.</summary>
-    public void DrawLive(CommandList list, ViewPictures views, Pipeline pipeline, Sampler sampler)
+    public void DrawLive(CommandList list, ViewPictures views, GameWorld world, Pipeline pipeline, Sampler sampler)
     {
         var drewLayer = false;
         foreach (var live in _live)
         {
-            if (!views.TryGet(live.Picture.View, out var drawn)) continue;
-            var (into, layer, width, height) = _bindless ? (live.Copy, 0u, live.Width, live.Height) : (PictureArray, (uint)live.Picture.GpuIndex, LayerSide, LayerSide);
+            if (!views.TryGet(world.EntityOf(live.Picture.View), out var drawn)) continue;
+            var (into, layer, width, height) = _bindless ? (live.Copy, 0u, live.Width, live.Height) : (PictureArray, (uint)live.Picture.Places.In(this), LayerSide, LayerSide);
             if (into.IsNone) continue;
             var pass = new PassDesc { ColorCount = 1 };
             pass.Colors[0] = new ColorAttachment { Texture = into, Layer = layer, Load = LoadOp.DontCare };
@@ -320,9 +341,10 @@ internal sealed class MaterialTable : IDisposable
     {
         var picture = handle.IsNone ? null : _resources.Get(handle);
         if (picture is null) return 0;
-        if (picture.GpuIndex < 0) AddPicture(picture);
+        var place = picture.Places.In(this);
+        if (place < 0) place = AddPicture(picture);
         if (_writing != NotWriting) Streaming.Uses(_writing, picture);
-        return picture.GpuIndex;
+        return place;
     }
 
     /// <summary>A new place in the table for a streamed picture made again, from those given back first; -1 where
@@ -335,7 +357,7 @@ internal sealed class MaterialTable : IDisposable
             place = _freePlaces.Pop();
             _pictures[place] = picture;
         }
-        else if (_pictures.Count < _tableSize)
+        else if (_pictures.Count < _tableSize || Grow())
         {
             place = _pictures.Count;
             _pictures.Add(picture);
@@ -352,33 +374,90 @@ internal sealed class MaterialTable : IDisposable
         if (place < _tableSize) _freePlaces.Push(place);
     }
 
+    /// <summary>A picture\x27s place given to others once no frame in flight reads it.</summary>
+    private void Leave(Picture picture)
+    {
+        var place = picture.Places.In(this);
+        if (place < _tableSize) _leaving.Add((place, _frame));
+    }
+
+    private int MostPlaces => (int)Math.Min(_device.Caps.Limits.MaxBindlessTextures, MostPictures);
+
+    private Bindless MakeTable(int places) => _device.CreateBindless((uint)places, SamplerKinds, "3D pictures");
+
+    /// <summary>Makes the table twice as large, its pictures where they were in it; false where the device has no room for
+    /// more. Where it has none beside the old table, that is let go first, once the GPU has read all it was asked to.</summary>
+    private bool Grow()
+    {
+        if (_tableIsWhole || !_bindless) return false;
+        var (places, before) = (Math.Min(_tableSize * 2, MostPlaces), _tableSize);
+        if (places > before)
+        {
+            try
+            {
+                var larger = MakeTable(places);
+                _outgrown.Add((Table, _frame));
+                (Table, _tableSize) = (larger, places);
+            }
+            catch (RhiException)
+            {
+                _device.Wait(_device.SubmitTo(Queue.Graphics, new CommandList(capacity: 1)));
+                foreach (var (table, _) in _outgrown) _device.Destroy(table);
+                _outgrown.Clear();
+                _device.Destroy(Table);
+                try
+                {
+                    (Table, _tableSize) = (MakeTable(places), places);
+                }
+                catch (RhiException)
+                {
+                    Table = MakeTable(before);
+                }
+            }
+            for (var kind = 0; kind < SamplerKinds; kind++) _device.Put(Table, (uint)kind, _samplers[kind]);
+            for (var place = 0; place < _pictures.Count; place++) _device.Put(Table, (uint)place, TextureOf(_pictures[place]));
+        }
+        _tableIsWhole = _tableSize == before;
+        return !_tableIsWhole;
+    }
+
+    /// <summary>The texture a picture of the table is read from.</summary>
+    private Texture TextureOf(Picture picture)
+    {
+        if (!picture.View.IsNone && _live.Find(live => live.Picture == picture) is { Placed.IsNone: false } live) return live.Placed;
+        return _pictureTextures.TryGetValue(picture, out var whole) ? whole : Streaming.TextureOf(picture);
+    }
+
     /// <summary>A material written again in the next upload: one of its pictures has moved.</summary>
     internal void Rewrite(int material) => _revisions[material] = _materials[material].Revision - 1;
 
-    private void AddPicture(Picture picture)
+    private int AddPicture(Picture picture)
     {
+        int place;
         if (!picture.View.IsNone) _live.Add(new LivePicture(picture));
         if (_bindless)
         {
             var streamed = Streaming.Takes(picture, _writing != NotWriting);
             var texture = streamed ? Streaming.Add(picture) : PictureStreaming.Texture(_device, picture, 0);
             if (!streamed) _pictureTextures.Add(picture, texture);
-            picture.GpuIndex = TakePlace(picture, texture);
-            if (picture.GpuIndex < 0)
+            place = TakePlace(picture, texture);
+            if (place < 0)
             {
                 Log.Warning($"the 3D renderer's picture table holds {_tableSize} pictures; {picture.Name} is drawn white");
-                picture.GpuIndex = _tableSize;
+                place = _tableSize;
             }
             if (picture.View.IsNone) picture.LetGo += _gone.Add;
         }
         else
         {
-            picture.GpuIndex = _pictures.Count;
+            place = _pictures.Count;
             _pictures.Add(picture);
             _layers.Add(picture.Layer ?? LayerOf(picture));
             picture.Layer = null;
             _layersChanged = true;
         }
+        picture.Places.Put(this, place);
+        return place;
     }
 
     /// <summary>The pictures made ready for the array on this thread, any one, and as many cores, where the device has no
@@ -444,7 +523,7 @@ internal sealed class MaterialTable : IDisposable
     internal int WrittenRevision { get; private set; }
 
     /// <summary>Whether the table has a material as it is now, its pictures on the GPU.</summary>
-    public bool Holds(Material material) => material.GpuIndex >= 0 && _revisions[material.GpuIndex] == material.Revision;
+    public bool Holds(Material material) => material.Places.In(this) is >= 0 and var place && _revisions[place] == material.Revision;
 
     /// <summary>Gives a material that is to be drawn soon its place, its pictures put on the GPU first until the time
     /// <paramref name="until"/>, one at least; whether all of it is there. Streamed pictures come small, and so together.</summary>
@@ -454,12 +533,11 @@ internal sealed class MaterialTable : IDisposable
             foreach (var handle in (ReadOnlySpan<Handle<Picture>>)
                      [material.Picture, material.MetalRoughPicture, material.NormalPicture, material.OcclusionPicture, material.EmissionPicture])
             {
-                if (_resources.Get(handle) is not { GpuIndex: < 0 } picture) continue;
+                if (_resources.Get(handle) is not { } picture || picture.Places.In(this) >= 0) continue;
                 AddPicture(picture);
                 if (System.Diagnostics.Stopwatch.GetTimestamp() >= until) return false;
             }
-        if (material.GpuIndex < 0) AddMaterial(material);
-        WriteChanged(material.GpuIndex);
+        WriteChanged(material.Places.In(this) is >= 0 and var place ? place : AddMaterial(material));
         return true;
     }
 
@@ -488,15 +566,13 @@ internal sealed class MaterialTable : IDisposable
         {
             picture.LetGo -= _gone.Add;
             // Let go of twice since the last frame: it has left already.
-            if (picture.GpuIndex < 0) continue;
+            var place = picture.Places.In(this);
+            if (place < 0) continue;
             var texture = _pictureTextures.Remove(picture, out var whole) ? whole : Streaming.Remove(picture);
             _dropping.Add((texture, _frame));
-            if (picture.GpuIndex < _tableSize)
-            {
-                _leaving.Add((picture.GpuIndex, _frame));
-                _pictures[picture.GpuIndex] = _pictures[0];
-            }
-            picture.GpuIndex = -1;
+            Leave(picture);
+            if (place < _pictures.Count) _pictures[place] = _pictures[0];
+            picture.Places.Forget(this);
         }
         _gone.Clear();
         PictureMoved();
@@ -806,8 +882,18 @@ internal sealed class MaterialTable : IDisposable
 
     public void Dispose()
     {
+        // The table's places may be another table's as soon as it is gone: no frame may be reading them.
+        if (_bindless) _device.Wait(_device.SubmitTo(Queue.Graphics, new CommandList(capacity: 1)));
         Streaming.Dispose();
-        foreach (var picture in _pictures) picture.LetGo -= _gone.Add;
+        // The pictures and the materials stay, for another renderer to take in, and know this one no more.
+        foreach (var picture in _pictureTextures.Keys.Concat(_pictures))
+        {
+            picture.LetGo -= _gone.Add;
+            picture.Places.Forget(this);
+        }
+        foreach (var material in _materials) material.Places.Forget(this);
+        foreach (var view in _viewPictures.Values) _resources.Release(view);
+        foreach (var (table, _) in _outgrown) _device.Destroy(table);
         foreach (var texture in _pictureTextures.Values) _device.Destroy(texture);
         if (!PictureArray.IsNone) _device.Destroy(PictureArray);
         if (!_white.IsNone) _device.Destroy(_white);

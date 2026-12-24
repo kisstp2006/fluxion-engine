@@ -121,7 +121,7 @@ public sealed partial class SceneRenderer3D
             });
             _device.Destroy(shader);
         }
-        Materials.DrawLive(list, _viewPictures!, _pictureLayer, _linear);
+        Materials.DrawLive(list, _viewPictures!, World!, _pictureLayer, _linear);
     }
 
     /// <summary>A depth at the picture's size for the layers over the world, made again when the picture's size

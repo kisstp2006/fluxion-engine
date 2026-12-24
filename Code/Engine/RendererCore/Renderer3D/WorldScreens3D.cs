@@ -24,7 +24,7 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
     {
         public Handle<Material> Look, Named;
         public Material? From;
-        public int FromRevision, Made;
+        public int FromRevision;
         public float Energy;
         public bool TwoSided;
         public long Frame;
@@ -33,12 +33,25 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
     private readonly Dictionary<EntityId, Screen> _screens = [];
     private readonly List<EntityId> _gone = [];
     private long _frame;
+    private int _made;
+    /// <summary>The world whose screens these are.</summary>
+    private GameWorld? _world;
 
     /// <summary>Each screen's material made where it is new or what it is made from changed, and given to the scene;
     /// those gone given back.</summary>
     public void Update(GameWorld world, GpuScene scene)
     {
         _frame++;
+        if (!ReferenceEquals(world, _world))
+        {
+            foreach (var (id, screen) in _screens)
+            {
+                scene.SetLook(id, default);
+                resources.Release(screen.Look);
+            }
+            _screens.Clear();
+            _world = world;
+        }
         foreach (var chunk in world.Entities.Query<RenderView2D, MeshInstance3D>())
         {
             var worlds = chunk.Column<RenderView2D>(0);
@@ -62,7 +75,7 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
                 look.EmissionPicture = materials.PictureOfView(id);
                 look.Changed();
                 if (!screen.Look.IsNone) resources.Release(screen.Look);
-                screen.Look = resources.Add($"#2d-world-screen-{id.Value:x}-{++screen.Made}", look);
+                screen.Look = resources.Add($"#2d-world-screen-{materials.Number}-{id.Value:x}-{++_made}", look);
                 (screen.Named, screen.From, screen.FromRevision, screen.Energy, screen.TwoSided) = (named, from, from?.Revision ?? 0, energy, look.DoubleSided);
                 scene.SetLook(id, screen.Look);
             }
