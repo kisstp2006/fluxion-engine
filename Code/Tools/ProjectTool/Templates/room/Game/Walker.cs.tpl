@@ -16,11 +16,11 @@ public sealed class Walker : Script
     /// <summary>What is looked with: a thing below this one with the camera on it.</summary>
     [Category("Looking")] public Component<Transform3D> Eyes;
     /// <summary>How far one dot of the mouse turns the eyes.</summary>
-    [Category("Looking"), Range(0, 0.02), Unit("°")] public float MouseSpeed = 0.002f;
+    [Category("Looking"), Range(0, MathF.PI / 180), Unit("°")] public float MouseSpeed = float.DegreesToRadians(0.12f);
     /// <summary>How fast the stick of a controller turns the eyes.</summary>
-    [Category("Looking"), Range(0, 10), Unit("°/s")] public float StickSpeed = 2.6f;
+    [Category("Looking"), Range(0, 3 * MathF.PI), Unit("°/s")] public float StickSpeed = float.DegreesToRadians(150);
     /// <summary>How far up and down the eyes turn.</summary>
-    [Category("Looking"), Range(0, 1.55), Unit("°")] public float Highest = 1.45f;
+    [Category("Looking"), Range(0, MathF.PI / 2), Unit("°")] public float Highest = float.DegreesToRadians(85);
 
     [Category("Walking"), Range(0, 10), Unit("m/s")] public float WalkSpeed = 2.4f;
     [Category("Walking"), Range(0, 15), Unit("m/s")] public float RunSpeed = 4.4f;

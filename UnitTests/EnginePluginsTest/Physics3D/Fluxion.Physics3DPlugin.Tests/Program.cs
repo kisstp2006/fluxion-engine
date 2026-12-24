@@ -190,6 +190,34 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
           "moved down, it is stopped by the kerb at once");
 }
 
+// A ball rolls away from under a foot: nobody steps up onto one, and none is climbed.
+{
+    using var application = Make();
+    var world = Fresh(application);
+    Floor(world);
+    const float Ball = 0.13f, Tall = 1.75f;
+    // One lies free, one at a wall, and one is of stone and stays.
+    world.Spawn(Transform3D.At(10.5f, 1, 4), Collider3D.Box(new Vector3(0.5f, 1, 1)));
+    foreach (var (z, isStone) in ((float, bool)[])[(0, false), (4, false), (8, true)])
+    {
+        var ball = world.Spawn(Transform3D.At(z == 4 ? 10 - Ball : 2, Ball, z), Collider3D.Sphere(Ball) with { Density = 60 });
+        if (!isStone) ball.Add(new RigidBody3D());
+        var walker = world.Spawn(Transform3D.At(z == 4 ? 9 : 1, 0, z), new CharacterBody3D { MaxStepHeight = 0.2f }, Collider3D.Capsule(0.28f, Tall) with { Offset = new Vector3(0, Tall / 2, 0) });
+        var character = walker.Get<CharacterBody3D>();
+        world.Step();
+        var highest = 0f;
+        for (var step = 0; step < 120; step++)
+        {
+            character.Value.Velocity = new Vector3(2.4f, character.Value.OnFloor ? 0 : character.Value.Velocity.Y - 9.8f * FixedStep, 0);
+            character.MoveAndSlide();
+            world.Step();
+            highest = MathF.Max(highest, walker.Get<Transform3D>().Value.Position.Y);
+        }
+        var at = walker.Get<Transform3D>().Value.Position;
+        Check(isStone ? at.X > 3 : highest < 0.02f, $"a ball, a stone: {isStone}, at {z}, is walked against and not climbed: {highest}, then {at}");
+    }
+}
+
 // ---- Characters on floors that move --------------------------------------------------------------
 
 // Still walls that hang from the same group, from another one, and from none.

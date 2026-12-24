@@ -15,7 +15,7 @@ public sealed class LightSwitch : Script
     /// <summary>What tilts as it is flipped.</summary>
     public Component<Transform3D> Rocker;
     /// <summary>How far the rocker tilts to either side.</summary>
-    [Range(0, 1), Unit("°")] public float Tilt = 0.16f;
+    [Range(0, MathF.PI / 4), Unit("°")] public float Tilt = float.DegreesToRadians(9);
     public Component<AudioPlayer> ClickSound;
 
     protected override void OnStart() => Show();
