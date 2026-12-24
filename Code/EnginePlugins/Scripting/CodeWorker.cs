@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
 using Fluxion.Core.Project;
 
 namespace Fluxion.Plugins.Scripting;
@@ -15,7 +12,8 @@ public enum CodeWorkerState
     /// <summary><see cref="CodeWorker.Latest"/> is of the code as it was saved last.</summary>
     Ready,
 
-    /// <summary>The code saved last has errors: <see cref="CodeWorker.Latest"/> is of the code before.</summary>
+    /// <summary>The code saved last has errors, or ended the program it was loaded in: <see cref="CodeWorker.Latest"/> is
+    /// what was last known. It is tried again when a file changes.</summary>
     Failed,
 
     /// <summary>It follows the code no more: it was disposed, or its program does not stay up.</summary>
@@ -35,7 +33,8 @@ public sealed record CodeWorkerOptions
 /// <summary>
 /// Knows a game's code for a tool, as it is saved: its components, scripts and errors. The code is compiled and loaded
 /// in a program of its own, so nothing in it can hang or end the tool. A script whose constructor does either is named
-/// by its <see cref="PartDescription.Fault"/> and the rest described all the same.
+/// by its <see cref="PartDescription.Fault"/> and the rest described all the same; with each later save it is tried
+/// again in a program beside, so that the others are not waited for.
 /// <para>Everything is written inside the game's <c>.fluxion/code</c>, the last description too, which the next worker
 /// starts from.</para>
 /// <code>
@@ -44,8 +43,6 @@ public sealed record CodeWorkerOptions
 /// </code></summary>
 public sealed class CodeWorker : IDisposable
 {
-    /// <summary>Loading takes the engine's modules and the game's initializers: longer than one script.</summary>
-    private const int LoadingPatience = 15;
     private const int MostEndings = 3, StopMilliseconds = 500;
     private const string DidNotReturn = "its constructor did not return", EndedProgram = "ended the program";
 
@@ -55,15 +52,15 @@ public sealed class CodeWorker : IDisposable
     private readonly Dictionary<string, KnownFault> _faults = [];
     private readonly List<(int Number, TaskCompletionSource Done)> _waiting = [];
     private readonly Thread _thread;
-    private Process? _program;
-    private string _lastError = "";
-    private int _asked;
+    /// <summary>The program that follows the code, and the one beside it that tries scripts known not to come back.</summary>
+    private WorkerProcess? _program, _beside;
+    private bool _isTrying;
+    /// <summary>The files last described, until others are being seen to; and those whose code ended the program.</summary>
+    private string? _described, _leave;
+    private int _asked, _settled, _endings;
     private volatile bool _stopping;
     private volatile CodeDescription? _latest;
     private volatile CodeWorkerState _state;
-
-    /// <summary>How the program ended, by what it had said last, or was ended.</summary>
-    private readonly record struct Ending(WorkerLine Last, bool Hung, int Code);
 
     private CodeWorker(string root, CodeWorkerOptions options)
     {
@@ -97,7 +94,7 @@ public sealed class CodeWorker : IDisposable
     }
 
     /// <summary>Done when the files as they are now have been seen to: compiled and described, or found to have
-    /// errors.</summary>
+    /// errors, and each script known not to come back tried again.</summary>
     public Task Settled(CancellationToken stop)
     {
         lock (_guard)
@@ -105,10 +102,12 @@ public sealed class CodeWorker : IDisposable
             if (_state == CodeWorkerState.Stopped) return Task.CompletedTask;
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _waiting.Add((++_asked, done));
-            if (_program is { } program) Tell(program, new([], null, _asked));
+            _program?.Tell(Told());
             return done.Task.WaitAsync(stop);
         }
     }
+
+    private WorkerTold Told() => new([.. _faults.Values], _leave, _asked);
 
     internal static string DescriptionFile(string root) => Path.Combine(root, ".fluxion", "code", "description.json");
 
@@ -127,17 +126,20 @@ public sealed class CodeWorker : IDisposable
 
     private void Run()
     {
-        string? leave = null;
-        var endings = 0;
         while (!_stopping)
         {
-            Ending ending;
             try
             {
-                using var program = StartProgram(leave);
+                using var program = new WorkerProcess(_options.Tool, _root);
+                lock (_guard)
+                {
+                    program.Tell(Told());
+                    _program = program;
+                    if (_stopping) program.Close();
+                }
                 try
                 {
-                    ending = Attend(program, ref endings);
+                    Attend(program);
                 }
                 finally
                 {
@@ -149,118 +151,159 @@ public sealed class CodeWorker : IDisposable
                 Give(CodeWorkerState.Stopped, $"the code worker did not start: {failure.Message}");
                 break;
             }
-            if (_stopping || ending.Code == CodeWorkerProgram.EngineChanged) continue;
-            if (ending.Last is { Says: WorkerSays.Making, Name: { } script, Code: { } code })
-            {
-                // Started again without that script.
-                _faults[script] = new(script, ending.Hung ? DidNotReturn : EndedProgram, code);
-            }
-            else if (ending.Last.Says == WorkerSays.Loading)
-            {
-                leave = ending.Last.Code;
-                Give(CodeWorkerState.Failed, ending.Hung ? "the code did not finish loading: one of its module initializers does not return" : "the code ended the program as it loaded: one of its module initializers does");
-            }
-            else if (++endings == MostEndings)
-            {
-                Give(CodeWorkerState.Stopped, $"the code worker ended by itself: {_lastError}");
-                break;
-            }
+            if (_state == CodeWorkerState.Stopped) break;
         }
         _state = CodeWorkerState.Stopped;
         Answer(int.MaxValue);
     }
 
-    private Process StartProgram(string? leave)
+    /// <summary>Hears the program until it ends, and sees to it that the next one does not end of the same.</summary>
+    private void Attend(WorkerProcess program)
     {
-        var start = new ProcessStartInfo("dotnet")
+        var saves = 0;
+        var ending = program.Hear(_options.Patience, said =>
         {
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
-            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), StandardOutputEncoding = Encoding.UTF8,
-            // Not the game's folder, which a running program would keep from being moved.
-            WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(_options.Tool))!,
-        };
-        foreach (var argument in (string[])[_options.Tool, CodeWorkerProgram.Command, _root]) start.ArgumentList.Add(argument);
-        var program = Process.Start(start) ?? throw new IOException("dotnet did not start");
-        program.ErrorDataReceived += (_, said) =>
+            if (said.Says == WorkerSays.Compiling) saves++;
+            Heed(said);
+        });
+        if (_stopping || ending.Code == CodeWorkerProgram.EngineChanged) return;
+        var isDescribed = ending.Last.Says == WorkerSays.Ready;
+        // What code from before had started may have ended it: a new program, which has only the code now, tells.
+        if (saves > 1 && (program.Threw || isDescribed)) return;
+        if (ending.Last is { Says: WorkerSays.Making, Name: { } script, Code: { } code })
         {
-            if (said.Data is not { Length: > 0 } line) return;
-            _lastError = line;
-            // .NET ends it by itself, but writes the whole stack first, which takes seconds.
-            if (line.StartsWith("Stack overflow", StringComparison.Ordinal)) program.Kill();
-        };
-        program.BeginErrorReadLine();
+            // Started again without that script.
+            lock (_guard) _faults[script] = Fault(script, ending, code);
+        }
+        else if (isDescribed || ending.Last.Says == WorkerSays.Loading)
+        {
+            lock (_guard) _leave = ending.Last.Code;
+            Give(CodeWorkerState.Failed, isDescribed ? $"the code ended the program after it was described: {program.Error}"
+                : ending.Hung ? "the code did not finish loading: one of its module initializers does not return"
+                : "the code ended the program as it loaded: one of its module initializers does");
+        }
+        else if (++_endings == MostEndings) Give(CodeWorkerState.Stopped, $"the code worker ended by itself: {program.Error}");
+    }
+
+    private static KnownFault Fault(string script, WorkerProcess.Ending ending, string code) => new(script, ending.Hung ? DidNotReturn : EndedProgram, code);
+
+    private void Heed(WorkerLine said)
+    {
+        switch (said.Says)
+        {
+            case WorkerSays.Settled:
+                lock (_guard)
+                {
+                    _settled = said.Settle;
+                    if (!_isTrying) Answer(_settled);
+                }
+                break;
+            case WorkerSays.Compiling:
+                lock (_guard) _described = null;
+                Give(CodeWorkerState.Compiling);
+                break;
+            case WorkerSays.Ready:
+                // It got through a save: how others ended before says nothing of it.
+                _endings = 0;
+                _latest = LastIn(_root) ?? _latest;
+                TryOlder(said.Code!);
+                Give(CodeWorkerState.Ready);
+                break;
+            case WorkerSays.Failed:
+                _latest = LastIn(_root) ?? _latest;
+                Give(CodeWorkerState.Failed);
+                break;
+        }
+    }
+
+    /// <summary>Has the scripts that did not come back in older code tried in the code described now, beside the program
+    /// that follows it: one that still does not come back would end that one, and the next save wait for its start.</summary>
+    private void TryOlder(string code)
+    {
         lock (_guard)
         {
-            Tell(program, new([.. _faults.Values], leave, _asked));
-            _program = program;
-            if (_stopping) program.StandardInput.Close();
+            _described = code;
+            var parts = _latest?.Parts ?? [];
+            foreach (var name in _faults.Keys.Where(name => parts.All(part => part.Name != name)).ToList()) _faults.Remove(name);
+            if (_isTrying || !Older().Any()) return;
+            _isTrying = true;
         }
-        return program;
+        new Thread(TryAgain) { IsBackground = true, Name = "code worker: tries again" }.Start();
     }
 
-    private static void Tell(Process program, WorkerTold told)
-    {
-        try
-        {
-            program.StandardInput.WriteLine(JsonSerializer.Serialize(told, WorkerJson.Default.WorkerTold));
-            program.StandardInput.Flush();
-        }
-        catch (IOException)
-        {
-            // It ended: the one started in its place is told all again.
-        }
-    }
+    private IEnumerable<string> Older() => _described is null ? [] : _faults.Values.Where(fault => fault.Code != _described).Select(fault => fault.Name);
 
-    /// <summary>Hears the program until it ends, or ends it when the game's code in it does not go on.</summary>
-    private Ending Attend(Process program, ref int endings)
+    private void TryAgain()
     {
-        var last = new WorkerLine(WorkerSays.Compiling);
+        var isMended = false;
         while (true)
         {
-            var line = program.StandardOutput.ReadLineAsync();
-            var patience = last switch
+            List<string> older;
+            string code;
+            lock (_guard)
             {
-                { Says: WorkerSays.Making, Name: not null } => _options.Patience,
-                { Says: WorkerSays.Loading } => _options.Patience * LoadingPatience,
-                _ => Timeout.InfiniteTimeSpan,
-            };
-            if (!line.Wait(patience))
-            {
-                program.Kill();
-                program.WaitForExit();
-                return new(last, Hung: true, 0);
+                older = [.. Older()];
+                if (older.Count == 0 || _stopping)
+                {
+                    _isTrying = false;
+                    if (isMended)
+                    {
+                        // The program describes them, and answers all who wait after that.
+                        _asked++;
+                        _program?.Tell(Told());
+                    }
+                    else Answer(_settled);
+                    return;
+                }
+                code = _described!;
             }
-            if (line.Result is not { } text) break;
-            if (Read(text) is not { } said) continue;
-            if (said.Says == WorkerSays.Settled)
-            {
-                Answer(said.Settle);
-                continue;
-            }
-            // It got through one save and to the next: how others ended before says nothing of it.
-            if (said.Says == WorkerSays.Compiling && last.Says != WorkerSays.Compiling) endings = 0;
-            last = said;
-            if (said.Says == WorkerSays.Compiling) Give(CodeWorkerState.Compiling);
-            else if (said.Says is WorkerSays.Ready or WorkerSays.Failed)
-            {
-                _latest = LastIn(_root) ?? _latest;
-                Give(said.Says == WorkerSays.Ready ? CodeWorkerState.Ready : CodeWorkerState.Failed);
-            }
+            isMended |= Try(older, code);
         }
-        program.WaitForExit();
-        return new(last, Hung: false, program.ExitCode);
     }
 
-    /// <summary>A line of the program's, or null for what the game's code printed past it.</summary>
-    private static WorkerLine? Read(string text)
+    /// <summary>Makes one of each of <paramref name="scripts"/> in a program of its own, until one does not come back: whether
+    /// any did.</summary>
+    private bool Try(List<string> scripts, string code)
     {
+        var made = new List<string?>();
+        WorkerProcess.Ending ending;
         try
         {
-            return JsonSerializer.Deserialize(text, WorkerJson.Default.WorkerLine);
+            using var program = new WorkerProcess(_options.Tool, _root);
+            lock (_guard)
+            {
+                _beside = program;
+                program.Tell(new(null, null, 0) { Try = scripts, Code = code });
+                if (_stopping) program.Close();
+            }
+            try
+            {
+                ending = program.Hear(_options.Patience, said =>
+                {
+                    if (said.Says == WorkerSays.Making) made.Add(said.Name);
+                });
+            }
+            finally
+            {
+                lock (_guard) _beside = null;
+            }
         }
-        catch (JsonException)
+        catch (Exception failure) when (failure is IOException or System.ComponentModel.Win32Exception)
         {
-            return null;
+            ending = default;
+        }
+        lock (_guard)
+        {
+            // Others are described by now: those are tried next.
+            if (_described != code) return false;
+            // Each but the last came back; of none said, the code did not load there, and they are left as they are.
+            var isThrough = made is [.., null];
+            var cameBack = isThrough ? scripts : [.. made.SkipLast(1).OfType<string>()];
+            foreach (var name in cameBack) _faults.Remove(name);
+            if (made.LastOrDefault() is { } stuck) _faults[stuck] = Fault(stuck, ending, code);
+            else if (!isThrough)
+                foreach (var name in scripts) _faults[name] = _faults[name] with { Code = code };
+            return cameBack.Count > 0;
         }
     }
 
@@ -291,14 +334,8 @@ public sealed class CodeWorker : IDisposable
         {
             if (_stopping) return;
             _stopping = true;
-            try
-            {
-                _program?.StandardInput.Close();
-            }
-            catch (IOException)
-            {
-                // It ended already.
-            }
+            _program?.Close();
+            _beside?.Kill();
         }
         if (Thread.CurrentThread != _thread && !_thread.Join(StopMilliseconds)) lock (_guard) _program?.Kill();
     }
