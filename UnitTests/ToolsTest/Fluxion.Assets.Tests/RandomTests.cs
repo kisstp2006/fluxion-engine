@@ -11,7 +11,7 @@ static class RandomTests
     private static readonly int Acts = TestLength.IsLong ? 10_000 : 300;
     private static readonly string[] Folders = ["", "art/", "art/people/", "door/", "levels/", "é ő/"];
     private static readonly string[] Names = ["hero", "door", "Hero", "a-b", "a_b", "3d", "main", "king 2"];
-    private static readonly string[] Endings = [".png", ".json", ".txt", ".glb"];
+    private static readonly string[] Endings = [".png", ".json", ".txt", ".glb", ".gltf"];
 
     public static void Run()
     {
@@ -71,8 +71,8 @@ static class RandomTests
         {
             if (project.Has(to)) return;
             DeleteBeside(to);
-            if (random.Next(4) == 0) project.Write(to, Text(project, random, files));
-            else project.Add(to, Text(project, random, files));
+            if (random.Next(4) == 0) project.Write(to, Text(project, random, files, to));
+            else project.Add(to, Text(project, random, files, to));
             Tell(to);
             return;
         }
@@ -115,11 +115,11 @@ static class RandomTests
                 Tell(to);
                 break;
             case 5:
-                project.Write(file + ".import", Text(project, random, files));
+                project.Write(file + ".import", Text(project, random, files, file));
                 Tell(file + ".import");
                 break;
             default:
-                project.Write(file, Text(project, random, files));
+                project.Write(file, Text(project, random, files, file));
                 Tell(file);
                 break;
         }
@@ -180,12 +180,14 @@ static class RandomTests
         [.. Directory.EnumerateFiles(project.Root, "*", SearchOption.AllDirectories).Where(file => !AssetFiles.Beside.Contains(Path.GetExtension(file))).Select(file => Path.GetRelativePath(project.Root, file).Replace('\\', '/'))];
 
     /// <summary>A text that names some files of the project in all ways, and some that are not there.</summary>
-    private static string Text(TestProject project, Random random, List<string> files)
+    private static string Text(TestProject project, Random random, List<string> files, string path)
     {
         var text = new StringBuilder(random.Next(4) == 0 ? "x" : "{ ");
         for (var names = random.Next(5); names > 0 && files.Count > 0; names--)
         {
             var file = files[random.Next(files.Count)];
+            if (path.EndsWith(".gltf", StringComparison.Ordinal) && random.Next(2) == 0)
+                text.Append($"\"uri\": \"{Path.GetRelativePath(project.Whole(Path.GetDirectoryName(path)!), project.Whole(file)).Replace('\\', '/')}\", ");
             text.Append(random.Next(4) switch
             {
                 0 => $"\"res://{file}\", ",

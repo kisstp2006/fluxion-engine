@@ -23,7 +23,7 @@ internal static class IndexFile
 {
     public const string Name = "assets.index";
     private const uint Mark = 0x49415846; // "FXAI"
-    private const int Version = 1;
+    private const int Version = 2;
     private const int IdLength = 16;
 
     public static KeptIndex? Read(string file)
