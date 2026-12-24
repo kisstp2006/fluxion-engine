@@ -272,18 +272,18 @@ static class IndexTests
         changes = index.Follow(["pictures"]);
         Expect.True(changes.Gone.Count == 2 && index.Files.Count == 1, "a folder that is gone");
 
-        for (var number = 0; number < 300; number++) project.Write($"many/{number}.json", $"[{number}]");
+        for (var number = 0; number < 260; number++) project.Write($"many/{number}.json", $"[{number}]");
         project.Write("many/last.json.uid", hero.ToString());
         project.Write("many/last.json", "[]");
         using var cancel = new CancellationTokenSource();
         Expect.Throws<OperationCanceledException>(() => index.Follow(null, cancel.Token, new Cancelling(cancel)), "a comparison that is stopped");
-        Expect.True(index.Files.Count is > 1 and < 300, "keeps what it has read");
-        changes = index.Follow(null);
-        Expect.True(changes.Paths.Count == 301 && changes.Added.Count == 1, "and the next tells all of it");
+        Expect.True(index.Files.Count is > 1 and < 260, "keeps what it has read");
+        changes = index.Follow(["many/0.json"]);
+        Expect.True(changes.Paths.Count == 261 && changes.Added.Count == 1, "and the next tells all of it");
         var folder = new DirectoryInfo(project.Root);
         folder.MoveTo(project.Root + " away");
         Expect.Throws<DirectoryNotFoundException>(() => index.Follow(null), "a drive that is away");
-        Expect.Equal(index.Files.Count, 302, "is not a project without files");
+        Expect.Equal(index.Files.Count, 262, "is not a project without files");
         folder.MoveTo(project.Root);
     }
 

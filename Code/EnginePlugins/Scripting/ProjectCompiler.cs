@@ -99,6 +99,9 @@ public sealed partial class ProjectCompiler : IDisposable
         if (!File.Exists(inputs) || objFolder is null && File.GetLastWriteTimeUtc(inputs) < File.GetLastWriteTimeUtc(project)) return null;
         var read = CompileInputs.Read(File.ReadAllLines(inputs));
         if (objFolder is not null) read.Sources.RemoveAll(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !File.Exists(path));
+        // Of the kinds it takes all of, those that are there now are given to it by whoever follows them.
+        var taken = EndingsTaken(File.ReadAllText(project));
+        read.Additional.RemoveAll(path => taken.Contains(Path.GetExtension(path)) && !File.Exists(path));
         return read.Sources.All(File.Exists) && read.References.All(File.Exists) && read.Additional.All(File.Exists) ? new ProjectCompiler(project, read) : null;
     }
 
@@ -349,7 +352,15 @@ public sealed partial class ProjectCompiler : IDisposable
     {
         public override string Path => path;
 
-        public override SourceText GetText(CancellationToken cancellationToken = default) => SourceText.From(File.ReadAllText(path));
+        public override SourceText? GetText(CancellationToken cancellationToken = default)
+        {
+            try { return SourceText.From(File.ReadAllText(path)); }
+            catch (Exception gone) when (gone is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // It was moved while the code was compiled, and is compiled again for that.
+                return null;
+            }
+        }
     }
 
     /// <summary>The generators' options, from the project's <c>.editorconfig</c> files and the build's own, as the

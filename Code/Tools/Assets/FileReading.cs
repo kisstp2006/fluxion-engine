@@ -17,7 +17,7 @@ internal sealed record ReadFile(UInt128 Content, bool IsData, AssetName[] Names)
 /// <summary>Reads files for the names of assets in them, of any size, a piece at a time.</summary>
 internal static class FileReading
 {
-    public const string ImportExtension = ".import", CodeExtension = ".cs";
+    public const string ImportExtension = ImportFile.Extension, CodeExtension = ".cs";
     private const int PieceLength = 1024 * 1024;
     /// <summary>A file with a zero among so many first bytes is no text.</summary>
     private const int LookedAt = 512;

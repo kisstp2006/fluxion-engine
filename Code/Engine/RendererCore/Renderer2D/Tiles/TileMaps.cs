@@ -351,6 +351,11 @@ internal sealed class TileCellsInScenes() : SceneBeside(Name)
         }
     }
 
+    public override void TakeOff(GameWorld world, EntityId entity)
+    {
+        if (world.TryGetModule<TileMaps>(out var maps)) maps.Clear(entity);
+    }
+
     public override bool ReadSome(SceneReader reader, EntityId entity, ref Utf8JsonReader json, IReadOnlyList<string>? order)
     {
         if (json.TokenType != JsonTokenType.StartObject || !reader.World.TryGetModule<TileMaps>(out var maps) || maps.ChunksOf(entity).IsEmpty) return false;

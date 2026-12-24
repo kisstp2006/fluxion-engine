@@ -153,6 +153,15 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     player.Get<AudioPlayer>().Value.Bus = AudioBusId.Master;
     player.Get<AudioPlayer>().Value.Play();
 
+    // A scene's connection stops it, and plays it again.
+    var connections = world.ModuleOrAdd<SceneConnections>();
+    foreach (var method in (string[])["Stop", "Play"])
+    {
+        connections.Add(player, new SceneConnection("Timer.Timeout", null, "AudioPlayer." + method, Once: true));
+        player.Send(new Fluxion.Core.Time.Timer.Timeout());
+        Near(method == "Play" ? 1 : 0, Hear().Left / full.Left, Heard, method + " called by a connection");
+    }
+
     // Two plays in one frame: the last asked for is what plays.
     var silence = sounds.FromSamples(new float[4096], 1, SampleRate);
     ref var played = ref player.Get<AudioPlayer>().Value;
