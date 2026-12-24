@@ -373,7 +373,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var texel = 1f / face.Side;
                 foreach (var glyph in laid.Glyphs)
                 {
-                    var at = placed.Apply(glyph.X, glyph.Y, sine, cosine);
+                    var at = placed.Apply(glyph.X, glyph.Y);
                     Add(SpriteInstance.Quad(at.X, at.Y, glyph.Width * placed.ScaleX, glyph.Height * placed.ScaleY, 0, 0, cosine, sine, label.Color,
                             new Vector4(glyph.U0 * texel, glyph.V0 * texel, glyph.U1 * texel, glyph.V1 * texel)),
                         rank, source, SpriteBlend.Alpha);
