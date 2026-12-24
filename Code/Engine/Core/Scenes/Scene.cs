@@ -357,6 +357,16 @@ public sealed class SceneKept : WorldModule
     /// <paramref name="instance"/>: what a copy's changes name it by. Null for what no instance made.</summary>
     public Fluxion.Id.Uuid? UuidInCopy(EntityId part, Fluxion.Id.Uuid instance) => TryPlaceOf(part, out var place) ? place.Steps?.From(instance) : null;
 
+    /// <summary>The UUID <paramref name="part"/> has in the file that <paramref name="instance"/> is made from, as that file sees it when it is
+    /// opened by itself: how a change is taken over from an instance into its file. The instance may be one inside another. Null for the
+    /// instance itself, for what is not in it and for the parts of a model, whose file has no UUIDs.</summary>
+    public Fluxion.Id.Uuid? UuidInFileOf(EntityId instance, EntityId part)
+    {
+        if (!TryPlaceOf(part, out var place) || place.Steps is not { } steps) return null;
+        if (place.Entity == instance) return steps.InFileOf(null);
+        return TryPlaceOf(instance, out var outer) && outer.Entity == place.Entity && outer.Steps is { } toInstance ? steps.InFileOf(toInstance) : null;
+    }
+
     /// <summary>The roots of the instances that are no part of another.</summary>
     internal IEnumerable<(EntityId Root, string Path)> Instances =>
         _instanceRoots.Where(held => World.Entities.IsAlive(held.Key) && !IsInsideInstance(held.Key)).Select(static held => (held.Key, held.Value));
