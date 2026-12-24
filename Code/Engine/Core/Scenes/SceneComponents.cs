@@ -67,6 +67,8 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
 {
     private const string EnabledKey = "enabled";
     private readonly T _defaults = defaults;
+    /// <summary>It has a field of its own under the word that a scene switches a component by, as whether a shadow is cast: the two are one there.</summary>
+    private readonly bool _namesItsSwitch = fields.Any(field => field.Name == EnabledKey);
 
     public override IReadOnlyList<SceneField> Fields => SceneComponentMembers<T>.Fields is { Length: > 0 } beside ? [.. fields, .. beside] : fields;
 
@@ -143,6 +145,16 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
 
     internal override void Write(SceneWriter writer, EntityId entity, bool disabled)
     {
+        if (_namesItsSwitch && disabled)
+        {
+            writer.WriteOneSwitch(EnabledKey, () => WriteFields(writer, entity, disabled));
+            return;
+        }
+        WriteFields(writer, entity, disabled);
+    }
+
+    private void WriteFields(SceneWriter writer, EntityId entity, bool disabled)
+    {
         var json = writer.Json;
         json.WriteStartObject();
         if (disabled) json.WriteBoolean(EnabledKey, false);
@@ -160,6 +172,12 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
     }
 
     internal override void WriteAll(SceneWriter writer, EntityId entity)
+    {
+        if (_namesItsSwitch) writer.WriteOneSwitch(EnabledKey, () => WriteAllFields(writer, entity));
+        else WriteAllFields(writer, entity);
+    }
+
+    private void WriteAllFields(SceneWriter writer, EntityId entity)
     {
         writer.Json.WriteStartObject();
         writer.Json.WriteBoolean(EnabledKey, !writer.World.Entities.IsDisabled<T>(entity));
