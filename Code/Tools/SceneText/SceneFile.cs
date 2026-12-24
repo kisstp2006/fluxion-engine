@@ -40,6 +40,10 @@ public sealed class SceneFile
     /// <summary>Raised when a step is done, undone or redone, with what was done to the text.</summary>
     public event Action<SceneStep>? Changed;
 
+    /// <summary>Raised before <see cref="Changed"/>, for the journal: a step is on the disk before anybody who hears of it
+    /// may throw, or edit on.</summary>
+    internal event Action<SceneStep>? Journaling;
+
     internal SceneEntity Head { get; }
     internal SceneEntity End { get; }
     /// <summary>Where the scene's object starts in <see cref="Head"/>.</summary>
@@ -144,6 +148,7 @@ public sealed class SceneFile
     private void Done(SceneStep step)
     {
         History.Note(step);
+        Journaling?.Invoke(step);
         Changed?.Invoke(step);
     }
 
