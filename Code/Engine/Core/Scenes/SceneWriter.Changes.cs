@@ -203,6 +203,34 @@ public sealed partial class SceneWriter
         return parts;
     }
 
+    /// <summary>See <see cref="SceneParts.All"/>. A number no JSON has is left out.</summary>
+    internal void WriteAllOf(EntityId entity)
+    {
+        _kept = World.ModuleOrAdd<SceneKept>();
+        _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
+        var tree = World.Tree;
+        var all = new JsonObject();
+        if (tree.NameOf(entity) is { } name) all[Scene.NameKey] = name;
+        if (!tree.IsEnabled(entity)) all[Scene.EnabledKey] = false;
+        AddNames(all, Scene.GroupsKey, tree.GroupsOf(entity).ToArray());
+        foreach (var component in SceneComponents.All)
+        {
+            if (component.IsEnabled(World.Entities, entity) is not { } on) continue;
+            var every = Captured(() => component.WriteAll(this, entity), all: true).AsObject();
+            var given = Captured(() => component.Write(this, entity, disabled: !on), all: false).AsObject();
+            foreach (var nothing in every.Where(field => field.Value is null && !given.ContainsKey(field.Key)).Select(field => field.Key).ToList()) every.Remove(nothing);
+            if (on) every.Remove(Scene.EnabledKey);
+            all[component.Name] = every;
+        }
+        foreach (var beside in SceneBeside.All)
+            if (Captured(() => { Json.WriteStartObject(); beside.Write(this, entity); Json.WriteEndObject(); }, all: true)[beside.Key] is { } value) all[beside.Key] = value.DeepClone();
+        foreach (var (key, json) in _kept.UnknownOf(entity)) all[key] = Parsed(json);
+        var list = new JsonArray();
+        foreach (var script in ScriptsOf(entity)) list.Add((JsonNode)script.Json);
+        if (list.Count > 0) all[Scene.ScriptsKey] = list;
+        all.WriteTo(Json);
+    }
+
     /// <summary>The scripts that are new or changed. One is known by its type and its number among those of its type, so one that
     /// has not changed is there by its type alone where a later one of its type has.</summary>
     private JsonArray ScriptDifferences(EntityId entity, EntityId template, List<string> removed)
