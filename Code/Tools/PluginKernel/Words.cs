@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace Fluxion.Plugins.Kernel;
+
+/// <summary>The texts of the plugins in one language, by their ids. A text missing in the language is shown in English, and
+/// one that is nowhere as its id, so that nothing is ever blank.</summary>
+/// <remarks>A plugin's file, <c>words/en.json</c>, names its texts without the plugin's id. A translation is a row of the
+/// kind "words" with a language and a folder, in which each file is called after the plugin whose texts it has.</remarks>
+public sealed class Words
+{
+    private const string English = "en", FileEnd = ".json", RowKind = "words", Title = "title", Count = "count";
+
+    /// <summary>A text by its forms; one that has no number in it has only <see cref="PluralRules.Other"/>.</summary>
+    private sealed record Word(string Language, IReadOnlyDictionary<string, string> Forms);
+
+    private readonly PluginOrder _order;
+    private readonly string _language;
+    private readonly string? _usersFile;
+    private readonly List<PluginProblem> _problems = [];
+    private readonly Dictionary<string, Word> _words;
+    private readonly Dictionary<string, Word> _english;
+
+    private Words(PluginOrder order, string language, string? usersFile)
+    {
+        (_order, _language, _usersFile) = (order, language, usersFile);
+        _english = InEnglish();
+        _words = In(language);
+    }
+
+    /// <summary>Reads the words of the plugins that are on.</summary>
+    /// <param name="usersFile">Words of the user's own, by their whole ids, which win over all others.</param>
+    public static Words Of(PluginOrder order, string language, string? usersFile) => new(order, language, usersFile);
+
+    /// <summary>The files that could not be read. Their texts are taken from what comes after them.</summary>
+    public IReadOnlyList<PluginProblem> Problems => _problems;
+
+    public string this[string id] => Say(id);
+
+    /// <summary>A text with values put in where it names them in braces. The one called "count" also chooses the form: one
+    /// file, two files. A name without a value stays as it is, to be seen and mended.</summary>
+    public string Say(string id, params ReadOnlySpan<(string Name, object Value)> values)
+    {
+        if (!_words.TryGetValue(id, out var word) && !_english.TryGetValue(id, out word)) return id;
+        var form = PluralRules.Other;
+        foreach (var (name, value) in values)
+            if (name == Count) form = PluralRules.Form(word.Language, Convert.ToDouble(value, CultureInfo.InvariantCulture));
+        var text = new StringBuilder(word.Forms.GetValueOrDefault(form) ?? word.Forms[PluralRules.Other]);
+        foreach (var (name, value) in values) text.Replace("{" + name + "}", Convert.ToString(value, CultureInfo.InvariantCulture));
+        return text.ToString();
+    }
+
+    /// <summary>The ids that have a text in English and none in a language, for whoever translates.</summary>
+    public IReadOnlyList<string> Missing(string language)
+    {
+        var there = language == _language ? _words : In(language);
+        return [.. _english.Keys.Where(id => !there.ContainsKey(id)).Order(StringComparer.Ordinal)];
+    }
+
+    /// <summary>What a language has without help from English: the first to have a text wins.</summary>
+    private Dictionary<string, Word> In(string language)
+    {
+        var words = new Dictionary<string, Word>();
+        if (_usersFile is not null && File.Exists(_usersFile)) Read(words, _usersFile, language, "", "");
+        foreach (var card in _order.Started)
+            foreach (var row in card.Rows.Where(row => row.Kind == RowKind && row.Values.GetValueOrDefault("language") == language))
+            {
+                var folder = Path.Combine(card.Folder, row.Values.GetValueOrDefault("folder", language));
+                foreach (var translated in _order.Started)
+                    if (Path.Combine(folder, translated.Id + FileEnd) is var file && File.Exists(file)) Read(words, file, language, card.Id, translated.Id);
+            }
+        ReadOwn(words, language);
+        return words;
+    }
+
+    private Dictionary<string, Word> InEnglish()
+    {
+        var words = new Dictionary<string, Word>();
+        ReadOwn(words, English);
+        // What a plugin's attributes say is English too, until a file says otherwise.
+        foreach (var card in _order.Started)
+        {
+            words.TryAdd(card.Id + "." + Title, Plain(English, card.Title));
+            foreach (var row in card.Rows)
+                if (row.Values.TryGetValue(Title, out var title)) words.TryAdd(row.Id + "." + Title, Plain(English, title));
+        }
+        return words;
+    }
+
+    private void ReadOwn(Dictionary<string, Word> words, string language)
+    {
+        foreach (var card in _order.Started)
+            if (card.Words is not null && Path.Combine(card.Folder, card.Words, language + FileEnd) is var file && File.Exists(file)) Read(words, file, language, card.Id, card.Id);
+    }
+
+    /// <param name="from">The plugin whose file it is.</param>
+    /// <param name="of">The plugin whose texts are in it.</param>
+    private void Read(Dictionary<string, Word> words, string file, string language, string from, string of)
+    {
+        try
+        {
+            // First all, then taken: nothing of a file that is broken further down is used.
+            foreach (var (id, word) in JsonFile.Read(file, root => JsonFile.Members(root, "a file of words").Select(member => (member.Name, Of(language, member))).ToArray()))
+                words.TryAdd(RowCard.FullId(of, id), word);
+        }
+        catch (Exception error) when (error is PluginCardException or IOException or UnauthorizedAccessException)
+        {
+            if (!_problems.Any(problem => problem.Fault.Message == error.Message)) _problems.Add(new(from, "reading its words", error, 1));
+        }
+    }
+
+    private static Word Of(string language, JsonProperty member)
+    {
+        if (member.Value.ValueKind == JsonValueKind.String) return Plain(language, member.Value.GetString()!);
+        var forms = new Dictionary<string, string>();
+        foreach (var form in JsonFile.Members(member.Value, member.Name + ", where it is no text,")) forms[form.Name] = JsonFile.Text(form.Value, form.Name);
+        return forms.ContainsKey(PluralRules.Other) ? new(language, forms) : throw new FormatException($"{member.Name} needs a form \"{PluralRules.Other}\"");
+    }
+
+    private static Word Plain(string language, string text) => new(language, new Dictionary<string, string> { [PluralRules.Other] = text });
+}

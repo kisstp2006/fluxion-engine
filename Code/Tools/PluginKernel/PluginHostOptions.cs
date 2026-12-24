@@ -6,6 +6,10 @@ public sealed record PluginHostOptions
     /// <summary>Where plugins are looked for. A plugin found twice is taken from the earlier place.</summary>
     public IReadOnlyList<PluginFolder> Folders { get; init; } = [];
     public PluginChoices Choices { get; init; } = new();
+    /// <summary>The language of the words, as "en" or "hu".</summary>
+    public string Language { get; init; } = "en";
+    /// <summary>A file of the user's own words, which win over all others.</summary>
+    public string? UsersWords { get; init; }
 }
 
 /// <summary>A place plugins are looked for in: a plugin's own folder, or one with plugins up to two folders deep, as the
