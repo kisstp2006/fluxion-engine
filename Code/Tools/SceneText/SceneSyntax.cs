@@ -7,7 +7,10 @@ namespace Fluxion.SceneText;
 
 /// <summary>A field of an object or an item of a list: where its key and its value stand in the text. An item of a
 /// list is named by its number, and has no key.</summary>
-internal readonly record struct SceneItem(string Name, int Start, int KeyEnd, int ValueStart, int ValueEnd);
+internal readonly record struct SceneItem(string Name, int Start, int KeyEnd, int ValueStart, int ValueEnd)
+{
+    public SceneItem Moved(int by) => new(Name, Start + by, KeyEnd + by, ValueStart + by, ValueEnd + by);
+}
 
 /// <summary>What an object or a list holds, and where it opens and closes: <see cref="Open"/> is behind its first
 /// bracket and <see cref="Close"/> at its last.</summary>
@@ -23,7 +26,7 @@ internal sealed record SceneItems(bool IsList, int Open, int Close, List<SceneIt
     public SceneItems Without(int index, int shorter) => this with
     {
         Close = Close - shorter,
-        All = [.. All[..index], .. All[(index + 1)..].Select(item => new SceneItem(item.Name, item.Start - shorter, item.KeyEnd - shorter, item.ValueStart - shorter, item.ValueEnd - shorter))],
+        All = [.. All[..index], .. All[(index + 1)..].Select(item => item.Moved(-shorter))],
     };
 }
 

@@ -14,6 +14,8 @@ public sealed partial class SceneEdit : IDisposable
     private readonly SceneRewriter _rewriter;
     /// <summary>The first text of everything this edit wrote to.</summary>
     private readonly Dictionary<SceneEntity, ReadOnlyMemory<byte>> _textBefore = [];
+    /// <summary>What was changed in each that this edit wrote to once, which then need not be looked for.</summary>
+    private readonly Dictionary<SceneEntity, IReadOnlyList<SceneTextCut>> _cutsOf = [];
     private readonly HashSet<SceneEntity> _moved = [];
     /// <summary>The entities as they stood; null while none came, went or moved.</summary>
     private SceneEntity[]? _listBefore;
@@ -33,7 +35,9 @@ public sealed partial class SceneEdit : IDisposable
     public void Set(Guid entity, string path, string json)
     {
         var target = Target(entity, path);
-        Rewrite(target, _rewriter.Set(target.Text.ToArray(), target.Start, path, SceneRewriter.ValueOf(json)));
+        var value = SceneRewriter.ValueOf(json);
+        if (PieceOf(target, path, part => _rewriter.Set(part, 0, path, value)) is { } piece) Rewrite(target, piece);
+        else Rewrite(target, _rewriter.Set(target.Text.ToArray(), target.Start, path, value));
     }
 
     /// <summary>Gives several fields of the object at a path at once, and takes away those whose value is null: the same as one
@@ -43,15 +47,17 @@ public sealed partial class SceneEdit : IDisposable
     public void SetWithin(Guid entity, string path, IReadOnlyList<KeyValuePair<string, string?>> values)
     {
         var target = Target(entity, path);
-        Rewrite(target, _rewriter.SetWithin(target.Text.ToArray(), target.Start, path,
-            [.. values.Select(value => new KeyValuePair<string, byte[]?>(value.Key, value.Value is { } json ? SceneRewriter.ValueOf(json) : null))]));
+        List<KeyValuePair<string, byte[]?>> written = [.. values.Select(value => new KeyValuePair<string, byte[]?>(value.Key, value.Value is { } json ? SceneRewriter.ValueOf(json) : null))];
+        if (target.Index is { Inside: { } inside } index && index.InsideName == path && _rewriter.PiecesWithin(target.Text.Span, inside, written) is { } pieces) Rewrite(target, pieces);
+        else Rewrite(target, _rewriter.SetWithin(target.Text.ToArray(), target.Start, path, written));
     }
 
     /// <summary>Takes away a component, a field or an item of a list; nothing when it is not there.</summary>
     public void Remove(Guid entity, string path)
     {
         var target = Target(entity, path);
-        Rewrite(target, SceneRewriter.Remove(target.Text.ToArray(), target.Start, path));
+        if (path.Contains('/') && PieceOf(target, path, part => SceneRewriter.Remove(part, 0, path)) is { } piece) Rewrite(target, piece);
+        else Rewrite(target, SceneRewriter.Remove(target.Text.ToArray(), target.Start, path));
     }
 
     /// <summary>Adds an entity from its JSON, or a list of them, such as a copied branch. Those that hang from nothing in
@@ -119,7 +125,8 @@ public sealed partial class SceneEdit : IDisposable
         }
         for (var index = _file.Entities.Count - 1; index >= 0; index--)
             if (deleted.Contains(_file.Entities[index])) TakeOut(index);
-        foreach (var each in _file.Entities) Rewrite(each, WithReferences(each, uuid => gone.Contains(uuid) ? "null"u8.ToArray() : null));
+        foreach (var each in _file.Entities)
+            if (each.Names(gone) || each.Parent is { } parent && gone.Contains(parent)) Rewrite(each, WithReferences(each, uuid => gone.Contains(uuid) ? "null"u8.ToArray() : null));
     }
 
     /// <summary>Hangs an entity from another, or from nothing, behind its child <paramref name="after"/>, or first when
@@ -152,7 +159,9 @@ public sealed partial class SceneEdit : IDisposable
         {
             // An undo puts an entity back as it was, and a redo as it came. One that came and went in this edit is nowhere.
             if (went.Contains(entity)) entity.Text = before;
-            else if (!came.Contains(entity) && _file.Holds(entity) && SceneTextCut.Between(entity.Key, before, entity.Text) is { } cut) texts.Add(cut);
+            else if (came.Contains(entity) || !_file.Holds(entity)) continue;
+            else if (_cutsOf.TryGetValue(entity, out var known)) texts.AddRange(known);
+            else if (SceneTextCut.Between(entity.Key, before, entity.Text) is { } cut) texts.Add(cut);
         }
         _isOver = true;
         var step = texts.Count + lists.Count == 0 ? null : new SceneStep(SceneStepKind.Edit, Name, texts, lists);
@@ -208,8 +217,39 @@ public sealed partial class SceneEdit : IDisposable
     private void Rewrite(SceneEntity entity, ReadOnlyMemory<byte> text)
     {
         if (text.Equals(entity.Text)) return;
+        // Of a long text what is known is kept.
+        if (entity.Index is not null)
+        {
+            Rewrite(entity, SceneTextCut.Between(entity.Key, entity.Text, text) is { } cut ? [cut.Piece] : []);
+            return;
+        }
         _textBefore.TryAdd(entity, entity.Text);
+        _cutsOf.Remove(entity);
         entity.Text = text;
+    }
+
+    /// <param name="pieces">In the text as it is, from its start to its end.</param>
+    private void Rewrite(SceneEntity entity, List<TextPiece> pieces)
+    {
+        if (pieces.Count == 0) return;
+        var cuts = TextPiece.CutsOf(entity.Key, entity.Text, TextPiece.InTurn(pieces)).ToList();
+        if (_textBefore.TryAdd(entity, entity.Text)) _cutsOf[entity] = cuts;
+        else _cutsOf.Remove(entity);
+        entity.Change([.. cuts.Select(cut => cut.Piece)]);
+    }
+
+    /// <summary>What a change of a value inside one key of a long entity does to its text, found from that key alone; null for a
+    /// short entity, a key that is not there, and one that has no line of its own to show how far in it stands.</summary>
+    /// <param name="change">Changes an object that has the key.</param>
+    private static List<TextPiece>? PieceOf(SceneEntity entity, string path, Func<byte[], byte[]> change)
+    {
+        if (entity.Index is not { Fields: var fields } || fields.IndexOf(SceneSyntax.Split(path)[0]) is not (>= 0 and var index)) return null;
+        var (start, item) = (fields.EndBefore(index), fields.All[index]);
+        var text = entity.Text.Span;
+        if (!SceneGaps.HasLineBreak(text[start..item.Start])) return null;
+        byte[] opening = index > 0 ? [.. "{"u8, .. SceneIndex.Stub] : [.. "{"u8];
+        byte[] part = [.. opening, .. text[start..item.ValueEnd], (byte)'}'];
+        return SceneTextCut.Between(entity.Key, part, change(part)) is { } cut ? [cut.Piece with { Place = cut.Place - opening.Length + start }] : [];
     }
 
     private ReadOnlyMemory<byte> WithParent(SceneEntity entity, Guid? parent)
@@ -349,9 +389,13 @@ public sealed partial class SceneEdit : IDisposable
     private List<SceneListCut> ListCuts()
     {
         if (_listBefore is null) return [];
-        var now = _file.Entities.Index().ToDictionary(each => each.Item, each => each.Index);
-        var before = _listBefore.Index().ToDictionary(each => each.Item, each => each.Index);
-        var hasMoved = !_listBefore.Where(now.ContainsKey).SequenceEqual(_file.Entities.Where(before.ContainsKey));
+        // What stands as it did at the start and at the end of the list, which is most of it, is not looked at closely.
+        var (list, start, end) = (_file.Entities, 0, 0);
+        var shorter = Math.Min(list.Count, _listBefore.Length);
+        while (start < shorter && list[start] == _listBefore[start]) start++;
+        while (end < shorter - start && list[list.Count - 1 - end] == _listBefore[_listBefore.Length - 1 - end]) end++;
+        var (now, before) = (Places(list, start, list.Count - end), Places(_listBefore, start, _listBefore.Length - end));
+        var hasMoved = !before.Keys.Where(now.ContainsKey).SequenceEqual(now.Keys.Where(before.ContainsKey));
         var cuts = new List<SceneListCut>();
         foreach (var (entity, from) in before)
             if (!now.TryGetValue(entity, out var to)) cuts.Add(new(entity, from, -1));
@@ -359,5 +403,12 @@ public sealed partial class SceneEdit : IDisposable
         foreach (var (entity, to) in now)
             if (!before.ContainsKey(entity)) cuts.Add(new(entity, -1, to));
         return cuts;
+
+        static OrderedDictionary<SceneEntity, int> Places(IReadOnlyList<SceneEntity> list, int from, int to)
+        {
+            var places = new OrderedDictionary<SceneEntity, int>();
+            for (; from < to; from++) places.Add(list[from], from);
+            return places;
+        }
     }
 }

@@ -107,6 +107,50 @@ internal readonly struct SceneRewriter(string newLine)
         return [.. written];
     }
 
+    /// <summary>What <see cref="SetWithin"/> does, as pieces of the text, for an object whose fields are known already: so the text is
+    /// not gone over, and written once however many fields are given.</summary>
+    /// <param name="items">What the object holds.</param>
+    /// <returns>From the start of the text to its end; null for what is seldom, as when nothing is left, which is done the long way.</returns>
+    public List<TextPiece>? PiecesWithin(ReadOnlySpan<byte> text, SceneItems items, IReadOnlyList<KeyValuePair<string, byte[]?>> values)
+    {
+        var given = new Dictionary<string, byte[]?>();
+        foreach (var (name, value) in values)
+            if (!given.TryAdd(name, value)) return null;
+        const int Neighbours = 2;
+        var pieces = new List<TextPiece>();
+        var (count, left, known) = (items.All.Count, items.All.Count, new HashSet<string>());
+        if (count == 0) return null;
+        for (var index = 0; index < count; index++)
+        {
+            var item = items.All[index];
+            if (!given.TryGetValue(item.Name, out var value)) continue;
+            if (!known.Add(item.Name)) return null;
+            if (value is not null)
+            {
+                if (!text[item.ValueStart..item.ValueEnd].SequenceEqual(value)) pieces.Add(new(item.ValueStart, item.ValueEnd - item.ValueStart, value));
+                continue;
+            }
+            // Those that go side by side leave one gap, made from the last to the first.
+            var last = index;
+            while (last + 1 < count && given.TryGetValue(items.All[last + 1].Name, out var next) && next is null)
+                if (!known.Add(items.All[++last].Name)) return null;
+            var gap = text[items.All[last].ValueEnd..items.StartOf(last + 1)].ToArray();
+            for (var gone = last; gone >= index; gone--) gap = SceneGaps.WithoutItem(text[items.EndBefore(gone)..items.All[gone].Start], gap, gone > 0, last + 1 < count);
+            var start = items.EndBefore(index);
+            pieces.Add(new(start, items.StartOf(last + 1) - start, gap));
+            left -= last - index + 1;
+            index = last;
+        }
+        if (left == 0) return null;
+        var added = given.Where(value => value.Value is not null && !known.Contains(value.Key)).Select(value => new KeyValuePair<string, byte[]>(value.Key, value.Value!)).ToList();
+        if (added.Count == 0) return pieces;
+        // What comes stands as the last two do, so they have to stay.
+        if (count - left > 0 && items.All.TakeLast(Neighbours).Any(item => given.TryGetValue(item.Name, out var value) && value is null)) return null;
+        var (before, middle, after) = Added(text, items, added, count);
+        pieces.Add(new(items.EndBefore(count), items.Close - items.EndBefore(count), (byte[])[.. before, .. middle, .. after]));
+        return pieces;
+    }
+
     private static byte[] Lines(IEnumerable<KeyValuePair<string, byte[]>> values)
     {
         var lines = new List<byte>("{"u8.ToArray());
@@ -186,11 +230,18 @@ internal readonly struct SceneRewriter(string newLine)
 
     private byte[] Add(byte[] text, SceneItems items, IReadOnlyList<KeyValuePair<string, byte[]>> values, int index)
     {
+        var (before, added, after) = Added(text, items, values, index);
+        return [.. text[..items.EndBefore(index)], .. before, .. added, .. after, .. text[items.StartOf(index)..]];
+    }
+
+    /// <summary>What stands in the gap before the item at a place once others were put in there.</summary>
+    private (byte[] Before, List<byte> Added, byte[] After) Added(ReadOnlySpan<byte> text, SceneItems items, IReadOnlyList<KeyValuePair<string, byte[]>> values, int index)
+    {
         var (count, start) = (items.All.Count, items.EndBefore(index));
-        var gap = text.AsSpan(start..items.StartOf(index));
+        var gap = text[start..items.StartOf(index)];
         // The first item may stand on the line of the bracket, so where there is another, that one shows the way.
         var neighbour = index > 1 || index == count ? index - 1 : index;
-        var separator = count == 0 ? " "u8 : SceneGaps.SeparatorOf(text.AsSpan(items.EndBefore(neighbour)..items.StartOf(neighbour)));
+        var separator = count == 0 ? " "u8 : SceneGaps.SeparatorOf(text[items.EndBefore(neighbour)..items.StartOf(neighbour)]);
         var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, index < count);
         if (gap.IsEmpty && count == 0) after = [(byte)' '];
         var indent = SceneGaps.HasLineBreak(separator) ? SceneGaps.IndentOf(separator) : IndentAt(text, start);
@@ -202,7 +253,7 @@ internal readonly struct SceneRewriter(string newLine)
             if (!items.IsList) added.AddRange([.. Key(name), .. colon]);
             added.AddRange(Fit(value, indent));
         }
-        return [.. text[..start], .. before, .. added, .. after, .. text[items.StartOf(index)..]];
+        return (before, added, after);
     }
 
     private static byte[] RemoveAt(byte[] text, SceneItems items, int index)
@@ -230,9 +281,9 @@ internal readonly struct SceneRewriter(string newLine)
     private static byte[] Key(string name) => [(byte)'"', .. JsonEncodedText.Encode(name, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).EncodedUtf8Bytes, (byte)'"'];
 
     /// <summary>The colon as it is written beside, with the spaces about it.</summary>
-    private static ReadOnlySpan<byte> ColonOf(byte[] text, SceneItem item)
+    private static ReadOnlySpan<byte> ColonOf(ReadOnlySpan<byte> text, SceneItem item)
     {
-        var colon = text.AsSpan(item.KeyEnd..item.ValueStart);
+        var colon = text[item.KeyEnd..item.ValueStart];
         return colon.IndexOfAnyExcept(" :"u8) < 0 ? colon : ": "u8;
     }
 

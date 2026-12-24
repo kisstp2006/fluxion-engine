@@ -24,6 +24,7 @@ static class JournalTests
         WritesBeforeOthersHear(folder.Make("others"));
         KeepsADamagedJournal(folder.Make("damaged"));
         BringsBackKeys(folder.Make("keys"));
+        LongTextTests.KeepsAJournal(folder.Make("long"));
     }
 
     public static bool IsChild(string[] arguments) => arguments is [EditUntilKilledCommand, ..];

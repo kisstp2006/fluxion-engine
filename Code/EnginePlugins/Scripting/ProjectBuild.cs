@@ -39,11 +39,11 @@ public sealed class ProjectBuildResult(string project, string? assemblyPath, IRe
 public static partial class ProjectBuild
 {
     /// <summary>How MSBuild says an error or warning of a file.</summary>
-    [GeneratedRegex(@"^\s*(?<file>.+?)\((?<line>\d+),(?<column>\d+)(?:,\d+,\d+)?\): (?<severity>error|warning) (?<code>[A-Za-z]*(?<number>\d+)): (?<message>.*?)(?: \[[^\]]+\])?$")]
+    [GeneratedRegex(@"^\s*(?<file>.+?)\((?<line>\d+),(?<column>\d+)(?:,\d+,\d+)?\): (?<severity>error|warning)(?: (?<code>[A-Za-z]*(?<number>\d+))| ): (?<message>.*?)(?: \[[^\]]+\])?$")]
     private static partial Regex FileDiagnostic();
 
     /// <summary>How MSBuild says an error of no file, such as a project that cannot be read.</summary>
-    [GeneratedRegex(@"^\s*(?<where>.*?) ?: (?<severity>error|warning) (?<code>[A-Za-z]*(?<number>\d+)): (?<message>.*?)(?: \[[^\]]+\])?$")]
+    [GeneratedRegex(@"^\s*(?<where>.*?) ?: (?<severity>error|warning)(?: (?<code>[A-Za-z]*(?<number>\d+))| ): (?<message>.*?)(?: \[[^\]]+\])?$")]
     private static partial Regex OtherDiagnostic();
 
     /// <summary>Builds <paramref name="project"/>, a <c>.csproj</c>, in its Debug configuration, with what it
@@ -67,16 +67,17 @@ public static partial class ProjectBuild
 
     /// <summary>Has MSBuild write what the compilers of a game's project and of the project it references are given,
     /// without compiling them, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
-    /// or writes. The engine's projects are built as in any build. Gives what it said.</summary>
+    /// or writes. The engine's projects are built as in any build. It ends with
+    /// this program, and its compiler serves no other build, which would lose it then. Gives what it said.</summary>
     internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) WriteInputs(string project, string codeFolder)
     {
         var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
-        var (output, succeeded) = Build(project, restore: true, default, "-t:Compile", "-nodeReuse:false", "-p:FluxionCodeFolder=" + folder);
+        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, "-t:Compile", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
         return (Read(project, output, succeeded).Diagnostics, succeeded);
     }
 
     /// <summary>What <c>dotnet build</c> says of a project, and whether it built.</summary>
-    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, params ReadOnlySpan<string> options)
+    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, bool endsWithUs = false, params ReadOnlySpan<string> options)
     {
         project = Path.GetFullPath(project);
         var start = new ProcessStartInfo("dotnet")
@@ -91,6 +92,7 @@ public static partial class ProjectBuild
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_NOLOGO"] = "1";
         using var build = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
+        if (endsWithUs) EndsWithUs.Take(build);
         build.StandardInput.Close();
         var errors = build.StandardError.ReadToEndAsync(cancel);
         var output = build.StandardOutput.ReadToEnd();
@@ -117,17 +119,22 @@ public static partial class ProjectBuild
             }
             if (!said.Add(line)) continue;
             if (FileDiagnostic().Match(line) is { Success: true } inFile)
-                diagnostics.Add(new Diagnostic(SeverityOf(inFile), $"{inFile.Groups["code"].Value}: {inFile.Groups["message"].Value}",
+                diagnostics.Add(new Diagnostic(SeverityOf(inFile), TextOf(inFile),
                     inFile.Groups["file"].Value.Trim(), uint.Parse(inFile.Groups["line"].Value), uint.Parse(inFile.Groups["column"].Value),
-                    int.Parse(inFile.Groups["number"].Value)));
+                    NumberOf(inFile)));
             else if (OtherDiagnostic().Match(line) is { Success: true } other)
-                diagnostics.Add(new Diagnostic(SeverityOf(other), $"{other.Groups["code"].Value}: {other.Groups["message"].Value}",
-                    other.Groups["where"].Value.Trim(), 0, 0, int.Parse(other.Groups["number"].Value)));
+                diagnostics.Add(new Diagnostic(SeverityOf(other), TextOf(other),
+                    other.Groups["where"].Value.Trim(), 0, 0, NumberOf(other)));
         }
         if (!succeeded && !diagnostics.Exists(diagnostic => diagnostic.Severity == Severity.Error))
-            diagnostics.Add(new Diagnostic(Severity.Error, "the build failed and said no error: run dotnet build on it to see why", project, 0, 0, 0));
+            diagnostics.Add(new Diagnostic(Severity.Error, $"the build failed and said no error. The last it said: {output.Split('\n').LastOrDefault(line => !string.IsNullOrWhiteSpace(line))?.Trim() ?? "nothing"}", project, 0, 0, 0));
         return new ProjectBuildResult(project, succeeded ? assembly : null, diagnostics);
     }
 
     private static Severity SeverityOf(Match match) => match.Groups["severity"].Value == "error" ? Severity.Error : Severity.Warning;
+
+    /// <summary>What is said, after its code where it has one: a tool that a build runs and a check in a project file may give none.</summary>
+    private static string TextOf(Match match) => match.Groups["code"].Success ? $"{match.Groups["code"].Value}: {match.Groups["message"].Value}" : match.Groups["message"].Value;
+
+    private static int NumberOf(Match match) => match.Groups["number"].Success ? int.Parse(match.Groups["number"].Value) : 0;
 }

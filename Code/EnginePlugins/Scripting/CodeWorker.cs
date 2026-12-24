@@ -327,7 +327,7 @@ public sealed class CodeWorker : IDisposable
         }
     }
 
-    /// <summary>Ends the program. A build it had started ends by itself.</summary>
+    /// <summary>Ends the program, and a build it had started with it.</summary>
     public void Dispose()
     {
         lock (_guard)

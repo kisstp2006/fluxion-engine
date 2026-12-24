@@ -138,6 +138,35 @@ public sealed class TileMaps : WorldModule
         _read.Clear();
     }
 
+    /// <summary>One chunk as a scene has it now, among the others.</summary>
+    internal void PutChunk(EntityId map, int chunkX, int chunkY, ReadOnlySpan<TileCell> cells)
+    {
+        var chunk = ChunkAt(map, chunkX, chunkY) ?? MakeChunk(map, chunkX, chunkY);
+        if (!chunk.Cells.SequenceEqual(cells)) chunk.Load(cells);
+    }
+
+    /// <summary>Has a map only the chunks at these places, in this order.</summary>
+    /// <returns>False, and nothing done, where one of them is not there.</returns>
+    internal bool Arrange(EntityId map, ReadOnlySpan<(int X, int Y)> places)
+    {
+        var chunks = _chunks[map];
+        var wanted = new List<TileChunk>(places.Length);
+        foreach (var (x, y) in places)
+        {
+            if (!_byPlace.TryGetValue(new Place(map, x, y), out var chunk)) return false;
+            wanted.Add(chunk);
+        }
+        if (chunks.SequenceEqual(wanted)) return true;
+        var said = wanted.ToHashSet();
+        if (said.Count != wanted.Count) return false;
+        foreach (var chunk in chunks)
+            if (!said.Contains(chunk)) _byPlace.Remove(new Place(map, chunk.X, chunk.Y));
+        chunks.Clear();
+        chunks.AddRange(wanted);
+        _last = null;
+        return true;
+    }
+
     private TileChunk MakeChunk(EntityId map, int chunkX, int chunkY)
     {
         if (!_chunks.TryGetValue(map, out var chunks))
@@ -312,17 +341,7 @@ internal sealed class TileCellsInScenes() : SceneBeside(Name)
         {
             while (SceneReader.NextField(ref json))
             {
-                var place = json.GetString()!;
-                var comma = place.IndexOf(',');
-                int x = 0, y = 0;
-                if (comma < 0 || !int.TryParse(place.AsSpan(0, comma), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
-                    || !int.TryParse(place.AsSpan(comma + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y))
-                    reader.Fail(Key, $"chunks under their places, written \"x,y\", and \"{place}\" is not one");
-                json.Read();
-                byte[]? bytes = null;
-                if (json.TokenType != JsonTokenType.String || !json.TryGetBytesFromBase64(out bytes) || bytes.Length != ChunkBytes)
-                    reader.Fail(Key, $"a chunk's tiles, which are {ChunkBytes} bytes in base64");
-                bytes.CopyTo(MemoryMarshal.AsBytes(cells));
+                var (x, y) = ReadChunk(reader, ref json, cells);
                 maps.LoadChunk(entity, x, y, cells);
             }
         }
@@ -330,6 +349,45 @@ internal sealed class TileCellsInScenes() : SceneBeside(Name)
         {
             maps.EndRead(entity);
         }
+    }
+
+    public override bool ReadSome(SceneReader reader, EntityId entity, ref Utf8JsonReader json, IReadOnlyList<string>? order)
+    {
+        if (json.TokenType != JsonTokenType.StartObject || !reader.World.TryGetModule<TileMaps>(out var maps) || maps.ChunksOf(entity).IsEmpty) return false;
+        Span<TileCell> cells = stackalloc TileCell[TileChunk.CellCount];
+        while (SceneReader.NextField(ref json))
+        {
+            var (x, y) = ReadChunk(reader, ref json, cells);
+            // One without a tile is there in no map, and which one goes is for the whole reading.
+            if (!cells.ContainsAnyExcept(TileCell.Empty)) return false;
+            maps.PutChunk(entity, x, y, cells);
+        }
+        if (order is null) return true;
+        var places = new (int X, int Y)[order.Count];
+        for (var at = 0; at < places.Length; at++)
+            if (!TryPlace(order[at], out places[at].X, out places[at].Y)) return false;
+        return maps.Arrange(entity, places);
+    }
+
+    private static bool TryPlace(string text, out int x, out int y)
+    {
+        var comma = text.IndexOf(',');
+        (x, y) = (0, 0);
+        return comma >= 0 && int.TryParse(text.AsSpan(0, comma), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
+            && int.TryParse(text.AsSpan(comma + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y);
+    }
+
+    /// <summary>Reads one chunk into <paramref name="cells"/>, and gives its place.</summary>
+    private (int X, int Y) ReadChunk(SceneReader reader, ref Utf8JsonReader json, scoped Span<TileCell> cells)
+    {
+        var place = json.GetString()!;
+        if (!TryPlace(place, out var x, out var y)) reader.Fail(Key, $"chunks under their places, written \"x,y\", and \"{place}\" is not one");
+        json.Read();
+        byte[]? bytes = null;
+        if (json.TokenType != JsonTokenType.String || !json.TryGetBytesFromBase64(out bytes) || bytes.Length != ChunkBytes)
+            reader.Fail(Key, $"a chunk's tiles, which are {ChunkBytes} bytes in base64");
+        bytes.CopyTo(MemoryMarshal.AsBytes(cells));
+        return (x, y);
     }
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -15,11 +16,14 @@ public sealed class SceneEntity
     private Facts? _facts;
     private Guid[]? _named;
     private string[]? _parts;
+    private SceneIndex? _index;
+    /// <summary>What the last change did, and to which text.</summary>
+    private (WeakReference<byte[]> Text, int Length, SceneEntityChange What)? _lastChange;
 
-    internal SceneEntity(Guid key, ReadOnlyMemory<byte> text)
+    internal SceneEntity(Guid key, ReadOnlyMemory<byte> text, Guid[]? named = null)
     {
         Key = key;
-        _text = text;
+        (_text, _named) = (text, named);
     }
 
     /// <summary>The entity's UUID. One that has none, or one an entity before it has already, goes by a key made from its
@@ -35,7 +39,7 @@ public sealed class SceneEntity
     /// whatever else is written beside its UUID, parent, name and instance.</summary>
     public IEnumerable<string> Parts => _parts ??=
     [
-        .. SceneSyntax.ItemsAt(_text.Span, Read().Start)!.All.Select(item => item.Name).Distinct()
+        .. FieldsNow.All.Select(item => item.Name).Distinct()
             .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance)),
     ];
 
@@ -53,9 +57,13 @@ public sealed class SceneEntity
 
     /// <summary>The value at a path such as <c>SpotLight3D/intensity</c> or <c>scripts/0/Health</c>, as the file has it;
     /// null when it is not written there.</summary>
-    public string? Json(string path) =>
-        SceneSyntax.TryFind(_text.Span, Read().Start, SceneSyntax.Split(path), out var found)
-            ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
+    public string? Json(string path)
+    {
+        var names = SceneSyntax.Split(path);
+        if (FieldsNow is var fields && fields.IndexOf(names[0]) is not (>= 0 and var index)) return null;
+        var found = fields.All[index];
+        return names.Length == 1 || SceneSyntax.TryFind(_text.Span, found.ValueStart, names.AsSpan(1..), out found) ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
+    }
 
     /// <summary>Its object as the file has it, <c>{ … }</c>. The same piece of memory is given until it is changed.</summary>
     public ReadOnlyMemory<byte> Object => _text[Read().Start..];
@@ -63,16 +71,16 @@ public sealed class SceneEntity
     /// <summary>Whether a value somewhere in it is one of these UUIDs, its own and its parent's left out.</summary>
     public bool Names(IReadOnlySet<Guid> uuids)
     {
-        _named ??= FindNamed();
+        _named ??= FindNamed(Body);
         foreach (var uuid in _named)
             if (uuids.Contains(uuid)) return true;
         return false;
     }
 
-    private Guid[] FindNamed()
+    private static Guid[] FindNamed(ReadOnlySpan<byte> body)
     {
         var found = new List<Guid>();
-        var json = new Utf8JsonReader(Body, SceneSyntax.Reading);
+        var json = new Utf8JsonReader(body, SceneSyntax.Reading);
         var isOfEntity = false;
         while (json.Read())
         {
@@ -87,8 +95,48 @@ public sealed class SceneEntity
     internal ReadOnlyMemory<byte> Text
     {
         get => _text;
-        set => (_text, _facts, _named, _parts) = (value, null, null, null);
+        set => (_text, _facts, _named, _parts, _index, _lastChange) = (value, null, null, null, null, null);
     }
+
+    /// <summary>Where the keys of a long text stand; null for a short one, and for what stands before and after the entities.</summary>
+    internal SceneIndex? Index => Key == SceneFile.HeadKey || Key == SceneFile.EndKey || _text.Length < SceneIndex.LongText || Start >= _text.Length || _text.Span[Start] != (byte)'{' ? null : _index ??= SceneIndex.Of(_text.Span, Start);
+
+    private SceneItems FieldsNow => Index?.Fields ?? SceneSyntax.ItemsAt(_text.Span, Start)!;
+
+    /// <summary>What became another since it had that text, as the <see cref="Object"/> it was then; null when that is not known, as
+    /// for every entity whose text is short, and the two have to be compared.</summary>
+    public SceneEntityChange? ChangeSince(ReadOnlyMemory<byte> before) =>
+        _lastChange is { } last && MemoryMarshal.TryGetArray(before, out var piece) && last.Text.TryGetTarget(out var text) && piece.Array == text && piece.Count == last.Length ? last.What : null;
+
+    /// <summary>Changes places of the text, written one after the other. What is known of a long one stays known.</summary>
+    internal void Change(IReadOnlyList<TextPiece> pieces)
+    {
+        if (pieces.Count == 0) return;
+        if (TextPiece.AtOnce(pieces) is not { } atOnce)
+        {
+            foreach (var piece in pieces) Change([piece]);
+            return;
+        }
+        var (index, facts, named, before) = (_index, _facts, _named, _text);
+        var objectLength = facts is null ? 0 : before.Length - facts.Start;
+        Text = TextPiece.Apply(before.Span, atOnce);
+        if (index is not null && facts is not null && atOnce[^1].End <= facts.Start)
+        {
+            // Only the gap before it is another, as when a neighbour came or went.
+            if (SceneGaps.LengthOf(_text.Span) is var start && start != _text.Length - objectLength) return;
+            index.Move(start - facts.Start);
+            (_index, _facts, _named) = (index, facts with { Start = start }, named);
+            return;
+        }
+        if (index is null || facts is null || index.Follow(before.Span, _text.Span, atOnce) is not { } change) return;
+        _index = index;
+        if (change.Within is not null || !TouchesFacts(change)) _facts = facts;
+        if (named is not null && FindNamed(change.Before.Span).Length == 0 && FindNamed(change.Now.Span).Length == 0) _named = named;
+        if (MemoryMarshal.TryGetArray(before, out var array)) _lastChange = (new(array.Array!), objectLength, change);
+    }
+
+    private static bool TouchesFacts(SceneEntityChange change) => new[] { change.Before, change.Now }.Any(text =>
+        SceneSyntax.ItemsAt(text.Span, 0)!.All.Any(item => item.Name is SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance));
 
     internal int Start => Read().Start;
     /// <summary>The UUID the file gives it, which another entity may have too.</summary>

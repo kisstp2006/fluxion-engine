@@ -13,10 +13,14 @@ public readonly record struct SceneTextCut(Guid Entity, int Place, ReadOnlyMemor
         var start = before.Span.CommonPrefixLength(after.Span);
         if (start == before.Length && start == after.Length) return null;
         var (endBefore, endAfter) = (before.Length, after.Length);
+        const int Block = 4096;
+        while (endBefore - Block >= start && endAfter - Block >= start && before.Span[(endBefore - Block)..endBefore].SequenceEqual(after.Span[(endAfter - Block)..endAfter])) (endBefore, endAfter) = (endBefore - Block, endAfter - Block);
         while (endBefore > start && endAfter > start && before.Span[endBefore - 1] == after.Span[endAfter - 1]) (endBefore, endAfter) = (endBefore - 1, endAfter - 1);
         // Copies, as a part of an entity's old text would hold all of it.
         return new(entity, start, before[start..endBefore].ToArray(), after[start..endAfter].ToArray());
     }
+
+    internal TextPiece Piece => new(Place, Before.Length, After);
 }
 
 /// <summary>An entity put into the list, taken out of it or moved in it: its places before and after, -1 for none.</summary>
@@ -38,13 +42,14 @@ public sealed class SceneStep
     /// <summary>What the edit was called, for the undo menu.</summary>
     public string Name { get; }
     /// <summary>The entities whose text changed. One whose neighbour came or went may be among them for its comma alone,
-    /// and what stands before and after the list of entities goes by <see cref="Guid.Empty"/> and <see cref="Guid.AllBitsSet"/>.</summary>
+    /// and what stands before and after the list of entities goes by <see cref="Guid.Empty"/> and <see cref="Guid.AllBitsSet"/>.
+    /// Several cuts of one entity are done one after the other: each is at its place in the text the ones before it left.</summary>
     public IReadOnlyList<SceneTextCut> Texts { get; }
     public IReadOnlyList<SceneListCut> Lists { get; }
     public long HeldBytes { get; }
 
     internal SceneStep Reversed(SceneStepKind kind) => new(kind, Name,
-        [.. Texts.Select(cut => cut with { Before = cut.After, After = cut.Before })],
+        [.. Texts.Reverse().Select(cut => cut with { Before = cut.After, After = cut.Before })],
         [.. Lists.Select(cut => cut with { From = cut.To, To = cut.From })]);
 
     /// <summary>Takes out what goes, from the last place to the first, and puts in what comes, from the first to the last:
@@ -57,11 +62,12 @@ public sealed class SceneStep
 
     internal void ApplyTexts(SceneFile file)
     {
-        foreach (var cut in Texts)
+        for (var at = 0; at < Texts.Count;)
         {
-            var piece = file.Piece(cut.Entity);
-            var text = piece.Text.Span;
-            piece.Text = (byte[])[.. text[..cut.Place], .. cut.After.Span, .. text[(cut.Place + cut.Before.Length)..]];
+            var entity = Texts[at].Entity;
+            var pieces = new List<TextPiece>();
+            for (; at < Texts.Count && Texts[at].Entity == entity; at++) pieces.Add(Texts[at].Piece);
+            file.Piece(entity).Change(pieces);
         }
     }
 }
