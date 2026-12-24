@@ -35,15 +35,8 @@ internal sealed class WorkerProcess : IDisposable
         };
         foreach (var argument in (string[])[tool, CodeWorkerProgram.Command, root]) start.ArgumentList.Add(argument);
         _program = Process.Start(start) ?? throw new IOException("dotnet did not start");
-        try
-        {
-            // The builds it starts take after it: none of them holds up the window of the tool that asked.
-            _program.PriorityClass = ProcessPriorityClass.BelowNormal;
-        }
-        catch (Exception ended) when (ended is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            // It has ended already, which is seen as it is heard.
-        }
+        // It ends as its input does too, but in the middle of a build a busy computer takes long to let it know.
+        EndsWithUs.Take(_program);
         _program.ErrorDataReceived += (_, said) => HearError(said.Data);
         _program.BeginErrorReadLine();
     }
@@ -89,7 +82,7 @@ internal sealed class WorkerProcess : IDisposable
             };
             if (!line.Wait(wait))
             {
-                _program.Kill();
+                Kill();
                 _program.WaitForExit();
                 return new(last, Hung: true, 0);
             }
@@ -128,7 +121,18 @@ internal sealed class WorkerProcess : IDisposable
         }
     }
 
-    public void Kill() => _program.Kill();
+    /// <summary>Ends it with all that it started: a build of its own would else go on and hold the game's files.</summary>
+    public void Kill()
+    {
+        try
+        {
+            _program.Kill(entireProcessTree: true);
+        }
+        catch (AggregateException)
+        {
+            // One of them ended by itself meanwhile, or is ended with the build it belongs to.
+        }
+    }
 
     public void Dispose() => _program.Dispose();
 }

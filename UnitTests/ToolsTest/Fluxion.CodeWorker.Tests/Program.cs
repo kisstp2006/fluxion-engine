@@ -33,6 +33,13 @@ const string BadCode = EndlessCode + "\n" + """
     public sealed class Refuses : Script { public Refuses() => throw new InvalidOperationException("no luck"); }
     """;
 const int Saves = 5;
+// Runs this program as a tool that follows the game in the folder after it, until it is ended.
+const string AsTool = "follow";
+if (args is [AsTool, var followed])
+{
+    using var follows = CodeWorker.Start(followed, new CodeWorkerOptions());
+    Thread.Sleep(Timeout.Infinite);
+}
 var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
@@ -48,6 +55,8 @@ try
     File.WriteAllText(guard, GuardCode);
     File.WriteAllText(bad, BadCode);
     File.WriteAllText(Path.Combine(root, "Game", "Where.cs"), WhereCode);
+    ClosedWhileItBuilds(byItsTool: true);
+    ClosedWhileItBuilds(byItsTool: false);
     EndsWithItsStarter(root);
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions { Patience = patience }))
     {
@@ -263,6 +272,25 @@ try
 finally
 {
     work.Delete(recursive: true);
+}
+
+// Nothing a tool's worker started goes on and holds the game's folder, which could be neither moved nor taken away, whether the
+// tool closes the worker or is ended itself, as by a crash.
+void ClosedWhileItBuilds(bool byItsTool)
+{
+    var root = NewGame(byItsTool ? "Closed" : "Ended");
+    using var worker = byItsTool ? CodeWorker.Start(root, new CodeWorkerOptions { Patience = patience }) : null;
+    using var tool = byItsTool ? null : Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [AsTool, root]) { UseShellExecute = false })!;
+    while (!Directory.Exists(Path.Combine(root, ".fluxion", "code", "Game", "obj"))) Thread.Sleep(10);
+    var closed = Stopwatch.StartNew();
+    worker?.Dispose();
+    tool?.Kill();
+    var moved = root + " moved";
+    while (Directory.Exists(root) && closed.Elapsed < TimeSpan.FromSeconds(10))
+        try { Directory.Move(root, moved); }
+        catch (IOException) { Thread.Sleep(50); }
+    Check(Directory.Exists(moved), byItsTool ? "a build does not outlive the worker that is closed meanwhile" : "a build does not outlive the tool that is ended meanwhile");
+    Said(string.Create(CultureInfo.InvariantCulture, $"{(byItsTool ? "closed" : "its tool ended")} while it built, gone after {closed.ElapsedMilliseconds} ms"));
 }
 
 // As when the tool that started it is gone, however that ended: its end of the pipe closes.
