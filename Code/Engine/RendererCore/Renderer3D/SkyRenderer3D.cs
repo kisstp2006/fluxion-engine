@@ -60,6 +60,10 @@ internal sealed class SkyRenderer3D : IDisposable
     private bool _airChanged = true, _active, _cloudsOn, _noiseMade, _cloudHistory, _cloudsResized;
     private uint _cloudWidth = 1, _cloudHeight = 1;
     private int _cloudNow, _environmentAge = int.MaxValue, _settleFrames;
+    /// <summary>Whether the environment is made again for a sky that is another, and not only as every so often. Where the world's time
+    /// stands still, as in a tool, the wind has moved nothing since.</summary>
+    private bool _settles;
+    private float _environmentClock = float.NaN;
     private SkyBlock _lastEnvironment;
     private readonly GraphResource[] _gClouds = new GraphResource[2];
     private readonly int[] _cloudPasses = new int[2];
@@ -70,7 +74,7 @@ internal sealed class SkyRenderer3D : IDisposable
     private GraphResource _gTransmittance, _gMultiscatter, _gSkyView, _gScratch;
 
     /// <summary>Whether the light the atlas has of the sky still changes, though the sky does not.</summary>
-    public bool Settling => _active && _settleFrames > 0;
+    public bool Settling => _active && _settles && _settleFrames > 0;
 
     /// <summary>Binds the frame's view block and its lighting block (the camera's rays among its numbers) at their uniform slots,
     /// for the passes that march them: set by the renderer that owns it.</summary>
@@ -361,7 +365,11 @@ internal sealed class SkyRenderer3D : IDisposable
     private bool RefreshEnvironment()
     {
         var changed = _airChanged || !EnvironmentIs(_block);
-        if (changed || _environmentAge >= EnvironmentEveryFrames) _settleFrames = EnvironmentSettleFrames;
+        if (changed || _environmentAge >= EnvironmentEveryFrames)
+        {
+            _settles = changed || _block.Clock.X != _environmentClock;
+            (_settleFrames, _environmentClock) = (EnvironmentSettleFrames, _block.Clock.X);
+        }
         if (changed) _lastEnvironment = _block;
         if (_settleFrames <= 0)
         {
