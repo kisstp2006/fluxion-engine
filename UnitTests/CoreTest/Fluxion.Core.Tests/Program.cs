@@ -422,6 +422,8 @@ internal static partial class Program
         FormerNamesClaimedTwice();
         FaultsListed();
         ReadWithoutCode();
+        MarkedMethods();
+        PartsPointedAt();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }
