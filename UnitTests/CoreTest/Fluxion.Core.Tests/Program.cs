@@ -378,6 +378,7 @@ internal static partial class Program
         ScenesMadeReady();
         ResourcesLoaded();
         ResourcesInTheBackground();
+        ImportsRead();
         PluginsRegistered();
         PluginsStarted();
         TransformChanges();
