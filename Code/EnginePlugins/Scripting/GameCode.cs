@@ -73,23 +73,37 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
     /// then the older one.</summary>
     public bool EngineChanged => _engine.Any(file => File.GetLastWriteTimeUtc(file.Key) != file.Value);
 
+    /// <summary>What a look at the files found: each project's sources and whether its project file picks them, what the generators
+    /// read beside them, and what stands for it all.</summary>
+    private sealed record Seen(List<FileInfo>[] Sources, bool[] Picks, List<FileInfo> Others, string Id);
+
     /// <summary>Looks at the files: whether any is another than at the last look.</summary>
     public bool Look()
     {
+        var seen = See();
+        for (var index = 0; index < _projects.Count; index++) (_projects[index].Sources, _projects[index].PicksSources) = (seen.Sources[index], seen.Picks[index]);
+        var changed = seen.Id != Id;
+        (_others, Id) = (seen.Others, seen.Id);
+        return changed;
+    }
+
+    /// <summary>Whether the files are still as at the last look, which stays the last. It can be asked while the code is compiled.</summary>
+    public bool IsAsSeen() => See().Id == Id;
+
+    private Seen See()
+    {
         var endings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sharedPicks = Directory.EnumerateFiles(root, SharedProjectFiles).Any(file => ProjectCompiler.PicksSources(File.ReadAllText(file)));
-        foreach (var project in _projects)
+        var picks = new bool[_projects.Count];
+        for (var index = 0; index < picks.Length; index++)
         {
-            var said = File.ReadAllText(project.Path);
+            var said = File.ReadAllText(_projects[index].Path);
             endings.UnionWith(ProjectCompiler.EndingsTaken(said));
-            project.PicksSources = sharedPicks || ProjectCompiler.PicksSources(said);
+            picks[index] = sharedPicks || ProjectCompiler.PicksSources(said);
         }
-        _others = endings.Count == 0 ? [] : FilesIn(root, endings.Contains);
-        foreach (var project in _projects) project.Sources = FilesIn(project.Folder, SourceEnding.Contains);
-        var id = IdOf(_projects.SelectMany(project => project.Sources).Concat(_others).Concat(ProjectFiles()));
-        var changed = id != Id;
-        Id = id;
-        return changed;
+        var others = endings.Count == 0 ? [] : FilesIn(root, endings.Contains);
+        List<FileInfo>[] sources = [.. _projects.Select(project => FilesIn(project.Folder, SourceEnding.Contains))];
+        return new(sources, picks, others, IdOf(sources.SelectMany(files => files).Concat(others).Concat(ProjectFiles())));
     }
 
     /// <summary>Each project's code compiled from its files. One that has an error is the last given.</summary>
@@ -110,6 +124,18 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
         File.WriteAllText(CompiledFile, JsonSerializer.Serialize(new CompiledFiles(CompiledId, game.Problems), WorkerJson.Default.CompiledFiles));
         KeepProgram();
         return game;
+    }
+
+    /// <summary>Compiles what another process had compiled already, for nobody, so that the next save takes a fraction of the time. The
+    /// files that process wrote stay.</summary>
+    public void WarmUp()
+    {
+        var built = new List<ProjectBuildResult>();
+        foreach (var project in _projects)
+        {
+            built.Add(Compile(project, built, isWritten: false));
+            if (!built[^1].Succeeded) return;
+        }
     }
 
     /// <summary>The code of these same files as another process compiled it, which takes a fraction of the time; null where
@@ -194,7 +220,7 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
 
     private static bool IsHeldOpen(Diagnostic said) => said.Severity == Severity.Error && said.Message.Contains("another process", StringComparison.OrdinalIgnoreCase);
 
-    private ProjectBuildResult Compile(Project project, List<ProjectBuildResult> before)
+    private ProjectBuildResult Compile(Project project, List<ProjectBuildResult> before, bool isWritten = true)
     {
         project.Compiler ??= CompilerOf(project);
         if (project.Compiler is not { } compiler) return new ProjectBuildResult(project.Path, null, [new Diagnostic(Severity.Error, Unsaid, project.Path, 0, 0, 0)]);
@@ -207,7 +233,7 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
         // No error of the code's: whoever asked for it waits until the file can be read.
         if (compiler.Unread is { } unread) throw new IOException(unread);
         (project.Built, project.BuiltOf, project.BuiltWith) = (built, files, [.. before]);
-        if (built.Succeeded)
+        if (built.Succeeded && isWritten)
         {
             // For the project that references it, for the next process, and to be played.
             Put(built, compiler.OutputPath);
