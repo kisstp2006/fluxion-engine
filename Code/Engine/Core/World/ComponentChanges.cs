@@ -12,28 +12,52 @@ public sealed class ComponentChanges<T>(bool switchedOffToo = false) where T : u
 {
     /// <summary>Rows compared at once; a block that differs is compared row by row.</summary>
     private const int Block = 32;
+    /// <summary>The table of a <see cref="Place"/> among the rows put out of theirs.</summary>
+    private const int PutOut = -1;
 
-    // The entities and their values in the store's order, and the last ones, for when that order changes.
-    private EntityId[] _entities = [], _entitiesBefore = [];
-    private T[] _values = [], _valuesBefore = [];
-    private int[] _rowOf = [];
-    private int _count;
+    /// <summary>One of the store's tables as last seen.</summary>
+    private sealed class Table
+    {
+        public EntityId[] Entities = [];
+        public T[] Values = [];
+        public int Count;
+        /// <summary>The pass that last found the store to have it.</summary>
+        public ulong Pass;
+
+        public void Reserve(int rows)
+        {
+            if (rows <= Entities.Length) return;
+            var room = Math.Max(rows, Entities.Length * 2);
+            Array.Resize(ref Entities, room);
+            Array.Resize(ref Values, room);
+        }
+    }
+
+    private readonly record struct Place(int Table, int Row);
+
+    private readonly List<Table> _tables = [];
+    /// <summary>Which of them the store's tables are, in its order.</summary>
+    private readonly List<int> _order = [];
+    /// <summary>Where each entity is, by its index: true only while that row holds it.</summary>
+    private Place[] _placeOf = [];
+    /// <summary>What stood in rows that others took, until it is found elsewhere or is gone.</summary>
+    private readonly List<(EntityId Entity, T Value)> _putOut = [];
     private Ecs.World? _world;
-    private ulong _structure;
+    private ulong _structure, _pass;
 
     /// <summary>The entities whose value came or was written, each once, in the store's order.</summary>
     public List<EntityId> Changed { get; } = [];
-    /// <summary>The entities that no longer have one, or are no longer alive.</summary>
+    /// <summary>The entities that no longer have one, or are no longer alive, each once, in no set order.</summary>
     public List<EntityId> Gone { get; } = [];
 
     /// <summary>Whether <paramref name="entity"/> had one when last followed.</summary>
-    public bool Has(EntityId entity) => RowOf(entity) >= 0;
+    public bool Has(EntityId entity) => TryPlace(entity, out _);
 
-    private int RowOf(EntityId entity)
+    private bool TryPlace(EntityId entity, out Place place)
     {
-        if (entity.Index >= (uint)_rowOf.Length) return -1;
-        var row = _rowOf[entity.Index];
-        return row < _count && _entities[row] == entity ? row : -1;
+        place = entity.Index < (uint)_placeOf.Length ? _placeOf[entity.Index] : default;
+        if (place.Table == PutOut) return place.Row < _putOut.Count && _putOut[place.Row].Entity == entity;
+        return place.Table < _tables.Count && place.Row < _tables[place.Table].Count && _tables[place.Table].Entities[place.Row] == entity;
     }
 
     /// <summary>Finds what changed in <paramref name="world"/>; in another world than last time, all of it came.</summary>
@@ -41,103 +65,122 @@ public sealed class ComponentChanges<T>(bool switchedOffToo = false) where T : u
     {
         Changed.Clear();
         Gone.Clear();
-        if (!ReferenceEquals(world, _world)) (_world, _count) = (world, 0);
+        if (!ReferenceEquals(world, _world))
+        {
+            _world = world;
+            foreach (var table in _tables) table.Count = 0;
+        }
         else if (world.Structure == _structure)
         {
-            Compare(world);
+            var at = 0;
+            foreach (var chunk in world.Query<T>(switchedOffToo))
+            {
+                var table = _tables[_order[at++]];
+                for (var from = 0; from < table.Count; from += Block) CompareBlock(table, chunk.Column<T>(0), from, Math.Min(Block, table.Count - from));
+            }
             return;
         }
         _structure = world.Structure;
         Rebuild(world);
     }
 
-    private void Compare(Ecs.World world)
+    private void CompareBlock(Table table, ReadOnlySpan<T> now, int from, int rows)
     {
-        var first = 0;
-        foreach (var chunk in world.Query<T>(switchedOffToo))
-        {
-            ReadOnlySpan<T> now = chunk.Column<T>(0);
-            var kept = _values.AsSpan(first, now.Length);
-            for (var from = 0; from < now.Length; from += Block)
-            {
-                var rows = Math.Min(Block, now.Length - from);
-                if (Same(now.Slice(from, rows), kept.Slice(from, rows))) continue;
-                for (var row = from; row < from + rows; row++)
-                {
-                    if (Same(now.Slice(row, 1), kept.Slice(row, 1))) continue;
-                    kept[row] = now[row];
-                    Changed.Add(_entities[first + row]);
-                }
-            }
-            first += now.Length;
-        }
+        if (Same(now.Slice(from, rows), table.Values.AsSpan(from, rows))) return;
+        for (var row = from; row < from + rows; row++) CompareRow(table, now, row);
     }
 
-    /// <summary>The rows laid out anew, as entities came, went or moved between the store's tables.</summary>
+    private void CompareRow(Table table, ReadOnlySpan<T> now, int row)
+    {
+        if (Same(now.Slice(row, 1), table.Values.AsSpan(row, 1))) return;
+        table.Values[row] = now[row];
+        Changed.Add(table.Entities[row]);
+    }
+
+    /// <summary>Each table gone through against what it was, as entities came, went or moved between them: nearly all of
+    /// them stand where they stood.</summary>
     private void Rebuild(Ecs.World world)
     {
-        (_entities, _entitiesBefore) = (_entitiesBefore, _entities);
-        (_values, _valuesBefore) = (_valuesBefore, _values);
-        var before = _count;
-        _count = 0;
+        _pass++;
+        _order.Clear();
         foreach (var chunk in world.Query<T>(switchedOffToo))
         {
-            ReadOnlySpan<T> now = chunk.Column<T>(0);
-            ReadOnlySpan<EntityId> entities = chunk.Entities;
-            if (_count + now.Length > _entities.Length)
-            {
-                var room = Math.Max(_count + now.Length, _entities.Length * 2);
-                Array.Resize(ref _entities, room);
-                Array.Resize(ref _values, room);
-            }
-            entities.CopyTo(_entities.AsSpan(_count));
-            now.CopyTo(_values.AsSpan(_count));
-            for (var from = 0; from < now.Length; from += Block)
-            {
-                var rows = Math.Min(Block, now.Length - from);
-                if (!TakeAsBefore(entities.Slice(from, rows), now.Slice(from, rows), _count + from, before)) TakeEach(entities.Slice(from, rows), now.Slice(from, rows), _count + from, before);
-            }
-            _count += now.Length;
+            var index = TableOf(chunk.Entities);
+            _order.Add(index);
+            _tables[index].Pass = _pass;
+            Rebuild(index, chunk.Entities, chunk.Column<T>(0));
         }
-        foreach (var entity in _entitiesBefore.AsSpan(0, before))
-            if (!entity.IsNone) Gone.Add(entity);
+        for (var index = 0; index < _tables.Count; index++)
+            if (_tables[index].Pass != _pass) Cut(index, 0);
+        foreach (var (entity, _) in _putOut)
+            if (!TryPlace(entity, out var place) || place.Table == PutOut) Gone.Add(entity);
+        _putOut.Clear();
     }
 
-    /// <summary>A block of the new layout, its first row at <paramref name="first"/>, where the same entities stood together
-    /// among the <paramref name="before"/> rows there were, as nearly all do; false where they did not.</summary>
-    private bool TakeAsBefore(ReadOnlySpan<EntityId> entities, ReadOnlySpan<T> now, int first, int before)
+    /// <summary>Which table the store's one with these entities was: the one whose middle row still holds the same; an
+    /// empty one for none.</summary>
+    private int TableOf(ReadOnlySpan<EntityId> entities)
     {
-        if (entities[0].Index >= (uint)_rowOf.Length) return false;
-        var was = _rowOf[entities[0].Index];
-        if (was + entities.Length > before) return false;
-        var stood = _entitiesBefore.AsSpan(was, entities.Length);
-        if (!Same<EntityId>(entities, stood)) return false;
-        stood.Clear();
-        if (was != first)
-            for (var row = 0; row < entities.Length; row++) _rowOf[entities[row].Index] = first + row;
-        var values = _valuesBefore.AsSpan(was, now.Length);
-        if (Same(now, values)) return true;
-        for (var row = 0; row < now.Length; row++)
-            if (!Same(now.Slice(row, 1), values.Slice(row, 1))) Changed.Add(entities[row]);
-        return true;
+        var middle = entities.Length / 2;
+        if (TryPlace(entities[middle], out var place) && place.Table != PutOut && place.Row == middle && _tables[place.Table].Pass != _pass) return place.Table;
+        for (var index = 0; index < _tables.Count; index++)
+            if (_tables[index].Count == 0 && _tables[index].Pass != _pass) return index;
+        _tables.Add(new Table());
+        return _tables.Count - 1;
     }
 
-    /// <summary>A block whose entities stood apart, or were not there: each looked up by itself.</summary>
-    private void TakeEach(ReadOnlySpan<EntityId> entities, ReadOnlySpan<T> now, int first, int before)
+    private void Rebuild(int index, ReadOnlySpan<EntityId> entities, ReadOnlySpan<T> now)
     {
-        for (var row = 0; row < now.Length; row++)
+        var table = _tables[index];
+        table.Reserve(now.Length);
+        for (var from = 0; from < now.Length; from += Block)
         {
-            var entity = entities[row];
-            if (entity.Index >= (uint)_rowOf.Length) Array.Resize(ref _rowOf, (int)Math.Max(entity.Index + 1, _rowOf.Length * 2));
-            var was = _rowOf[entity.Index];
-            if (was >= before || _entitiesBefore[was] != entity) Changed.Add(entity);
-            else
+            var rows = Math.Min(Block, now.Length - from);
+            if (from + rows <= table.Count && Same(entities.Slice(from, rows), table.Entities.AsSpan(from, rows)))
             {
-                if (!Same(now.Slice(row, 1), _valuesBefore.AsSpan(was, 1))) Changed.Add(entity);
-                _entitiesBefore[was] = default;
+                CompareBlock(table, now, from, rows);
+                continue;
             }
-            _rowOf[entity.Index] = first + row;
+            for (var row = from; row < from + rows; row++)
+            {
+                if (row < table.Count && table.Entities[row] == entities[row]) CompareRow(table, now, row);
+                else Take(index, row, entities[row], now.Slice(row, 1));
+            }
         }
+        Cut(index, now.Length);
+    }
+
+    /// <summary>A row that now holds another entity: one that came, or that stood somewhere else.</summary>
+    private void Take(int index, int row, EntityId entity, ReadOnlySpan<T> now)
+    {
+        var table = _tables[index];
+        if (!TryPlace(entity, out var was)) Changed.Add(entity);
+        else
+        {
+            var before = was.Table == PutOut ? _putOut[was.Row].Value : _tables[was.Table].Values[was.Row];
+            if (!Same(now, new ReadOnlySpan<T>(in before))) Changed.Add(entity);
+        }
+        if (row < table.Count) TakeOut(index, row);
+        (table.Entities[row], table.Values[row]) = (entity, now[0]);
+        if (entity.Index >= (uint)_placeOf.Length) Array.Resize(ref _placeOf, (int)Math.Max(entity.Index + 1, _placeOf.Length * 2));
+        _placeOf[entity.Index] = new Place(index, row);
+    }
+
+    /// <summary>A table that has only so many <paramref name="rows"/> now.</summary>
+    private void Cut(int index, int rows)
+    {
+        for (var row = rows; row < _tables[index].Count; row++) TakeOut(index, row);
+        _tables[index].Count = rows;
+    }
+
+    /// <summary>What stood in a row kept aside, unless it was found elsewhere already.</summary>
+    private void TakeOut(int index, int row)
+    {
+        var (entity, here) = (_tables[index].Entities[row], new Place(index, row));
+        if (TryPlace(entity, out var place) && place != here) return;
+        // Its index may be another's already, that came after it went.
+        if (_placeOf[entity.Index] == here) _placeOf[entity.Index] = new Place(PutOut, _putOut.Count);
+        _putOut.Add((entity, _tables[index].Values[row]));
     }
 
     private static bool Same<TRow>(ReadOnlySpan<TRow> now, ReadOnlySpan<TRow> kept) where TRow : unmanaged =>
