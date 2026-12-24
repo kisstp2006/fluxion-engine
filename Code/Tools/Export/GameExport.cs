@@ -81,7 +81,7 @@ public sealed class GameExport(ExportOptions options)
         {
             Program = Path.Combine(folder.Root, start), WithRuntime = runtime is null, Runtime = runtime ?? "",
             Files = files.Count, Bytes = files.Sum(file => new FileInfo(Path.Combine(folder.Root, file.Path)).Length), Copied = copied, Removed = removed,
-            Missing = check.Missing, OnlyHere = check.OnlyHere, UnusedPlugins = program.PluginsLeftOff(project.EnabledPlugins),
+            Missing = check.Missing, OnlyHere = check.OnlyHere, UnusedPlugins = program.PluginsLeftOff(project.EnabledPlugins), HasSecrets = game.Contains(ProjectFiles.Secrets),
         };
     }
 

@@ -16,6 +16,8 @@ internal static class ProjectFiles
 {
     private const string Section = "export", LeaveOutKey = "leave_out";
 
+    public static readonly string Secrets = ProjectFile.SecretsPath[GameFiles.ProjectScheme.Length..];
+
     /// <summary>What only a build, an IDE or the author reads.</summary>
     private static readonly HashSet<string> CodeExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".cs", ".csproj", ".sln", ".slnx", ".props", ".targets", ".user", ".resx", ".manifest", ".pdb" };
@@ -28,8 +30,7 @@ internal static class ProjectFiles
         var (found, leftOut) = (new List<string>(), LeftOut(project));
         Add(root, "");
         // The secret settings are kept out of version control and not out of the game, which could not read them otherwise.
-        var secrets = ProjectFile.SecretsPath[GameFiles.ProjectScheme.Length..];
-        if (File.Exists(Path.Combine(root, secrets))) found.Add(secrets);
+        if (File.Exists(Path.Combine(root, Secrets))) found.Add(Secrets);
         found.Sort(StringComparer.OrdinalIgnoreCase);
         return found;
 

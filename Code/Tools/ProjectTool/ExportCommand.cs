@@ -87,6 +87,7 @@ internal static class ExportCommand
             $"{result.Program}\n{result.Files} files, {result.Bytes / BytesInMegabyte:0.0} MB: {result.Copied} copied, {result.Removed} taken away, the rest as they were"));
         if (!result.WithRuntime)
             Console.WriteLine($"The copy is without .NET: the player's computer needs {result.Runtime}." + (runtimeAsked ? " This computer has not the files that would go with the game." : ""));
+        if (result.HasSecrets) Console.WriteLine("The secret settings of the project are in the copy: whoever gets it can read them.");
         foreach (var plugin in result.UnusedPlugins) Console.WriteLine($"{plugin} is in the copy and turned off: take it out of {ProjectTemplate.PluginsProject} to leave it out");
         foreach (var here in result.OnlyHere) Console.Error.WriteLine($"{here.File} names a place on this computer alone: {here.Named}");
         foreach (var missing in result.Missing) Console.Error.WriteLine($"{missing.File} names {missing.Named}, which is not there");
