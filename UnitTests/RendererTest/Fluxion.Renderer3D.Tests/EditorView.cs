@@ -129,6 +129,26 @@ static class EditorView
         using var atOnce = SceneRenderer3D.Begin(graphics, resources, path);
         check(atOnce.Continue(Timeout.InfiniteTimeSpan) && atOnce.Renderer is not null, $"{path}: and one with no end of time is there at once");
         atOnce.Renderer?.Dispose();
+        if (graphics.Device.Backend == Backend.D3D11) FailsToOpen(graphics, resources, check);
+    }
+
+    /// <summary>A renderer this device cannot have says so each time it is asked for, and is never given out.</summary>
+    private static void FailsToOpen(GraphicsDevice graphics, ResourceManager resources, Action<bool, string> check)
+    {
+        using var opening = SceneRenderer3D.Begin(graphics, resources, GeometryPath3D.MeshShaders);
+        for (var ask = 0; ask < 2; ask++)
+        {
+            var isSaid = false;
+            try
+            {
+                opening.Continue(Timeout.InfiniteTimeSpan);
+            }
+            catch (NotSupportedException)
+            {
+                isSaid = true;
+            }
+            check(isSaid && opening.Renderer is null, $"a renderer that cannot be made says so, asked {ask + 1} times");
+        }
     }
 
     private static byte[] Drawn(GraphicsDevice graphics, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture, int frames = 24)
