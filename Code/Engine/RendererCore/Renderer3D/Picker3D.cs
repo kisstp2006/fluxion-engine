@@ -142,19 +142,29 @@ public sealed class Picker3D(ResourceManager resources)
             var entities = chunk.Entities;
             for (var row = 0; row < meshes.Length; row++)
             {
-                ref readonly var instance = ref meshes[row];
-                if (!instance.Visible || (instance.RenderLayers & layers) == 0 || instance.Mesh.IsNone || resources.Get(instance.Mesh) is not { } mesh) continue;
-                if (!transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed) || !ComesNear(mesh, placed, from, along)) continue;
-                var matrix = placed.Matrix;
-                if (!Matrix4x4.Invert(matrix, out var inside)) continue;
-                var own = materials.IsEmpty ? default : materials[row].Material;
-                // The way is not made one long again: how far along it is stays the world's.
-                if (Meet(mesh, own, Vector3.Transform(from, inside), Vector3.TransformNormal(along, inside)) is not var (distance, normal)) continue;
-                met.Add(new Picked3D(world.EntityOf(entities[row]), distance, from + along * distance,
-                                     Vector3.Normalize(Vector3.TransformNormal(normal, Matrix4x4.Transpose(inside)))));
+                if (transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed)
+                    && Meet(world.EntityOf(entities[row]), meshes[row], materials.IsEmpty ? default : materials[row].Material, placed, from, along, layers) is { } picked) met.Add(picked);
             }
         }
         met.Sort(static (one, other) => one.Distance.CompareTo(other.Distance));
+    }
+
+    /// <summary>Where the ray meets the mesh of one entity alone, seen or hidden by others; null where it does not, or there is no mesh. For one who knows
+    /// already which few things of a large world a ray can meet.</summary>
+    public Picked3D? PickAt(Entity entity, Vector3 from, Vector3 along)
+    {
+        if (!entity.IsAlive || !entity.TryGet<Transform3D>(out var local) || !entity.TryGet<MeshInstance3D>(out var instance)) return null;
+        if (!entity.World.ModuleOrAdd<Transforms3D>().TryResolve(entity.Id, local.Value, entity.World.Time.Alpha, out var placed)) return null;
+        return Meet(entity, instance.Value, entity.TryGet<Material3D>(out var own) ? own.Value.Material : default, placed, from, Vector3.Normalize(along), uint.MaxValue);
+    }
+
+    private Picked3D? Meet(Entity entity, in MeshInstance3D instance, Handle<Material> own, in Transform3D placed, Vector3 from, Vector3 along, uint layers)
+    {
+        if (!instance.Visible || (instance.RenderLayers & layers) == 0 || instance.Mesh.IsNone || resources.Get(instance.Mesh) is not { } mesh || !ComesNear(mesh, placed, from, along)) return null;
+        if (!Matrix4x4.Invert(placed.Matrix, out var inside)) return null;
+        // The way is not made one long again: how far along it is stays the world's.
+        if (Meet(mesh, own, Vector3.Transform(from, inside), Vector3.TransformNormal(along, inside)) is not var (distance, normal)) return null;
+        return new Picked3D(entity, distance, from + along * distance, Vector3.Normalize(Vector3.TransformNormal(normal, Matrix4x4.Transpose(inside))));
     }
 
     /// <summary>The first thing the ray meets, or none.</summary>
