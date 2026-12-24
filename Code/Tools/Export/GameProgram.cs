@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using Fluxion.Core.Project;
 
@@ -49,20 +51,26 @@ internal sealed record GameProgram(string Folder, string? EngineFolder)
         return string.Join(", ", needed.Select(one => $"{one.GetProperty("name").GetString()} {one.GetProperty("version").GetString()}"));
     }
 
-    /// <summary>The engine's plugins that are in the program without being among <paramref name="enabled"/> or needed by
+    /// <summary>The engine's plugins that are in the program without being among <paramref name="enabled"/> or built into
     /// one that is.</summary>
     public IReadOnlyList<string> PluginsLeftOff(IReadOnlyList<string> enabled)
     {
         if (EngineFolder is null) return [];
-        var modules = new ProjectCatalog(EngineFolder).Modules;
+        var modules = new ProjectCatalog(EngineFolder).Modules.Select(module => (module.Id, Library: Path.GetFileNameWithoutExtension(module.Project))).ToArray();
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var plugin in enabled) Use(plugin);
-        return [.. modules.Where(module => !used.Contains(module.Id) && File.Exists(Path.Combine(Folder, Path.GetFileNameWithoutExtension(module.Project) + LibraryExtension))).Select(module => module.Id)];
+        foreach (var (id, library) in modules)
+            if (enabled.Contains(id, StringComparer.OrdinalIgnoreCase)) Use(library);
+        return [.. modules.Where(module => !used.Contains(module.Library) && File.Exists(PathOf(module.Library))).Select(module => module.Id)];
 
-        void Use(string plugin)
+        string PathOf(string library) => Path.Combine(Folder, library + LibraryExtension);
+
+        // A library and all it is built with.
+        void Use(string library)
         {
-            if (!used.Add(plugin) || modules.FirstOrDefault(module => module.Id.Equals(plugin, StringComparison.OrdinalIgnoreCase)) is not { } module) return;
-            foreach (var needed in module.Requires) Use(needed);
+            if (!used.Add(library) || !File.Exists(PathOf(library))) return;
+            using var file = new PEReader(File.OpenRead(PathOf(library)));
+            var code = file.GetMetadataReader();
+            foreach (var reference in code.AssemblyReferences) Use(code.GetString(code.GetAssemblyReference(reference).Name));
         }
     }
 }
