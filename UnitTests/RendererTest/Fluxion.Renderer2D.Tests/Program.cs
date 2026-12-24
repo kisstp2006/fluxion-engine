@@ -518,6 +518,27 @@ using (var application = new GameApplication(new GameApplicationOptions
     var crate = world.Spawn(Transform2D.At(0, 0), new RigidBody2D(), new Collider2D { Extents = new Vector2(4) });
     for (var step = 0; step < 30; step++) world.Step();
     Check(crate.Get<Transform2D>().Value.X > 1 && MathF.Abs(crate.Get<Transform2D>().Value.Y) < 1e-3f, "and things fall that way");
+
+    // Still walls that hang from the same group, from another one, and from none.
+    Entity WallAt(float x, Entity parent)
+    {
+        var wall = world.Spawn(Transform2D.At(x, 0), new Collider2D { Extents = new Vector2(5) });
+        wall.SetParent(parent);
+        return wall;
+    }
+    var (near, far) = (world.Spawn(Transform2D.At(0, 1000)), world.Spawn(Transform2D.At(0, 2000)));
+    var (first, second, other, alone) = (WallAt(20, near), WallAt(60, near), WallAt(20, far), WallAt(-500, Entity.None));
+    bool Tops(Entity wall, float x, float y, float half) =>
+        physics.CastRay(new Vector2(x, y - 90), new Vector2(x, y + 90)) is { } hit && hit.Body == wall.Id && MathF.Abs(hit.Point.Y - (y - half)) < 0.01f;
+    world.Step();
+    Check(Tops(first, 20, 1000, 5) && Tops(second, 60, 1000, 5) && Tops(other, 20, 2000, 5) && Tops(alone, -500, 0, 5), "walls under groups stand where their groups put them");
+    (near.Get<Transform2D>().Value.ScaleX, near.Get<Transform2D>().Value.ScaleY) = (2, 2);
+    world.Step();
+    Check(Tops(first, 40, 1000, 10) && Tops(second, 120, 1000, 10) && Tops(other, 20, 2000, 5), "made twice as big with their group, and no others");
+    near.Get<Transform2D>().Value.Y = 1500;
+    second.SetParent(far);
+    world.Step();
+    Check(Tops(first, 40, 1500, 10) && Tops(second, 60, 2000, 5) && Tops(alone, -500, 0, 5), "moved with it, and as big as the group one was hung from since");
 }
 
 // ---- Any world into a picture ------------------------------------------------------------------

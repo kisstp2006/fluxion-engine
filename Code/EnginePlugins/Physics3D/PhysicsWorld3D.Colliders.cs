@@ -12,8 +12,29 @@ namespace Fluxion.Plugins.Physics3D;
 // The colliders: whose body each is on, and the shape it is there.
 public sealed partial class PhysicsWorld3D
 {
+    /// <summary>What the colliders hung from one parent share while the world is gone through, as nothing moves then: whose
+    /// body they are on, none for their own, and where the parent is.</summary>
+    private struct Shared
+    {
+        public EntityId Parent, Owner;
+        /// <summary>Whether no body is above them, and each is one of its own.</summary>
+        public bool Alone;
+        /// <summary>Whether <see cref="Place"/> says where the parent is: not where it is nowhere.</summary>
+        public bool Placed;
+        public Transform3D Place;
+    }
+
+    private Shared SharedUnder(EntityId parent, EntityId child)
+    {
+        var owner = OwnerOf(child);
+        var shared = new Shared { Parent = parent, Owner = owner, Alone = owner == child };
+        if (shared.Alone) shared.Placed = _transforms.TryWorldTransform(parent, out shared.Place);
+        return shared;
+    }
+
     private void SyncColliders()
     {
+        var shared = new Shared { Alone = true };
         foreach (var chunk in _entities.Query<Transform3D, Collider3D>())
         {
             var places = chunk.Column<Transform3D>(0);
@@ -25,14 +46,16 @@ public sealed partial class PhysicsWorld3D
             for (var row = 0; row < colliders.Length; row++)
             {
                 var entity = entities[row];
-                var owner = ownBody || _tree.ParentOf(entity).IsNone ? entity : OwnerOf(entity);
+                var parent = ownBody ? EntityId.None : _tree.ParentOf(entity);
+                if (parent != shared.Parent) shared = parent.IsNone ? new Shared { Alone = true } : SharedUnder(parent, entity);
+                var owner = ownBody || shared.Alone ? entity : shared.Owner;
                 if (owner.IsNone) continue;
                 Reserve((int)entity.Index);
                 Reserve((int)owner.Index);
-                if (!ownBody && owner == entity) SyncStatic(entity, places[row]);
+                if (!ownBody && owner == entity) SyncStatic(entity, places[row], shared);
                 ref readonly var bodyLink = ref _bodies[owner.Index];
                 if (bodyLink.Entity != owner || _bodySeen[owner.Index] != _mark) continue;
-                if (!TryInputs(entity, places[row], colliders[row], owner, out var inputs)) continue;
+                if (!TryInputs(entity, places[row], colliders[row], bodyLink, out var inputs)) continue;
                 ref var link = ref _shapes[entity.Index];
                 if (link.Entity != entity || link.Body != bodyLink.Body || !Inputs.Same(link.MadeFrom, inputs)) Reshape(ref link, entity, owner, bodyLink.Body, inputs);
                 _shapeSeen[entity.Index] = _mark;
@@ -42,27 +65,34 @@ public sealed partial class PhysicsWorld3D
 
     /// <summary>A collider with no body to be part of is a static body of its own, which goes wherever its transform
     /// does.</summary>
-    private void SyncStatic(EntityId entity, in Transform3D place)
+    private void SyncStatic(EntityId entity, in Transform3D place, in Shared shared)
     {
         ref var link = ref _bodies[entity.Index];
         if (link.Entity == entity && link.Role == Role.Static)
         {
-            var parent = _tree.ParentOf(entity);
-            if (Moved(link.Transform, place) || !parent.IsNone || link.Parent != parent)
+            if (Moved(link.Transform, place) || !shared.Parent.IsNone || link.Parent != shared.Parent)
             {
-                if (!TryPlace(entity, place, out var at)) return;
+                if (!TryPlace(entity, place, shared, out var at)) return;
                 if (at.Position != link.Placed.Position || at.Rotation != link.Placed.Rotation) Physics.SetTransform(link.Body, at.Position, at.Rotation);
                 link.Placed = at;
                 link.Transform = place;
-                link.Parent = parent;
+                link.Parent = shared.Parent;
             }
         }
         else
         {
-            if (!TryPlace(entity, place, out var at)) return;
+            if (!TryPlace(entity, place, shared, out var at)) return;
             Make(ref link, entity, place, at, new RigidBody3D { Kind = BodyKind3D.Static }, Role.Static);
         }
         _bodySeen[entity.Index] = _mark;
+    }
+
+    /// <summary>Where an entity whose parent is <paramref name="shared"/>'s is in the world.</summary>
+    private bool TryPlace(EntityId entity, in Transform3D place, in Shared shared, out Placed at)
+    {
+        if (!shared.Placed) return TryPlace(entity, place, out at);
+        at = Placed.Of(Transform3D.Compose(shared.Place, _transforms.Stepped(entity, place, 1)));
+        return at.IsFinite;
     }
 
     /// <summary>Whether an entity is an area: one that is a rigid body as well is a body.</summary>
@@ -96,12 +126,20 @@ public sealed partial class PhysicsWorld3D
 
     /// <summary>What a shape is made from: the collider, the links from its body down to it composed, and its mesh's
     /// making.</summary>
-    private bool TryInputs(EntityId entity, in Transform3D place, in Collider3D collider, EntityId owner, out Inputs inputs)
+    [SkipLocalsInit] // Only the links written are read.
+    private bool TryInputs(EntityId entity, in Transform3D place, in Collider3D collider, in BodyLink body, out Inputs inputs)
     {
         inputs = default;
-        ref var ownerLocal = ref _entities.Find<Transform3D>(owner, _transformId);
-        if (Unsafe.IsNullRef(ref ownerLocal) || !TryPlace(owner, ownerLocal, out var ownerPlaced)) return false;
-        var frame = new Transform3D { Scale = ownerPlaced.Scale };
+        var owner = body.Entity;
+        // A still body was placed just now; one that moves may have been scaled by what it hangs from since it was.
+        var scale = body.Placed.Scale;
+        if (body.Role != Role.Static)
+        {
+            ref var ownerLocal = ref _entities.Find<Transform3D>(owner, _transformId);
+            if (Unsafe.IsNullRef(ref ownerLocal) || !TryPlace(owner, ownerLocal, out var ownerPlaced)) return false;
+            scale = ownerPlaced.Scale;
+        }
+        var frame = new Transform3D { Scale = scale };
         if (owner != entity)
         {
             // The links between the body's entity and the collider's, composed from the body down: the same numbers
@@ -124,7 +162,7 @@ public sealed partial class PhysicsWorld3D
             while (depth > 0) frame = Transform3D.Compose(frame, chain[--depth]);
         }
         var shaped = collider;
-        if (IsArea(owner)) shaped.Sensor = true;
+        if (body.Role == Role.Area) shaped.Sensor = true;
         var stamp = 0UL;
         if (collider.Shape is ColliderShape3D.Convex or ColliderShape3D.Mesh && _collisionMeshes.TryGet(collider.Mesh, out var mesh)) stamp = mesh.Stamp;
         inputs = new Inputs { Collider = shaped, Place = frame, Stamp = stamp };

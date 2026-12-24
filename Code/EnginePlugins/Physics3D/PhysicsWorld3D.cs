@@ -37,6 +37,8 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// <summary>Where an entity is in the world, and how big.</summary>
     private record struct Placed(Vector3 Position, Quaternion Rotation, Vector3 Scale)
     {
+        public static Placed Of(in Transform3D place) => new(place.Position, Quaternion.Normalize(place.Rotation), place.Scale);
+
         public readonly bool IsFinite => float.IsFinite(Position.X) && float.IsFinite(Position.Y) && float.IsFinite(Position.Z)
             && float.IsFinite(Rotation.X) && float.IsFinite(Rotation.Y) && float.IsFinite(Rotation.Z) && float.IsFinite(Rotation.W)
             && float.IsFinite(Scale.X) && float.IsFinite(Scale.Y) && float.IsFinite(Scale.Z);
@@ -476,7 +478,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     {
         at = default;
         if (!_transforms.TryResolve(entity, place, 1, out var placed)) return false;
-        at = new Placed(placed.Position, Quaternion.Normalize(placed.Rotation), placed.Scale);
+        at = Placed.Of(placed);
         return at.IsFinite;
     }
 
@@ -487,9 +489,12 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         {
             ref var link = ref _bodies[index];
             if (!Physics.TryGet(link.Body, out var state)) continue;
+            var at = state.Transform;
+            // What lies still under no parent has it written already.
+            if (link.Parent.IsNone && at.Position == link.Transform.Position && at.Rotation == link.Transform.Rotation
+                && state.LinearVelocity == link.Rigid.LinearVelocity && state.AngularVelocity == link.Rigid.AngularVelocity) continue;
             ref var place = ref _entities.Find<Transform3D>(link.Entity, _transformId);
             if (Unsafe.IsNullRef(ref place)) continue;
-            var at = state.Transform;
             if (!TryLocal(link.Entity, ref place, at.Position, at.Rotation)) continue;
             link.Transform = place;
             link.Placed = link.Placed with { Position = at.Position, Rotation = at.Rotation };
