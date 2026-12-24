@@ -89,7 +89,8 @@ public sealed class ControlShaderValues : WorldModule
 
 #pragma warning disable CA2255 // Scene metadata is registered as soon as the UI assembly loads.
     [ModuleInitializer]
-    internal static void Register() => SceneComponentMembers<ControlShader>.Register(ReadValues, WriteValues);
+    internal static void Register() => SceneComponentMembers<ControlShader>.Register(ReadValues, WriteValues,
+        new SceneField(ValuesKey, "Values", typeof(IReadOnlyDictionary<string, Vector4>), new FieldHints("The shader's own values, by the names its file gives them.")));
 #pragma warning restore CA2255
 
     private static bool ReadValues(SceneReader reader, EntityId entity, ref Utf8JsonReader json)
@@ -143,9 +144,10 @@ public sealed class ControlShaderValues : WorldModule
 
     private static void WriteValues(SceneWriter writer, EntityId entity)
     {
-        if (!writer.World.TryGetModule<ControlShaderValues>(out var values) || values.Of(entity) is not { Values.Count: > 0 } entry) return;
+        var values = writer.World.TryGetModule<ControlShaderValues>(out var module) ? module.Of(entity)?.Values : null;
+        if (values is not { Count: > 0 } && !writer.WritesAll) return;
         writer.Json.WriteStartObject(ValuesKey);
-        foreach (var given in entry.Values)
+        foreach (var given in values ?? [])
         {
             writer.Json.WritePropertyName(given.Name);
             if (given.Count == 1)

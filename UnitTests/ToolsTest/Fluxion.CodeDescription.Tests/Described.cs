@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
+using System.Numerics;
+using System.Text.Json;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Messages;
+using Fluxion.Core.Time;
+using Fluxion.Plugins.Audio;
+using Fluxion.Plugins.Scripting;
+
+namespace Described
+{
+    public enum Mood { Calm, [FormerName("Cross")] VeryAngry }
+
+    [Flags]
+    public enum Sides { None = 0, Left = 1, FarRight = 4 }
+
+    public struct Bounds
+    {
+        [Unit("m"), Range(0, 5)] public float NearEdge;
+        public Mood Mood;
+        public Vector2 Middle { get; set; }
+    }
+
+    [Message] public readonly record struct Knocked(int Times);
+
+    /// <summary>One field of each shape.</summary>
+    [Category("Samples"), FormerName("Game.Everything")]
+    public sealed class EveryShape : Script, IHears<Fluxion.Core.Time.Timer.Timeout>, IHears<Knocked>
+    {
+        /// <summary>Whether it is on.</summary>
+        public bool On = true;
+        [Range(1, 9, Step = 2), Category("Counts"), FormerName("Amount")] public int Count = 3;
+        public byte Small;
+        [Unit("s")] public double Seconds = 1.5;
+        [Multiline] public string Words = "árvíz \"és\" tűr\n";
+        public string? Unsaid;
+        public Mood Mood = Mood.VeryAngry;
+        public Sides Sides = Sides.Left | Sides.FarRight;
+        public Vector3 Place = new(1, 2, 3);
+        public Quaternion Turned = Quaternion.Identity;
+        public Color Paint = new(1, 0.5f, 0);
+        public Entity Target;
+        [AssetFilter("png", "jpg")] public AssetId Picture;
+        public Handle<TextResource> Notes;
+        public AudioClipId Sound;
+        public AudioBusId Bus;
+        public Bounds Bounds = new() { NearEdge = 2, Middle = new(4, 5) };
+        public List<Bounds> Several = [new() { NearEdge = 1 }];
+        public float[]? Heights;
+        public float Farthest = float.PositiveInfinity;
+        [NonSerialized] public int Hidden;
+
+        public event Action? Opened;
+        public event Action<int, List<string>>? Counted;
+
+        public void OnMessage(in Fluxion.Core.Time.Timer.Timeout message) => Opened?.Invoke();
+        public void OnMessage(in Knocked message) => Counted?.Invoke(message.Times, []);
+    }
+
+    public sealed class Throws : Script
+    {
+        public int Kept = 2;
+
+        public Throws() => throw new InvalidOperationException("no luck");
+    }
+
+    public sealed class Asks(int number) : Script
+    {
+        public int Number = number;
+    }
+
+    [Component(Name = "Plot", SnakeCaseFields = true)]
+    public struct Plot
+    {
+        [SavedAs("left", "top"), Unit("m")] public Vector2 Corner = new(1, 2);
+        public Bounds MostBounds = new() { Mood = Mood.VeryAngry };
+
+        public Plot() { }
+    }
+}
+
+/// <summary>Components and scripts as a description says them, the fields of each shape among them.</summary>
+internal static class DescribedCode
+{
+    public static void Run()
+    {
+        using var scripting = new ScriptingHost();
+        var code = CodeDescription.OfLoaded(scripting, [new("Game/Door.cs", 3, 9, "CS0103: no such name", true)]);
+        ReadBack(code, scripting);
+        Scripts(code);
+        Components(code);
+        EngineAgrees(code);
+    }
+
+    private static void ReadBack(CodeDescription code, ScriptingHost scripting)
+    {
+        var folder = Directory.CreateTempSubdirectory("Fluxion descriptions ");
+        try
+        {
+            var file = Path.Combine(folder.FullName, "code", "description.json");
+            code.Write(file);
+            var first = File.ReadAllBytes(file);
+            CodeDescription.OfLoaded(scripting, code.Problems).Write(file);
+            Program.Check(File.ReadAllBytes(file).AsSpan().SequenceEqual(first), "the same code gives the same file");
+            var read = CodeDescription.Read(file);
+            Program.Check(read.ToJson() == code.ToJson() && read.Problems[0] == code.Problems[0], "and it is read back as it was");
+            using var json = JsonDocument.Parse(first);
+            Program.Check(json.RootElement.GetProperty("api").GetProperty("functions").GetArrayLength() > 0, "the scripting API is in it as it is");
+            Program.Check(Directory.GetFiles(folder.FullName, "*", SearchOption.AllDirectories).Length == 1, "nothing is left beside it");
+            File.WriteAllText(file, "{ \"version\": 0 }");
+            Program.Check(Refused(file), "another version is refused");
+            File.WriteAllText(file, "torn {");
+            Program.Check(Refused(file), "and what is no description");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+
+        static bool Refused(string file)
+        {
+            try
+            {
+                CodeDescription.Read(file);
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        }
+    }
+
+    private static void Scripts(CodeDescription code)
+    {
+        var every = PartOf(code, "Described.EveryShape");
+        Program.Check(every is { IsScript: true, OfTheGame: false, Doc: "One field of each shape.", Category: "Samples", Fault: null } && every.FormerNames.SequenceEqual(["Game.Everything"]), "a script's own doc and category");
+        Program.Check(every.Hears.SequenceEqual(["Knocked", "Timer.Timeout"]), "what it hears, by the names the API has: " + string.Join(", ", every.Hears));
+        Program.Check(every.Raises is [{ Name: "Counted" } counted, { Name: "Opened", Gives: [] }]
+                      && counted.Gives.SequenceEqual(["Int32", "System.Collections.Generic.List<String>"]), "what it raises: " + string.Join(", ", every.Raises.SelectMany(raised => raised.Gives)));
+        (string Key, FieldShape Shape, string? Of, string? Default)[] expected =
+        [
+            ("On", FieldShape.Switch, "Boolean", "true"), ("Count", FieldShape.Whole, "Int32", "3"), ("Small", FieldShape.Whole, "Byte", "0"),
+            ("Seconds", FieldShape.Number, "Double", "1.5"), ("Words", FieldShape.Text, "String", """
+                "árvíz \"és\" tűr\n"
+                """), ("Unsaid", FieldShape.Text, "String", "null"),
+            ("Mood", FieldShape.Choice, "Described.Mood", "\"very_angry\""), ("Sides", FieldShape.Flags, "Described.Sides", "5"),
+            ("Place", FieldShape.Vector, "System.Numerics.Vector3", "[1,2,3]"), ("Turned", FieldShape.Turn, "System.Numerics.Quaternion", "[0,0,0,1]"),
+            ("Paint", FieldShape.Colour, "Fluxion.Core.Graphics.Color", """{"R":1,"G":0.5,"B":0,"A":1}"""),
+            ("Target", FieldShape.Entity, "Fluxion.Core.World.Entity", "null"), ("Picture", FieldShape.Asset, "Fluxion.Core.Assets.AssetId", "null"),
+            ("Notes", FieldShape.Asset, "Fluxion.Core.Resources.TextResource", "null"), ("Sound", FieldShape.Asset, "Fluxion.Plugins.Audio.AudioClipId", "null"),
+            ("Bus", FieldShape.Text, "Fluxion.Plugins.Audio.AudioBusId", "\"Master\""),
+            ("Bounds", FieldShape.Group, "Described.Bounds", """{"NearEdge":2,"Mood":"calm","Middle":[4,5]}"""),
+            ("Several", FieldShape.List, null, """[{"NearEdge":1,"Mood":"calm","Middle":[0,0]}]"""), ("Heights", FieldShape.List, null, "null"),
+            ("Farthest", FieldShape.Number, "Single", "null"),
+        ];
+        Program.Check(every.Fields.Count == expected.Length, "each field a scene holds and no other");
+        foreach (var (field, (key, shape, of, value)) in every.Fields.Zip(expected))
+            Program.Check(field.Key == key && field.Member == key && field.Shape == shape && field.Of == of && field.Default == value, $"{key} is {shape} of {of}, {value}: {field}");
+
+        Program.Check(Field(every, "On").Doc == "Whether it is on.", "a field's doc");
+        Program.Check(Field(every, "Count") is { FormerNames: ["Amount"] } count && Said(count) == "category=Counts range.maximum=9 range.minimum=1 range.step=2", "and its hints: " + Said(Field(every, "Count")));
+        Program.Check(Said(Field(every, "Words")) == "multiline=true" && Said(Field(every, "Picture")) == "assetFilter=png,jpg" && Said(Field(every, "Seconds")) == "unit=s", "of each kind");
+        Program.Check(Field(every, "Mood").Choices is [{ Name: "calm", Value: 0 }, { Name: "very_angry", Value: 1, FormerNames: ["Cross"] }], "an enum's members");
+        Program.Check(Field(every, "Sides").Choices.Select(choice => $"{choice.Name} {choice.Value}").SequenceEqual(["none 0", "left 1", "far_right 4"]), "and a flags enum's, with their numbers");
+        Program.Check(Field(every, "Bounds").Fields is [{ Key: "NearEdge", Default: "2", Shape: FieldShape.Number } edge, { Key: "Mood", Shape: FieldShape.Choice }, { Key: "Middle", Default: "[4,5]", Shape: FieldShape.Vector }]
+                      && Said(edge) == "range.maximum=5 range.minimum=0 range.step=0 unit=m", "a struct's fields inside it");
+        Program.Check(Field(every, "Several").Item is { Shape: FieldShape.Group, Fields: [{ Key: "NearEdge", Default: null }, _, _] } && Field(every, "Heights").Item is { Shape: FieldShape.Number }, "what a list holds");
+
+        Program.Check(PartOf(code, "Described.Throws") is { Fault: "its constructor threw InvalidOperationException: no luck", Fields: [{ Key: "Kept", Default: null }] }, "one that cannot be made is described without defaults");
+        Program.Check(PartOf(code, "Described.Asks") is { Fault: { } asks, Fields.Count: 1 } && asks.Contains("takes arguments"), "and so one that asks for arguments");
+    }
+
+    private static void Components(CodeDescription code)
+    {
+        var plot = PartOf(code, "Plot");
+        Program.Check(plot is { IsScript: false, Fields: [{ Key: "left, top", Default: """{"left":1,"top":2}""", Shape: FieldShape.Vector } corner, { Key: "most_bounds" }] } && Said(corner) == "unit=m",
+                      "a vector saved under a key for each number");
+        Program.Check(Field(plot, "most_bounds").Fields.Select(field => $"{field.Key} {field.Default}").SequenceEqual(["near_edge 0", "mood \"very_angry\"", """middle {"x":0,"y":0}"""]),
+                      "a struct's inside a component, keyed as a scene keys them: " + Field(plot, "most_bounds").Default);
+    }
+
+    /// <summary>Of every engine component: each struct's fields are the keys a scene has, and each choice is read as its
+    /// number.</summary>
+    private static void EngineAgrees(CodeDescription code)
+    {
+        using var world = new GameWorld();
+        foreach (var part in code.Parts.Where(part => !part.IsScript))
+            foreach (var field in part.Fields)
+            {
+                var place = $"{part.Name}.{field.Key}";
+                Program.Check(field.Default is not null && (field.Shape != FieldShape.Other || place == "ControlShader.values"), $"{place} has a default and a shape: {field.Shape}");
+                if (field.Shape == FieldShape.Group)
+                {
+                    using var held = JsonDocument.Parse(field.Default!);
+                    var keys = field.Fields.SelectMany(inside => inside.Key.Split(", "));
+                    Program.Check(held.RootElement.EnumerateObject().Select(inside => inside.Name).SequenceEqual(keys), $"{place} is keyed as a scene keys it: {field.Default}");
+                }
+                foreach (var choice in field.Choices)
+                {
+                    var entity = world.Spawn();
+                    SceneParts.Set(entity, part.Name, $$"""{ "{{field.Key}}": "{{choice.Name}}" }""");
+                    using var written = JsonDocument.Parse(SceneParts.Get(entity, part.Name)!);
+                    var now = written.RootElement.TryGetProperty(field.Key, out var given) ? given.GetString() : JsonDocument.Parse(field.Default!).RootElement.GetString();
+                    Program.Check(now == choice.Name, $"{place} may be {choice.Name}: {now}");
+                }
+            }
+    }
+
+    private static PartDescription PartOf(CodeDescription code, string name) => code.Parts.Single(part => part.Name == name);
+
+    private static FieldDescription Field(PartDescription part, string key) => part.Fields.Single(field => field.Key == key);
+
+    private static string Said(FieldDescription field) => string.Join(" ", field.Hints.Select(hint => $"{hint.Key}={hint.Value}"));
+}

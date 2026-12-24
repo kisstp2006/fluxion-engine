@@ -23,8 +23,9 @@ public enum ScriptHooks : byte
 /// it is, the value is read and the reader left at its end; when not, the reader is left at the key.</summary>
 public delegate bool ScriptFieldsReader<in TScript>(SceneReader reader, ref Utf8JsonReader json, TScript script) where TScript : Script;
 
-/// <summary>Writes a script's fields that do not hold what <paramref name="defaults"/>, a new one, holds.</summary>
-public delegate void ScriptFieldsWriter<in TScript>(SceneWriter writer, TScript script, TScript defaults) where TScript : Script;
+/// <summary>Writes a script's fields that do not hold what <paramref name="defaults"/>, a new one, holds; every field when
+/// there is none.</summary>
+public delegate void ScriptFieldsWriter<in TScript>(SceneWriter writer, TScript script, TScript? defaults) where TScript : Script;
 
 /// <summary>A field a scene holds of a script: a public field, or a public auto-property with a public setter, of a
 /// type a scene can write. <see cref="ScriptField{TScript, TValue}"/> reads and writes it typed.</summary>
@@ -102,6 +103,9 @@ public class ScriptType
     /// <summary>The fields a scene holds, in the order the type declares them, its base's after.</summary>
     public IReadOnlyList<ScriptField> Fields { get; init; } = [];
 
+    /// <summary>The doc and hints of the script itself.</summary>
+    public FieldHints Hints { get; init; } = FieldHints.None;
+
     /// <summary>What connects its <see cref="IHears{TMessage}"/> as a script of it starts; null when it hears none.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public Action<Script>? Hears { get; init; }
@@ -129,6 +133,9 @@ public class ScriptType
     internal virtual bool Read(SceneReader reader, ref Utf8JsonReader json, Script script) => false;
 
     internal virtual void Write(SceneWriter writer, Script script) { }
+
+    /// <summary>Writes every field, those at their defaults too.</summary>
+    internal virtual void WriteAll(SceneWriter writer, Script script) { }
 
     public override string ToString() => Name;
 }
@@ -158,6 +165,8 @@ public sealed class ScriptType<TScript>(string name, ScriptHooks hooks, Func<TSc
         if (write is null) return;
         write(writer, (TScript)script, _defaults ??= Create());
     }
+
+    internal override void WriteAll(SceneWriter writer, Script script) => write?.Invoke(writer, (TScript)script, null);
 }
 
 /// <summary>Every script type, handed in by the generated code of each assembly as it loads: by its type, and by the
@@ -170,6 +179,7 @@ public static class ScriptTypes
     private static readonly Dictionary<string, ScriptType> ByName = new(StringComparer.Ordinal);
     /// <summary>Those a scene can name, in the order they were handed in.</summary>
     private static readonly List<ScriptType> Named = [];
+    private static readonly FormerNames<ScriptType> ByFormerName = new();
     private static ScriptType[] _all = [];
 
     public static void Add(ScriptType type)
@@ -183,6 +193,7 @@ public static class ScriptTypes
                 ByName[type.Name] = type;
                 Named.RemoveAll(known => known.Type == type.Type);
                 Named.Add(type);
+                ByFormerName.Add(type.Name, type.Hints, type.Type, type);
             }
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
         }
@@ -196,7 +207,12 @@ public static class ScriptTypes
             foreach (var type in ByType.Keys.Where(type => LoadedCode.Uses(type, assembly)).ToList()) ByType.Remove(type);
             Named.RemoveAll(type => LoadedCode.Uses(type.Type, assembly));
             ByName.Clear();
-            foreach (var type in Named) ByName[type.Name] = type;
+            ByFormerName.Clear();
+            foreach (var type in Named)
+            {
+                ByName[type.Name] = type;
+                ByFormerName.Add(type.Name, type.Hints, type.Type, type);
+            }
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
         }
     }
@@ -224,10 +240,10 @@ public static class ScriptTypes
         return typed;
     }
 
-    /// <summary>A script type by the name a scene gives it, or null.</summary>
+    /// <summary>A script type by the name a scene gives it, or gave it before it was renamed; null for none.</summary>
     public static ScriptType? Find(string name)
     {
-        lock (Guard) return ByName.GetValueOrDefault(name);
+        lock (Guard) return ByName.GetValueOrDefault(name) ?? ByFormerName.Find(name);
     }
 
     /// <summary>Every one a scene can name, by name.</summary>

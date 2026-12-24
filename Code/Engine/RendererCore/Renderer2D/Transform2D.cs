@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer2D;
@@ -17,7 +18,7 @@ public struct Transform2D
     private const float LeastScale = 1e-12f;
 
     public float X, Y;
-    public float Rotation;
+    [Unit("°")] public float Rotation;
     public float ScaleX = 1, ScaleY = 1;
     /// <summary>Turned with its parent, or as its own rotation says whatever the parent's.</summary>
     public bool InheritRotation = true;

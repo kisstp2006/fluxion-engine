@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer2D;
@@ -16,7 +17,7 @@ public struct Camera2D
     /// <summary>Always shown whole; nought is no fit.</summary>
     public float FitWidth, FitHeight;
     /// <summary>Clockwise on screen; the world turns the other way.</summary>
-    public float Rotation;
+    [Unit("°")] public float Rotation;
     public short Priority;
     [SavedAs("active")] public bool Current = true;
     /// <summary>The render layers it sees.</summary>

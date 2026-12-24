@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -84,7 +85,8 @@ internal static class TextInScenes<T> where T : unmanaged
 {
     private const string Key = "text";
 
-    public static void Register() => SceneComponentMembers<T>.Register(Read, Write);
+    public static void Register() => SceneComponentMembers<T>.Register(Read, Write,
+        new SceneField(Key, "Text", typeof(string), new FieldHints("What it says.", new MultilineAttribute())));
 
     private static bool Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json)
     {
@@ -96,7 +98,8 @@ internal static class TextInScenes<T> where T : unmanaged
 
     private static void Write(SceneWriter writer, EntityId entity)
     {
-        if (writer.World.TryGetModule<Texts2D>(out var texts) && texts.Of(entity) is { IsEmpty: false } text) writer.Json.WriteString(Key, text);
+        var text = writer.World.TryGetModule<Texts2D>(out var texts) ? texts.Of(entity) : default;
+        if (!text.IsEmpty || writer.WritesAll) writer.Json.WriteString(Key, text);
     }
 }
 

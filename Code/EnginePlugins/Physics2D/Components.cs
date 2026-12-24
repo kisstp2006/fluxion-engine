@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Physics2D;
@@ -18,7 +19,7 @@ public struct RigidBody2D
     /// <summary>Units a second.</summary>
     public Vector2 LinearVelocity;
     /// <summary>Radians a second, clockwise on screen.</summary>
-    public float AngularVelocity;
+    [Unit("°/s")] public float AngularVelocity;
     /// <summary>How much of its speed it loses a second; below nought, the world's.</summary>
     public float LinearDamp = -1;
     /// <summary>How much of its spin it loses a second; below nought, the world's.</summary>
@@ -46,9 +47,9 @@ public struct Collider2D
     public float Radius;
     /// <summary>From its entity's place, in the entity's space.</summary>
     public Vector2 Offset;
-    public float Rotation;
+    [Unit("°")] public float Rotation;
     public float Friction = 1;
-    public float Bounce;
+    [Range(0, 1)] public float Bounce;
     public float Density = 1;
     /// <summary>Pushes nothing and is still heard: its contacts begin and end.</summary>
     public bool Sensor;

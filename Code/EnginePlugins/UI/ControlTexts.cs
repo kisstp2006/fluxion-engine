@@ -74,12 +74,13 @@ public sealed class ControlTexts : WorldModule
 
         void Write(SceneWriter writer, EntityId entity)
         {
-            if (!writer.World.TryGetModule<ControlTexts>(out var text)) return;
+            writer.World.TryGetModule<ControlTexts>(out var texts);
             foreach (var (name, member) in fields)
-                if (text._values.TryGetValue((entity, member), out var entry)) writer.Json.WriteString(name, entry.Value);
+                if (texts?._values.TryGetValue((entity, member), out var entry) == true) writer.Json.WriteString(name, entry.Value);
+                else if (writer.WritesAll) writer.Json.WriteString(name, "");
         }
 
-        SceneComponentMembers<T>.Register(Read, Write);
+        SceneComponentMembers<T>.Register(Read, Write, [.. fields.Select(static field => new SceneField(field.Name, field.Member.ToString(), typeof(string), FieldHints.None))]);
     }
 }
 

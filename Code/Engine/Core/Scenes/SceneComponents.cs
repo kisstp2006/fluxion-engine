@@ -27,7 +27,13 @@ public abstract class SceneComponent(string name, Type type)
     public Type Type { get; } = type;
 
     /// <summary>Its fields a scene holds, a struct's as one; what an inspector lists.</summary>
-    public IReadOnlyList<SceneField> Fields { get; init; } = [];
+    public abstract IReadOnlyList<SceneField> Fields { get; }
+
+    /// <summary>The doc and hints of the component itself.</summary>
+    public FieldHints Hints { get; init; } = FieldHints.None;
+
+    /// <summary>The summary of its doc comment, or null.</summary>
+    public string? Doc => Hints.Doc;
 
     /// <summary>Its bytes as the world's schema lays them out, each field at its place: what an animation track finds
     /// a field by. Null when the generator gave none.</summary>
@@ -38,16 +44,24 @@ public abstract class SceneComponent(string name, Type type)
     public abstract unsafe void* AddressOf(Ecs.World world, EntityId entity);
 
     internal abstract ushort IdIn(Ecs.World world);
+    /// <summary>Whether the entity's is switched on, or null when it has none.</summary>
+    internal abstract bool? IsEnabled(Ecs.World world, EntityId entity);
+    internal abstract void SetEnabled(Ecs.World world, EntityId entity, bool on);
     internal abstract void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json, bool overriding);
+    /// <summary>Writes the entity's fields that do not hold their defaults, as an object.</summary>
     internal abstract void Write(SceneWriter writer, EntityId entity, bool disabled);
+    /// <summary>Writes every field at its default, as an object.</summary>
+    internal abstract void WriteDefaults(SceneWriter writer);
     internal abstract void Remove(Ecs.World world, EntityId entity);
 }
 
-internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write)
+internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write, SceneField[] fields)
     : SceneComponent(name, typeof(T)) where T : unmanaged
 {
     private const string EnabledKey = "enabled";
     private readonly T _defaults = defaults;
+
+    public override IReadOnlyList<SceneField> Fields => SceneComponentMembers<T>.Fields is { Length: > 0 } beside ? [.. fields, .. beside] : fields;
 
     public override SchemaType? Schema => ComponentSchemas.TryGet<T>(out _, out var schema) ? schema : null;
 
@@ -58,6 +72,11 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
     }
 
     internal override ushort IdIn(Ecs.World world) => world.Id<T>();
+
+    internal override bool? IsEnabled(Ecs.World world, EntityId entity) =>
+        world.IsDisabled<T>(entity) ? false : world.Has<T>(entity) ? true : null;
+
+    internal override void SetEnabled(Ecs.World world, EntityId entity, bool on) => world.SetEnabled<T>(entity, on);
 
     internal override void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json, bool overriding)
     {
@@ -74,31 +93,63 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
                 held = true;
             }
         }
-        var on = !world.IsDisabled<T>(entity) || !held;
+        var wasOn = !held || !world.IsDisabled<T>(entity);
+        var on = wasOn;
         while (SceneReader.NextField(ref json))
         {
-            if (json.ValueTextEquals("enabled"u8))
+            if (!reader.ListsProblems)
             {
-                json.Read();
-                on = reader.Boolean(ref json, EnabledKey);
+                if (!ReadField(reader, entity, ref json, ref value, ref on)) json.Skip();
+                continue;
             }
-            else if (!read(reader, ref json, ref value) &&
-                     !(SceneComponentMembers<T>.Read?.Invoke(reader, entity, ref json) ?? false)) json.Skip();
+            var field = json;
+            var (valueBefore, onBefore) = (value, on);
+            try
+            {
+                if (!ReadField(reader, entity, ref json, ref value, ref on)) reader.PassOverUnknown(ref json, Name);
+            }
+            catch (Exception wrong)
+            {
+                (value, on) = (valueBefore, onBefore);
+                reader.PassOver(ref json, field, wrong);
+            }
         }
         if (held) world.FindEvenDisabled<T>(entity) = value;
         else world.Add(entity, value);
-        if (!on) world.SetEnabled<T>(entity, false);
+        if (on != wasOn) world.SetEnabled<T>(entity, on);
+    }
+
+    /// <summary>Reads the field whose key the reader is at: whether the component has it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool ReadField(SceneReader reader, EntityId entity, ref Utf8JsonReader json, ref T value, ref bool on)
+    {
+        if (!json.ValueTextEquals("enabled"u8))
+            return read(reader, ref json, ref value) || (SceneComponentMembers<T>.Read?.Invoke(reader, entity, ref json) ?? false);
+        json.Read();
+        on = reader.Boolean(ref json, EnabledKey);
+        return true;
     }
 
     internal override void Write(SceneWriter writer, EntityId entity, bool disabled)
     {
         var json = writer.Json;
-        json.WriteStartObject(Name);
+        json.WriteStartObject();
         if (disabled) json.WriteBoolean(EnabledKey, false);
         ref var value = ref writer.World.Entities.FindEvenDisabled<T>(entity);
         write(writer, in value, in _defaults);
         SceneComponentMembers<T>.Write?.Invoke(writer, entity);
         json.WriteEndObject();
+    }
+
+    internal override void WriteDefaults(SceneWriter writer)
+    {
+        // The writer leaves out what holds its default, so it is given defaults that are other in every byte.
+        var other = _defaults;
+        foreach (ref var part in MemoryMarshal.AsBytes(new Span<T>(ref other))) part = (byte)~part;
+        writer.Json.WriteStartObject();
+        write(writer, in _defaults, in other);
+        SceneComponentMembers<T>.Write?.Invoke(writer, EntityId.None);
+        writer.Json.WriteEndObject();
     }
 
     internal override void Remove(Ecs.World world, EntityId entity)
@@ -115,18 +166,21 @@ public static class SceneComponents
     private static readonly Lock Guard = new();
     private static readonly Dictionary<string, SceneComponent> ByName = new(StringComparer.Ordinal);
     private static readonly List<SceneComponent> Added = [];
+    private static readonly FormerNames<SceneComponent> ByFormerName = new();
     private static SceneComponent[] _all = [];
 
-    public static void Add<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write, params SceneField[] fields) where T : unmanaged
+    public static void Add<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write, FieldHints? hints = null,
+        params SceneField[] fields) where T : unmanaged
     {
         lock (Guard)
         {
-            var component = new SceneComponent<T>(name, defaults, read, write) { Fields = fields };
+            var component = new SceneComponent<T>(name, defaults, read, write, fields) { Hints = hints ?? FieldHints.None };
             ByName[name] = component;
             Added.Add(component);
+            ByFormerName.Add(name, component.Hints, component.Type, component);
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
         }
-        Scripting.LoadedCode.WhenUnloaded(typeof(T).Assembly, Forget);
+        LoadedCode.WhenUnloaded(typeof(T).Assembly, Forget);
     }
 
     private static void Forget(System.Reflection.Assembly assembly)
@@ -135,14 +189,26 @@ public static class SceneComponents
         {
             Added.RemoveAll(component => component.Type.Assembly == assembly);
             ByName.Clear();
-            foreach (var component in Added) ByName[component.Name] = component;
+            ByFormerName.Clear();
+            foreach (var component in Added)
+            {
+                ByName[component.Name] = component;
+                ByFormerName.Add(component.Name, component.Hints, component.Type, component);
+            }
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
         }
     }
 
+    /// <summary>The component a scene keys by <paramref name="name"/>, or keyed by it before it was renamed.</summary>
     public static SceneComponent? Find(ReadOnlySpan<char> name)
     {
-        lock (Guard) return ByName.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var component) ? component : null;
+        lock (Guard) return ByName.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var component) ? component : ByFormerName.Find(name.ToString());
+    }
+
+    /// <summary>The component of that name now.</summary>
+    internal static SceneComponent? Named(string name)
+    {
+        lock (Guard) return ByName.GetValueOrDefault(name);
     }
 
     /// <summary>All of them, by name.</summary>

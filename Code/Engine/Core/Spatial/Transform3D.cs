@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Core.Spatial;
@@ -24,7 +25,7 @@ public struct Transform3D
     /// <summary>How near to straight up, as a cosine, a way is before up no longer gives it a side.</summary>
     private const float NearlyUp = 0.9f;
 
-    public Vector3 Position;
+    [Unit("m")] public Vector3 Position;
     public Quaternion Rotation = Quaternion.Identity;
     /// <summary>How much bigger than itself it is along each of its own axes.</summary>
     public Vector3 Scale = Vector3.One;

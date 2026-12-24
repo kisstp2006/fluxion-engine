@@ -8,6 +8,9 @@ namespace Fluxion.Core.Scenes;
 /// list.</summary>
 public interface ISceneNamed<TSelf> where TSelf : struct, ISceneNamed<TSelf>
 {
+    /// <summary>Whether the name is an asset's, for a tool to offer the files there are.</summary>
+    static virtual bool NamesAsset => false;
+
     /// <summary>What the token <paramref name="json"/> is at names; <see cref="SceneReader.Fail"/> says that it names
     /// nothing.</summary>
     static abstract TSelf Read(SceneReader reader, ref Utf8JsonReader json, string key);

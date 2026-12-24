@@ -69,7 +69,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
     private sealed record SavedInfo(string Script, string Members);
 
     private sealed record ScriptInfo(string TypeName, string Name, int Hooks, string Hears, bool Generic, string? Make,
-        string Fields, string Read, string Write, string Extra, string Problems, Location? Where)
+        string Hints, string Fields, string Read, string Write, string Extra, string Former, string Problems, Location? Where)
     {
         public bool CanCreate => Make != null;
     }
@@ -193,12 +193,15 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var where = type.Locations.FirstOrDefault();
         if (type.IsGenericType && type.TypeArguments.Any(Open))
             return new(TypeOf(type.ConstructUnboundGenericType()), FullName(type), hooks, string.Join(",", hears), Generic: true, Make: null,
-                       "", "", "", "", code.Problems.ToString(), where);
+                       "", "", "", "", "", "", code.Problems.ToString(), where);
 
         var typeName = TypeOf(type);
         var make = Maker(code, type, typeName, compilation);
         if (make == null) code.Problems.Append(NotMadeKind).AppendLine("\t\t");
         var seen = new HashSet<string>();
+        var keys = new List<string>();
+        for (var level = type; level != null && level.ToDisplayString() != ScriptName; level = level.BaseType)
+            keys.AddRange(OwnSaved(level).Select(saved => saved.Key).OfType<string>());
         for (var level = type; level != null && level.ToDisplayString() != ScriptName; level = level.BaseType)
             foreach (var (member, key, valueType) in OwnSaved(level))
             {
@@ -208,11 +211,12 @@ public sealed class ScriptGenerator : IIncrementalGenerator
                     LeaveOut(code, member.Name, $"\"{key}\" is what a scene keys a script's own {key} by; [SavedAs] gives it another name");
                     continue;
                 }
-                AddMember(code, typeName, member, key, valueType);
+                AddMember(code, typeName, member, key, valueType, keys);
             }
         // A closed generic one is named as its code names it: Game.Holder<Game.Coin>.
         return new(typeName, type.IsGenericType ? type.ToDisplayString() : FullName(type), hooks, string.Join(",", hears), Generic: false, make,
-                   code.Fields.ToString(), code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(), code.Problems.ToString(), where);
+                   ApiGenerator.HintsOf(type) ?? "", code.Fields.ToString(), code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(),
+                   type.IsGenericType ? "" : FormerNames.Joined(type), code.Problems.ToString(), where);
     }
 
     /// <summary>What <paramref name="level"/> declares that a scene saves, each with its key: its public fields and the
@@ -298,7 +302,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         code.Problems.Append(LeftOutKind).Append('\t').Append(member).Append('\t').AppendLine(why);
 
     /// <summary>One field of the script: read from a scene, written when it differs from a new one's, and listed typed.</summary>
-    private static void AddMember(Code code, string typeName, ISymbol symbol, string key, ITypeSymbol type)
+    private static void AddMember(Code code, string typeName, ISymbol symbol, string key, ITypeSymbol type, ICollection<string> keys)
     {
         var member = symbol.Name;
         code.Problem = null;
@@ -311,9 +315,9 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             return;
         }
         var valueType = TypeOf(type);
-        code.Read.Append("        if (json.ValueTextEquals(").Append(keyText).Append("u8)) { json.Read(); script.")
+        code.Read.Append("        if (").Append(FormerNames.IsAt(key, symbol, snakeCase: false, keys)).Append(") { json.Read(); script.")
             .Append(member).Append(" = ").Append(read).AppendLine("; return true; }");
-        code.Write.Append("        if (").Append(Differs(type, "script." + member, "defaults." + member)).Append(") { writer.Json.WritePropertyName(")
+        code.Write.Append("        if (defaults is null || ").Append(Differs(type, "script." + member, "defaults." + member)).Append(") { writer.Json.WritePropertyName(")
             .Append(keyText).Append("u8); ").Append(write).AppendLine(" }");
         code.Fields.Append("                new ").Append(Scripting).Append("ScriptField<").Append(typeName).Append(", ").Append(valueType).Append(">(")
             .Append(keyText).Append(", ").Append(Literal(member)).Append(", static script => script.").Append(member)
@@ -347,9 +351,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var typeName = TypeOf(type);
         if (code.Helpers.TryGetValue("names " + typeName, out var known)) return known;
         var names = code.Next("Members");
-        var members = type.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue)
-                          .OrderBy(member => System.Convert.ToInt64(member.ConstantValue)).Select(member => Literal(SnakeCase(member.Name)));
-        code.Extra.Append("    private static readonly string[] ").Append(names).Append(" = [").Append(string.Join(", ", members)).AppendLine("];");
+        code.Helpers["others " + typeName] = FormerNames.DeclareMembers(code.Extra, names, type);
         return code.Helpers["names " + typeName] = names;
     }
 
@@ -373,7 +375,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         if (IsSceneNamed(type)) return $"reader.Named<{TypeOf(type)}>(ref json, {key})";
         if (Vector(type) is { } vector) return $"reader.{vector}(ref json, {key})";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
-            return $"({TypeOf(type)})reader.Member(ref json, {key}, {MemberNames(code, enumType)})";
+            return $"({TypeOf(type)})reader.Member(ref json, {key}, {MemberNames(code, enumType)}{code.Helpers["others " + TypeOf(type)]})";
         if (ItemOf(type, out var isArray) is { } item) return ReadList(code, type, item, isArray, depth) is { } list ? $"{list}(reader, ref json, {key})" : null;
         if (IsStruct(type))
             return ReadStruct(code, (INamedTypeSymbol)type, depth) is { } nested ? $"reader.Fields<{TypeOf(type)}>(ref json, {key}, {current}, {nested})" : null;
@@ -389,7 +391,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             code.Problem = "it nests too deeply";
             return null;
         }
-        if (Scalar(type) is { } scalar) return scalar == "Boolean" ? $"writer.Json.WriteBooleanValue({source});" : $"writer.Json.WriteNumberValue({source});";
+        if (Scalar(type) is { } scalar) return $"writer.{(scalar is "Single" or "Double" ? "Number" : scalar == "Boolean" ? "Json.WriteBooleanValue" : "Json.WriteNumberValue")}({source});";
         if (type.SpecialType == SpecialType.System_String) return $"writer.TextValue({source});";
         var display = type.ToDisplayString();
         if (display == EntityName || display == EntityIdName) return $"writer.EntityValue({source});";
@@ -473,12 +475,13 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var typeName = TypeOf(type);
         if (code.Helpers.TryGetValue("read " + typeName, out var known)) return known;
         var body = new StringBuilder();
+        var keys = Fields(type).Select(NameOf).ToList();
         foreach (var field in Fields(type))
         {
             var target = Access(code, field, "value", readOnlyOwner: false);
             var read = ReadOf(code, field.Type, Literal(NameOf(field)), target, depth + 1);
             if (read == null) return null;
-            body.Append("        if (json.ValueTextEquals(").Append(Literal(NameOf(field))).Append("u8)) { json.Read(); ")
+            body.Append("        if (").Append(FormerNames.IsAt(NameOf(field), field.AssociatedSymbol ?? field, snakeCase: false, keys)).Append(") { json.Read(); ")
                 .Append(target).Append(" = ").Append(read).AppendLine("; return true; }");
         }
         var method = code.Next("ReadStruct");
@@ -533,6 +536,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var described = new List<ScriptInfo>();
         foreach (var script in scripts)
             if (script != null && written.Add(script.TypeName)) described.Add(script);
+        FormerNames.Check(context, described.Select(script => (script.TypeName, script.Former, script.Where)));
         var number = 0;
         foreach (var script in described)
         {
@@ -545,9 +549,10 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             if (script.CanCreate)
                 source.Append(", static () => ").Append(script.Make).Append(", Read").Append(number).Append(", Write").Append(number);
             source.Append(')');
-            if (script.Hears.Length > 0 || script.Fields.Length > 0)
+            if (script.Hints.Length > 0 || script.Hears.Length > 0 || script.Fields.Length > 0)
             {
                 source.AppendLine().AppendLine("        {");
+                if (script.Hints.Length > 0) source.Append("            Hints = ").Append(script.Hints).AppendLine(",");
                 if (script.Hears.Length > 0)
                 {
                     source.AppendLine("            Hears = static script =>").AppendLine("            {");
