@@ -12,6 +12,7 @@ static class OrderTests
         Reasons(check);
         StandIns(check);
         MadeUp(check);
+        MadeUpStandIns(check);
     }
 
     /// <summary>A card from "a 1.2 needs b 1.0 c 1.0 with d 1.0 for e 1.0": its id and version, and what it asks for.</summary>
@@ -91,6 +92,10 @@ static class OrderTests
         check.Same(Started(order), "tree y better", "or where it would keep off what it needs");
         order = Solve(AsTheyAre, "tree 1.0", "a 1.0 for tree 1.0", "b 1.0 for tree 1.0");
         check.That(Started(order) == "a" && order.States["b"] is { Status: PluginStatus.Replaced, Because: ["a"] }, "of two stand-ins the first stays");
+        order = Solve(AsTheyAre, "tree 1.0", "list 1.0", "a 1.0 for tree 1.0", "b 1.0 for tree 1.0 list 1.0");
+        check.That(Started(order) == "a list" && order.States["b"] is { Status: PluginStatus.Replaced, Because: ["a"] }, "one that would have only some of the places has none: " + order.States["b"].Reason);
+        order = Solve(AsTheyAre, "tree 1.0", "list 1.0", "a 1.0 for list 1.0", "b 1.0 for tree 1.0 list 1.0");
+        check.That(Started(order) == "a tree" && order.States["b"] is { Status: PluginStatus.Replaced, Because: ["a"] }, "in whatever order it names them");
         check.Same(Started(Solve(AsTheyAre, "a 1.0 needs b 1.0 for b 1.0", "b 1.0")), "a", "one that needs what it stands in for has it");
         check.Same(Started(Solve(AsTheyAre, "a 1.0 for b 1.0", "b 1.0 for a 1.0")), "a", "two that stand in for each other");
         check.Same(Started(Solve(AsTheyAre, "x 1.0 needs lost 1.0", "a 1.0 for lost 1.2")), "a x", "one that stands in for a plugin that is not here");
@@ -128,6 +133,30 @@ static class OrderTests
             cut += order.States.Values.Count(state => state is { Status: PluginStatus.On, Because.Count: > 0 });
         }
         check.That(on > MadeUpSets && off > MadeUpSets && cut > 0, $"the made-up plugins are of every sort: {on} on, {off} off, {cut} before what they work with");
+    }
+
+    /// <summary>Plugins that stand in for others, two or three at once.</summary>
+    private static void MadeUpStandIns(Checks check)
+    {
+        var random = new Random(Seed);
+        var replaced = 0;
+        for (var set = 0; set < MadeUpSets; set++)
+        {
+            // They need nothing, and no place wanted is that of another that wants one: so each has all it wants or is off.
+            var cards = Enumerable.Range(0, random.Next(2, MostCards)).Select(index => new PluginCard { Id = "p" + index }).ToArray();
+            var those = cards.Length / 3;
+            for (var index = 0; index < those; index++)
+                cards[index] = cards[index] with { StandsInFor = Enumerable.Range(0, random.Next(1, 4)).Select(_ => "p" + random.Next(those, cards.Length + 1)).Distinct().ToDictionary(id => id, _ => new PluginVersion(1, 0, 0)) };
+            var order = PluginSolver.Solve(cards, AsTheyAre);
+            var on = order.Started.Select(card => card.Id).ToHashSet();
+            check.That(order.Started.All(card => card.StandsInFor.Keys.All(id => id == card.Id || !on.Contains(id))), $"none of set {set} runs beside the one whose place it has");
+            check.That(order.Started.SelectMany(card => card.StandsInFor.Keys.Where(id => id != card.Id)).GroupBy(id => id).All(place => place.Count() == 1), $"no two of set {set} have one place");
+            check.That(cards.All(card => order.States[card.Id] is var state && (state.Status == PluginStatus.On || state.Status == PluginStatus.Replaced && state.Because.All(on.Contains))), $"each of set {set} that is off is so because of one that is on");
+            random.Shuffle(cards);
+            check.Same(Started(PluginSolver.Solve(cards, AsTheyAre)), Started(order), $"set {set} of stand-ins in another order");
+            replaced += order.States.Values.Count(state => state.Status == PluginStatus.Replaced);
+        }
+        check.That(replaced > MadeUpSets, $"there are such: {replaced}");
     }
 
     private static List<PluginCard> MakeUp(Random random)
