@@ -33,6 +33,10 @@ public static class PhysicsEntities3D
     /// it.</summary>
     public static bool MoveAndSlide(this Entity character) => PhysicsOf(character).MoveAndSlide(character.Id);
 
+    /// <summary>Moves a character by <paramref name="motion"/> beside its own velocity, sliding as <c>MoveAndSlide</c>
+    /// does.</summary>
+    public static bool SlideBy(this Entity character, Vector3 motion) => PhysicsOf(character).SlideBy(character.Id, motion);
+
     /// <summary>Moves a character by <paramref name="motion"/>, stopping short of the first thing in the way: what
     /// stopped it, or none.</summary>
     public static Collision3D? MoveAndCollide(this Entity character, Vector3 motion) => PhysicsOf(character).MoveAndCollide(character.Id, motion);
@@ -87,6 +91,9 @@ public static class PhysicsComponents3D
     {
         /// <summary>Moves it by its velocity for this step, sliding along what it meets; whether anything stopped it.</summary>
         public bool MoveAndSlide() => PhysicsOf(character.Entity).MoveAndSlide(character.Entity.Id);
+
+        /// <summary>By a motion beside its velocity, sliding the same way.</summary>
+        public bool SlideBy(Vector3 motion) => PhysicsOf(character.Entity).SlideBy(character.Entity.Id, motion);
 
         /// <summary>Moves it by <paramref name="motion"/>, stopping short of the first thing in the way.</summary>
         public Collision3D? MoveAndCollide(Vector3 motion) => PhysicsOf(character.Entity).MoveAndCollide(character.Entity.Id, motion);
