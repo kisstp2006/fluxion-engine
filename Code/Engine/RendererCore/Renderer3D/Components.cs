@@ -52,6 +52,9 @@ public struct RenderView3D
     public uint Width = 512, Height = 512;
     /// <summary>Whether it is drawn: one that is not keeps its last picture, at no cost to the frame.</summary>
     [SavedAs("active")] public bool Enabled = true;
+    /// <summary>How many pictures a second it draws, or nought for one each frame: a security camera's five or ten. Several
+    /// such views take turns, so that no frame draws them all.</summary>
+    public float PicturesPerSecond;
     /// <summary>How much of its last picture stays in each one it draws, nought to <see cref="MaxPersistence"/>: what moves smears,
     /// as an old security camera's does.</summary>
     public float Persistence;

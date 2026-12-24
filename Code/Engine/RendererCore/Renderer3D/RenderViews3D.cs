@@ -25,10 +25,18 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         public GpuBuffer Share;
         /// <summary>The last frames its camera had a view in, and was drawn in.</summary>
         public long AskedFrame, DrawnFrame;
+        /// <summary>When its next picture is due, for one with a rate of its own.</summary>
+        public double Due;
     }
 
+    /// <summary>A view as its component asks for it.</summary>
+    private readonly record struct Asked(EntityId Id, uint Width, uint Height, float Persistence, float PicturesPerSecond);
+
     private readonly Dictionary<EntityId, View> _views = [];
-    private readonly List<(EntityId Id, uint Width, uint Height, float Persistence)> _asked = [];
+    private readonly List<Asked> _asked = [];
+    /// <summary>The views with a rate of their own whose next picture is due.</summary>
+    private readonly List<View> _due = [];
+    private double _seconds;
     private readonly List<EntityId> _resting = [];
     private readonly List<EntityId> _gone = [];
     private GraphicsDevice? _graphics;
@@ -36,6 +44,8 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
     private GameWorld? _world;
     private KeptPictures3D? _kept;
     private long _frame;
+    /// <summary>What sums of a frame's length may be out by, in seconds and in pictures.</summary>
+    private const double SoonEnough = 1e-4;
 
     public IEnumerable<SceneRenderer3D> Renderers => _views.Values.Select(view => view.Renderer);
 
@@ -53,12 +63,14 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             var entities = chunk.Entities;
             for (var row = 0; row < asked.Length; row++)
                 if (asked[row].Enabled)
-                    _asked.Add((entities[row], Math.Max(asked[row].Width, 1), Math.Max(asked[row].Height, 1),
-                                Math.Clamp(asked[row].Persistence, 0, RenderView3D.MaxPersistence)));
+                    _asked.Add(new Asked(entities[row], Math.Max(asked[row].Width, 1), Math.Max(asked[row].Height, 1),
+                                Math.Clamp(asked[row].Persistence, 0, RenderView3D.MaxPersistence), asked[row].PicturesPerSecond));
                 else _resting.Add(entities[row]);
         }
+        _seconds += world.Time.UnscaledDelta;
+        ChooseDue(world.Time.UnscaledDelta);
         var madeOne = false;
-        foreach (var (id, width, height, persistence) in _asked)
+        foreach (var (id, width, height, persistence, rate) in _asked)
         {
             if (!_views.TryGetValue(id, out var view))
             {
@@ -74,7 +86,10 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
                 (view.Shown, view.Drawn) = (MakePicture(graphics.Device, width, height), MakePicture(graphics.Device, width, height));
                 (view.Width, view.Height, view.HasPicture) = (width, height, false);
             }
-            view.AskedFrame = view.DrawnFrame = _frame;
+            view.AskedFrame = _frame;
+            // One whose turn it is not keeps its picture, as one that is off does.
+            if (rate > 0 && view.HasPicture && !_due.Contains(view)) continue;
+            view.DrawnFrame = _frame;
             view.Renderer.World = world;
             owner.CopySettingsTo(view.Renderer);
             view.Renderer.Render(graphics, new RenderTarget(default, view.Drawn, width, height, Color4.Black));
@@ -87,6 +102,34 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         foreach (var (id, view) in _views)
             if (view.AskedFrame != _frame) _gone.Add(id);
         foreach (var id in _gone) Remove(id);
+    }
+
+    /// <summary>Which of the views with a rate of their own are drawn this frame: of those due, the ones that have waited
+    /// longest, and no more than keep all of them at their rates, so that views that began together do not stay
+    /// together.</summary>
+    private void ChooseDue(float seconds)
+    {
+        _due.Clear();
+        var perFrame = 0f;
+        foreach (var asked in _asked)
+        {
+            if (asked.PicturesPerSecond <= 0) continue;
+            perFrame += MathF.Min(asked.PicturesPerSecond * seconds, 1);
+            if (_views.TryGetValue(asked.Id, out var view) && view.Due <= _seconds + SoonEnough) _due.Add(view);
+        }
+        var most = (int)MathF.Ceiling(perFrame - (float)SoonEnough);
+        if (_due.Count > most)
+        {
+            _due.Sort(static (one, other) => one.Due.CompareTo(other.Due));
+            _due.RemoveRange(most, _due.Count - most);
+        }
+        foreach (var asked in _asked)
+            if (asked.PicturesPerSecond > 0 && _views.TryGetValue(asked.Id, out var view) && _due.Contains(view))
+            {
+                // Due by the clock rather than by when it was drawn, so the rate holds; one far behind starts again.
+                var period = 1 / (double)asked.PicturesPerSecond;
+                view.Due = Math.Max(view.Due + period, _seconds);
+            }
     }
 
     /// <summary>Shows the pictures <see cref="Render"/> drew last.</summary>
