@@ -32,7 +32,7 @@ public sealed class SceneFile
     }
 
     /// <summary>The path it was opened from, or the name it was given.</summary>
-    public string Name { get; }
+    public string Name { get; private set; }
     public IReadOnlyList<SceneEntity> Entities => _entities;
     public SceneHistory History { get; }
     /// <summary>Raised when a step is done, undone or redone, with what was done to the text.</summary>
@@ -41,6 +41,14 @@ public sealed class SceneFile
     /// <summary>Raised before <see cref="Changed"/>, for the journal: a step is on the disk before anybody who hears of it
     /// may throw, or edit on.</summary>
     internal event Action<SceneStep>? Journaling;
+    internal event Action<string>? Moving;
+
+    /// <summary>Its file is at another path now, or is called otherwise: it goes on there, with its history, and work that is lost is found there.</summary>
+    public void MovedTo(string path)
+    {
+        Name = path;
+        Moving?.Invoke(path);
+    }
 
     internal SceneEntity Head { get; }
     internal SceneEntity End { get; }

@@ -59,6 +59,7 @@ public sealed class SceneJournal : IDisposable
                 throw;
             }
         file.Journaling += journal.Write;
+        file.Moving += journal.Note;
         return journal;
     }
 
@@ -104,6 +105,7 @@ public sealed class SceneJournal : IDisposable
         if (_isClosed) return;
         _isClosed = true;
         _file.Journaling -= Write;
+        _file.Moving -= Note;
         // The disk may have room again by now.
         if (HasOpened() && !saved && _waiting.Count > 0) WriteWaiting();
         _stream.Dispose();
@@ -122,7 +124,12 @@ public sealed class SceneJournal : IDisposable
             if (Lines(path) is not var (lines, isDamaged)) continue;
             // One ended before its first step has nothing to give back. One that is damaged had more, and is not thrown away unasked.
             if (lines.Count <= 1 && !isDamaged) Delete(path);
-            else found.Add(new(path, lines.Count == 0 ? "" : HeaderOf(lines[0]).Scene, Math.Max(lines.Count - 1, 0), File.GetLastWriteTime(path)) { IsDamaged = isDamaged });
+            else
+            {
+                var moves = lines.Skip(1).Select(PlaceIn).OfType<string>().ToList();
+                var scene = moves.LastOrDefault() ?? (lines.Count == 0 ? "" : HeaderOf(lines[0]).Scene);
+                found.Add(new(path, scene, Math.Max(lines.Count - 1, 0) - moves.Count, File.GetLastWriteTime(path)) { IsDamaged = isDamaged });
+            }
         }
         return [.. found.OrderByDescending(work => work.Last)];
     }
@@ -137,7 +144,8 @@ public sealed class SceneJournal : IDisposable
         if (!SHA256.HashData(opened).AsSpan().SequenceEqual(header.Opened)) throw new InvalidDataException($"{OpenedPath(path)} is not the text {path} began with");
         var file = SceneFile.Read(opened, header.Scene);
         file.DiskHash = header.OnDisk;
-        foreach (var line in lines.Skip(1).SkipLast(withoutLast ? 1 : 0)) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
+        if (lines.Skip(1).Select(PlaceIn).OfType<string>().LastOrDefault() is { } moved) file.MovedTo(moved);
+        foreach (var line in lines.Skip(1).Where(line => PlaceIn(line) is null).SkipLast(withoutLast ? 1 : 0)) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
         return file;
     }
 
@@ -163,6 +171,11 @@ public sealed class SceneJournal : IDisposable
             [.. step.Texts.Select(cut => new JournalText(places[cut.Entity], cut.Place, cut.Before.Length, cut.After.ToArray()))]);
         Write(JsonSerializer.SerializeToUtf8Bytes(line, JournalJson.Default.JournalStep));
     }
+
+    private void Note(string path) => Write(JsonSerializer.SerializeToUtf8Bytes(new JournalMove(Path.GetFullPath(path)), JournalJson.Default.JournalMove));
+
+    /// <summary>Where the scene's file went by this line; null for one that is a step.</summary>
+    private static string? PlaceIn(byte[] line) => line.AsSpan().StartsWith("{\"MovedTo\""u8) ? JsonSerializer.Deserialize(line, JournalJson.Default.JournalMove)!.MovedTo : null;
 
     /// <summary>Writes a line behind its checksum.</summary>
     private void Write(byte[] json)
@@ -278,6 +291,9 @@ internal sealed record JournalHeader(string Scene, byte[] Opened, byte[] OnDisk)
 
 internal sealed record JournalStep(SceneStepKind Kind, string Name, JournalList[] Lists, JournalText[] Texts);
 
+/// <summary>The scene's file was moved while there was work in it that is not saved.</summary>
+internal sealed record JournalMove(string MovedTo);
+
 /// <summary>An entity that came, went or moved. Only one that came needs its text.</summary>
 internal sealed record JournalList(int From, int To, byte[]? Text);
 
@@ -286,5 +302,5 @@ internal sealed record JournalText(int Entity, int Place, int Length, byte[] Tex
 
 /// <summary>The bytes of a cut may be half a letter, so they are written in base 64, as the serializer writes bytes.</summary>
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(JournalHeader)), JsonSerializable(typeof(JournalStep))]
+[JsonSerializable(typeof(JournalHeader)), JsonSerializable(typeof(JournalStep)), JsonSerializable(typeof(JournalMove))]
 internal sealed partial class JournalJson : JsonSerializerContext;

@@ -24,6 +24,7 @@ static class JournalTests
         WritesBeforeOthersHear(folder.Make("others"));
         KeepsADamagedJournal(folder.Make("damaged"));
         BringsBackKeys(folder.Make("keys"));
+        GoesWithItsFile(folder.Make("moved"));
         LongTextTests.KeepsAJournal(folder.Make("long"));
     }
 
@@ -69,6 +70,29 @@ static class JournalTests
         Expect.SameBytes(restored.ToBytes(), file.ToBytes(), $"{scene.Name}: undone as far as the journal goes");
         lost.Discard();
         Expect.Equal(Directory.GetFiles(folder).Length, 0, "nothing is left of a journal thrown away");
+    }
+
+    /// <summary>The scene's file is moved in the middle of the work, and once more.</summary>
+    private static void GoesWithItsFile(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(ByHand), Path.Combine(folder, "before.json"));
+        var some = new SomeSteps(file);
+        byte[] beforeLast;
+        var last = Path.Combine(folder, "last.json");
+        using (SceneJournal.Begin(folder, file))
+        {
+            some.DoOne();
+            file.MovedTo(Path.Combine(folder, "between.json"));
+            beforeLast = file.ToBytes();
+            some.DoOne();
+            file.MovedTo(last);
+        }
+        var lost = SceneJournal.Find(folder).Single();
+        Expect.True(lost.Steps == 2 && lost.ScenePath == last, $"{lost} is found where the file went");
+        Expect.True(lost.Restore() is var restored && restored.Name == last, "it goes on there");
+        Expect.SameBytes(restored.ToBytes(), file.ToBytes(), "with all of the work");
+        Expect.SameBytes(lost.Restore(withoutLast: true).ToBytes(), beforeLast, "the last step is what the person did last, and not the move");
+        lost.Discard();
     }
 
     private static void BringsBackAfterAKill(string folder)
