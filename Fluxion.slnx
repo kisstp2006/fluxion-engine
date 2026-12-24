@@ -48,6 +48,8 @@
   </Folder>
   <Folder Name="/UnitTests/">
     <Project Path="UnitTests/EnginePluginsTest/Audio/Fluxion.Sound.Tests/Fluxion.Sound.Tests.csproj" />
+    <Project Path="UnitTests/ToolsTest/Fluxion.CodeDescription.Tests/Fluxion.CodeDescription.Tests.csproj" />
+    <Project Path="UnitTests/ToolsTest/Fluxion.CodeWorker.Tests/Fluxion.CodeWorker.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.IconFontMaker.Tests/Fluxion.IconFontMaker.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.Play.Tests/Fluxion.Play.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.Plugins.Kernel.Tests/Fluxion.Plugins.Kernel.Tests.csproj" />
