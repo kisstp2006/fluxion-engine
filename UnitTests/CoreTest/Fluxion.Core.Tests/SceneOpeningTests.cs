@@ -63,12 +63,14 @@ internal static partial class Program
     /// <summary>Goes on with an opening a step at a time, with <paramref name="between"/> after each; how many steps there were.</summary>
     private static int StepByStep(SceneOpening opening, ResourceManager resources, Action between)
     {
-        const int MostSteps = 100_000;
-        var (steps, before) = (0, 0f);
+        const int MostSeconds = 20;
+        var (steps, before, started) = (0, 0f, Stopwatch.GetTimestamp());
         for (; !opening.Continue(TimeSpan.Zero); steps++)
         {
             resources.Update();
-            Check(steps < MostSteps && !opening.Finished && opening.Roots.Count == 0, "a scene on its way says so");
+            // Its files are read by others, which have the processor meanwhile.
+            if (opening.Progress == 0) Thread.Sleep(1);
+            Check(Stopwatch.GetElapsedTime(started).TotalSeconds < MostSeconds && !opening.Finished && opening.Roots.Count == 0, "a scene on its way says so");
             Check(opening.Progress >= before && opening.Progress <= 1, $"it gets on: {before} and then {opening.Progress}");
             before = opening.Progress;
             between();
@@ -232,6 +234,16 @@ internal static partial class Program
         Check(atOnce.Length > 0 && atOnce == inSteps, $"what is wrong is thrown in steps as at once: {atOnce} and {inSteps}");
         Check(Wrong(() => Scene.Begin(world, "[]"u8.ToArray(), options).Continue(Timeout.InfiniteTimeSpan)).Length > 0, "so is what is no scene");
         Check(world.Entities.Count == 0, "and nothing is left");
+
+        // One with more entities than are found in a step, and what stands beside them after that.
+        const int Many = 2500;
+        var many = string.Join(",\n", Enumerable.Range(0, Many).Select(at => $$"""{ "uuid": "{{new Uuid(BitConverter.GetBytes((Int128)(at + 1)))}}", "name": "Post {{at}}", "Placed": { "x": {{at}} } }"""));
+        var old = """{ "from": "a", "to": "b" }""";
+        Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{many}} ], "connections": [ {{old}} ] }"""), options);
+        Check(world.Entities.Count == Many && Enumerable.Range(0, Many).All(at => world.FindByName($"Post {at}").Get<Placed>().Value.Position.X == at), "a scene found in several steps is whole");
+        Check(Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Indent = 0 })).Contains(old), "with what stands after its entities");
+        var brokenAt = Wrong(() => Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{many}}, {{'\n'}} { "name" "Broken" } ] }"""), options));
+        Check(brokenAt.Contains($"LineNumber: {Many}"), "a mistake late in the text is said at its place: " + brokenAt);
     }
 
     /// <summary>A large scene holds no frame for long, and opened at once takes no longer than its steps together.</summary>
