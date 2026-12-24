@@ -21,16 +21,16 @@ public struct DirectionalLight3D
 {
     /// <summary>The sun's on a clear noon, in lux.</summary>
     public const float NoonIlluminance = 100_000;
-    [Handle(HandleShape.Color)] public Color Color = Color.White;
+    [Handle(HandleShape.Color), Kelvin] public Color Color = Color.White;
     /// <summary>Lux on a surface facing it: about 100 000 for the sun at noon, 10 000 for an overcast day.</summary>
-    [Unit("lx")] public float Illuminance = NoonIlluminance;
+    [Unit("lx"), Usual(0, 130_000, IsCurved = true)] public float Illuminance = NoonIlluminance;
     /// <summary>How wide it looks across, in radians: the sun is about half a degree.</summary>
     [Unit("°")] public float AngularSize = 0.00935f;
     /// <summary>How much of its light a surface gives back as a gloss: one as the surface's roughness and metal say.</summary>
-    public float Specular = 1;
+    [Usual(0, 2)] public float Specular = 1;
     /// <summary>How much dust in the air it shows in the fog, its own beyond the fog's: as many times
     /// <see cref="Environment3D.DustDensity"/> as this. Nought for none.</summary>
-    public float Volumetric;
+    [Usual(0, 4)] public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
     /// before, so its beam leaves no trail.</summary>
     public bool FastMoving;
@@ -50,15 +50,15 @@ public struct DirectionalLight3D
 [Component(Name = "PointLight3D", SnakeCaseFields = true)]
 public struct PointLight3D
 {
-    [Handle(HandleShape.Color)] public Color Color = Color.White;
+    [Handle(HandleShape.Color), Kelvin] public Color Color = Color.White;
     /// <summary>800 lumens is a 60 W incandescent bulb's.</summary>
-    [Unit("lm")] public float Intensity = 800;
+    [Unit("lm"), Usual(0, 10_000, IsCurved = true)] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
     /// <summary>How far it reaches, in metres: it fades to nothing on the way, as light does.</summary>
     [Handle(HandleShape.Range), Unit("m")] public float Range = 10;
     /// <summary>The bulb's radius, in metres: its gloss on a smooth surface is as wide.</summary>
     [Handle(HandleShape.Radius), Unit("m")] public float Radius = 0.02f;
-    public float Specular = 1;
+    [Usual(0, 2)] public float Specular = 1;
     public Handle<IesProfile> Profile;
     public Handle<Picture> Cookie;
     /// <summary>Whether it fades out as the camera moves away from it.</summary>
@@ -66,7 +66,7 @@ public struct PointLight3D
     [Unit("m")] public float DistanceFadeBegin = 40;
     [Unit("m")] public float DistanceFadeLength = 10;
     /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
-    public float Volumetric;
+    [Usual(0, 4)] public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
     /// before, so its beam leaves no trail.</summary>
     public bool FastMoving;
@@ -82,12 +82,12 @@ public struct PointLight3D
 [Component(Name = "SpotLight3D", SnakeCaseFields = true)]
 public struct SpotLight3D
 {
-    [Handle(HandleShape.Color)] public Color Color = Color.White;
-    [Unit("lm")] public float Intensity = 800;
+    [Handle(HandleShape.Color), Kelvin] public Color Color = Color.White;
+    [Unit("lm"), Usual(0, 10_000, IsCurved = true)] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
     [Handle(HandleShape.Range), Unit("m")] public float Range = 10;
     [Handle(HandleShape.Radius), Unit("m")] public float Radius = 0.02f;
-    public float Specular = 1;
+    [Usual(0, 2)] public float Specular = 1;
     /// <summary>From the middle of the cone to its edge, in radians.</summary>
     [Handle(HandleShape.Cone), Unit("°"), Range(0, MathF.PI / 2)] public float Angle = MathF.PI / 4;
     /// <summary>How much of the cone, from its edge in, it softens over: nought a hard edge, one all of it.</summary>
@@ -98,7 +98,7 @@ public struct SpotLight3D
     [Unit("m")] public float DistanceFadeBegin = 40;
     [Unit("m")] public float DistanceFadeLength = 10;
     /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
-    public float Volumetric;
+    [Usual(0, 4)] public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
     /// before, so its beam leaves no trail.</summary>
     public bool FastMoving;
@@ -114,20 +114,20 @@ public struct SpotLight3D
 [Component(Name = "AreaLight3D", SnakeCaseFields = true)]
 public struct AreaLight3D
 {
-    [Handle(HandleShape.Color)] public Color Color = Color.White;
-    [Unit("lm")] public float Intensity = 800;
+    [Handle(HandleShape.Color), Kelvin] public Color Color = Color.White;
+    [Unit("lm"), Usual(0, 10_000, IsCurved = true)] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
     public AreaShape3D Shape;
     [Handle(HandleShape.Width), Unit("m")] public float Width = 1;
     [Handle(HandleShape.Height), Unit("m")] public float Height = 1;
     [Handle(HandleShape.Range), Unit("m")] public float Range = 10;
-    public float Specular = 1;
+    [Usual(0, 2)] public float Specular = 1;
     public Handle<Picture> Cookie;
     public bool DistanceFade;
     [Unit("m")] public float DistanceFadeBegin = 40;
     [Unit("m")] public float DistanceFadeLength = 10;
     /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
-    public float Volumetric;
+    [Usual(0, 4)] public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
     /// before, so its beam leaves no trail.</summary>
     public bool FastMoving;

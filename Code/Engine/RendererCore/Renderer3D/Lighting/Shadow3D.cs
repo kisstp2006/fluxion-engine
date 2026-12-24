@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Ecs;
+using Fluxion.Core.Scripting;
 
 namespace Fluxion.Renderer3D;
 
@@ -25,12 +26,12 @@ public struct Shadow3D
     /// <summary>How wide the edge is at least, in texels, however near what casts it is.</summary>
     public float Blur = 1;
     /// <summary>A sun's views, one to four: more keep the shadow sharp further away.</summary>
-    public int Cascades = 4;
+    [UsedBeside(typeof(DirectionalLight3D)), Range(1, 4)] public int Cascades = 4;
     /// <summary>How far from the camera a sun's shadow reaches, in metres.</summary>
-    public float MaxDistance = 150;
+    [UsedBeside(typeof(DirectionalLight3D)), Unit("m")] public float MaxDistance = 150;
     /// <summary>How long a short ray toward the light through the frame's depth is, in metres, for the contact
     /// shadows the atlas is too coarse for: nought for none.</summary>
-    public float ContactLength = 0.1f;
+    [Unit("m")] public float ContactLength = 0.1f;
 
     public Shadow3D() { }
 }
