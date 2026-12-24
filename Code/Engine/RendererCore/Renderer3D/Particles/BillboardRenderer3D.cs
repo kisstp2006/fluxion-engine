@@ -25,6 +25,8 @@ internal sealed class BillboardRenderer3D : IDisposable
     /// <summary>The vertices of a quad: a strip of two triangles.</summary>
     public const uint QuadVertices = 4;
     private const int FirstQuads = 256, FirstBatches = 32;
+    /// <summary>How many ways there are to blend (<see cref="SpriteBlend"/>) and to meet the depth (<see cref="DepthWay"/>).</summary>
+    private const int Blends = 4, DepthWays = 3;
     /// <summary>How many frames a label's layout is kept after it was last drawn.</summary>
     private const ulong ForgetAfterFrames = 120;
     /// <summary>billboards-body.fxs's codes for a quad that reads its batch's own picture: a font's atlas, or a view's.</summary>
@@ -55,7 +57,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     {
         public int First, Count;
         public Texture Own;
-        public SpriteBlend Blend;
+        public Pipeline Pipeline;
         public DepthWay Depth;
         public float Along;
     }
@@ -66,7 +68,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     private readonly Device _device;
     private readonly ResourceManager _resources;
     private readonly Func<SpriteBlend, DepthWay, Pipeline> _makePipeline;
-    private readonly Pipeline[] _pipelines = new Pipeline[12];
+    private readonly Pipeline[] _pipelines = new Pipeline[Blends * DepthWays];
     private readonly Dictionary<EntityId, LaidText> _laid = [];
     private GameWorld? _world;
     private readonly Stack<LaidText> _spareLayouts = [];
@@ -92,6 +94,8 @@ internal sealed class BillboardRenderer3D : IDisposable
     public bool Drawing => _batchCount > 0;
     /// <summary>The sprites and labels drawn this frame, for the tests.</summary>
     internal int Drawn => _batchCount;
+    /// <summary>The kinds of sprites and labels that have their pipeline, for the tests.</summary>
+    internal int PipelinesMade => _pipelines.Count(static pipeline => !pipeline.IsNone);
 
     /// <summary>How far along the view the next see-through batch not drawn yet is; negative infinity for none.</summary>
     public float NextAlong => _next < _batchCount ? _batches[_next].Along : float.NegativeInfinity;
@@ -163,14 +167,15 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var (width, height) = SizeOf(sprite, pictureWidth, pictureHeight);
                 if (!(width > 0 && height > 0)) continue;
                 if (CornersOf(camera, placed, sprite.Billboard, BoxOf(width, height, sprite.PivotX, sprite.PivotY)) is not { } corners) continue;
-                // Its picture is in the table before it is first seen.
+                // Its picture is in the table, and what draws it is made, before it is first seen.
                 var code = own.IsNone ? materials.CodeOf(shown) : ViewCode;
-                if (OutOfView(_planes, corners)) continue;
                 var cut = sprite.Blend == SpriteBlend.Alpha && sprite.AlphaCut > 0;
                 var depth = sprite.NoDepthTest ? DepthWay.None : cut ? DepthWay.Written : DepthWay.Tested;
+                var pipeline = PipelineOf(sprite.Blend, depth);
+                if (OutOfView(_planes, corners)) continue;
                 var first = _quadCount;
                 AddQuad(corners, code, cut ? sprite.AlphaCut : 0, sprite.Blend, uv, sprite.Tint.Linear);
-                AddBatch(new Batch { First = first, Count = 1, Own = own, Blend = sprite.Blend, Depth = depth, Along = AlongOf(depthRow, corners) });
+                AddBatch(new Batch { First = first, Count = 1, Own = own, Pipeline = pipeline, Depth = depth, Along = AlongOf(depthRow, corners) });
             }
         }
     }
@@ -197,8 +202,12 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var laid = LayOut(face, label, text, texts.VersionOf(entity), entity);
                 if (laid.Glyphs.Count == 0 || !(laid.Width > 0 && laid.Height > 0)) continue;
                 var box = BoxOf(laid.Width * label.PixelSize, laid.Height * label.PixelSize, label.PivotX, label.PivotY);
-                if (CornersOf(camera, placed, label.Billboard, box) is not { } whole || OutOfView(_planes, whole)) continue;
+                if (CornersOf(camera, placed, label.Billboard, box) is not { } whole) continue;
+                // Its letters are on the card, and what draws them is made, before it is first seen.
                 face.Upload();
+                var depth = label.NoDepthTest ? DepthWay.None : DepthWay.Tested;
+                var pipeline = PipelineOf(SpriteBlend.Alpha, depth);
+                if (OutOfView(_planes, whole)) continue;
                 var texel = 1f / face.Side;
                 // The lines are laid out from where they are aligned to: the words' left, middle or right.
                 var from = laid.Width * label.Alignment switch { TextAlignment.Center => Half, TextAlignment.Right => 1, _ => 0 };
@@ -215,8 +224,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                 }
                 AddBatch(new Batch
                 {
-                    First = first, Count = _quadCount - first, Own = face.Texture, Blend = SpriteBlend.Alpha,
-                    Depth = label.NoDepthTest ? DepthWay.None : DepthWay.Tested, Along = AlongOf(depthRow, whole),
+                    First = first, Count = _quadCount - first, Own = face.Texture, Pipeline = pipeline, Depth = depth, Along = AlongOf(depthRow, whole),
                 });
             }
         }
@@ -364,11 +372,17 @@ internal sealed class BillboardRenderer3D : IDisposable
     /// <summary>The next see-through batch, the farthest not drawn yet.</summary>
     public void DrawNext(CommandList list, Texture blank, Sampler linear) => DrawBatch(list, _batches[_next++], blank, linear);
 
+    /// <summary>What sprites and labels of a kind are drawn with, made once.</summary>
+    private Pipeline PipelineOf(SpriteBlend blend, DepthWay depth)
+    {
+        ref var pipeline = ref _pipelines[(int)blend * DepthWays + (int)depth];
+        if (pipeline.IsNone) pipeline = _makePipeline(blend, depth);
+        return pipeline;
+    }
+
     private void DrawBatch(CommandList list, in Batch batch, Texture blank, Sampler linear)
     {
-        var index = (int)batch.Blend * 3 + (int)batch.Depth;
-        if (_pipelines[index].IsNone) _pipelines[index] = _makePipeline(batch.Blend, batch.Depth);
-        list.SetPipeline(_pipelines[index]);
+        list.SetPipeline(batch.Pipeline);
         list.SetVertexBuffer(0, _buffer, (uint)batch.First * QuadBytes);
         list.SetTexture(GlyphSlot, batch.Own.IsNone ? blank : batch.Own, linear);
         list.Draw(QuadVertices, (uint)batch.Count);
