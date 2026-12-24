@@ -97,17 +97,37 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
         var on = wasOn;
         while (SceneReader.NextField(ref json))
         {
-            if (json.ValueTextEquals("enabled"u8))
+            if (!reader.ListsProblems)
             {
-                json.Read();
-                on = reader.Boolean(ref json, EnabledKey);
+                if (!ReadField(reader, entity, ref json, ref value, ref on)) json.Skip();
+                continue;
             }
-            else if (!read(reader, ref json, ref value) &&
-                     !(SceneComponentMembers<T>.Read?.Invoke(reader, entity, ref json) ?? false)) json.Skip();
+            var field = json;
+            var (valueBefore, onBefore) = (value, on);
+            try
+            {
+                if (!ReadField(reader, entity, ref json, ref value, ref on)) reader.PassOverUnknown(ref json, Name);
+            }
+            catch (Exception wrong)
+            {
+                (value, on) = (valueBefore, onBefore);
+                reader.PassOver(ref json, field, wrong);
+            }
         }
         if (held) world.FindEvenDisabled<T>(entity) = value;
         else world.Add(entity, value);
         if (on != wasOn) world.SetEnabled<T>(entity, on);
+    }
+
+    /// <summary>Reads the field whose key the reader is at: whether the component has it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool ReadField(SceneReader reader, EntityId entity, ref Utf8JsonReader json, ref T value, ref bool on)
+    {
+        if (!json.ValueTextEquals("enabled"u8))
+            return read(reader, ref json, ref value) || (SceneComponentMembers<T>.Read?.Invoke(reader, entity, ref json) ?? false);
+        json.Read();
+        on = reader.Boolean(ref json, EnabledKey);
+        return true;
     }
 
     internal override void Write(SceneWriter writer, EntityId entity, bool disabled)

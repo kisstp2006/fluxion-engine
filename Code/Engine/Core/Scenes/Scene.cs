@@ -20,6 +20,13 @@ public sealed class SceneLoadOptions
     public GameFiles? Files { get; init; }
     /// <summary>What loads the resources its components hold.</summary>
     public ResourceManager? Resources { get; init; }
+    /// <summary>Takes each fault of the scene, which then opens with the rest of it right: a wrong value leaves its field
+    /// as it was, and an instance whose scene cannot be read is an empty entity in its place. Only what is no scene at all
+    /// is thrown. Null, as a game has it: the first fault is thrown, and the world is left as it was.</summary>
+    public ICollection<SceneProblem>? Problems { get; init; }
+    /// <summary>Runs none of the game's code: no script is made, and no component of code that can be unloaded is put on.
+    /// Their text is kept, in order, and written back; whether the game has them is not asked.</summary>
+    public bool WithoutCode { get; init; }
 }
 
 /// <summary>How a scene is written.</summary>
@@ -121,16 +128,37 @@ public sealed class SceneKept : WorldModule
 
     protected override void Initialize() { }
 
-    internal void Keep(EntityId entity, string key, string json)
+    /// <summary>Keeps a component's text; <paramref name="over"/> what the entity has under that key, as an instance's
+    /// is given over what its own scene has.</summary>
+    internal void Keep(EntityId entity, string key, string json, bool over = false)
     {
         if (!_unknown.TryGetValue(entity, out var kept)) _unknown[entity] = kept = [];
-        kept.RemoveAll(held => held.Key == key);
+        var at = kept.FindIndex(held => held.Key == key);
+        if (at >= 0 && over) json = SceneText.Over(kept[at].Value, json);
+        if (at >= 0) kept.RemoveAt(at);
         kept.Add(new(key, json));
     }
 
-    internal void KeepScript(EntityId entity, string json)
+    /// <summary>Forgets a component's text: an instance is without what its own scene gave it.</summary>
+    internal void Drop(EntityId entity, string key)
+    {
+        if (_unknown.TryGetValue(entity, out var kept)) kept.RemoveAll(held => held.Key == key);
+    }
+
+    /// <summary>Keeps a script's text. An instance's is given over the first of its type its own scene has that is not
+    /// among <paramref name="given"/>, the places of those already given.</summary>
+    internal void KeepScript(EntityId entity, string json, HashSet<int>? given = null)
     {
         if (!_unknownScripts.TryGetValue(entity, out var kept)) _unknownScripts[entity] = kept = [];
+        if (given is not null)
+            for (var at = 0; at < kept.Count; at++)
+                if (!given.Contains(at) && SceneText.TypeOf(kept[at]) is { } type && type == SceneText.TypeOf(json))
+                {
+                    kept[at] = SceneText.Over(kept[at], json);
+                    given.Add(at);
+                    return;
+                }
+        given?.Add(kept.Count);
         kept.Add(json);
     }
 

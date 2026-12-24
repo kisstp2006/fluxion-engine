@@ -409,6 +409,8 @@ internal static partial class Program
         EnumsWithGaps();
         EveryFieldOfAScript();
         FormerNamesClaimedTwice();
+        FaultsListed();
+        ReadWithoutCode();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }
