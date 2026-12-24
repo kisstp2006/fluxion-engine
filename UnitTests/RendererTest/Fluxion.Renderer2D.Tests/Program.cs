@@ -560,6 +560,7 @@ using (var application = new GameApplication(new GameApplicationOptions
     application.SetState(new Empty());
     application.RunFrame();
     TilesInView.Run(application, Check);
+    StillTiles.Run(application, Check);
     PicturesReadAgain.Run(application, Check);
     AnyWorld.Run(application, Check);
 }
