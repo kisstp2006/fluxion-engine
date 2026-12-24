@@ -15,6 +15,7 @@ static class SheetTests
         Grid();
         Figures();
         Guesses();
+        Feet();
         AsTheSlowWay();
         Large();
     }
@@ -84,6 +85,21 @@ static class SheetTests
     {
         foreach (var (width, height, size) in ((int, int, int)[])[(256, 256, 64), (512, 64, 64), (64, 512, 64), (192, 192, 48), (100, 100, 16), (96, 96, 24), (1024, 1024, 128), (0, 0, 16)])
             Expect.Equal(SheetCutter.Guess(width, height), new SheetCut(size, size), $"a size for {width} x {height}");
+    }
+
+    private static void Feet()
+    {
+        // Figures of 2 x 3 in cells of 8, and the same with one that reaches over the border of its cell.
+        static bool Even(int x, int y) => x % 8 is 3 or 4 && y % 8 is >= 4 and < 7;
+        Expect.Equal(SheetCutter.GridOf(Picture(32, 32, Even)), new SheetCut(8, 8), "each figure in its cell");
+        Expect.Equal(SheetCutter.GridOf(Picture(32, 32, (x, y) => Even(x, y) || y == 4 && x is >= 11 and < 18)), null, "one that lies in two cells");
+        Expect.Equal(SheetCutter.GridOf(Picture(64, 64, (_, _) => true)), new SheetCut(16, 16), "a sheet full of tiles");
+
+        var figure = Drawn("......", "..aa..", "..aaxx", "..aa..", "......");
+        Expect.Equal(SheetCutter.FootOf(figure, new(0, 0, 6, 5)), (4, 4), "below its middle by weight, on its lowest pixel");
+        Expect.Equal(SheetCutter.FootOf(figure, new(2, 1, 4, 3)), (2, 3), "in its own box");
+        Expect.Equal(SheetCutter.FootOf(figure, new(0, 0, 2, 5)), (1, 5), "nobody there");
+        Expect.Equal(SheetCutter.FootOf(figure, new(-3, -3, 20, 20)), (7, 7), "a box that reaches out of the picture");
     }
 
     /// <summary>The same as comparing every pixel with every other.</summary>
