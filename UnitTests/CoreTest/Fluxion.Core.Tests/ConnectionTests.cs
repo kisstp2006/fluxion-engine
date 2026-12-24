@@ -409,6 +409,65 @@ internal static partial class Program
         }
     }
 
+    /// <summary>What a layer brings is called while it is there, and its own connections come and go with it.</summary>
+    private static void ConnectionsOfLayers()
+    {
+        const string Call = "Fluxion.Core.Tests.Connected.Portal", GateRoot = "30000000-0000-4000-8000-000000000001", GateBell = "30000000-0000-4000-8000-000000000002";
+        const string Gate = "40000000-0000-4000-8000-000000000001";
+        var project = NewFolder("connected-layers");
+        File.WriteAllText(Path.Combine(project, "gate.json"), $$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "{{GateRoot}}", "name": "Gate", "scripts": [ { "type": "{{Call}}" } ], "connections": [ { "on": "Timer.Timeout", "call": "{{Call}}.Clear" } ] },
+              { "uuid": "{{GateBell}}", "parent": "{{GateRoot}}", "name": "Bell", "connections": [ { "on": "Timer.Timeout", "to": "{{GateRoot}}", "call": "{{Call}}.Open" } ] } ] }
+            """);
+        using var files = new GameFiles(project, TestUserFolder);
+        using var resources = new ResourceManager(files);
+        using var world = TestWorld();
+        world.AddSystem<FrameTimers>();
+        Scene.Load(world, Encoding.UTF8.GetBytes($$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "{{ButtonUuid}}", "name": "Button", "connections": [ { "on": "Timer.Timeout", "to": "{{InsideOf(Gate, GateBell)}}", "call": "Entity.SetEnabled", "with": { "value": true } },
+                                                                              { "on": "Timer.Timeout", "to": "{{Gate}}", "call": "{{Call}}.Open", "with": { "speed": 2 } } ] },
+              { "uuid": "{{Gate}}", "name": "Far gate", "instance": "res://gate.json", "SceneLayer": { "load": "by_code" } } ] }
+            """), new SceneLoadOptions { Files = files, Resources = resources, LayersByDistance = true }, "level.json");
+        var (button, gate) = (world.FindByName("Button"), world.FindUuid(Uuid.Parse(Gate)));
+        var layer = world.Module<SceneLayers>().Of(gate)!;
+        void Rings()
+        {
+            button.Send(new Timer.Timeout());
+            gate.Send(new Timer.Timeout());
+            if (world.FindUuid(Uuid.Parse(InsideOf(Gate, GateBell))) is { IsNone: false } bell) bell.Send(new Timer.Timeout());
+            world.Step();
+        }
+        var said = Logged(() => { Rings(); Rings(); });
+        Check(said.Split("\n", StringSplitOptions.RemoveEmptyEntries).Length == 2, "what is far is not called, and said once a row: " + said);
+        for (var visit = 0; visit < 2; visit++)
+        {
+            layer.IsWanted = true;
+            Check(RunsUntil(world, resources, () => layer.IsHere), "the gate is there");
+            Rings();
+            var portal = gate.GetScript<Portal>()!;
+            Check(portal.Seen is ["open 2 True", "open 1 True"] && portal.Cleared == 1, $"what a layer brought is called, its own connections once each: {string.Join("; ", portal.Seen)}, {portal.Cleared}");
+            layer.IsWanted = false;
+            Check(RunsUntil(world, resources, () => layer.State == LayerState.Away), "the gate is gone");
+            Check(world.Module<SceneConnections>().Of(gate).Count == 0, "and what its scene connected with it");
+        }
+    }
+
+    /// <summary>A world that a tool shows follows a change of an entity's text.</summary>
+    private static void ConnectionsFollow()
+    {
+        using var world = TestWorld();
+        var options = new SceneLoadOptions { WithoutCode = true, Problems = [] };
+        byte[] Text(string beside) => Encoding.UTF8.GetBytes($$"""{ "uuid": "{{ButtonUuid}}", "name": "Button"{{beside}} }""");
+        const string One = """, "connections": [ { "on": "Timer.Timeout", "call": "Some.Game.Open" } ]""", Two = """, "connections": [ { "on": "Timer.Timeout", "call": "Some.Game.Close" }, { "on": "Timer.Timeout", "call": "Some.Game.Open", "once": true } ]""";
+        var button = Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{Encoding.UTF8.GetString(Text(""))}} ] }"""), options)[0];
+        IReadOnlyList<SceneConnection> Rows() => world.ModuleOrAdd<SceneConnections>().Of(button);
+        Check(Scene.Follow(world, button.Id, Text(""), Text(One), options) is not null && Rows() is [{ Call: "Some.Game.Open" }], "a connection written into the text is there");
+        Check(Scene.Follow(world, button.Id, Text(One), Text(Two), options) is not null && Rows() is [{ Call: "Some.Game.Close" }, { Once: true }], "a change of the list");
+        Check(Scene.Follow(world, button.Id, Text(Two), Text(""), options) is not null && Rows().Count == 0, "and a list taken out of the text is gone");
+    }
+
     private static void ConnectionsAllocateNothing()
     {
         const string Call = "Fluxion.Core.Tests.Connected.Tally";
@@ -433,10 +492,15 @@ internal static partial class Program
         Check(tally.Sum == 2L * MessagesPerFrame * (WarmUpFrames + MeasuredFrames), $"every message called it: {tally.Sum}");
         Check(saved.Allocated == 0, $"a message through a scene's connection allocates nothing: {saved.Allocated} bytes in {MeasuredFrames} frames");
         var connections = world.Module<SceneConnections>();
+        var row = connections.Of(button)[0];
+        connections.Remove(button, row);
+        connections.Add(button, row with { Later = true });
+        var later = Measure();
+        Check(later.Allocated == 0, $"nor does one put off to the frame's end: {later.Allocated} bytes in {MeasuredFrames} frames");
         connections.Remove(button, connections.Of(button)[0]);
         button.Connect((Entity from, in Scored scored) => tally.Take(scored.Points, 2, "same", from));
         var made = Measure();
-        Console.WriteLine($"{MessagesPerFrame} messages a frame: {saved.Milliseconds:0.000} ms through a scene's connection, {made.Milliseconds:0.000} ms through one made in code");
+        Console.WriteLine($"{MessagesPerFrame} messages a frame: {saved.Milliseconds:0.000} ms through a scene's connection, {later.Milliseconds:0.000} ms put off to the frame's end, {made.Milliseconds:0.000} ms through one made in code");
     }
 
     /// <summary>What is logged while <paramref name="act"/> runs, a line each.</summary>
