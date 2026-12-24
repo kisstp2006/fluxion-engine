@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
+using System.IO.Pipes;
+using Fluxion.Core.Application;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Play;
+
+namespace Fluxion.PlayJoin;
+
+/// <summary>Joins the game to the editor that has its project open: it starts with the scene, the unsaved files and the place the
+/// editor says, and is heard and steered there. With no editor it starts at once and alone.</summary>
+internal static class EditorLink
+{
+    /// <summary>What the profile that started the game asks for: <c>scene</c>, <c>here</c>, or nothing.</summary>
+    private const string Wish = "FLUXION_PLAY";
+    private const int ConnectMilliseconds = 200;
+    /// <summary>How long the editor has to say that it is there, and then to write what is not saved.</summary>
+    private static readonly TimeSpan DoorTime = TimeSpan.FromMilliseconds(300), WelcomeTime = TimeSpan.FromSeconds(5);
+
+    private static PlayWish _wish;
+
+    public static void WaitForGame()
+    {
+        _wish = PlayWire.WishOf(Environment.GetEnvironmentVariable(Wish));
+        Environment.SetEnvironmentVariable(Wish, null);
+        GameApplicationOptions.Starting += Join;
+    }
+
+    private static void Join(GameApplicationOptions options)
+    {
+        // Once: a program may make another application after its game.
+        GameApplicationOptions.Starting -= Join;
+        // One an editor started has it already, and a capture shows what is saved.
+        if (options.Supervised || options.CapturePath is not null || options.ProjectRoot is not { } project) return;
+        NamedPipeClientStream? pipe = null;
+        try
+        {
+            var name = PlayWire.PipeOf(project);
+            // Asked without an exception and without a wait, as most games are started with no editor open.
+            if (!Mutex.TryOpenExisting(name, out var open))
+            {
+                Log.Dev("No editor has this project open: the game plays alone.");
+                return;
+            }
+            open.Dispose();
+            pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            pipe.Connect(ConnectMilliseconds);
+            if (Ask(pipe) is not { } welcome)
+            {
+                Log.Warning("The editor plays another game of this project, or is busy: this one plays alone.");
+                return;
+            }
+            options.MainScene = welcome.Scene ?? options.MainScene;
+            options.OverlayRoot = welcome.Overlay ?? options.OverlayRoot;
+            if (StartPlace.TryParse(welcome.At, out var place)) options.StartPlace = place;
+            (options.Supervisor, pipe) = (pipe, null);
+            Log.Info("The game joined the editor that has this project open.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Log.Warning("The editor that has this project open may not be joined: start the IDE and the editor as the same user, and both or neither as administrator. The game plays alone.");
+        }
+        catch (Exception failure) when (failure is IOException or TimeoutException or OperationCanceledException or InvalidOperationException)
+        {
+            Log.Warning($"The editor that has this project open does not answer: the game plays alone. {failure.Message}");
+        }
+        finally
+        {
+            pipe?.Dispose();
+        }
+    }
+
+    private static PlayWelcome? Ask(Stream editor)
+    {
+        using var limit = new CancellationTokenSource(DoorTime);
+        PlayWire.SendAsync(editor, PlayWire.Write(new PlayHello(Environment.ProcessId, Debugger.IsAttached, _wish)), limit.Token).GetAwaiter().GetResult();
+        if (PlayWire.ReadLineAsync(editor, limit.Token).GetAwaiter().GetResult() is null) return null;
+        limit.CancelAfter(WelcomeTime);
+        return PlayWire.ReadWelcome(PlayWire.ReadLineAsync(editor, limit.Token).GetAwaiter().GetResult());
+    }
+}

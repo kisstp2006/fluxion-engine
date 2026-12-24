@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// An older project is given what C# IDEs need, and keeps every byte that is its own.
+using System.Text;
+using System.Xml.Linq;
+using Fluxion.Core.Project;
+
+internal static partial class Program
+{
+    private static void OlderProjectsForIdes()
+    {
+        const string Profiles = "Game/Properties/launchSettings.json", Editor = ".vscode/launch.json", PlayJoin = "Fluxion.PlayJoin.csproj";
+        var folder = NewFolder("for-ides");
+        ProjectTemplate.Create(folder, "Older", EngineFolder());
+        string At(string path) => Path.Combine(folder, path);
+        var solution = At("Older.slnx");
+        Check(IdeFiles.Joins(folder) && File.Exists(At(Editor)) && File.ReadAllText(solution).Contains(PlayJoin), "a new project has it all");
+        Check(IdeFiles.Add(folder).Count == 0, "and lacks nothing");
+
+        var made = File.ReadAllText(solution).Split('\n');
+        var line = made.Single(each => each.Contains(PlayJoin));
+        var older = string.Join('\n', made.Where(each => each != line));
+
+        // As it was, with a comment and a project of its author's, in both kinds of line and with a mark of UTF-8 before it.
+        foreach (var (what, before) in ((string, string)[])[("a solution", older), ("one of Windows' lines", older.Replace("\n", "\r\n")),
+                     ("one changed by hand", "\uFEFF" + older.Replace("<Solution>", "<!-- ő > / -->\n<Solution  Description='a > b'>").Replace("  <Folder Name=\"/Project/\">", "\t<Project   Path='Tools/Own.csproj'/>\n  <Folder Name=\"/Project/\">"))])
+        {
+            File.Delete(At(Profiles));
+            Directory.Delete(At(".vscode"), recursive: true);
+            File.WriteAllBytes(solution, Encoding.UTF8.GetBytes(before));
+            Check(!IdeFiles.Joins(folder) && IdeFiles.Add(folder).Count == 3, what + " and both files are done");
+            var after = Encoding.UTF8.GetString(File.ReadAllBytes(solution));
+            var end = before.Contains('\r') ? "\r\n" : "\n";
+            Check(after.Contains(line + end) && after.Replace(line + end, "") == before, $"{what} is given one line and keeps the rest: {after}");
+            Check(IdeFiles.Joins(folder) && File.Exists(At(Editor)), "and the files are there");
+            Check(IdeFiles.Add(folder).Count == 0 && Encoding.UTF8.GetString(File.ReadAllBytes(solution)) == after && !File.Exists(solution + ".new"), "a second time changes nothing");
+        }
+
+        // Solutions with no folder of the engine's projects, or an empty one.
+        foreach (var bare in (string[])["<Solution>\n  <Project Path=\"Game/Game.csproj\" />\n</Solution>\n", "<Solution>\n  <Folder Name=\"/Fluxion/\" />\n</Solution>\n", "<Solution/>"])
+        {
+            File.WriteAllText(solution, bare);
+            IdeFiles.Add(folder);
+            var read = XDocument.Load(solution);
+            var projects = read.Descendants("Project").Attributes("Path").Select(path => Path.GetFullPath(path.Value, folder)).ToArray();
+            Check(projects.Count(File.Exists) == projects.Length && projects.Any(path => path.EndsWith(PlayJoin)) && read.Root!.Elements("Folder").Count() == 1, "a bare solution: " + File.ReadAllText(solution));
+            Check(IdeFiles.Add(folder).Count == 0, "is whole then");
+        }
+
+        // What is broken, or the author's own, is left alone.
+        File.WriteAllText(solution, "<Solution>");
+        Check(Throws<InvalidDataException>(() => IdeFiles.Add(folder)) && File.ReadAllText(solution) == "<Solution>", "a solution that cannot be read");
+        File.WriteAllText(solution, older);
+        File.WriteAllText(At(Profiles), "{ \"profiles\": {} }");
+        Check(IdeFiles.Add(folder)[^1].Contains("your own") && File.ReadAllText(At(Profiles)) == "{ \"profiles\": {} }", "an own launchSettings.json");
+        Check(Throws<FileNotFoundException>(() => IdeFiles.Add(NewFolder("no-game"))), "a folder of no game");
+        File.WriteAllText(At("Directory.Build.props"), "<Project><PropertyGroup><FluxionEngine>$(MSBuildThisFileDirectory)gone</FluxionEngine></PropertyGroup></Project>");
+        Check(Throws<DirectoryNotFoundException>(() => IdeFiles.EngineOf(folder)) || Environment.GetEnvironmentVariable("FLUXION_ENGINE") is not null, "an engine that is not there is not guessed");
+    }
+}

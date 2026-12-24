@@ -66,6 +66,8 @@ static void MakeProject(string root)
     Put(root, "Directory.Build.props", "");
     Put(root, "Game/Game.csproj", "");
     Put(root, "Game/icon.ico", "");
+    Put(root, "Game/Properties/launchSettings.json", "{}");
+    Put(root, ".vscode/launch.json", "{}");
     Put(root, "Game/Door.cs", "");
     Put(root, "Game/Door.cs.uid", Lost);
     Put(root, "Game/obj/made.json", "");
@@ -219,6 +221,9 @@ void RunsElsewhere()
     Check(result.Outcome == ExportOutcome.Done && result.Missing.Count == 0, "the smallest starter is exported: " + string.Join('\n', result.Faults));
     var again = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] }).Run();
     Check(again is { Outcome: ExportOutcome.Done, Copied: 0, Removed: 0 }, $"published again, nothing is copied: {again.Copied} {string.Join('\n', again.Faults)}");
+    // What joins a game to an editor is for those who make it. Its launch profiles were beside it, as every starter has them.
+    Check(File.Exists(Path.Combine(game, "Game/Properties/launchSettings.json")) && !FilesIn(copy).Any(file => file.Contains("PlayJoin") || file.Contains("launch")), "an exported game has nothing of the editor's");
+    Check(Directory.GetFiles(copy, "*.json").Concat(Directory.GetFiles(copy, "*.exe")).All(file => File.ReadAllBytes(file).AsSpan().IndexOf("Fluxion.PlayJoin"u8) < 0), "nor names it");
 
     var moved = Path.Combine(folder.FullName, "Moved");
     Directory.Move(copy, moved);

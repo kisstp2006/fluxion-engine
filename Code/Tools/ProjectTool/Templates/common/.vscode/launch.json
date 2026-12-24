@@ -1,0 +1,33 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Play",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/Game/Game.csproj",
+      "launchConfigurationId": "TargetFramework=;Play"
+    },
+    {
+      "name": "Play the open scene",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/Game/Game.csproj",
+      "launchConfigurationId": "TargetFramework=;Play the open scene"
+    },
+    {
+      "name": "Play from here",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/Game/Game.csproj",
+      "launchConfigurationId": "TargetFramework=;Play from here"
+    },
+    {
+      "name": "Game alone",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/Game/Game.csproj",
+      "launchConfigurationId": "TargetFramework=;Game alone"
+    }
+  ]
+}

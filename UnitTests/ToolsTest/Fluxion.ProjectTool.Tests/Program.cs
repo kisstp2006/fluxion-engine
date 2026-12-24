@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Fluxion.Play;
 using Fluxion.Core.Project;
 using Fluxion.Plugins.Scripting;
 
@@ -20,11 +21,12 @@ try
         (2, ["new", "--unknown"]), (2, ["run", "--unknown"]), (2, ["describe", "--unknown"]), (2, ["describe", "--out"]),
         (2, ["describe", "--out", "a.json", "--out", "b.json"]), (1, ["describe", "missing"]), (1, ["run", "missing"]), (2, ["new", "Test", "--engine"]),
         (1, ["new", "Test", "--modules", "missing-module"]),
+        (2, ["ide", "--unknown"]), (2, ["ide", "a", "b"]), (1, ["ide", "missing"]),
         (2, ["scene"]), (2, ["scene", "list"]), (2, ["scene", "set", "a.json", "Lamp", "name"]), (1, ["scene", "list", "missing.json"]),
     ];
     var few = new ParallelOptions { MaxDegreeOfParallelism = CommandsAtOnce };
     Parallel.ForEach(wrong, few, each => Invoke(each.Expected, each.Command));
-    Parallel.ForEach(["new", "run", "describe", "scene"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
+    Parallel.ForEach(["new", "run", "describe", "scene", "ide"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
     Check(!work.EnumerateFileSystemInfos().Any(), "invalid commands wrote files");
 
     var list = Invoke(0, "new", "--list", "--engine", catalog.EngineFolder);
@@ -45,6 +47,9 @@ try
     Invoke(0, ["new", "Everything", everything, .. modules.Length > 0 ? (string[])["--modules", string.Join(',', modules)] : []]);
     Dotnet(0, "build", Path.Combine(everything, "Everything.slnx"), "-v", "q");
     Said("the engine built for them");
+    await JoinsTheEditor(everything);
+    GivesAnOlderProjectWhatItLacks(everything);
+    Said("a game started from an IDE joined the editor");
     Parallel.ForEach(starters, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(Environment.ProcessorCount / ProcessorsPerGame, 1) }, starter =>
     {
         var folder = Path.Combine(work.FullName, starter.Id);
@@ -146,6 +151,45 @@ void EditInsideInstances()
     Invoke(1, "scene", "change", scene, "Hall", "Desk/Lamp#3", "SpotLight3D/intensity", "900");
     Invoke(0, "scene", "back", scene, "Hall", "Desk/Lamp#2");
     Check(File.ReadAllText(scene) == before, "and put back the file is as it was: " + File.ReadAllText(scene));
+}
+
+// The game as an IDE starts it, by its first launch profile: with an editor, and with none.
+async Task JoinsTheEditor(string project)
+{
+    string[] run = ["run", "--project", Path.Combine(project, "Game"), "--no-build", "--", "--headless", "--user", Path.Combine(work.FullName, "User joined")];
+    Check(Dotnet(0, [.. run, "--frames", "3"]).Contains("plays alone"), "with no editor it plays alone");
+
+    var overlay = work.CreateSubdirectory("unsaved").FullName;
+    Directory.CreateDirectory(Path.Combine(overlay, "scenes"));
+    File.WriteAllText(Path.Combine(overlay, "scenes", "changed.json"), """{ "fluxion_scene": 3, "entities": [ { "uuid": "11111111-1111-4111-8111-111111111111", "name": "Unsaved", "scripts": [ { "type": "Nothing.OfThisName" } ] } ] }""");
+    var came = new TaskCompletionSource<JoinedGame>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+    using var door = new PlayDoor(project, hello => Task.FromResult<PlayWelcome?>(new PlayWelcome("res://scenes/changed.json", overlay, "1,2")));
+    door.Joined += joined =>
+    {
+        joined.Said += line => lines.Enqueue(line.Text);
+        came.TrySetResult(joined);
+    };
+    var game = Task.Run(() => Dotnet(0, run));
+    var played = await await Task.WhenAny(came.Task, game.ContinueWith(ended => came.Task.IsCompleted ? came.Task.Result : throw new Exception("it ended and never came: " + ended.Result))).WaitAsync(TimeSpan.FromMinutes(1));
+    var watched = Stopwatch.StartNew();
+    while (!lines.Any(line => line.Contains("changed.json")) && watched.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(20);
+    Check(lines.Any(line => line.Contains("changed.json")), "what is not saved in the editor is played, and its log is heard there: " + string.Join('\n', lines));
+    var end = await played.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
+    Check(end is { Outcome: PlayOutcome.Stopped, ExitCode: 0 } && (await game).Contains("joined the editor"), "and it stops when the editor asks: " + end);
+}
+
+// A copy of a project as an older engine made it.
+void GivesAnOlderProjectWhatItLacks(string project)
+{
+    var solution = Path.Combine(project, "Everything.slnx");
+    var made = File.ReadAllText(solution);
+    var line = made.Split('\n').Single(each => each.Contains("Fluxion.PlayJoin.csproj")) + "\n";
+    File.WriteAllText(solution, made.Replace(line, ""));
+    Directory.Delete(Path.Combine(project, ".vscode"), recursive: true);
+    Check(Invoke(0, "ide", project).Contains("Fluxion.PlayJoin"), "what was done is said");
+    Check(File.ReadAllText(solution).Replace(line, "") == made.Replace(line, "") && File.ReadAllText(solution).Contains(line), "one line is added to the solution");
+    Check(Invoke(0, "ide", project).Contains("Nothing was missing") && File.Exists(Path.Combine(project, ".vscode", "launch.json")), "and nothing the second time");
 }
 
 void Check(bool ok, string detail)
