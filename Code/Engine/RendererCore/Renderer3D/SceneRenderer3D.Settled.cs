@@ -35,7 +35,7 @@ public sealed partial class SceneRenderer3D
         var revisions = (Pool.Revision, Materials.WrittenRevision, Materials.PicturesMoved, light);
         // The first frame at a place has none before it to have stood still since.
         var moved = _stillFrames == 0 || Scene.Written > 0 || revisions != _lastRevisions;
-        var coming = _litNext is not null || !ShadesAsAsked || !Repeatable && _lit.Outdone || _resources.Loading.Pending > 0 || _sky.Settling
+        var coming = _litNext is not null || !ShadesAsAsked || !Repeatable && _lit.Outdone || _resources.Loading.Pending > 0 || _resources.IsReloading || _sky.Settling
             || Pool.Streaming.Stats.Missing > 0 || Materials.Streaming.Stats is { Missing: > 0 } or { Finer: > 0 }
             || _gi is { Active: true } && _gi.Fields.Pending > 0 || _probes is { CapturingOnce: true };
         _lastRevisions = revisions;

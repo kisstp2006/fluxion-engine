@@ -440,7 +440,9 @@ internal sealed class MaterialTable : IDisposable
         if (_bindless)
         {
             var streamed = Streaming.Takes(picture, _writing != NotWriting);
-            var texture = streamed ? Streaming.Add(picture) : PictureStreaming.Texture(_device, picture, 0);
+            var isReady = _readied.Remove(picture, out var readied);
+            var texture = streamed ? Streaming.Add(picture) : isReady && readied!.IsWhole ? readied.Texture : PictureStreaming.Texture(_device, picture, 0);
+            if (isReady && texture != readied!.Texture) _device.Destroy(readied.Texture);
             if (!streamed) _pictureTextures.Add(picture, texture);
             place = TakePlace(picture, texture);
             if (place < 0)
@@ -448,7 +450,7 @@ internal sealed class MaterialTable : IDisposable
                 Log.Warning($"the 3D renderer's picture table holds {_tableSize} pictures; {picture.Name} is drawn white");
                 place = _tableSize;
             }
-            if (picture.View.IsNone) picture.LetGo += _gone.Add;
+            if (picture.View.IsNone && !isReady) picture.LetGo += _gone.Add;
         }
         else
         {
@@ -461,6 +463,52 @@ internal sealed class MaterialTable : IDisposable
         picture.Places.Put(this, place);
         return place;
     }
+
+    /// <summary>A picture on its way to the graphics card, that is to take another's place.</summary>
+    private sealed class ReadiedPicture(Texture texture)
+    {
+        public readonly Texture Texture = texture;
+        /// <summary>What comes next of it: a level, and the first of its rows not written yet.</summary>
+        public int Level, Row;
+        public bool IsWhole;
+    }
+
+    /// <summary>How much of a picture goes to the graphics card at a time: about a millisecond's worth.</summary>
+    private const int BytesAtATime = 4 << 20;
+    private readonly Dictionary<Picture, ReadiedPicture> _readied = [];
+
+    /// <summary>Puts some of a picture on the graphics card before it takes another's place, so that no frame waits for all of
+    /// it; true once all of it is there, or where there is nothing to wait for: a streamed one comes small, and one of the
+    /// picture array was made on a loading thread.</summary>
+    internal bool MakeReady(Picture picture, long until)
+    {
+        if (!_bindless || picture.Places.In(this) >= 0 || Streaming.Takes(picture, ofMaterial: true)) return true;
+        if (!_readied.TryGetValue(picture, out var readied))
+        {
+            readied = new ReadiedPicture(_device.CreateTexture(PictureStreaming.DescOf(picture, 0), label: picture.Name));
+            _readied.Add(picture, readied);
+            picture.LetGo += _gone.Add;
+        }
+        // Compressed texels stand in blocks, four rows of them in one.
+        var texelRows = picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? 1 : CompressedBlockSide;
+        while (readied.Level < picture.Levels.Length)
+        {
+            var bytes = picture.Levels[readied.Level];
+            var (width, height) = (Math.Max(picture.Width >> readied.Level, 1), Math.Max(picture.Height >> readied.Level, 1));
+            var rows = (height + texelRows - 1) / texelRows;
+            var rowBytes = bytes.Length / rows;
+            var count = Math.Min(Math.Max(BytesAtATime / rowBytes, 1), rows - readied.Row);
+            var firstTexel = readied.Row * texelRows;
+            _device.WriteTexture(readied.Texture, bytes.AsSpan(readied.Row * rowBytes, count * rowBytes),
+                new TextureRegion((uint)readied.Level, 0, (uint)firstTexel, 0, (uint)width, (uint)Math.Min(count * texelRows, height - firstTexel), 1));
+            readied.Row += count;
+            if (readied.Row == rows) (readied.Level, readied.Row) = (readied.Level + 1, 0);
+            if (readied.Level < picture.Levels.Length && System.Diagnostics.Stopwatch.GetTimestamp() >= until) return false;
+        }
+        return readied.IsWhole = true;
+    }
+
+    private const int CompressedBlockSide = 4;
 
     /// <summary>The pictures made ready for the array on this thread, any one, and as many cores, where the device has no
     /// table: made as they are first drawn, a model's would hold the frame up.</summary>
@@ -569,6 +617,7 @@ internal sealed class MaterialTable : IDisposable
             picture.LetGo -= _gone.Add;
             // Let go of twice since the last frame: it has left already.
             var place = picture.Places.In(this);
+            if (_readied.Remove(picture, out var readied)) _device.Destroy(readied.Texture);
             if (place < 0) continue;
             var texture = _pictureTextures.Remove(picture, out var whole) ? whole : Streaming.Remove(picture);
             _dropping.Add((texture, _frame));
@@ -897,6 +946,11 @@ internal sealed class MaterialTable : IDisposable
         foreach (var view in _viewPictures.Values) _resources.Release(view);
         foreach (var (table, _) in _outgrown) _device.Destroy(table);
         foreach (var texture in _pictureTextures.Values) _device.Destroy(texture);
+        foreach (var (picture, readied) in _readied)
+        {
+            picture.LetGo -= _gone.Add;
+            _device.Destroy(readied.Texture);
+        }
         if (!PictureArray.IsNone) _device.Destroy(PictureArray);
         if (!_white.IsNone) _device.Destroy(_white);
         foreach (var live in _live)

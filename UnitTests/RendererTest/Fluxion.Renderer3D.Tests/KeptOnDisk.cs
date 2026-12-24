@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Import;
 using Fluxion.Renderer3D;
+using Fluxion.Rhi;
 
 /// <summary>Pictures compressed once, meshes cut once and their distance fields made once, read back from
 /// disk by the next run as they were made.</summary>
@@ -100,7 +102,7 @@ static class KeptOnDisk
             for (var at = 0; at < texels.Length; at++) texels[at] = (byte)(at * 7 % 256);
             File.WriteAllBytes(Path.Combine(folder, "picture.png"), Fluxion.Image.Image.EncodePng(texels, Side, Side));
             using var files = new GameFiles(folder, Path.Combine(folder, "user"));
-            Picture Read(PictureUse use, bool forArray = false) => new PictureFiles(files) { ForArray = forArray }.Read("res://picture.png", use, PictureSampling.Smooth);
+            Picture Read(PictureUse use, bool forArray = false) => new PictureFiles(files) { ForArray = forArray }.Read("res://picture.png", use);
             int Kept() => Directory.GetFiles(cache).Length;
 
             var first = Read(PictureUse.Colour);
@@ -109,8 +111,36 @@ static class KeptOnDisk
             check(Same(first, again) && Kept() == 1 && again.Name == first.Name, "and is the same read back from there");
             check(Read(PictureUse.Normal).Format != first.Format && Kept() == 2, "another use of the file is another picture");
 
+            using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
+            {
+                hash.AppendData(files.ReadBytes("res://picture.png"));
+                hash.AppendData("Colour 1"u8);
+                var key = Convert.ToHexString(hash.GetHashAndReset());
+                check(Directory.GetFiles(cache, "*", SearchOption.AllDirectories).Any(file => Path.GetFileName(file).StartsWith(key, StringComparison.OrdinalIgnoreCase)),
+                      $"under the name earlier runs kept it by: {key} among {string.Join(", ", Directory.GetFiles(cache).Select(Path.GetFileName))}");
+            }
+
+            // How it is brought in, as its .import and the project say.
+            Picture As(string import, PictureLimits limits = default, PictureFilter filter = PictureFilter.Project)
+            {
+                files.Lay("res://picture.png.import", System.Text.Encoding.UTF8.GetBytes(import));
+                return new PictureFiles(files, limits).Read("res://picture.png", PictureUse.Colour, filter);
+            }
+            check(Same(first, As("""{ "filter": "nearest", "wrap": "clamp", "max_size": 4096 }""", new PictureLimits(MaxSize: Side))) && Kept() == 2, "what changes no texel compresses nothing again");
+            check(As("""{ "filter": "nearest", "wrap": "clamp" }""").Sampling == (PictureSampling.Nearest | PictureSampling.ClampU | PictureSampling.ClampV)
+                  && As("""{ "filter": "nearest" }""", filter: PictureFilter.Linear).Sampling == PictureSampling.Smooth, "it is read as its import says, unless its material does");
+            var plain = As("""{ "compression": "uncompressed" }""");
+            check(plain.Format == Format.Rgba8UnormSrgb && plain.Levels[0].AsSpan().SequenceEqual(Fluxion.Image.Image.Decode(files.ReadBytes("res://picture.png")).Pixels) && Kept() == 3, $"kept uncompressed, beside the compressed one: {plain.Format} {Kept()}");
+            check(Same(plain, As("{}", new PictureLimits(Uncompressed: true))) && Same(first, As("""{ "compression": "compressed" }""", new PictureLimits(Uncompressed: true))) && Kept() == 3,
+                  "as the project says where the picture does not");
+            var small = As("""{ "max_size": 8 }""");
+            check((small.Width, small.Height, small.Levels.Length) == (8, 8, first.Levels.Length - 1) && Kept() == 4, $"no larger than its import allows: {small.Width} x {small.Height}");
+            check(Same(small, As("{}", new PictureLimits(MaxSize: 8))) && As("""{ "max_size": 4 }""", new PictureLimits(MaxSize: 8)).Width == 4 && Kept() == 5, "or the project");
+            files.Lay("res://picture.png.import", null);
+
+            var before = Kept();
             var layered = Read(PictureUse.Colour, forArray: true);
-            check(layered is { Layer: [{ Length: MaterialTable.LayerSide * MaterialTable.LayerSide * 4 }, ..], Source: not null } && Kept() == 3,
+            check(layered is { Layer: [{ Length: MaterialTable.LayerSide * MaterialTable.LayerSide * 4 }, ..], Source: not null } && Kept() == before + 1,
                   "for a renderer with no table its layer is kept too");
 
             foreach (var file in Directory.GetFiles(cache)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
