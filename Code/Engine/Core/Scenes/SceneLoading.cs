@@ -32,7 +32,7 @@ public sealed class SceneLoading
         try
         {
             _scene = files.ReadBytes(path);
-            _named = new SceneFiles(_scene, files, resources);
+            _named = new SceneFiles(_scene, files, resources, leavesLayers: true);
         }
         catch (Exception failure)
         {
@@ -83,7 +83,7 @@ public sealed class SceneLoading
         if (Finished) return;
         try
         {
-            Roots = Scene.Load(_world, _scene, new SceneLoadOptions { Files = _files, Resources = _resources, Parent = _parent }, Path);
+            Roots = Scene.Load(_world, _scene, OptionsOf(_files, _resources, _parent, _readiers), Path);
             _named!.LetGo();
             Finished = true;
         }
@@ -92,6 +92,10 @@ public sealed class SceneLoading
             Fail(failure);
         }
     }
+
+    /// <summary>How a game opens its scenes: the layers are made when a viewpoint is near.</summary>
+    internal static SceneLoadOptions OptionsOf(GameFiles files, ResourceManager resources, EntityId parent, IReadOnlyList<ISceneReadier> readiers) =>
+        new() { Files = files, Resources = resources, Parent = parent, LayersByDistance = true, Readiers = readiers };
 
     private void Fail(Exception failure)
     {

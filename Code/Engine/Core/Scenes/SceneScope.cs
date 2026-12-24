@@ -21,6 +21,15 @@ internal sealed class SceneScope(Uuid? instance)
     /// <summary>The assets an old scene names by their paths.</summary>
     public Dictionary<string, AssetId> AssetsByPath { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The file, for what is said of it later.</summary>
+    public string Source { get; init; } = "";
+
+    /// <summary>The root of the instance the file is read as; none for a scene opened itself.</summary>
+    public EntityId Root { get; set; }
+
+    /// <summary>What hangs in the file's layers, or may: it is made again each time they come.</summary>
+    public List<HungEntities> Hung { get; } = [];
+
     /// <summary>The living entity of that UUID: in the file first, then in the world; none when there is none.</summary>
     public EntityId Find(Uuid uuid, GameWorld world)
     {
@@ -36,3 +45,11 @@ internal sealed class SceneScope(Uuid? instance)
         return world.Tree.FindUuid(uuid);
     }
 }
+
+/// <summary>An entity of a scene that hangs in a layer, and all that hangs from it, as the scene has them.</summary>
+/// <param name="Parent">What the first hangs from, which is the layer or a part inside it.</param>
+internal sealed record HungEntities(Uuid Parent, Uuid[] Entities, string Text)
+{
+    public Uuid Top => Entities[0];
+}
+

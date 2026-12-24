@@ -101,7 +101,9 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
         {
             if (!reader.ListsProblems)
             {
+                var start = json.TokenStartIndex;
                 if (!ReadField(reader, entity, ref json, ref value, ref on)) json.Skip();
+                if (reader.HasSeenLinks) reader.KeepLink(entity, Name, null, start, in json);
                 continue;
             }
             var field = json;

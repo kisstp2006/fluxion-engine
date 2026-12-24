@@ -28,7 +28,7 @@ public sealed partial class SceneWriter
     private void MakeTemplates()
     {
         if (_kept is not { } kept) return;
-        var instances = kept.Instances.Where(held => _options.Root.IsNone || held.Root == _options.Root || World.Tree.IsDescendantOf(held.Root, _options.Root)).ToList();
+        var instances = kept.Instances.Where(held => _layers?.AwayAt(held.Root) is null && (_options.Root.IsNone || held.Root == _options.Root || World.Tree.IsDescendantOf(held.Root, _options.Root))).ToList();
         if (instances.Count == 0) return;
         if (_options.Resources is not { } resources)
         {
@@ -40,7 +40,7 @@ public sealed partial class SceneWriter
             if (_templates.ContainsKey(path)) continue;
             try
             {
-                _templates[path] = SceneReader.MakeTemplate(World, path, new SceneLoadOptions { Files = resources.Files, Resources = resources, Problems = [], WithoutCode = kept.WithoutCode });
+                _templates[path] = _held.While(resources, () => SceneReader.MakeTemplate(World, path, new SceneLoadOptions { Files = resources.Files, Resources = resources, Problems = [], WithoutCode = kept.WithoutCode }));
                 _holders.Add(World.Tree.ParentOf(_templates[path]));
             }
             catch (Exception wrong)
@@ -125,7 +125,8 @@ public sealed partial class SceneWriter
             foreach (var (key, value) in Differences(part, child.Id).ToList()) change[key] = value?.DeepClone();
             const int NamesAlone = 2;
             if (change.Count > NamesAlone) changes.Add((JsonNode)change);
-            AddChanges(changes, instance, child.Id, path);
+            // What is in a layer that is away is as it was.
+            if (_layers?.IsAway(part) != true) AddChanges(changes, instance, child.Id, path);
         }
     }
 
@@ -142,6 +143,8 @@ public sealed partial class SceneWriter
 
         var parts = PartsOf(entity);
         var before = PartsOf(template);
+        foreach (var (key, value) in parts)
+            if (value is JsonObject) Filled(value, entity, key, null, before[key] as JsonObject);
         var removed = before.Select(static part => part.Key).Where(key => !parts.ContainsKey(key)).ToList();
         var scripts = ScriptDifferences(entity, template, removed);
         AddNames(found, Scene.RemovedKey, removed);
@@ -155,7 +158,7 @@ public sealed partial class SceneWriter
     /// <summary>A component the template has not, without the fields that hold their defaults.</summary>
     private JsonNode Shortened(EntityId entity, string key, JsonNode all) =>
         SceneComponents.Named(key) is { } component && component.IsEnabled(World.Entities, entity) is { } on
-            ? Captured(() => component.Write(this, entity, disabled: !on), all: false) : all.DeepClone();
+            ? Filled(Captured(() => component.Write(this, entity, disabled: !on), all: false), entity, key, null) : all.DeepClone();
 
     private static void AddNames(JsonObject to, string key, IEnumerable<string> names)
     {
@@ -211,9 +214,10 @@ public sealed partial class SceneWriter
             var difference = new JsonObject { [Scene.ScriptTypeKey] = type };
             if (before.Where(other => other.Type == type).Select(static other => other.Json).ElementAtOrDefault(place) is not { } old)
             {
-                said.Add((type, script is null ? all.DeepClone() : Captured(() => WriteScript(script), all: false), true));
+                said.Add((type, script is null ? all.DeepClone() : Filled(Captured(() => WriteScript(script), all: false), entity, null, script), true));
                 continue;
             }
+            if (script is not null) Filled(all, entity, null, script, old);
             foreach (var (key, value) in all)
                 if (!old.TryGetPropertyValue(key, out var oldValue) || !JsonNode.DeepEquals(value, oldValue)) difference[key] = value?.DeepClone();
             said.Add((type, difference, difference.Count > 1));
