@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
+using Fluxion.Core.Threading;
 
 namespace Fluxion.Core.World;
 
@@ -154,6 +155,7 @@ public sealed class Schedule
                 throw new SystemFailedException(phase, system, failure);
             }
             if (MeasureSystems) system.TicksThisFrame += Stopwatch.GetTimestamp() - started;
+            if (still) WorkInTurns.MayPause();
         }
     }
 
