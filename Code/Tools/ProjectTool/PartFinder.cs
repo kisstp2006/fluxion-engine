@@ -10,7 +10,7 @@ namespace Fluxion.ProjectTool;
 /// the instance's own file calls it, level by level.</summary>
 sealed class PartFinder(string project)
 {
-    private const char Separator = '/';
+    private const char Separator = '/', NumberMark = '#';
     private const string SceneExtension = ".scene", JsonExtension = ".json";
     private const int UuidBytes = 16;
 
@@ -24,7 +24,7 @@ sealed class PartFinder(string project)
 
     private static Uuid? Find(GameFiles files, string file, Uuid instance, ReadOnlySpan<string> names)
     {
-        if (Path.GetExtension(files.Assets.PathOf(file) ?? file) is not (SceneExtension or JsonExtension))
+        if (!IsScene(files.Assets.PathOf(file) ?? file))
             return Uuid.FromName(instance, Encoding.UTF8.GetBytes(string.Join(Separator, names!)));
         var scene = SceneFile.Read(files.ReadBytes(file), file);
         var root = scene.Entities.FirstOrDefault(entity => entity.Parent is null);
@@ -34,12 +34,34 @@ sealed class PartFinder(string project)
             var called = entity == root ? instance : Within(instance, entity.Key);
             if (at == names.Length) return called;
             var (name, above) = (names[at], entity.Key);
-            var child = scene.Entities.FirstOrDefault(each => each.Parent == above && each.Name == name);
+            var child = Child(files, scene, above, name);
             if (child is null) return entity.Instance is { } inner ? Find(files, inner, called, names[at..]) : null;
             entity = child;
         }
         return null;
     }
+
+    /// <summary>The child of that name; of several with one name the second is <c>Lamp#2</c>, and so on.</summary>
+    private static SceneEntity? Child(GameFiles files, SceneFile scene, Guid above, string name)
+    {
+        SceneEntity? Numbered(string called, int number) =>
+            scene.Entities.Where(each => each.Parent == above && NameOf(files, each) == called).ElementAtOrDefault(number - 1);
+        if (Numbered(name, 1) is { } child) return child;
+        var mark = name.LastIndexOf(NumberMark);
+        return mark >= 0 && int.TryParse(name.AsSpan(mark + 1), out var number) && number > 0 ? Numbered(name[..mark], number) : null;
+    }
+
+    /// <summary>What an entity is called; an instance the scene gives no name is called as its own file's root.</summary>
+    private static string NameOf(GameFiles files, SceneEntity entity)
+    {
+        if (entity.Name is { } name) return name;
+        if (entity.Instance is not { } file) return "";
+        var path = files.Assets.PathOf(file) ?? file;
+        if (!IsScene(path)) return Path.GetFileNameWithoutExtension(path);
+        return SceneFile.Read(files.ReadBytes(file), file).Entities.FirstOrDefault(static each => each.Parent is null) is { } root ? NameOf(files, root) : "";
+    }
+
+    private static bool IsScene(string path) => Path.GetExtension(path) is SceneExtension or JsonExtension;
 
     private static Uuid Within(Uuid instance, Guid part)
     {
