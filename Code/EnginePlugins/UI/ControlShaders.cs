@@ -90,6 +90,7 @@ public sealed class ControlShaderValues : WorldModule
 #pragma warning disable CA2255 // Scene metadata is registered as soon as the UI assembly loads.
     [ModuleInitializer]
     internal static void Register() => SceneComponentMembers<ControlShader>.Register(ReadValues, WriteValues,
+        static (world, entity) => { if (world.TryGetModule<ControlShaderValues>(out var values)) values._entries.Remove(entity); },
         new SceneField(ValuesKey, "Values", typeof(IReadOnlyDictionary<string, Vector4>), new FieldHints("The shader's own values, by the names its file gives them.")));
 #pragma warning restore CA2255
 

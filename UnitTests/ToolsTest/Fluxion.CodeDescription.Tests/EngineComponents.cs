@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text.Json;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Renderer2D;
 
 /// <summary>Every component of every engine module, by its name: read, written, its defaults, and what is said of its
 /// fields.</summary>
@@ -22,6 +23,7 @@ internal static class EngineComponents
             Program.Check(SceneParts.Get(entity, component.Name) == given, $"{component.Name} given back what it gave is as it was: {given}");
             FieldByField(world, component, defaults.RootElement, given);
         }
+        KeptBesideTheComponent(world);
         Program.Check(Log.ErrorCount + Log.WarningCount == 0, "nothing is wrong with any of them");
     }
 
@@ -38,5 +40,47 @@ internal static class EngineComponents
             var after = SceneParts.Get(entity, component.Name);
             Program.Check(after == given || after == alone, $"{component.Name}.{field.Name} given its default is as without it: {after}");
         }
+    }
+
+    /// <summary>Fields that are not in the component's own value, such as a label's words, are given, refused and taken off
+    /// with those that are.</summary>
+    private static void KeptBesideTheComponent(GameWorld world)
+    {
+        foreach (var (name, given, refused) in ((string, string, string)[])
+                 [
+                     ("Text2D", """{"size":20,"text":"before"}""", """{ "text": "after", "size": "far" }"""),
+                     ("Control", """{"tooltip_text":"before"}""", """{ "tooltip_text": "after", "theme": 1 }"""),
+                     ("ControlShader", """{"values":{"glow":0.5}}""", """{ "values": { "tint": [1, 0, 0, 1], "glow": "far" } }"""),
+                 ])
+        {
+            var entity = world.Spawn();
+            CheckRefused(entity, name, refused);
+            Program.Check(SceneParts.Get(entity, name) is null, $"a wrong value puts no {name} on");
+            SceneParts.Set(entity, name, "{}");
+            Program.Check(SceneParts.Get(entity, name) == "{}", $"and leaves nothing for the next {name}: {SceneParts.Get(entity, name)}");
+            SceneParts.Set(entity, name, given);
+            CheckRefused(entity, name, refused);
+            Program.Check(SceneParts.Get(entity, name) == given, $"a wrong value after right ones changes nothing of a {name}: {SceneParts.Get(entity, name)}");
+            SceneParts.Remove(entity, name);
+            SceneParts.Set(entity, name, "{}");
+            Program.Check(SceneParts.Get(entity, name) == "{}", $"a {name} taken off and given again is at its defaults: {SceneParts.Get(entity, name)}");
+        }
+        var label = world.Spawn();
+        label.SetText("said before it was a label");
+        SceneParts.Set(label, "Text2D", "{}");
+        Program.Check(SceneParts.Get(label, "Text2D") == "{}", "a component put on starts at its defaults, whatever was kept for the entity");
+    }
+
+    private static void CheckRefused(Entity entity, string component, string json)
+    {
+        try
+        {
+            SceneParts.Set(entity, component, json);
+        }
+        catch (SceneException)
+        {
+            return;
+        }
+        Program.Check(false, $"{component} is refused {json}");
     }
 }

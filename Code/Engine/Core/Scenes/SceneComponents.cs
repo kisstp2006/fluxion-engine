@@ -43,6 +43,9 @@ public abstract class SceneComponent(string name, Type type)
     /// field through, until the world's next change of what an entity has.</summary>
     public abstract unsafe void* AddressOf(Ecs.World world, EntityId entity);
 
+    /// <summary>Its fields kept outside of its value, or null when it has none.</summary>
+    internal abstract SceneFieldsBeside? Beside { get; }
+
     internal abstract ushort IdIn(Ecs.World world);
     /// <summary>Whether the entity's is switched on, or null when it has none.</summary>
     internal abstract bool? IsEnabled(Ecs.World world, EntityId entity);
@@ -70,6 +73,8 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
         ref var found = ref world.Find<T>(entity);
         return Unsafe.IsNullRef(ref found) ? null : Unsafe.AsPointer(ref found);
     }
+
+    internal override SceneFieldsBeside? Beside => SceneComponentMembers<T>.Beside;
 
     internal override ushort IdIn(Ecs.World world) => world.Id<T>();
 

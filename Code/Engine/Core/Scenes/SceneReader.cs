@@ -130,6 +130,15 @@ public sealed class SceneReader
         }
     }
 
+    /// <summary>Reads the fields kept beside a component, written by itself, and nothing of the component.</summary>
+    internal static void ReadBeside(GameEntity entity, SceneFieldsBeside beside, ReadOnlySpan<byte> json)
+    {
+        var reader = new SceneReader(entity.World, new SceneLoadOptions(), "", [], []);
+        var from = new Utf8JsonReader(json, Options);
+        from.Read();
+        while (NextField(ref from)) beside.Read(reader, entity.Id, ref from);
+    }
+
     private unsafe List<EntityId> ReadWhole(ReadOnlySpan<byte> json, EntityId parent, Uuid? instance)
     {
         fixed (byte* whole = json)
