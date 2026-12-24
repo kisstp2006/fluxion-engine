@@ -49,13 +49,13 @@ public struct Collider3D
 {
     public ColliderShape3D Shape;
     /// <summary>Half a box's size each way.</summary>
-    [Handle(HandleShape.HalfSize), Unit("m")] public Vector3 Extents = new(0.5f);
+    [Handle(HandleShape.HalfSize), Unit("m"), UsedWhen(nameof(Shape), nameof(ColliderShape3D.Box))] public Vector3 Extents = new(0.5f);
     /// <summary>A sphere's, a capsule's and a cylinder's.</summary>
-    [Handle(HandleShape.Radius), Unit("m")] public float Radius = 0.5f;
+    [Handle(HandleShape.Radius), Unit("m"), UsedWhen(nameof(Shape), nameof(ColliderShape3D.Sphere), nameof(ColliderShape3D.Capsule), nameof(ColliderShape3D.Cylinder))] public float Radius = 0.5f;
     /// <summary>A capsule's from end to end, and a cylinder's, along its entity's y.</summary>
-    [Handle(HandleShape.Height), Unit("m")] public float Height = 2;
+    [Handle(HandleShape.Height), Unit("m"), UsedWhen(nameof(Shape), nameof(ColliderShape3D.Capsule), nameof(ColliderShape3D.Cylinder))] public float Height = 2;
     /// <summary>The mesh a convex or mesh collider is made from, as <see cref="CollisionMeshes3D"/> holds it.</summary>
-    public AssetId Mesh;
+    [UsedWhen(nameof(Shape), nameof(ColliderShape3D.Convex), nameof(ColliderShape3D.Mesh))] public AssetId Mesh;
     /// <summary>From its entity's place, in the entity's space.</summary>
     [Handle(HandleShape.Offset), Unit("m")] public Vector3 Offset;
     public Quaternion Rotation = Quaternion.Identity;

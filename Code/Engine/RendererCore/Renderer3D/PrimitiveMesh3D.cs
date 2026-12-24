@@ -16,17 +16,17 @@ public struct PrimitiveMesh3D
 
     public PrimitiveShape3D Shape;
     /// <summary>A box's width, height and depth; a plane's width and depth, along x and z.</summary>
-    [Handle(HandleShape.Size), Unit("m")] public Vector3 Size = Vector3.One;
+    [Handle(HandleShape.Size), Unit("m"), UsedWhen(nameof(Shape), nameof(PrimitiveShape3D.Box), nameof(PrimitiveShape3D.Plane))] public Vector3 Size = Vector3.One;
     /// <summary>A round shape's; a torus's from its middle to the middle of its tube.</summary>
-    [Handle(HandleShape.Radius), Unit("m"), Range(0, 1000)] public float Radius = 0.5f;
+    [Handle(HandleShape.Radius), Unit("m"), Range(0, 1000), UsedWhen(nameof(Shape), nameof(PrimitiveShape3D.Sphere), nameof(PrimitiveShape3D.Cylinder), nameof(PrimitiveShape3D.Capsule), nameof(PrimitiveShape3D.Cone), nameof(PrimitiveShape3D.Torus))] public float Radius = 0.5f;
     /// <summary>A cylinder's, a cone's and a capsule's from end to end.</summary>
-    [Handle(HandleShape.Height), Unit("m"), Range(0, 1000)] public float Height = 2;
+    [Handle(HandleShape.Height), Unit("m"), Range(0, 1000), UsedWhen(nameof(Shape), nameof(PrimitiveShape3D.Cylinder), nameof(PrimitiveShape3D.Capsule), nameof(PrimitiveShape3D.Cone))] public float Height = 2;
     /// <summary>How thick a torus's tube is, from its middle.</summary>
-    [Unit("m"), Range(0, 1000)] public float TubeRadius = 0.2f;
+    [Unit("m"), Range(0, 1000), UsedWhen(nameof(Shape), nameof(PrimitiveShape3D.Torus))] public float TubeRadius = 0.2f;
     /// <summary>How many flat pieces go round a round shape.</summary>
-    [Range(FewestSegments, MostSegments, Step = 1)] public int Segments = 32;
+    [Range(FewestSegments, MostSegments, Step = 1), UsedWhen(nameof(Shape), nameof(PrimitiveShape3D.Sphere), nameof(PrimitiveShape3D.Cylinder), nameof(PrimitiveShape3D.Capsule), nameof(PrimitiveShape3D.Cone), nameof(PrimitiveShape3D.Torus))] public int Segments = 32;
     /// <summary>How many go from a sphere's top to its bottom, over each end of a capsule, and round a torus's tube.</summary>
-    [Range(FewestRings, MostRings, Step = 1)] public int Rings = 16;
+    [Range(FewestRings, MostRings, Step = 1), UsedWhen(nameof(Shape), nameof(PrimitiveShape3D.Sphere), nameof(PrimitiveShape3D.Capsule), nameof(PrimitiveShape3D.Torus))] public int Rings = 16;
 
     public PrimitiveMesh3D() { }
 
