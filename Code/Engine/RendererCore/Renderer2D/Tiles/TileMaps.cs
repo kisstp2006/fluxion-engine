@@ -273,6 +273,8 @@ internal sealed class TileCellsInScenes() : SceneBeside(Name)
     {
         if (json.TokenType != JsonTokenType.StartObject) reader.Fail(Key, "a map's tiles, which is an object of its chunks");
         var maps = reader.World.ModuleOrAdd<TileMaps>();
+        // What was painted before does not stay under what the scene has.
+        maps.Clear(entity);
         Span<TileCell> cells = stackalloc TileCell[TileChunk.CellCount];
         while (SceneReader.NextField(ref json))
         {
@@ -304,6 +306,8 @@ file static class TileRegistration
 /// A sheet's path with no scheme is the project's.</summary>
 internal sealed class TileSetLoader(Textures2D textures, GameFiles files) : ResourceLoader<TileSet, TileSetLoader.Decoded>
 {
+    public override IReadOnlyList<string> Endings => [TileSet.Extension];
+
     internal sealed record Decoded(TileSet Set, Fluxion.Image.DecodedImage?[] Sheets, List<string> Problems);
 
     protected override Decoded Decode(byte[] bytes, string path)
@@ -333,7 +337,7 @@ internal sealed class TileSetLoader(Textures2D textures, GameFiles files) : Reso
             if (decoded.Sheets[index] is { } sheet)
             {
                 var source = decoded.Set.Sources[index];
-                source.Texture = textures.FromPixels((uint)sheet.Width, (uint)sheet.Height, sheet.Pixels, TextureFilter.Nearest, TextureWrap.Clamp, source.TexturePath);
+                source.Texture = textures.FromPixels((uint)sheet.Width, (uint)sheet.Height, sheet.Pixels, wrap: TextureWrap.Clamp, label: source.TexturePath);
                 source.OwnsTexture = true;
             }
         return decoded.Set;
