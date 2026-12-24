@@ -895,6 +895,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     internal GeometryPool Pool { get; }
     internal MaterialTable Materials { get; }
     internal GpuScene Scene { get; }
+    /// <summary>The sprites and labels drawn last frame, for the tests.</summary>
+    internal int FlatDrawn => _billboards.Drawn;
     internal SkyRenderer3D Sky => _sky;
     internal FogRenderer3D Fog => _fog;
     internal ToonRenderer3D Toon => _toon;
