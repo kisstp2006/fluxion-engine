@@ -168,8 +168,7 @@ internal sealed class LensMask3D(Device device, ShaderLibrary3D shaders) : IDisp
         (_area, _revision, _tangents, _width, _height) = (area, area?.Revision ?? 0, tangents, width, height);
         (_triangleCorners, _tileCorners, _farthest) = (0, 0, 0);
         _corners.Clear();
-        if (!_buffer.IsNone) device.Destroy(_buffer);
-        _buffer = default;
+        device.Release(ref _buffer);
         if (area is null || area.IsEmpty || !(tangents.Y > tangents.X) || !(tangents.Z > tangents.W) || width == 0 || height == 0) return;
 
         Made++;

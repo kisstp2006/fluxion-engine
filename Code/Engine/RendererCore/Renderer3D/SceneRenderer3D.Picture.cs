@@ -198,7 +198,7 @@ public sealed partial class SceneRenderer3D
     private void MakeTone(Format format)
     {
         if (!_tone.IsNone && format == _toneFormat) return;
-        Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
+        _device.Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
         _toneFormat = format;
         OutputsMade++;
     }
@@ -207,7 +207,7 @@ public sealed partial class SceneRenderer3D
     private void MakeToneLens(Format format)
     {
         if (!_toneLens.IsNone && format == _toneLensFormat) return;
-        Replace(ref _toneLens, Raster("tone-lens", format, Everything, default, [], depthTarget: false));
+        _device.Replace(ref _toneLens, Raster("tone-lens", format, Everything, default, [], depthTarget: false));
         _toneLensFormat = format;
         OutputsMade++;
     }

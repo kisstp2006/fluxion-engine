@@ -96,8 +96,8 @@ internal sealed class LightmapBaker3D : IDisposable
         _shaders = shaders;
         _bindless = bindless;
         _uniform = device.CreateBuffer(BufferKind.Uniform, 16, true, "3D lightmap bake");
-        _repeat = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat });
-        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp });
+        _repeat = device.CreateSampler(Samplers3D.Repeated);
+        _point = device.CreateSampler(Samplers3D.NearestOfFirst);
         (_texels, _rays, _sums) = (Placeholder("texels"), Placeholder("rays"), Placeholder("sums"));
     }
 

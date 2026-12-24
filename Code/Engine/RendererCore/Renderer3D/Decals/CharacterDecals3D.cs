@@ -140,10 +140,7 @@ internal sealed class CharacterDecals3D : IDisposable
     {
         (_device, _shaders, _materials) = (device, shaders, materials);
         _uniforms = device.CreateBuffer(BufferKind.Uniform, (nuint)(FirstStamps * BlocksPerStamp * DrawBytes), true, "3D decal stamps");
-        _point = device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
-        });
+        _point = device.CreateSampler(Samplers3D.Nearest);
         var untouched = new byte[LayersPerSheet * FloatsPerTexel];
         for (var layer = 0; layer < LayersPerSheet; layer++)
         {

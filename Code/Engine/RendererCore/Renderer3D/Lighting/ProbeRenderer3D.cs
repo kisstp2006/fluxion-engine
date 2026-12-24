@@ -77,11 +77,8 @@ internal sealed class ProbeRenderer3D : IDisposable
         (_device, _sky, _resources, _path, _owner) = (device, sky, resources, path, owner);
         _copy = shaders.CreateCompute("probe-capture");
         _fold = shaders.CreateCompute("probe-fold");
-        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
-        _linear = device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
-        });
+        _point = device.CreateSampler(Samplers3D.Nearest);
+        _linear = device.CreateSampler(Samplers3D.Linear);
         _strip = device.CreateTexture(new TextureDesc
         {
             Width = FaceSide * FaceCount, Height = FaceSide, Format = Format.Rgba16Float, Usage = Usage.Storage | Usage.Sampled,

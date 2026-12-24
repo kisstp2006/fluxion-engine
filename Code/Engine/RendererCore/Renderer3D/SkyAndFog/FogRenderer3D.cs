@@ -114,11 +114,8 @@ internal sealed class FogRenderer3D : IDisposable
             _cells = shaders.CreateCompute("fog-inject");
             _integrate = shaders.CreateCompute("fog-integrate");
         }
-        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
-        _linear = device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
-        });
+        _point = device.CreateSampler(Samplers3D.Nearest);
+        _linear = device.CreateSampler(Samplers3D.Linear);
         _draws = device.CreateBuffer(BufferKind.Uniform, DrawStride * 2, true, "3D fog draws");
         Span<uint> draw = [0, 0, 0, 0];
         device.UpdateBuffer<uint>(_draws, 0, draw);
