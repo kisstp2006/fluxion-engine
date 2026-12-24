@@ -67,12 +67,13 @@ public static partial class ProjectBuild
 
     /// <summary>Has MSBuild write what the compilers of a game's project and of the project it references are given,
     /// without compiling them, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
-    /// or writes. The engine's projects are built as in any build. It ends with
-    /// this program, and its compiler serves no other build, which would lose it then. Gives what it said.</summary>
+    /// or writes. The engine's projects are built as in any build, in the configuration the game is
+    /// played in: an engine that is built already is not built once more. It ends with this program, and its compiler serves
+    /// no other build, which would lose it then. Gives what it said.</summary>
     internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) WriteInputs(string project, string codeFolder)
     {
         var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
-        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, "-t:Compile", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
+        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, "-t:Compile", "-p:Configuration=Release", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
         return (Read(project, output, succeeded).Diagnostics, succeeded);
     }
 
