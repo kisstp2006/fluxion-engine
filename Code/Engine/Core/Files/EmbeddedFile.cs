@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Files;
 
 /// <summary>The files of Data/Base that are built into the core.</summary>
 internal static class EmbeddedFile

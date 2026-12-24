@@ -63,12 +63,12 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         "{0} is put on by code only and never saved in a scene, as each of its constructors takes arguments; a constructor with none, private if need be, lets a scene make it",
         "Fluxion.Core", DiagnosticSeverity.Info, isEnabledByDefault: true);
 
-    /// <summary>A script type and its table's code: the code that makes one for a scene (null when none can), its field
-    /// table, its scene reader and writer and their helpers, and what is wrong, a line a problem of a kind, a member and
-    /// why, tab-separated.</summary>
     /// <summary>A script another project may derive from or close, and what it saves of its own: name, key, ...</summary>
     private sealed record SavedInfo(string Script, string Members);
 
+    /// <summary>A script type and its table's code: the code that makes one for a scene (null when none can), its field
+    /// table, its scene reader and writer and their helpers, and what is wrong, a line a problem of a kind, a member and
+    /// why, tab-separated.</summary>
     private sealed record ScriptInfo(string TypeName, string Name, int Hooks, string Hears, bool Generic, string? Make,
         string Hints, string Fields, string Read, string Write, string Extra, string Former, string Answers, string Problems, Location? Where)
     {

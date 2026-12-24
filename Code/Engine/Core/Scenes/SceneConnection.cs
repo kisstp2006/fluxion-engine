@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Fluxion.Core.Files;
 using Fluxion.Ecs;
 using Fluxion.Id;
 
@@ -31,7 +32,6 @@ internal sealed class ConnectionRow
     /// <summary>A UUID in the text, with its quotes: what it names may go by another where the row is written.</summary>
     private readonly record struct Link(int Start, int Length, Uuid Uuid);
 
-    private static readonly JsonDocumentOptions Lenient = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
     private static readonly JsonWriterOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly byte[] _text;
@@ -89,7 +89,7 @@ internal sealed class ConnectionRow
         }
         catch (JsonException)
         {
-            using var parsed = JsonDocument.Parse(bytes, Lenient);
+            using var parsed = JsonDocument.Parse(bytes, HandWrittenJson.Document);
             var plain = new ArrayBufferWriter<byte>();
             using (var json = new Utf8JsonWriter(plain, Relaxed)) parsed.RootElement.WriteTo(json);
             return plain.WrittenSpan.ToArray();

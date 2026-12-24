@@ -528,7 +528,4 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         Array.Resize(ref _crowd, size);
         Array.Resize(ref _safe, size);
     }
-
-    /// <summary>Whether <paramref name="velocity"/> is too small to go by.</summary>
-    internal static bool IsStill(Vector3 velocity) => velocity.LengthSquared() <= Still * Still;
 }

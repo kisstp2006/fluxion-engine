@@ -48,6 +48,9 @@ public sealed partial class AvatarWorld
 
     private readonly Dictionary<EntityId, SpringState> _springs = [];
     private readonly List<EntityId> _stillSprings = [];
+    /// <summary>The skeleton the bone asked for last is on, and where that is: kept while only bones are turned, as
+    /// nearly all the joints of an avatar are on one.</summary>
+    private (EntityId Entity, SkeletonPose? Pose, BoneTransform At) _skeleton;
 
     /// <summary>The avatar's springs put back at rest the next time they swing: after it was put somewhere else.</summary>
     public void ResetSprings(EntityId root)
@@ -94,6 +97,7 @@ public sealed partial class AvatarWorld
     private void Swing(EntityId root, HumanoidRig rig, in SpringBones3D bones, float delta)
     {
         var state = StateOf(root, rig);
+        _skeleton = default;
         if (WorldOf(new BoneAt(root)) is not { } placed) return;
         var scaled = delta * bones.TimeScale;
         var going = float.IsFinite(scaled) && scaled > 0;
@@ -195,7 +199,7 @@ public sealed partial class AvatarWorld
             {
                 var index = at++;
                 if (state.Joints[index] is not { } found || HangOf(found, joint) is not { } hung) continue;
-                SetRotation(found, hung.Local.Rotation);
+                Turn(found, hung.Local.Rotation);
                 var tail = center.ApplyInverse(hung.World.Apply(joint.Tail));
                 state.Now[index] = tail;
                 state.Before[index] = tail;
@@ -290,21 +294,47 @@ public sealed partial class AvatarWorld
 
     private readonly record struct Hung(BoneTransform World, Vector3 RestTail, BoneTransform Local);
 
+    /// <summary>The pose of the skeleton a bone is on, that and where the skeleton is looked for only if the bone before
+    /// was on another; null for one that is nowhere, or has no such bone.</summary>
+    private SkeletonPose? PoseOf(BoneAt bone)
+    {
+        if (_skeleton.Entity != bone.Entity) _skeleton = WorldOf(new BoneAt(bone.Entity)) is { } at ? (bone.Entity, _poses.Of(bone.Entity), at) : (bone.Entity, null, default);
+        return _skeleton.Pose is { } pose && bone.Bone < pose.Skeleton.Count ? pose : null;
+    }
+
     /// <summary>How a joint hangs now: where it is with its own turn at rest under its parent as it is now, and where
     /// its tail is then.</summary>
     private Hung? HangOf(BoneAt found, SpringJoint joint)
     {
-        if (LocalOf(found) is not { } local || RestOf(found, joint.Rest) is not { } rest || ParentWorldOf(found) is not { } parent) return null;
-        local.Rotation = rest;
+        BoneTransform local, parent;
+        if (found.IsBone)
+        {
+            if (PoseOf(found) is not { } pose) return null;
+            ref readonly var bone = ref pose.Skeleton.Bones[found.Bone];
+            (local, parent) = (pose.Locals[found.Bone] with { Rotation = bone.Rest.Rotation }, bone.Parent >= 0 ? pose.PlaceOf(bone.Parent).In(_skeleton.At) : _skeleton.At);
+        }
+        else
+        {
+            ref var placed = ref World.Entities.Find<Core.Spatial.Transform3D>(found.Entity);
+            if (Unsafe.IsNullRef(ref placed) || ParentWorldOf(found) is not { } above) return null;
+            (local, parent) = (new BoneTransform(placed.Position, joint.Rest, placed.Scale), above);
+        }
         var world = local.In(parent);
         return new Hung(world, world.Apply(joint.Tail), local);
     }
 
-    private BoneTransform? LocalOf(BoneAt found)
+    /// <summary>A joint turned from its parent.</summary>
+    private void Turn(BoneAt joint, Quaternion rotation)
     {
-        if (found.IsBone) return _poses.Of(found.Entity) is { } pose && found.Bone < pose.Locals.Length ? pose.Locals[found.Bone] : null;
-        ref var placed = ref World.Entities.Find<Core.Spatial.Transform3D>(found.Entity);
-        return Unsafe.IsNullRef(ref placed) ? null : new BoneTransform(placed.Position, placed.Rotation, placed.Scale);
+        if (joint.IsBone && PoseOf(joint) is { } pose)
+        {
+            pose.Locals[joint.Bone].Rotation = rotation;
+            pose.Moved();
+            return;
+        }
+        SetRotation(joint, rotation);
+        // A skeleton may hang from an entity.
+        _skeleton = default;
     }
 
     /// <summary>The joint turned from rest to point at <paramref name="target"/>.</summary>
@@ -313,7 +343,7 @@ public sealed partial class AvatarWorld
         var from = DirectionOr(joint.Tail, Vector3.Zero);
         var to = DirectionOr(hung.World.ApplyInverse(target), Vector3.Zero);
         if (from == Vector3.Zero || to == Vector3.Zero) return;
-        SetRotation(found, Quaternion.Normalize(hung.Local.Rotation * Rotations.FromTo(from, to)));
+        Turn(found, Quaternion.Normalize(hung.Local.Rotation * Rotations.FromTo(from, to)));
     }
 
     /// <summary>How many times its own size a transform is: its largest scale.</summary>

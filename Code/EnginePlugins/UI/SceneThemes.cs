@@ -84,7 +84,7 @@ internal sealed class SceneThemes(GameFiles files, string projectTheme)
         Theme? theme = null;
         try
         {
-            using var json = JsonDocument.Parse(files.ReadBytes(path));
+            using var json = JsonDocument.Parse(files.ReadBytes(path), HandWrittenJson.Document);
             var root = json.RootElement;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("fluxion_theme", out var version) &&
                 version.TryGetInt32(out var number) && number == 1)
