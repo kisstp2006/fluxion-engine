@@ -416,7 +416,8 @@ static class Particles
     }
 
     /// <summary>Quads turned at random round a camera are left out only where all their corners are past one edge of the
-    /// view; and a sprite that comes into view shows in its first frame there, a label that goes out of it is not drawn.</summary>
+    /// view; and a sprite that comes into view shows in its first frame there, drawn as was made ready
+    /// before, a label that goes out of it is not drawn.</summary>
     private static void OutOfView(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         const int Quads = 4000, Seed = 3;
@@ -452,11 +453,14 @@ static class Particles
         Wall(stage, WallColour, -3);
         const float Beside = 100;
         var red = stage.Resources.Add("red", Picture.Solid(255, 0, 0));
-        var sprite = stage.World.Spawn(Transform3D.At(Beside, 0, 0), new Sprite3D { Picture = red, PixelSize = 1 });
+        var sprite = stage.World.Spawn(Transform3D.At(Beside, 0, 0), new Sprite3D { Picture = red, PixelSize = 1, AlphaCut = 0.5f });
         var label = stage.World.Spawn(Transform3D.At(0, 0, 0), new Text3D { Size = 64, PixelSize = 0.01f });
         label.SetText("Hello");
+        stage.World.Spawn(Transform3D.At(Beside, 0, 0), new Text3D { NoDepthTest = true }).SetText("Beside");
         Draw(stage);
         check(stage.Renderer.FlatDrawn == 1, $"{path}: the sprite beside the view is not drawn, the label in it is ({stage.Renderer.FlatDrawn} drawn)");
+        const int Kinds = 3;
+        check(stage.Renderer.FlatPipelines == Kinds, $"{path}: and what each of the {Kinds} kinds is drawn with is made before it is seen ({stage.Renderer.FlatPipelines} made)");
         (sprite.Get<Transform3D>().Value.Position.X, label.Get<Transform3D>().Value.Position.X) = (0, Beside);
         var middle = Middle(stage, Draw(stage, 1), Vector3.Zero);
         check(stage.Renderer.FlatDrawn == 1 && Limit.AtMost(Vector3.Distance(middle, new Vector3(1, 0, 0)), 0.02), $"{path}: and is there in its first frame in view {Said(middle)}");

@@ -26,6 +26,8 @@ public sealed partial class SceneRenderer3D
 
     /// <summary>The sprites and labels drawn last frame, for the tests.</summary>
     internal int FlatDrawn => _billboards.Drawn;
+    /// <summary>How many pipelines sprites and labels have been given, for the tests.</summary>
+    internal int FlatPipelines => _billboards.PipelinesMade;
 
     /// <summary>The CPU's time over the last frame drawn: gathering the scene, writing what changed and recording and
     /// handing over the passes.</summary>
