@@ -280,6 +280,11 @@ public sealed partial class SceneReader
                     json.Read();
                     ReadAssets(ref json);
                 }
+                else if (json.ValueTextEquals(Scene.ConnectionsKey))
+                {
+                    json.Read();
+                    KeepOldConnections(ref json);
+                }
                 else json.Skip();
             }
             // What follows the scene's object, which is nothing: the reader throws at anything else.

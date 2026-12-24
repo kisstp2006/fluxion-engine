@@ -423,11 +423,17 @@ internal static partial class Program
         EnumsWithGaps();
         EveryFieldOfAScript();
         FormerNamesClaimedTwice();
+        // Before the tests' own code is read a second time, whose tables then stand for it.
+        MarkedMethods();
+        PartsPointedAt();
+        ConnectionsCall();
+        ConnectionsKept();
+        OldConnectionsKept();
+        ConnectionsInInstances();
+        ConnectionsAllocateNothing();
         FaultsListed();
         WrongScriptsPlayed();
         ReadWithoutCode();
-        MarkedMethods();
-        PartsPointedAt();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }
