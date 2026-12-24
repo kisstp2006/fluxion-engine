@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
+using Fluxion.Core.Application;
 using Fluxion.Core.Input;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
@@ -69,6 +70,14 @@ public abstract class Script
 
     /// <summary>What the player does.</summary>
     protected InputManager Input => World.Input;
+
+    /// <summary>The game itself: <c>Application.RequestQuit()</c> ends it, <c>Application.SetState</c> moves it on, and
+    /// <c>Application.StartPlace</c> is where a developer wants the player to begin.</summary>
+    protected GameApplication Application => World.State?.Application ?? OutsideAGame();
+
+    // The throw in a method of its own, so the getter is inlined.
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static GameApplication OutsideAGame() => throw new InvalidOperationException("a script reaches the game only in the world of a state the game is in");
 
     /// <summary>Whether its <see cref="OnFixedUpdate"/> and <see cref="OnUpdate"/> are called; off, it keeps its place
     /// and its state.</summary>

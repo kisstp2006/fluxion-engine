@@ -562,6 +562,7 @@ using (var application = new GameApplication(new GameApplicationOptions
     TilesInView.Run(application, Check);
     StillTiles.Run(application, Check);
     PicturesReadAgain.Run(application, Check);
+    FramesOnTheirFeet.Run(application, Check);
     AnyWorld.Run(application, Check);
 }
 
