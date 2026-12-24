@@ -405,19 +405,19 @@ internal sealed class TileSetLoader(Textures2D textures, GameFiles files) : Reso
 {
     public override IReadOnlyList<string> Endings => [TileSet.Extension];
 
-    internal sealed record Decoded(TileSet Set, Fluxion.Image.DecodedImage?[] Sheets, List<string> Problems);
+    internal sealed record Decoded(TileSet Set, PictureFile?[] Sheets, List<string> Problems);
 
     protected override Decoded Decode(byte[] bytes, string path)
     {
         var problems = new List<string>();
         var set = TileSet.Parse(path, bytes, problems.Add);
-        var sheets = new Fluxion.Image.DecodedImage?[set.Sources.Count];
+        var sheets = new PictureFile?[set.Sources.Count];
         for (var index = 0; index < sheets.Length; index++)
         {
             if (set.Sources[index].TexturePath is not { } texture) continue;
             try
             {
-                sheets[index] = Fluxion.Image.Image.Decode(files.ReadBytes(texture.Contains("://", StringComparison.Ordinal) ? texture : GameFiles.ProjectScheme + texture));
+                sheets[index] = PictureFile.Read(files, texture.Contains("://", StringComparison.Ordinal) ? texture : GameFiles.ProjectScheme + texture);
             }
             catch (Exception failed) when (failed is IOException or Fluxion.Image.ImageException or UnauthorizedAccessException)
             {
@@ -434,7 +434,7 @@ internal sealed class TileSetLoader(Textures2D textures, GameFiles files) : Reso
             if (decoded.Sheets[index] is { } sheet)
             {
                 var source = decoded.Set.Sources[index];
-                source.Texture = textures.FromPixels((uint)sheet.Width, (uint)sheet.Height, sheet.Pixels, wrap: TextureWrap.Clamp, label: source.TexturePath);
+                source.Texture = textures.Add(sheet);
                 source.OwnsTexture = true;
             }
         return decoded.Set;
