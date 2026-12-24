@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// run-tests [all | --only NAME,NAME | --failed] [--since COMMIT] [--groups NAME,NAME] [--out FOLDER] [--no-build] [--list]
+// run-tests [all | --only NAME,NAME | --failed] [--since COMMIT] [--near] [--groups NAME,NAME] [--out FOLDER] [--no-build] [--list]
 using System.Diagnostics;
 using System.Text;
 using Fluxion.RunTests;
@@ -10,6 +10,8 @@ const string Usage = """
       --only NAME,NAME    the runs whose names have one of these in them
       --failed            the runs that failed the last time
       --since COMMIT      what changed since a commit, in place of the last push
+      --near              between two steps of a work: the short runs, and of the 3D renderer's a few groups on
+                          Direct3D 12, with those --groups names; says what it left out, for the run before a push
       --groups NAME,NAME  only these groups of the 3D renderer's tests
       --out FOLDER        where their logs go
       --no-build          runs what is built
@@ -24,12 +26,17 @@ var options = new Dictionary<string, string>();
 for (var at = 0; at < args.Length; at++)
     switch (args[at])
     {
-        case "all" or "--failed" or "--no-build" or "--list": options[args[at]] = ""; break;
+        case "all" or "--failed" or "--near" or "--no-build" or "--list": options[args[at]] = ""; break;
         case "--only" or "--since" or "--groups" or "--out" when at + 1 < args.Length: options[args[at]] = args[++at]; break;
         default:
             Console.WriteLine(Usage);
             return 2;
     }
+if (options.ContainsKey("--near") && (options.ContainsKey("all") || options.ContainsKey("--only") || options.ContainsKey("--failed")))
+{
+    Console.WriteLine("--near chooses among what changed: not with all, --only or --failed");
+    return 2;
+}
 
 var engine = Projects.Slashed(AppContext.BaseDirectory);
 while (!File.Exists(engine + "/Fluxion.props")) engine = Path.GetDirectoryName(engine)?.Replace('\\', '/') ?? throw new InvalidOperationException("run-tests is not in the engine's folder");
@@ -41,7 +48,7 @@ Directory.CreateDirectory(output);
 var runs = new Runs(engine, libraries);
 foreach (var project in runs.WithoutRun()) throw new InvalidOperationException($"{project} is run by nothing: add it to Runs.cs");
 var chosen = Choose();
-if (options.TryGetValue("--groups", out var groups))
+if (options.TryGetValue("--groups", out var groups) && !options.ContainsKey("--near"))
     chosen = [.. chosen.Where(run => run.Arguments is ["quick"]).Select(run => run with { Environment = [.. run.Environment.Where(set => set.Name != "FLUXION_TEST_GROUPS"), ("FLUXION_TEST_GROUPS", groups)] })];
 foreach (var run in chosen) Console.WriteLine($"  {run.Name}{string.Concat(run.Environment.Where(set => set.Name == "FLUXION_TEST_STARTERS" && set.Value.Length > 0).Select(set => ": " + set.Value))}");
 if (chosen.Count == 0) Console.WriteLine("Nothing to run.");
@@ -60,7 +67,10 @@ List<Run> Choose()
     var (reached, others) = runs.ReachedBy(files);
     Console.WriteLine($"{files.Length} changed files reach {reached.Count} of {runs.All.Length} runs:");
     if (others.Count > 0) Console.WriteLine($"  (left to \"run-tests all\", which draw the same on other devices: {string.Join(", ", others.Select(run => run.Name))})");
-    return reached;
+    if (!options.ContainsKey("--near")) return reached;
+    var (near, leftOut) = runs.Near(reached, files, options.GetValueOrDefault("--groups"));
+    if (leftOut.Count > 0) Console.WriteLine($"  (left out as --near was asked, and to be run before a push: {string.Join(", ", leftOut)})");
+    return near;
 }
 
 List<Run> Named(string[] names, Func<string, string, bool> matches)
