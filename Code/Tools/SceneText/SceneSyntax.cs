@@ -25,6 +25,8 @@ internal static class SceneSyntax
 {
     public const string Header = "fluxion_scene", Entities = "entities";
     public const string Uuid = "uuid", Parent = "parent", Name = "name", Instance = "instance";
+    public const string Removed = "removed", RemovedGroups = "removed_groups", Scripts = "scripts", Changes = "changes";
+    public const string Path = "path", Deleted = "deleted";
     public const int Version = 3;
     private const int Quotes = 2;
     private const int UuidLength = 36, UuidLengthBare = 32, UuidLengthInBraces = 38;
