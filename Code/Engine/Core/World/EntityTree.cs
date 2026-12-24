@@ -541,7 +541,36 @@ public sealed class EntityTree
         }
     }
 
+    // ---- Hidden while a scene is on its way -----------------------------------------------------------
+
+    /// <summary>The first of what a scene on its way has made: what hangs from one is hidden with it.</summary>
+    private readonly HashSet<EntityId> _hidden = [];
+
+    /// <summary>Switches a new entity off, and has nothing outside its scene find it, until <see cref="ForgetHidden"/>.</summary>
+    internal void Hide(EntityId entity)
+    {
+        _hidden.Add(entity);
+        SetEnabled(entity, false);
+    }
+
+    internal void ForgetHidden(List<EntityId> entities)
+    {
+        foreach (var entity in entities) _hidden.Remove(entity);
+    }
+
+    internal bool IsHiddenItself(EntityId entity) => _hidden.Contains(entity);
+
+    /// <summary>Whether the entity is part of a scene that is not all there yet.</summary>
+    internal bool IsHidden(EntityId entity)
+    {
+        if (_hidden.Count == 0) return false;
+        for (var at = entity; !at.IsNone; at = ParentOf(at))
+            if (_hidden.Contains(at)) return true;
+        return false;
+    }
+
     // ---- Names ------------------------------------------------------------------------------------
+
 
     /// <summary>What an entity is called, or null.</summary>
     public string? NameOf(EntityId entity)
@@ -659,7 +688,7 @@ public sealed class EntityTree
         if (!_named.TryGetValue(WholeWorld, name, out var roster)) return default;
         var entities = Entities;
         foreach (var holder in CollectionsMarshal.AsSpan(roster.Members))
-            if (entities.IsAlive(holder)) return holder;
+            if (entities.IsAlive(holder) && !IsHidden(holder)) return holder;
         return default;
     }
 
@@ -685,18 +714,21 @@ public sealed class EntityTree
             at = ChildNamed(at, part);
             if (at.IsNone) return default;
         }
-        return at;
+        return IsHidden(at) && !IsHidden(from) ? default : at;
     }
 
     /// <summary>The first entity called <paramref name="name"/> that hangs from <paramref name="root"/>, however far
     /// down: a family's members before their children, in the tree's order. The whole world for none.</summary>
-    public EntityId FindIn(EntityId root, string name)
+    public EntityId FindIn(EntityId root, string name) => FindIn(root, name, passesHidden: _hidden.Count > 0 && !IsHidden(root));
+
+    private EntityId FindIn(EntityId root, string name, bool passesHidden)
     {
         foreach (var child in ChildrenOf(root))
-            if (NameOf(child.Id) == name) return child.Id;
+            if (NameOf(child.Id) == name && !(passesHidden && _hidden.Contains(child.Id))) return child.Id;
         foreach (var child in ChildrenOf(root))
         {
-            var found = FindIn(child.Id, name);
+            if (passesHidden && _hidden.Contains(child.Id)) continue;
+            var found = FindIn(child.Id, name, passesHidden);
             if (!found.IsNone) return found;
         }
         return default;

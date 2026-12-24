@@ -185,7 +185,7 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     public Entity FindPath(ReadOnlySpan<char> path) => new(this, Tree.FindPath(default, path));
 
     /// <summary>The living entity with <paramref name="uuid"/>, or none.</summary>
-    public Entity FindUuid(Uuid uuid) => new(this, Tree.FindUuid(uuid));
+    public Entity FindUuid(Uuid uuid) => Tree.FindUuid(uuid) is var found && Tree.IsHidden(found) ? default : new(this, found);
 
     /// <summary>The entities with no parent, in their order.</summary>
     public EntityChildren Roots => Tree.ChildrenOf(default);
@@ -296,6 +296,8 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
         // must not reach the first step after it.
         if (frameDelta == 0 || Paused) Input.EndFixedStep();
     }
+
+    internal bool IsDisposed => _disposed;
 
     public void Dispose()
     {
