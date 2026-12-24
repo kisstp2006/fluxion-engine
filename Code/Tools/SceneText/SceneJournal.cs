@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 
 namespace Fluxion.SceneText;
 
-/// <summary>Writes each finished step of a scene to the disk before the edit's commit returns, so that work not saved
+/// <summary>Writes each finished step of a scene to the disk before the edit's commit returns (the first ones of a very long
+/// scene, whose text is written beside it, a moment later), so that work not saved
 /// yet outlives a crash. The text the scene had when the journal began lies beside it: the work can be brought back
 /// even when the scene was changed meanwhile.</summary>
 /// <remarks>The journal's file is held open while it is written, and only its own program can: one that is held is
@@ -28,6 +29,9 @@ public sealed class SceneJournal : IDisposable
     private bool _hasSteps, _isClosed;
     /// <summary>The text the journal began with, and its first line, being written beside the edit where there is much of it.</summary>
     private Task _opening = Task.CompletedTask;
+    /// <summary>What the edit and the opening beside it both write.</summary>
+    private readonly Lock _gate = new();
+    private bool _isOpen;
 
     private SceneJournal(SceneFile file, string path, FileStream stream) => (_file, _path, _stream) = (file, path, stream);
 
@@ -70,11 +74,17 @@ public sealed class SceneJournal : IDisposable
             }
             beside.Flush(flushToDisk: true);
         }
-        Write(JsonSerializer.SerializeToUtf8Bytes(header with { Opened = hash.GetHashAndReset() }, JournalJson.Default.JournalHeader));
+        // Steps done meanwhile come behind the first line.
+        lock (_gate)
+        {
+            _waiting.Insert(0, LineOf(JsonSerializer.SerializeToUtf8Bytes(header with { Opened = hash.GetHashAndReset() }, JournalJson.Default.JournalHeader)));
+            _isOpen = true;
+            WriteWaiting();
+        }
         if (Fault is { } fault) throw fault;
     }
 
-    /// <summary>Waits until the text it began with is on the disk, without which its steps are worth nothing.</summary>
+    /// <summary>Waits until the text it began with is on the disk, and the steps done meanwhile behind it.</summary>
     /// <returns>Whether it is there; where it is not, <see cref="Fault"/> says why.</returns>
     private bool HasOpened()
     {
@@ -142,10 +152,12 @@ public sealed class SceneJournal : IDisposable
     private void Write(SceneStep step)
     {
         _hasSteps = true;
-        if (!HasOpened()) return;
         // An entity goes by its place in the list as the step left it, which holds for one without a UUID too.
-        var places = _file.Entities.Index().ToDictionary(each => each.Item.Key, each => each.Index);
-        (places[SceneFile.HeadKey], places[SceneFile.EndKey]) = (HeadIndex, EndIndex);
+        var places = new Dictionary<Guid, int>();
+        foreach (var cut in step.Texts) places[cut.Entity] = EndIndex;
+        for (var index = 0; index < _file.Entities.Count; index++)
+            if (places.ContainsKey(_file.Entities[index].Key)) places[_file.Entities[index].Key] = index;
+        if (places.ContainsKey(SceneFile.HeadKey)) places[SceneFile.HeadKey] = HeadIndex;
         var line = new JournalStep(step.Kind, step.Name,
             [.. step.Lists.Select(cut => new JournalList(cut.From, cut.To, cut.From < 0 ? cut.Entity.Text.ToArray() : null))],
             [.. step.Texts.Select(cut => new JournalText(places[cut.Entity], cut.Place, cut.Before.Length, cut.After.ToArray()))]);
@@ -155,9 +167,15 @@ public sealed class SceneJournal : IDisposable
     /// <summary>Writes a line behind its checksum.</summary>
     private void Write(byte[] json)
     {
-        _waiting.Add([.. Encoding.ASCII.GetBytes(ChecksumOf(json)), (byte)' ', .. json, (byte)'\n']);
-        WriteWaiting();
+        lock (_gate)
+        {
+            _waiting.Add(LineOf(json));
+            // While the text it began with is still being written, whoever writes that writes this too, and nobody waits.
+            if (_isOpen) WriteWaiting();
+        }
     }
+
+    private static byte[] LineOf(byte[] json) => [.. Encoding.ASCII.GetBytes(ChecksumOf(json)), (byte)' ', .. json, (byte)'\n'];
 
     /// <summary>Writes what is not on the disk yet. After a failure the half that was written is written over.</summary>
     private void WriteWaiting()

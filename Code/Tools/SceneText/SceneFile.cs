@@ -203,7 +203,8 @@ public sealed class SceneFile
         var json = new Utf8JsonReader(text.AsSpan(start), SceneSyntax.Reading);
         var hasVersion = false;
         var listStart = -1;
-        var found = new List<(int End, Guid? Uuid)>();
+        var found = new List<(int End, Guid? Uuid, Guid[] Named)>();
+        var named = new List<Guid>();
         try
         {
             json.Read();
@@ -243,26 +244,32 @@ public sealed class SceneFile
 
         var written = found.Select(entity => entity.Uuid).OfType<Guid>().ToHashSet();
         var end = listStart;
-        foreach (var (entityEnd, uuid) in found)
+        foreach (var (entityEnd, uuid, names) in found)
         {
             var free = uuid is { } own && own != EndKey && !_byKey.ContainsKey(own);
-            PutIn(_entities.Count, new(free ? uuid!.Value : KeyOfPlace(_entities.Count, written), text.AsMemory(end..entityEnd)));
+            PutIn(_entities.Count, new(free ? uuid!.Value : KeyOfPlace(_entities.Count, written), text.AsMemory(end..entityEnd), names));
             end = entityEnd;
         }
         return (new(HeadKey, text.AsMemory(..listStart)), new(EndKey, text.AsMemory(end..)));
 
-        (int End, Guid? Uuid) ReadEntity(ref Utf8JsonReader json)
+        (int End, Guid? Uuid, Guid[] Named) ReadEntity(ref Utf8JsonReader json)
         {
             if (json.TokenType != JsonTokenType.StartObject) throw Wrong(ref json, "an entity is an object");
             Guid? uuid = null;
+            named.Clear();
             while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
             {
                 var isUuid = SceneSyntax.IsText(ref json, SceneSyntax.Uuid);
+                var isOfEntity = isUuid || SceneSyntax.IsText(ref json, SceneSyntax.Parent);
                 json.Read();
                 if (isUuid) uuid = SceneSyntax.UuidOf(ref json);
-                json.Skip();
+                for (var depth = json.CurrentDepth; ; json.Read())
+                {
+                    if (!isOfEntity && SceneSyntax.UuidOf(ref json) is { } other) named.Add(other);
+                    if (json.CurrentDepth == depth && json.TokenType is not (JsonTokenType.StartObject or JsonTokenType.StartArray)) break;
+                }
             }
-            return (start + (int)json.TokenStartIndex + 1, uuid);
+            return (start + (int)json.TokenStartIndex + 1, uuid, [.. named]);
         }
 
         SceneTextException Wrong(ref Utf8JsonReader json, string message) => At(start + (int)json.TokenStartIndex, message);
