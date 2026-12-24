@@ -125,6 +125,15 @@ by Corey Ginnivan. To add one, put its SVG under `Data/Base/Icons` and run the t
 dotnet run --project Code/Tools/IconFontMaker -c Release -- Data/Base/Icons --code Code/Engine/Core/Graphics/Icons.Names.cs
 ```
 
+### 🃏 The pictures and sounds of the samples
+
+The sample games come with pictures and sounds that a small tool of the engine draws and plays into files. To change one,
+change its code there and write them again:
+
+```bash
+dotnet run --project Code/Tools/SampleMaker -c Release -- Code/Tools/ProjectTool/Templates
+```
+
 ### 🎮 A game of your own
 
 ```bash

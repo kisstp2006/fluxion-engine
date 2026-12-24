@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Fluxion.Samples.Tests</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <Import Project="../../../Fluxion.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../../Code/Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Audio/Fluxion.Sound.csproj" />
+    <!-- The scripts of the sample as they are in its template. -->
+    <SampleCode Include="../../../Code/Tools/ProjectTool/Templates/cards/Game/*.cs.tpl" Exclude="../../../Code/Tools/ProjectTool/Templates/cards/Game/Program.cs.tpl" />
+    <None Include="../../../Code/Tools/ProjectTool/Templates/cards/**/*" LinkBase="cards" />
+  </ItemGroup>
+  <Target Name="WriteSampleCode" BeforeTargets="BeforeCompile;CoreCompile">
+    <ItemGroup>
+      <SampleCode>
+        <Made>$(IntermediateOutputPath)cards/%(Filename)</Made>
+        <Text>$([MSBuild]::Escape($([System.IO.File]::ReadAllText('%(FullPath)').Replace('{{Namespace}}', 'Cards'))))</Text>
+      </SampleCode>
+      <Compile Include="@(SampleCode->'%(Made)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="%(SampleCode.Made)" Lines="%(SampleCode.Text)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>
