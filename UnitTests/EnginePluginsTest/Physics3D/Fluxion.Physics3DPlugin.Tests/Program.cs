@@ -293,7 +293,7 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
     Floor(world);
     var walker = world.Spawn(Transform3D.At(0, 0.91f, 0), new CharacterBody3D(), Collider3D.Capsule(0.3f, 1.8f));
     var step = world.Spawn(Transform3D.At(2, 0.1f, 0), Collider3D.Box(new Vector3(1, 0.1f, 5)));
-    world.Spawn(Transform3D.At(4, 2, 0), Collider3D.Box(new Vector3(0.1f, 2, 5)));
+    foreach (var x in new[] { -4, 4 }) world.Spawn(Transform3D.At(x, 2, 0), Collider3D.Box(new Vector3(0.1f, 2, 5)));
     Vector3 Place() => walker.Get<Transform3D>().Value.Position;
     ref CharacterBody3D Body() => ref walker.Get<CharacterBody3D>().Value;
     void Settle(int steps = 10)
@@ -317,17 +317,17 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
     Settle();
 
     // Two boxes close before it that it goes through, and the wall behind them, which it does not.
-    var boxes = new[] { 0.7f, 1.1f }.Select(x => world.Spawn(Transform3D.At(x, 1, 0), Collider3D.Box(new Vector3(0.1f, 0.5f, 0.5f)))).ToArray();
+    var boxes = new[] { -0.7f, -1.1f }.Select(x => world.Spawn(Transform3D.At(x, 1, 0), Collider3D.Box(new Vector3(0.1f, 0.5f, 0.5f)))).ToArray();
     Settle(2);
-    walker.SlideBy(new Vector3(1, 0, 0));
-    Check(MathF.Abs(Place().X - 0.3f) < 0.01f, $"a box stops it: {Place()}");
+    walker.SlideBy(new Vector3(-1, 0, 0));
+    Check(MathF.Abs(Place().X + 0.3f) < 0.01f, $"a box stops it: {Place()}");
     foreach (var box in boxes) walker.AddCollisionExceptionWith(box);
-    walker.SlideBy(new Vector3(0.45f, 0, 0));
-    Check(MathF.Abs(Place().X - 0.75f) < 0.01f, $"one it has an exception with does not: {Place()}");
+    walker.SlideBy(new Vector3(-0.45f, 0, 0));
+    Check(MathF.Abs(Place().X + 0.75f) < 0.01f, $"one it has an exception with does not: {Place()}");
     Settle(3);
-    Check(MathF.Abs(Place().X - 0.75f) < 0.01f && Body().OnFloor, $"nor pushes it out: {Place()}");
-    walker.SlideBy(new Vector3(9, 0, 0));
-    Check(MathF.Abs(Place().X - 3.6f) < 0.01f, $"and does not hide the wall behind it: {Place()}");
+    Check(MathF.Abs(Place().X + 0.75f) < 0.01f && MathF.Abs(Place().Y - 0.9f) < 0.01f && Body().OnFloor, $"nor pushes it out: {Place()}");
+    walker.SlideBy(new Vector3(-9, 0, 0));
+    Check(MathF.Abs(Place().X + 3.6f) < 0.01f, $"and does not hide the wall behind it: {Place()}");
 }
 
 // ---- Joints and meshes ---------------------------------------------------------------------------
