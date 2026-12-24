@@ -12,8 +12,8 @@ namespace Fluxion.Plugins.Physics3D;
 /// meet and sliding along it, and never pushed about. <c>MoveAndSlide</c> moves one by its velocity for the step in
 /// as many as <see cref="CharacterBody3D.MaxSlides"/> pieces, each stopping <see cref="CharacterBody3D.SafeMargin"/>
 /// short of what it meets; what it met is a floor, a wall or a ceiling by how it faces the up direction; it stays put
-/// on a slope, keeps to the floor walking off the top of one or down a step, and walks up kerbs and stairs. Before it
-/// moves, a body something pushed into is put back out.</summary>
+/// on a slope, keeps to the floor walking off the top of one or down a step, walks up kerbs and stairs, and is carried by
+/// a floor that moves. Before it moves, a body something pushed into is put back out.</summary>
 public sealed partial class PhysicsWorld3D
 {
     private const int MostOverlaps = 16;
@@ -74,11 +74,13 @@ public sealed partial class PhysicsWorld3D
         ref var held = ref CharacterOf(character);
         var state = held;
         var mover = MoverOf(character, state.SafeMargin);
+        var up = UpOf(state);
+        var floorVelocity = CarryBefore(ref mover, state, up);
+        var floor = EntityId.None;
         Recover(ref mover);
         var result = state;
         result.OnFloor = result.OnWall = result.OnCeiling = false;
         result.FloorNormal = result.WallNormal = Vector3.Zero;
-        var up = state.UpDirection.LengthSquared() > LeastMotion ? Vector3.Normalize(state.UpDirection) : Vector3.UnitY;
         var motion = state.Velocity * World.Time.Delta;
         var collided = false;
         var slides = (int)Math.Max(state.MaxSlides, 1u);
@@ -94,6 +96,7 @@ public sealed partial class PhysicsWorld3D
             {
                 case Facing.Floor:
                     result.OnFloor = true;
+                    floor = hit.Collider;
                     result.FloorNormal = normal;
                     if (Vector3.Dot(result.Velocity, up) < 0) result.Velocity -= up * Vector3.Dot(result.Velocity, up);
                     if (state.FloorStopOnSlope) rest -= up * Vector3.Dot(rest, up);
@@ -128,6 +131,7 @@ public sealed partial class PhysicsWorld3D
             MoveBy(ref mover, -up * state.FloorSnapLength * below.Fraction);
             result.OnFloor = true;
             result.FloorNormal = below.Normal;
+            floor = EntityOf(below.Shape);
             if (Vector3.Dot(result.Velocity, up) < 0) result.Velocity -= up * Vector3.Dot(result.Velocity, up);
         }
         // Standing on a floor it did not move into this step: resting on it.
@@ -136,7 +140,15 @@ public sealed partial class PhysicsWorld3D
         {
             result.OnFloor = true;
             result.FloorNormal = under.Normal;
+            floor = EntityOf(under.Shape);
         }
+        // Up a step, it is on a floor it has not met yet.
+        if (result.OnFloor && floor.IsNone && Cast(mover, -up * (2 * state.SafeMargin)) is { } stood) floor = EntityOf(stood.Shape);
+        Stand(character, floor);
+        result.Floor = floor;
+        result.FloorVelocity = result.OnFloor ? floorVelocity : Vector3.Zero;
+        // Jumped or walked off a floor that moves: on with its speed.
+        if (!result.OnFloor && state.OnFloor && state.KeepFloorVelocity) result.Velocity += floorVelocity;
         Finish(ref mover);
         ref var written = ref _entities.Find<CharacterBody3D>(character, _characterId);
         if (!Unsafe.IsNullRef(ref written)) written = result;
