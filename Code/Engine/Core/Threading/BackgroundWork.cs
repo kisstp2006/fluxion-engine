@@ -4,8 +4,11 @@ using System.Collections.Concurrent;
 namespace Fluxion.Core.Threading;
 
 /// <summary>Where long work the game does not wait for is done - files decoded, meshes measured - on threads of its own,
-/// a core left out and each giving way to the game's. On the thread pool hundreds of such pieces would stand before the
-/// few a frame shares out and waits for, and the frame would wait for them all.</summary>
+/// a core left out for the game's. On the thread pool hundreds of such pieces would stand before the few a frame shares
+/// out and waits for, and the frame would wait for them all.</summary>
+/// <remarks>These threads are as important as any other. Less so, they would get no time at all while other programs keep the
+/// cores busy, and the whole game would stand still for as long: before memory is tidied, each thread has to come to a halt,
+/// for which it has to run.</remarks>
 public sealed class BackgroundWork : TaskScheduler
 {
     private static readonly BackgroundWork Shared = new(Math.Max(Environment.ProcessorCount - 1, 1));
@@ -25,7 +28,7 @@ public sealed class BackgroundWork : TaskScheduler
     {
         MaximumConcurrencyLevel = threads;
         for (var thread = 0; thread < threads; thread++)
-            new Thread(DoWork) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Background work" }.Start();
+            new Thread(DoWork) { IsBackground = true, Name = "Background work" }.Start();
     }
 
     public override int MaximumConcurrencyLevel { get; }
