@@ -112,6 +112,8 @@ public sealed class AnimatedModels3D : WorldModule
         public EntityId Owner;
         public int Revision;
         public Matrix4x4 Relative;
+        /// <summary>How the skin bound it: another once its model was read again.</summary>
+        public SkinBinding? Binding;
     }
 
     private readonly Vector4[] _planes = new Vector4[FrustumPlanes];
@@ -160,14 +162,14 @@ public sealed class AnimatedModels3D : WorldModule
                     || !_transforms.TryResolve(entities[row], locals[row], alpha, out var placed) || !Matrix4x4.Invert(placed.Matrix, out var fromWorld)) continue;
                 var relative = skeletonPlaced.Matrix * fromWorld;
                 ref var handed = ref HandedTo(entities[row]);
-                if (handed.Revision == pose.Revision && handed.Relative == relative) continue;
+                if (handed.Revision == pose.Revision && handed.Relative == relative && handed.Binding == binding) continue;
                 var globals = pose.Globals;
                 var joints = binding.Bones;
                 var inverseBinds = binding.InverseBinds;
                 var bones = _deformations.Bones(entities[row], joints.Length);
                 for (var joint = 0; joint < bones.Length; joint++)
-                    bones[joint] = inverseBinds[joint] * (joints[joint] >= 0 ? globals[joints[joint]] : Matrix4x4.Identity) * relative;
-                (handed.Revision, handed.Relative) = (pose.Revision, relative);
+                    bones[joint] = inverseBinds[joint] * ((uint)joints[joint] < (uint)globals.Length ? globals[joints[joint]] : Matrix4x4.Identity) * relative;
+                (handed.Revision, handed.Relative, handed.Binding) = (pose.Revision, relative, binding);
             }
         }
     }

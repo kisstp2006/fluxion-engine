@@ -72,6 +72,20 @@ public sealed class GameApplicationOptions
     /// the output (<see cref="Diagnostics.JsonLogWriter"/>), a line on the input is a command for the
     /// <see cref="GameApplication.Console"/>, and an error ends the game without waiting to be read in its window.</summary>
     public bool Supervised { get; set; }
+    /// <summary>A second way to be supervised, for a program that joins a game it did not start, as an editor joins one begun
+    /// from an IDE: it hears the log over this stream and sends its commands there, as with <see cref="Supervised"/>, and the console stays
+    /// as it is. A program that reads slowly or not at all does not slow the game, and one that goes leaves it playing. The stream is
+    /// read and written at once, and closed with the game.</summary>
+    public Stream? Supervisor { get; set; }
+    /// <summary>Where the player is to begin instead of where the game says; null as it says.</summary>
+    public StartPlace? StartPlace { get; set; }
+
+    /// <summary>Raised as an application is about to take its options: where a development tool changes what a game starts with, as
+    /// <see cref="GameApplication.Opened"/> is where one joins it. <see cref="ProjectRoot"/> is already found. Not raised for a guest
+    /// in another program.</summary>
+    public static event Action<GameApplicationOptions>? Starting;
+
+    internal void RaiseStarting() => Starting?.Invoke(this);
     /// <summary>What another program draws its window with, where the game is a guest in that program, as in an editor that
     /// shows its scenes. The game then has no window and no layer in the program's frame, makes its pictures on the same GPU
     /// beside it, and leaves alone what belongs to the whole program: the settings, the console window and the log's file.
@@ -87,7 +101,7 @@ public sealed class GameApplicationOptions
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
     /// window, <c>--log on|off</c> whether its log goes to a file, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
     /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's. <c>--scene PATH</c> starts in that scene, <c>--overlay FOLDER</c> lays a
-    /// folder over the project's, and <c>--supervised</c> speaks JSON with the program that started it.
+    /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, and <c>--supervised</c> speaks JSON with the program that started it.
     /// Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
@@ -152,6 +166,10 @@ public sealed class GameApplicationOptions
                     options.OverlayRoot = Path.GetFullPath(next);
                     at++;
                     break;
+                case "--at" when Application.StartPlace.TryParse(next, out var place):
+                    options.StartPlace = place;
+                    at++;
+                    break;
                 case "--supervised":
                     options.Supervised = true;
                     break;
@@ -209,18 +227,21 @@ public class GameApplication : IDisposable
     {
         options ??= new GameApplicationOptions();
         IsGuest = options.Host is not null;
+        options.ProjectRoot ??= GameApplicationOptions.FindProjectRoot();
+        if (!IsGuest) options.RaiseStarting();
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
         Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
         _frameLimit = options.FrameLimit;
-        var root = options.ProjectRoot ?? GameApplicationOptions.FindProjectRoot();
+        var root = options.ProjectRoot;
         using var project = ReadProject(root, out var unreadable);
         var settings = project.Settings<ApplicationSettings>();
         var display = project.Settings<DisplaySettings>();
         var title = options.Title ?? (settings.Name.Length > 0 ? settings.Name : UntitledGame);
         QuitOnClose = settings.QuitOnClose;
         MainScene = options.MainScene ?? project.MainScene;
+        StartPlace = options.StartPlace;
         InputActions = project.Settings<InputSettings>().Actions;
         project.Settings<TouchSettings>().ApplyTo(Input);
         if (!IsGuest)
@@ -232,11 +253,12 @@ public class GameApplication : IDisposable
         Resources = new ResourceManager(Files);
         _capturePath = options.CapturePath;
         if (options.StatsPath is not null) _stats = new FrameStats(options.StatsPath, _frameLimit ?? StatsFramesExpected);
-        _supervised = options.Supervised;
+        _supervised = options.Supervised || options.Supervisor is not null;
         // The plugins start last, so their services find the window and the GPU.
         try
         {
-            if (_supervised) Supervise();
+            if (options.Supervised) Supervise();
+            if (options.Supervisor is { } supervisor) Log.AddWriter(_supervisor = new SupervisorLink(supervisor, _commands.Enqueue, SupervisorGone));
             SettingsProblems = IsGuest ? [] : [.. CVars.LoadFrom(Files), .. Input.Actions.Player.LoadFrom(Files)];
             // Before the settings are noted as loaded, so this run's choice is not saved as the player's.
             if (options.VerticalSync is { } waits) GraphicsDevice.VerticalSync.Value = waits;
@@ -450,11 +472,19 @@ public class GameApplication : IDisposable
 
     private void StopLogging()
     {
+        StopSupervisor();
         Log.RemoveWriter(Errors);
         if (_forwarder is not null) Log.RemoveWriter(_forwarder);
         if (_logFile is null) return;
         Log.RemoveWriter(_logFile);
         _logFile.Dispose();
+    }
+
+    private void StopSupervisor()
+    {
+        if (_supervisor is null) return;
+        Log.RemoveWriter(_supervisor);
+        _supervisor.Dispose();
     }
 
     /// <summary>Where in the player's folder the runs' logs are.</summary>
@@ -490,6 +520,8 @@ public class GameApplication : IDisposable
     private void Stopped(Exception failure)
     {
         Log.Error($"The game stopped: {failure}");
+        // The program may be gone in a moment, before a thread has told it.
+        StopSupervisor();
         if (_supervised || Window is not { } window || Graphics is not { } graphics || _diagnostics is null || _frameLimit is not null || _capturePath is not null
             || ConsoleWindow.OutlivesGame)
             return;
@@ -664,7 +696,15 @@ public class GameApplication : IDisposable
         }) { IsBackground = true, Name = "commands from the input" }.Start();
     }
 
+    /// <summary>The game plays on, and not held still by a program that can no longer let it go.</summary>
+    private void SupervisorGone()
+    {
+        _commands.Enqueue("game.pause off");
+        Log.Info("The program that joined the game is gone: the game plays on alone.");
+    }
+
     private readonly bool _supervised;
+    private readonly SupervisorLink? _supervisor;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _commands = new();
     private readonly int? _frameLimit;
     private readonly string? _capturePath;
@@ -711,6 +751,9 @@ public class GameApplication : IDisposable
 
     /// <summary>The scene the game starts in, as the project file names it; null when it names none.</summary>
     public string? MainScene { get; }
+
+    /// <summary>Where a developer wants the player to begin; null as the game says. See <see cref="Fluxion.Core.Application.StartPlace"/>.</summary>
+    public StartPlace? StartPlace { get; }
 
     /// <summary>One frame: the window's events into the input, then the state's world. False once the application
     /// should end.</summary>

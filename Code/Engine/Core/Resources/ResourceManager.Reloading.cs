@@ -135,13 +135,12 @@ public sealed partial class ResourceManager
         }
         while (_taking is not null || _reread.TryDequeue(out _taking))
         {
-            if (Take(_taking, until))
-            {
-                var file = _taking.File;
-                _taking = null;
-                _reloading--;
-                if (--file.Left == 0 && file.WasTaken) _taken.Add(file.Path);
-            }
+            // What is not done yet has done what is good for one frame.
+            if (!Take(_taking, until)) break;
+            var file = _taking.File;
+            _taking = null;
+            _reloading--;
+            if (--file.Left == 0 && file.WasTaken) _taken.Add(file.Path);
             if (Stopwatch.GetTimestamp() >= until) break;
         }
         if (_taken.Count == 0) return;
@@ -218,6 +217,7 @@ public sealed partial class ResourceManager
         Handle<T> handle, int number, string file, string key) : ReloadWork where T : class
     {
         private object? _decoded;
+        private T? _made;
 
         public override void Read() => _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(file), key);
 
@@ -229,9 +229,15 @@ public sealed partial class ResourceManager
                 LetGo();
                 return true;
             }
-            var made = store.Loader.CreateFrom(_decoded!, key);
-            _decoded = null;
+            if (_made is null)
+            {
+                _made = store.Loader.CreateFrom(_decoded!, key);
+                _decoded = null;
+            }
             var before = store.At(slot).Resource;
+            if (before is not null && !store.Loader.MakeReady(_made, before, until)) return false;
+            var made = _made;
+            _made = null;
             // Where its first reading is still on its way, that one finds it made and is thrown away.
             store.Made(slot, made);
             (store.At(slot).Error, store.At(slot).Reload) = (null, number);
@@ -242,7 +248,8 @@ public sealed partial class ResourceManager
         public override void LetGo()
         {
             (_decoded as IDisposable)?.Dispose();
-            _decoded = null;
+            if (_made is not null) store.Loader.Release(_made);
+            (_decoded, _made) = (null, null);
         }
     }
 }

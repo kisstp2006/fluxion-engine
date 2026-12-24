@@ -10,6 +10,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Fluxion.Renderer3D.Tests/GraphicsMemory.cs" />
     <ProjectReference Include="../../../Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" />
     <ProjectReference Include="../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />

@@ -3,6 +3,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Plugins;
+using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
 
@@ -24,11 +25,11 @@ public sealed class Graphics3D : GameService
     /// <summary>Whether the renderer was tried for, and whether the program runs its layers.</summary>
     private bool _asked, _started;
 
-    public Graphics3D(GameApplication application, RenderingSettings3D settings)
+    public Graphics3D(GameApplication application, RenderingSettings3D settings, RenderingSettings rendering)
     {
         (_application, _settings) = (application, settings);
         Resources3D.MakeKeepable(application.Resources);
-        Pictures = new PictureFiles(application.Files);
+        Pictures = new PictureFiles(application.Files, PictureLimits.Of(rendering));
         application.Resources.AddLoader(new PictureLoader(Pictures));
         application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);

@@ -217,6 +217,8 @@ public sealed class Picture
     internal GpuPlaces Places;
     /// <summary>It as a layer of the materials' picture array, where it was made ahead (<see cref="SceneRenderer3D.Ready"/>).</summary>
     internal byte[][]? Layer { get; set; }
+    /// <summary>Whether it was read from a file of its own, which says how it is read between its texels.</summary>
+    internal bool IsOfFile { get; init; }
     /// <summary>What read it from its file, kept as long as it is (<see cref="PictureFiles"/>).</summary>
     internal object? Reading { get; set; }
     /// <summary>Told when the last who loaded it lets it go.</summary>
@@ -243,6 +245,14 @@ public sealed class Picture
             (levelWidth, levelHeight) = (nextWidth, nextHeight);
         }
         return new Picture(width, height, linear ? Format.Rgba8Unorm : Format.Rgba8UnormSrgb, [.. levels]) { Sampling = sampling };
+    }
+
+    /// <summary>It without the levels larger than <paramref name="side"/>, which is nought for all of them.</summary>
+    internal Picture AtMost(int side)
+    {
+        var first = 0;
+        while (side > 0 && first < Levels.Length - 1 && Math.Max(Width >> first, Height >> first) > side) first++;
+        return first == 0 ? this : new Picture(Math.Max(Width >> first, 1), Math.Max(Height >> first, 1), Format, Levels[first..]) { Name = Name, Sampling = Sampling };
     }
 
     /// <summary>RGBA8 texels <paramref name="width"/> by <paramref name="height"/> as <paramref name="toWidth"/> by

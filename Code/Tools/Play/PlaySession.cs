@@ -2,11 +2,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using Fluxion.Plugins.Scripting;
 
 namespace Fluxion.Play;
 
 /// <summary>One play of a project's game: built, started in its own window as a program of its own, and listened to until
-/// it ends. Nothing it does can harm the program that plays it.
+/// it ends. Nothing it does can harm the program that plays it, and it ends with that program, however that does.
 /// <code>
 /// var play = new PlaySession(new PlayOptions { ProjectFolder = folder, Scene = "res://levels/two.json", OverlayFolder = unsaved });
 /// play.Said += line => output.Add(line);
@@ -17,7 +18,7 @@ namespace Fluxion.Play;
 /// </code>
 /// The events come one at a time, from another thread than the one that started it. A listener that throws does not hold up
 /// the game or the other events: <see cref="Completion"/> throws the first such fault once the game has ended.</summary>
-public sealed class PlaySession : IDisposable
+public sealed class PlaySession : IPlayedGame
 {
     /// <summary>How .NET begins what it says of an exception nothing caught.</summary>
     private const string Uncaught = "Unhandled exception.";
@@ -178,6 +179,7 @@ public sealed class PlaySession : IDisposable
         List<string> arguments = ["--project", _folder, "--supervised"];
         if (_options.Scene is { } scene) arguments.AddRange(["--scene", scene]);
         if (_options.OverlayFolder is { } overlay) arguments.AddRange(["--overlay", Path.GetFullPath(overlay)]);
+        if (_options.At is { } at) arguments.AddRange(["--at", at]);
         arguments.AddRange(_options.Arguments);
         var start = File.Exists(program) ? Program(program, arguments) : Program("dotnet", [library, .. arguments]);
         Process game;
@@ -186,6 +188,8 @@ public sealed class PlaySession : IDisposable
             _stopping.Token.ThrowIfCancellationRequested();
             game = _game = Process.Start(start) ?? throw new InvalidOperationException($"{program} did not start");
             ProcessId = game.Id;
+            // However this program ends, no game is left behind that nobody can stop.
+            EndsWithUs.Take(game);
         }
         try
         {
