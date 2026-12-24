@@ -38,6 +38,26 @@ public sealed class InterfaceRenderer : IDisposable
     private Instance[] _uploaded = new Instance[FirstRoom];
     private uint _width, _height;
 
+    /// <summary>For each part that a letter can cover of a pixel, as how much it is drawn; null where the two are the same.</summary>
+    private byte[]? _weights;
+    private byte[] _weighted = [];
+    private bool _atlasIsOld;
+
+    /// <summary>How heavy words are drawn, without another width or place. At 1 a letter's edge is as light as the part of the
+    /// pixel it covers, and bright words on a dark ground look thinner so than dark ones on a bright ground; more than 1 has the
+    /// edges stand out more.</summary>
+    public float LetterWeight
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            (field, _atlasIsOld) = (value, true);
+            _weights = value == 1 ? null : [.. Enumerable.Range(0, byte.MaxValue + 1).Select(covered => (byte)MathF.Round(byte.MaxValue * MathF.Pow(covered / (float)byte.MaxValue, 1 / value)))];
+        }
+    } = 1;
+
     public InterfaceRenderer(GraphicsDevice graphics, FontFace face)
     {
         _device = graphics.Device;
@@ -80,6 +100,21 @@ public sealed class InterfaceRenderer : IDisposable
         _instances = _device.CreateBuffer(BufferKind.Vertex, (nuint)(_capacity * size), true, "interface instances");
     }
 
+    /// <summary>The atlas as <see cref="LetterWeight"/> wants it. A letter's pixels are white with the part it covers as alpha, and those
+    /// of a coloured glyph have no colour above their alpha, so only the former are changed.</summary>
+    private ReadOnlySpan<byte> Weighted(ReadOnlySpan<byte> pixels)
+    {
+        if (_weights is not { } weights) return pixels;
+        if (_weighted.Length < pixels.Length) _weighted = new byte[pixels.Length];
+        var weighted = _weighted.AsSpan(0, pixels.Length);
+        pixels.CopyTo(weighted);
+        const uint White = 0x00FFFFFF;
+        const int AlphaAt = 24;
+        foreach (ref var pixel in MemoryMarshal.Cast<byte, uint>(weighted))
+            if ((pixel & White) == White) pixel = White | (uint)weights[pixel >> AlphaAt] << AlphaAt;
+        return weighted;
+    }
+
     private static uint Offset(string field) => (uint)Marshal.OffsetOf<Instance>(field);
 
     /// <summary>The batcher: the faces a run's font index names, the pictures an image command's index names.</summary>
@@ -107,11 +142,12 @@ public sealed class InterfaceRenderer : IDisposable
         if (_batcher.Build(commands, width, height) != 0) return;
         // Only the rows of the atlas a new glyph went into.
         var atlas = _glyphs;
-        if (atlas.DirtyRows(out var first, out var end))
+        if (atlas.DirtyRows(out var first, out var end) || _atlasIsOld)
         {
-            var pixels = atlas.Pixels(out var atlasWidth, out _);
+            var pixels = atlas.Pixels(out var atlasWidth, out var atlasHeight);
+            if (_atlasIsOld) (first, end, _atlasIsOld) = (0, atlasHeight, false);
             var rowBytes = (int)atlasWidth * 4;
-            _device.WriteTexture(_atlas, pixels.Slice((int)first * rowBytes, (int)(end - first) * rowBytes),
+            _device.WriteTexture(_atlas, Weighted(pixels.Slice((int)first * rowBytes, (int)(end - first) * rowBytes)),
                 new TextureRegion(0, 0, first, 0, atlasWidth, end - first, 1), (nuint)rowBytes);
         }
         atlas.MarkClean();

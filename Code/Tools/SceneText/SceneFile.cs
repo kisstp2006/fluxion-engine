@@ -24,7 +24,6 @@ public sealed class SceneFile
         DiskHash = SHA256.HashData(text);
         NewLine = SceneSyntax.NewLineOf(text);
         var start = SceneSyntax.StartOf(text);
-        ObjectStart = start + SceneGaps.LengthOf(text.AsSpan(start));
         (Head, End) = Split(text, start);
         _byKey[HeadKey] = Head;
         _byKey[EndKey] = End;
@@ -46,7 +45,9 @@ public sealed class SceneFile
     internal SceneEntity Head { get; }
     internal SceneEntity End { get; }
     /// <summary>Where the scene's object starts in <see cref="Head"/>.</summary>
-    internal int ObjectStart { get; }
+    internal int ObjectStart => ObjectStartIn(Head.Text.Span);
+
+    private static int ObjectStartIn(ReadOnlySpan<byte> text) => SceneSyntax.StartOf(text) is var start ? start + SceneGaps.LengthOf(text[start..]) : 0;
     internal string NewLine { get; }
     /// <summary>The hash of the file as it was last read or saved: another program's change is seen by it.</summary>
     internal byte[] DiskHash { get; set; }
@@ -245,7 +246,7 @@ public sealed class SceneFile
         if (!hasVersion) throw At(start, $"a scene says \"{SceneSyntax.Header}\": {SceneSyntax.Version}, and this does not");
         if (listStart < 0)
         {
-            var items = SceneSyntax.ItemsAt(text, ObjectStart)!;
+            var items = SceneSyntax.ItemsAt(text, ObjectStartIn(text))!;
             listStart = items.EndBefore(items.All.Count);
         }
 
