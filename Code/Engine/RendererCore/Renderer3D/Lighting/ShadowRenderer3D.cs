@@ -41,7 +41,7 @@ public readonly record struct ShadowStatistics3D(int Views, int LampsWithout, in
                                                  uint MoverMeshlets, uint MoverKept, uint MoverTriangles);
 
 /// <summary>The 3D renderer's shadows: an atlas of every shadowed light's views (ShadowPlanner), its casters culled on
-/// the GPU against each piece's frustum and through slice 4's meshlets, on the mesh shader path or the compute path,
+/// the GPU against each piece's frustum and through its meshlets as the camera's view is, on the mesh shader path or the compute path,
 /// drawn in two rounds: the still casters into the still atlas where it changed, then, over a copy of it, those that
 /// move into the atlas the lit passes read, culled also against the still casters' coarse depth. Then the moment atlas
 /// where it changed, and the frame's depth for contact shadows. A second eye's, made with the first eye's as its lender,
@@ -237,7 +237,6 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// it: it is then written every frame, a shadow cast or not.</summary>
     public bool FrameDepthWanted { get; set; }
     public ShadowStatistics3D Statistics { get; private set; }
-    public Texture FrameDepth => _frameDepth;
     /// <summary>The nearest along the view the camera saw a surface, a frame or two ago, in metres; nought before it was
     /// measured.</summary>
     public float NearestSeen => _seenNearest;

@@ -27,8 +27,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     private const int FirstQuads = 256, FirstBatches = 32;
     /// <summary>How many frames a label's layout is kept after it was last drawn.</summary>
     private const ulong ForgetAfterFrames = 120;
-    /// <summary>billboards-body.fxs's code for a quad read from its font's atlas.</summary>
-    /// <summary>A quad that reads its batch's own picture: a font's atlas, or a view's.</summary>
+    /// <summary>billboards-body.fxs's codes for a quad that reads its batch's own picture: a font's atlas, or a view's.</summary>
     private const float GlyphCode = -1, ViewCode = -3;
     private const float Half = 0.5f;
 

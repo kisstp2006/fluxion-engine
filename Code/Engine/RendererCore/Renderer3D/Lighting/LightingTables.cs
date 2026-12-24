@@ -68,9 +68,6 @@ internal sealed class LightingTables : IDisposable
             new TextureRegion(0, 0, (uint)(ProfileTop + band * IesProfile.Rows), 0, TablesWidth, IesProfile.Rows, 1));
     }
 
-    /// <summary>For each roughness (down) and n.v (across), at the middles of the cells: the scale and bias of f0 in
-    /// what GGX with height-correlated Smith reflects of light from everywhere (Karis 2013's split sum), by importance
-    /// sampling.</summary>
     /// <summary>A square table of <paramref name="side"/> texels into the lighting tables, its corner at
     /// <paramref name="left"/>, <paramref name="top"/>.</summary>
     private static void Put(float[] tables, ReadOnlySpan<float> table, int left, int top, int side)
@@ -79,6 +76,9 @@ internal sealed class LightingTables : IDisposable
             table.Slice(row * side * FloatsPerTexel, side * FloatsPerTexel).CopyTo(tables.AsSpan(((top + row) * TablesWidth + left) * FloatsPerTexel));
     }
 
+    /// <summary>For each roughness (down) and n.v (across), at the middles of the cells: the scale and bias of f0 in
+    /// what GGX with height-correlated Smith reflects of light from everywhere (Karis 2013's split sum), by importance
+    /// sampling.</summary>
     private static float[] MakeReflectance()
     {
         var texels = new float[ReflectanceSide * ReflectanceSide * 4];
