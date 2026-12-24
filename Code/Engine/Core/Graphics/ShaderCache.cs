@@ -27,7 +27,7 @@ internal static unsafe class ShaderCache
     private const int LargeFrom = 1 << 20;
     /// <summary>The most a driver's pipelines are kept in. The file has those of every program and of every shader there ever was here,
     /// and none can be taken out: past this it is begun anew, for one slower start.</summary>
-    internal static long MostKeptPipelines { get; set; } = 256L << 20;
+    internal static long MostKeptPipelines { get; set; } = 64L << 20;
 
     private static readonly ConcurrentDictionary<(UInt128, UInt128), byte[]> Kept = new();
     /// <summary>The files given out as memory, by where they start.</summary>
