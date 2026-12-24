@@ -15,24 +15,31 @@ public enum UseKind
     Path,
     /// <summary>In code, <c>GameAssets.Art.Hero</c>, which a move breaks too.</summary>
     Code,
+    /// <summary>From the folder of the file that names it, as a <c>.gltf</c> its pictures: <c>textures/wood.png</c>. A move of either
+    /// breaks it.</summary>
+    Beside,
 }
 
 /// <summary>An asset's name as a text has it.</summary>
 /// <param name="Id">For a <see cref="UseKind.Link"/>.</param>
-/// <param name="Text">The path from the project's root, or the name in <c>GameAssets</c> with all that follows it.</param>
+/// <param name="Text">The path from the project's root, also of what is named from another folder, or the name in <c>GameAssets</c> with all that follows it.</param>
 internal readonly record struct AssetName(UseKind Kind, AssetId Id, string Text)
 {
     /// <summary>As a person knows it.</summary>
     public override string ToString() => Kind switch
     {
         UseKind.Link => Id.ToString(),
-        UseKind.Path => NameFinder.PathScheme + Text,
+        UseKind.Path or UseKind.Beside => NameFinder.PathScheme + Text,
         _ => AssetNames.ClassName + "." + Text,
     };
 }
 
 /// <param name="Start">Of the id, of the path behind <c>res://</c>, or of the name behind <c>GameAssets</c>, in bytes.</param>
-internal readonly record struct FoundName(AssetName Name, int Start, int Length);
+internal readonly record struct FoundName(AssetName Name, int Start, int Length)
+{
+    /// <summary>What a MaterialX document says once for many names, and stands before this one.</summary>
+    public string Prefix { get; init; } = "";
+}
 
 /// <summary>Finds the names of assets in the bytes of any text, whatever kind of file it is and whether or not it is
 /// whole.</summary>
@@ -45,10 +52,12 @@ internal static class NameFinder
 
     /// <summary>Adds the names that begin from <paramref name="from"/> to before <paramref name="until"/>. What stands around
     /// that is looked at too.</summary>
-    public static void Find(ReadOnlySpan<byte> text, int from, int until, bool isCode, List<FoundName> found)
+    /// <param name="path">Of the file, in the project.</param>
+    public static void Find(ReadOnlySpan<byte> text, int from, int until, string path, List<FoundName> found)
     {
         FindAddresses(text, from, until, found);
-        if (isCode) FindCode(text, from, until, found);
+        BesideNames.Find(text, from, until, path, found);
+        if (FileReading.IsCode(path)) FindCode(text, from, until, found);
     }
 
     private static void FindAddresses(ReadOnlySpan<byte> text, int from, int until, List<FoundName> found)

@@ -5,7 +5,8 @@ using Fluxion.Core.Generators;
 namespace Fluxion.Assets;
 
 /// <summary>What names what in a project, found in the text of every file and kept on the disk, so that only what changed is
-/// read again. An asset is named by its id, by its <c>res://</c> path, or in code by its name in <c>GameAssets</c>. It reads
+/// read again. An asset is named by its id, by its <c>res://</c> path, in code by its name in <c>GameAssets</c>, or by a
+/// model from the model's own folder. It reads
 /// the project and writes nothing there, but for <see cref="PutRight"/>. Any thread may ask; comparisons wait for each other.
 /// <code>
 /// var index = AssetIndex.Open(projectFolder, keptIn: ownFolder);
@@ -37,6 +38,7 @@ public sealed partial class AssetIndex
     private readonly HashSet<AssetId> _undecided = [];
     private readonly Dictionary<AssetId, List<string>> _linkUsers = [];
     private readonly Dictionary<string, List<string>> _pathUsers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<string>> _besideUsers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<string>> _codeUsers = new(StringComparer.Ordinal);
 
     // What the comparison that runs found; kept through one that was cancelled, so that the next tells it.
@@ -170,6 +172,7 @@ public sealed partial class AssetIndex
             if (path is not null)
             {
                 Add(_pathUsers.GetValueOrDefault(path), UseKind.Path);
+                Add(_besideUsers.GetValueOrDefault(path), UseKind.Beside);
                 if (Names.ByPath.TryGetValue(path, out var name)) Add(_codeUsers.GetValueOrDefault(name), UseKind.Code);
             }
             return [.. users.Distinct().OrderBy(user => user.Path, StringComparer.OrdinalIgnoreCase)];
@@ -200,7 +203,7 @@ public sealed partial class AssetIndex
             while (open.TryDequeue(out var user))
                 foreach (var name in user.AllNames)
                     if (Meant(name) is { } used) Reach(used);
-                    else if (name.Kind != UseKind.Link && beginnings.Add(name)) ReachAllFrom(name);
+                    else if (name.Kind is UseKind.Path or UseKind.Code && beginnings.Add(name)) ReachAllFrom(name);
             return [.. _entries.Values.Where(entry => entry.File.IsThere && !seen.Contains(entry.Path)).OrderBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase).Select(Shown)];
 
             void Reach(IndexEntry entry)
@@ -304,11 +307,15 @@ public sealed partial class AssetIndex
 
     // ---- For what a move changes
 
-    /// <summary>The assets by their names in code, and the files that name by path what goes.</summary>
+    /// <summary>The assets by their names in code, and the files whose names by path or folder may be others: they name what goes, or go themselves.</summary>
     internal (IReadOnlyDictionary<string, string> PathOf, HashSet<string> Users) NamesForMove(Func<string, bool> isMoved)
     {
         lock (_guard)
-            return (Names.PathOf, _pathUsers.Where(path => isMoved(path.Key)).SelectMany(path => path.Value).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        {
+            var users = _pathUsers.Concat(_besideUsers).Where(path => isMoved(path.Key)).SelectMany(path => path.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            users.UnionWith(_besideUsers.SelectMany(path => path.Value).Where(isMoved));
+            return (Names.PathOf, users);
+        }
     }
 
     internal IReadOnlyList<string> PathsWithId()
@@ -365,7 +372,7 @@ public sealed partial class AssetIndex
     private IndexEntry? Meant(AssetName name)
     {
         if (name.Kind == UseKind.Link) return _keeper.TryGetValue(name.Id, out var keeper) ? _entries[keeper] : null;
-        if (name.Kind == UseKind.Path) return _entries.GetValueOrDefault(name.Text);
+        if (name.Kind is UseKind.Path or UseKind.Beside) return _entries.GetValueOrDefault(name.Text);
         return PathOfCode(name.Text, Names.PathOf) is { } path ? _entries[path.Path] : null;
     }
 

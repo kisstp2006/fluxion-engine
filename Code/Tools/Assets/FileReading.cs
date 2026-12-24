@@ -8,7 +8,7 @@ namespace Fluxion.Assets;
 
 /// <summary>What was read in a file: nothing for one that is no text.</summary>
 /// <param name="Content">A number made from all its bytes; zero for one that is no text.</param>
-/// <param name="IsData">Whether it begins as JSON does, so that what it names is meant to be there.</param>
+/// <param name="IsData">Whether it begins as JSON does or is a MaterialX document, so that what it names is meant to be there.</param>
 internal sealed record ReadFile(UInt128 Content, bool IsData, AssetName[] Names)
 {
     public static readonly ReadFile NoText = new(0, false, []);
@@ -32,15 +32,15 @@ internal static class FileReading
 
     public static FileStream Open(string file) => new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
 
-    public static ReadFile Read(string file)
+    /// <param name="path">Of the file, in the project.</param>
+    public static ReadFile Read(string file, string path)
     {
         if (NoTexts.Contains(Path.GetExtension(file))) return ReadFile.NoText;
         using var stream = Open(file);
         // Room for more than it says it has, so that it is read at once.
-        var buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(stream.Length + 1, PieceLength) + NameFinder.Longest * 3);
+        var buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(stream.Length + 1, BesideNames.IsReadWhole(path) ? Array.MaxLength / 2 : PieceLength) + NameFinder.Longest * 3);
         try
         {
-            var isCode = IsCode(file);
             var (found, names) = (new List<FoundName>(), new HashSet<AssetName>());
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var (from, held, isData, isFirst) = (0, 0, false, true);
@@ -52,12 +52,12 @@ internal static class FileReading
                 if (isFirst)
                 {
                     if (text[..Math.Min(text.Length, LookedAt)].Contains((byte)0)) return ReadFile.NoText;
-                    isData = !isCode && BeginsAsJson(text);
+                    isData = BesideNames.IsReadWhole(path) || !IsCode(file) && BeginsAsJson(text);
                 }
                 hash.AppendData(text[held..]);
                 // A name that may not be whole is looked for again in the next piece, with the letter before it.
                 var until = isLast ? text.Length : text.Length - NameFinder.Longest * 2;
-                NameFinder.Find(text, from, until, isCode, found);
+                NameFinder.Find(text, from, until, path, found);
                 foreach (var name in found) names.Add(name.Name);
                 found.Clear();
                 if (isLast) break;
