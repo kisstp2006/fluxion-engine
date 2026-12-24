@@ -52,6 +52,8 @@ public sealed partial class SceneReader
     /// <summary>The script types this scene named, last first, each with its name as the scene has it: a scene names
     /// few, many times each.</summary>
     private readonly List<(ScriptType Type, byte[] Name)> _scriptTypes = [];
+    /// <summary>The <see cref="ScriptTypes.Changes"/> they were found at.</summary>
+    private int _scriptTypesAt;
     /// <summary>The types of the scripts read so far of the list being read: which of its type an instance's is.</summary>
     private readonly List<ScriptType> _listed = [];
     /// <summary>The names of scripts this scene gave that no code here has, each said once.</summary>
@@ -981,6 +983,12 @@ public sealed partial class SceneReader
     {
         if (item.TokenType != JsonTokenType.StartObject || !Find(ref item, "type"u8) || item.TokenType != JsonTokenType.String)
             throw Wrong("", $"a script, which is an object that says its \"{Scene.ScriptTypeKey}\"");
+        if (_scriptTypesAt != ScriptTypes.Changes)
+        {
+            // The game's code was loaded again while the scene is on its way.
+            _scriptTypes.Clear();
+            _scriptTypesAt = ScriptTypes.Changes;
+        }
         foreach (var (known, name) in _scriptTypes)
             if (item.ValueTextEquals(name)) return known;
         var type = ScriptTypes.Find(item.GetString()!);

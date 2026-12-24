@@ -72,6 +72,7 @@ ApiDescribed();
 ApiCalled();
 GameApiReloads();
 ConnectionsReload();
+ReloadsWhileASceneOpens();
 GraphsRun();
 GraphFilesReload();
 PluginsReload();
@@ -784,6 +785,24 @@ void ConnectionsReload()
     Check(scripting.Host.Reload(module, Game.CompileBells(2, method: "Chime")) == ScriptingStatus.Ok && Rung() == 333, "a method that is gone is not called");
     Check(Encoding.UTF8.GetString(Scene.Save(world)).Contains(Row), "its row stays as it was written");
     Check(scripting.Host.Reload(module, Game.CompileBells(1)) == ScriptingStatus.Ok && Rung() == 333 + 31, "and calls again once it is back");
+}
+
+/// <summary>The game's code is loaded again while a scene of its scripts is half made.</summary>
+void ReloadsWhileASceneOpens()
+{
+    const int Bells = 40;
+    using var scripting = new ScriptingHost();
+    using var world = new GameWorld(new FrameTime(FrameSeconds));
+    scripting.CSharp.Attach(world);
+    Check(scripting.Host.Load(Path.GetFullPath("Bells/Bells.csproj"), Game.CompileBells(1), out var module) == ScriptingStatus.Ok, "a game of bells loads");
+    var many = string.Join(",", Enumerable.Repeat("""{ "scripts": [ { "type": "Bells.Bell" } ] }""", Bells));
+    using var opening = Scene.Begin(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{many}} ] }"""));
+    while (opening.Progress < 0.7f) opening.Continue(TimeSpan.Zero);
+    Check(!opening.Finished && scripting.Host.Reload(module, Game.CompileBells(2)) == ScriptingStatus.Ok, "the newer code loads while the scene is on its way");
+    opening.Continue(Timeout.InfiniteTimeSpan);
+    var code = scripting.CSharp.CodeOf(module)!.Assembly;
+    var older = opening.Roots.Count(bell => bell.Scripts[0].GetType().Assembly != code);
+    Check(opening.Roots.Count == Bells && older == 0, $"every script is the newer code's: {older} of {opening.Roots.Count} are not");
 }
 
 void PluginsReload()
