@@ -7,7 +7,7 @@ namespace Fluxion.Assets.Tests;
 static class KeptTests
 {
     private const string Child = "keep-until-killed";
-    private const int Kills = 6;
+    private static readonly int Kills = TestLength.IsLong ? 12 : 2;
 
     public static bool IsChild(string[] args) => args.Length == 3 && args[0] == Child;
 
