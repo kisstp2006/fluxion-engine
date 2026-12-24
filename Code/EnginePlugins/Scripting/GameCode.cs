@@ -20,8 +20,9 @@ internal sealed record CompiledFiles(string Id, IReadOnlyList<CodeProblem> Probl
 
 /// <summary>A game's Plugins and Game projects as a tool compiles them, over and over as they are saved: beside any
 /// build of theirs, everything written inside <paramref name="codeFolder"/>. MSBuild says what the compilers are given,
-/// asked again only when a project file changes; the compiling is done in this process.</summary>
-internal sealed class GameCode(string root, string codeFolder) : IDisposable
+/// asked again only when a project file changes; the compiling is done in this process. What it writes is the game's
+/// whole program, which can be played (<see cref="Program"/>).</summary>
+internal sealed partial class GameCode(string root, string codeFolder) : IDisposable
 {
     /// <summary>What another build holds a file open for is tried again: this often, this long after.</summary>
     private const int MostTries = 5;
@@ -29,9 +30,12 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
 
     private const string Unsaid = "MSBuild did not say how it is compiled: does its Directory.Build.props import the engine's Fluxion.props?";
 
-    private static readonly HashSet<string> SourceEnding = new(StringComparer.OrdinalIgnoreCase) { ".cs" };
+    internal static readonly HashSet<string> SourceEnding = new(StringComparer.OrdinalIgnoreCase) { ".cs" };
     private const string SharedProjectFiles = "Directory.*";
-    private static readonly string[] ProjectFilePatterns = [SharedProjectFiles, "*.config", "global.json", ".editorconfig"];
+    private static readonly string[] ProjectFilePatterns = [SharedProjectFiles, "*.config", "global.json", ".editorconfig", "*.csproj.user"];
+    /// <summary>By which a project finds the engine, whatever its files say.</summary>
+    private static readonly string[] EngineVariables = ["FluxionEngine", "FluxionDeps", "FLUXION_ENGINE"];
+    private static readonly EnumerationOptions AllThatMayBeSeen = new() { IgnoreInaccessible = true, AttributesToSkip = 0 };
 
     private readonly List<Project> _projects =
         [.. new[] { ProjectTemplate.PluginsProject, ProjectTemplate.GameProject }
@@ -80,8 +84,8 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
             endings.UnionWith(ProjectCompiler.EndingsTaken(said));
             project.PicksSources = sharedPicks || ProjectCompiler.PicksSources(said);
         }
-        _others = endings.Count == 0 ? [] : FilesIn(root, endings);
-        foreach (var project in _projects) project.Sources = FilesIn(project.Folder, SourceEnding);
+        _others = endings.Count == 0 ? [] : FilesIn(root, endings.Contains);
+        foreach (var project in _projects) project.Sources = FilesIn(project.Folder, SourceEnding.Contains);
         var id = IdOf(_projects.SelectMany(project => project.Sources).Concat(_others).Concat(ProjectFiles()));
         var changed = id != Id;
         Id = id;
@@ -94,6 +98,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         if (Prepare() is { } failed) return CompiledGame.Of([failed]);
         // What stays of an older compile is not to be taken for this one's.
         File.Delete(CompiledFile);
+        ClearAside();
         var built = new List<ProjectBuildResult>();
         foreach (var project in _projects)
         {
@@ -103,6 +108,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         }
         var game = CompiledGame.Of(built);
         File.WriteAllText(CompiledFile, JsonSerializer.Serialize(new CompiledFiles(CompiledId, game.Problems), WorkerJson.Default.CompiledFiles));
+        KeepProgram();
         return game;
     }
 
@@ -148,10 +154,11 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     /// <summary>Makes sure of what the compilers are given; what was wrong with a project file, or null.</summary>
     private ProjectBuildResult? Prepare()
     {
-        if (IsPrepared(out var now)) return null;
+        if (IsPrepared(out var now) && !_isProgramWanted) return null;
+        _isProgramWanted = false;
         Directory.CreateDirectory(codeFolder);
         File.Delete(PreparedFile);
-        if (WriteInputs() is { } failed) return failed;
+        if (Build() is { } failed) return failed;
         File.WriteAllText(PreparedFile, now);
         foreach (var project in _projects)
         {
@@ -169,7 +176,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     private bool IsPrepared(out string now)
     {
         var pickedFrom = _projects.Where(project => project.PicksSources).SelectMany(project => project.Sources).Select(file => file.FullName);
-        now = $"{IdOf(ProjectFiles())} {HashOf(string.Join('\n', pickedFrom.Order(StringComparer.OrdinalIgnoreCase)))} {typeof(GameCode).Module.ModuleVersionId}";
+        now = $"{IdOf(ProjectFiles())} {HashOf(string.Join('\n', pickedFrom.Order(StringComparer.OrdinalIgnoreCase)))} {typeof(GameCode).Module.ModuleVersionId} {string.Join('|', EngineVariables.Select(Environment.GetEnvironmentVariable))}";
         return File.Exists(PreparedFile) && File.ReadAllText(PreparedFile) == now;
     }
 
@@ -178,7 +185,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         var game = _projects[^1].Path;
         for (var attempt = 1; ; attempt++)
         {
-            var (said, succeeded) = ProjectBuild.WriteInputs(game, codeFolder);
+            var (said, succeeded) = ProjectBuild.BuildInto(codeFolder, game, inputsAlone: true);
             if (succeeded) return null;
             if (attempt == MostTries || !said.Any(IsHeldOpen)) return new ProjectBuildResult(game, null, said);
             Thread.Sleep(TryAgain);
@@ -196,15 +203,15 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         var files = IdOf(project.Sources.Concat(_others));
         if (project.Built is { } last && project.BuiltOf == files && project.BuiltWith.SequenceEqual(before)) return last;
         foreach (var used in before) compiler.Reference(Path.GetFileNameWithoutExtension(_projects.First(other => other.Path == used.Project).Compiler!.OutputPath), used.Image!);
-        var built = compiler.Compile(withSymbols: false);
+        var built = compiler.Compile();
         // No error of the code's: whoever asked for it waits until the file can be read.
         if (compiler.Unread is { } unread) throw new IOException(unread);
         (project.Built, project.BuiltOf, project.BuiltWith) = (built, files, [.. before]);
         if (built.Succeeded)
         {
-            // For the project that references it, and for the next process.
-            Directory.CreateDirectory(Path.GetDirectoryName(compiler.OutputPath)!);
-            File.WriteAllBytes(compiler.OutputPath, built.Image!);
+            // For the project that references it, for the next process, and to be played.
+            Put(built, compiler.OutputPath);
+            foreach (var used in before) Put(used, Path.Combine(Path.GetDirectoryName(compiler.OutputPath)!, Path.GetFileName(_projects.First(other => other.Path == used.Project).Compiler!.OutputPath)));
         }
         return built;
     }
@@ -233,13 +240,19 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         return WriteInputs() is null ? ProjectCompiler.For(project.Path, folder) : null;
     }
 
-    /// <summary>What says how the projects are built.</summary>
+    /// <summary>What says how the projects are built: they themselves, and what MSBuild finds beside and above them.</summary>
     private IEnumerable<FileInfo> ProjectFiles() =>
-        _projects.Select(project => new FileInfo(project.Path)).Concat(ProjectFilePatterns.SelectMany(new DirectoryInfo(root).EnumerateFiles));
+        _projects.Select(project => new FileInfo(project.Path)).Concat(_projects.SelectMany(project => UpFrom(project.Folder)).DistinctBy(folder => folder.FullName, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(folder => ProjectFilePatterns.SelectMany(pattern => folder.EnumerateFiles(pattern, AllThatMayBeSeen))));
 
-    /// <summary>The files below <paramref name="folder"/> with one of <paramref name="endings"/>, none a build made. The
+    private static IEnumerable<DirectoryInfo> UpFrom(string folder)
+    {
+        for (var at = new DirectoryInfo(folder); at is not null; at = at.Parent) yield return at;
+    }
+
+    /// <summary>The files below <paramref name="folder"/> with a <paramref name="wanted"/> ending, none a build made. The
     /// folders are read once and say when each file was written: thousands of files are looked at with each save.</summary>
-    internal static List<FileInfo> FilesIn(string folder, HashSet<string> endings)
+    internal static List<FileInfo> FilesIn(string folder, Predicate<string> wanted)
     {
         var found = new List<FileInfo>();
         var folders = new Stack<DirectoryInfo>([new DirectoryInfo(folder)]);
@@ -249,7 +262,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
                 {
                     if (!ProjectCompiler.IsBuiltFolder(inner.Name)) folders.Push(inner);
                 }
-                else if (endings.Contains(entry.Extension)) found.Add((FileInfo)entry);
+                else if (wanted(entry.Extension)) found.Add((FileInfo)entry);
         return found;
     }
 

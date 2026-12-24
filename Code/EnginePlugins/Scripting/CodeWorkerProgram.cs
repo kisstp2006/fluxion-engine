@@ -75,8 +75,10 @@ public static partial class CodeWorkerProgram
         private Dictionary<string, string> _faults = [];
         private WorkerTold _told = new(null, null, 0);
         private long _changedAt;
-        private int _settled;
+        private int _settled, _programAsked;
         private bool _isUnread;
+        /// <summary>Whether the code followed last compiled.</summary>
+        private bool _isCompiled;
 
         public Worker(string folder, Stream output)
         {
@@ -110,6 +112,11 @@ public static partial class CodeWorkerProgram
                     _faults = faults;
                     if (!Follow()) return EngineChanged;
                 }
+                if (told.Program != _programAsked)
+                {
+                    if (WantsProgram() && !Follow()) return EngineChanged;
+                    Say(new(WorkerSays.Program) { Settle = _programAsked = told.Program, Name = ProgramNow() });
+                }
                 if (told.Settle != _settled) Say(new(WorkerSays.Settled) { Settle = _settled = told.Settle });
                 if (_code.IsCold) WarmUp();
                 GC.Collect();
@@ -117,6 +124,19 @@ public static partial class CodeWorkerProgram
                 _look.WaitOne(_isUnread ? ReadAgain : Timeout.InfiniteTimeSpan);
                 while (Volatile.Read(ref _told) == told && Stopwatch.GetElapsedTime(Volatile.Read(ref _changedAt)) < Quiet) Thread.Sleep(Quiet / 4);
             }
+        }
+
+        /// <summary>Whether the code is good, and its program is to be built anew.</summary>
+        private bool WantsProgram() => _isCompiled && !_isUnread && Asked(_code.WantsProgram);
+
+        private string? ProgramNow() => _isCompiled && !_isUnread ? Asked(_code.Program) : null;
+
+        /// <summary>What <paramref name="ask"/> says, or nothing where a file could not be read: whoever wants to play then has the
+        /// game built in the ordinary way.</summary>
+        private static T? Asked<T>(Func<T?> ask)
+        {
+            try { return ask(); }
+            catch (Exception unread) when (IsHeld(unread)) { return default; }
         }
 
         private static Dictionary<string, string> FaultsIn(WorkerTold told) => (told.Faults ?? []).ToDictionary(fault => fault.Name, fault => fault.Fault);
@@ -229,9 +249,11 @@ public static partial class CodeWorkerProgram
         private bool Follow()
         {
             Say(new(WorkerSays.Compiling));
+            _isCompiled = false;
             var code = Compile();
             if (HasEngine && _code.EngineChanged) return false;
             Say(new(WorkerSays.Loading) { Code = _code.Id });
+            _isCompiled = code.Succeeded;
             if (code.Succeeded) Describe(code);
             else Fail(code.Problems);
             return true;
@@ -351,13 +373,14 @@ public static partial class CodeWorkerProgram
 
 /// <summary>What the worker's program says it does.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<WorkerSays>))]
-internal enum WorkerSays { Compiling, Loading, Making, Ready, Failed, Settled }
+internal enum WorkerSays { Compiling, Loading, Making, Ready, Failed, Settled, Program }
 
 /// <summary>A line of the worker's program.</summary>
 /// <param name="Says">What it does from now on.</param>
 internal sealed record WorkerLine(WorkerSays Says)
 {
-    /// <summary>The script it makes one of next; null when it is made and read.</summary>
+    /// <summary>The script it makes one of next; null when it is made and read. Or the file of the game's program; null where there is
+    /// none to be started as it is.</summary>
     public string? Name { get; init; }
 
     /// <summary>The files it is of.</summary>
@@ -371,7 +394,8 @@ internal sealed record WorkerLine(WorkerSays Says)
 /// <param name="Faults">The scripts it makes none of.</param>
 /// <param name="Leave">The files whose code ended the program: they are left until one changes.</param>
 /// <param name="Settle">The number to answer when it has seen to the files as they are now.</param>
-internal sealed record WorkerTold(IReadOnlyList<KnownFault>? Faults, string? Leave, int Settle)
+/// <param name="Program">The number to answer when the game's program is of the files as they are now.</param>
+internal sealed record WorkerTold(IReadOnlyList<KnownFault>? Faults, string? Leave, int Settle, int Program = 0)
 {
     /// <summary>Has it only make one of each of these scripts, in the code of the files <see cref="Code"/> stands for, and
     /// end.</summary>
