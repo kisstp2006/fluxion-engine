@@ -31,6 +31,7 @@ public sealed class MakeCsgShapesToCollide3D : GameSystem
 
 /// <summary>Makes again what the game changed this frame, so that it is drawn as it now is.</summary>
 [RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
+[RunsStill]
 public sealed class MakeCsgShapesToDraw3D : GameSystem
 {
     protected override void Update() => World.Module<CsgShapes3D>().MakeChanged();

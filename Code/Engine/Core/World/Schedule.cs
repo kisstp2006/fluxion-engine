@@ -134,12 +134,14 @@ public sealed class Schedule
             }
     }
 
-    internal void Run(Phase phase, GameWorld world)
+    /// <param name="still">Only the systems that run in a still world, paused or not.</param>
+    internal void Run(Phase phase, GameWorld world, bool still = false)
     {
         var lifetimePhase = phase is Phase.Startup or Phase.Shutdown;
         foreach (var system in Ordered(phase))
         {
-            if (!system.Enabled || (!lifetimePhase && !MayRunPaused(system.Pause, world.Paused))) continue;
+            if (!system.Enabled) continue;
+            if (still ? !system.Description.RunsStill : !lifetimePhase && !MayRunPaused(system.Pause, world.Paused)) continue;
             var started = MeasureSystems ? Stopwatch.GetTimestamp() : 0;
             try
             {

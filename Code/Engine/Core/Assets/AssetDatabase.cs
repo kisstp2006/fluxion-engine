@@ -30,9 +30,15 @@ public sealed class AssetDatabase
     private readonly Lock _guard = new();
     private bool _scanned;
 
-    public AssetDatabase(string projectRoot) => ProjectRoot = Path.GetFullPath(projectRoot);
+    /// <param name="overlayRoot">A folder laid over the project's, whose files stand before those of the same path.</param>
+    public AssetDatabase(string projectRoot, string? overlayRoot = null)
+    {
+        ProjectRoot = Path.GetFullPath(projectRoot);
+        OverlayRoot = overlayRoot is null ? null : Path.GetFullPath(overlayRoot);
+    }
 
     public string ProjectRoot { get; }
+    public string? OverlayRoot { get; }
 
     /// <summary>How many assets it knows, going through the project first if it has not yet.</summary>
     public int Count
@@ -44,6 +50,16 @@ public sealed class AssetDatabase
                 if (!_scanned) ScanAll();
                 return _pathById.Count;
             }
+        }
+    }
+
+    /// <summary>Every asset with its path from the project's root, in the order of the paths.</summary>
+    public IReadOnlyList<(AssetId Id, string Path)> List()
+    {
+        lock (_guard)
+        {
+            if (!_scanned) ScanAll();
+            return [.. _pathById.Select(asset => (asset.Key, asset.Value)).OrderBy(asset => asset.Value, StringComparer.OrdinalIgnoreCase)];
         }
     }
 
@@ -59,20 +75,43 @@ public sealed class AssetDatabase
         _pathById.Clear();
         _idByPath.Clear();
         _scanned = true;
-        Scan(ProjectRoot);
+        if (OverlayRoot is { } overlay && Directory.Exists(overlay)) Scan(overlay, overlay);
+        Scan(ProjectRoot, ProjectRoot);
     }
 
-    private void Scan(string folder)
+    private void Scan(string root, string folder)
     {
         foreach (var file in Directory.EnumerateFiles(folder, "*" + UidExtension))
         {
             var asset = file[..^UidExtension.Length];
-            if (File.Exists(asset) && AssetId.TryParse(File.ReadAllText(file), out var id)) Remember(id, RelativeToRoot(asset));
+            if (File.Exists(asset) && ReadId(file) is { } id) Remember(id, Path.GetRelativePath(root, asset).Replace(Path.DirectorySeparatorChar, Separator));
         }
         foreach (var inner in Directory.EnumerateDirectories(folder))
         {
             var name = Path.GetFileName(inner);
-            if (!name.StartsWith('.') && !BuiltFolders.Contains(name)) Scan(inner);
+            if (name.StartsWith('.') || BuiltFolders.Contains(name)) continue;
+            try
+            {
+                Scan(root, inner);
+            }
+            catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
+            {
+                // Moved away meanwhile, or not ours to read: the rest of the project is still known.
+            }
+        }
+    }
+
+    /// <summary>The id in a <c>.uid</c> file; null for one another program is writing or took away as it was found: the next
+    /// <see cref="Rescan"/> has it.</summary>
+    private static AssetId? ReadId(string file)
+    {
+        try
+        {
+            return AssetId.TryParse(File.ReadAllText(file), out var id) ? id : null;
+        }
+        catch (Exception busy) when (busy is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
@@ -82,8 +121,6 @@ public sealed class AssetDatabase
     {
         if (_pathById.TryAdd(id, relative)) _idByPath.TryAdd(relative, id);
     }
-
-    private string RelativeToRoot(string file) => Path.GetRelativePath(ProjectRoot, file).Replace(Path.DirectorySeparatorChar, Separator);
 
     private static string WithoutScheme(string path) =>
         path.StartsWith(ProjectScheme, StringComparison.Ordinal) ? path[ProjectScheme.Length..] : path;
@@ -165,7 +202,9 @@ public sealed class AssetDatabase
     {
         string? relative;
         lock (_guard) relative = _parts.ContainsKey(id) ? null : FilePathOf(id);
-        return relative is null ? null : Path.Combine(ProjectRoot, relative.Replace(Separator, Path.DirectorySeparatorChar));
+        if (relative is null) return null;
+        var native = relative.Replace(Separator, Path.DirectorySeparatorChar);
+        return OverlayRoot is { } overlay && Path.Combine(overlay, native) is var laidOver && File.Exists(laidOver) ? laidOver : Path.Combine(ProjectRoot, native);
     }
 
     /// <summary>The id of the asset at a <c>res://</c> path or a path from the root, for code and the console; a

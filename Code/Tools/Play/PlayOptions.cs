@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace Fluxion.Play;
+
+/// <summary>What is played, and how.</summary>
+public sealed class PlayOptions
+{
+    /// <summary>The project's folder. Nothing in it is written but what a build makes (<c>bin</c> and <c>obj</c>).</summary>
+    public required string ProjectFolder { get; init; }
+
+    /// <summary>The project of the game, from the project's folder.</summary>
+    public string GameProject { get; init; } = "Game/Game.csproj";
+
+    /// <summary>The scene it starts in, <c>res://levels/two.json</c> or <c>uid://…</c>; null is the project's main one.</summary>
+    public string? Scene { get; init; }
+
+    /// <summary>A folder laid over the project's, with what is changed and not saved: <c>levels/two.json</c> in it is
+    /// played instead of the project's. Null for none.</summary>
+    public string? OverlayFolder { get; init; }
+
+    /// <summary>Release runs at the game's full speed, and leaves the Debug build to the programmer's own tools.</summary>
+    public string Configuration { get; init; } = "Release";
+
+    /// <summary>Whether the game is built first; without it the last build is played.</summary>
+    public bool Build { get; init; } = true;
+
+    /// <summary>Further arguments of the game: <c>--size 1280x720</c>, <c>--user FOLDER</c>.</summary>
+    public IReadOnlyList<string> Arguments { get; init; } = [];
+
+    /// <summary>Set for the build and for the game over what this program has.</summary>
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>How long a game asked to stop has before it is ended by force.</summary>
+    public TimeSpan StopTime { get; init; } = TimeSpan.FromSeconds(3);
+}

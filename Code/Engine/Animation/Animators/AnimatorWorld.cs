@@ -325,6 +325,8 @@ public sealed class AnimateAnimators : AnimatingSystem
 /// found as it is first played, not here.</summary>
 public sealed class AnimatorControllerLoader : ResourceLoader<AnimatorController, AnimatorController>
 {
+    public override IReadOnlyList<string> Endings => [AnimatorController.Extension];
+
     protected override AnimatorController Decode(byte[] bytes, string path) => AnimatorFile.Read(bytes, path);
 
     protected override AnimatorController Create(AnimatorController decoded, string path) => decoded;

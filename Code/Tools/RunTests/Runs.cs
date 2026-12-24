@@ -57,6 +57,7 @@ sealed class Runs(string engine, string libraries)
         new("XR", "Fluxion.XRPlugin.Tests", 70, 3),
         new("Scripting", "Fluxion.ScriptingPlugin.Tests", 30),
         new("Animation", "Fluxion.Animation.Tests", 10),
+        new("Play", "Fluxion.Play.Tests", 20, 2),
         new("Plugin kernel", "Fluxion.Plugins.Kernel.Tests", 20, 2),
         new("Scene text", "Fluxion.SceneText.Tests", 10),
         new("Core", Core, 10),

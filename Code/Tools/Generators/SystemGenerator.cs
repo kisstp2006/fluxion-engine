@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Every class made from Fluxion.Core.World.GameSystem gets its phase and its
-// order written at compile time, from its RunIn, RunAfter and RunBefore
-// attributes, and handed to the engine by a module initializer: no reflection
+// order written at compile time, from its RunIn, RunAfter, RunBefore
+// and RunsStill attributes, and handed to the engine by a module initializer: no reflection
 // when the program runs, so it runs compiled ahead of time.
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -20,6 +20,7 @@ public sealed class SystemGenerator : IIncrementalGenerator
     private const string RunInName = "Fluxion.Core.World.RunInAttribute";
     private const string RunAfterName = "Fluxion.Core.World.RunAfterAttribute";
     private const string RunBeforeName = "Fluxion.Core.World.RunBeforeAttribute";
+    private const string RunsStillName = "Fluxion.Core.World.RunsStillAttribute";
     private const string World = "global::Fluxion.Core.World.";
     /// <summary>Phase.Update's value: where a system with no RunIn runs.</summary>
     private const int UpdatePhase = 3;
@@ -47,6 +48,7 @@ public sealed class SystemGenerator : IIncrementalGenerator
         if (Unreachable(type) is { } hidden) return new(typeName, null, $"{hidden} is private or protected; make it internal or public", where);
 
         int phase = UpdatePhase, band = 0, pause = 0;
+        var runsStill = false;
         var after = new List<string>();
         var before = new List<string>();
         foreach (var attribute in type.GetAttributes())
@@ -62,6 +64,7 @@ public sealed class SystemGenerator : IIncrementalGenerator
                 }
                 continue;
             }
+            runsStill |= name == RunsStillName;
             if (name != RunAfterName && name != RunBeforeName) continue;
             foreach (var argument in attribute.ConstructorArguments)
                 foreach (var value in argument.Kind == TypedConstantKind.Array ? argument.Values : ImmutableArray.Create(argument))
@@ -74,7 +77,7 @@ public sealed class SystemGenerator : IIncrementalGenerator
                 }
         }
         var description = $"new {World}SystemDescription(({World}Phase)({phase}), ({World}SystemBand)({band}), " +
-                          $"({World}PauseBehavior)({pause}), [{string.Join(", ", after)}], [{string.Join(", ", before)}])";
+                          $"({World}PauseBehavior)({pause}), [{string.Join(", ", after)}], [{string.Join(", ", before)}], {(runsStill ? "true" : "false")})";
         return new(typeName, description, null, where);
     }
 

@@ -16,7 +16,7 @@ sealed class TestRun
     /// <summary>Every group, in the order a run takes them.</summary>
     public static readonly string[] Groups =
     [
-        "cameras", "shader-names", "triangle-tree", "shaders", "meshlets", "simplifying", "materialx-import", "surface-reading", "graph", "starting",
+        "cameras", "primitives", "shader-names", "triangle-tree", "shaders", "meshlets", "simplifying", "materialx-import", "surface-reading", "graph", "starting",
         "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows", "gi",
         "gi-scenarios", "path-tracing", "cluster-levels", "placing", "editor-view", "letting-go", "readying", "streamed-levels", "streamed-pictures", "kept-on-disk", "pictures", "models", "avatar", "skin", "opengl",
     ];

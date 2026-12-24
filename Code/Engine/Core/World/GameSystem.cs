@@ -97,6 +97,12 @@ public sealed class RunBeforeAttribute(params Type[] systems) : Attribute
     public IReadOnlyList<Type> Systems { get; } = systems;
 }
 
+/// <summary>A system that only makes what is drawn out of what the components say (a shape's mesh, a skeleton's bones), so
+/// it also runs in a world that is looked at and not played: see <see cref="GameWorld.Look"/>. It must not change what a
+/// scene saves in a way that would build up from one look to the next.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class RunsStillAttribute : Attribute;
+
 /// <summary>A system that moves components' fields along animations: what plays by itself in a component (a sprite's
 /// frames) runs before every such system, so that what an animation says of it holds.
 /// <code>
@@ -104,8 +110,8 @@ public sealed class RunBeforeAttribute(params Type[] systems) : Attribute
 /// </code></summary>
 public abstract class AnimatingSystem : GameSystem;
 
-/// <summary>Where a system runs, as its attributes say.</summary>
-public sealed record SystemDescription(Phase Phase, SystemBand Band, PauseBehavior Pause, Type[] After, Type[] Before);
+/// <summary>Where a system runs, as its attributes say, and whether it runs in a still world (<see cref="RunsStillAttribute"/>).</summary>
+public sealed record SystemDescription(Phase Phase, SystemBand Band, PauseBehavior Pause, Type[] After, Type[] Before, bool RunsStill = false);
 
 /// <summary>Every system type's description, handed over by the module initializers Fluxion.Core.Generators writes:
 /// nothing is looked up by reflection, so it runs compiled ahead of time.</summary>

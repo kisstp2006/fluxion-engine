@@ -192,7 +192,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var view = from ?? View2D.Screen(target.Width, target.Height);
         if (world is not null && world.TryGetModule<Scene2D>(out var scene))
         {
-            if (_drawWorld.IsNone && clear is not null && scene.ClearColor is { } own) clear = own;
+            if (_drawWorld.IsNone && clear is not null && scene.Background is { } own) clear = own;
             if (from is null) view = scene.ViewOn(_drawWorld, target.Width, target.Height);
             time = (float)world.Time.Elapsed;
             var transforms = world.ModuleOrAdd<Transforms2D>();

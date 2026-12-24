@@ -409,6 +409,7 @@ public sealed class AnimateSprites2D : GameSystem
 
 /// <summary>Writes each animated sprite's frame into its <see cref="Sprite2D"/>, after the game's frame.</summary>
 [RunIn(Phase.Late, Band = SystemBand.EngineLast)]
+[RunsStill]
 public sealed class ShowAnimatedSprites2D : GameSystem
 {
     private Scene2D _scene = null!;

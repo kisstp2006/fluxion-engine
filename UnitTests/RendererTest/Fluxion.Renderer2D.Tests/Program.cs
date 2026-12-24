@@ -3,8 +3,10 @@
 // body a ray stops at; used cells and tile data; a tile's own shape turned with its cell; a crate standing on a tile
 // floor; tile sets read and written back; a map's tiles in a scene; and a frame of tiles taking no memory.
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Fluxion.Core.Application;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
@@ -315,6 +317,31 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     Check(crate.Get<Transform2D>().Value.Y > 20, "off the end, it falls");
 }
 
+// ---- What a scene gives the picture ------------------------------------------------------------
+
+{
+    using var application = Make(capture: true);
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var scene = world.Module<Scene2D>();
+    world.Spawn(new Background2D { Color = Color.Hex(0x2040C0) });
+    world.Spawn(new Background2D { Color = Color.Hex(0xC02020), Priority = -1 });
+    world.Spawn(Transform2D.At(0, 0), Sprite2D.Solid(Color.White, 40, 40));
+    application.RunFrame();
+    Check(scene.Background == Color.Hex(0x2040C0), "the background a scene has, the one of the highest priority");
+    scene.ClearColor = Color.Hex(0x204060);
+    Check(scene.Background == Color.Hex(0x204060), "and one set in code stands before it");
+    scene.ClearColor = null;
+    Check(application.Resources.EndingsOf(typeof(TextureId)).Contains(".png") && application.Resources.KindsOf("level.tileset").Single() == typeof(TileSet), "what a texture and a tile set are read from");
+
+    // An instance with tiles of its own: none of those its scene has are left under them.
+    string Cells(string place) => $"\"cells\": {{ \"{place}\": \"{Convert.ToBase64String(MemoryMarshal.AsBytes<TileCell>(Enumerable.Repeat(TileCell.At(0, 0, 0), TileChunk.CellCount).ToArray()))}\" }}";
+    File.WriteAllText(Path.Combine(folder, "level.json"), $$"""{ "fluxion_scene": 3, "entities": [{ "uuid": "11111111-1111-4111-8111-111111111111", "name": "map", "Transform2D": {}, "TileMap": {}, {{Cells("0,0")}} }] }""");
+    Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [{ "uuid": "22222222-2222-4222-8222-222222222222", "name": "other map", "instance": "res://level.json", {{Cells("2,0")}} }] }"""), new SceneLoadOptions { Files = application.Files, Resources = application.Resources });
+    var map = world.FindByName("other map");
+    Check(map.TileAt(33, 1).Has(TileFlags.Present) && map.TileAt(1, 1).IsEmpty, "an instance has its own tiles and no more");
+}
+
 // ---- What a 2D scene names ---------------------------------------------------------------------
 
 {
@@ -328,6 +355,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     var graphics = application.Plugins.Service<Graphics2D>();
     var assets = application.Files.Assets;
     var sheet = assets.EnsureId("res://art/sheet.png");
+    Check(application.Resources.ListAssets(typeof(TextureId)).Single() is { Path: "art/sheet.png" } listed && listed.Id == sheet, "the assets a texture can be read from");
     var letters = assets.EnsureId("res://art/letters.ttf");
 
     // A set of frames goes to a file and comes back, and what no file can say is left out of it.
