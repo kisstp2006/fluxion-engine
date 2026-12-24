@@ -40,6 +40,20 @@ internal struct SpriteInstance
     }
 }
 
+/// <summary>Quads gathered after each other with one rank, as a map's tiles and a label's letters are: sorted and drawn
+/// together. Their source is a texture of the world's, or a font's atlas when negative. They are in the frame's own
+/// buffer or in one of the <see cref="KeptTiles"/>, where those of a chunk that is <see cref="KeptTiles.Settle">settling</see>
+/// go next.</summary>
+internal struct SpriteRun
+{
+    public UInt128 Rank;
+    public int First, Count, Source, Buffer, Settling;
+    public SpriteBlend Blend;
+
+    /// <summary>Whether the quads of <paramref name="next"/> lie right after these.</summary>
+    public readonly bool IsBefore(in SpriteRun next) => Buffer == next.Buffer && First + Count == next.First;
+}
+
 /// <summary>The frame's numbers every 2D shader reads.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct FrameBlock
@@ -70,15 +84,6 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private const int RankBytes = 11;
     private const int Radix = 256;
 
-    /// <summary>Quads gathered after each other with one rank, as a map's tiles and a label's letters are: sorted and drawn
-    /// together. Their source is a texture of the world's, or a font's atlas when negative.</summary>
-    private struct Run
-    {
-        public UInt128 Rank;
-        public int First, Count, Source;
-        public SpriteBlend Blend;
-    }
-
     private readonly Graphics2D _library;
     private readonly Device _device;
     private readonly CommandList _commands = new(InitialCommands);
@@ -90,12 +95,14 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
 
     private SpriteInstance[] _instances = new SpriteInstance[FirstRoom];
     private SpriteInstance[] _sortedInstances = new SpriteInstance[FirstRoom];
-    private Run[] _runs = new Run[FirstRoom];
-    private Run[] _sortedRuns = new Run[FirstRoom];
+    private SpriteRun[] _runs = new SpriteRun[FirstRoom];
+    private SpriteRun[] _sortedRuns = new SpriteRun[FirstRoom];
     private readonly int[] _counts = new int[Radix];
-    private int _count, _runCount;
+    private int _count, _runCount, _keptCount;
     private int _culled;
     private int _chunksDrawn, _chunksCulled;
+
+    private readonly KeptTiles _keptTiles;
 
     /// <summary>The labels laid out, of every world drawn: two worlds' labels may have one id.</summary>
     private readonly Dictionary<Entity, LaidText> _laid = [];
@@ -109,6 +116,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         _library = library;
         _device = graphics.Device;
+        _keptTiles = new KeptTiles(_device);
         var (plain, plainModule) = graphics.CreateShader(GraphicsDevice.ReadShader(typeof(SpriteRenderer).Assembly, ShaderResource), "sprites");
         var (multiply, multiplyModule) = graphics.CreateShader(GraphicsDevice.ReadShader(typeof(SpriteRenderer).Assembly, MultiplyShaderResource), "multiplied sprites");
         (_plain, _multiply) = (plain, multiply);
@@ -128,7 +136,13 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     /// <summary>What the last frame drew.</summary>
     public SpriteRendererStats Stats { get; private set; }
 
-    /// <summary>The last frame's quads in the order they were drawn.</summary>
+    /// <summary>Whether tiles that stay as they are stay on the card; off only for a test that looks at every quad.</summary>
+    internal bool KeepsTiles { get; set; } = true;
+
+    /// <summary>How many of the last frame's tiles were on the card already.</summary>
+    internal int KeptDrawn => _keptCount;
+
+    /// <summary>The last frame's quads in the order they were drawn, without those kept on the card.</summary>
     internal ReadOnlySpan<SpriteInstance> LastDrawn => _sortedInstances.AsSpan(0, _count);
 
     /// <summary>Finds the render texture named by a sprite's ViewTexture component.</summary>
@@ -154,7 +168,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     /// <summary>The main world of <paramref name="world"/> is drawn next, without the separate ones in it.</summary>
     private void BeginMain(GameWorld? world)
     {
-        _frameNumber++;
+        _keptTiles.BeginFrame(++_frameNumber);
         _drawWorld = Entity.None;
         _hasSeparateWorlds = world is not null && HasSeparateWorlds(world);
     }
@@ -184,7 +198,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private void DrawWorld(GameWorld? world, in RenderTarget target, View2D? from = null)
     {
         var clear = target.Clear;
-        _count = _runCount = _culled = _chunksDrawn = _chunksCulled = 0;
+        _count = _runCount = _keptCount = _culled = _chunksDrawn = _chunksCulled = 0;
         var time = 0f;
         var view = from ?? View2D.Screen(target.Width, target.Height);
         if (world is not null && world.TryGetModule<Scene2D>(out var scene))
@@ -199,6 +213,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             GatherText(world, transforms, view, alpha);
             Forget();
             Sort();
+            if (_keptTiles.HasSettling) _keptTiles.Keep(_sortedRuns.AsSpan(0, _runCount), _sortedInstances, _instances);
             Upload();
         }
         for (var index = 0; index < _library.Fonts.Count; index++) _library.Fonts.At(index)?.Upload();
@@ -206,10 +221,10 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var pass = (target with { Clear = clear }).Pass();
         _commands.Clear();
         _commands.BeginPass(pass);
-        var draws = _count > 0 ? Record(view, target.Width, target.Height, time) : 0;
+        var draws = _runCount > 0 ? Record(view, target.Width, target.Height, time) : 0;
         _commands.EndPass();
         _device.Submit(_commands);
-        Stats = new SpriteRendererStats(_count, _culled, draws, _chunksDrawn, _chunksCulled);
+        Stats = new SpriteRendererStats(_count + _keptCount, _culled, draws, _chunksDrawn, _chunksCulled);
     }
 
     private void GatherSprites(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
@@ -287,6 +302,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var tint = new Vector4(map.Tint.R, map.Tint.G, map.Tint.B, map.Tint.A);
                 var white = RankOf(map.SortLayer, map.SortOrder, SpriteBlend.Alpha, 0);
                 var (sheet, sheetSource, rank) = (default(TileSheet), -1, white);
+                var look = new TileLook(set?.SheetsVersion(textures) ?? 0, origin, across, down, tint);
                 foreach (var held in tiles)
                 {
                     var centre = origin + across * (held.X * TileChunk.Side + TileChunk.Side / 2f) + down * (held.Y * TileChunk.Side + TileChunk.Side / 2f);
@@ -296,6 +312,15 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                         continue;
                     }
                     _chunksDrawn++;
+                    var settling = 0;
+                    if (KeepsTiles)
+                    {
+                        var kept = _keptTiles.Find(held, look);
+                        foreach (ref readonly var piece in CollectionsMarshal.AsSpan(kept.Pieces))
+                            AddKept(piece, RankOf(map.SortLayer, map.SortOrder, SpriteBlend.Alpha, (uint)piece.Source));
+                        if (kept.Pieces.Count > 0) continue;
+                        settling = _keptTiles.Settle(kept);
+                    }
                     // The middle of the chunk's first cell, so a turned quad turns about its own.
                     var first = origin + across * (held.X * TileChunk.Side + 0.5f) + down * (held.Y * TileChunk.Side + 0.5f);
                     var cells = held.Cells;
@@ -318,7 +343,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                                 Place = new(corner.X, corner.Y, edge.X, edge.Y), Shape = new(side.X, side.Y, 0, 0), Tint = tint,
                                 Region = new(region.U0, region.V0, region.U1, region.V1),
                             },
-                            rank, (int)sheet.Texture.Index, SpriteBlend.Alpha);
+                            rank, (int)sheet.Texture.Index, SpriteBlend.Alpha, settling);
                     }
                 }
             }
@@ -397,7 +422,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void Add(in SpriteInstance instance, UInt128 rank, int source, SpriteBlend blend)
+    private void Add(in SpriteInstance instance, UInt128 rank, int source, SpriteBlend blend, int settling = 0)
     {
         if (_count == _instances.Length) Grow();
         _instances[_count] = instance;
@@ -405,14 +430,33 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         {
             ref var last = ref _runs[_runCount - 1];
             // The blend is part of the rank, but a font's number may be a texture's too.
-            if (last.Rank == rank && last.Source == source)
+            if (last.Rank == rank && last.Source == source && last.Settling == settling && last.Buffer == KeptTiles.FrameBuffer)
             {
                 last.Count++;
                 _count++;
                 return;
             }
         }
-        _runs[_runCount++] = new Run { Rank = rank, First = _count++, Count = 1, Source = source, Blend = blend };
+        if (_runCount == _runs.Length) GrowRuns();
+        _runs[_runCount++] = new SpriteRun { Rank = rank, First = _count++, Count = 1, Source = source, Blend = blend, Settling = settling };
+    }
+
+    /// <summary>Has tiles that are on the card drawn from there.</summary>
+    private void AddKept(in TilePiece piece, UInt128 rank)
+    {
+        _keptCount += piece.Count;
+        var run = new SpriteRun { Rank = rank, First = piece.First, Count = piece.Count, Source = piece.Source, Buffer = piece.Buffer, Blend = SpriteBlend.Alpha };
+        if (_runCount > 0)
+        {
+            ref var last = ref _runs[_runCount - 1];
+            if (last.Rank == rank && last.IsBefore(run))
+            {
+                last.Count += run.Count;
+                return;
+            }
+        }
+        if (_runCount == _runs.Length) GrowRuns();
+        _runs[_runCount++] = run;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -420,9 +464,14 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         var room = _instances.Length * 2;
         Array.Resize(ref _instances, room);
-        Array.Resize(ref _runs, room);
         _sortedInstances = new SpriteInstance[room];
-        _sortedRuns = new Run[room];
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowRuns()
+    {
+        Array.Resize(ref _runs, _runs.Length * 2);
+        _sortedRuns = new SpriteRun[_runs.Length];
     }
 
     /// <summary>Back to front: the layer, then the order, then the blend and the texture, each run of them kept in the
@@ -468,6 +517,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var placed = 0;
         foreach (ref var run in _sortedRuns.AsSpan(0, _runCount))
         {
+            if (run.Buffer != KeptTiles.FrameBuffer) continue;
             _instances.AsSpan(run.First, run.Count).CopyTo(_sortedInstances.AsSpan(placed));
             run.First = placed;
             placed += run.Count;
@@ -508,7 +558,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         {
             var drawn = _sortedRuns[next++];
             // Runs apart only in their order are still one draw.
-            for (; next < _runCount && _sortedRuns[next].Source == drawn.Source && _sortedRuns[next].Blend == drawn.Blend; next++)
+            for (; next < _runCount && _sortedRuns[next].Source == drawn.Source && _sortedRuns[next].Blend == drawn.Blend && drawn.IsBefore(_sortedRuns[next]); next++)
                 drawn.Count += _sortedRuns[next].Count;
             if ((int)drawn.Blend != blend)
             {
@@ -521,7 +571,8 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 _commands.SetTexture(TextureSlot, texture.Gpu, texture.Sampler);
             }
             else if (fonts.FaceOf(new FontId((uint)-drawn.Source)) is { } face) _commands.SetTexture(TextureSlot, face.Texture, linear);
-            _commands.SetVertexBuffer(1, _instanceBuffer, (uint)(drawn.First * SpriteInstance.Size));
+            var buffer = drawn.Buffer == KeptTiles.FrameBuffer ? _instanceBuffer : _keptTiles[drawn.Buffer];
+            _commands.SetVertexBuffer(1, buffer, (uint)(drawn.First * SpriteInstance.Size));
             _commands.Draw(QuadCorners, (uint)drawn.Count);
             draws++;
         }
@@ -560,5 +611,6 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _device.Destroy(_quad);
         _device.Destroy(_frame);
         _device.Destroy(_instanceBuffer);
+        _keptTiles.Dispose();
     }
 }
