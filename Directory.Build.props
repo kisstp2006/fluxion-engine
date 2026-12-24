@@ -1,0 +1,7 @@
+<Project>
+  <!-- For every project of the engine. The commit stays out of what is built: with it in each assembly, one commit would have
+       the whole engine compiled again before the next game could be played. -->
+  <PropertyGroup>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>
