@@ -373,6 +373,9 @@ internal static partial class Program
         GeneratedAssets();
         PlayerSettingsFile();
         Saves();
+        PlacesInTheWorld();
+        ScriptsByType();
+        ScenesMadeReady();
         ResourcesLoaded();
         ResourcesInTheBackground();
         PluginsRegistered();

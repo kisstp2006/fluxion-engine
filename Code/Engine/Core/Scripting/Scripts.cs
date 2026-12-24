@@ -102,6 +102,27 @@ public sealed partial class Scripts : WorldModule
         return null;
     }
 
+    /// <summary>The first script of its type in the world, the earliest added; null for none.</summary>
+    internal TScript? First<TScript>() where TScript : Script
+    {
+        TScript? first = null;
+        foreach (var onEntity in _byEntity.Values)
+            foreach (var script in onEntity)
+                if (script is TScript found && !script.Stopped && (first is null || script.Order < first.Order)) first = found;
+        return first;
+    }
+
+    /// <summary>Every script of its type in the world, in the order they were added.</summary>
+    internal IReadOnlyList<TScript> All<TScript>() where TScript : Script
+    {
+        var all = new List<TScript>();
+        foreach (var onEntity in _byEntity.Values)
+            foreach (var script in onEntity)
+                if (script is TScript found && !script.Stopped) all.Add(found);
+        all.Sort(static (one, other) => one.Order.CompareTo(other.Order));
+        return all;
+    }
+
     internal IReadOnlyList<Script> On(Entity entity) =>
         _byEntity.TryGetValue(entity.Id, out var onEntity) ? onEntity.AsReadOnly() : [];
 
