@@ -20,10 +20,10 @@ public sealed class SceneEntity
     /// <summary>What the last change did, and to which text.</summary>
     private (WeakReference<byte[]> Text, int Length, SceneEntityChange What)? _lastChange;
 
-    internal SceneEntity(Guid key, ReadOnlyMemory<byte> text)
+    internal SceneEntity(Guid key, ReadOnlyMemory<byte> text, Guid[]? named = null)
     {
         Key = key;
-        _text = text;
+        (_text, _named) = (text, named);
     }
 
     /// <summary>The entity's UUID. One that has none, or one an entity before it has already, goes by a key made from its

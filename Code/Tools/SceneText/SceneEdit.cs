@@ -125,7 +125,8 @@ public sealed partial class SceneEdit : IDisposable
         }
         for (var index = _file.Entities.Count - 1; index >= 0; index--)
             if (deleted.Contains(_file.Entities[index])) TakeOut(index);
-        foreach (var each in _file.Entities) Rewrite(each, WithReferences(each, uuid => gone.Contains(uuid) ? "null"u8.ToArray() : null));
+        foreach (var each in _file.Entities)
+            if (each.Names(gone) || each.Parent is { } parent && gone.Contains(parent)) Rewrite(each, WithReferences(each, uuid => gone.Contains(uuid) ? "null"u8.ToArray() : null));
     }
 
     /// <summary>Hangs an entity from another, or from nothing, behind its child <paramref name="after"/>, or first when
@@ -388,9 +389,13 @@ public sealed partial class SceneEdit : IDisposable
     private List<SceneListCut> ListCuts()
     {
         if (_listBefore is null) return [];
-        var now = _file.Entities.Index().ToDictionary(each => each.Item, each => each.Index);
-        var before = _listBefore.Index().ToDictionary(each => each.Item, each => each.Index);
-        var hasMoved = !_listBefore.Where(now.ContainsKey).SequenceEqual(_file.Entities.Where(before.ContainsKey));
+        // What stands as it did at the start and at the end of the list, which is most of it, is not looked at closely.
+        var (list, start, end) = (_file.Entities, 0, 0);
+        var shorter = Math.Min(list.Count, _listBefore.Length);
+        while (start < shorter && list[start] == _listBefore[start]) start++;
+        while (end < shorter - start && list[list.Count - 1 - end] == _listBefore[_listBefore.Length - 1 - end]) end++;
+        var (now, before) = (Places(list, start, list.Count - end), Places(_listBefore, start, _listBefore.Length - end));
+        var hasMoved = !before.Keys.Where(now.ContainsKey).SequenceEqual(now.Keys.Where(before.ContainsKey));
         var cuts = new List<SceneListCut>();
         foreach (var (entity, from) in before)
             if (!now.TryGetValue(entity, out var to)) cuts.Add(new(entity, from, -1));
@@ -398,5 +403,12 @@ public sealed partial class SceneEdit : IDisposable
         foreach (var (entity, to) in now)
             if (!before.ContainsKey(entity)) cuts.Add(new(entity, -1, to));
         return cuts;
+
+        static OrderedDictionary<SceneEntity, int> Places(IReadOnlyList<SceneEntity> list, int from, int to)
+        {
+            var places = new OrderedDictionary<SceneEntity, int>();
+            for (; from < to; from++) places.Add(list[from], from);
+            return places;
+        }
     }
 }
