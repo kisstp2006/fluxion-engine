@@ -46,7 +46,10 @@ sealed class RandomEdits(SceneFile file, int seed)
             case 5 or 6 when entity is not null && PathIn(entity, mayBeNew: false) is { } path:
                 Remove(edit, entity, path);
                 break;
-            case 1 or > 6 when entity is not null && PathIn(entity, mayBeNew: true) is { } path:
+            case 7 when entity is not null && PathIn(entity, mayBeNew: false) is { } path:
+                MoveItemOrRename(edit, entity, path);
+                break;
+            case 1 or > 7 when entity is not null && PathIn(entity, mayBeNew: true) is { } path:
                 Set(edit, entity, path, Any(Values));
                 break;
         }
@@ -75,6 +78,30 @@ sealed class RandomEdits(SceneFile file, int seed)
         else ((JsonObject)holder).Remove(name);
         edit.Remove(entity.Key, path);
         Same(entity, wanted, $"{path} removed");
+    }
+
+    private void MoveItemOrRename(SceneEdit edit, SceneEntity entity, string path)
+    {
+        var wanted = AsNode(entity);
+        var (holder, name) = Holder(wanted, path);
+        if (holder is JsonArray list)
+        {
+            var (from, to) = (int.Parse(name), _random.Next(list.Count));
+            var item = list[from];
+            list.RemoveAt(from);
+            list.Insert(to, item);
+            edit.MoveItem(entity.Key, path[..path.LastIndexOf('/')], from, to);
+        }
+        else
+        {
+            var newKey = Any(NewNames);
+            if (holder[newKey] is not null || ((JsonObject)holder).ContainsKey(newKey)) return;
+            var value = holder[name];
+            ((JsonObject)holder).Remove(name);
+            holder[newKey] = value;
+            edit.RenameKey(entity.Key, path, newKey);
+        }
+        Same(entity, wanted, $"{path} moved or renamed");
     }
 
     private void Add(SceneEdit edit)
