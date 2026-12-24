@@ -6,7 +6,7 @@ using Fluxion.Rhi;
 namespace Fluxion.Plugins.XR;
 
 /// <summary>The darkened edge of the view while the player is moved without walking (<see cref="XrTracking3D.Vignette"/>),
-/// laid over the eyes' pictures.</summary>
+/// and the dark over all of it (<see cref="XrTracking3D.Fade"/>), laid over the eyes' pictures.</summary>
 internal sealed class XrVignette : IDisposable
 {
     /// <summary>Where the dark is full, in degrees from straight ahead, at the least and at the most vignette, and over how
@@ -19,12 +19,12 @@ internal sealed class XrVignette : IDisposable
     /// <summary>One for each eye, whose blocks are both read by the same frame.</summary>
     private readonly XrPicture<Block>[] _eyes = [new("vignette", over: true), new("vignette", over: true)];
 
-    public void Draw(GraphicsDevice graphics, XrHeadset headset, float strength)
+    public void Draw(GraphicsDevice graphics, XrHeadset headset, float strength, float fade)
     {
-        strength = Math.Clamp(strength, 0, 1);
-        if (strength == 0) return;
+        (strength, fade) = (Math.Clamp(strength, 0, 1), Math.Clamp(fade, 0, 1));
+        if (strength == 0 && fade == 0) return;
         var full = float.DegreesToRadians(float.Lerp(WidestOpening, NarrowestOpening, strength));
-        var opening = new Vector4(MathF.Tan(full - float.DegreesToRadians(Fade)), MathF.Tan(full), Math.Min(strength / BlackFrom, 1), 0);
+        var opening = new Vector4(MathF.Tan(full - float.DegreesToRadians(Fade)), MathF.Tan(full), Math.Min(strength / BlackFrom, 1), fade);
         _commands.Clear();
         for (var eye = 0; eye < XrHeadset.EyeCount; eye++)
         {

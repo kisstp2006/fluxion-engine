@@ -985,6 +985,12 @@ using (var run = WithHeadset())
     var tunnel = Look();
     Check(bare[0] == bare[1] && bare[0].Item1 > 0, $"without a vignette the view is bright to its edges: {bare[0]} and {bare[1]}");
     Check(tunnel[0] == bare[0] && tunnel[1] is (0, 0, 0, _), $"with one the middle stays and the edge is black: {tunnel[0]} and {tunnel[1]}");
+    (tracking.Vignette, tracking.Fade) = (0, 0.5f);
+    var dimmed = Look();
+    Check(dimmed[0] == dimmed[1] && dimmed[0].Item1 > 0 && dimmed[0].Item1 < bare[0].Item1, $"a fade by half dims all of it: {dimmed[0]} and {dimmed[1]}");
+    tracking.Fade = 1;
+    var dark = Look();
+    Check(dark[0] is (0, 0, 0, _) && dark[1] is (0, 0, 0, _), $"and a whole one leaves nothing to see: {dark[0]} and {dark[1]}");
 }
 
 // ---- ThePlayerMoves ------------------------------------------------------------------------------
@@ -1122,6 +1128,282 @@ using (var run = WithHeadset(interaction))
     RunFrames(run.Application, StartingFrames);
     Check(!ball.Has<XrHeld3D>() && speed == thrown && ball.Get<RigidBody3D>().Value is { GravityScale: 1, LinearVelocity.Z: < -4 },
           $"an opened hand throws it with its own speed: {speed}, then {ball.Get<RigidBody3D>().Value.LinearVelocity}");
+}
+
+// ---- ABodyOfTheGamesCarriesThePlayer -------------------------------------------------------------
+
+// A floor, and the game's own character on it, 1.8 m tall to the player, with a play space of any scale that stands
+// elsewhere until the body carries it. Nothing draws the world: these are many frames, and none is looked at.
+(Entity Origin, Entity Body, GameWorld World) CarriedPlayground(HeadsetRun run, float scale, XrLocomotion3D rules, Vector3? head = null)
+{
+    var world = run.World;
+    world.Spawn(Transform3D.At(0, -0.5f, 0), Collider3D.Box(new Vector3(200, 0.5f, 200)));
+    var body = world.Spawn(Transform3D.At(0, 0.9f * scale, 0), new CharacterBody3D { MaxStepHeight = 0.3f * scale }, Collider3D.Capsule(0.25f * scale, 1.8f * scale));
+    var origin = world.Spawn(Transform3D.At(3, 1, 3) with { Scale = new Vector3(scale) }, new XrOrigin3D { Floor = XrFloor.Standing }, rules with { Body = body.Id });
+    run.Simulated.Head = Yawed(head ?? new Vector3(0.5f, 1.7f, 0), 0);
+    RunFrames(run.Application, FocusedFrames);
+    return (origin, body, world);
+}
+
+const float Slight = 0.02f;
+foreach (var scale in (float[])[1, 2.25f])
+{
+    var near = Slight * scale;
+    using (var run = WithHeadset(interaction))
+    {
+        var head = new Vector3(0.5f, 1.7f, 0);
+        var (origin, body, world) = CarriedPlayground(run, scale, new XrLocomotion3D { Moving = XrMoving.Walk });
+        var tracking = world.Module<XrTracking3D>();
+        Vector3 Head() => Placed(origin).Apply(tracking.Head.Position);
+        float Apart() => ((Head() - Placed(body).Position) with { Y = 0 }).Length();
+        void Look(Vector3 at, float degrees = 0) => run.Simulated.Head = Yawed(head = at, degrees);
+        // A walk about the room, as a person walks: a little each frame.
+        void WalkInRoom(Vector3 to, int frames = 30)
+        {
+            var from = head;
+            for (var frame = 1; frame <= frames; frame++)
+            {
+                Look(Vector3.Lerp(from, to, (float)frame / frames));
+                RunFrames(run.Application, OneFrame);
+            }
+        }
+        ref Collider3D Shape() => ref body.Get<Collider3D>().Value;
+
+        Check(Apart() < near && MathF.Abs(Placed(origin).Position.Y) < near, $"x{scale}: the player begins where the body stands: {Head()}, {Placed(origin).Position}");
+        Check(body.Get<CharacterBody3D>().Value.OnFloor && tracking.Fade == 0, "on its floor, seeing");
+
+        // The stick, by the head and by the hand.
+        run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+        RunFrames(run.Application, StartingFrames);
+        var (from, began) = (Placed(body).Position, world.Time.Elapsed);
+        RunFrames(run.Application, SteadyFrames);
+        var went = (Placed(body).Position - from) / (float)(world.Time.Elapsed - began);
+        Check(Vector3.Distance(went, new Vector3(0, 0, -2 * scale)) < near, $"the stick walks the body where the head looks, in the player's own metres: {went}");
+        Check(Apart() < near && tracking.Vignette > 0, $"and the play space goes with it: {Apart()}");
+        Look(head, 90);
+        RunFrames(run.Application, StartingFrames);
+        from = Placed(body).Position;
+        RunFrames(run.Application, SteadyFrames);
+        Check(Placed(body).Position.X < from.X - 0.2f * scale && MathF.Abs(Placed(body).Position.Z - from.Z) < near, $"a head turned left walks left: {Placed(body).Position - from}");
+        origin.Get<XrLocomotion3D>().Value.WalkingWay = XrWalkingWay.Hand;
+        var hand = Yawed(new Vector3(0.3f, 1.2f, -0.3f), -90);
+        run.Simulated.SetHand(left: true, hand, hand);
+        RunFrames(run.Application, StartingFrames);
+        from = Placed(body).Position;
+        RunFrames(run.Application, SteadyFrames);
+        Check(Placed(body).Position.X > from.X + 0.2f * scale && MathF.Abs(Placed(body).Position.Z - from.Z) < near, $"or the hand that points right walks right: {Placed(body).Position - from}");
+        run.Simulated.SetInput(LeftStick, default(Vector2));
+        Look(head);
+        RunFrames(run.Application, SteadyFrames);
+
+        // Walking about the room.
+        var (rigFrom, bodyFrom) = (Placed(origin).Position, Placed(body).Position);
+        WalkInRoom(new Vector3(0.5f, 1.7f, 0.8f));
+        Check(Vector3.Distance(Placed(body).Position - bodyFrom, new Vector3(0, 0, 0.8f * scale)) < near, $"the body follows the head about the room: {Placed(body).Position - bodyFrom}");
+        Check(Vector3.Distance(Placed(origin).Position, rigFrom) < near, $"and the play space stays: {Placed(origin).Position - rigFrom}");
+
+        // Turning, about a head that is not in the middle of its room.
+        run.Simulated.SetInput(RightStick, new Vector2(1, 0));
+        var (headFrom, stood) = (Head(), Placed(body).Position);
+        RunFrames(run.Application, SteadyFrames);
+        Check(Vector3.Distance(Placed(origin).Forward, Vector3.Normalize(new Vector3(1, 0, -1))) < 1e-3f, $"the stick turns the player: {Placed(origin).Forward}");
+        Check(Vector3.Distance(Head(), headFrom) < near && Vector3.Distance(Placed(body).Position, stood) < near, $"about the head: {Head() - headFrom}, {Placed(body).Position - stood}");
+        run.Simulated.SetInput(RightStick, default(Vector2));
+        RunFrames(run.Application, StartingFrames);
+        run.Simulated.SetInput(RightStick, new Vector2(-1, 0));
+        RunFrames(run.Application, StartingFrames);
+        run.Simulated.SetInput(RightStick, default(Vector2));
+        RunFrames(run.Application, StartingFrames);
+        Check(Vector3.Distance(Placed(origin).Forward, -Vector3.UnitZ) < 1e-3f, "and back");
+
+        // A thin wall, half a metre from the player's middle: the body cannot be carried through it by a head that can.
+        var wallAt = Placed(body).Position.Z - 0.5f * scale;
+        var wall = world.Spawn(Transform3D.At(Placed(body).Position.X, 2 * scale, wallAt - 0.05f), Collider3D.Box(new Vector3(20, 2 * scale, 0.05f)));
+        RunFrames(run.Application, StartingFrames);
+        var inRoom = head;
+        WalkInRoom(inRoom - new Vector3(0, 0, 0.35f));
+        Check(tracking.Fade == 0 && Head().Z > wallAt + 0.1f * scale, $"a head before a wall sees: {tracking.Fade}");
+        WalkInRoom(inRoom - new Vector3(0, 0, 0.45f));
+        Check(tracking.Fade is > 0.3f and < 0.7f, $"one that leans into it sees less: {tracking.Fade}");
+        WalkInRoom(inRoom - new Vector3(0, 0, 1.5f));
+        var gap = (Placed(body).Position.Z - wallAt) / scale;
+        Check(gap is > 0.24f and < 0.28f && Head().Z < wallAt - 0.5f * scale, $"the body stays on its side of a wall the head goes through: {gap}");
+        Check(tracking.Fade == 1, $"and the view is dark: {tracking.Fade}");
+        run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+        RunFrames(run.Application, FocusedFrames);
+        run.Simulated.SetInput(LeftStick, default(Vector2));
+        Check((Placed(body).Position.Z - wallAt) / scale > 0.24f, "nor does the stick push it through");
+        WalkInRoom(inRoom);
+        RunFrames(run.Application, 20);
+        Check(tracking.Fade == 0 && Apart() < near, $"back on this side the player sees and the body is under them: {tracking.Fade}, {Apart()}");
+        wall.Despawn();
+
+        // Crouching, under a beam too low to stand under.
+        Check(MathF.Abs(Shape().Height - 1.8f * scale) < near, $"the body is as tall as the player stands: {Shape().Height / scale}");
+        WalkInRoom(head with { Y = 1.0f });
+        var feet = Placed(body).Position.Y + Shape().Offset.Y - Shape().Height / 2;
+        Check(MathF.Abs(Shape().Height / scale - 1.1f) < 0.06f && MathF.Abs(feet) < near, $"and as they crouch: {Shape().Height / scale}, feet at {feet}");
+        Check(MathF.Abs(Head().Y - 1.0f * scale) < near && tracking.Fade == 0, $"with their eyes where they hold them: {Head().Y / scale}");
+        var beam = world.Spawn(Transform3D.At(Placed(body).Position with { Y = 1.8f * scale }), Collider3D.Box(new Vector3(20, 0.5f * scale, 0.5f * scale)));
+        RunFrames(run.Application, StartingFrames);
+        WalkInRoom(head with { Y = 1.5f });
+        Check(Shape().Height / scale is > 1.1f and < 1.31f, $"it rises no higher than there is room: {Shape().Height / scale}");
+        Check(tracking.Fade == 1, $"and a head in the beam sees nothing: {tracking.Fade}");
+        WalkInRoom(head with { Y = 1.0f });
+        beam.Despawn();
+        WalkInRoom(head with { Y = 1.7f });
+        RunFrames(run.Application, 20);
+        Check(MathF.Abs(Shape().Height - 1.8f * scale) < near && tracking.Fade == 0, $"it stands up again: {Shape().Height / scale}, {tracking.Fade}");
+
+        // A jump is the game's: a speed upward.
+        body.Get<CharacterBody3D>().Value.Velocity.Y = 3;
+        RunFrames(run.Application, SteadyFrames);
+        Check(Placed(origin).Position.Y > 0.2f && MathF.Abs(Placed(body).Position.Y - 0.9f * scale - Placed(origin).Position.Y) < near, $"the player jumps with the body: {Placed(origin).Position.Y}");
+        RunFrames(run.Application, 60);
+        Check(MathF.Abs(Placed(origin).Position.Y) < near, $"and lands with it: {Placed(origin).Position.Y}");
+
+        // The game puts the body elsewhere.
+        var offset = Head() - Placed(body).Position;
+        body.Get<Transform3D>().Value.Position += new Vector3(30, 0, 10);
+        RunFrames(run.Application, StartingFrames);
+        Check(Vector3.Distance(Head() - Placed(body).Position, offset) < near && Placed(body).Position.X > 29, "where the game puts the body the player is");
+
+        // The runtime finds the head elsewhere in the room, as after a recentring: nobody walked there.
+        stood = Placed(body).Position;
+        Look(new Vector3(-1, 1.7f, 1.2f));
+        RunFrames(run.Application, StartingFrames);
+        Check(Vector3.Distance(Placed(body).Position, stood) < near && Apart() < near, $"a head found elsewhere takes the play space, not the body: {Placed(body).Position - stood}, {Apart()}");
+
+        long allocated = 0;
+        run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+        for (var frame = 0; frame < 2 * SteadyFrames; frame++)
+        {
+            if (frame == SteadyFrames) allocated = GC.GetAllocatedBytesForCurrentThread();
+            world.Step();
+        }
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Check(allocated == 0, $"being carried takes no memory: {allocated} bytes");
+        run.Simulated.SetInput(LeftStick, default(Vector2));
+
+        // Let go, crouched.
+        WalkInRoom(head with { Y = 1.0f });
+        origin.Get<XrLocomotion3D>().Value.Body = default;
+        RunFrames(run.Application, StartingFrames);
+        Check(Shape().Height == 1.8f * scale && Shape().Offset == Vector3.Zero, "a body that carries nobody is as the game made it");
+        stood = Placed(body).Position;
+        WalkInRoom(head + new Vector3(0.5f, 0, 0));
+        Check(Vector3.Distance(Placed(body).Position, stood) < near, "and stays where it is");
+    }
+
+    // Floors that move, with the player a little off the body's middle and the play space's.
+    using (var run = WithHeadset(interaction))
+    {
+        var (origin, body, world) = CarriedPlayground(run, scale, new XrLocomotion3D { Moving = XrMoving.Walk });
+        var tracking = world.Module<XrTracking3D>();
+        var lift = world.Spawn(Transform3D.At(40, 0.25f, 0), Collider3D.Box(new Vector3(3 * scale, 0.25f, 3 * scale)));
+        body.Get<Transform3D>().Value.Position = new Vector3(40, 0.52f + 0.9f * scale, 0);
+        RunFrames(run.Application, SteadyFrames);
+        Check(body.Get<CharacterBody3D>().Value.Floor == lift.Id, "the body stands on the lift");
+        var above = Placed(origin).Position - Placed(lift).Position;
+        var worst = 0f;
+        for (var frame = 0; frame < 60; frame++)
+        {
+            lift.Get<Transform3D>().Value.Position += new Vector3(1, 2, 0) / 72;
+            RunFrames(run.Application, OneFrame);
+            worst = MathF.Max(worst, Vector3.Distance(Placed(origin).Position - Placed(lift).Position, above));
+        }
+        Check(worst < near, $"x{scale}: a lift takes the player along with no frame's delay: {worst}");
+        Check(Placed(origin).Position.Y > 2, "up it goes");
+        for (var frame = 0; frame < 60; frame++)
+        {
+            lift.Get<Transform3D>().Value.RotateY(MathF.PI / 2 / 60);
+            RunFrames(run.Application, OneFrame);
+        }
+        Check(Vector3.Distance(Placed(origin).Forward, -Vector3.UnitX) < 0.03f, $"and a turning one turns them: {Placed(origin).Forward}");
+        var head = Placed(origin).Apply(tracking.Head.Position);
+        Check(((head - Placed(body).Position) with { Y = 0 }).Length() < near, "with the head still over the body");
+    }
+
+    // A thing held before the body is no wall to it, and a wall behind that still is.
+    using (var run = WithHeadset(interaction))
+    {
+        var (origin, body, world) = CarriedPlayground(run, scale, new XrLocomotion3D { Moving = XrMoving.Walk }, new Vector3(0, 1.7f, 0));
+        var controller = world.Spawn(new Transform3D(), new XrController3D { Hand = XrHand.Right, Pose = XrHandPose.Grip }, new XrGrabber3D());
+        controller.SetParent(origin);
+        var at = Yawed(new Vector3(0, 1.2f, -0.35f), 0);
+        run.Simulated.SetHand(left: false, at, at);
+        var ball = world.Spawn(Transform3D.At(at.Position * scale), new RigidBody3D { GravityScale = 0 }, Collider3D.Sphere(0.06f * scale), new XrGrabbable3D());
+        RunFrames(run.Application, OneFrame);
+        run.Simulated.SetInput(RightSqueeze, 1f);
+        RunFrames(run.Application, FocusedFrames);
+        Check(ball.Has<XrHeld3D>(), $"x{scale}: the hand holds the ball");
+        var wallAt = -2 * scale;
+        world.Spawn(Transform3D.At(0, 2 * scale, wallAt - 0.1f), Collider3D.Box(new Vector3(20, 2 * scale, 0.1f)));
+        run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+        var (from, began) = (Placed(body).Position.Z, world.Time.Elapsed);
+        RunFrames(run.Application, 30);
+        var speed = (from - Placed(body).Position.Z) / (float)(world.Time.Elapsed - began) / scale;
+        Check(MathF.Abs(speed - 2) < 0.1f, $"what is held is no wall to the body: {speed} m/s");
+        RunFrames(run.Application, 60);
+        var gap = (Placed(body).Position.Z - wallAt) / scale;
+        Check(gap is > 0.24f and < 0.28f, $"and hides none: {gap}");
+    }
+
+    // A teleport puts the body there, and an arc as large as the player.
+    using (var run = WithHeadset(interaction))
+    {
+        var (origin, body, world) = CarriedPlayground(run, scale, new XrLocomotion3D());
+        var hand = Yawed(new Vector3(0.3f, 1.2f, -0.3f), 0);
+        run.Simulated.SetHand(left: true, hand, hand);
+        run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+        RunFrames(run.Application, FocusedFrames);
+        var aim = world.Module<TeleportAim3D>();
+        var reach = (0.3f + 7 * MathF.Sqrt(2 * 1.2f / 9.8f)) * scale;
+        Check(aim.CanLand && MathF.Abs(-aim.Target.Z - reach) < 0.1f * scale, $"x{scale}: the arc lands as far as it looks to the player: {aim.Target}, reckoned {reach}");
+        var landing = aim.Target;
+        run.Simulated.SetInput(LeftStick, default(Vector2));
+        RunFrames(run.Application, FocusedFrames);
+        Check(Vector3.Distance(Placed(body).Position, landing with { Y = 0.9f * scale }) < near, $"the body stands there: {Placed(body).Position}");
+        var head = Placed(origin).Apply(world.Module<XrTracking3D>().Head.Position);
+        Check(Vector3.Distance(head, landing with { Y = 1.7f * scale }) < near, $"with the head over it: {head}");
+    }
+}
+
+// A seated player's floor is the body's too, a floating body goes where the head looks, and a game may move its body itself.
+using (var run = WithHeadset(interaction))
+{
+    const float scale = 2.25f;
+    var (origin, body, world) = CarriedPlayground(run, scale, new XrLocomotion3D { Moving = XrMoving.Walk });
+    origin.Get<XrOrigin3D>().Value.Floor = XrFloor.Seated;
+    RunFrames(run.Application, SteadyFrames);
+    Check(MathF.Abs(Placed(origin).Position.Y - XrHeadset.GuessedEyeHeight * scale) < 0.05f, $"a seated player's eyes are as high as they would stand: {Placed(origin).Position.Y}");
+    origin.Get<XrOrigin3D>().Value.Floor = XrFloor.Standing;
+    ref var character = ref body.Get<CharacterBody3D>().Value;
+    character.MotionMode = MotionMode3D.Floating;
+    run.Simulated.Head = new Posef { Position = new Vector3(0, 1.7f, 0), Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 4) };
+    RunFrames(run.Application, StartingFrames);
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    var from = Placed(body).Position;
+    RunFrames(run.Application, SteadyFrames);
+    var went = Placed(body).Position - from;
+    Check(went.Y > 0.3f && MathF.Abs(went.Y + went.Z) < 0.05f, $"a floating body goes where the head looks: {went}");
+    run.Simulated.SetInput(LeftStick, default(Vector2));
+    character = ref body.Get<CharacterBody3D>().Value;
+    character.MotionMode = MotionMode3D.Grounded;
+    RunFrames(run.Application, 60);
+
+    origin.Get<XrLocomotion3D>().Value.Moving = XrMoving.None;
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    from = Placed(body).Position;
+    var rigFrom = Placed(origin).Position;
+    for (var frame = 0; frame < SteadyFrames; frame++)
+    {
+        body.Get<CharacterBody3D>().Value.Velocity = new Vector3(1, 0, 0);
+        body.MoveAndSlide();
+        RunFrames(run.Application, OneFrame);
+    }
+    went = Placed(body).Position - from;
+    Check(went.X > 0.1f && MathF.Abs(went.Z) < 0.01f && Vector3.Distance(Placed(origin).Position - rigFrom, went) < 0.01f, $"a body the game moves carries the player, whatever the stick does: {went}");
 }
 
 // ---- TheAvatarIsWorn -----------------------------------------------------------------------------
