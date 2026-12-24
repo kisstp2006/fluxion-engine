@@ -15,7 +15,8 @@ namespace Fluxion.Play;
 /// …
 /// await play.StopAsync();
 /// </code>
-/// The events come one at a time, from another thread than the one that started it.</summary>
+/// The events come one at a time, from another thread than the one that started it. A listener that throws does not hold up
+/// the game or the other events: <see cref="Completion"/> throws the first such fault once the game has ended.</summary>
 public sealed class PlaySession : IDisposable
 {
     /// <summary>How .NET begins what it says of an exception nothing caught.</summary>
@@ -33,6 +34,7 @@ public sealed class PlaySession : IDisposable
     private Process? _game;
     private string _lastError = "";
     private bool _started;
+    private Exception? _listenersFault;
 
     public PlaySession(PlayOptions options)
     {
@@ -86,7 +88,7 @@ public sealed class PlaySession : IDisposable
                 game.StandardInput.Flush();
                 return true;
             }
-            catch (IOException)
+            catch (Exception gone) when (gone is IOException or InvalidOperationException)
             {
                 return false;
             }
@@ -113,14 +115,15 @@ public sealed class PlaySession : IDisposable
         {
             end = NothingRan();
         }
-        catch (Exception failed) when (failed is IOException or Win32Exception or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception failed)
         {
             Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Program, failed.Message));
             end = NothingRan();
         }
         Change(PlayState.Ended);
-        lock (_telling) Ended?.Invoke(end);
-        _end.SetResult(end);
+        lock (_telling) Raise(() => Ended?.Invoke(end));
+        if (_listenersFault is { } fault) _end.SetException(fault);
+        else _end.SetResult(end);
     }
 
     private PlayEnd NothingRan() => new(_stopping.IsCancellationRequested ? PlayOutcome.Stopped : PlayOutcome.NotStarted, null);
@@ -198,6 +201,8 @@ public sealed class PlaySession : IDisposable
         {
             lock (_program)
             {
+                // Whatever went wrong with listening to it, no game is left behind that nobody can stop.
+                if (!game.HasExited) End(game);
                 _game = null;
                 ProcessId = 0;
                 game.Dispose();
@@ -268,7 +273,7 @@ public sealed class PlaySession : IDisposable
         lock (_telling)
         {
             State = state;
-            StateChanged?.Invoke(state);
+            Raise(() => StateChanged?.Invoke(state));
         }
     }
 
@@ -277,7 +282,20 @@ public sealed class PlaySession : IDisposable
         lock (_telling)
         {
             if (line.Level == PlayLevel.Error) _lastError = line.Text;
-            Said?.Invoke(line);
+            Raise(() => Said?.Invoke(line));
+        }
+    }
+
+    /// <summary>What a game writes must be read whatever the listeners do, or it waits to be read and never ends.</summary>
+    private void Raise(Action tell)
+    {
+        try
+        {
+            tell();
+        }
+        catch (Exception fault)
+        {
+            _listenersFault ??= fault;
         }
     }
 }
