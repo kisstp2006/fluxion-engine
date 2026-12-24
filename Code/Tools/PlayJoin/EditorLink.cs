@@ -13,9 +13,9 @@ internal static class EditorLink
 {
     /// <summary>What the profile that started the game asks for: <c>scene</c>, <c>here</c>, or nothing.</summary>
     private const string Wish = "FLUXION_PLAY";
-    private const int ConnectMilliseconds = 200;
-    /// <summary>How long the editor has to say that it is there, and then to write what is not saved.</summary>
-    private static readonly TimeSpan DoorTime = TimeSpan.FromMilliseconds(300), WelcomeTime = TimeSpan.FromSeconds(5);
+    /// <summary>How long the editor, which is known to be there, has to answer, and then to write what is not saved. A computer busy with a
+    /// build takes a while; with no editor nothing is waited for.</summary>
+    private static readonly TimeSpan DoorTime = TimeSpan.FromSeconds(2), WelcomeTime = TimeSpan.FromSeconds(5);
 
     private static PlayWish _wish;
 
@@ -44,7 +44,7 @@ internal static class EditorLink
             }
             open.Dispose();
             pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            pipe.Connect(ConnectMilliseconds);
+            pipe.Connect(DoorTime);
             if (Ask(pipe) is not { } welcome)
             {
                 Log.Warning("The editor plays another game of this project, or is busy: this one plays alone.");
