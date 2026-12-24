@@ -4,6 +4,7 @@
 // input map file read and written back, and the application with a game
 // state on the headless platform.
 using System.Numerics;
+using Fluxion.Core.Scripting;
 
 internal static partial class Program
 {
@@ -323,6 +324,38 @@ internal static partial class Program
     {
         protected override void OnActivated() => log.Add("level on, pause gone: " + (Application.Input.Actions.Find("pause") == null));
         protected override void OnDeactivated() => log.Add("level off");
+    }
+
+    /// <summary>Ends the game from its first frame, and says at its start and its end what the project is called.</summary>
+    private sealed class Ends(List<string> log) : Script
+    {
+        protected override void OnStart() => log.Add("starts in " + (Application.MainScene ?? "no scene"));
+        protected override void OnUpdate(float delta) => Application.RequestQuit();
+        protected override void OnStop() => log.Add("stops, asked to quit: " + Application.QuitRequested);
+    }
+
+    /// <summary>Asks for the game where there is none.</summary>
+    private sealed class Astray : Script
+    {
+        protected override void OnStart() => Application.RequestQuit();
+    }
+
+    private static void ScriptsReachTheGame()
+    {
+        var log = new List<string>();
+        using (var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None, FixedFrameSeconds = FrameSeconds, UserRoot = TestUserFolder, MainScene = "res://level.json" }))
+        {
+            var state = new LevelState([]);
+            application.SetState(state);
+            state.World.Spawn().AddScript(new Ends(log));
+            application.Run();
+        }
+        Check(log.SequenceEqual(["starts in res://level.json", "stops, asked to quit: True"]), "a script reaches the game from its first hook to its last: " + string.Join(", ", log));
+
+        using var alone = TestWorld();
+        alone.Spawn().AddScript(new Astray());
+        alone.Step();
+        Check(alone.TryGetModule<Scripts>(out var scripts) && scripts.LastFailure is InvalidOperationException, "in a world without a game it says so");
     }
 
     private static void Application()
