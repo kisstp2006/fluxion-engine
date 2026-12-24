@@ -114,9 +114,12 @@ public sealed unsafe class SceneConnections : WorldModule
         return true;
     }
 
-    /// <summary>A row as the world sees it: with the UUID its target has here, which is another inside an instance.</summary>
-    private SceneConnection Seen(ConnectionRow row) =>
-        row.Says!.To is { IsNil: false } to && row.Find(to, World) is { IsNone: false } found ? row.Says with { To = World.Tree.UuidOrNew(found) } : row.Says!;
+    /// <summary>A row as the world sees it: with the UUIDs its entities have here, which are others inside an instance.</summary>
+    private SceneConnection Seen(ConnectionRow row)
+    {
+        var says = row.Says! with { With = row.WithIn(World) };
+        return says.To is { IsNil: false } to && row.Find(to, World) is { IsNone: false } found ? says with { To = World.Tree.UuidOrNew(found) } : says;
+    }
 
     // ---- What a scene is read and written with ------------------------------------------------------
 
@@ -151,14 +154,14 @@ public sealed unsafe class SceneConnections : WorldModule
             row.Fault = (wrong.Key, wrong.Message, SceneProblemKind.UnknownCall);
             return;
         }
-        row.Connected = call.Message.Event.Connect(World.EntityOf(row.Sender), message => Hear(row, message));
+        row.Connected = call.Message.Event.ConnectLast(World.EntityOf(row.Sender), message => Hear(row, message));
         if (row.Connected is null) row.Fault = (ConnectionRow.OnKey, $"{says.On} holds what only code can take, and nothing here hears it", SceneProblemKind.UnknownCall);
         else row.Call = call;
     }
 
     private void Unbind(ConnectionRow row)
     {
-        if (row is { Connected: { } connected, Call: { } call }) call.Message.Event.Disconnect(World.EntityOf(row.Sender), connected);
+        if (row is { Connected: { } connected, Call: { } call }) call.Message.Event.DisconnectLast(World.EntityOf(row.Sender), connected);
         (row.Connected, row.Call) = (null, null);
     }
 

@@ -124,7 +124,7 @@ public sealed class SceneFile
             if (!entity.Names(isWanted)) continue;
             var json = new Utf8JsonReader(entity.Body, SceneSyntax.Reading);
             json.Read();
-            SceneUse.Find(ref json, entity, "", isWanted, found);
+            SceneUse.Find(ref json, entity.Key, "", isWanted, found);
         }
         return found;
     }

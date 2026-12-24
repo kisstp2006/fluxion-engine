@@ -79,6 +79,19 @@ namespace Fluxion.Core.Tests.Connected
 
         public void NotMarked() { }
     }
+
+    /// <summary>Counts itself when it is taken.</summary>
+    public sealed class Coin : Script, IHears<Scored>
+    {
+        public static int Counted;
+        public bool GoesItself;
+
+        public void OnMessage(in Scored message)
+        {
+            Counted++;
+            if (GoesItself) Entity.Despawn();
+        }
+    }
 }
 
 internal static partial class Program
@@ -249,6 +262,25 @@ internal static partial class Program
         }
     }
 
+    /// <summary>What a thing's own code hears comes before its rows, though a scene has the rows before its scripts start.</summary>
+    private static void ConnectionsComeAfterCode()
+    {
+        const string CoinType = "Fluxion.Core.Tests.Connected.Coin";
+        foreach (var goesItself in new[] { false, true })
+        {
+            using var world = ConnectedWorld("");
+            var coin = Scene.Load(world, Encoding.UTF8.GetBytes($$"""
+                { "fluxion_scene": 3, "entities": [ { "scripts": [ { "type": "{{CoinType}}", "GoesItself": {{(goesItself ? "true" : "false")}} } ],
+                  "connections": [ { "on": "Scored", "call": "Entity.Despawn" }, { "on": "Scored", "to": "{{PortalUuid}}", "call": "Fluxion.Core.Tests.Connected.Portal.Open" } ] } ] }
+                """))[0];
+            world.Step();
+            Coin.Counted = 0;
+            coin.Send(new Scored());
+            world.Step();
+            Check(Coin.Counted == 1 && !coin.IsAlive && PortalIn(world).Seen.Count == 1, $"a coin counts itself before a row lets it go, and every row is called: {Coin.Counted} counted, {PortalIn(world).Seen.Count} called");
+        }
+    }
+
     private static void ConnectionsKept()
     {
         const string Call = "Fluxion.Core.Tests.Connected.Portal";
@@ -366,6 +398,12 @@ internal static partial class Program
         }
         static List<string> SeenBy(GameWorld world, string gate) => world.FindUuid(Uuid.Parse(gate)).GetScript<Portal>()!.Seen;
         GameEntity BellOf(GameWorld world, string gate) => world.FindUuid(Uuid.Parse(InsideOf(gate, GateBell)));
+
+        File.WriteAllText(Path.Combine(project, "told.json"), $$"""
+            { "fluxion_scene": 3, "entities": [ { "uuid": "{{GateRoot}}", "name": "Gate", "connections": [ { "on": "Scored", "call": "{{Call}}.Count", "with": { "points": 1, "by": "{{GateRoot}}" } } ] } ] }
+            """);
+        using (var world = Opened($$"""{ "fluxion_scene": 3, "entities": [ { "uuid": "{{First}}", "instance": "res://told.json" } ] }"""))
+            Check(world.Module<SceneConnections>().Of(world.FindUuid(Uuid.Parse(First))) is [{ With: var with }] && with == $$"""{ "points": 1, "by": "{{First}}" }""", "what a method is given goes by what the world calls it too");
 
         string changed;
         using (var world = Opened($$"""{ "fluxion_scene": 3, "entities": [ { "uuid": "{{First}}", "instance": "res://gate.json" }, { "uuid": "{{Second}}", "name": "Other", "instance": "res://gate.json" } ] }"""))

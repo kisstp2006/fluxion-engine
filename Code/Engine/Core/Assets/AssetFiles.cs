@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Buffers;
 using Fluxion.Id;
 
 namespace Fluxion.Core.Assets;
@@ -13,12 +14,15 @@ public static class AssetFiles
     public static IReadOnlyList<string> Beside { get; } = [AssetDatabase.UidExtension, ImportFile.Extension];
     /// <summary>A copy of a folder is made under a hidden name first, so that nobody sees half of it.</summary>
     private const string Unfinished = ".unfinished-";
+    private static readonly char[] Separators = ['/', '\\'];
+    private static readonly SearchValues<char> NotInNames = SearchValues.Create(Path.GetInvalidFileNameChars());
 
     /// <exception cref="IOException">Something is there already, a folder would go into itself, or a file is held by another
     /// program. All is as it was.</exception>
+    /// <exception cref="ArgumentException"><paramref name="to"/> is outside the project, or Windows would write it otherwise.</exception>
     public static void Move(AssetDatabase assets, string from, string to)
     {
-        var (source, target) = (WholePath(assets, from), WholePath(assets, to));
+        var (source, target) = (WholePath(assets, from), TargetPath(assets, to));
         if (source == target) return;
         var isOnlySpelling = source.Equals(target, StringComparison.OrdinalIgnoreCase);
         Check(source, target, isOnlySpelling);
@@ -41,7 +45,7 @@ public static class AssetFiles
             DropFolder(made);
             throw;
         }
-        assets.Moved(from, to);
+        assets.Moved(from, Path.GetRelativePath(assets.ProjectRoot, target));
     }
 
     /// <summary>Copies a file or a folder. Each asset in it gets a new id and keeps its import settings; what it names is what the
@@ -49,7 +53,7 @@ public static class AssetFiles
     /// <exception cref="IOException">As for <see cref="Move"/>.</exception>
     public static void Copy(AssetDatabase assets, string from, string to)
     {
-        var (source, target) = (WholePath(assets, from), WholePath(assets, to));
+        var (source, target) = (WholePath(assets, from), TargetPath(assets, to));
         Check(source, target, isOnlySpelling: false);
         var made = MakeFolder(target);
         var written = new List<string>();
@@ -88,6 +92,34 @@ public static class AssetFiles
             else File.Copy(file, into);
             written.Add(into);
         }
+    }
+
+    /// <summary>A path of the project as it will be once something is moved or copied there: folders that are there keep the letters
+    /// the disk has, <c>People/hero.png</c> for <c>people/hero.png</c>.</summary>
+    public static string AsOnDisk(string projectRoot, string path)
+    {
+        var names = AssetDatabase.WithoutScheme(path).Split(Separators);
+        var folder = projectRoot;
+        for (var at = 0; at < names.Length - 1 && Directory.Exists(Path.Combine(folder, names[at])); at++)
+        {
+            if (names[at] is not ("" or "." or ".."))
+                names[at] = new DirectoryInfo(folder).EnumerateDirectories(names[at]).FirstOrDefault()?.Name ?? names[at];
+            folder = Path.Combine(folder, names[at]);
+        }
+        return string.Join('/', names);
+    }
+
+    /// <summary>Where something is to go. A name Windows would write otherwise is refused: it drops a space or a dot at the end, and
+    /// takes what is behind a colon for a hidden part of the file.</summary>
+    private static string TargetPath(AssetDatabase assets, string path)
+    {
+        path = AssetDatabase.WithoutScheme(path);
+        var drive = Path.GetPathRoot(path) ?? "";
+        foreach (var name in path[drive.Length..].Split(Separators))
+            if (name is not ("." or "..") && (name.EndsWith(' ') || name.EndsWith('.') || name.AsSpan().ContainsAny(NotInNames)))
+                throw new ArgumentException($"\"{name}\" cannot be a file's name: it has a sign no name may have, or ends in a space or a dot", nameof(path));
+        if (drive.Length > 0) path = Path.GetRelativePath(assets.ProjectRoot, path);
+        return WholePath(assets, AsOnDisk(assets.ProjectRoot, path));
     }
 
     private static void WriteNew(string file, string text)

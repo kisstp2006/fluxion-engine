@@ -16,7 +16,7 @@ try
     var scenes = TestScenes.All();
     (string Name, Action Run)[] groups =
     [
-        ("reading", () => ReadTests.Run(scenes)), ("edits", EditTests.Run), ("scripts", ScriptListTests.Run), ("any JSON", JsonTextTests.Run), ("uses", UseTests.Run), ("random edits", () => RandomEditTests.Run(scenes)), ("long texts", () => LongTextTests.Run(scenes)),
+        ("reading", () => ReadTests.Run(scenes)), ("edits", EditTests.Run), ("scripts", ScriptListTests.Run), ("read by the engine", EngineReadsTests.Run), ("any JSON", JsonTextTests.Run), ("uses", UseTests.Run), ("random edits", () => RandomEditTests.Run(scenes)), ("long texts", () => LongTextTests.Run(scenes)),
         ("journal", () => JournalTests.Run(scenes)), ("saving", SaveTests.Run),
     ];
     foreach (var (name, run) in groups)

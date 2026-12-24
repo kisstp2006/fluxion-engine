@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -30,8 +31,13 @@ public sealed partial class SceneEdit
     public void PutBack(Guid instance, Guid part, string path, bool isAdded = false)
     {
         if (HolderOf(instance, part) is not { } change) return;
-        Remove(instance, change + path);
         var names = SceneSyntax.Split(path);
+        if (names[0] == SceneSyntax.Removed)
+        {
+            PutBackTakenOff(instance, part, change, names);
+            return;
+        }
+        Remove(instance, change + path);
         for (var depth = names.Length - 1; depth > 0 && !(isAdded && depth == 1); depth--)
         {
             var above = change + string.Join('/', names[..depth].Select(SceneSyntax.PathOf));
@@ -48,14 +54,36 @@ public sealed partial class SceneEdit
     }
 
     /// <summary>Has the instance be without a component or a script its own file gives the part. Of scripts of one type the second
-    /// is <c>Game.Turret#2</c>.</summary>
-    public void TakeOffInside(Guid instance, Guid part, string partPath, string name)
+    /// is <c>Game.Turret#2</c>, counted as the instance's own file has them, also when the first is taken off. What the scene changes in
+    /// it goes too.</summary>
+    /// <param name="formerTypes">The names a script's type had before, by which the scene may name it.</param>
+    public void TakeOffInside(Guid instance, Guid part, string partPath, string name, IReadOnlyList<string>? formerTypes = null)
     {
         var change = ChangeOf(instance, part, partPath);
         Remove(instance, change + SceneSyntax.PathOf(name));
         var list = change + SceneSyntax.Removed;
-        if (Target(instance).Json(list) is not { } removed) Set(instance, list, $"[{Text(name)}]");
-        else if (SceneSyntax.ItemsAt(Encoding.UTF8.GetBytes(removed), 0) is { } items && !HasText(removed, items, name)) Set(instance, $"{list}/{items.All.Count}", Text(name));
+        var removed = NamesIn(instance, list);
+        if (removed.Contains(name)) return;
+        RemoveScriptItem(instance, change + SceneSyntax.Scripts, ScriptPlace.Of(name, formerTypes), removed);
+        if (Target(instance).Json(list) is null) Set(instance, list, $"[{Text(name)}]");
+        else Set(instance, $"{list}/{removed.Count}", Text(name));
+    }
+
+    /// <summary>Puts back what was taken off a part: all of it at the path <c>removed</c>, or one at <c>removed/1</c>.</summary>
+    private void PutBackTakenOff(Guid instance, Guid part, string change, string[] path)
+    {
+        var list = change + SceneSyntax.Removed;
+        var removed = NamesIn(instance, list);
+        for (var index = removed.Count - 1; index >= 0; index--)
+        {
+            if (path.Length > 1 && path[1] != index.ToString(CultureInfo.InvariantCulture)) continue;
+            var name = removed[index];
+            Remove(instance, $"{list}/{index}");
+            removed.RemoveAt(index);
+            if (name is not null && !removed.Contains(name)) MakeRoomForScript(instance, change + SceneSyntax.Scripts, ScriptPlace.Of(name), removed);
+        }
+        if (removed.Count == 0) Remove(instance, list);
+        DropWithoutChanges(instance, part);
     }
 
     /// <summary>Has the instance be without a part, and what hangs from it there.</summary>
@@ -100,11 +128,9 @@ public sealed partial class SceneEdit
 
     private static bool IsEmpty(string json) => SceneSyntax.ItemsAt(Encoding.UTF8.GetBytes(json), 0) is { All.Count: 0 };
 
-    private static bool HasText(string json, SceneItems items, string text)
-    {
-        var bytes = Encoding.UTF8.GetBytes(json);
-        return items.All.Any(item => bytes.AsSpan(item.ValueStart..item.ValueEnd).SequenceEqual(Encoding.UTF8.GetBytes(Text(text))));
-    }
+    /// <summary>The names in a list of them; null for an item that is none.</summary>
+    private List<string?> NamesIn(Guid instance, string list) =>
+        ItemsOf(instance, list, "names", item => item.ValueKind == JsonValueKind.String ? item.GetString() : null);
 
     private static string Text(string text) => $"\"{JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\"";
 }

@@ -1410,6 +1410,45 @@ using (var run = WithHeadset(interaction))
 
 BodyTests.Run(Check);
 
+// A game's own avatar, read again while it is worn.
+using (var run = WithHeadset("Animation", "Import", "XRBody"))
+{
+    const string Person = "res://person.gltf";
+    File.WriteAllText(Path.Combine(folder, "person.gltf"), BodyTests.PersonFile());
+    var resources = run.Application.Resources;
+    var world = run.World;
+    var origin = world.Spawn(new Transform3D(), new XrOrigin3D { Floor = XrFloor.Standing }, new XrBody3D { Avatar = resources.Load<Fluxion.Plugins.Import.ModelResource>(Person) });
+    world.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(MathF.PI / 3, Near, Far)).SetParent(origin);
+    run.Simulated.Head = Posef.Identity with { Position = new Vector3(0, 1.6f, 0) };
+    // How high the head bone is over the hips as the avatar stands in the world.
+    float Torso()
+    {
+        var avatar = world.EntityOf(origin.Get<XrBody3D>().Value.Worn);
+        Check(avatar.IsAlive, "the game's avatar is worn");
+        var rig = resources.Get(avatar.Get<Avatar3D>().Value.Rig)!;
+        var (head, hips) = (rig.PlaceOf(HumanBone.Head)!.Value, rig.PlaceOf(HumanBone.Hips)!.Value);
+        var pose = world.Module<SkeletonPoses>().Of(avatar.FindPath(hips.Path).Id)!;
+        Vector3 At(string bone) => BoneTransform.FromMatrix(pose.Globals[pose.Skeleton.Find(bone)]).Translation;
+        return At(head.Bone).Y - At(hips.Bone).Y;
+    }
+    RunFrames(run.Application, FocusedFrames);
+    foreach (var isReadAgain in new[] { false, true })
+    {
+        if (isReadAgain)
+        {
+            File.WriteAllText(Path.Combine(folder, "person.gltf"), BodyTests.PersonFile() + "\n");
+            resources.Reload([Person]);
+            resources.FinishAll();
+        }
+        run.Simulated.Head = Posef.Identity with { Position = new Vector3(0, 1.6f, 0) };
+        RunFrames(run.Application, SteadyFrames);
+        var stands = Torso();
+        run.Simulated.Head = Posef.Identity with { Position = new Vector3(0, 1.1f, 0) };
+        RunFrames(run.Application, SteadyFrames);
+        Check(Torso() < stands - 0.01f && run.World.ModuleOrAdd<XrTracking3D>().HandsDrawn, $"it bends as the player crouches, read again {isReadAgain}: {stands} to {Torso()}");
+    }
+}
+
 // The player's own avatar: any whole VRM will do, and none is in the repository.
 if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } avatarFile)
 {

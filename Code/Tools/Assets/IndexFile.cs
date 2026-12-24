@@ -23,7 +23,7 @@ internal static class IndexFile
 {
     public const string Name = "assets.index";
     private const uint Mark = 0x49415846; // "FXAI"
-    private const int Version = 1;
+    private const int Version = 3;
     private const int IdLength = 16;
 
     public static KeptIndex? Read(string file)
@@ -80,7 +80,7 @@ internal static class IndexFile
         for (var left = from.ReadInt32(); left > 0; left--)
             kept.Entries.Add(new(from.ReadString())
             {
-                File = ReadMark(from), Uid = ReadMark(from), Import = ReadMark(from), Id = ReadId(from), Content = new(from.ReadUInt64(), from.ReadUInt64()),
+                File = ReadMark(from), Uid = ReadMark(from), Import = ReadMark(from), Id = ReadId(from), Content = ReadNumber(from), Sample = ReadNumber(from),
                 IsData = from.ReadBoolean(), Names = ReadNames(from), ImportNames = ReadNames(from), Last = ReadMark(from), Since = from.ReadInt32(),
             });
         for (var left = from.ReadInt32(); left > 0; left--) kept.Keepers.Add((ReadId(from), from.ReadString()));
@@ -98,8 +98,8 @@ internal static class IndexFile
             to.Write(entry.Path);
             foreach (var mark in (ReadOnlySpan<FileMark>)[entry.File, entry.Uid, entry.Import]) Write(to, mark);
             Write(to, entry.Id);
-            to.Write((ulong)(entry.Content >> 64));
-            to.Write((ulong)entry.Content);
+            Write(to, entry.Content);
+            Write(to, entry.Sample);
             to.Write(entry.IsData);
             Write(to, entry.Names);
             Write(to, entry.ImportNames);
@@ -123,6 +123,14 @@ internal static class IndexFile
         to.Write(mark.Size);
         to.Write(mark.Time);
         to.Write(mark.IsUnsure);
+    }
+
+    private static UInt128 ReadNumber(BinaryReader from) => new(from.ReadUInt64(), from.ReadUInt64());
+
+    private static void Write(BinaryWriter to, UInt128 number)
+    {
+        to.Write((ulong)(number >> 64));
+        to.Write((ulong)number);
     }
 
     private static AssetId ReadId(BinaryReader from)

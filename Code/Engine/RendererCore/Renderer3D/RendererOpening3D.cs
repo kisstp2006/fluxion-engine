@@ -26,7 +26,9 @@ public sealed class RendererOpening3D : IDisposable
     private readonly GraphicsDevice _graphics;
     private readonly Task _beside;
     private readonly WorkInTurns _making;
+    /// <summary>The renderer from when it is made, and whether it has drawn its empty picture too.</summary>
     private SceneRenderer3D? _made;
+    private bool _isThere;
 
     internal RendererOpening3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path)
     {
@@ -36,6 +38,7 @@ public sealed class RendererOpening3D : IDisposable
         {
             _made = new SceneRenderer3D(graphics, resources, path) { NeverWaits = true };
             DrawNothing(_made);
+            _isThere = true;
         });
     }
 
@@ -43,11 +46,12 @@ public sealed class RendererOpening3D : IDisposable
     public bool IsCompiling => !_beside.IsCompleted;
 
     /// <summary>The renderer once <see cref="Continue"/> said it is there, and from then on its asker's to dispose; null before.</summary>
-    public SceneRenderer3D? Renderer => _making.Finished ? _made : null;
+    public SceneRenderer3D? Renderer => _making.Finished && _isThere ? _made : null;
 
     /// <summary>Goes on for about <paramref name="time"/>, on the thread the graphics device belongs to: true once
     /// <see cref="Renderer"/> is there. <see cref="Timeout.InfiniteTimeSpan"/> waits for it. Throws
-    /// <see cref="NotSupportedException"/> where the device draws nothing in 3D.</summary>
+    /// <see cref="NotSupportedException"/> where the device draws nothing in 3D, and
+    /// whatever else went wrong, each time it is asked.</summary>
     public bool Continue(TimeSpan time)
     {
         if (time == Timeout.InfiniteTimeSpan) Task.WaitAny(_beside);
@@ -63,14 +67,20 @@ public sealed class RendererOpening3D : IDisposable
         {
             Dimension = Dimension.D2, Width = FirstPictureSide, Height = FirstPictureSide, Format = GraphicsDevice.ColorFormat, Usage = Usage.RenderTarget,
         }, label: "3D first picture");
-        renderer.Render(nothing, new ViewCamera3D(), new RenderTarget(default, picture, FirstPictureSide, FirstPictureSide, default(Color4)));
-        _graphics.Device.Destroy(picture);
+        try
+        {
+            renderer.Render(nothing, new ViewCamera3D(), new RenderTarget(default, picture, FirstPictureSide, FirstPictureSide, default(Color4)));
+        }
+        finally
+        {
+            _graphics.Device.Destroy(picture);
+        }
     }
 
-    /// <summary>Lets go of a renderer that never came to be asked for; one that is there already is left to who asked.</summary>
+    /// <summary>Lets go of a renderer that never came to be, half-made or failed; one that is there already is left to who asked.</summary>
     public void Dispose()
     {
-        if (_making.Finished) return;
+        if (Renderer is not null) return;
         _making.Dispose();
         _made?.Dispose();
         _made = null;

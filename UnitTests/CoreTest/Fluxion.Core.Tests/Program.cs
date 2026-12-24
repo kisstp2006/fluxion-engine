@@ -435,6 +435,7 @@ internal static partial class Program
         MarkedMethods();
         PartsPointedAt();
         ConnectionsCall();
+        ConnectionsComeAfterCode();
         ConnectionsKept();
         OldConnectionsKept();
         ConnectionsInInstances();

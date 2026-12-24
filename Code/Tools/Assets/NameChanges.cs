@@ -26,7 +26,7 @@ public sealed record NamingLine(string File, int Line, string Before, string Now
 /// <param name="FileNow">Where it is after the move: a moved file may name others, or itself.</param>
 public sealed record ChangedText(string File, string FileNow, byte[] Before, byte[] Now);
 
-/// <summary>What moving or renaming files does to those that name them by path or by their names in code. Made before the move.
+/// <summary>What moving or renaming files does to those that name them by path, by their names in code or from their own folder. Made before the move.
 /// It changes nothing itself: a person sees the lines, takes some out, and whoever moves the files writes the texts.
 /// <code>
 /// var changes = NameChanges.Of(index, [new("art/hero.png", "art/knight.png")]);
@@ -55,7 +55,7 @@ public sealed class NameChanges
     /// <param name="moves">All at once, each path as it is before any of them.</param>
     public static NameChanges Of(AssetIndex index, IReadOnlyList<PathMove> moves)
     {
-        var plain = moves.Select(move => new PathMove(index.Inside(move.From), index.Inside(move.To))).ToList();
+        var plain = moves.Select(move => new PathMove(index.Inside(move.From), AssetFiles.AsOnDisk(index.Root, index.Inside(move.To)))).ToList();
         var (pathOf, users) = index.NamesForMove(path => Moved(path) != path);
         var before = pathOf.ToDictionary(name => name.Value, name => name.Key, StringComparer.Ordinal);
         var now = AssetNames.Of(index.PathsWithId().Select(Moved));
@@ -72,7 +72,7 @@ public sealed class NameChanges
             {
                 if (index.TryReadText(file) is { } text)
                 {
-                    if (PlacesIn(file, text, Now) is { Count: > 0 } places) files.Add(new(file, file == user ? Moved(user) : Moved(user) + FileReading.ImportExtension, text, places));
+                    if (PlacesIn(file, text, found => Now(file, found)) is { Count: > 0 } places) files.Add(new(file, file == user ? Moved(user) : Moved(user) + FileReading.ImportExtension, text, places));
                 }
                 else if (index.IsThere(file)) notRead.Add(file);
             }
@@ -87,11 +87,17 @@ public sealed class NameChanges
         }
 
         // What to write in place of a name, and of how much of it; null where it stays, no text where nobody can say.
-        (int Length, string? Text)? Now(FoundName found)
+        (int Length, string? Text)? Now(string file, FoundName found)
         {
             var text = found.Name.Text;
             if (found.Name.Kind == UseKind.Link) return null;
             if (found.Name.Kind == UseKind.Path) return Moved(text) is var moved && moved != text ? (found.Length, moved) : null;
+            if (found.Name.Kind == UseKind.Beside)
+            {
+                var (user, target) = (Moved(file), Moved(text));
+                var isSame = BesideNames.Relative(BesideNames.FolderOf(user), target) == BesideNames.Relative(BesideNames.FolderOf(file), text);
+                return isSame || !index.IsThere(text) ? null : (found.Length, BesideNames.Spell(user, target, found.Prefix));
+            }
             if (AssetIndex.PathOfCode(text, pathOf) is { } asset)
             {
                 var name = text[..asset.Length];
@@ -124,7 +130,7 @@ public sealed class NameChanges
     private static List<Place> PlacesIn(string file, byte[] text, Func<FoundName, (int Length, string? Text)?> now)
     {
         var found = new List<FoundName>();
-        NameFinder.Find(text, 0, text.Length, FileReading.IsCode(file), found);
+        NameFinder.Find(text, 0, text.Length, file, found);
         var places = new List<Place>();
         var nobody = new NamingLine("", 0, "", "");
         foreach (var name in found.OrderBy(name => name.Start))

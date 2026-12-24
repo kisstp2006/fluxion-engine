@@ -13,6 +13,7 @@ static class NameTests
         Folders();
         Lines();
         Swapped();
+        Beside();
     }
 
     private static void Rule()
@@ -86,5 +87,28 @@ static class NameTests
         project.Write("Game/A.cs", "f(GameAssets.A, GameAssets.B, \"res://a.png\", 'res://b.png')");
         var changes = NameChanges.Of(project.Followed(), [new("a.png", "b.png"), new("b.png", "a.png")]);
         Expect.Equal(System.Text.Encoding.UTF8.GetString(changes.Texts().Single().Now), "f(GameAssets.B, GameAssets.A, \"res://b.png\", 'res://a.png')", "two files that change their names");
+    }
+
+    /// <summary>What names a file from its own folder still does when either is moved.</summary>
+    private static void Beside()
+    {
+        using var project = new TestProject();
+        const string Chair = "{ \"buffers\": [{ \"uri\": \"scene.bin\" }],\n\"images\": [{ \"uri\": \"maps/wood.png\" }, { \"uri\": \"gone.png\" }] }";
+        project.Add("chair/scene.gltf", Chair);
+        project.Add("chair/scene.bin", "\0");
+        project.Add("chair/maps/wood.png", "1");
+        const string Paint = "<materialx><a fileprefix=\"../chair/maps/\"><input type=\"filename\" value=\"wood.png\"/></a>\n<b fileprefix=\"../chair/maps/wo\"><input type=\"filename\" value=\"od.png\"/></b></materialx>";
+        project.Add("paints/red.mtlx", Paint);
+        var index = project.Followed();
+
+        Expect.Same(Changed(new("chair/maps/wood.png", "chair/maps/old & dark.png")),
+            ["chair/scene.gltf: " + Chair.Replace("wood.png", "old%20%26%20dark.png"), "paints/red.mtlx: " + Paint.Replace("\"wood.png", "\"old &amp; dark.png")], "a picture with another name");
+        Expect.Equal(NameChanges.Of(index, [new("chair/maps/wood.png", "a.png")]).Lines.Count(line => !line.CanChange), 1, "a person looks where nobody can say what to write");
+        Expect.Same(Changed(new("chair/scene.gltf", "models/chair.gltf")), ["models/chair.gltf: " + Chair.Replace("scene.bin", "../chair/scene.bin").Replace("maps/", "../chair/maps/")], "a model that goes alone");
+        Expect.Same(Changed(new("paints/red.mtlx", "other/deep/red.mtlx")), ["other/deep/red.mtlx: " + Paint.Replace("\"wood.png", "\"../../../chair/maps/wood.png")], "a document that goes alone");
+        Expect.Equal(NameChanges.Of(index, [new("paints/red.mtlx", "red.mtlx")]).Lines.Count(line => !line.CanChange), 2, "a prefix that leads out of the project then");
+        Expect.Equal(NameChanges.Of(index, [new("chair", "models/chair"), new("paints", "models/paints")]).Lines.Count, 0, "all that goes together");
+
+        IEnumerable<string> Changed(PathMove move) => NameChanges.Of(index, [move]).Texts().Select(text => $"{text.FileNow}: {System.Text.Encoding.UTF8.GetString(text.Now)}");
     }
 }

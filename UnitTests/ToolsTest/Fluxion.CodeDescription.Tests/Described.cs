@@ -227,6 +227,7 @@ internal static class DescribedCode
         var timer = PartOf(code, "Timer");
         Program.Check(timer.Sends is [{ Name: "Timer.Timeout", Fields: [] }] && timer.Answers.Single(answer => answer.Name == "Start") is { Parameters: [{ Key: "seconds", Default: "-1" }] },
                       "and so of a component: " + string.Join(", ", timer.Answers));
+        Program.Check(code.EntityAnswers.Single(answer => answer.Name == "FindByName").GivesBack && !code.EntityAnswers.Single(answer => answer.Name == "SetEnabled").GivesBack, "what is asked is told apart from what is told to do something");
         Program.Check(code.EntityAnswers.Any(answer => answer.Name == "Despawn") && code.Parts.SelectMany(part => part.Answers).Concat(code.EntityAnswers).SelectMany(answer => answer.Parameters).All(parameter => parameter.Shape != FieldShape.Other),
                       "and of any entity, each with a shape: " + string.Join(", ", code.Parts.SelectMany(part => part.Answers).Concat(code.EntityAnswers).Where(answer => answer.Parameters.Any(parameter => parameter.Shape == FieldShape.Other)).Select(answer => answer.Name)));
     }

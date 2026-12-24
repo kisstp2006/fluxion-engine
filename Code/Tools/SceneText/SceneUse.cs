@@ -10,11 +10,22 @@ namespace Fluxion.SceneText;
 /// <param name="Named">The UUID.</param>
 public readonly record struct SceneUse(Guid Entity, string Path, Guid Named)
 {
+    /// <summary>Every place where an entity names a UUID, from its <see cref="SceneEntity.Object"/>, whose memory is never written to
+    /// again: another thread may be asked while the scene is worked on.</summary>
+    /// <param name="entity">Its key.</param>
+    public static IReadOnlyList<SceneUse> In(Guid entity, ReadOnlyMemory<byte> text)
+    {
+        var found = new List<SceneUse>();
+        var json = new Utf8JsonReader(text.Span, SceneSyntax.Reading);
+        if (json.Read()) Find(ref json, entity, "", static _ => true, found);
+        return found;
+    }
+
     /// <summary>Every place in an entity's object where a wanted UUID is a value, in the file's order. Its own and its parent's are no
     /// uses, nor is that of a part whose changes it holds.</summary>
-    internal static void Find(ref Utf8JsonReader json, SceneEntity entity, string path, Func<Guid, bool> isWanted, List<SceneUse> found)
+    internal static void Find(ref Utf8JsonReader json, Guid entity, string path, Func<Guid, bool> isWanted, List<SceneUse> found)
     {
-        if (SceneSyntax.UuidOf(ref json) is { } uuid && isWanted(uuid)) found.Add(new(entity.Key, path, uuid));
+        if (SceneSyntax.UuidOf(ref json) is { } uuid && isWanted(uuid)) found.Add(new(entity, path, uuid));
         if (json.TokenType is not (JsonTokenType.StartObject or JsonTokenType.StartArray)) return;
         var isList = json.TokenType == JsonTokenType.StartArray;
         for (var item = 0; json.Read() && json.TokenType is not (JsonTokenType.EndObject or JsonTokenType.EndArray); item++)

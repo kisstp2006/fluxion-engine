@@ -85,9 +85,11 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
     /// <summary>The player's own avatar, and the file it was loaded from.</summary>
     private Handle<ModelResource> _own;
     private string _ownFile = "";
-    /// <summary>The avatar worn, its root, its pose, and how the wearer sees it.</summary>
+    /// <summary>The avatar worn, its root, the entity of its skeleton with its pose, and how the wearer sees it.</summary>
     private Handle<ModelResource> _worn;
     private Entity _avatar;
+    private EntityId _skeleton;
+    private SkeletonPose? _pose;
     private HumanoidRig? _rig;
     private BodyPose? _body;
     private OwnEyesView? _view;
@@ -116,7 +118,8 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
         }
         var wanted = origin.Get<XrBody3D>().Value.Avatar;
         if (wanted.IsNone) wanted = PlayersOwn();
-        if (wanted != _worn) TakeOff();
+        // An avatar read again has another skeleton, and another pose of it.
+        if (wanted != _worn || (_pose is not null && _poses.Of(_skeleton) != _pose)) TakeOff();
         if (!_avatar.IsAlive && _tracking.Running) PutOn(wanted);
         ref var body = ref origin.Get<XrBody3D>().Value;
         body.Worn = _avatar.Id;
@@ -165,7 +168,7 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
         if (_poses.Of(skeleton.Id) is { } pose && _transforms.TryWorldTransform(skeleton.Id, out var inModel) &&
             new BodyPose(rig, pose, new BoneTransform(inModel.Position, inModel.Rotation, inModel.Scale)) is { IsWhole: true } body)
         {
-            (_avatar, _rig, _body) = (root, rig, body);
+            (_avatar, _skeleton, _pose, _rig, _body) = (root, skeleton.Id, pose, rig, body);
             _view = new OwnEyesView(root, rig, pose, resources);
             _shown = _tracking.HandsDrawn = true;
             _following = false;
@@ -179,7 +182,7 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
     {
         if (_rig is not null) _tracking.HandsDrawn = false;
         if (_avatar.IsAlive) _avatar.Despawn();
-        (_avatar, _worn, _rig, _body, _view) = (default, default, null, null, null);
+        (_avatar, _worn, _skeleton, _pose, _rig, _body, _view) = (default, default, default, null, null, null, null);
     }
 
     private void Show(bool shown)

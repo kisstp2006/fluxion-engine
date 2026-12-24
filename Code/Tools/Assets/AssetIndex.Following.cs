@@ -185,8 +185,8 @@ public sealed partial class AssetIndex
         if (Differs(known.File, found.File))
         {
             if (!found.File.IsThere) entry = entry with { File = default, Names = [], IsData = false };
-            else if (Try(() => FileReading.Read(whole)) is { } file)
-                entry = entry with { File = found.File, Last = found.File, Content = file.Content, IsData = file.IsData, Names = file.Names };
+            else if (Try(() => FileReading.Read(whole, look.Path)) is { } file)
+                entry = entry with { File = found.File, Last = found.File, Content = file.Content, Sample = file.Sample, IsData = file.IsData, Names = file.Names };
             else entry = entry with { File = found.File with { IsUnsure = true }, Last = found.File };
             if (known.File.IsThere != found.File.IsThere) entry = entry with { Since = _comparison };
         }
@@ -199,7 +199,7 @@ public sealed partial class AssetIndex
         if (Differs(known.Import, found.Import))
         {
             if (!found.Import.IsThere) entry = entry with { Import = default, ImportNames = [] };
-            else if (Try(() => FileReading.Read(whole + FileReading.ImportExtension)) is { } import) entry = entry with { Import = found.Import, ImportNames = import.Names };
+            else if (Try(() => FileReading.Read(whole + FileReading.ImportExtension, look.Path + FileReading.ImportExtension)) is { } import) entry = entry with { Import = found.Import, ImportNames = import.Names };
             else entry = entry with { Import = found.Import with { IsUnsure = true } };
         }
         return (entry, isRead);
@@ -315,6 +315,7 @@ public sealed partial class AssetIndex
     {
         if (name.Kind == UseKind.Link) In(_linkUsers, name.Id);
         else if (name.Kind == UseKind.Path) In(_pathUsers, name.Text);
+        else if (name.Kind == UseKind.Beside) In(_besideUsers, name.Text);
         else
             for (var end = name.Text.IndexOf('.'); ; end = name.Text.IndexOf('.', end + 1))
             {

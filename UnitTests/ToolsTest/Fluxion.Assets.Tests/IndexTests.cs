@@ -12,9 +12,11 @@ static class IndexTests
         LongTexts();
         Places();
         Unused();
+        Beside();
         Problems();
         Doubled();
         MovedWithoutId();
+        Lookalikes();
         Held();
         Changes();
         Broken();
@@ -126,6 +128,39 @@ static class IndexTests
         Expect.True(index.NotUsed([]).Any(file => file.Path == "scenes/main.json"), "a scene that is no root");
     }
 
+    /// <summary>What a model and a MaterialX document name from their own folder.</summary>
+    private static void Beside()
+    {
+        using var project = new TestProject();
+        var chair = project.Add("models/chair/scene.gltf", """
+            { "buffers": [{ "uri": "scene.bin" }, { "uri": "data:application/octet-stream;base64,AAAA" }], "images": [{ "uri" : "textures/dark%20wood.png" }, { "uri": "..\/k\u00e9p.png" },
+              { "uri": "C:\\work\\seat.png" }, { "uri": "https://example.com/a.png" }, { "uri": "gone.png" }, { "name": "uri" }] }
+            """);
+        project.Add("models/chair/scene.bin", "\0");
+        var wood = project.Add("models/chair/textures/dark wood.png", "1");
+        project.Add("models/kép.png", "2");
+        project.Add("models/chair/seat.png", "3");
+        project.Add("models/chair/unused.png", "4");
+        project.Add("paints/red.mtlx", """
+            <?xml version="1.0"?>
+            <materialx fileprefix="maps/"><!-- <input type="filename" value="no.png"/> -->
+              <nodegraph fileprefix='../models/chair/textures/'><image><input name="file" type="filename" value="dark wood.png" /></image></nodegraph>
+              <image><input value="r&amp;d.png" type="filename"/><input type="float" value="1"/></image>
+            </materialx>
+            """);
+        project.Add("paints/maps/r&d.png", "5");
+        var main = project.Add("main.json", $$"""{ "a": "{{chair}}", "b": "res://paints/red.mtlx#Red" }""");
+        var index = project.Followed();
+        Expect.Same(index.Uses(chair).Select(file => file.Path), ["models/chair/scene.bin", "models/chair/seat.png", "models/chair/textures/dark wood.png", "models/kép.png"], "what a model names");
+        Expect.Same(index.Uses("paints/red.mtlx").Select(file => file.Path), ["models/chair/textures/dark wood.png", "paints/maps/r&d.png"], "what a MaterialX document names");
+        Expect.Same(Users(index, wood), ["models/chair/scene.gltf Beside", "paints/red.mtlx Beside"], "who names a picture so");
+        Expect.Same(index.NotUsed([main]).Select(file => file.Path), ["models/chair/unused.png"], "a model's own files are used where it is");
+        Expect.Same(index.Problems.Select(problem => (problem.Kind, problem.Path, problem.Name)), [(IndexProblemKind.MissingAsset, "models/chair/scene.gltf", "res://models/chair/gone.png")], "and one that is not there is told");
+        Expect.Equal(index.PlacesIn("paints/red.mtlx", wood).Single().Line, 3, "with its place");
+        index.Keep();
+        Expect.Same(Users(project.Open(), wood), ["models/chair/scene.gltf Beside", "paints/red.mtlx Beside"], "also after a new start");
+    }
+
     private static void Problems()
     {
         using var project = new TestProject();
@@ -218,6 +253,36 @@ static class IndexTests
         project.Delete("last.json");
         index.Follow(null);
         Expect.True(index.Problems.Single(problem => problem.Path == "last.json").Other is null, "a copy that was there before is not it");
+    }
+
+    /// <summary>Files of one pack often have one size and one time: such a file is not taken for the one that went.</summary>
+    private static void Lookalikes()
+    {
+        const int Long = 400_000;
+        var rows = new string('r', Long);
+        foreach (var (name, first, second) in new[] { (".tga", "grass1", "stone1"), (".json", "[1, 2]", "[3, 4]"), (".wav", rows, rows[..(Long / 3)] + new string('s', Long / 3) + rows[..(Long - Long / 3 * 2)]) })
+        {
+            using var project = new TestProject();
+            var time = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            Write("grass", first);
+            project.Add("names.json", "{}");
+            File.WriteAllText(project.Whole("grass" + name + ".uid"), new AssetId(Fluxion.Id.Uuid.Random()) + "\n");
+            var index = project.Followed();
+            project.Delete("grass" + name);
+            index.Follow(null);
+            Write("stone", second);
+            index.Follow(null);
+            Expect.True(index.Problems.Single() is { Kind: IndexProblemKind.LostId, Other: null, IsSure: false }, $"another {name} of the same size and time is not the one that went");
+            Write("turf", first);
+            index.Follow(null);
+            Expect.True(index.Problems.Single() is { IsSure: true } found && found.Other == "turf" + name, $"the {name} itself is");
+
+            void Write(string file, string text)
+            {
+                project.Write(file + name, text);
+                File.SetLastWriteTimeUtc(project.Whole(file + name), time);
+            }
+        }
     }
 
     private static void Held()
