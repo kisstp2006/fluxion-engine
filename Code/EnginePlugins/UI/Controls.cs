@@ -144,10 +144,13 @@ public struct Label
 public struct ThemeOverride
 {
     public bool OverrideFontColor, OverrideFontSize, OverrideFont, OverrideBackground, OverrideBorder, OverrideCorners, OverridePadding;
-    public Color FontColor = Color.White, Background = Color.Black, BorderColor = Color.White;
-    public ushort FontSize = 16, BorderWidth = 1;
-    public float CornerRadius = 4;
-    public Insets Padding;
+    [UsedWhen(nameof(OverrideFontColor), "true")] public Color FontColor = Color.White;
+    [UsedWhen(nameof(OverrideFontSize), "true")] public ushort FontSize = 16;
+    [UsedWhen(nameof(OverrideBackground), "true")] public Color Background = Color.Black;
+    [UsedWhen(nameof(OverrideBorder), "true")] public Color BorderColor = Color.White;
+    [UsedWhen(nameof(OverrideBorder), "true")] public ushort BorderWidth = 1;
+    [UsedWhen(nameof(OverrideCorners), "true")] public float CornerRadius = 4;
+    [UsedWhen(nameof(OverridePadding), "true")] public Insets Padding;
 
     public ThemeOverride() { }
 }
