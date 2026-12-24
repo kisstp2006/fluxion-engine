@@ -396,6 +396,10 @@ internal static partial class Program
         MainSceneOpened();
         StillWorldLooked();
         PlayedAsAsked();
+        StartPlaces();
+        StartChangedByATool();
+        SupervisedOverAStream();
+        SupervisorThatDoesNotRead();
         StretchPlaced();
         StretchDrawn();
         WindowAsAsked();
@@ -430,6 +434,8 @@ internal static partial class Program
         ConnectionsKept();
         OldConnectionsKept();
         ConnectionsInInstances();
+        ConnectionsOfLayers();
+        ConnectionsFollow();
         ConnectionsAllocateNothing();
         FaultsListed();
         WrongScriptsPlayed();

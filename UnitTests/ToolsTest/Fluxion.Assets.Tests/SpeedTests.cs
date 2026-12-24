@@ -4,11 +4,11 @@ using Fluxion.Core.Assets;
 
 namespace Fluxion.Assets.Tests;
 
-/// <summary>A project of ten thousand files: how long an index takes. The limits are far above what was measured, so that a busy
+/// <summary>A project of a thousand files, or ten thousand: how long an index takes. The limits are far above what was measured, so that a busy
 /// computer does not fail them.</summary>
 static class SpeedTests
 {
-    private const int Assets = 4_000, Scenes = 1_000, CodeFiles = 1_000;
+    private static readonly int Assets = TestLength.IsLong ? 4_000 : 400, Scenes = Assets / 4, CodeFiles = Assets / 4;
     private const double MostWarmStart = 2_000, MostOneFile = 100;
 
     public static void Run()

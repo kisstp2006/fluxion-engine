@@ -12,7 +12,8 @@ public sealed partial class AssetIndex
     /// <summary>Looks at what may have changed, and reads only what did. Gives what is different since the last time it came to
     /// its end; what it was told of a comparison that was cancelled is among that.</summary>
     /// <param name="paths">Files and folders that came, went or changed, from the project's folder or whole; one that lies
-    /// beside an asset counts for it. Null for all there is, compared by size and time.</param>
+    /// beside an asset counts for it. Null for all there is, compared by size and time: the first comparison, and
+    /// one after another was cancelled, look at all in any case.</param>
     /// <param name="progress">How many of the files to be read are done.</param>
     /// <exception cref="DirectoryNotFoundException">The project's folder is not there. Nothing is forgotten.</exception>
     public IndexChanges Follow(IReadOnlyCollection<string>? paths, CancellationToken cancelled = default, IProgress<(int Done, int All)>? progress = null)
@@ -25,7 +26,8 @@ public sealed partial class AssetIndex
             var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var gone = new List<string>();
             var inside = paths?.Select(Inside).Where(IsLookedAt).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var isAll = inside is null || inside.Count > MostPaths || inside.Contains("");
+            var isAll = _mustSeeAll || inside is null || inside.Count > MostPaths || inside.Contains("");
+            _mustSeeAll = true;
             if (isAll) FindIn(Root, found, cancelled);
             else
             {
@@ -45,13 +47,17 @@ public sealed partial class AssetIndex
             // Always in one order, so that the same project gives the same answers.
             looks.Sort((one, other) => string.CompareOrdinal(one.Path, other.Path));
             ReadAll(looks, cancelled, progress);
-            if (isAll) _hasSeenAll = true;
+            _hasSeenAll = true;
+            _mustSeeAll = false;
             return Told();
         }
 
         static bool IsOther(FileMark known, FileMark found) => known.IsUnsure || !known.IsSame(found);
     }
 
+    /// <summary>What happened while nobody looked, or was not looked at to the end, is not known.</summary>
+    private bool _mustSeeAll = true;
+    /// <summary>Files another program held the last time.</summary>
     private readonly HashSet<string> _unread = new(StringComparer.OrdinalIgnoreCase);
 
     private static bool IsLookedAt(string path)
