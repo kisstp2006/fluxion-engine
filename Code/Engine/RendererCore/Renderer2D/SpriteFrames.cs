@@ -26,6 +26,8 @@ public struct SpriteFramesId : IEquatable<SpriteFramesId>, ISceneNamed<SpriteFra
     public static bool operator ==(SpriteFramesId left, SpriteFramesId right) => left.Index == right.Index;
     public static bool operator !=(SpriteFramesId left, SpriteFramesId right) => left.Index != right.Index;
 
+    static bool ISceneNamed<SpriteFramesId>.NamesAsset => true;
+
     static SpriteFramesId ISceneNamed<SpriteFramesId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         var asset = Graphics2D.AssetIn(reader, ref json, key);

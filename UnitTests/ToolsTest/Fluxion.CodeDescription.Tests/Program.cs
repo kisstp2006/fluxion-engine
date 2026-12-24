@@ -20,6 +20,7 @@ internal static class Program
         foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "Fluxion.*.dll"))
             RuntimeHelpers.RunModuleConstructor(Assembly.LoadFrom(file).ManifestModule.ModuleHandle);
         EngineComponents.Run();
+        DescribedCode.Run();
         Console.WriteLine($"Fluxion.CodeDescription: {_checks} checks passed");
     }
 }

@@ -30,6 +30,8 @@ public readonly record struct AudioClipId(uint Index) : ISceneNamed<AudioClipId>
 {
     public bool IsNone => Index == 0;
 
+    static bool ISceneNamed<AudioClipId>.NamesAsset => true;
+
     static AudioClipId ISceneNamed<AudioClipId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         var asset = reader.Asset(ref json, key);
