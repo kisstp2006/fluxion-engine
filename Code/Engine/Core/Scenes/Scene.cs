@@ -145,6 +145,18 @@ public static class Scene
         return SceneReader.Follow(world, entity, before, now, options, index);
     }
 
+    /// <summary>The same for some fields of what an entity holds beside its components, as the chunks of a tile map: only those are
+    /// read, however many it has.</summary>
+    /// <param name="key">As <c>cells</c>.</param>
+    /// <param name="given">An object with the fields that are others now or new.</param>
+    /// <param name="order">All the fields there are now, in their order, where some came or went; null where none did.</param>
+    /// <returns>Whether it was done; where it was not, <see cref="Follow"/> does it with the whole text.</returns>
+    public static bool FollowSome(GameWorld world, EntityId entity, string key, ReadOnlySpan<byte> given, IReadOnlyList<string>? order, SceneLoadOptions options)
+    {
+        if (!options.WithoutCode) throw new ArgumentException("only a scene opened without its code can follow its text", nameof(options));
+        return SceneReader.FollowSome(world, entity, key, given, order, options);
+    }
+
     /// <summary>The world, or a branch of it, as a scene's JSON.</summary>
     public static byte[] Save(GameWorld world, SceneSaveOptions? options = null)
     {

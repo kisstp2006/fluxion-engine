@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 
 namespace Fluxion.SceneText;
 
-/// <summary>Writes each finished step of a scene to the disk before the edit's commit returns, so that work not saved
+/// <summary>Writes each finished step of a scene to the disk before the edit's commit returns (the first ones of a very long
+/// scene, whose text is written beside it, a moment later), so that work not saved
 /// yet outlives a crash. The text the scene had when the journal began lies beside it: the work can be brought back
 /// even when the scene was changed meanwhile.</summary>
 /// <remarks>The journal's file is held open while it is written, and only its own program can: one that is held is
@@ -26,6 +27,11 @@ public sealed class SceneJournal : IDisposable
     /// <summary>Where the last whole line on the disk ends.</summary>
     private long _end;
     private bool _hasSteps, _isClosed;
+    /// <summary>The text the journal began with, and its first line, being written beside the edit where there is much of it.</summary>
+    private Task _opening = Task.CompletedTask;
+    /// <summary>What the edit and the opening beside it both write.</summary>
+    private readonly Lock _gate = new();
+    private bool _isOpen;
 
     private SceneJournal(SceneFile file, string path, FileStream stream) => (_file, _path, _stream) = (file, path, stream);
 
@@ -40,24 +46,55 @@ public sealed class SceneJournal : IDisposable
         var path = Path.Combine(folder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{Extension}");
         // The journal's own file first, as holding it is what keeps others away. Nothing is kept back in a buffer.
         var journal = new SceneJournal(file, path, new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, bufferSize: 0));
-        try
-        {
-            var opened = file.ToBytes();
-            using (var beside = File.Create(OpenedPath(path)))
+        // The pieces of a text are never written to again, so they can be read on another thread.
+        var pieces = file.Pieces;
+        var header = new JournalHeader(Path.GetFullPath(file.Name), [], file.DiskHash);
+        const long Much = 1 << 20;
+        if (pieces.Sum(piece => (long)piece.Length) >= Much) journal._opening = Task.Run(() => journal.WriteOpened(pieces, header));
+        else
+            try { journal.WriteOpened(pieces, header); }
+            catch
             {
-                beside.Write(opened);
-                beside.Flush(flushToDisk: true);
+                journal.Close(saved: true);
+                throw;
             }
-            journal.Write(JsonSerializer.SerializeToUtf8Bytes(new(Path.GetFullPath(file.Name), SHA256.HashData(opened), file.DiskHash), JournalJson.Default.JournalHeader));
-            if (journal.Fault is { } fault) throw fault;
-        }
-        catch
-        {
-            journal.Close(saved: true);
-            throw;
-        }
         file.Journaling += journal.Write;
         return journal;
+    }
+
+    private void WriteOpened(IReadOnlyList<ReadOnlyMemory<byte>> pieces, JournalHeader header)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using (var beside = File.Create(OpenedPath(_path)))
+        {
+            foreach (var piece in pieces)
+            {
+                hash.AppendData(piece.Span);
+                beside.Write(piece.Span);
+            }
+            beside.Flush(flushToDisk: true);
+        }
+        // Steps done meanwhile come behind the first line.
+        lock (_gate)
+        {
+            _waiting.Insert(0, LineOf(JsonSerializer.SerializeToUtf8Bytes(header with { Opened = hash.GetHashAndReset() }, JournalJson.Default.JournalHeader)));
+            _isOpen = true;
+            WriteWaiting();
+        }
+        if (Fault is { } fault) throw fault;
+    }
+
+    /// <summary>Waits until the text it began with is on the disk, and the steps done meanwhile behind it.</summary>
+    /// <returns>Whether it is there; where it is not, <see cref="Fault"/> says why.</returns>
+    private bool HasOpened()
+    {
+        try { _opening.GetAwaiter().GetResult(); }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
+        {
+            Fault = refused as IOException ?? new IOException(refused.Message, refused);
+            return false;
+        }
+        return true;
     }
 
     /// <summary>Ends the journal: what is saved needs it no more, and what is not can be found again, unless
@@ -68,7 +105,7 @@ public sealed class SceneJournal : IDisposable
         _isClosed = true;
         _file.Journaling -= Write;
         // The disk may have room again by now.
-        if (!saved && _waiting.Count > 0) WriteWaiting();
+        if (HasOpened() && !saved && _waiting.Count > 0) WriteWaiting();
         _stream.Dispose();
         if (saved || !_hasSteps) Delete(_path);
     }
@@ -116,8 +153,11 @@ public sealed class SceneJournal : IDisposable
     {
         _hasSteps = true;
         // An entity goes by its place in the list as the step left it, which holds for one without a UUID too.
-        var places = _file.Entities.Index().ToDictionary(each => each.Item.Key, each => each.Index);
-        (places[SceneFile.HeadKey], places[SceneFile.EndKey]) = (HeadIndex, EndIndex);
+        var places = new Dictionary<Guid, int>();
+        foreach (var cut in step.Texts) places[cut.Entity] = EndIndex;
+        for (var index = 0; index < _file.Entities.Count; index++)
+            if (places.ContainsKey(_file.Entities[index].Key)) places[_file.Entities[index].Key] = index;
+        if (places.ContainsKey(SceneFile.HeadKey)) places[SceneFile.HeadKey] = HeadIndex;
         var line = new JournalStep(step.Kind, step.Name,
             [.. step.Lists.Select(cut => new JournalList(cut.From, cut.To, cut.From < 0 ? cut.Entity.Text.ToArray() : null))],
             [.. step.Texts.Select(cut => new JournalText(places[cut.Entity], cut.Place, cut.Before.Length, cut.After.ToArray()))]);
@@ -127,9 +167,15 @@ public sealed class SceneJournal : IDisposable
     /// <summary>Writes a line behind its checksum.</summary>
     private void Write(byte[] json)
     {
-        _waiting.Add([.. Encoding.ASCII.GetBytes(ChecksumOf(json)), (byte)' ', .. json, (byte)'\n']);
-        WriteWaiting();
+        lock (_gate)
+        {
+            _waiting.Add(LineOf(json));
+            // While the text it began with is still being written, whoever writes that writes this too, and nobody waits.
+            if (_isOpen) WriteWaiting();
+        }
     }
+
+    private static byte[] LineOf(byte[] json) => [.. Encoding.ASCII.GetBytes(ChecksumOf(json)), (byte)' ', .. json, (byte)'\n'];
 
     /// <summary>Writes what is not on the disk yet. After a failure the half that was written is written over.</summary>
     private void WriteWaiting()
@@ -190,11 +236,16 @@ public sealed class SceneJournal : IDisposable
         var taken = line.Lists.Length == 0 ? [] : file.Keys.Except(line.Lists.Where(cut => cut.From >= 0 && cut.To < 0).Select(cut => file.Entities[cut.From].Key)).ToHashSet();
         var lists = line.Lists.Select(cut => new SceneListCut(cut.From >= 0 ? file.Entities[cut.From] : Added(cut.Text!), cut.From, cut.To)).ToList();
         new SceneStep(line.Kind, line.Name, [], lists).ApplyLists(file);
-        var texts = line.Texts.Select(cut =>
+        // Cuts of one text are done one after the other, so each finds what the ones before it left.
+        var texts = new List<SceneTextCut>();
+        for (var at = 0; at < line.Texts.Length;)
         {
-            var piece = cut.Entity switch { HeadIndex => file.Head, EndIndex => file.End, _ => file.Entities[cut.Entity] };
-            return new SceneTextCut(piece.Key, cut.Place, piece.Text.Slice(cut.Place, cut.Length).ToArray(), cut.Text);
-        }).ToList();
+            var number = line.Texts[at].Entity;
+            var pieces = new List<TextPiece>();
+            for (; at < line.Texts.Length && line.Texts[at].Entity == number; at++) pieces.Add(new(line.Texts[at].Place, line.Texts[at].Length, line.Texts[at].Text));
+            var piece = number switch { HeadIndex => file.Head, EndIndex => file.End, _ => file.Entities[number] };
+            texts.AddRange(TextPiece.CutsOf(piece.Key, piece.Text, pieces));
+        }
         var step = new SceneStep(line.Kind, line.Name, texts, lists);
         step.ApplyTexts(file);
         file.History.Note(step);
