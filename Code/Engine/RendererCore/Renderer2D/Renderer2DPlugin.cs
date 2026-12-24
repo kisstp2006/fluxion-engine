@@ -32,6 +32,7 @@ public sealed class Graphics2D : GameService
         application.Resources.AddReloader(Textures);
         Fonts = new Fonts2D(device, application.Files);
         SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
+        application.Resources.AddReloader(SpriteFrames);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
         Picker = new Picker2D(this);
         application.Resources.AddEndings(typeof(TextureId), PictureEndings.All);
@@ -130,6 +131,7 @@ public sealed class Graphics2D : GameService
         if (!disposing) return;
         Renderer?.Dispose();
         Fonts.Dispose();
+        Resources.RemoveReloader(SpriteFrames);
         Resources.RemoveReloader(Textures);
         Textures.Dispose();
     }

@@ -55,6 +55,10 @@ public readonly record struct SpriteFrame(TextureId Texture, float X, float Y, f
 {
     /// <summary>How long it shows; a duration that is not a positive number is one.</summary>
     public float Length => Duration > 0 && float.IsFinite(Duration) ? Duration : 1;
+
+    /// <summary>The point of the region, in its texels, that stands on the sprite's transform whatever size the frame has: figures of
+    /// uneven sizes do not jump then. Without one it is the middle, or the corner, as <see cref="AnimatedSprite2D.Centered"/> says.</summary>
+    public Vector2? Foot { get; init; }
 }
 
 /// <summary>A named run of frames at a speed in frames a second.</summary>
@@ -83,7 +87,7 @@ public sealed class SpriteFrames(string source)
 }
 
 /// <summary>The 2D world's sprite frames.</summary>
-public sealed class SpriteFramesLibrary
+public sealed partial class SpriteFramesLibrary
 {
     private readonly Textures2D _textures;
     private readonly GameFiles _files;
@@ -174,7 +178,7 @@ public struct AnimatedSprite2D
     public short Animation;
     /// <summary>What it plays by itself when the game first runs it; none plays nothing.</summary>
     public short Autoplay = NoAnimation;
-    /// <summary>Its middle on the transform, rather than its top left corner.</summary>
+    /// <summary>Its middle on the transform, rather than its top left corner; a frame with a <see cref="SpriteFrame.Foot"/> stands on that.</summary>
     public bool Centered = true;
     /// <summary>Moves the picture from where <see cref="Centered"/> puts it, in texels.</summary>
     public Vector2 Offset;
@@ -446,8 +450,10 @@ public sealed class ShowAnimatedSprites2D : GameSystem
                 shown.Width = width;
                 shown.Height = height;
                 var middle = sprite.Centered ? 0.5f : 0;
-                shown.PivotX = width > 0 ? middle - sprite.Offset.X / width : middle;
-                shown.PivotY = height > 0 ? middle - sprite.Offset.Y / height : middle;
+                var pivot = frame.Foot is { } foot && width > 0 && height > 0
+                    ? new Vector2((sprite.FlipX ? width - foot.X : foot.X) / width, (sprite.FlipY ? height - foot.Y : foot.Y) / height) : new Vector2(middle);
+                shown.PivotX = width > 0 ? pivot.X - sprite.Offset.X / width : middle;
+                shown.PivotY = height > 0 ? pivot.Y - sprite.Offset.Y / height : middle;
             }
         }
     }

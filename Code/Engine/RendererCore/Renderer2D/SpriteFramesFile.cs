@@ -17,14 +17,16 @@ namespace Fluxion.Renderer2D;
 ///   { "name": "hit", "speed": 12, "loop": "none", "frames": [ { "texture": "uid://…", "filter": "nearest" } ] } ] }
 /// </code>
 /// A speed is in frames a second; a region is in texels, the whole picture without one; a frame shows for
-/// <c>duration</c> frames of its animation's speed. An older file names its pictures by <c>res://</c> paths.</summary>
+/// <c>duration</c> frames of its animation's speed. <c>"foot": [16, 32]</c> is the point of the region that stays in its place while
+/// frames of uneven sizes follow each other (<see cref="SpriteFrame.Foot"/>). An older file names its pictures by <c>res://</c>
+/// paths.</summary>
 public static class SpriteFramesFile
 {
     public const string Extension = ".frames";
     public const int Version = 2;
 
     private const string VersionKey = "fluxion_frames";
-    private const int RegionNumbers = 4;
+    private const int RegionNumbers = 4, FootNumbers = 2;
     private static readonly JsonDocumentOptions Reading = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
     private static readonly JsonWriterOptions Writing = new() { Indented = true, IndentSize = 2, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -80,10 +82,14 @@ public static class SpriteFramesFile
             else Log.Warning($"{source}: the picture {picture} has no id, as no .uid file is beside it, and is left out");
         }
         var duration = NumberOf(given, "duration", 1);
-        if (!given.TryGetProperty("region", out var region) || region.ValueKind != JsonValueKind.Array || region.GetArrayLength() != RegionNumbers)
-            return new SpriteFrame(texture, 0, 0, 0, 0, duration);
-        return new SpriteFrame(texture, region[0].GetSingle(), region[1].GetSingle(), region[2].GetSingle(), region[3].GetSingle(), duration);
+        Vector2? foot = NumbersOf(given, "foot", FootNumbers) is { } point ? new Vector2(point[0].GetSingle(), point[1].GetSingle()) : null;
+        if (NumbersOf(given, "region", RegionNumbers) is not { } region) return new SpriteFrame(texture, 0, 0, 0, 0, duration) { Foot = foot };
+        return new SpriteFrame(texture, region[0].GetSingle(), region[1].GetSingle(), region[2].GetSingle(), region[3].GetSingle(), duration) { Foot = foot };
     }
+
+    /// <summary>A list of so many numbers; null for anything else.</summary>
+    private static JsonElement? NumbersOf(JsonElement owner, string key, int count) =>
+        owner.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() == count && list.EnumerateArray().All(number => number.ValueKind == JsonValueKind.Number) ? list : null;
 
     private static JsonElement.ArrayEnumerator ItemsOf(JsonElement owner, string key) =>
         owner.TryGetProperty(key, out var items) && items.ValueKind == JsonValueKind.Array ? items.EnumerateArray() : default;
@@ -146,6 +152,13 @@ public static class SpriteFramesFile
             {
                 json.WriteStartArray("region");
                 foreach (var number in (ReadOnlySpan<float>)[frame.X, frame.Y, frame.Width, frame.Height]) json.WriteNumberValue(number);
+                json.WriteEndArray();
+            }
+            if (frame.Foot is { } foot)
+            {
+                json.WriteStartArray("foot");
+                json.WriteNumberValue(foot.X);
+                json.WriteNumberValue(foot.Y);
                 json.WriteEndArray();
             }
             if (frame.Length != 1) json.WriteNumber("duration", frame.Length);
