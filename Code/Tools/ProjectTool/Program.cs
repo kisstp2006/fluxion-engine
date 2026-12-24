@@ -6,6 +6,8 @@
 // as JSON.
 // fluxion scene list|set <file> …: the entities of a scene file, and one value of
 // one of them changed: see SceneCommand.
+// fluxion export <folder>: a copy of the game that runs on another computer: see
+// ExportCommand.
 // fluxion plugin card|why …: the card of a plugin for the tools, and why one is
 // on or off: see PluginCommand.
 using Fluxion.Core.Project;
@@ -13,7 +15,7 @@ using Fluxion.Plugins.Scripting;
 using Fluxion.ProjectTool;
 
 const string RunUsage = "fluxion run [<folder>] [-- <the game's arguments>]";
-const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       " + RunUsage + "\n       " + DescribeCommand.Usage + "\n       " + SceneCommand.Usage
+const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       " + RunUsage + "\n       " + DescribeCommand.Usage + "\n       " + SceneCommand.Usage + "\n       " + ExportCommand.Usage
     + "\n       fluxion plugin card <dll> [--out <file>] | fluxion plugin why <folder>";
 
 if (args is ["--help" or "-h" or "help"])
@@ -29,6 +31,7 @@ try
     if (args is [CodeWorkerProgram.Command, var project]) return CodeWorkerProgram.Run(project);
     if (args.Length >= 1 && args[0] == "new") return NewProject.Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "plugin") return PluginCommand.Run(args.AsSpan(1));
+    if (args.Length >= 1 && args[0] == "export") return ExportCommand.Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "scene") return SceneCommand.Run(args.AsSpan(1));
     Console.Error.WriteLine("usage: " + Usage);
     return 2;

@@ -34,6 +34,7 @@
     <EmbeddedResource Include="../../../runtime/web/NotoSans-OFL.txt" LogicalName="Fluxion.Core.Credits.NotoSans.txt" />
     <EmbeddedResource Include="../../../runtime/web/NotoColorEmoji-OFL.txt" LogicalName="Fluxion.Core.Credits.NotoColorEmoji.txt" />
     <InternalsVisibleTo Include="Fluxion.Core.Tests" />
+    <InternalsVisibleTo Include="Fluxion.Export" />
     <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
   </ItemGroup>
 </Project>
