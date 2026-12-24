@@ -68,7 +68,7 @@ internal sealed partial class CodeDescriber
     /// <summary>What the scripting API has of a component or an entity, but what only tells something.</summary>
     private List<MethodDescription> AnswersOf(Type type, string name) =>
         [.. (ScriptApiParts.Of(type.Assembly.GetName().Name!)?.Classes.FirstOrDefault(known => known.Name == name)?.Methods ?? []).Where(method => !method.Pure)
-            .Select(method => new MethodDescription(method.Name, method.Doc, ParametersOf(type, method.Name, method.Parameters)))];
+            .Select(method => new MethodDescription(method.Name, method.Doc, ParametersOf(type, method.Name, method.Parameters)) { GivesBack = method.Result is not null })];
 
     private List<FieldDescription> ParametersOf(Type type, string method, ApiParameter[] parameters)
     {
