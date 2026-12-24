@@ -126,6 +126,12 @@ public sealed class Gamepads : IScriptCurrent<Gamepads>
     /// <summary>The slot a binding's controller is in now.</summary>
     private int SlotOf(int pad) => pad == InputBinding.HeadsetPad ? _headsetSlot : pad;
 
+    /// <summary>Whether a headset's hand controllers are in <paramref name="slot"/>.</summary>
+    internal bool IsHeadset(int slot) => slot == _headsetSlot;
+
+    /// <summary>The buttons that went down this frame on the controller in <paramref name="slot"/>, a bit each.</summary>
+    internal ushort PressedThisFrame(int slot) => _pads[slot].Pressed;
+
     /// <summary>The controllers as the platform last read them. An unplugged one lets go of everything.</summary>
     public void Read(ReadOnlySpan<Gamepad> devices)
     {
