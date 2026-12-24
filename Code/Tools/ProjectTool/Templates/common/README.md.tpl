@@ -7,6 +7,15 @@ dotnet build "{{Namespace}}.slnx"
 dotnet run --project Game
 ```
 
+In Visual Studio, open `{{Namespace}}.slnx` and press F5; in Rider or Visual Studio Code, open this folder. Where the Fluxion editor has the project open, the game joins it: it plays what is not saved there, and the editor shows its log and can pause and stop it. Breakpoints work as in any program. The launch profiles in `Game/Properties/launchSettings.json` are:
+
+- **Play** starts as the project says. `dotnet run --project Game` takes this one.
+- **Play the open scene** starts in the scene that is open in the editor.
+- **Play from here** starts in that scene, with the player where the editor's view is.
+- **Game alone** has nothing to do with the editor.
+
+With no editor open, the first three play alone too.
+
 With the Fluxion CLI on your PATH, `fluxion run .` also reloads C# changes while you play.
 
 - `Game/Program.cs` starts the application. `Game/MainState.cs` is the first game state.

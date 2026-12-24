@@ -121,7 +121,8 @@ public sealed class ProjectCatalog
     // Cache the direct references per engine so typing a title does not re-read the graph.
     private readonly Dictionary<string, string[]> _references = new(StringComparer.OrdinalIgnoreCase);
 
-    internal IEnumerable<string> SolutionProjects(IReadOnlyList<ProjectModule> modules)
+    /// <param name="listed">Projects a solution has already: those of this engine bring what they need too.</param>
+    internal IEnumerable<string> SolutionProjects(IReadOnlyList<ProjectModule> modules, IEnumerable<string>? listed = null)
     {
         var projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Include(string path)
@@ -131,6 +132,8 @@ public sealed class ProjectCatalog
         }
         foreach (var path in References(Path.Combine(EngineFolder, EngineProps))) Include(path);
         foreach (var module in modules) Include(Path.GetFullPath(module.Project, EngineFolder));
+        foreach (var project in listed ?? [])
+            if (project.StartsWith(EngineFolder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(project)) Include(project);
         return projects.Order(StringComparer.Ordinal);
     }
 
