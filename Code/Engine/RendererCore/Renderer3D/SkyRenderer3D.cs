@@ -357,12 +357,14 @@ internal sealed class SkyRenderer3D : IDisposable
     }
 
     /// <summary>Whether the environment map is made again this frame: when the air, the bodies, the eye's height or the clouds changed
-    /// (and for a few frames after, as the ground's bounce of the sky settles), and every so often to follow the wind.</summary>
+    /// (and for a few frames after, as the ground's bounce of the sky settles), and every so often while the wind takes the
+    /// clouds on. While nothing moves it is left as it is, so that a picture nobody changes comes to rest.</summary>
     private bool RefreshEnvironment()
     {
         var changed = _airChanged || !EnvironmentIs(_block);
-        if (changed || _environmentAge >= EnvironmentEveryFrames) _settleFrames = EnvironmentSettleFrames;
-        if (changed) _lastEnvironment = _block;
+        var isBlown = _cloudsOn && _block.CloudWind != _lastEnvironment.CloudWind;
+        if (changed || isBlown && _environmentAge >= EnvironmentEveryFrames)
+            (_settleFrames, _lastEnvironment) = (EnvironmentSettleFrames, _block);
         if (_settleFrames <= 0)
         {
             _environmentAge++;
