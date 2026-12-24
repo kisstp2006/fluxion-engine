@@ -18,9 +18,9 @@ With no editor open, the first three play alone too.
 
 With the Fluxion CLI on your PATH, `fluxion run .` also reloads C# changes while you play.
 
-- `Game/Program.cs` starts the application. {{StartsWith}}
+- `scenes/main.json` is the starting scene: open it in the Fluxion editor. Move each asset together with its `.uid` file.
+- `Game/Program.cs` only starts the game. What happens in it is in the other files of `Game/`. A class that is a `Script` says what a thing of a scene does: its public fields are set in the inspector, for each thing apart, and what it sends can be connected there to what another does. A class that is a `GameState` runs without a thing.
 - To change the Windows executable and window icons, replace `Game/icon.ico` with your own ICO file and rebuild the game. Restart `fluxion run` if it is open. Include 16, 32, 48 and 256 pixel sizes for sharp icons.
-- `scenes/main.json` is the starting scene. Move each asset together with its `.uid` file.
 - Put game-specific plugins in `Plugins/<Name>/` under the namespace `{{Namespace}}.Plugins.<Name>`.
 - `project.fluxion` selects the starting scene and enables plugins by name.
 - `Directory.Build.props` locates the engine. If it moves, set `FLUXION_ENGINE` to its absolute folder to build `Game/Game.csproj`.
