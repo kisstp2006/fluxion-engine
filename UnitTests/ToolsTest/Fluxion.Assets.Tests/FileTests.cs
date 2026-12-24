@@ -11,6 +11,7 @@ static class FileTests
         Moves();
         Copies();
         Refused();
+        Spelled();
     }
 
     private static string[] All(TestProject project) =>
@@ -78,6 +79,8 @@ static class FileTests
             Expect.Throws<FileNotFoundException>(() => act(assets, "no.png", "x.png"), "one that is not there");
             Expect.Throws<ArgumentException>(() => act(assets, "a.png", "../a.png"), "out of the project");
             Expect.Throws<ArgumentException>(() => act(assets, "", "x"), "the project itself");
+            foreach (var name in (string[])["x.png ", "x.", "two:2.png", "a?.png", "new folder /x.png", "new./x.png"])
+                Expect.Throws<ArgumentException>(() => act(assets, "a.png", name), $"a name Windows would change, \"{name}\"");
             using (File.Open(project.Whole("held.png.import"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 Expect.Throws<IOException>(() => act(assets, "held.png", "new/deep/held.png"), "one with a held file beside it");
             using (File.Open(project.Whole("folder/held.png"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -85,5 +88,24 @@ static class FileTests
             Expect.Same(All(project), before, "after which all is as it was");
         }
         Expect.Throws<IOException>(() => AssetFiles.Copy(assets, "a.png", "a.png"), "a copy over itself");
+    }
+
+    /// <summary>A folder that is there is spelled as the disk has it, whatever was typed.</summary>
+    private static void Spelled()
+    {
+        using var project = new TestProject();
+        var hero = project.Add("hero.png", "1");
+        project.Add("People/king.png", "2");
+        project.Write("m.json", "{ \"a\": \"res://hero.png\" }");
+        var assets = new AssetDatabase(project.Root);
+        Expect.Equal(assets.Count, 2, "what is there");
+        var changes = NameChanges.Of(project.Followed(), [new("hero.png", "people/hero.png")]);
+        AssetFiles.Move(assets, "hero.png", "people/hero.png");
+        Expect.Equal(assets.PathOf(hero), "res://People/hero.png", "where it is");
+        Expect.Equal(System.Text.Encoding.UTF8.GetString(changes.Texts().Single().Now), "{ \"a\": \"res://People/hero.png\" }", "and what is written of it");
+        AssetFiles.Copy(assets, "PEOPLE/hero.png", "PEOPLE/New/hero.png");
+        Expect.Same(assets.List(), new AssetDatabase(project.Root).List(), "a database made anew says the same");
+        AssetFiles.Move(assets, "People", "people");
+        Expect.Equal(assets.PathOf(hero), "res://people/hero.png", "the folder itself may be spelled otherwise");
     }
 }
