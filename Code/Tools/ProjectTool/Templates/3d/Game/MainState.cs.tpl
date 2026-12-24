@@ -11,7 +11,6 @@ using Fluxion.Renderer3D;
 public sealed class MainState : GameState
 {
     private Entity _camera, _sails;
-    private float _yaw = 0.5f;
     private bool _turning = true;
 
     protected override void OnActivated()
@@ -32,13 +31,13 @@ public sealed class MainState : GameState
         var dt = World.Time.Delta;
         if (_turning && _sails.IsAlive) _sails.Get<Transform3D>().Value.RotateZ(-0.7f * dt);
         if (!_camera.IsAlive) return;
-        _yaw += keys.Axis(Key.Left, Key.Right) * dt;
         ref var lens = ref _camera.Get<Camera3D>().Value;
         lens.Size = Math.Clamp(lens.Size + keys.Axis(Key.Up, Key.Down) * 4 * dt, 3, 12);
 
-        var target = new Vector3(0, 0.85f, 0);
+        // Round the middle of the valley, from where the scene has it.
+        var turn = keys.Axis(Key.Left, Key.Right) * dt;
         ref var camera = ref _camera.Get<Transform3D>().Value;
-        camera.Position = target + new Vector3(10 * MathF.Sin(_yaw), 4.5f, 10 * MathF.Cos(_yaw));
-        camera.LookAt(target, Vector3.UnitY);
+        camera.Position = Vector3.Transform(camera.Position, Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn));
+        camera.RotateY(turn);
     }
 }

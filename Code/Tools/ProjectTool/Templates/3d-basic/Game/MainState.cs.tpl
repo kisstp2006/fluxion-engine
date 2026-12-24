@@ -10,8 +10,8 @@ using Fluxion.Renderer3D;
 /// <summary>Turns the camera of scenes/main.json round the cube there.</summary>
 public sealed class MainState : GameState
 {
+    private const float Lowest = 0.15f, Highest = 1.4f;
     private Entity _camera;
-    private float _yaw = 0.62f, _elevation = 0.42f;
 
     protected override void OnActivated()
     {
@@ -24,11 +24,16 @@ public sealed class MainState : GameState
         var keys = Application.Input.Keyboard;
         if (keys.JustPressed(Key.Escape)) Application.RequestQuit();
         if (!_camera.IsAlive) return;
-        _yaw += keys.Axis(Key.Left, Key.Right) * World.Time.Delta;
-        _elevation = Math.Clamp(_elevation + keys.Axis(Key.Down, Key.Up) * World.Time.Delta, 0.15f, 1.4f);
+        var turn = keys.Axis(Key.Left, Key.Right) * World.Time.Delta;
+        var climb = keys.Axis(Key.Down, Key.Up) * World.Time.Delta;
+        if (turn == 0 && climb == 0) return;
 
+        // From where the scene has it, and as far from the cube.
         ref var camera = ref _camera.Get<Transform3D>().Value;
-        camera.Rotation = Quaternion.CreateFromYawPitchRoll(_yaw, -_elevation, 0);
-        camera.Position = camera.Back * 5;
+        var distance = camera.Position.Length();
+        var elevation = MathF.Asin(Math.Clamp(camera.Back.Y, -1, 1));
+        camera.RotateY(turn);
+        camera.RotateLocal(Vector3.UnitX, elevation - Math.Clamp(elevation + climb, Lowest, Highest));
+        camera.Position = camera.Back * distance;
     }
 }
