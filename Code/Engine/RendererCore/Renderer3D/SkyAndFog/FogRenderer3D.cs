@@ -156,7 +156,6 @@ internal sealed class FogRenderer3D : IDisposable
     /// <summary>How many times the grid's textures were made, for the tests.</summary>
     internal int GridsMade { get; private set; }
 
-    internal Texture Integrated => _integrated;
     internal ref readonly FogBlock Block => ref _block;
 
     private static Pipeline Apply(Device device, Shader shader, Format lightFormat, BlendState blend) => device.CreatePipeline(new PipelineSetup

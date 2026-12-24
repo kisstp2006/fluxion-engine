@@ -27,7 +27,6 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The atlas's probe slots: how many, how many a row and how wide each is (a block is one and a half of its side across).</summary>
     public const uint ProbeSlots = 160, ProbeSlotsAcross = 20, ProbeSlotWidth = ProbeBlockSide * 3 / 2;
     private const uint ImageGroup = 8, MultiscatterDirections = 64, JobStride = 256, MipLevels = 4, ScratchWidth = SkyBlockSide * 3 / 2;
-    private const float SunDiscDefaultRadius = 0.004675f;
     /// <summary>The clouds' noise picture's side, how many cells of a cloud's width the coverage picture spans, and how many
     /// of its tiles the wind's offset is kept within so that it never loses precision however long the game runs.</summary>
     private const uint NoiseSide = 256;
