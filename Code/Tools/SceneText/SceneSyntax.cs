@@ -42,7 +42,7 @@ internal static class SceneSyntax
     private const int UuidLength = 36, UuidLengthBare = 32, UuidLengthInBraces = 38;
 
     public static readonly JsonReaderOptions Reading = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
-    private static readonly JsonDocumentOptions ReadingValues = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+    public static readonly JsonDocumentOptions ReadingValues = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
     private static ReadOnlySpan<byte> ByteOrderMark => [0xEF, 0xBB, 0xBF];
 

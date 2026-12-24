@@ -29,7 +29,7 @@ internal sealed class AssetCheck(string copy, string projectRoot)
         if (!IsJson(path)) return;
         var text = File.ReadAllBytes(path).AsSpan();
         if (text.StartsWith(ByteOrderMark)) text = text[ByteOrderMark.Length..];
-        var json = new Utf8JsonReader(text, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        var json = new Utf8JsonReader(text, HandWrittenJson.Reader);
         try
         {
             while (json.Read())

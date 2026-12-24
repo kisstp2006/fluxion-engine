@@ -25,7 +25,6 @@ public static class SpriteFramesFile
 
     private const string VersionKey = "fluxion_frames";
     private const int RegionNumbers = 4;
-    private static readonly JsonDocumentOptions Reading = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
     private static readonly JsonWriterOptions Writing = new() { Indented = true, IndentSize = 2, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>The animations a file holds, their pictures loaded into <paramref name="textures"/>. What makes no sense
@@ -61,7 +60,7 @@ public static class SpriteFramesFile
     {
         try
         {
-            return JsonDocument.Parse(bytes.ToArray(), Reading);
+            return JsonDocument.Parse(bytes.ToArray(), HandWrittenJson.Document);
         }
         catch (JsonException failed)
         {

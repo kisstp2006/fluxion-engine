@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
@@ -36,7 +37,7 @@ public sealed partial class SceneReader
         if (!LayerText.IsIn(Whole)) return;
         for (var index = _into.IsNone || !_isLayerComing ? 0 : 1; index < _found.Count; index++)
         {
-            var item = new Utf8JsonReader(Whole[_found[index].Start..], Options);
+            var item = new Utf8JsonReader(Whole[_found[index].Start..], HandWrittenJson.Reader);
             item.Read();
             // Whether an instance's root is a layer is said by the scene that has the instance.
             if (index != root && LayerText.Of(item) is { IsLayer: true } layer) _layers[index] = layer;
@@ -176,7 +177,7 @@ public sealed partial class SceneReader
     {
         (_entityIndex, _entityStart) = (_found[index].Index, _found[index].Start);
         World.ModuleOrAdd<SceneKept>().MarkInstance(entity, _found[index].Instance!, []);
-        var json = new Utf8JsonReader(Whole[_entityStart..], Options);
+        var json = new Utf8JsonReader(Whole[_entityStart..], HandWrittenJson.Reader);
         json.Read();
         var above = _found[index].Parent.IsNil ? default : EntityOf(_found[index].Parent);
         if (!above.IsNone) World.Tree.SetParent(entity, above);
@@ -265,7 +266,7 @@ public sealed partial class SceneReader
         {
             var reader = new SceneReader(world, options, link.Scope.Source, [], [], scope: link.Scope);
             reader.PointAt(whole, text.Length);
-            var json = new Utf8JsonReader(text, Options);
+            var json = new Utf8JsonReader(text, HandWrittenJson.Reader);
             json.Read();
             if (link.Component is { } component) SceneComponents.Find(component)?.Read(reader, link.Owner, ref json, overriding: true);
             else
@@ -281,7 +282,7 @@ public sealed partial class SceneReader
         {
             var reader = new SceneReader(world, options, scope.Source, [], [], scope: scope) { _links = links, _change = 0 };
             reader.PointAt(whole, text.Length);
-            var json = new Utf8JsonReader(text, Options);
+            var json = new Utf8JsonReader(text, HandWrittenJson.Reader);
             json.Read();
             reader.ReadChange(ref json, root);
         }
