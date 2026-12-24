@@ -74,8 +74,8 @@ public static class SpriteFramesFile
         var texture = TextureId.None;
         if (TextOf(given, "texture") is { } picture)
         {
-            var filter = NamedOf(given, "filter", textures.DefaultFilter, source);
-            var wrap = NamedOf(given, "wrap", TextureWrap.Clamp, source);
+            var filter = SaidOf<TextureFilter>(given, "filter", source);
+            var wrap = SaidOf<TextureWrap>(given, "wrap", source);
             if (textures.IdOf(picture) is { IsNone: false } asset) texture = textures.LoadNamed(asset, filter, wrap);
             else Log.Warning($"{source}: the picture {picture} has no id, as no .uid file is beside it, and is left out");
         }
@@ -94,12 +94,15 @@ public static class SpriteFramesFile
     private static float NumberOf(JsonElement owner, string key, float otherwise) =>
         owner.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetSingle() : otherwise;
 
-    private static T NamedOf<T>(JsonElement owner, string key, T otherwise, string source) where T : struct, Enum
+    private static T NamedOf<T>(JsonElement owner, string key, T otherwise, string source) where T : struct, Enum => SaidOf<T>(owner, key, source) ?? otherwise;
+
+    /// <summary>The member a key names; null where it is not there, or names none.</summary>
+    private static T? SaidOf<T>(JsonElement owner, string key, string source) where T : struct, Enum
     {
-        if (TextOf(owner, key) is not { } text) return otherwise;
+        if (TextOf(owner, key) is not { } text) return null;
         if (Enum.TryParse<T>(text, ignoreCase: true, out var named)) return named;
         Log.Warning($"{source}: {key} is {text}, which is none of {string.Join(", ", Enum.GetNames<T>()).ToLowerInvariant()}");
-        return otherwise;
+        return null;
     }
 
     private static AnimationLoop LoopOf(JsonElement animation, string name, string source) =>
@@ -134,10 +137,10 @@ public static class SpriteFramesFile
             json.WriteStartObject();
             if (textures.AssetOf(frame.Texture) is { IsNone: false } asset)
             {
-                var (filter, wrap) = textures.ReadingOf(frame.Texture);
+                var (filter, wrap) = textures.SaidOf(frame.Texture);
                 json.WriteString("texture", asset.ToString());
-                if (filter != textures.DefaultFilter) json.WriteString("filter", NameOf(filter));
-                if (wrap != TextureWrap.Clamp) json.WriteString("wrap", NameOf(wrap));
+                if (filter is { } read) json.WriteString("filter", NameOf(read));
+                if (wrap is { } edge) json.WriteString("wrap", NameOf(edge));
             }
             if (frame.Width > 0 && frame.Height > 0)
             {

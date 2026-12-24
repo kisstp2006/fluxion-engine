@@ -6,6 +6,19 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
+/// <summary>What light does with a model's materials.</summary>
+public enum ModelShading : byte
+{
+    /// <summary>As the file has them.</summary>
+    Project,
+    /// <summary>Metal and roughness; an avatar's MToon by the plain material its file gives in its place.</summary>
+    Pbr,
+    /// <summary>In steps from light to shade, as drawn by hand.</summary>
+    Toon,
+    /// <summary>OpenPBR, with its coat, fuzz and film.</summary>
+    Openpbr,
+}
+
 /// <summary>An imported model's meshes, materials and pictures as the 3D renderer draws them, kept in a resource
 /// manager under the model's name: each mesh with every level of the meshlets the importer cut, its skin and its
 /// morphs; each material's colour, picture, alpha mode and sides; each picture as the importer compressed it, with the
@@ -24,12 +37,19 @@ public static class ModelMeshes3D
 
     /// <summary>The meshes and pictures of <paramref name="model"/> made for the renderer, on any thread: the slow part
     /// of <see cref="Add"/>, which <see cref="ModelDrawing3D.Keep"/> finishes on the game's. <paramref name="given"/> has
-    /// the material files drawn in the places of the model's own materials, if any.</summary>
-    public static ModelDrawing3D Prepare(ImportedModel model, IReadOnlyList<MaterialFile?>? given = null)
+    /// the material files drawn in the places of the model's own materials, if any, and <paramref name="givenPictures"/> the
+    /// picture files in the places of its own pictures, by their names in a resource manager.</summary>
+    public static ModelDrawing3D Prepare(ImportedModel model, IReadOnlyList<MaterialFile?>? given = null, ModelShading shading = ModelShading.Project,
+                                         IReadOnlyList<(string Name, Picture Picture)?>? givenPictures = null)
     {
         var pictures = new Picture?[model.Images.Count];
+        var names = new string?[pictures.Length];
         var numbers = NumberImages(model);
-        Parallel.For(0, pictures.Length, BackgroundWork.SharedAlike, image => pictures[image] = PictureOf(model.Images[image], default, numbers[image]));
+        Parallel.For(0, pictures.Length, BackgroundWork.SharedAlike, image =>
+        {
+            if (givenPictures?[image] is var (name, picture)) (names[image], pictures[image]) = (name, picture);
+            else pictures[image] = PictureOf(model.Images[image], default, numbers[image]);
+        });
         var meshes = new Mesh3D[model.Meshes.Count];
         Parallel.For(0, meshes.Length, BackgroundWork.SharedAlike, mesh =>
         {
@@ -41,7 +61,27 @@ public static class ModelMeshes3D
             if (toon || NeedsTangents(model, model.Meshes[mesh], given)) meshes[mesh].PrepareTangents();
             if (toon) meshes[mesh].PrepareOutlineNormals();
         });
-        return new ModelDrawing3D(pictures, meshes);
+        return new ModelDrawing3D(pictures, names, meshes, shading);
+    }
+
+    /// <summary>What each of a model's images is read as by its materials.</summary>
+    public static PictureUse[] UsesOf(ImportedModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var uses = Array.ConvertAll(NumberImages(model), isNumbers => isNumbers ? PictureUse.Data : PictureUse.Colour);
+        foreach (var material in model.Materials)
+            foreach (var normal in (ReadOnlySpan<TextureRef>)[material.Pbr.NormalTexture, material.Pbr.ClearcoatNormalTexture])
+                if (normal.Image >= 0 && normal.Image < uses.Length && uses[normal.Image] == PictureUse.Data) uses[normal.Image] = PictureUse.Normal;
+        return uses;
+    }
+
+    /// <summary>A model's material made to be drawn by <paramref name="shading"/> where that is not its own.</summary>
+    internal static void Shade(Material made, ModelMaterial read, ModelShading shading)
+    {
+        if (shading == ModelShading.Project) return;
+        made.Toon = shading == ModelShading.Toon ? made.Toon ?? ToonSurface.Of(made) : null;
+        made.Unlit = shading != ModelShading.Toon && (read.Pbr.Extensions & MaterialExtensions.Unlit) != 0;
+        if (shading == ModelShading.Openpbr) made.OpenPbr = OpenPbrSurface.Of(made);
     }
 
     private static bool NeedsTangents(ImportedModel model, ModelMesh mesh, IReadOnlyList<MaterialFile?>? given)
@@ -230,7 +270,8 @@ public static class ModelMeshes3D
         if (texture.IsNone || texture.Image >= pictures.Length || pictures[texture.Image].IsNone) return default;
         var sampling = SamplingOf(texture.Sampler);
         var picture = pictures[texture.Image];
-        if (resources.Get(picture) is { } kept && kept.Sampling != sampling)
+        // A picture file says itself how it is read.
+        if (resources.Get(picture) is { } kept && !kept.IsOfFile && kept.Sampling != sampling)
             picture = resources.Add($"{pictureName}/{texture.Image}/{(int)sampling}",
                 new Picture(kept.Width, kept.Height, kept.Format, kept.Levels) { Name = kept.Name, Sampling = sampling, Source = kept.Source });
         return picture;
@@ -281,6 +322,13 @@ public static class ModelMeshes3D
                 var source = Fluxion.Image.Image.KindOf(image.Encoded) == Fluxion.Image.ImageKind.None ? null : image.Encoded.ToArray();
                 return new Picture(width, height, format, levels) { Name = image.Name, Sampling = sampling, Source = source };
             }
+            case TextureFormat.Rgba8 or TextureFormat.Rgba8Srgb when image.Pixels.IsEmpty && image.MipCount > 0:
+            {
+                // Not compressed, with the levels the importer made: its texels are what the picture array reads of it.
+                var levels = new byte[image.MipCount][];
+                for (var level = 0; level < levels.Length; level++) levels[level] = image.Mip(level).ToArray();
+                return new Picture(image.Width, image.Height, numbers ? Format.Rgba8Unorm : Format.Rgba8UnormSrgb, levels) { Name = image.Name, Sampling = sampling };
+            }
             default:
                 if (image.Pixels.IsEmpty) return null;
                 // Its texels are what the picture array reads of it, so the file is not kept.
@@ -295,9 +343,13 @@ public static class ModelMeshes3D
 public sealed class ModelDrawing3D
 {
     private readonly Picture?[] _pictures;
+    /// <summary>The names of the pictures that are files' of their own, none for the model's.</summary>
+    private readonly string?[] _names;
     private readonly Mesh3D[] _meshes;
+    private readonly ModelShading _shading;
 
-    internal ModelDrawing3D(Picture?[] pictures, Mesh3D[] meshes) => (_pictures, _meshes) = (pictures, meshes);
+    internal ModelDrawing3D(Picture?[] pictures, string?[] names, Mesh3D[] meshes, ModelShading shading) =>
+        (_pictures, _names, _meshes, _shading) = (pictures, names, meshes, shading);
 
     public IReadOnlyList<Mesh3D> Meshes => _meshes;
     internal IReadOnlyList<Picture?> Pictures => _pictures;
@@ -310,10 +362,14 @@ public sealed class ModelDrawing3D
     {
         var pictures = new Handle<Picture>[_pictures.Length];
         for (var image = 0; image < pictures.Length; image++)
-            pictures[image] = _pictures[image] is { } picture ? resources.Add($"{prefix}image/{image}", picture) : default;
+            pictures[image] = _pictures[image] is { } picture ? resources.Add(_names[image] ?? $"{prefix}image/{image}", picture) : default;
         var made = new Material?[model.Materials.Count];
         for (var material = 0; material < made.Length; material++)
-            made[material] = ModelMeshes3D.MaterialOf(model, model.Materials[material], pictures, resources, $"{prefix}image");
+        {
+            var one = ModelMeshes3D.MaterialOf(model, model.Materials[material], pictures, resources, $"{prefix}image");
+            ModelMeshes3D.Shade(one, model.Materials[material], _shading);
+            made[material] = one;
+        }
         ModelMeshes3D.MarkToonParts(model, made);
         var materials = new Handle<Material>[made.Length];
         for (var material = 0; material < materials.Length; material++)

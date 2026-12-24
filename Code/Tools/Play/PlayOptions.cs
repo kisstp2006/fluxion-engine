@@ -17,6 +17,9 @@ public sealed class PlayOptions
     /// played instead of the project's. Null for none.</summary>
     public string? OverlayFolder { get; init; }
 
+    /// <summary>Where the player is to begin, <c>X,Y[,Z[,TURN]]</c> with the turn in degrees; null as the game says.</summary>
+    public string? At { get; init; }
+
     /// <summary>Release runs at the game's full speed, and leaves the Debug build to the programmer's own tools.</summary>
     public string Configuration { get; init; } = "Release";
 

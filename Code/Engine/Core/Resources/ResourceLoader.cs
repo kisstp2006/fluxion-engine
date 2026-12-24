@@ -23,6 +23,11 @@ public abstract class ResourceLoader<T> where T : class
     /// <summary>On the game's thread, before the file at <paramref name="path"/> is read again: forgets what was kept of it.</summary>
     public virtual void Reloading(string path) { }
 
+    /// <summary>Some of what <paramref name="made"/> needs before it is shown in place of <paramref name="before"/>, as its
+    /// texels on the graphics card, on the game's thread until <paramref name="until"/> (<see cref="System.Diagnostics.Stopwatch"/>);
+    /// true once it is ready. Asked again the next frame until then.</summary>
+    public virtual bool MakeReady(T made, T before, long until) => true;
+
     internal abstract object DecodeFile(byte[] bytes, string path);
     internal abstract T CreateFrom(object decoded, string path);
 

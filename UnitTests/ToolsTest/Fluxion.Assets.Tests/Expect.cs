@@ -4,12 +4,14 @@ namespace Fluxion.Assets.Tests;
 /// <summary>The checks of these tests: the first that fails ends them.</summary>
 static class Expect
 {
-    public static int Count { get; private set; }
+    private static int _count;
+
+    public static int Count => _count;
 
     public static void True(bool condition, string what)
     {
         if (!condition) throw new Exception("check failed: " + what);
-        Count++;
+        Interlocked.Increment(ref _count);
     }
 
     public static void Equal<T>(T value, T wanted, string what) => True(EqualityComparer<T>.Default.Equals(value, wanted), $"{what}: {value} and not {wanted}");
@@ -25,7 +27,7 @@ static class Expect
         try { action(); }
         catch (T)
         {
-            Count++;
+            Interlocked.Increment(ref _count);
             return;
         }
         throw new Exception($"check failed: {what}: no {typeof(T).Name}");

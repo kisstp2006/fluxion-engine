@@ -33,6 +33,16 @@ public enum ToonPart3D : byte
 /// as wide as the outline width says. A colour here is linear.</summary>
 public sealed class ToonSurface
 {
+    /// <summary>How bright a plain material's shade is, of its colour.</summary>
+    private const float UsualShade = 0.5f;
+
+    /// <summary>The toon surface a plain material is: its colour in the light, and half as bright in the shade. Its metal, its
+    /// coat and what goes through it do not show.</summary>
+    public static ToonSurface Of(Material material) => new()
+    {
+        ShadeColor = new Vector3(material.Color.X, material.Color.Y, material.Color.Z) * UsualShade, ShadeMultiplyPicture = material.Picture,
+    };
+
     /// <summary>The colour where the light does not reach, times <see cref="ShadeMultiplyPicture"/>.</summary>
     public Vector3 ShadeColor { get; set; }
     public Handle<Picture> ShadeMultiplyPicture { get; set; }

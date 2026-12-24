@@ -23,7 +23,8 @@ public sealed record NamingLine(string File, int Line, string Before, string Now
 
 /// <summary>A file's text before and after its lines were changed. All bytes but the names are as they were.</summary>
 /// <param name="File">By its path before the move.</param>
-public sealed record ChangedText(string File, byte[] Before, byte[] Now);
+/// <param name="FileNow">Where it is after the move: a moved file may name others, or itself.</param>
+public sealed record ChangedText(string File, string FileNow, byte[] Before, byte[] Now);
 
 /// <summary>What moving or renaming files does to those that name them by path or by their names in code. Made before the move.
 /// It changes nothing itself: a person sees the lines, takes some out, and whoever moves the files writes the texts.
@@ -35,7 +36,7 @@ public sealed record ChangedText(string File, byte[] Before, byte[] Now);
 public sealed class NameChanges
 {
     private sealed record Place(int Start, int Length, byte[]? Now, NamingLine Line);
-    private sealed record FileChange(string File, byte[] Text, List<Place> Places);
+    private sealed record FileChange(string File, string FileNow, byte[] Text, List<Place> Places);
 
     private readonly List<FileChange> _files;
 
@@ -71,7 +72,7 @@ public sealed class NameChanges
             {
                 if (index.TryReadText(file) is { } text)
                 {
-                    if (PlacesIn(file, text, Now) is { Count: > 0 } places) files.Add(new(file, text, places));
+                    if (PlacesIn(file, text, Now) is { Count: > 0 } places) files.Add(new(file, file == user ? Moved(user) : Moved(user) + FileReading.ImportExtension, text, places));
                 }
                 else if (index.IsThere(file)) notRead.Add(file);
             }
@@ -115,7 +116,7 @@ public sealed class NameChanges
         foreach (var file in _files)
         {
             var taken = file.Places.Where(place => place.Now is not null && isTaken?.Invoke(place.Line) != false).ToList();
-            if (taken.Count > 0) texts.Add(new(file.File, file.Text, Written(file.Text, 0, file.Text.Length, taken)));
+            if (taken.Count > 0) texts.Add(new(file.File, file.FileNow, file.Text, Written(file.Text, 0, file.Text.Length, taken)));
         }
         return texts;
     }

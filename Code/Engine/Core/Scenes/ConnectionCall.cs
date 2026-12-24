@@ -61,7 +61,7 @@ internal sealed unsafe class ConnectionCall
             foreach (var value in given.RootElement.EnumerateObject())
                 if (!Array.Exists(method.Parameters, parameter => parameter.Name == value.Name))
                 {
-                    wrong = ($"{ConnectionRow.WithKey}/{value.Name}", $"{says.Call} takes no \"{value.Name}\"");
+                    wrong = ($"{ConnectionRow.WithKey}/{value.Name}", $"{says.Call} takes no \"{value.Name}\", but {Names(method.Parameters)}");
                     return null;
                 }
         var constants = new ConnectionConstants(method.Parameters.Length, method.Described, takesPointers: method.Function is not null);
@@ -116,6 +116,9 @@ internal sealed unsafe class ConnectionCall
         argument = new(Source.Constant, offset);
         return why is null ? null : $"{parameter.Name} takes {why}";
     }
+
+    /// <summary>What a method takes, to be said.</summary>
+    private static string Names(ApiParameter[] parameters) => parameters.Length == 0 ? "nothing" : string.Join(", ", parameters.Select(static parameter => parameter.Name));
 
     /// <summary>Calls the method: of <paramref name="script"/>, or of what <paramref name="target"/> has.</summary>
     public void Run(ConnectionRow row, GameWorld world, EntityId target, Script? script, byte* message)
