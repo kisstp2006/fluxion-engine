@@ -366,6 +366,7 @@ internal static partial class Program
         Settings();
         ConsoleCommands();
         Application();
+        ScriptsReachTheGame();
         InputAllocatesNothing();
         FilesBySchemes();
         Credits();
