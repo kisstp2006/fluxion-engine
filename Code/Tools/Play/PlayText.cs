@@ -8,8 +8,9 @@ namespace Fluxion.Play;
 /// names.</summary>
 internal static partial class PlayText
 {
-    /// <summary><c>C:\Game\Door.cs(12,5): error CS0103: The name … [C:\Game\Game.csproj]</c>, and the same of no file.</summary>
-    [GeneratedRegex(@"^\s*(?:(?<file>.+?)\((?<line>\d+),(?<column>\d+)(?:,\d+,\d+)?\)|(?<where>[^:]*(?::\\[^:]*)?)) ?: (?<level>error|warning) (?<text>\w+: .*?)(?: \[[^\]]+\])?$")]
+    /// <summary><c>C:\Game\Door.cs(12,5): error CS0103: The name … [C:\Game\Game.csproj]</c>, and the same of no column, no
+    /// file and no code.</summary>
+    [GeneratedRegex(@"^\s*(?:(?<file>.+?)\((?<line>\d+)(?:,(?<column>\d+)(?:,\d+,\d+)?)?\)|(?<where>[^:]*(?::\\[^:]*)?)) ?: (?<level>error|warning) (?:: |(?=\w+: ))(?<text>.*?)(?: \[[^\]]+\])?$")]
     private static partial Regex BuildLine();
 
     /// <summary><c>   at Game.Door.Open() in C:\Game\Door.cs:line 12</c>.</summary>
@@ -22,7 +23,7 @@ internal static partial class PlayText
         if (BuildLine().Match(line) is not { Success: true } said) return null;
         var level = said.Groups["level"].Value == "error" ? PlayLevel.Error : PlayLevel.Warning;
         PlayPlace? place = said.Groups["file"].Success
-            ? new(said.Groups["file"].Value, int.Parse(said.Groups["line"].Value), int.Parse(said.Groups["column"].Value)) : null;
+            ? new(said.Groups["file"].Value, int.Parse(said.Groups["line"].Value), said.Groups["column"].Success ? int.Parse(said.Groups["column"].Value) : 0) : null;
         return new PlayLine(level, PlaySpeaker.Build, said.Groups["text"].Value, Place: place);
     }
 

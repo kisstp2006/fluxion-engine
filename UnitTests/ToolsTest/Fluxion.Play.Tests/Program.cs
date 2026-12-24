@@ -14,7 +14,8 @@ const string Game = """
     Console.Error.WriteLine("from the driver");
     if (scene == "crash") Doors.Open();
     if (scene == "hang") Thread.Sleep(Timeout.Infinite);
-    if (scene == "end") return 0;
+    if (scene == "talk") for (var line = 0; line < 3000; line++) Console.WriteLine("a line long enough to fill the pipe before it is read " + line);
+    if (scene is "end" or "talk") return 0;
     while (Console.ReadLine() is { } line && line != "quit") Console.WriteLine("heard " + line);
     return 0;
 
@@ -70,7 +71,7 @@ try
     var crashed = await Play(Options("crash", build: false));
     Check(crashed.End is { Outcome: PlayOutcome.Crashed, ExitCode: not 0 }, "a game that crashes");
     var errors = crashed.Lines.FindAll(line => line.Text.Contains("locked"));
-    Check(errors is [{ Level: PlayLevel.Error, Speaker: PlaySpeaker.Log, Place: { } thrown }] && thrown == new PlayPlace(code, 17), "its error is told once, with where it was thrown: " + string.Join('\n', errors));
+    Check(errors is [{ Level: PlayLevel.Error, Speaker: PlaySpeaker.Log, Place: { } thrown }] && thrown == new PlayPlace(code, 18), "its error is told once, with where it was thrown: " + string.Join('\n', errors));
     Time("a crash");
 
     var playing = new PlaySession(Options("play", build: false));
@@ -87,6 +88,26 @@ try
     await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
     Check(playing.State == PlayState.Running && playing.ProcessId != 0, "a command is heard while it runs");
     Check(await playing.StopAsync() == new PlayEnd(PlayOutcome.Stopped, 0) && !playing.Send("quit") && playing.ProcessId == 0, "one asked to stop ends by itself");
+
+    // More than a pipe holds, so a game nobody read any more would never end.
+    var deaf = new PlaySession(Options("talk", build: false));
+    var (deafHeard, deafEnded) = (0, false);
+    deaf.Said += _ =>
+    {
+        if (++deafHeard == 1) throw new InvalidOperationException("the listener's own");
+    };
+    deaf.Ended += _ => deafEnded = true;
+    deaf.Start();
+    var fault = "";
+    try
+    {
+        await deaf.Completion.WaitAsync(TimeSpan.FromSeconds(20));
+    }
+    catch (InvalidOperationException listeners)
+    {
+        fault = listeners.Message;
+    }
+    Check(fault == "the listener's own" && deafHeard > 3000 && deafEnded && deaf.ProcessId == 0, $"a listener that throws holds up neither the game nor the rest of what it says: {deafHeard}, {fault}");
 
     var hung = new PlaySession(Options("hang", build: false));
     var running = new TaskCompletionSource();
@@ -128,6 +149,9 @@ void ReadsWhatIsSaid()
     Check(PlayText.OfBuild(@"  C:\Az út\Door.cs(12,5): warning CS0168: The variable is never used [C:\Az út\Game.csproj]")
           == new PlayLine(PlayLevel.Warning, PlaySpeaker.Build, "CS0168: The variable is never used", Place: new(@"C:\Az út\Door.cs", 12, 5)), "a compiler's warning");
     Check(PlayText.OfBuild(@"C:\Game\Game.csproj : error NU1101: Unable to find package") is { Level: PlayLevel.Error, Place: null, Text: "NU1101: Unable to find package" }, "an error of no line");
+    Check(PlayText.OfBuild(@"C:\Game\Game.csproj(7): error : the tool is missing [C:\Game\Game.csproj]")
+          == new PlayLine(PlayLevel.Error, PlaySpeaker.Build, "the tool is missing", Place: new(@"C:\Game\Game.csproj", 7)), "an error of no code and no column");
+    Check(PlayText.OfBuild("MSBUILD : error MSB1009: Project file does not exist.") is { Text: "MSB1009: Project file does not exist." }, "MSBuild's own");
     Check(PlayText.OfBuild("Build succeeded.") is null, "and nothing else");
     const string Thrown = "It stopped: X\n   at Engine.Run() in C:\\Engine\\Run.cs:line 3\n   at Game.Door.Open() in C:\\Game\\Door.cs:line 12\n";
     Check(PlayText.PlaceIn(Thrown, @"c:\game\") == new PlayPlace(@"C:\Game\Door.cs", 12), "the project's own code before the engine's");
