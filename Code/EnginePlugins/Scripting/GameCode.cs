@@ -114,6 +114,8 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         foreach (var project in _projects)
         {
             if ((project.Compiler ??= CompilerOf(project)) is not { } compiler || !File.Exists(compiler.OutputPath)) return null;
+            // MSBuild may have been asked before a file came or went; what is declared where is read from them.
+            TakeFiles(project, compiler);
             KeepTimes(compiler);
         }
         if (Kept() is not { } files || files.Id != CompiledId) return null;
@@ -189,7 +191,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     {
         project.Compiler ??= CompilerOf(project);
         if (project.Compiler is not { } compiler) return new ProjectBuildResult(project.Path, null, [new Diagnostic(Severity.Error, Unsaid, project.Path, 0, 0, 0)]);
-        compiler.TakeFiles(project.PicksSources ? null : [.. project.Sources.Select(file => file.FullName)], [.. _others.Select(file => file.FullName)]);
+        TakeFiles(project, compiler);
         KeepTimes(compiler);
         var files = IdOf(project.Sources.Concat(_others));
         if (project.Built is { } last && project.BuiltOf == files && project.BuiltWith.SequenceEqual(before)) return last;
@@ -205,6 +207,22 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
             File.WriteAllBytes(compiler.OutputPath, built.Image!);
         }
         return built;
+    }
+
+    private void TakeFiles(Project project, ProjectCompiler compiler) =>
+        compiler.TakeFiles(project.PicksSources ? null : [.. project.Sources.Select(file => file.FullName)], [.. _others.Select(file => file.FullName)]);
+
+    /// <summary>Where the game declares a type, or a member that it or what it derives from has; null for what is not the
+    /// game's.</summary>
+    public CodePlace? PlaceOf(Type type, string? member)
+    {
+        for (var at = type; at is { IsCollectible: true }; at = member is null ? null : at.BaseType)
+        {
+            var name = (at.IsGenericType ? at.GetGenericTypeDefinition() : at).FullName!;
+            foreach (var project in _projects)
+                if (project.Compiler?.PlaceOf(name, member) is var (file, line)) return new(Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/'), line);
+        }
+        return null;
     }
 
     private ProjectCompiler? CompilerOf(Project project)
