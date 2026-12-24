@@ -189,6 +189,11 @@ internal sealed partial class ControlTree
         foreach (var id in _removed) _input.Remove(id);
     }
 
+    /// <summary>The layer an open popup is on, over those of the scene's own.</summary>
+    private const short PopupLayer = 900;
+
+    internal static short LayerOfPopup(int sortOrder) => (short)Math.Clamp(PopupLayer + sortOrder, PopupLayer, short.MaxValue);
+
     private static bool AcceptsInput(Entity entity) => Processing.Runs(entity);
 
     private unsafe void DrawRoot(Ui ui, Entity entity, Vector2 extent, float scale, float seconds)
@@ -268,10 +273,9 @@ internal sealed partial class ControlTree
         }
         if (isPopup)
         {
-            const short popupLayer = 900;
             if (popup.Value.Modal)
             {
-                var veil = new Floating { Attach = Attach.Root, ZIndex = popupLayer - 1 };
+                var veil = new Floating { Attach = Attach.Root, ZIndex = PopupLayer - 1 };
                 ui.Empty(new Declaration { Width = Sizing.Grow(), Height = Sizing.Grow(), Capture = true,
                     Floating = &veil, BackgroundColor = ToColor(popup.Value.Veil) });
             }
@@ -282,7 +286,7 @@ internal sealed partial class ControlTree
                 declaration.Floating = &floating;
             }
             else if (declaration.Floating == null) declaration.Floating = &floating;
-            declaration.Floating->ZIndex = (short)Math.Clamp(popupLayer + value.SortOrder, popupLayer, short.MaxValue);
+            declaration.Floating->ZIndex = LayerOfPopup(value.SortOrder);
             declaration.Floating->Clip = FloatClip.None;
         }
 
