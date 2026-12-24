@@ -87,7 +87,9 @@ bool Build()
     var projects = chosen.Select(runs.ProjectOf).Distinct();
     File.WriteAllText(solution, $"<Solution>\n{string.Concat(projects.Select(project => $"  <Project Path=\"{project}\" />\n"))}</Solution>\n");
     var log = output + "build.log";
-    var built = Start("dotnet", ["build", solution, "-c", "Release", "-v", "q", "-nologo"], engine, log, [("FluxionDeps", libraries)], out var writing);
+    // A solution would build what is not named in it, the engine itself, without the configuration: as Debug, many times slower.
+    var built = Start("dotnet", ["build", solution, "-c", "Release", "-v", "q", "-nologo", "-p:ShouldUnsetParentConfigurationAndPlatform=false"], engine, log,
+        [("FluxionDeps", libraries)], out var writing);
     built.WaitForExit();
     writing.Wait();
     Console.WriteLine($"built in {whole.Elapsed.TotalSeconds:0} s");
