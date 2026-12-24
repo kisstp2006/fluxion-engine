@@ -36,6 +36,8 @@ internal sealed class ConnectionRow
 
     private readonly byte[] _text;
     private readonly List<Link> _links = [];
+    /// <summary>Where what the method is given stands in the text.</summary>
+    private (int Start, int End) _with;
 
     /// <summary>Reads a row; one that says something that is none is kept, with what is wrong in <see cref="Fault"/>.</summary>
     /// <param name="scope">What the file calls its entities; null for a row made by code, which calls them what the world does.</param>
@@ -126,7 +128,8 @@ internal sealed class ConnectionRow
                         TakeLink(json);
                         json.Skip();
                     }
-                    with = Encoding.UTF8.GetString(_text.AsSpan(start, (int)json.BytesConsumed - start));
+                    _with = (start, (int)json.BytesConsumed);
+                    with = Encoding.UTF8.GetString(_text.AsSpan(start, _with.End - start));
                     break;
                 default:
                     Fault ??= (key, key switch
@@ -155,26 +158,31 @@ internal sealed class ConnectionRow
     }
 
     /// <summary>Writes the row as it was read, but each entity by what the scene written calls it.</summary>
-    public void Write(SceneWriter writer)
+    public void Write(SceneWriter writer) => writer.Json.WriteRawValue(Named(0, _text.Length, uuid => NameOf(uuid, writer)), skipInputValidation: true);
+
+    /// <summary>What the method is given, with each entity by the UUID it has in the world, which is another inside an instance.</summary>
+    public string? WithIn(World.GameWorld world)
     {
-        var written = 0;
+        if (Says?.With is null || !_links.Exists(link => link.Start >= _with.Start && link.Start < _with.End)) return Says?.With;
+        return Encoding.UTF8.GetString(Named(_with.Start, _with.End, uuid => Find(uuid, world) is { IsNone: false } found ? world.Tree.UuidOrNew(found) : uuid));
+    }
+
+    /// <summary>A piece of the text with each UUID in it as <paramref name="nameOf"/> has it.</summary>
+    private ReadOnlySpan<byte> Named(int start, int end, Func<Uuid, Uuid> nameOf)
+    {
+        var written = start;
         ArrayBufferWriter<byte>? changed = null;
         foreach (var link in _links)
         {
-            var named = NameOf(link.Uuid, writer);
-            if (named == link.Uuid) continue;
-            changed ??= new(_text.Length);
+            if (link.Start < start || link.Start >= end || nameOf(link.Uuid) is var named && named == link.Uuid) continue;
+            changed ??= new(end - start);
             changed.Write(_text.AsSpan(written, link.Start - written));
             changed.Write(Encoding.UTF8.GetBytes($"\"{named}\""));
             written = link.Start + link.Length;
         }
-        if (changed is null)
-        {
-            writer.Json.WriteRawValue(_text, skipInputValidation: true);
-            return;
-        }
-        changed.Write(_text.AsSpan(written));
-        writer.Json.WriteRawValue(changed.WrittenSpan, skipInputValidation: true);
+        if (changed is null) return _text.AsSpan(start, end - start);
+        changed.Write(_text.AsSpan(written, end - written));
+        return changed.WrittenSpan;
     }
 
     /// <summary>What the scene written calls the entity. One that is not there, as while a layer is away, goes by what it is given

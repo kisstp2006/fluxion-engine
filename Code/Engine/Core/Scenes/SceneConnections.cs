@@ -114,9 +114,12 @@ public sealed unsafe class SceneConnections : WorldModule
         return true;
     }
 
-    /// <summary>A row as the world sees it: with the UUID its target has here, which is another inside an instance.</summary>
-    private SceneConnection Seen(ConnectionRow row) =>
-        row.Says!.To is { IsNil: false } to && row.Find(to, World) is { IsNone: false } found ? row.Says with { To = World.Tree.UuidOrNew(found) } : row.Says!;
+    /// <summary>A row as the world sees it: with the UUIDs its entities have here, which are others inside an instance.</summary>
+    private SceneConnection Seen(ConnectionRow row)
+    {
+        var says = row.Says! with { With = row.WithIn(World) };
+        return says.To is { IsNil: false } to && row.Find(to, World) is { IsNone: false } found ? says with { To = World.Tree.UuidOrNew(found) } : says;
+    }
 
     // ---- What a scene is read and written with ------------------------------------------------------
 
