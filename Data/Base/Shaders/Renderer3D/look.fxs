@@ -154,6 +154,8 @@ const uint material_extensions = material_clearcoat | material_sheen | material_
     | material_iridescence | material_anisotropy | material_openpbr | material_openpbr_layers | material_subsurface | material_translucent | material_custom | material_toon;
 // Not a material's: whether a pass has the code for what few frames have (lit.fxs's frame_has says what).
 const uint frame_extras = 2097152u;
+// Nor this: whether a lit pass has the code of the debug views, which only a frame that shows one is drawn with.
+const uint debug_views = 8388608u;
 
 ivec2 material_texel(uint material, uint texel) {
     uint index = material & material_index_mask;

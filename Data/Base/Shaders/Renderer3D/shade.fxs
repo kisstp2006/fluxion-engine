@@ -43,8 +43,8 @@ varying float along_normal;
 vertex {
     position = shaded_here(material_number) ? view_projection * vec4(place, 1.0) : outside_screen;
     surface_place = place;
-    now_place = motion_view_projection * vec4(place, 1.0);
-    before_place = previous_view_projection * vec4(previous_place, 1.0);
+    now_place = compiled(debug_views) ? motion_view_projection * vec4(place, 1.0) : vec4(0.0);
+    before_place = compiled(debug_views) ? previous_view_projection * vec4(previous_place, 1.0) : vec4(0.0);
     normal = unfolded(normal_word);
     along_normal = dot(place - eye_place.xyz, normal);
     smooth_grain = vertex_tangent(facing_word);
@@ -60,7 +60,7 @@ fragment {
     if (cut_out(uint(material), uv)) {
         discard;
     }
-    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
+    vec2 motion = moved_on_screen(now_place, before_place);
     bool back_face = mirrored != 0 ? front_facing : !front_facing;
     gi_lightmap_place = lightmapped != 0 ? lightmap_uv : vec2(-1.0);
     begin_shadow_rise(surface_place - eye_place.xyz, normal, along_normal, back_face);
