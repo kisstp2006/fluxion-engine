@@ -63,6 +63,9 @@ public sealed partial class PluginHost : IDisposable
 
     public PluginOrder Order { get; private set; }
 
+    /// <summary>The cards of all plugins there are, on or off, as they can be read: a state may be of one that cannot.</summary>
+    public IReadOnlyList<PluginCard> All => InTurn(() => (PluginCard[])[.. Cards.DistinctBy(card => card.Id)]);
+
     /// <summary>What went wrong, the first first.</summary>
     public IReadOnlyList<PluginProblem> Problems
     {
