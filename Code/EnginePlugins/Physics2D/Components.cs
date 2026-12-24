@@ -42,9 +42,9 @@ public struct Collider2D
 {
     public ColliderShape2D Shape;
     /// <summary>Half its width and height: a rectangle's, and a capsule's height.</summary>
-    [Handle(HandleShape.HalfSize)] public Vector2 Extents;
+    [Handle(HandleShape.HalfSize), UsedWhen(nameof(Shape), nameof(ColliderShape2D.Rectangle), nameof(ColliderShape2D.Capsule))] public Vector2 Extents;
     /// <summary>A circle's, and a capsule's.</summary>
-    [Handle(HandleShape.Radius)] public float Radius;
+    [Handle(HandleShape.Radius), UsedWhen(nameof(Shape), nameof(ColliderShape2D.Circle), nameof(ColliderShape2D.Capsule))] public float Radius;
     /// <summary>From its entity's place, in the entity's space.</summary>
     [Handle(HandleShape.Offset)] public Vector2 Offset;
     [Handle(HandleShape.Angle), Unit("°")] public float Rotation;
