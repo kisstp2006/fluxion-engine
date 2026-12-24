@@ -96,6 +96,7 @@ public static class ProjectTemplate
         if (!Path.IsPathRooted(engine)) engine = "$(MSBuildThisFileDirectory)" + engine;
         var projects = catalog.SolutionProjects(enabled).Select(path =>
             new XElement("Project", new XAttribute("Path", Path.GetRelativePath(folder, path).Replace('\\', '/'))));
+        var hasState = !File.Exists(Path.Combine(starter.Folder, GameFolder, "Program.cs.tpl"));
         var tokens = new Dictionary<string, string>
         {
             ["Namespace"] = name,
@@ -105,6 +106,7 @@ public static class ProjectTemplate
             ["EngineProjects"] = string.Join("\n    ", projects),
             ["SceneHeader"] = Scene.Header,
             ["SceneVersion"] = Scene.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["StartsWith"] = hasState ? "`Game/MainState.cs` is the first game state." : "It opens the main scene, and the scripts in `Game` are on the things of the scenes.",
             ["Controls"] = starter.Controls,
             ["ControlsLiteral"] = JsonValue.Create(starter.Controls)!.ToJsonString(Json),
         };
@@ -145,7 +147,8 @@ public static class ProjectTemplate
                 }
             }
         }
-        string[] gameFiles = starter.Application ? [] : [GameFolder + "/MainState.cs", MainScenePath];
+        // A template whose Program.cs only opens the main scene has no first state.
+        string[] gameFiles = starter.Application ? [] : hasState ? [GameFolder + "/MainState.cs", MainScenePath] : [MainScenePath];
         foreach (var required in (string[])[name + ".slnx", "Directory.Build.props", GameProject, GameFolder + "/Program.cs",
                                            PluginsProject, .. gameFiles])
             if (!files.ContainsKey(required)) throw new InvalidDataException($"Template '{starter.Id}' is missing {required}.");
@@ -159,6 +162,8 @@ public static class ProjectTemplate
         foreach (var path in files.Keys.Where(p => p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
                  && !p.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToArray())
             if (!files.ContainsKey(path + AssetDatabase.UidExtension)) AddId(path);
+        // A scene that another has instances of is named by its UUID too.
+        foreach (var path in ids.Keys.Where(path => files.ContainsKey(path) && !files.ContainsKey(path + AssetDatabase.UidExtension)).ToArray()) AddId(path);
         var application = new JsonObject { ["name"] = title };
         if (!starter.Application) application["main_scene"] = AddId(MainScenePath);
         var project = new JsonObject

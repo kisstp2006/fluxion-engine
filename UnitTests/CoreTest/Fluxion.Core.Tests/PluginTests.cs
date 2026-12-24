@@ -271,14 +271,21 @@ internal static partial class Program
               && ProjectTemplate.IsName(ProjectTemplate.SuggestName("2 Fast")), "game titles and C# identifiers are distinct");
         Check(ProjectTemplate.SuggestName("night flight") == "NightFlight" && ProjectTemplate.SuggestName("Entity") == "GameEntity"
               && ProjectTemplate.SuggestName("system") == "GameSystem", "a title's words are capitalised, and none hides a type the game uses");
-        foreach (var id in (string[])["ui-basic", "ui-advanced", "2d", "2d-basic", "3d", "3d-basic"])
+        foreach (var id in (string[])["ui-basic", "ui-advanced", "cards", "2d", "2d-basic", "3d", "3d-basic"])
         {
             var ui = ProjectTemplate.Plan(catalog, folder + " scene " + id, "Paper", id);
             ui.Create();
             var scene = File.ReadAllText(Path.Combine(ui.Folder, ProjectTemplate.MainScenePath));
-            Check(!scene.Contains("res://") && !scene.Contains("{{") && ui.Files.Where(p => p.StartsWith("Assets/") && p.EndsWith(".uid"))
-                  .All(p => scene.Contains(File.ReadAllText(Path.Combine(ui.Folder, p)).Trim())), $"{id}'s scene names its assets by their ids");
+            // A scene may have what others have in them.
+            var named = string.Concat(ui.Files.Where(p => p.StartsWith("scenes/") && p.EndsWith(".json")).Select(p => File.ReadAllText(Path.Combine(ui.Folder, p))));
+            Check(!scene.Contains("res://") && !named.Contains("{{") && ui.Files.Where(p => p.StartsWith("Assets/") && p.EndsWith(".uid"))
+                  .All(p => named.Contains(File.ReadAllText(Path.Combine(ui.Folder, p)).Trim())), $"{id}'s scene names its assets by their ids");
         }
+        var sample = ProjectTemplate.Plan(catalog, folder + " cards", "Pairs", "cards");
+        sample.Create();
+        Check(!sample.Files.Contains("Game/MainState.cs") && !File.ReadAllText(Path.Combine(sample.Folder, "README.md")).Contains("MainState")
+              && File.ReadAllText(Path.Combine(sample.Folder, "scenes/main.json")).Split(File.ReadAllText(Path.Combine(sample.Folder, "scenes/card.json.uid")).Trim()).Length == 17,
+              "a sample needs no first state, and its cards are instances of a scene named by its id");
         Check(Throws<ArgumentException>(() => ProjectTemplate.Plan(catalog, folder, "Game", "invalid"))
               && Throws<ArgumentException>(() => ProjectTemplate.Plan(catalog, folder, "Game", modules: ["Missing"]))
               && Throws<ArgumentException>(() => ProjectTemplate.Plan(catalog, folder, "Game", projectName: "../bad")),

@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Pairs" Description="A memory game of cards" Group="Samples" Order="45"
+          Title="Pairs" Requires="Renderer2D,UI,Audio"
+          Controls="Turn two cards at a time and find the pairs. Click them, or go with the arrow keys and press Enter, or use a gamepad." />
