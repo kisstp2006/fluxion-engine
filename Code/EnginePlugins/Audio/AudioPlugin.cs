@@ -279,7 +279,9 @@ public sealed class Sounds : GameService
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) Device.Dispose();
+        if (!disposing) return;
+        Buses.Release();
+        Device.Dispose();
     }
 }
 

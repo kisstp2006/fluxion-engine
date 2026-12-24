@@ -372,6 +372,7 @@ internal static partial class Program
         AssetIds();
         GeneratedAssets();
         PlayerSettingsFile();
+        Saves();
         ResourcesLoaded();
         ResourcesInTheBackground();
         PluginsRegistered();
