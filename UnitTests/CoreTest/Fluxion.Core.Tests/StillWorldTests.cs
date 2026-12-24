@@ -67,6 +67,16 @@ internal static partial class Program
         }
         Check(File.ReadAllText(Path.Combine(folder, Main)) == SceneOf("Saved"), "and the project's stays as it was");
 
+        using var told = new MemoryStream();
+        var writer = new Fluxion.Core.Diagnostics.JsonLogWriter(told);
+        writer.Write(new(Fluxion.Core.Diagnostics.LogLevel.Error, "two\nlines, \"ő\" and half a letter \uD83D", 2));
+        writer.BeginGroup("loading", 0);
+        var lines = System.Text.Encoding.UTF8.GetString(told.ToArray()).Split('\n');
+        using var entry = System.Text.Json.JsonDocument.Parse(lines[0]);
+        Check(lines.Length == 3 && lines[2].Length == 0 && lines[0].Contains('ő') && entry.RootElement.GetProperty("log").GetString() == "Error"
+              && entry.RootElement.GetProperty("text").GetString() == "two\nlines, \"ő\" and half a letter \uFFFD" && entry.RootElement.GetProperty("depth").GetInt32() == 2,
+              "each entry of the log is one line of JSON, whatever its text: " + lines[0]);
+
         using var still = new GameApplication(Options());
         using var world = still.MakeStillWorld();
         var roots = Fluxion.Core.Scenes.Scene.Load(world, still.Files.ReadBytes("res://" + Main), new SceneLoadOptions { Files = still.Files, Resources = still.Resources, WithoutCode = true });
