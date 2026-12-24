@@ -80,7 +80,13 @@ public sealed class ControlTexts : WorldModule
                 else if (writer.WritesAll) writer.Json.WriteString(name, "");
         }
 
-        SceneComponentMembers<T>.Register(Read, Write, [.. fields.Select(static field => new SceneField(field.Name, field.Member.ToString(), typeof(string), FieldHints.None))]);
+        void Forget(GameWorld world, EntityId entity)
+        {
+            if (!world.TryGetModule<ControlTexts>(out var texts)) return;
+            foreach (var (_, member) in fields) texts._values.Remove((entity, member));
+        }
+
+        SceneComponentMembers<T>.Register(Read, Write, Forget, [.. fields.Select(static field => new SceneField(field.Name, field.Member.ToString(), typeof(string), FieldHints.None))]);
     }
 }
 

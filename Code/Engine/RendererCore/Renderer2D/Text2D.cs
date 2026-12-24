@@ -63,6 +63,11 @@ public sealed class Texts2D : WorldModule
         held.Version++;
     }
 
+    internal void Forget(EntityId entity)
+    {
+        if (entity.Index < (uint)_held.Length && _held[entity.Index].Id == entity) _held[entity.Index].Id = EntityId.None;
+    }
+
     /// <summary>What it says, nothing for an entity that was never given words.</summary>
     public ReadOnlySpan<char> Of(EntityId entity)
     {
@@ -85,7 +90,7 @@ internal static class TextInScenes<T> where T : unmanaged
 {
     private const string Key = "text";
 
-    public static void Register() => SceneComponentMembers<T>.Register(Read, Write,
+    public static void Register() => SceneComponentMembers<T>.Register(Read, Write, Forget,
         new SceneField(Key, "Text", typeof(string), new FieldHints("What it says.", new MultilineAttribute())));
 
     private static bool Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json)
@@ -94,6 +99,11 @@ internal static class TextInScenes<T> where T : unmanaged
         json.Read();
         reader.World.ModuleOrAdd<Texts2D>().Set(entity, reader.Text(ref json, Key));
         return true;
+    }
+
+    private static void Forget(GameWorld world, EntityId entity)
+    {
+        if (world.TryGetModule<Texts2D>(out var texts)) texts.Forget(entity);
     }
 
     private static void Write(SceneWriter writer, EntityId entity)

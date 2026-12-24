@@ -28,8 +28,29 @@ public static class SceneParts
     /// <summary>Gives the entity's component the fields in <paramref name="json"/>, and leaves its others as they are; an
     /// entity that has none is given one, its others at their defaults. A wrong value is a <see cref="SceneException"/>
     /// that says where, and changes no field of the component.</summary>
-    public static void Set(Entity entity, string component, string json, SceneLoadOptions? options = null) =>
-        SceneReader.ReadPart(entity, Known(component), Encoding.UTF8.GetBytes(json), options ?? new SceneLoadOptions());
+    public static void Set(Entity entity, string component, string json, SceneLoadOptions? options = null)
+    {
+        var part = Known(component);
+        var beside = part.Beside;
+        // Fields beside the component are written as they are read, so what they were is needed where a later one is wrong.
+        var before = beside is null ? "" : Written(entity.World, null, writesAll: false, writer =>
+        {
+            writer.Json.WriteStartObject();
+            beside.Write(writer, entity.Id);
+            writer.Json.WriteEndObject();
+        });
+        if (part.IsEnabled(entity.World.Entities, entity.Id) is null) beside?.Forget(entity.World, entity.Id);
+        try
+        {
+            SceneReader.ReadPart(entity, part, Encoding.UTF8.GetBytes(json), options ?? new SceneLoadOptions());
+        }
+        catch when (beside is not null)
+        {
+            beside.Forget(entity.World, entity.Id);
+            SceneReader.ReadBeside(entity, beside, Encoding.UTF8.GetBytes(before));
+            throw;
+        }
+    }
 
     /// <summary>Takes the component off the entity: whether it had one.</summary>
     public static bool Remove(Entity entity, string component)
@@ -37,6 +58,7 @@ public static class SceneParts
         var part = Known(component);
         if (part.IsEnabled(entity.World.Entities, entity.Id) is null) return false;
         part.Remove(entity.World.Entities, entity.Id);
+        part.Beside?.Forget(entity.World, entity.Id);
         return true;
     }
 
