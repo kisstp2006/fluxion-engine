@@ -54,15 +54,7 @@ namespace Fluxion.Plugins.Kernel.Tests
 
         public static void Clear()
         {
-            if (_folder is null) return;
-            try
-            {
-                Directory.Delete(_folder, recursive: true);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // A DLL loaded from its file is held until this program ends.
-            }
+            if (_folder is not null) Directory.Delete(_folder, recursive: true);
             _folder = null;
         }
 
@@ -90,5 +82,36 @@ namespace Fluxion.Plugins.Kernel.Tests.Shared
     public abstract class Panel
     {
         public abstract string Draw();
+    }
+
+    public interface ISelection
+    {
+        string Name { get; }
+    }
+
+    /// <summary>Something of the program that plugins hear, and write down in what they did.</summary>
+    public static class Editor
+    {
+        public static event Action? Ticked;
+        private static readonly List<string> Done = [];
+        public static int Listeners => Ticked?.GetInvocationList().Length ?? 0;
+
+        public static void Tick() => Ticked?.Invoke();
+
+        /// <summary>What was done since it was last asked for.</summary>
+        public static string Take()
+        {
+            lock (Done)
+            {
+                var all = string.Join(' ', Done);
+                Done.Clear();
+                return all;
+            }
+        }
+
+        public static void Do(string what)
+        {
+            lock (Done) Done.Add(what);
+        }
     }
 }

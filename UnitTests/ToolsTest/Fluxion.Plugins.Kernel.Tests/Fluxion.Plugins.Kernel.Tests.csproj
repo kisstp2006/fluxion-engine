@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Most of a run is the compiler making plugins, once each: measuring its code to make it faster never pays off. -->
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Code/Tools/PluginKernel/Fluxion.Plugins.Kernel.csproj" />

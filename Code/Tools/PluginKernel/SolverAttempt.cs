@@ -87,8 +87,8 @@ internal sealed class SolverAttempt
         foreach (var (card, back) in found)
         {
             var circle = back!;
-            var steps = circle.Zip([.. circle.Skip(1), card], (from, to) => $"{from.Title} needs {to.Title}");
-            _states[card.Id] = new(PluginStatus.Circle, $"{string.Join(", ", steps)}: none of them can be first.", [.. circle.Skip(1).Select(member => member.Id)]);
+            var needs = circle.Zip([.. circle.Skip(1), card], (from, to) => $"{from.Title} needs {to.Title}");
+            _states[card.Id] = new(PluginStatus.Circle, $"{string.Join(", ", needs)}: none of them can be first.", [.. circle.Skip(1).Select(member => member.Id)]);
         }
     }
 
