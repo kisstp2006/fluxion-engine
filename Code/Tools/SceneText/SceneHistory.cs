@@ -17,6 +17,10 @@ public sealed class SceneHistory
     /// <summary>The name of the step that is taken back next.</summary>
     public string? NextUndo => _undo.LastOrDefault()?.Name;
     public string? NextRedo => _redo.LastOrDefault()?.Name;
+    /// <summary>The steps that can be taken back, the oldest first.</summary>
+    public IReadOnlyList<SceneStep> Done => _undo;
+    /// <summary>Those that can be done again, the next one first.</summary>
+    public IEnumerable<SceneStep> Undone => Enumerable.Reverse(_redo);
     /// <summary>About how much memory the steps take.</summary>
     public long HeldBytes { get; private set; }
 
