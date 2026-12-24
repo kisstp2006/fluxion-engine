@@ -282,7 +282,7 @@ public sealed partial class SceneRenderer3D
         _probes?.Capture(graphics, world);
         _views?.Render(graphics, world);
         if (!_stereo) _views?.Show(graphics);
-        if (main) CountQuietFrames(world);
+        if (main) CountQuietFrames(world, scene.Transforms, through);
         return true;
     }
 

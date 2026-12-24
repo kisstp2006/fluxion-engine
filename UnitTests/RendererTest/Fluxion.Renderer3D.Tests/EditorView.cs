@@ -20,7 +20,8 @@ static class EditorView
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        using var resources = new ResourceManager(files);        Resources3D.MakeKeepable(resources);
+        using var resources = new ResourceManager(files);
+        Resources3D.MakeKeepable(resources);
         var box = resources.Add("box", Mesh3D.Box(Vector3.One));
         var red = resources.Add("red", new Material { Color = Red });
         var green = resources.Add("green", new Material { Color = Green });
@@ -60,10 +61,13 @@ static class EditorView
                 view.DebugView = DebugView3D.None;
 
                 Settle(graphics, renderer, watched, view, picture, path, check);
+                SeesLight(graphics, renderer, lamp, view, picture, path, check);
                 Outline(graphics, resources, renderer, watched, view, picture, path, check);
             }
             using (var made = Make(graphics, resources, path))
                 check(Near(Middle(Drawn(graphics, made, watched, view, picture)), Middle(first)), $"{path}: a renderer made again after another was disposed draws the same meshes and materials");
+            ManyPictures(graphics, resources, box, view, picture, path, check);
+            PickFlat(resources, view, path, check);
             Pick(resources, watched, view, box, path, check);
             Windows(graphics, resources, watched, view, path, check);
             MadeWhenAsked(graphics.Device.Backend, path, check);
@@ -136,6 +140,97 @@ static class EditorView
         foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>()) chunk.Column<Transform3D>(0)[0].Position.Y -= 0.1f;
     }
 
+    /// <summary>A settled picture does not stay so when what lights it, or how it is shown, is changed.</summary>
+    private static void SeesLight(GraphicsDevice graphics, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture, GeometryPath3D path, Action<bool, string> check)
+    {
+        void Noticed(string what, Action change)
+        {
+            for (var frame = 0; frame < 2000 && !renderer.Settled; frame++) Drawn(graphics, renderer, world, view, picture, 1);
+            Drawn(graphics, renderer, world, view, picture, 1);
+            check(renderer.Settled, $"{path}: a still world stays settled, before {what}");
+            change();
+            Drawn(graphics, renderer, world, view, picture, 1);
+            check(!renderer.Settled, $"{path}: a picture is not settled after {what}");
+        }
+        Drawn(graphics, renderer, world, view, picture, 1);
+        Noticed("its light changed", () =>
+        {
+            foreach (var chunk in world.Entities.Query<DirectionalLight3D>()) chunk.Column<DirectionalLight3D>(0)[0].Illuminance *= 0.5f;
+        });
+        Noticed("its light turned", () =>
+        {
+            foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>()) chunk.Column<Transform3D>(0)[0].Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 3);
+        });
+        Noticed("its environment changed", () =>
+        {
+            foreach (var chunk in world.Entities.Query<Environment3D>()) chunk.Column<Environment3D>(0)[0].Contrast = 1.2f;
+        });
+        Noticed("another way to show it", () => view.DebugView = DebugView3D.Unlit);
+        Noticed("being lit again", () => view.DebugView = DebugView3D.None);
+        Noticed("settings given to its renderer", () => new RenderingSettings3D().ApplyTo(renderer));
+    }
+
+    /// <summary>More pictures than a renderer's table begins with, in a renderer and in one made after it: those
+    /// placed before the table grew are drawn as those after it.</summary>
+    private static void ManyPictures(GraphicsDevice graphics, ResourceManager resources, Handle<Mesh3D> box, ViewCamera3D view, Texture picture, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Many = 2200, Side = 256;
+        var texels = new byte[Side * Side * 4];
+        for (var at = 0; at < texels.Length; at += 4) (texels[at], texels[at + 3]) = (220, 255);
+        var red = resources.Add("red picture", Picture.FromRgba(Side, Side, texels));
+        var world = World(box, resources.Add("pictured red", new Material { Picture = red }));
+        var first = Entity.None;
+        foreach (var chunk in world.Entities.Query<MeshInstance3D>()) first = world.EntityOf(chunk.Entities[0]);
+
+        void Draws(SceneRenderer3D renderer, bool isRed, string what)
+        {
+            var middle = Middle(Drawn(graphics, renderer, world, view, picture, 12));
+            check(isRed ? IsRed(middle) : IsGreen(middle), $"{path}: {what} {middle}");
+        }
+        using (var renderer = Make(graphics, resources, path))
+        {
+            Draws(renderer, true, "a pictured surface is drawn");
+            using (var beside = Make(graphics, resources, path)) Draws(beside, true, "and by a second renderer");
+            for (var at = 0; at < Many; at++)
+            {
+                var own = resources.Add($"green {at}", Picture.Solid(0, 200, (byte)(at & 15)));
+                world.Spawn(Transform3D.At(at % 50 - 25, -20, -at / 50) with { Scale = new Vector3(0.1f) }, MeshInstance3D.Of(box),
+                            Material3D.Of(resources.Add($"pictured {at}", new Material { Picture = own })));
+            }
+            Draws(renderer, true, "and is as it was after so many more that the table of pictures grew");
+            var last = resources.Add("last", new Material { Picture = resources.Add("last picture", Picture.Solid(0, 200, 0)) });
+            first.Get<Material3D>().Value.Material = last;
+            Draws(renderer, false, "a picture placed after the table grew is drawn");
+        }
+        using var made = Make(graphics, resources, path);
+        Draws(made, false, "and by a renderer made after both were gone, its table grown too");
+    }
+
+    /// <summary>Sprites under a pointer, turned as they stand or to the camera, before and behind a mesh.</summary>
+    private static void PickFlat(ResourceManager resources, ViewCamera3D view, GeometryPath3D path, Action<bool, string> check)
+    {
+        var picker = new Picker3D(resources);
+        var world = World(resources.Load<Mesh3D>("box"), default);
+        var shown = resources.Add("sprite", Picture.FromRgba(100, 50, new byte[100 * 50 * 4]));
+        var toward = Vector3.Normalize(view.Placed.Position);
+        var facing = world.Spawn(new Transform3D { Position = toward * 1.5f }, Sprite3D.Of(shown) with { Billboard = Billboard3D.Enabled });
+        var flat = world.Spawn(new Transform3D { Position = -toward * 2, Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.3f) }, Sprite3D.Of(shown, 0.02f));
+        var met = new List<Picked3D>();
+        var middle = new Vector2(Width, Height) / 2;
+        picker.PickAt(world, view, middle, Width, Height, met);
+        check(met.Count == 3 && met[0].Entity == facing && met[2].Entity == flat, $"{path}: sprites are met with the meshes, the nearest first ({met.Count})");
+        check(met.All(picked => Vector3.Dot(picked.Normal, view.Placed.Position - picked.Point) > 0), $"{path}: each on the side that is seen");
+        // The sprite that faces the camera is a metre wide and half as high.
+        var up = Vector3.Transform(Vector3.UnitY, view.Placed.Rotation);
+        bool At(Vector3 off)
+        {
+            picker.PickAt(world, view, view.PixelOf(toward * 1.5f + off, Width, Height)!.Value, Width, Height, met);
+            return met.Any(picked => picked.Entity == facing);
+        }
+        check(At(up * 0.23f) && !At(up * 0.27f), $"{path}: and only where they are");
+        check(picker.BoundsOf(flat) is { } bounds && Vector3.Distance(bounds.High - bounds.Low, new Vector3(2, 1, 0)) < 1e-4f, $"{path}: a sprite's box is told {picker.BoundsOf(flat)}");
+    }
+
     private static void Outline(GraphicsDevice graphics, ResourceManager resources, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture,
                                 GeometryPath3D path, Action<bool, string> check)
     {
@@ -154,6 +249,10 @@ static class EditorView
         }
         check(orange is > 300 and < 3000, $"{path}: an edge goes round what is picked, {orange} pixels of it");
         check(changed < 4000 && Near(Middle(drawn), Middle(plain)), $"{path}: and the rest of the picture is as it was, {changed} pixels changed");
+        var nothing = world.Spawn(new Transform3D(), MeshInstance3D.Of(resources.Add("nothing", new Mesh3D([], [], [], [], []))));
+        outline.Draw([nothing, Entity.None], view, new RenderTarget(default, picture, Width, Height, null));
+        check(new Picker3D(resources).PickAt(world, Vector3.UnitZ * 9, -Vector3.UnitZ) is { } met && met.Entity != nothing, $"{path}: a mesh of no triangles is neither outlined nor met");
+        nothing.Despawn();
     }
 
     private static void Pick(ResourceManager resources, GameWorld world, ViewCamera3D view, Handle<Mesh3D> box, GeometryPath3D path, Action<bool, string> check)

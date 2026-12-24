@@ -111,7 +111,7 @@ public sealed class Outline3D : IDisposable
     private void Gather(Entity entity, in Matrix4x4 seen)
     {
         if (!entity.IsAlive) return;
-        if (entity.TryGet<MeshInstance3D>(out var instance) && instance.Value.Visible && !instance.Value.Mesh.IsNone && _resources.Get(instance.Value.Mesh) is { } mesh
+        if (entity.TryGet<MeshInstance3D>(out var instance) && instance.Value.Visible && !instance.Value.Mesh.IsNone && _resources.Get(instance.Value.Mesh) is { Indices.Length: > 0 } mesh
             && entity.TryGet<Transform3D>(out var local)
             && entity.World.ModuleOrAdd<Transforms3D>().TryResolve(entity.Id, local.Value, entity.World.Time.Alpha, out var placed))
             _placed.Add(new Placed(ShapeOf(mesh), placed.Matrix * seen));

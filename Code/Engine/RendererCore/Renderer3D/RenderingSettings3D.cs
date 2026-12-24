@@ -34,5 +34,6 @@ public sealed class RenderingSettings3D
         if (ShadowFilter is { } filter) renderer.ShadowFilter = filter;
         if (MostShadowedLights is { } lights) renderer.MostShadowedLights = lights;
         if (ContactShadows is { } contact) renderer.ContactShadows = contact;
+        renderer.Disturb();
     }
 }

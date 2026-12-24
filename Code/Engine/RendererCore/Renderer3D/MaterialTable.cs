@@ -94,7 +94,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>Tables outgrown, let go once no frame in flight reads them.</summary>
     private readonly List<(Bindless Table, long Frame)> _outgrown = [];
     private static int _made;
-    /// <summary>Tells the names this table gives resources from another renderer\x27s.</summary>
+    /// <summary>Tells the names this table gives resources from another renderer's.</summary>
     internal readonly int Number = Interlocked.Increment(ref _made);
     private readonly Stack<int> _freePlaces = new();
     /// <summary>The subsurface profile slot of each material that has one, by its place.</summary>
@@ -374,7 +374,7 @@ internal sealed class MaterialTable : IDisposable
         if (place < _tableSize) _freePlaces.Push(place);
     }
 
-    /// <summary>A picture\x27s place given to others once no frame in flight reads it.</summary>
+    /// <summary>A picture's place given to others once no frame in flight reads it.</summary>
     private void Leave(Picture picture)
     {
         var place = picture.Places.In(this);
