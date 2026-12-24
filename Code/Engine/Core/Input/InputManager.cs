@@ -74,6 +74,25 @@ public sealed class InputManager
     /// <summary>What the player last pressed something on: what an action is named by to them.</summary>
     public InputDevice LastDevice { get; internal set; }
 
+    private InputListening? _listening;
+    private int _frame;
+
+    /// <summary>Waits for the player's next key, button or push of a stick, which becomes the answer's
+    /// <see cref="InputListening.Binding"/>: for "press a key" in a menu of keys. It ends without one by
+    /// <paramref name="cancel"/>, Escape where none is given, or once <paramref name="seconds"/> are over;
+    /// <paramref name="only"/> hears nothing but the keyboard and the mouse, or nothing but the controllers. One that waits
+    /// already is cancelled.</summary>
+    public InputListening Listen(float seconds = float.PositiveInfinity, InputBinding? cancel = null, InputDevice? only = null)
+    {
+        _listening?.Cancel();
+        ActionsChanged();
+        return _listening = new InputListening(this, seconds, cancel ?? InputBinding.OfKey(Key.Escape), only, _frame);
+    }
+
+    /// <summary>Whether a <see cref="Listen"/> has the player's keys, buttons and clicks now, so that nothing else takes
+    /// them.</summary>
+    public bool IsListening => _listening is { HoldsActions: true };
+
     /// <summary>Where on the window the game area is shown, and how many of its pixels one of the window's is: what
     /// turns every pointer position and movement from the window's pixels into the game area's.</summary>
     public Vector2 AreaOrigin { get; set; }
@@ -179,16 +198,29 @@ public sealed class InputManager
     /// host reading input without a world calls it itself.</summary>
     public void UpdateActions()
     {
+        if (_listening is not null) Hear(_listening);
         if (!_actionsStale) return;
         _actionsStale = false;
         var bindings = Actions.Compiled;
-        foreach (var action in Actions.All) Evaluate(action, bindings.Slice(action.FirstBinding, action.BindingCount));
+        foreach (var action in Actions.All) Evaluate(action, IsListening ? [] : bindings.Slice(action.FirstBinding, action.BindingCount));
+    }
+
+    private void Hear(InputListening listening)
+    {
+        listening.Look(_frame);
+        if (listening.HoldsActions)
+        {
+            PointerHandled = KeyboardHandled = true;
+            return;
+        }
+        _listening = null;
+        ActionsChanged();
     }
 
     /// <summary>A binding, a dead zone, the set of actions or what they read changed.</summary>
     internal void ActionsChanged() => _actionsStale = true;
 
-    internal void Evaluate(InputAction action) => Evaluate(action, Actions.Compiled.Slice(action.FirstBinding, action.BindingCount));
+    internal void Evaluate(InputAction action) => Evaluate(action, IsListening ? [] : Actions.Compiled.Slice(action.FirstBinding, action.BindingCount));
 
     /// <summary>One action against what its inputs say now. Edges only add to what the frame and the fixed step
     /// have heard: <see cref="BeginFrame"/> and <see cref="EndFixedStep"/> clear them.</summary>
@@ -240,6 +272,7 @@ public sealed class InputManager
     /// a frame that runs no step passes them on.</summary>
     public void BeginFrame()
     {
+        _frame++;
         _happened = Happening.None;
         _pointerEventCount = 0;
         _dropCount = 0;
@@ -348,6 +381,7 @@ public sealed class InputManager
     {
         Mouse.Track(unscaledDelta);
         Touch.Track(unscaledDelta);
+        _listening?.Track(unscaledDelta);
     }
 
     internal void EdgesAdded() => _frameEdgesHeld = _fixedEdgesHeld = true;

@@ -85,6 +85,8 @@ public sealed class InputAction : IScriptHandle<InputAction>
     private const float MinForcedStrength = 0.001f;
 
     internal readonly List<InputBinding> BindingList = [];
+    /// <summary>Its inputs as the game has them, without <see cref="PlayerBindings"/>' changes.</summary>
+    private readonly List<InputBinding> _given = [];
     internal ActionState State;
     /// <summary>Where its bindings are in <see cref="InputActions.Compiled"/>.</summary>
     internal int FirstBinding, BindingCount;
@@ -148,26 +150,30 @@ public sealed class InputAction : IScriptHandle<InputAction>
         return length > 1 ? toward / length : toward;
     }
 
-    /// <summary>One more input; one it has already is not added twice. Says whether it was added.</summary>
+    /// <summary>One more input, given by the game; one it has given already is not added twice. Says whether it was added.
+    /// What the player chooses goes to <see cref="InputActions.Player"/>, which keeps it: where the player has another in the
+    /// place of <paramref name="binding"/>, that one is what the action gets.</summary>
     public bool Bind(InputBinding binding)
     {
-        if (BindingList.Contains(binding)) return false;
-        BindingList.Add(binding);
-        BindingsChanged();
+        if (_given.Contains(binding)) return false;
+        _given.Add(binding);
+        ApplyPlayer();
         return true;
     }
 
+    /// <summary>Takes away an input the game gave; false for one it did not. The player's own stay.</summary>
     public bool Unbind(InputBinding binding)
     {
-        if (!BindingList.Remove(binding)) return false;
-        BindingsChanged();
+        if (!_given.Remove(binding)) return false;
+        ApplyPlayer();
         return true;
     }
 
+    /// <summary>Takes away every input the game gave. The player's own stay.</summary>
     public void UnbindAll()
     {
-        BindingList.Clear();
-        BindingsChanged();
+        _given.Clear();
+        ApplyPlayer();
     }
 
     private void BindingsChanged() => _set?.BindingsChanged();
@@ -198,9 +204,16 @@ public sealed class InputAction : IScriptHandle<InputAction>
     internal void Define(InputActionDefinition definition)
     {
         Deadzone = definition.Deadzone;
-        BindingList.Clear();
-        foreach (var binding in definition.Bindings)
-            if (!BindingList.Contains(binding)) BindingList.Add(binding);
+        _given.Clear();
+        _given.AddRange(definition.Bindings.Distinct());
+        ApplyPlayer();
+    }
+
+    /// <summary>The game's inputs with the player's changes on them.</summary>
+    internal void ApplyPlayer()
+    {
+        if (_set is null) return;
+        _set.Player.Apply(Name, _given, BindingList);
         BindingsChanged();
     }
 
@@ -227,8 +240,8 @@ public sealed class InputAction : IScriptHandle<InputAction>
 
 /// <summary>The actions a running game has: the built-in ones for moving round an interface (see
 /// <see cref="Builtin"/>), the project's over them, and what the game changed since. A project's action of a
-/// built-in name takes its place. <see cref="Write"/> and <see cref="Read"/> keep the player's changes in an input
-/// map file of their own.</summary>
+/// built-in name takes its place. What the player chooses is <see cref="Player"/>'s, which is kept; <see cref="Write"/> and
+/// <see cref="Read"/> hold every action, as they are, in an input map file.</summary>
 public sealed class InputActions : IScriptCurrent<InputActions>
 {
     /// <summary>The version <see cref="Write"/> puts at the top of a file, and <see cref="Read"/> takes.</summary>
@@ -258,8 +271,12 @@ public sealed class InputActions : IScriptCurrent<InputActions>
     internal InputActions(InputManager input)
     {
         _input = input;
+        Player = new PlayerBindings(this);
         Reset([]);
     }
+
+    /// <summary>The player's own inputs, in the place of the game's: what a menu of keys sets.</summary>
+    public PlayerBindings Player { get; }
 
     public int Count => _actions.Count;
 
@@ -394,8 +411,10 @@ public sealed class InputActions : IScriptCurrent<InputActions>
         if (!action.Alive || Find(action.Name) != action) throw new ArgumentException($"\"{action.Name}\" is not one of these actions");
         if (action.Name == newName) return;
         if (_byName.ContainsKey(newName)) throw new ArgumentException($"an input action is called \"{newName}\" already");
+        var oldName = action.Name;
         _byName.Remove(action.Name);
         action.Name = newName;
+        Player.Renamed(oldName, newName);
         _byName.Add(newName, action);
     }
 
@@ -427,7 +446,7 @@ public sealed class InputActions : IScriptCurrent<InputActions>
         writer.WriteEndObject();
     }
 
-    private static void WriteBinding(Utf8JsonWriter writer, in InputBinding binding)
+    internal static void WriteBinding(Utf8JsonWriter writer, in InputBinding binding)
     {
         writer.WriteStartObject();
         switch (binding.Kind)
@@ -483,7 +502,7 @@ public sealed class InputActions : IScriptCurrent<InputActions>
         return new InputActionDefinition(Text(element, "name"), bindings, deadzone);
     }
 
-    private static InputBinding ReadBinding(JsonElement element)
+    internal static InputBinding ReadBinding(JsonElement element)
     {
         var pad = !element.TryGetProperty("pad", out var padElement) ? InputBinding.AnyPad
             : padElement.ValueKind != JsonValueKind.String ? padElement.GetInt32()

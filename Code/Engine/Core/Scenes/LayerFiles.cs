@@ -42,7 +42,7 @@ internal sealed class LayerFiles
     }
 
     /// <summary>The layer holds what it uses by now, or is not wanted any more.</summary>
-    public void LetGo() => _named?.LetGo(evenAlone: true);
+    public void LetGo() => _named?.LetGoOfAll();
 
     /// <summary>A file that cannot be read is left for the reader of the layer, which says what is wrong with it.</summary>
     private Dictionary<string, byte[]> Gather(byte[] text)

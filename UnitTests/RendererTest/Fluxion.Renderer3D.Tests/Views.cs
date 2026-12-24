@@ -21,7 +21,7 @@ static class Views
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [CameraOnSprite, CameraThatSmears, WorldOnMesh];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [CameraOnSprite, CameraThatSmears, CamerasThatTakeTurns, WorldOnMesh];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -102,6 +102,47 @@ static class Views
         Turn(Vector3.UnitX);
         next = See(1);
         check(next.Green == 0 && Limit.AtMost(Math.Abs(next.Red - red.Red), rounding), $"{path}: one that keeps nothing shows only what it sees {next}");
+    }
+
+    /// <summary>Two cameras that draw twenty pictures a second, for a fifth of a second of sixty frames each: they draw as many as
+    /// they are to, never both in one frame, and a picture stays shown until the next. One with no rate again draws every
+    /// frame.</summary>
+    private static void CamerasThatTakeTurns(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int cameraCount = 2, frames = 12, picturesPerSecond = 20, wanted = 4;
+        using var stage = Dark(graphics, files, path, out _);
+        var cameras = Enumerable.Range(0, cameraCount).Select(_ => stage.World.Spawn(Transform3D.At(0, 0, 60), new Camera3D(),
+            RenderView3D.Of(Side, Side) with { PicturesPerSecond = picturesPerSecond })).ToArray();
+        // Their first pictures, which each draws as soon as it can.
+        Draw(stage, cameraCount + 1);
+        var (drawn, shown, together) = (new int[cameras.Length], new Texture[cameras.Length], 0);
+        for (var frame = -1; frame < frames; frame++)
+        {
+            Draw(stage, 1);
+            var now = 0;
+            for (var index = 0; index < cameras.Length; index++)
+            {
+                check(graphics.Views.TryGet(cameras[index], out var view), $"{path}: a camera between two pictures shows its last");
+                if (frame >= 0 && view.Texture != shown[index])
+                {
+                    drawn[index]++;
+                    now++;
+                }
+                shown[index] = view.Texture;
+            }
+            together = Math.Max(together, now);
+        }
+        check(drawn.All(count => Math.Abs(count - wanted) <= 1),
+              $"{path}: cameras draw as many pictures a second as they are to: {string.Join(", ", drawn)}");
+        check(together == 1, $"{path}: and take turns, never two of them in one frame: {together}");
+        cameras[0].Get<RenderView3D>().Value.PicturesPerSecond = 0;
+        for (var frame = 0; frame < 2; frame++)
+        {
+            Draw(stage, 1);
+            graphics.Views.TryGet(cameras[0], out var view);
+            check(view.Texture != shown[0], $"{path}: one with no rate of its own draws every frame");
+            shown[0] = view.Texture;
+        }
     }
 
     /// <summary>A 2D world's picture, green on its left and blue on its right, on a quad beside it: green on the quad's

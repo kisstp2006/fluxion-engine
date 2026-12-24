@@ -223,10 +223,11 @@ public class GameApplication : IDisposable
         try
         {
             if (_supervised) Supervise();
-            SettingsProblems = CVars.LoadFrom(Files);
+            SettingsProblems = [.. CVars.LoadFrom(Files), .. Input.Actions.Player.LoadFrom(Files)];
             // Before the settings are noted as loaded, so this run's choice is not saved as the player's.
             if (options.VerticalSync is { } waits) GraphicsDevice.VerticalSync.Value = waits;
             _settingsAsLoaded = CVars.Save();
+            _bindingsAsLoaded = Input.Actions.Player.Write();
             ConsoleWindow.Start(options.ShowConsole);
             if (options.LogToFile ?? (options.Backend != Backend.None && _frameLimit is null && _capturePath is null)) StartLogFile();
             Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
@@ -502,6 +503,8 @@ public class GameApplication : IDisposable
     /// <summary>The settings file as it was read, or as no file would have it: written back at the end only when a
     /// setting changed, so a run that changed none leaves the player's folder alone.</summary>
     private readonly string _settingsAsLoaded;
+    /// <summary>The player's inputs in the same way.</summary>
+    private readonly string _bindingsAsLoaded;
 
     /// <summary>The game's files: <c>res://</c>, <c>user://</c>, <c>program://</c> and <c>uid://</c>.</summary>
     public GameFiles Files { get; }
@@ -510,6 +513,31 @@ public class GameApplication : IDisposable
     /// <summary>What takes in a scene opened in the background before it opens (<see cref="GameState.LoadSceneAsync"/>): the
     /// renderers add themselves.</summary>
     public List<Scenes.ISceneReadier> SceneReadiers { get; } = [];
+
+    private readonly List<ScenePreload> _preloads = [];
+
+    /// <summary>Gets the files of a scene ready while the one there is plays on, whatever state plays, so that it opens
+    /// without a wait:
+    /// <code>
+    /// _next = Application.Preload("res://levels/two.scene");   // as the player nears the door
+    /// if (_next.Finished) LoadScene("res://levels/two.scene"); // as it opens
+    /// _next.LetGo();                                           // open, it holds its files itself
+    /// </code>
+    /// The files stay loaded until <see cref="ScenePreload.LetGo"/>.</summary>
+    public ScenePreload Preload(string path)
+    {
+        var preload = new ScenePreload(this, path);
+        if (!preload.Finished) _preloads.Add(preload);
+        return preload;
+    }
+
+    private void UpdatePreloads()
+    {
+        if (_preloads.Count == 0) return;
+        var each = Scenes.SceneLoading.ReadyingTime / _preloads.Count;
+        foreach (var preload in _preloads) preload.Update(SceneReadiers, each);
+        _preloads.RemoveAll(static preload => preload.Finished);
+    }
     /// <summary>The plugins the project turns on, their services and the settings sections.</summary>
     public PluginManager Plugins { get; } = new();
 
@@ -522,7 +550,7 @@ public class GameApplication : IDisposable
 
     /// <summary>The engine's version, which a plugin's <c>MinimumEngine</c> is held against.</summary>
     public const string EngineVersion = "1.0.0-alpha";
-    /// <summary>The values in the player's settings file that were not their settings', each said in words.</summary>
+    /// <summary>The values in the player's files of settings and inputs that could not be taken, each said in words.</summary>
     public IReadOnlyList<string> SettingsProblems { get; }
 
     /// <summary>The connection to the window system.</summary>
@@ -678,6 +706,7 @@ public class GameApplication : IDisposable
         Input.Gamepads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         Resources.Update();
+        UpdatePreloads();
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         Plugins.Update();
         State?.Update();
@@ -810,6 +839,7 @@ public class GameApplication : IDisposable
                 try
                 {
                     if (CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
+                    if (Input.Actions.Player.Write() != _bindingsAsLoaded) Input.Actions.Player.SaveTo(Files);
                 }
                 finally
                 {

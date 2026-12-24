@@ -112,6 +112,7 @@ internal static partial class Program
         Check(input.Gamepads.Headset.Connected && input.Gamepads[0].Connected && input.Gamepads.Any.JustPressed(GamepadButton.A) && input.Gamepads.Headset.LeftStick == Vector2.UnitX,
               "the hands take the first free slot");
         Check(input.Actions["jump"].JustPressed, "an action bound to the headset hears them");
+        Check(input.Actions["ui_accept"].JustPressed && input.Actions["ui_right"].JustPressed, "and so do the interface's own, whose menus they go through");
 
         var written = input.Actions.Write();
         var again = new InputManager();

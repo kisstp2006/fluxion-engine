@@ -136,6 +136,23 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     sounds.Buses.Master.Muted = false;
     sounds.Buses.Master.VolumeDb = 0;
 
+    // What the player chose goes over what the game makes it.
+    sounds.Buses.Master.PlayerVolume = 0.5f;
+    Near(0.25f, Hear().Left / full.Left, Heard, "the player's volume, even to the ear");
+    sounds.Buses.Master.VolumeDb = -6.0206f;
+    Near(0.125f, Hear().Left / full.Left, Heard, "times the game's");
+    sounds.Buses.Master.PlayerMuted = true;
+    Check(Hear() == (0, 0) && !sounds.Buses.Master.Muted, "and silenced by the player");
+    sounds.Buses.Master.PlayerMuted = false;
+    (sounds.Buses.Master.PlayerVolume, sounds.Buses.Master.VolumeDb) = (1, 0);
+    var quiet = sounds.Buses.Add("Quiet");
+    player.Get<AudioPlayer>().Value.Bus = quiet;
+    player.Get<AudioPlayer>().Value.Play();
+    quiet.PlayerVolume = 0.5f;
+    Near(0.25f, Hear().Left / full.Left, Heard, "a bus of the game's own has one too");
+    player.Get<AudioPlayer>().Value.Bus = AudioBusId.Master;
+    player.Get<AudioPlayer>().Value.Play();
+
     // Two plays in one frame: the last asked for is what plays.
     var silence = sounds.FromSamples(new float[4096], 1, SampleRate);
     ref var played = ref player.Get<AudioPlayer>().Value;
@@ -281,6 +298,8 @@ using (application = new GameApplication(new GameApplicationOptions
     Check(buses["Music"].VolumeDb == -6 && buses["Menu"] is { Muted: true, VolumeDb: 0 } && buses.Master.VolumeDb == -3, "the project's buses are there at once, whatever order it has them in");
     Check(buses.Count == 5 && buses.TryGet("Round", out _) && buses.TryGet("Trip", out _), "two that are mixed into each other still sound");
     var steps = buses.Add("Steps", volumeDb: -12, output: buses["Music"]);
+    buses["Music"].PlayerVolume = 0.25f;
+    buses["Music"].VolumeDb = -20;
     AudioBusId held = steps;
     Check(buses[held] == steps && buses["Steps"] == steps && !buses.TryGet("Voices", out _), "a game adds its own, and a component holds one by its id");
     try
@@ -292,6 +311,16 @@ using (application = new GameApplication(new GameApplicationOptions
     {
         Check(missing.Message.Contains("Voices"), "by its name");
     }
+}
+
+using (application = new GameApplication(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = project, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Audio", "Renderer3D"],
+}))
+{
+    var music = application.Plugins.Service<Sounds>().Buses["Music"];
+    Check(music is { PlayerVolume: 0.25f, PlayerMuted: false, VolumeDb: -6 }, "in the next run the player's volume is as it was left, and the game's as the project has it");
+    Check(File.ReadAllText(Path.Combine(folder, "user", "settings.json")).Contains("\"audio.volume.music\": \"0.25\""), "kept with the other settings");
 }
 
 Console.WriteLine($"Fluxion.Sound: {checks} checks passed");

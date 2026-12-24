@@ -24,5 +24,7 @@
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <InternalsVisibleTo Include="Fluxion.Sound.Tests" />
+    <InternalsVisibleTo Include="Fluxion.Subtitles" />
+    <InternalsVisibleTo Include="Fluxion.Subtitles.Tests" />
   </ItemGroup>
 </Project>
