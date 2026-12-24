@@ -218,6 +218,7 @@ public sealed partial class ResourceManager
         Handle<T> handle, int number, string file, string key) : ReloadWork where T : class
     {
         private object? _decoded;
+        private T? _made;
 
         public override void Read() => _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(file), key);
 
@@ -229,9 +230,15 @@ public sealed partial class ResourceManager
                 LetGo();
                 return true;
             }
-            var made = store.Loader.CreateFrom(_decoded!, key);
-            _decoded = null;
+            if (_made is null)
+            {
+                _made = store.Loader.CreateFrom(_decoded!, key);
+                _decoded = null;
+            }
             var before = store.At(slot).Resource;
+            if (before is not null && !store.Loader.MakeReady(_made, before, until)) return false;
+            var made = _made;
+            _made = null;
             // Where its first reading is still on its way, that one finds it made and is thrown away.
             store.Made(slot, made);
             (store.At(slot).Error, store.At(slot).Reload) = (null, number);
@@ -242,7 +249,8 @@ public sealed partial class ResourceManager
         public override void LetGo()
         {
             (_decoded as IDisposable)?.Dispose();
-            _decoded = null;
+            if (_made is not null) store.Loader.Release(_made);
+            (_decoded, _made) = (null, null);
         }
     }
 }

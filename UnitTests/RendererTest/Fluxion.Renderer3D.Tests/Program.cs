@@ -531,7 +531,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "placing", "editor-view", "letting-go", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "placing", "editor-view", "letting-go", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -625,6 +625,7 @@ foreach (var (name, _, open) in setups)
             run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
             run.Run("placing", place, "instances placed only where something changed, as if all of them were", () => Placing.Run(graphics, files, path, Check));
             run.Run("letting-go", place, "meshes and pictures let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
+            run.Run("read-again", place, "a picture whose file changes while it is drawn", () => PicturesReadAgain.Run(graphics, files, path, Check));
             run.Run("readying", place, "a scene's meshes, materials and shaders taken in before it opens", () => Readying.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
             run.Run("streamed-pictures", place, "a picture's levels streamed as finely as the culling saw it, within a budget",

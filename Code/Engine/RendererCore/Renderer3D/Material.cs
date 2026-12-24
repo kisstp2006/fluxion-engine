@@ -245,6 +245,14 @@ public sealed class Picture
         return new Picture(width, height, linear ? Format.Rgba8Unorm : Format.Rgba8UnormSrgb, [.. levels]) { Sampling = sampling };
     }
 
+    /// <summary>It without the levels larger than <paramref name="side"/>, which is nought for all of them.</summary>
+    internal Picture AtMost(int side)
+    {
+        var first = 0;
+        while (side > 0 && first < Levels.Length - 1 && Math.Max(Width >> first, Height >> first) > side) first++;
+        return first == 0 ? this : new Picture(Math.Max(Width >> first, 1), Math.Max(Height >> first, 1), Format, Levels[first..]) { Name = Name, Sampling = Sampling };
+    }
+
     /// <summary>RGBA8 texels <paramref name="width"/> by <paramref name="height"/> as <paramref name="toWidth"/> by
     /// <paramref name="toHeight"/>, each the average of the texels under it.</summary>
     internal static byte[] Shrunk(ReadOnlySpan<byte> texels, int width, int height, int toWidth, int toHeight)

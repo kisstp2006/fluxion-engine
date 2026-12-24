@@ -50,14 +50,14 @@ public sealed class MaterialFile
         });
         var material = file._material;
         float? luminance = null;
-        var sampling = root.TryGetProperty("texture_filter", out var filter) && filter.GetString() == "nearest" ? PictureSampling.Nearest : PictureSampling.Smooth;
+        var filter = !root.TryGetProperty("texture_filter", out var said) ? PictureFilter.Project : said.GetString() == "nearest" ? PictureFilter.Nearest : PictureFilter.Linear;
         void Give(JsonElement value, PictureUse use, Action<Material, Handle<Picture>> give)
         {
             if (value.GetString() is not { Length: > 0 } asset) return;
             var named = files.Assets.PathOf(asset) ?? asset;
             try
             {
-                file._pictures.Add((PictureFiles.NameOf(named, use, sampling), pictures.Read(named, use, sampling), give));
+                file._pictures.Add((PictureFiles.NameOf(named, use, filter), pictures.Read(named, use, filter), give));
             }
             catch (Exception problem) when (problem is IOException or Fluxion.Image.ImageException or Fluxion.Vfs.VfsException)
             {

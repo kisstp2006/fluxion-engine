@@ -110,15 +110,18 @@ internal sealed class PictureStreaming : IDisposable
     /// <summary>A texture of a picture's levels from <paramref name="first"/>.</summary>
     public static Texture Texture(Device device, Picture picture, int first)
     {
-        var texture = device.CreateTexture(new TextureDesc
-        {
-            Width = (uint)Math.Max(picture.Width >> first, 1), Height = (uint)Math.Max(picture.Height >> first, 1),
-            MipLevels = (uint)(picture.Levels.Length - first), Format = picture.Format, Usage = Usage.Sampled,
-        }, picture.Levels[first], picture.Name);
+        var texture = device.CreateTexture(DescOf(picture, first), picture.Levels[first], picture.Name);
         for (var level = first + 1; level < picture.Levels.Length; level++)
             device.WriteTexture(texture, picture.Levels[level], new TextureRegion((uint)(level - first), 0, 0, 0, 0, 0, 1));
         return texture;
     }
+
+    /// <summary>What a texture of a picture's levels from <paramref name="first"/> is.</summary>
+    internal static TextureDesc DescOf(Picture picture, int first) => new()
+    {
+        Width = (uint)Math.Max(picture.Width >> first, 1), Height = (uint)Math.Max(picture.Height >> first, 1),
+        MipLevels = (uint)(picture.Levels.Length - first), Format = picture.Format, Usage = Usage.Sampled,
+    };
 
     /// <summary>The materials' rates the culling wrote this frame asked for, behind it, and those asked for before taken
     /// once the GPU has copied them: after the frame is drawn.</summary>
