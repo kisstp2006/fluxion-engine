@@ -23,6 +23,19 @@ internal struct GpuPlaces
         return Nowhere;
     }
 
+    /// <summary>Every table that keeps the resource.</summary>
+    public readonly IEnumerable<object> Tables
+    {
+        get
+        {
+            var tables = new List<object>();
+            if (_first is not null) tables.Add(_first);
+            if (_more is not null)
+                foreach (var (table, _) in _more) tables.Add(table);
+            return tables;
+        }
+    }
+
     public void Put(object table, int place)
     {
         if (_first is null && In(table) == Nowhere || ReferenceEquals(_first, table))

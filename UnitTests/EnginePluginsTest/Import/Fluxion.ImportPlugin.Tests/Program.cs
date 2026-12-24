@@ -371,6 +371,7 @@ AssetId animationsId;
     Check(application.State.World.FindByName("Door").Text() is "Exit", "a label is saved with its words");
 }
 
+ImportSettingsTests.Run(folder, Check);
 Directory.Delete(folder, recursive: true);
 {
     // However they are added: an animation's word on a sprite's frame is the last.
