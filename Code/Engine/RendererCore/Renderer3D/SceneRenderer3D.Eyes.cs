@@ -63,7 +63,7 @@ public sealed partial class SceneRenderer3D
     {
         if (!_mirror.IsNone && format == _mirrorFormat) return;
         var (shader, _) = _shaders.Create("mirror");
-        Replace(ref _mirror, _device.CreatePipeline(new PipelineSetup
+        _device.Replace(ref _mirror, _device.CreatePipeline(new PipelineSetup
         {
             Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [format], Label = "mirror",
         }));
@@ -179,8 +179,7 @@ public sealed partial class SceneRenderer3D
     {
         SecondEye?.Dispose();
         SecondEye = null;
-        if (!_mirrorPicture.IsNone) _device.Destroy(_mirrorPicture);
-        _mirrorPicture = default;
+        _device.Release(ref _mirrorPicture);
     }
 
     /// <summary>The frame for <paramref name="eye"/>; its shadows and its fog's grid seen around both it and

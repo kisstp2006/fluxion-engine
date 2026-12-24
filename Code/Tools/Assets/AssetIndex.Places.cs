@@ -2,6 +2,7 @@
 using System.Text;
 using System.Text.Json;
 using Fluxion.Core.Assets;
+using Fluxion.Core.Files;
 using Fluxion.Id;
 
 namespace Fluxion.Assets;
@@ -65,7 +66,7 @@ public sealed partial class AssetIndex
     {
         var entities = new List<(int, int, Guid?, string?)>();
         var mark = text.AsSpan().StartsWith("\uFEFF"u8) ? "\uFEFF"u8.Length : 0;
-        var json = new Utf8JsonReader(text.AsSpan(mark), new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        var json = new Utf8JsonReader(text.AsSpan(mark), HandWrittenJson.Reader);
         try
         {
             if (!json.Read() || json.TokenType != JsonTokenType.StartObject) return entities;

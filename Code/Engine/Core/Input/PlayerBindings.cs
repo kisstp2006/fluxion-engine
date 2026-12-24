@@ -176,8 +176,7 @@ public sealed class PlayerBindings
     /// returned.</summary>
     public IReadOnlyList<string> Read(string text)
     {
-        var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-        using var document = JsonDocument.Parse(text, options);
+        using var document = JsonDocument.Parse(text, HandWrittenJson.Document);
         var root = document.RootElement;
         var version = root.TryGetProperty(VersionField, out var versionElement) ? versionElement.GetInt32() : FileVersion;
         if (version != FileVersion) throw new FormatException($"these inputs are version {version}, and this build reads version {FileVersion}");

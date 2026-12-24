@@ -135,7 +135,7 @@ public sealed partial class SceneEdit
     private List<string?> ItemsOf(Guid instance, string list, string what, Func<JsonElement, string?> read)
     {
         if (Target(instance).Json(list) is not { } json) return [];
-        using var items = JsonDocument.Parse(json, new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        using var items = JsonDocument.Parse(json, SceneSyntax.ReadingValues);
         if (items.RootElement.ValueKind != JsonValueKind.Array) throw new ArgumentException($"{list} is no list of {what}");
         return [.. items.RootElement.EnumerateArray().Select(read)];
     }

@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Files;
 using Fluxion.Core.Project;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
@@ -479,8 +480,7 @@ public sealed class InputActions : IScriptCurrent<InputActions>
     /// longer has is passed over, so a save from before an update still reads. Says how many were taken.</summary>
     public int Read(string text)
     {
-        var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-        using var document = JsonDocument.Parse(text, options);
+        using var document = JsonDocument.Parse(text, HandWrittenJson.Document);
         var root = document.RootElement;
         var version = root.TryGetProperty(VersionField, out var versionElement) ? versionElement.GetInt32() : FileVersion;
         if (version != FileVersion) throw new FormatException($"this input map is version {version}, and this build reads version {FileVersion}");
