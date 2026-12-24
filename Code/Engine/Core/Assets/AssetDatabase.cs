@@ -21,6 +21,7 @@ public sealed class AssetDatabase
     public const char PartSeparator = '#';
     private const string ProjectScheme = "res://";
     private const char Separator = '/';
+    /// <summary>What a build makes.</summary>
     private static readonly string[] BuiltFolders = ["bin", "obj", "zig-out", "zig-pkg"];
 
     private readonly Dictionary<AssetId, string> _pathById = [];
@@ -89,7 +90,7 @@ public sealed class AssetDatabase
         foreach (var inner in Directory.EnumerateDirectories(folder))
         {
             var name = Path.GetFileName(inner);
-            if (name.StartsWith('.') || BuiltFolders.Contains(name)) continue;
+            if (IsPassedOver(name)) continue;
             try
             {
                 Scan(root, inner);
@@ -100,6 +101,9 @@ public sealed class AssetDatabase
             }
         }
     }
+
+    /// <summary>Whether no asset is looked for in a folder of this name: a hidden one, or one a build makes.</summary>
+    public static bool IsPassedOver(string folderName) => folderName.StartsWith('.') || BuiltFolders.Contains(folderName);
 
     /// <summary>The id in a <c>.uid</c> file; null for one another program is writing or took away as it was found: the next
     /// <see cref="Rescan"/> has it.</summary>

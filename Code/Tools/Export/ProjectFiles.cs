@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.IO.Enumeration;
+using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Files;
+using Fluxion.Core.Project;
+
+namespace Fluxion.Export;
+
+/// <summary>Which files of a project a game reads as it runs, and so go with it: all but the code, what a build makes and
+/// what is hidden. A project leaves out more in its project file, by names with <c>*</c> and <c>?</c>:
+/// <code>
+/// "export": { "leave_out": ["Art/Drafts/*", "*.psd"] }
+/// </code></summary>
+internal static class ProjectFiles
+{
+    private const string Section = "export", LeaveOutKey = "leave_out";
+
+    /// <summary>What only a build, an IDE or the author reads.</summary>
+    private static readonly HashSet<string> CodeExtensions = new(StringComparer.OrdinalIgnoreCase)
+        { ".cs", ".csproj", ".sln", ".slnx", ".props", ".targets", ".user", ".resx", ".manifest", ".pdb" };
+    private static readonly HashSet<string> CodeFiles = new(StringComparer.OrdinalIgnoreCase) { "launchSettings.json", "global.json", "NuGet.config" };
+    private const string CodeProject = "*.csproj", IconExtension = ".ico", NotesExtension = ".md";
+
+    /// <summary>Their paths from the project's folder, with <c>/</c> between the names, in order.</summary>
+    public static IReadOnlyList<string> Of(string root, ProjectFile project)
+    {
+        var (found, leftOut) = (new List<string>(), LeftOut(project));
+        Add(root, "");
+        // The secret settings are kept out of version control and not out of the game, which could not read them otherwise.
+        var secrets = ProjectFile.SecretsPath[GameFiles.ProjectScheme.Length..];
+        if (File.Exists(Path.Combine(root, secrets))) found.Add(secrets);
+        found.Sort(StringComparer.OrdinalIgnoreCase);
+        return found;
+
+        void Add(string folder, string within)
+        {
+            var hasCode = Directory.EnumerateFiles(folder, CodeProject).Any();
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                var name = Path.GetFileName(file);
+                var path = within + name;
+                // What stands beside an asset goes where the asset goes.
+                var asset = name.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase) ? name[..^AssetDatabase.UidExtension.Length] : name;
+                var extension = Path.GetExtension(asset);
+                if (name.StartsWith('.') || CodeExtensions.Contains(extension) || CodeFiles.Contains(name)) continue;
+                // The program's icon is in the program, and what stands at the top to be read is for who builds the game.
+                if (hasCode && extension.Equals(IconExtension, StringComparison.OrdinalIgnoreCase)) continue;
+                if (within.Length == 0 && extension.Equals(NotesExtension, StringComparison.OrdinalIgnoreCase)) continue;
+                if (path != ProjectFile.FileName && Array.Exists(leftOut, pattern => Matches(pattern, path, asset))) continue;
+                found.Add(path);
+            }
+            foreach (var inner in Directory.EnumerateDirectories(folder))
+                if (!AssetDatabase.IsPassedOver(Path.GetFileName(inner))) Add(inner, within + Path.GetFileName(inner) + "/");
+        }
+    }
+
+    private static bool Matches(string pattern, string path, string asset)
+    {
+        var wholePath = path[..(path.LastIndexOf('/') + 1)] + asset;
+        return FileSystemName.MatchesSimpleExpression(pattern, pattern.Contains('/') ? wholePath : asset);
+    }
+
+    private static string[] LeftOut(ProjectFile project)
+    {
+        if (!project.TryGetSection(Section, out var export) || !export.TryGetProperty(LeaveOutKey, out var patterns)) return [];
+        if (patterns.ValueKind != JsonValueKind.Array || patterns.EnumerateArray().Any(pattern => pattern.ValueKind != JsonValueKind.String))
+            throw new ExportException($"{ProjectFile.FileName}: {Section}.{LeaveOutKey} is a list of texts");
+        return [.. patterns.EnumerateArray().Select(pattern => pattern.GetString()!.Replace('\\', '/'))];
+    }
+}

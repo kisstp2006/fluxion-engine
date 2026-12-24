@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Fluxion.Core.Project;
+
+namespace Fluxion.Export;
+
+/// <summary>Builds the game's program for players with <c>dotnet publish</c>: optimised, without symbols, and with .NET
+/// where this computer has the files of it. It is built apart from every other build of the game and of the engine, and
+/// nothing is fetched from the network for .NET's sake.</summary>
+internal sealed class ProgramPublish(ExportOptions options, string projectRoot, string workFolder, string name, ProjectFile project, Action<string> said)
+{
+    private const string Configuration = "Release", BaseFramework = "Microsoft.NETCore.App", RuntimePlace = "**RID**";
+    private const string ErrorMark = ": error ", IconName = "icon.ico";
+
+    /// <summary>The kind of computer the game is for: this one's, as the engine's native libraries are.</summary>
+    private static readonly string Computer = RuntimeInformation.RuntimeIdentifier;
+
+    public GameProgram Run(CancellationToken stop)
+    {
+        var game = Path.GetFullPath(Path.Combine(projectRoot, options.GameProject));
+        if (!File.Exists(game)) throw new ExportException($"there is no {game} to build");
+        said("asking the project what it is built with");
+        var (engine, hasRuntime) = Ask(game, stop);
+        var withRuntime = options.WithRuntime && hasRuntime;
+
+        // Emptied, as a build leaves in it what the game no longer uses.
+        var program = Path.Combine(workFolder, "program");
+        if (Directory.Exists(program)) Directory.Delete(program, recursive: true);
+        Directory.CreateDirectory(workFolder);
+        var settings = project.Settings<ApplicationSettings>();
+        List<string> arguments =
+        [
+            "publish", game, "--configuration", Configuration, "--runtime", Computer, "--self-contained", withRuntime ? "true" : "false",
+            "--artifacts-path", Path.Combine(workFolder, "build"), "--output", program, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-nodeReuse:false",
+            // Symbols have the paths of this computer in them. The libraries are linked and not copied into each project's folder.
+            "-p:DebugType=none", "-p:CreateHardLinksForCopyLocalIfPossible=true", "-p:CreateHardLinksForCopyFilesToOutputDirectoryIfPossible=true",
+            "-p:DisableTransitiveFrameworkReferenceDownloads=true",
+            // Fluxion.props reads these.
+            "-p:FluxionExport=true", "-p:FluxionExportName=" + Escaped(name), "-p:FluxionExportVersion=" + Escaped(settings.Version),
+        ];
+        if (MakeIcon(settings.Icon) is { } icon) arguments.Add("-p:FluxionExportIcon=" + Escaped(icon));
+        arguments.AddRange(options.BuildArguments);
+
+        var errors = new List<string>();
+        var code = DotNet(arguments, line =>
+        {
+            if (line.Contains(ErrorMark, StringComparison.Ordinal) && !errors.Contains(line)) errors.Add(line);
+            said(line);
+        }, stop);
+        if (code != 0) throw new ExportException(errors.Count > 0 ? errors : [$"the build failed and said no error: run dotnet publish on {game} to see why"]);
+        return new GameProgram(program, engine);
+    }
+
+    /// <summary>The engine a game is built with, and whether this computer has the .NET that would go with it: what
+    /// NuGet calls a runtime pack, of each framework the game uses.</summary>
+    private (string? Engine, bool HasRuntime) Ask(string game, CancellationToken stop)
+    {
+        var (answer, errors) = (new System.Text.StringBuilder(), new List<string>());
+        var code = DotNet(["msbuild", game, "-nologo", "-p:Configuration=" + Configuration, "-getProperty:FluxionEngine,TargetFramework,NuGetPackageRoot,NetCoreTargetingPackRoot",
+            "-getItem:KnownFrameworkReference,FrameworkReference"], line =>
+        {
+            answer.AppendLine(line);
+            if (line.Contains(ErrorMark, StringComparison.Ordinal)) errors.Add(line);
+        }, stop);
+        if (code != 0) throw new ExportException(errors.Count > 0 ? errors : [$"{game} cannot be read as a project"]);
+        using var read = JsonDocument.Parse(answer.ToString());
+        var (properties, items) = (read.RootElement.GetProperty("Properties"), read.RootElement.GetProperty("Items"));
+        string Property(string property) => properties.GetProperty(property).GetString() ?? "";
+
+        var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } moved ? moved
+            : Property("NuGetPackageRoot") is { Length: > 0 } given ? given
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        var used = items.GetProperty("FrameworkReference").EnumerateArray().Select(framework => framework.GetProperty("Identity").GetString()!).Append(BaseFramework).ToHashSet();
+        var known = items.GetProperty("KnownFrameworkReference").EnumerateArray()
+            .Where(framework => framework.GetProperty("TargetFramework").GetString() == Property("TargetFramework") && used.Contains(framework.GetProperty("Identity").GetString()!)).ToArray();
+        var hasRuntime = known.Length > 0 && Array.TrueForAll(known, framework =>
+        {
+            var pack = framework.GetProperty("RuntimePackNamePatterns").GetString()!.Split(';')[0].Replace(RuntimePlace, Computer);
+            var version = framework.GetProperty("LatestRuntimeFrameworkVersion").GetString()!;
+            // NuGet names its folders in small letters.
+            return Directory.Exists(Path.Combine(packages, pack.ToLowerInvariant(), version)) || Directory.Exists(Path.Combine(Property("NetCoreTargetingPackRoot"), pack, version));
+        });
+        return (Property("FluxionEngine") is { Length: > 0 } engine && ProjectCatalog.IsEngine(engine) ? engine : null, hasRuntime);
+    }
+
+    /// <summary>The project's window icon as an icon file, for a program whose C# project names none; null where the
+    /// project has no icon, or one that cannot be read, which the game itself says.</summary>
+    private string? MakeIcon(string icon)
+    {
+        if (icon.Length == 0) return null;
+        try
+        {
+            using var files = new Core.Files.GameFiles(projectRoot, Path.Combine(workFolder, "user"));
+            var made = Path.Combine(workFolder, IconName);
+            var bytes = IconFile.Of(Image.Image.Decode(files.ReadBytes(icon)));
+            // A file written again would have the program compiled again.
+            if (!File.Exists(made) || !File.ReadAllBytes(made).AsSpan().SequenceEqual(bytes)) File.WriteAllBytes(made, bytes);
+            return made;
+        }
+        catch (Exception wrong) when (wrong is IOException or UnauthorizedAccessException or Image.ImageException)
+        {
+            said($"the program has no icon of the project's: {wrong.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>A value as MSBuild takes one that has its own signs in it.</summary>
+    private static string Escaped(string value) => value.Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C").Replace("$", "%24").Replace("@", "%40").Replace("\"", "%22");
+
+    /// <summary>Runs <c>dotnet</c> and tells each line it says; ended with all it started when asked to stop.</summary>
+    private int DotNet(IEnumerable<string> arguments, Action<string> line, CancellationToken stop)
+    {
+        var start = new ProcessStartInfo("dotnet", arguments)
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = projectRoot,
+        };
+        start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+        start.Environment["DOTNET_NOLOGO"] = "1";
+        using var program = Process.Start(start) ?? throw new IOException("dotnet did not start");
+        program.StandardInput.Close();
+        using var stopping = stop.Register(() => End(program));
+        // Read beside the output, so that neither fills up and holds the program.
+        var errors = program.StandardError.ReadToEndAsync(CancellationToken.None);
+        while (program.StandardOutput.ReadLine() is { } said) line(said);
+        foreach (var said in errors.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) line(said);
+        program.WaitForExit();
+        stop.ThrowIfCancellationRequested();
+        return program.ExitCode;
+    }
+
+    private static void End(Process program)
+    {
+        try
+        {
+            program.Kill(entireProcessTree: true);
+        }
+        catch (Exception gone) when (gone is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It ended by itself meanwhile.
+        }
+    }
+}

@@ -13,6 +13,14 @@
     <SkipCompilerExecution>true</SkipCompilerExecution>
     <ProvideCommandLineArgs>true</ProvideCommandLineArgs>
   </PropertyGroup>
+  <!-- A copy for players, as Code/Tools/Export makes it: the program is called as the game is, and has the project's icon
+       where its C# project names none. -->
+  <PropertyGroup Condition="'$(FluxionExport)' == 'true'">
+    <Product>$(FluxionExportName)</Product>
+    <AssemblyTitle>$(FluxionExportName)</AssemblyTitle>
+    <InformationalVersion Condition="'$(FluxionExportVersion)' != ''">$(FluxionExportVersion)</InformationalVersion>
+    <ApplicationIcon>$(FluxionExportIcon)</ApplicationIcon>
+  </PropertyGroup>
   <PropertyGroup>
     <FluxionEngine Condition="'$(FluxionEngine)' == ''">$(MSBuildThisFileDirectory)</FluxionEngine>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../</FluxionDeps>
@@ -35,7 +43,7 @@
     <CompilerVisibleProperty Include="FluxionProjectRoot" />
     <CompilerVisibleProperty Include="RootNamespace" />
     <!-- Where a run from the build's folder finds the project: see GameApplicationOptions. -->
-    <AssemblyMetadata Include="FluxionProjectRoot" Value="$(FluxionProjectRoot)" />
+    <AssemblyMetadata Include="FluxionProjectRoot" Value="$(FluxionProjectRoot)" Condition="'$(FluxionExport)' != 'true'" />
     <Using Include="Fluxion.Core.Application" />
     <Using Include="Fluxion.Core.Assets" />
     <Using Include="Fluxion.Core.Input" />
