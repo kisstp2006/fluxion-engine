@@ -204,17 +204,31 @@ public static partial class CodeWorkerProgram
             }
         }
 
-        /// <summary>Makes the next save as quick as those after it.</summary>
+        /// <summary>Makes the next save as quick as those after it. That takes some seconds, in which whoever wants to play the code as
+        /// it is does not wait.</summary>
         private void WarmUp()
         {
-            try
+            var warming = Task.Run(() =>
             {
-                _code.Compile();
-            }
-            catch (Exception unread) when (IsHeld(unread))
+                try { _code.WarmUp(); }
+                catch (Exception unread) when (IsHeld(unread))
+                {
+                    // The files are being written: they are looked at again as that ends.
+                }
+            });
+            var isDone = ((IAsyncResult)warming).AsyncWaitHandle;
+            var isCalled = false;
+            while (WaitHandle.WaitAny([isDone, _look]) != 0)
             {
-                // The files are being written: they are looked at again as that ends.
+                isCalled = true;
+                var told = Volatile.Read(ref _told);
+                if (told.Program == _programAsked && told.Settle == _settled || !Asked(_code.IsAsSeen) || ProgramNow() is not { } program) continue;
+                Say(new(WorkerSays.Program) { Settle = _programAsked = told.Program, Name = program });
+                Say(new(WorkerSays.Settled) { Settle = _settled = told.Settle });
             }
+            warming.GetAwaiter().GetResult();
+            // What else it was called for is seen to now.
+            if (isCalled) _look.Set();
         }
 
         private static WorkerTold? ReadTold(StreamReader input) =>

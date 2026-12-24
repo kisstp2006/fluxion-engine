@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Security;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Xml;
 using System.Xml.Linq;
 
 namespace Fluxion.Core.Project;
@@ -19,7 +17,7 @@ public static class IdeFiles
     /// <summary>Taken from the files every new project gets.</summary>
     private static readonly string[] LaunchFiles = [LaunchProfiles, ".vscode/launch.json"];
     private const string Hook = "Fluxion.PlayJoin";
-    private const string EngineFolderName = "/Fluxion/", Indent = "  ";
+    private const string EngineFolderName = "/Fluxion/";
 
     /// <summary>Whether a game of the project joins the editor when an IDE starts it, by its launch profiles.</summary>
     public static bool Joins(string folder) =>
@@ -67,76 +65,23 @@ public static class IdeFiles
 
     private static void AddProjects(string folder, string solution, ProjectCatalog catalog, List<string> done)
     {
-        var bytes = File.ReadAllBytes(solution);
-        var start = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
-        string text;
-        XDocument read;
-        try
-        {
-            text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes, start, bytes.Length - start);
-            read = XDocument.Parse(text, LoadOptions.SetLineInfo);
-        }
-        catch (Exception wrong) when (wrong is XmlException or DecoderFallbackException)
-        {
-            throw new InvalidDataException($"{solution} cannot be read and is left as it is: {wrong.Message}", wrong);
-        }
-        var listed = read.Descendants("Project").Attributes("Path").Select(path => Path.GetFullPath(path.Value.Replace('\\', '/'), folder)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var missing = catalog.SolutionProjects([], listed).Where(project => !listed.Contains(project)).ToArray();
-        if (missing.Length == 0 || read.Root is not { } root) return;
-
-        var within = root.Elements("Folder").FirstOrDefault(each => (string?)each.Attribute("Name") == EngineFolderName);
-        var newLine = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var outer = within is null ? Indent : IndentOf(text, within);
-        var lines = string.Concat(missing.Select(project =>
-            $"{newLine}{outer}{Indent}<Project Path=\"{SecurityElement.Escape(Path.GetRelativePath(folder, project).Replace('\\', '/'))}\" />"));
-        if (within is null) lines = $"{newLine}{outer}<Folder Name=\"{EngineFolderName}\">{lines}{newLine}{outer}</Folder>";
-        // Right behind the start of what holds them, which is the one place every such file has.
-        var at = EndOfTag(text, within ?? root);
-        string changed;
-        if (text[at - 1] == '/') changed = $"{text[..(at - 1)].TrimEnd()}>{lines}{newLine}{(within is null ? "" : outer)}</{(within ?? root).Name.LocalName}>{text[(at + 1)..]}";
-        else changed = text[..(at + 1)] + lines + text[(at + 1)..];
-        Replace(solution, [.. bytes.AsSpan(0, start), .. Encoding.UTF8.GetBytes(changed)]);
+        if (WithProjects(folder, solution, catalog, [], out var missing) is not { } change) return;
+        XmlFileText.Replace(solution, change.After);
         done.Add($"{Path.GetFileName(solution)} lists {string.Join(", ", missing.Select(Path.GetFileNameWithoutExtension))} too.");
     }
 
-    /// <summary>Where the start tag of an element ends: at its <c>&gt;</c>.</summary>
-    private static int EndOfTag(string text, XElement element)
-    {
-        var at = OffsetOf(text, element);
-        for (char? quote = null; ; at++)
-        {
-            if (quote is null && text[at] == '>') return at;
-            if (quote is null && text[at] is '"' or '\'') quote = text[at];
-            else if (text[at] == quote) quote = null;
-        }
-    }
+    /// <summary>A solution with every engine project that the game is built with; null where it lists them.</summary>
+    internal static FileChange? WithProjects(string folder, string solution, ProjectCatalog catalog, IReadOnlyList<ProjectModule> modules) => WithProjects(folder, solution, catalog, modules, out _);
 
-    private static string IndentOf(string text, XElement element)
+    private static FileChange? WithProjects(string folder, string solution, ProjectCatalog catalog, IReadOnlyList<ProjectModule> modules, out string[] missing)
     {
-        // Before the "<", which is before the name.
-        var end = OffsetOf(text, element) - 1;
-        var start = end;
-        while (start > 0 && text[start - 1] is ' ' or '\t') start--;
-        return start == 0 || text[start - 1] is '\n' or '\r' ? text[start..end] : Indent;
-    }
-
-    /// <summary>Where the name of an element is in the text, by the line and column its reader noted.</summary>
-    private static int OffsetOf(string text, IXmlLineInfo element)
-    {
-        var at = 0;
-        for (var line = 1; line < element.LineNumber; line++)
-        {
-            at = text.IndexOfAny(['\r', '\n'], at);
-            at += text.AsSpan(at).StartsWith("\r\n") ? 2 : 1;
-        }
-        return at + element.LinePosition - 1;
-    }
-
-    /// <summary>The file is the old one or the new one, whatever happens meanwhile.</summary>
-    private static void Replace(string file, byte[] bytes)
-    {
-        var written = file + ".new";
-        File.WriteAllBytes(written, bytes);
-        File.Move(written, file, overwrite: true);
+        var file = new XmlFileText(solution);
+        var listed = file.Root.Descendants("Project").Attributes("Path").Select(path => Path.GetFullPath(path.Value.Replace('\\', '/'), folder)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        missing = [.. catalog.SolutionProjects(modules, listed).Where(project => !listed.Contains(project))];
+        if (missing.Length == 0) return null;
+        var lines = missing.Select(project => $"<Project Path=\"{SecurityElement.Escape(Path.GetRelativePath(folder, project).Replace('\\', '/'))}\" />");
+        var within = file.Root.Elements("Folder").FirstOrDefault(each => (string?)each.Attribute("Name") == EngineFolderName);
+        return new(solution, file.Bytes, within is not null ? file.With(within, lines)
+            : file.With(file.Root, [$"<Folder Name=\"{EngineFolderName}\">", .. lines.Select(line => XmlFileText.Indent + line), "</Folder>"]));
     }
 }
