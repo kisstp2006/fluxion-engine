@@ -91,6 +91,35 @@ internal static class SceneSyntax
         return new(isList, start + 1, start + (int)json.TokenStartIndex, items);
     }
 
+    /// <summary>One of what <see cref="ItemsAt"/> would give, by its name, without the others: of ten thousand picked things each is asked for many.</summary>
+    private static bool TryFindItem(ReadOnlySpan<byte> text, int start, string name, out SceneItem found)
+    {
+        found = default;
+        if (text[start] is not ((byte)'{' or (byte)'[')) return false;
+        var isList = text[start] == '[';
+        const int None = -1;
+        var wanted = isList && int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number.ToString(CultureInfo.InvariantCulture) == name ? number : None;
+        if (isList && wanted == None) return false;
+        var json = new Utf8JsonReader(text[start..], Reading);
+        json.Read();
+        var isFound = false;
+        for (var place = 0; json.Read() && json.TokenType is not (JsonTokenType.EndObject or JsonTokenType.EndArray); place++)
+        {
+            var itemStart = start + (int)json.TokenStartIndex;
+            var (isWanted, keyEnd) = (place == wanted, itemStart);
+            if (!isList)
+            {
+                (isWanted, keyEnd) = (IsText(ref json, name), itemStart + json.ValueSpan.Length + Quotes);
+                json.Read();
+            }
+            var (valueStart, valueEnd) = SkipValue(ref json);
+            if (!isWanted) continue;
+            (found, isFound) = (new(name, itemStart, keyEnd, start + valueStart, start + valueEnd), true);
+            if (isList) return true;
+        }
+        return isFound;
+    }
+
     /// <summary>Passes over the value the reader is at, and says where it starts and ends.</summary>
     public static (int Start, int End) SkipValue(ref Utf8JsonReader json)
     {
@@ -109,8 +138,7 @@ internal static class SceneSyntax
         found = default;
         foreach (var name in path)
         {
-            if (ItemsAt(text, start) is not { } items || items.IndexOf(name) is not (>= 0 and var index)) return false;
-            found = items.All[index];
+            if (!TryFindItem(text, start, name, out found)) return false;
             start = found.ValueStart;
         }
         return true;
