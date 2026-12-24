@@ -21,7 +21,7 @@ public struct DirectionalLight3D
 {
     /// <summary>The sun's on a clear noon, in lux.</summary>
     public const float NoonIlluminance = 100_000;
-    public Color Color = Color.White;
+    [Handle(HandleShape.Color)] public Color Color = Color.White;
     /// <summary>Lux on a surface facing it: about 100 000 for the sun at noon, 10 000 for an overcast day.</summary>
     [Unit("lx")] public float Illuminance = NoonIlluminance;
     /// <summary>How wide it looks across, in radians: the sun is about half a degree.</summary>
@@ -50,14 +50,14 @@ public struct DirectionalLight3D
 [Component(Name = "PointLight3D", SnakeCaseFields = true)]
 public struct PointLight3D
 {
-    public Color Color = Color.White;
+    [Handle(HandleShape.Color)] public Color Color = Color.White;
     /// <summary>800 lumens is a 60 W incandescent bulb's.</summary>
     [Unit("lm")] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
     /// <summary>How far it reaches, in metres: it fades to nothing on the way, as light does.</summary>
-    [Unit("m")] public float Range = 10;
+    [Handle(HandleShape.Range), Unit("m")] public float Range = 10;
     /// <summary>The bulb's radius, in metres: its gloss on a smooth surface is as wide.</summary>
-    [Unit("m")] public float Radius = 0.02f;
+    [Handle(HandleShape.Radius), Unit("m")] public float Radius = 0.02f;
     public float Specular = 1;
     public Handle<IesProfile> Profile;
     public Handle<Picture> Cookie;
@@ -82,14 +82,14 @@ public struct PointLight3D
 [Component(Name = "SpotLight3D", SnakeCaseFields = true)]
 public struct SpotLight3D
 {
-    public Color Color = Color.White;
+    [Handle(HandleShape.Color)] public Color Color = Color.White;
     [Unit("lm")] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
-    [Unit("m")] public float Range = 10;
-    [Unit("m")] public float Radius = 0.02f;
+    [Handle(HandleShape.Range), Unit("m")] public float Range = 10;
+    [Handle(HandleShape.Radius), Unit("m")] public float Radius = 0.02f;
     public float Specular = 1;
     /// <summary>From the middle of the cone to its edge, in radians.</summary>
-    [Unit("°"), Range(0, MathF.PI / 2)] public float Angle = MathF.PI / 4;
+    [Handle(HandleShape.Cone), Unit("°"), Range(0, MathF.PI / 2)] public float Angle = MathF.PI / 4;
     /// <summary>How much of the cone, from its edge in, it softens over: nought a hard edge, one all of it.</summary>
     [Range(0, 1)] public float Blend = 0.15f;
     public Handle<IesProfile> Profile;
@@ -114,13 +114,13 @@ public struct SpotLight3D
 [Component(Name = "AreaLight3D", SnakeCaseFields = true)]
 public struct AreaLight3D
 {
-    public Color Color = Color.White;
+    [Handle(HandleShape.Color)] public Color Color = Color.White;
     [Unit("lm")] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
     public AreaShape3D Shape;
-    [Unit("m")] public float Width = 1;
-    [Unit("m")] public float Height = 1;
-    [Unit("m")] public float Range = 10;
+    [Handle(HandleShape.Width), Unit("m")] public float Width = 1;
+    [Handle(HandleShape.Height), Unit("m")] public float Height = 1;
+    [Handle(HandleShape.Range), Unit("m")] public float Range = 10;
     public float Specular = 1;
     public Handle<Picture> Cookie;
     public bool DistanceFade;

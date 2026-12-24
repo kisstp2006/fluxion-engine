@@ -11,6 +11,10 @@ public abstract class ResourceLoader<T> where T : class
 {
     private protected ResourceLoader() { }
 
+    /// <summary>The endings of the files it reads, <c>.png</c>: what an asset list offers for a <typeparamref name="T"/>.
+    /// None for what is made in code or with something else.</summary>
+    public virtual IReadOnlyList<string> Endings => [];
+
     internal abstract object DecodeFile(byte[] bytes, string path);
     internal abstract T CreateFrom(object decoded, string path);
 
@@ -71,6 +75,8 @@ public sealed class BytesResource(byte[] bytes)
 
 internal sealed class TextLoader : ResourceLoader<TextResource, TextResource>
 {
+    public override IReadOnlyList<string> Endings => [".txt", ".json", ".csv", ".xml", ".md"];
+
     protected override TextResource Decode(byte[] bytes, string path) => new(Encoding.UTF8.GetString(bytes));
     protected override TextResource Create(TextResource decoded, string path) => decoded;
 }

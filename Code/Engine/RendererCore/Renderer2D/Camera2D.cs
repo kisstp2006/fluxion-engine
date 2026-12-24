@@ -17,13 +17,13 @@ public struct Camera2D
     /// <summary>Always shown whole; nought is no fit.</summary>
     public float FitWidth, FitHeight;
     /// <summary>Clockwise on screen; the world turns the other way.</summary>
-    [Unit("°")] public float Rotation;
+    [Handle(HandleShape.Angle), Unit("°")] public float Rotation;
     public short Priority;
     [SavedAs("active")] public bool Current = true;
     /// <summary>The render layers it sees.</summary>
     public uint CullMask = uint.MaxValue;
     /// <summary>Where it looks, moved from where it is: a shake.</summary>
-    public Vector2 Offset;
+    [Handle(HandleShape.Offset)] public Vector2 Offset;
     /// <summary>The world's edges it never shows past.</summary>
     public float LimitLeft = -NoLimit, LimitTop = -NoLimit, LimitRight = NoLimit, LimitBottom = NoLimit;
 

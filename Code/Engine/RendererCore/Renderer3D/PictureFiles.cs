@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Collections.Concurrent;
 using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Threading;
 using Fluxion.Image;
@@ -89,6 +90,8 @@ public sealed class PictureFiles(GameFiles files)
 /// <summary>Reads a picture a scene or a script names by its id, as a colour.</summary>
 internal sealed class PictureLoader(PictureFiles pictures) : ResourceLoader<Picture, Picture>
 {
+    public override IReadOnlyList<string> Endings => PictureEndings.All;
+
     protected override Picture Decode(byte[] bytes, string path) => pictures.Read(path, PictureUse.Colour);
 
     protected override Picture Create(Picture decoded, string path) => decoded;

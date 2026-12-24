@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Graphics;
 using System.Text.Json;
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
@@ -31,6 +32,9 @@ public sealed class Graphics2D : GameService
         Fonts = new Fonts2D(device, application.Files);
         SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
+        application.Resources.AddEndings(typeof(TextureId), PictureEndings.All);
+        application.Resources.AddEndings(typeof(FontId), [".ttf", ".otf"]);
+        application.Resources.AddEndings(typeof(SpriteFramesId), [SpriteFramesFile.Extension]);
         if (application.Graphics is { } graphics) Renderer = new SpriteRenderer(this, graphics);
     }
 

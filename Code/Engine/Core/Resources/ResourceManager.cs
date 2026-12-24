@@ -12,6 +12,9 @@ using Fluxion.Core.Threading;
 
 namespace Fluxion.Core.Resources;
 
+/// <summary>An asset of the project: its path from the project's root, and what it can be read as.</summary>
+public sealed record ProjectAsset(AssetId Id, string Path, IReadOnlyList<Type> Kinds);
+
 /// <summary>Every loaded resource, by type, each kept once however many ask for it, and handed out as a
 /// <see cref="Handle{T}"/>. <see cref="Load{T}(AssetId)"/> reads and makes it at once, for a loading screen;
 /// <see cref="LoadAsync{T}(AssetId)"/> decodes it on a loading thread while the game goes on, and
@@ -45,6 +48,8 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     private readonly Dictionary<string, Func<string, LoadingFile?>> _kinds = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Decoded on loading threads, waiting for the game's thread to make them.</summary>
     private readonly ConcurrentQueue<Decoding> _decoded = new();
+    /// <summary>The endings each kind is read from.</summary>
+    private readonly Dictionary<Type, List<string>> _endings = [];
     private int _pending;
     private int _done;
     private int _failed;
@@ -78,6 +83,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         if (slot >= _stores.Length) Array.Resize(ref _stores, slot + 1);
         if (_stores[slot] is Store<T> store) store.Loader = loader;
         else _stores[slot] = new Store<T>(loader);
+        AddEndings(typeof(T), loader.Endings);
     }
 
     /// <summary>Whether something loads <typeparamref name="T"/> yet.</summary>
@@ -116,6 +122,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     public void AddKind<T>(string extension) where T : class
     {
         ArgumentException.ThrowIfNullOrEmpty(extension);
+        AddEndings(typeof(T), [extension]);
         _kinds[extension] = key =>
         {
             var store = StoreOf<T>();
@@ -123,6 +130,38 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             return store.At(slot).State == ResourceState.Loading ? new LoadingFile<T>(this, store.HandleAt(slot), held: false) : null;
         };
     }
+
+    /// <summary>Says that a <paramref name="kind"/> is read from files with <paramref name="endings"/>, for a kind that has no
+    /// loader here: a texture's or a sound's id.</summary>
+    public void AddEndings(Type kind, IReadOnlyList<string> endings)
+    {
+        lock (_endings)
+        {
+            if (!_endings.TryGetValue(kind, out var held)) _endings[kind] = held = [];
+            foreach (var ending in endings)
+                if (!held.Contains(ending, StringComparer.OrdinalIgnoreCase)) held.Add(ending);
+        }
+    }
+
+    /// <summary>The endings of the files a <paramref name="kind"/> is read from: what a field of its type can hold. None
+    /// for a kind nothing told of.</summary>
+    public IReadOnlyList<string> EndingsOf(Type kind)
+    {
+        lock (_endings) return _endings.TryGetValue(kind, out var held) ? [.. held] : [];
+    }
+
+    /// <summary>What the file at <paramref name="path"/> can be read as: a picture is a texture in 2D and a
+    /// <c>Picture</c> in 3D.</summary>
+    public IReadOnlyList<Type> KindsOf(string path)
+    {
+        var ending = Path.GetExtension(path);
+        lock (_endings) return [.. _endings.Where(kind => kind.Value.Contains(ending, StringComparer.OrdinalIgnoreCase)).Select(kind => kind.Key)];
+    }
+
+    /// <summary>The project's assets and what each can be read as, in the order of their paths; with
+    /// <paramref name="kind"/>, those that can be read as one.</summary>
+    public IReadOnlyList<ProjectAsset> ListAssets(Type? kind = null) =>
+        [.. Assets.List().Select(asset => new ProjectAsset(asset.Id, asset.Path, KindsOf(asset.Path))).Where(asset => kind is null || asset.Kinds.Contains(kind))];
 
     /// <summary>The file at <paramref name="path"/> on its way in the background, asked for now or before; null for one
     /// that is here already, and for one <see cref="AddKind{T}"/> was not told of.</summary>

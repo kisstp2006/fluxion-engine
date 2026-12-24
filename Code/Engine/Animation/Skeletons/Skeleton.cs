@@ -210,6 +210,8 @@ public sealed class Skeleton
 /// <summary>Reads <c>.skeleton</c> files.</summary>
 public sealed class SkeletonLoader : ResourceLoader<Skeleton, Skeleton>
 {
+    public override IReadOnlyList<string> Endings => [Skeleton.Extension];
+
     protected override Skeleton Decode(byte[] bytes, string path) => Skeleton.Read(bytes);
 
     protected override Skeleton Create(Skeleton decoded, string path) => decoded;

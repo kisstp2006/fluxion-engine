@@ -424,6 +424,7 @@ run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of
 
 // ---- Meshlets ------------------------------------------------------------------------------------
 
+run.Run("primitives", TestRun.NoDevice, "simple shapes from a scene, one mesh for equal ones, and what handles are told", () => Primitives.Run(Check));
 run.Run("shader-names", TestRun.NoDevice, "the numbers the renderer and its shaders share by name", () => SharedNames.Run(Check));
 run.Run("shader-names", TestRun.NoDevice, "the shaders a start compiles together", () => StartingShaders.Names(Check));
 run.Run("kept-on-disk", TestRun.NoDevice, "pictures compressed once, meshes cut once and their fields made once, kept on disk", () =>
