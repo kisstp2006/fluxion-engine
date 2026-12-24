@@ -77,6 +77,8 @@ internal sealed class BillboardRenderer3D : IDisposable
     private Quad[] _quads = new Quad[FirstQuads];
     private Batch[] _batches = new Batch[FirstBatches];
     private GpuBuffer _buffer;
+    /// <summary>The planes of what the frame sees.</summary>
+    private readonly Vector4[] _planes = new Vector4[CameraView3D.FrustumPlanes];
     private int _quadCount, _batchCount, _capacity, _next, _solidCount;
     private ulong _frame;
 
@@ -89,6 +91,8 @@ internal sealed class BillboardRenderer3D : IDisposable
 
     /// <summary>Whether something is drawn this frame.</summary>
     public bool Drawing => _batchCount > 0;
+    /// <summary>The sprites and labels drawn this frame, for the tests.</summary>
+    internal int Drawn => _batchCount;
 
     /// <summary>How far along the view the next see-through batch not drawn yet is; negative infinity for none.</summary>
     public float NextAlong => _next < _batchCount ? _batches[_next].Along : float.NegativeInfinity;
@@ -106,6 +110,7 @@ internal sealed class BillboardRenderer3D : IDisposable
         // A label of another world is not the one of the same id laid out before.
         if (!ReferenceEquals(world, _world)) _laid.Clear();
         _world = world;
+        CameraView3D.Planes(camera.ViewProjection, _planes);
         GatherSprites(world, transforms, camera, alpha, layers, materials, depthRow, views);
         GatherLabels(world, transforms, camera, alpha, layers, depthRow);
         Forget();
@@ -159,10 +164,13 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var (width, height) = SizeOf(sprite, pictureWidth, pictureHeight);
                 if (!(width > 0 && height > 0)) continue;
                 if (CornersOf(camera, placed, sprite.Billboard, BoxOf(width, height, sprite.PivotX, sprite.PivotY)) is not { } corners) continue;
+                // Its picture is in the table before it is first seen.
+                var code = own.IsNone ? materials.CodeOf(shown) : ViewCode;
+                if (OutOfView(_planes, corners)) continue;
                 var cut = sprite.Blend == SpriteBlend.Alpha && sprite.AlphaCut > 0;
                 var depth = sprite.NoDepthTest ? DepthWay.None : cut ? DepthWay.Written : DepthWay.Tested;
                 var first = _quadCount;
-                AddQuad(corners, own.IsNone ? materials.CodeOf(shown) : ViewCode, cut ? sprite.AlphaCut : 0, sprite.Blend, uv, sprite.Tint.Linear);
+                AddQuad(corners, code, cut ? sprite.AlphaCut : 0, sprite.Blend, uv, sprite.Tint.Linear);
                 AddBatch(new Batch { First = first, Count = 1, Own = own, Blend = sprite.Blend, Depth = depth, Along = AlongOf(depthRow, corners) });
             }
         }
@@ -190,7 +198,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var laid = LayOut(face, label, text, texts.VersionOf(entity), entity);
                 if (laid.Glyphs.Count == 0 || !(laid.Width > 0 && laid.Height > 0)) continue;
                 var box = BoxOf(laid.Width * label.PixelSize, laid.Height * label.PixelSize, label.PivotX, label.PivotY);
-                if (CornersOf(camera, placed, label.Billboard, box) is not { } whole) continue;
+                if (CornersOf(camera, placed, label.Billboard, box) is not { } whole || OutOfView(_planes, whole)) continue;
                 face.Upload();
                 var texel = 1f / face.Side;
                 // The lines are laid out from where they are aligned to: the words' left, middle or right.
@@ -298,6 +306,18 @@ internal sealed class BillboardRenderer3D : IDisposable
         var flat = new Vector3(toward.X, 0, toward.Z);
         if (flat.LengthSquared() <= Least.Squared) return null;
         return (Vector3.Cross(Vector3.UnitY, Vector3.Normalize(flat)), Vector3.UnitY);
+    }
+
+    /// <summary>Whether every corner is outside one and the same of the view's planes, by more than rounding.</summary>
+    internal static bool OutOfView(ReadOnlySpan<Vector4> planes, in Corners corners)
+    {
+        foreach (var plane in planes)
+        {
+            var inward = new Vector3(plane.X, plane.Y, plane.Z);
+            var farthestIn = Vector3.Dot(inward, corners.Corner) + plane.W + MathF.Max(Vector3.Dot(inward, corners.Across), 0) + MathF.Max(Vector3.Dot(inward, corners.Rise), 0);
+            if (farthestIn < -Least.Size) return true;
+        }
+        return false;
     }
 
     private static float AlongOf(Vector4 depthRow, in Corners corners)

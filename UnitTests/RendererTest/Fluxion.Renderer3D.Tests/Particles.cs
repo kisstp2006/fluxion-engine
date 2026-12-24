@@ -29,7 +29,7 @@ static class Particles
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [Cycle, Thrown, Bounded, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OneSided, CutSprite, Labels, DebugLines];
+            [Cycle, Thrown, Bounded, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OutOfView, OneSided, CutSprite, Labels, DebugLines];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -413,6 +413,53 @@ static class Particles
         }
         var beside = Middle(stage, picture, new Vector3(0, 0, 0));
         check(Limit.AtMost(Vector3.Distance(beside, WallColour), 0.02), $"{path}: and the wall between the sprites {Said(beside)}");
+    }
+
+    /// <summary>Quads turned at random round a camera are left out only where all their corners are past one edge of the
+    /// view; and a sprite that comes into view shows in its first frame there, a label that goes out of it is not drawn.</summary>
+    private static void OutOfView(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Quads = 4000, Seed = 3;
+        using var stage = Dark(graphics, files, path, out _);
+        var random = new Random(Seed);
+        Vector3 Any(float reach) => new Vector3(random.NextSingle() - 0.5f, random.NextSingle() - 0.5f, random.NextSingle() - 0.5f) * 2 * reach;
+        var seen = Matrix4x4.CreateLookAt(new Vector3(1, 2, 3), Vector3.Zero, Vector3.UnitY) * Matrix4x4.CreatePerspectiveFieldOfView(1, 1.6f, 0.1f, 20);
+        var planes = new Vector4[CameraView3D.FrustumPlanes];
+        CameraView3D.Planes(seen, planes);
+        var (left, wrong) = (0, 0);
+        Span<Vector4> corners = stackalloc Vector4[4];
+        for (var at = 0; at < Quads; at++)
+        {
+            var quad = new BillboardRenderer3D.Corners(Any(12), Any(3), Any(3));
+            for (var corner = 0; corner < corners.Length; corner++)
+                corners[corner] = Vector4.Transform(new Vector4(quad.Corner + quad.Across * (corner % 2) + quad.Rise * (corner / 2), 1), seen);
+            var (allLeft, allRight, allBelow, allAbove, allNear, allFar) = (true, true, true, true, true, true);
+            foreach (var corner in corners)
+            {
+                allLeft &= corner.X < -corner.W;
+                allRight &= corner.X > corner.W;
+                allBelow &= corner.Y < -corner.W;
+                allAbove &= corner.Y > corner.W;
+                allNear &= corner.Z < 0;
+                allFar &= corner.Z > corner.W;
+            }
+            var outside = allLeft || allRight || allBelow || allAbove || allNear || allFar;
+            if (BillboardRenderer3D.OutOfView(planes, quad)) left++;
+            if (BillboardRenderer3D.OutOfView(planes, quad) != outside) wrong++;
+        }
+        check(wrong == 0 && left > Quads / 4 && left < Quads, $"{path}: only what is past one edge of the view is left out ({left} of {Quads}, {wrong} wrongly)");
+
+        Wall(stage, WallColour, -3);
+        const float Beside = 100;
+        var red = stage.Resources.Add("red", Picture.Solid(255, 0, 0));
+        var sprite = stage.World.Spawn(Transform3D.At(Beside, 0, 0), new Sprite3D { Picture = red, PixelSize = 1 });
+        var label = stage.World.Spawn(Transform3D.At(0, 0, 0), new Text3D { Size = 64, PixelSize = 0.01f });
+        label.SetText("Hello");
+        Draw(stage);
+        check(stage.Renderer.FlatDrawn == 1, $"{path}: the sprite beside the view is not drawn, the label in it is ({stage.Renderer.FlatDrawn} drawn)");
+        (sprite.Get<Transform3D>().Value.Position.X, label.Get<Transform3D>().Value.Position.X) = (0, Beside);
+        var middle = Middle(stage, Draw(stage, 1), Vector3.Zero);
+        check(stage.Renderer.FlatDrawn == 1 && Limit.AtMost(Vector3.Distance(middle, new Vector3(1, 0, 0)), 0.02), $"{path}: and is there in its first frame in view {Said(middle)}");
     }
 
     /// <summary>One-sided sprites: one that faces the camera shows, one that faces away does not, nor does one the camera is
