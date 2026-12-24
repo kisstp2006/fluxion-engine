@@ -140,7 +140,8 @@ The wizard makes a game from a window: pick a starter, a folder and the engine's
 from the terminal, `new --list` naming the starters and modules. Both make the game's folder: its project file,
 main scene, solution, and Game and Plugins projects built against this engine. `run` builds and runs it,
 reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
-the scenes and assets, and the licences, in a folder of its own.
+compiled ahead where this computer has the package for it, the scenes and assets, and the licences, in a
+folder of its own.
 
 ## 🌆 Scenes
 
