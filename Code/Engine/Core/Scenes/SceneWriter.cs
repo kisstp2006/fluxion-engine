@@ -96,7 +96,7 @@ public sealed partial class SceneWriter
 
     private void WriteBranch(EntityId entity, bool writeParent)
     {
-        if (_layers?.IsHalfMade(entity) == true) return;
+        if (_layers?.IsHalfMade(entity) == true || World.Tree.IsHiddenItself(entity)) return;
         if (_kept?.IsInsideInstance(entity) != true)
         {
             if (_layers?.AwayAt(entity) is { SceneFile: null, Scope.Instance: null } away) WriteAway(entity, writeParent, away);

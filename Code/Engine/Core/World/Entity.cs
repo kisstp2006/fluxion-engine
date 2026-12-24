@@ -297,7 +297,7 @@ public readonly struct EntityGroup
             while (_next < _members.Count)
             {
                 var member = _members[_next++];
-                if (!_world.Entities.IsAlive(member)) continue;
+                if (!_world.Entities.IsAlive(member) || _world.Tree.IsHidden(member)) continue;
                 Current = new Entity(_world, member);
                 return true;
             }

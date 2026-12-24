@@ -55,8 +55,9 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     public IReadOnlyList<Entity> LoadScene(string path, Entity parent = default) =>
         Scene.Load(World, Application.Files.ReadBytes(path), Scenes.SceneLoading.OptionsOf(Application.Files, Application.Resources, parent.IsNone ? default : parent.Id, Application.SceneReadiers), path);
 
-    /// <summary>Reads a scene and the files it names in the background, and opens it in the state's world once all are here
-    /// and on the graphics card: for a loading screen, which goes on drawing. A state left before that never opens it.
+    /// <summary>Reads a scene and the files it names in the background, and then makes its entities in the state's world, a little a
+    /// frame: for a loading screen, which goes on drawing. Nothing of the scene runs, is drawn or is found before all of it is there. A state
+    /// left before that never opens it.
     /// <code>
     /// _loading = LoadSceneAsync("res://levels/one.scene");
     /// // each frame:
@@ -137,7 +138,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         Updating = true;
         try
         {
-            if (_loading.Count > 0) OpenReady();
+            if (_loading.Count > 0) GoOnLoading();
             BeforeWorldUpdate();
             World.Step();
             AfterWorldUpdate();
@@ -149,13 +150,13 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         }
     }
 
-    /// <summary>Takes in more of the scenes on their way, and opens those that are all here.</summary>
-    private void OpenReady()
+    /// <summary>Goes on with the scenes on their way, and forgets those that are open.</summary>
+    private void GoOnLoading()
     {
         var each = SceneLoading.ReadyingTime / _loading.Count;
-        foreach (var ready in _loading.FindAll(scene => scene.Ready(each)))
-            // One is gone where what another brought to life as it opened left the state.
-            if (_loading.Remove(ready)) ready.Open();
+        // One is gone where what another brought to life as it opened left the state.
+        foreach (var scene in _loading.ToArray())
+            if (_loading.Contains(scene) && scene.Continue(each)) _loading.Remove(scene);
     }
 
     internal void Deactivate()
@@ -166,6 +167,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         }
         finally
         {
+            foreach (var scene in _loading) scene.LetGo();
             _loading.Clear();
             _world?.Dispose();
             _world = null;

@@ -400,7 +400,6 @@ public sealed partial class PluginHost : IDisposable
         {
             if (IsPutOff(scope.PluginId)) return;
             _lacking[scope.PluginId] = service;
-            if (Givers(service).Length == 0) Note(scope.PluginId, doing, fault);
             return;
         }
         Note(scope.PluginId, doing, fault);

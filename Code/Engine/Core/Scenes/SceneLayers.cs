@@ -271,6 +271,7 @@ public sealed class SceneLayers : WorldModule
         FindViewpoints();
         foreach (var (layer, _) in _layers)
         {
+            if (layer.IsHeldBack) continue;
             layer.Said = SaidOf(layer);
             layer.Distance = DistanceTo(layer);
             layer.WasNear |= layer.Distance <= layer.Said.Within;
@@ -281,6 +282,7 @@ public sealed class SceneLayers : WorldModule
         for (var at = _layers.Count - 1; at >= 0; at--)
         {
             var (layer, options) = _layers[at];
+            if (layer.IsHeldBack) continue;
             var isWanted = Wants(layer);
             if (layer.State == LayerState.Going) LetGo(layer, options);
             else if (layer.State != LayerState.Away && !isWanted) Leave(layer);
@@ -298,7 +300,7 @@ public sealed class SceneLayers : WorldModule
         foreach (var (layer, options) in wanted)
             if (layer.State == LayerState.Away && layer.Error is null && reading < MostReading)
             {
-                layer.Files = options.Files is { } files ? new LayerFiles(SceneReader.LayerDocument(layer), files, options.Resources, options.Readiers) : null;
+                layer.Files = options.Files is { } files ? new FilesOnTheirWay(SceneReader.LayerDocument(layer), files, options.Resources, options.Readiers, isLayer: true, leavesLayers: true) : null;
                 layer.State = LayerState.Reading;
                 reading++;
             }
@@ -443,8 +445,8 @@ public sealed class SceneLayers : WorldModule
         if (layer.SceneFile is null) tree.SetEnabled(entity, false);
         layer.Steps = SceneReader.MakeLayer(layer, new SceneLoadOptions
         {
-            Files = options.Files, Resources = options.Resources, WithoutCode = options.WithoutCode, LayersByDistance = true, Readiers = options.Readiers, Scenes = layer.Files?.Scenes,
-        }, _linksOf[layer] = []).GetEnumerator();
+            Files = options.Files, Resources = options.Resources, WithoutCode = options.WithoutCode, LayersByDistance = true, Readiers = options.Readiers,
+        }, layer.Files?.Scenes, _linksOf[layer] = []).GetEnumerator();
     }
 
     private void Finish(LoadedLayer layer, SceneLoadOptions options)

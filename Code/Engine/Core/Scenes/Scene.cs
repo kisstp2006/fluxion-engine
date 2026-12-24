@@ -31,10 +31,9 @@ public sealed class SceneLoadOptions
     /// <summary>Leaves out each <see cref="SceneLayer"/> that is made when a viewpoint is near, for the world's <see cref="SceneLayers"/>
     /// to make: how a <see cref="Application.GameState"/> opens a scene. Without it, as a tool reads one, all layers are there.</summary>
     public bool LayersByDistance { get; init; }
-    /// <summary>What takes in the files of a layer before it is made.</summary>
-    internal IReadOnlyList<ISceneReadier> Readiers { get; init; } = [];
-    /// <summary>Scenes that are read already, by the paths they are named by.</summary>
-    internal IReadOnlyDictionary<string, byte[]>? Scenes { get; init; }
+    /// <summary>What takes in the files of a scene opened over many frames, or of a layer of it, before its entities are made: the
+    /// application's <see cref="Application.GameApplication.SceneReadiers"/>, for one that is drawn.</summary>
+    public IReadOnlyList<ISceneReadier> Readiers { get; init; } = [];
     /// <summary>Takes the ids an old scene gives the paths in it, and gives them to what is read later: an editor keeps one with
     /// an open scene for <see cref="Scene.Follow"/> and for the entities it adds.</summary>
     public Dictionary<string, Assets.AssetId>? AssetsByPath { get; init; }
@@ -112,18 +111,34 @@ public static class Scene
     internal const string PauseKey = "pause";
 
     /// <summary>Reads a scene's JSON into <paramref name="world"/>, and gives the entities that hang from nothing in it.</summary>
-    /// <remarks>The files the scene names are read first, on every core.</remarks>
-    public static IReadOnlyList<Entity> Load(GameWorld world, ReadOnlySpan<byte> json, SceneLoadOptions? options = null, string source = "scene")
+    /// <remarks>The files the scene names are read first, on every core. One too large to be read in one frame is begun with
+    /// <see cref="Begin"/>.</remarks>
+    public static unsafe IReadOnlyList<Entity> Load(GameWorld world, ReadOnlySpan<byte> json, SceneLoadOptions? options = null, string source = "scene")
     {
         options ??= new SceneLoadOptions();
-        var files = options is { Files: { } project, Resources: { } resources } ? new SceneFiles(json, project, resources, options.LayersByDistance) : null;
-        files?.Finish();
-        var roots = SceneReader.Read(world, json, options, source);
-        files?.LetGo();
-        var entities = new Entity[roots.Count];
-        for (var at = 0; at < entities.Length; at++) entities[at] = world.EntityOf(roots[at]);
-        return entities;
+        var files = options is { Files: { } project, Resources: { } resources }
+            ? new FilesOnTheirWay(new SceneFiles(json, project, resources, options.LayersByDistance), []) : null;
+        fixed (byte* whole = json)
+        {
+            using var opening = SceneReader.Open(world, whole, json.Length, options, source, files);
+            opening.Continue(Timeout.InfiniteTimeSpan);
+            return opening.Roots;
+        }
     }
+
+    /// <summary>Begins to read a scene's JSON into <paramref name="world"/> over many frames: nothing is there of it, and nothing waited
+    /// for, before <see cref="SceneOpening.Continue"/> is called. The world and <paramref name="json"/> are not to be changed by another
+    /// thread meanwhile.</summary>
+    public static SceneOpening Begin(GameWorld world, byte[] json, SceneLoadOptions? options = null, string source = "scene")
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(json);
+        options ??= new SceneLoadOptions();
+        var files = options.Files is { } project
+            ? new FilesOnTheirWay(json, project, options.Resources, options.Readiers, isLayer: false, options.LayersByDistance) : null;
+        return SceneReader.Open(world, json, options, source, files);
+    }
+
 
     /// <summary>Reads the scene at <paramref name="path"/>: <c>res://</c>, <c>uid://</c> or any other of
     /// <paramref name="files"/>.</summary>
