@@ -11,24 +11,35 @@ namespace Fluxion.Core.Threading;
 /// for which it has to run.</remarks>
 public sealed class BackgroundWork : TaskScheduler
 {
-    private static readonly BackgroundWork Shared = new(Math.Max(Environment.ProcessorCount - 1, 1));
+    private static readonly BackgroundWork Shared = new("Background work");
 
     /// <summary>For a <see cref="Parallel"/> loop in work that is done both here and on the game's thread: shared out
     /// among these threads where one of them runs it, and among the thread pool's elsewhere.</summary>
     public static ParallelOptions SharedAlike { get; } = new() { TaskScheduler = null };
 
-    [ThreadStatic] private static bool _ownThread;
+    /// <summary>Other such threads for what the game may come to wait for, as the graphics driver's making of pipelines: no
+    /// file or mesh stands before it there.</summary>
+    public static BackgroundWork Awaited => AwaitedThreads.Made;
+
+    /// <summary>Begun with the first work for them, as many a game has none.</summary>
+    private static class AwaitedThreads
+    {
+        public static readonly BackgroundWork Made = new("Awaited work");
+    }
+
+    /// <summary>Whose thread this is; none on any other.</summary>
+    [ThreadStatic] private static BackgroundWork? _own;
 
     /// <summary>Work given by others, first come first done; and the parts of what is being done, which go before it.</summary>
     private readonly ConcurrentQueue<Task> _given = new();
     private readonly ConcurrentStack<Task> _parts = new();
     private readonly SemaphoreSlim _waiting = new(0);
 
-    private BackgroundWork(int threads)
+    private BackgroundWork(string name)
     {
-        MaximumConcurrencyLevel = threads;
-        for (var thread = 0; thread < threads; thread++)
-            new Thread(DoWork) { IsBackground = true, Name = "Background work" }.Start();
+        MaximumConcurrencyLevel = Math.Max(Environment.ProcessorCount - 1, 1);
+        for (var thread = 0; thread < MaximumConcurrencyLevel; thread++)
+            new Thread(DoWork) { IsBackground = true, Name = name }.Start();
     }
 
     public override int MaximumConcurrencyLevel { get; }
@@ -41,7 +52,7 @@ public sealed class BackgroundWork : TaskScheduler
 
     private void DoWork()
     {
-        _ownThread = true;
+        _own = this;
         while (true)
         {
             _waiting.Wait();
@@ -51,7 +62,7 @@ public sealed class BackgroundWork : TaskScheduler
 
     protected override void QueueTask(Task task)
     {
-        if (_ownThread) _parts.Push(task);
+        if (_own == this) _parts.Push(task);
         else _given.Enqueue(task);
         _waiting.Release();
     }
