@@ -70,6 +70,8 @@ internal sealed class MaterialTable : IDisposable
     public const Format LayerFormat = Format.Rgba8UnormSrgb;
     internal const int SamplerKinds = 8;
     private const int NotWriting = -1;
+    /// <summary>The place of the white picture, which stands for one that is not there or has no room.</summary>
+    private const int WhitePlace = 0;
     private const float NoPicture = -1;
 
     private readonly Device _device;
@@ -326,7 +328,7 @@ internal sealed class MaterialTable : IDisposable
         {
             if (!views.TryGet(world.EntityOf(live.Picture.View), out var drawn)) continue;
             var (into, layer, width, height) = _bindless ? (live.Copy, 0u, live.Width, live.Height) : (PictureArray, (uint)live.Picture.Places.In(this), LayerSide, LayerSide);
-            if (into.IsNone) continue;
+            if (into.IsNone || (!_bindless && layer == WhitePlace)) continue;
             var pass = new PassDesc { ColorCount = 1 };
             pass.Colors[0] = new ColorAttachment { Texture = into, Layer = layer, Load = LoadOp.DontCare };
             list.BeginPass(pass);
@@ -387,6 +389,8 @@ internal sealed class MaterialTable : IDisposable
     }
 
     private int MostPlaces => (int)Math.Min(_device.Caps.Limits.MaxBindlessTextures, MostPictures);
+
+    private int MostLayers => (int)_device.Caps.Limits.MaxTextureLayers;
 
     private Bindless MakeTable(int places) => _device.CreateBindless((uint)places, SamplerKinds, "3D pictures");
 
@@ -454,6 +458,12 @@ internal sealed class MaterialTable : IDisposable
                 place = _tableSize;
             }
             if (picture.View.IsNone && !isReady) picture.LetGo += _gone.Add;
+        }
+        else if (_freeLayers.Count == 0 && _layers.Count == MostLayers)
+        {
+            Log.Warning($"the 3D renderer holds {MostLayers} pictures on this device; {picture.Name} is drawn white");
+            place = WhitePlace;
+            if (picture.View.IsNone) picture.LetGo += _gone.Add;
         }
         else
         {
@@ -549,7 +559,7 @@ internal sealed class MaterialTable : IDisposable
     internal static readonly string LayerName = $"layer {LayerSide}";
 
     /// <summary>A picture as a layer of the array: its texels made 256 across, and their levels.</summary>
-    private static byte[][] LayerOf(Picture picture) =>
+    internal static byte[][] LayerOf(Picture picture) =>
         picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height)
         : picture.Source is { } source ? LayerOf(source, picture.Name).Levels : LayerOf(null, 0, 0);
 
@@ -640,8 +650,8 @@ internal sealed class MaterialTable : IDisposable
             if (!_bindless)
             {
                 // Its layer is the next picture's, written in order after the frames that read it.
-                _freeLayers.Push(place);
-                _pictures[place] = _pictures[0];
+                if (place != WhitePlace) _freeLayers.Push(place);
+                _pictures[place] = _pictures[WhitePlace];
                 picture.Places.Forget(this);
                 continue;
             }
@@ -946,7 +956,7 @@ internal sealed class MaterialTable : IDisposable
             if (!PictureArray.IsNone) _device.Destroy(PictureArray);
             PictureArray = _device.CreateTexture(new TextureDesc
             {
-                Dimension = Dimension.D2Array, Width = LayerSide, Height = LayerSide, DepthOrLayers = (uint)Math.Max(count * 2, FirstLayers),
+                Dimension = Dimension.D2Array, Width = LayerSide, Height = LayerSide, DepthOrLayers = (uint)Math.Min(Math.Max(count * 2, FirstLayers), MostLayers),
                 MipLevels = Rhi.Rhi.FullMips, Format = LayerFormat, Usage = Usage.Sampled | Usage.RenderTarget,
             }, label: "3D picture layers");
             _layersWritten = 0;
