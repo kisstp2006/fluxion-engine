@@ -8,6 +8,9 @@ public readonly record struct NavigationMapPart(NavigationMesh Mesh, Matrix4x4 T
 
     public Vector3 World(Vector3 local) => ToWorld.IsIdentity ? local : Vector3.Transform(local, ToWorld);
 
+    /// <summary>A corner of a polygon of its mesh, in the world.</summary>
+    internal Vector3 CornerOf(in NavigationPolygon polygon, int corner) => World(Mesh.Vertices[polygon.Corners[corner]]);
+
     public Vector3 Local(Vector3 world) => ToLocal.IsIdentity ? world : Vector3.Transform(world, ToLocal);
 }
 
@@ -361,7 +364,8 @@ public sealed class NavigationMap
             }
             var here = node;
             var (part, local) = Where(top);
-            ref readonly var polygon = ref _parts[part].Mesh.Polygons[local];
+            ref readonly var placed = ref _parts[part];
+            ref readonly var polygon = ref placed.Mesh.Polygons[local];
             // Its own edges.
             for (var edge = 0; edge < polygon.Count; edge++)
             {
@@ -369,7 +373,7 @@ public sealed class NavigationMap
                 if (neighbour == NavigationMesh.None) continue;
                 var id = _firsts[part] + neighbour;
                 if (id == here.Parent) continue;
-                if (Narrowed(Corner(top, edge), Corner(top, (edge + 1) % polygon.Count), blockers, clearance) is not { } door) continue;
+                if (Narrowed(placed.CornerOf(polygon, edge), placed.CornerOf(polygon, (edge + 1) % polygon.Count), blockers, clearance) is not { } door) continue;
                 Consider(top, here, id, Vector3.Lerp(door.Start, door.End, 0.5f), 0, new Via(Via.Edge), to, ref best, ref bestGuess);
             }
             // And the links out of it.
@@ -481,12 +485,13 @@ public sealed class NavigationMap
             return Narrowed(link.Start, link.End, blockers, clearance) ?? (link.Start, link.End);
         }
         var (part, local) = Where(from);
-        ref readonly var polygon = ref _parts[part].Mesh.Polygons[local];
+        ref readonly var placed = ref _parts[part];
+        ref readonly var polygon = ref placed.Mesh.Polygons[local];
         for (var edge = 0; edge < polygon.Count; edge++)
         {
             if (polygon.Neighbours[edge] == NavigationMesh.None || _firsts[part] + polygon.Neighbours[edge] != into) continue;
-            var start = Corner(from, edge);
-            var end = Corner(from, (edge + 1) % polygon.Count);
+            var start = placed.CornerOf(polygon, edge);
+            var end = placed.CornerOf(polygon, (edge + 1) % polygon.Count);
             return Narrowed(start, end, blockers, clearance) ?? (start, end);
         }
         var nearest = ClosestOnPolygon(into, Corner(from, 0));

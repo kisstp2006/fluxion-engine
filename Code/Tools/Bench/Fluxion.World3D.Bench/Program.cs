@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // What the 3D world costs: frames of boxes falling into a pile, rays cast down onto it, a level of pillars baked into
 // a navigation mesh, ways found across it, and frames of agents following their ways and keeping out of each other's.
-// A frame is a step of the world, with nothing drawn. Each case is the best of several runs.
-// dotnet publish -c Release, then run the exe pinned to one core.
+// A frame is a step of the world, with nothing drawn; and how long the physics takes to go over colliders that hang from
+// bodies at rest. Each case is the best of several runs.
+// dotnet publish -c Release, then run the exe pinned to one core; "colliders" after it runs that case alone.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Core.Application;
@@ -24,6 +25,7 @@ const int Bakes = 5, PathCount = 1000;
 const int AgentSide = 8, AgentCount = AgentSide * AgentSide;
 const float AgentSpeed = 3;
 const int AgentWarmUp = 60, AgentFrames = 600;
+const int Bodies = 1000, CollidersUnderEach = 8, Syncs = 1000;
 
 var folder = Path.Combine(Path.GetTempPath(), "fluxion-world3d-bench");
 Directory.CreateDirectory(folder);
@@ -48,6 +50,32 @@ static (Vector3 From, Vector3 To) WayEnds(int index)
     var along = index % 37 / 36f * 32 - 16;
     return (new Vector3(-18, 0, along), new Vector3(18, 0, -along * 0.5f));
 }
+
+// Bodies that nothing moves, each with colliders a link below it.
+void HangingColliders()
+{
+    using var application = Headless();
+    var world = Fresh(application);
+    for (var body = 0; body < Bodies; body++)
+    {
+        var at = world.Spawn(Transform3D.At(body % 32 * 10, 0, body / 32 * 10), new RigidBody3D { GravityScale = 0 });
+        for (var one = 0; one < CollidersUnderEach; one++) world.Spawn(Transform3D.At(one, 0, 0), Collider3D.Box(new Vector3(BoxHalf))).SetParent(at);
+    }
+    for (var frame = 0; frame < FallingWarmUp; frame++) world.Step();
+    var physics = world.Module<PhysicsWorld3D>();
+    var times = new double[Syncs];
+    for (var sync = 0; sync < Syncs; sync++)
+    {
+        var began = Stopwatch.GetTimestamp();
+        physics.Sync();
+        times[sync] = Stopwatch.GetElapsedTime(began).TotalMicroseconds;
+    }
+    Array.Sort(times);
+    Console.WriteLine($"{Bodies * CollidersUnderEach} colliders under bodies gone over:     {times[0],10:F1} us  ({times[Syncs / 2]:F1} in the middle)");
+}
+
+HangingColliders();
+if (args is ["colliders"]) return 0;
 
 // Boxes falling into a pile, and rays cast down onto it.
 var bestFalling = double.MaxValue;

@@ -156,7 +156,7 @@ if (mode == "toon")
 if (mode == "gi")
 {
     // The light from everywhere alone, on the first GPU (the low-power one, "low") through Direct3D 12 or the backend
-    // named: its rooms, its reflections, its lightmaps, or all of them.
+    // named: its field, its rooms, its reflections, its lightmaps, or all of them.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     var part = args.Skip(2).FirstOrDefault(arg => arg != "low");
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
@@ -164,6 +164,11 @@ if (mode == "gi")
     foreach (var path in meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
     {
         if (part is null or "letting-go") LettingGo.Fields(gpu, files, path, run.Say);
+        if (part is null or "field" && path == GeometryPath3D.Compute)
+        {
+            FieldComposing.Run(gpu, files, run.Say);
+            FieldFollowing.Run(gpu, files, run.Say);
+        }
         if (part is null or "rooms") GlobalIllumination.Run(gpu, files, path, folder, run.Say);
         if (part is null or "reflections") Reflections.Run(gpu, files, path, folder, run.Say);
         if (part is null or "lightmaps") GlobalIllumination.Lightmapped(gpu, files, path, folder, run.Say);
@@ -206,6 +211,19 @@ if (mode == "composebench")
 {
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
     FieldComposing.Bench(gpu, files);
+    return;
+}
+if (mode == "fieldbench")
+{
+    // The processor's time over the distance field of a large world a frame, on the first GPU.
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
+    FieldComposing.Follow(gpu, files);
+    return;
+}
+if (mode == "leftoutbench")
+{
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
+    LeftOutBench.Run(gpu, files);
     return;
 }
 if (mode == "gatherbench")
@@ -611,6 +629,7 @@ foreach (var (name, _, open) in setups)
                     LettingGo.Fields(graphics, files, path, Check);
                     GlobalIllumination.Run(graphics, files, path, folder, Check);
                     FieldComposing.Run(graphics, files, Check);
+                    FieldFollowing.Run(graphics, files, Check);
                     Reflections.Run(graphics, files, path, folder, Check);
                     GlobalIllumination.Lightmapped(graphics, files, path, folder, Check);
                 });
@@ -937,6 +956,16 @@ static class Pictures
             check(Near(At(picture, graphics.Width, stage.PixelOf(new Vector3(0.5f, -0.9f, -9))), 255, 0, 0), $"{path}: a morph carries the top of another");
             var stats = stage.Renderer.ReadStats();
             check(stats.OutsideFrustum == 0 && stats.Hidden == 0, $"{path}: a bent mesh's meshlets are bounded where they went ({stats})");
+            bent.Get<MeshInstance3D>().Value.Visible = false;
+            bones = stage.Deformations.Bones(bent.Id, 2);
+            (bones[0], bones[1]) = (Matrix4x4.Identity, Matrix4x4.CreateTranslation(1.5f, 0, 0));
+            var without = stage.Draw(2);
+            check(stage.Renderer.Scene.SkinJobs.Count == 0, $"{path}: a hidden box is not bent");
+            check(IsBackground(At(without, graphics.Width, stage.PixelOf(new Vector3(-0.5f, 2.1f, -3)))), $"{path}: nor drawn");
+            bent.Get<MeshInstance3D>().Value.Visible = true;
+            var again = stage.Draw(2);
+            check(Near(At(again, graphics.Width, stage.PixelOf(new Vector3(-0.5f, 2.1f, -3))), 255, 0, 0)
+                  && IsBackground(At(again, graphics.Width, stage.PixelOf(new Vector3(1, 2.1f, -3)))), $"{path}: and shown again it is as its bones were moved meanwhile");
             stage.Deformations.MorphWeights(stretched.Id, 1)[0] = 0;
             var back = stage.Draw();
             check(IsBackground(At(back, graphics.Width, stage.PixelOf(new Vector3(0.5f, -0.9f, -9))))

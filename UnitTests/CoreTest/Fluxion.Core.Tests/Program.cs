@@ -385,6 +385,7 @@ internal static partial class Program
         PluginsRegistered();
         PluginsStarted();
         TransformChanges();
+        FollowedComponents();
         ScenesWrittenAndRead();
         OldScenesRead();
         ChangesInsideInstances();

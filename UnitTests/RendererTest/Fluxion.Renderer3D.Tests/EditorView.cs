@@ -222,6 +222,12 @@ static class EditorView
         {
             foreach (var chunk in world.Entities.Query<Environment3D>()) chunk.Column<Environment3D>(0)[0].Contrast = 1.2f;
         });
+        var sky = world.Spawn(new Sky3D { CloudCoverage = 0.3f });
+        Noticed("the clouds of its sky changed", () =>
+        {
+            foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudScale *= 2;
+        });
+        sky.Despawn();
         Noticed("another way to show it", () => view.DebugView = DebugView3D.Unlit);
         Noticed("being lit again", () => view.DebugView = DebugView3D.None);
         Noticed("settings given to its renderer", () => new RenderingSettings3D().ApplyTo(renderer));

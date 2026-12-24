@@ -35,7 +35,8 @@ public sealed class AssetFilterAttribute(params string[] endings) : FieldHintAtt
 }
 
 /// <summary>What a number is measured in, shown beside it: <c>[Unit("m")]</c>. An angle is held in radians, and one in
-/// <c>"°"</c> is shown in degrees; a <see cref="RangeAttribute"/> is always in what the field holds.</summary>
+/// <c>"°"</c> is shown in degrees, as is how fast something turns, in <c>"°/s"</c>; a <see cref="RangeAttribute"/> is always in
+/// what the field holds.</summary>
 public sealed class UnitAttribute(string unit) : FieldHintAttribute
 {
     public string Unit { get; } = unit;
