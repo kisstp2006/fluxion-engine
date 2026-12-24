@@ -27,6 +27,10 @@ public static partial class CodeWorkerProgram
     /// <summary>How long the files must stay unchanged: an editor's save writes more than once.</summary>
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(60);
     private const int MostReads = 10;
+    /// <summary>How long after a file could not be read it is tried again: that it can be now, nobody says.</summary>
+    private static readonly TimeSpan ReadAgain = TimeSpan.FromSeconds(1);
+    /// <summary>How often the code compiled by the program that follows it is waited for.</summary>
+    private const int MostWaits = 100;
 
     /// <summary>Follows the code of the game in <paramref name="folder"/> until its input ends.</summary>
     public static int Run(string folder)
@@ -65,11 +69,14 @@ public static partial class CodeWorkerProgram
         private readonly string _file;
         private readonly GameCode _code;
         private readonly AutoResetEvent _look = new(false);
-        private readonly Dictionary<string, KnownFault> _faults = [];
         /// <summary>The files of the assemblies the game runs with, by name.</summary>
         private readonly Dictionary<string, string> _assemblies = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The scripts not made as the code was described, and what is known of each.</summary>
+        private Dictionary<string, string> _faults = [];
+        private WorkerTold _told = new(null, null, 0);
         private long _changedAt;
-        private int _asked, _settled;
+        private int _settled;
+        private bool _isUnread;
 
         public Worker(string folder, Stream output)
         {
@@ -84,20 +91,91 @@ public static partial class CodeWorkerProgram
         public int Follow(StreamReader input)
         {
             if (ReadTold(input) is not { } start) return 0;
-            foreach (var fault in start.Faults) _faults[fault.Name] = fault;
-            _asked = start.Settle;
+            _told = start;
+            _faults = FaultsIn(start);
             new Thread(() => Listen(input)) { IsBackground = true, Name = "code worker: listens" }.Start();
+            if (start is { Try: { } scripts, Code: { } code })
+            {
+                Try(scripts, code);
+                return 0;
+            }
             using var watcher = Watch();
             while (true)
             {
-                var asked = Volatile.Read(ref _asked);
-                if (_code.Look() && _code.Id != start.Leave && !Follow()) return EngineChanged;
-                if (asked != _settled) Say(new(WorkerSays.Settled) { Settle = _settled = asked });
+                var told = Volatile.Read(ref _told);
+                var isOther = Look();
+                var faults = FaultsIn(told);
+                if (!_isUnread && (isOther || !faults.Keys.ToHashSet().SetEquals(_faults.Keys)) && _code.Id != told.Leave)
+                {
+                    _faults = faults;
+                    if (!Follow()) return EngineChanged;
+                }
+                if (told.Settle != _settled) Say(new(WorkerSays.Settled) { Settle = _settled = told.Settle });
                 if (_code.IsCold) WarmUp();
                 GC.Collect();
-                if (asked != Volatile.Read(ref _asked)) continue;
-                _look.WaitOne();
-                while (Volatile.Read(ref _asked) == asked && Stopwatch.GetElapsedTime(Volatile.Read(ref _changedAt)) < Quiet) Thread.Sleep(Quiet / 4);
+                if (told != Volatile.Read(ref _told)) continue;
+                _look.WaitOne(_isUnread ? ReadAgain : Timeout.InfiniteTimeSpan);
+                while (Volatile.Read(ref _told) == told && Stopwatch.GetElapsedTime(Volatile.Read(ref _changedAt)) < Quiet) Thread.Sleep(Quiet / 4);
+            }
+        }
+
+        private static Dictionary<string, string> FaultsIn(WorkerTold told) => (told.Faults ?? []).ToDictionary(fault => fault.Name, fault => fault.Fault);
+
+        /// <summary>Looks at the files: whether any is another than at the last look. One that cannot be read, as another
+        /// program writes or replaces it, is waited for; then it is said, and looked for again before long.</summary>
+        private bool Look()
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    var isOther = _code.Look() || _isUnread;
+                    _isUnread = false;
+                    return isOther;
+                }
+                catch (Exception unread) when (IsHeld(unread))
+                {
+                    if (attempt < MostReads)
+                    {
+                        Thread.Sleep(Quiet);
+                        continue;
+                    }
+                    if (!_isUnread) Fail(Unread(unread).Problems);
+                    _isUnread = true;
+                    return false;
+                }
+            }
+        }
+
+        private static bool IsHeld(Exception failure) => failure is IOException or UnauthorizedAccessException;
+
+        private CompiledGame Unread(Exception unread) => CompiledGame.Of([new ProjectBuildResult(_root, null, [new Diagnostic(Severity.Error, unread.Message, _root, 0, 0, 0)])]);
+
+        /// <summary>Makes one of each of <paramref name="scripts"/> in the code as the program that follows it compiled it,
+        /// and ends; <paramref name="code"/> stands for its files. When the files are others by now, it makes none.</summary>
+        private void Try(IReadOnlyList<string> scripts, string code)
+        {
+            for (var wait = 0; wait < MostWaits; wait++)
+            {
+                try
+                {
+                    _code.Look();
+                    if (_code.Id != code) return;
+                    if (_code.Left() is { } compiled)
+                    {
+                        Say(new(WorkerSays.Loading) { Code = code });
+                        using var scripting = new ScriptingHost();
+                        if (Load(compiled, scripting) is not null) return;
+                        new CodeDescriber(Making).Try(scripts);
+                        Making(null);
+                        return;
+                    }
+                }
+                catch (Exception unread) when (IsHeld(unread))
+                {
+                    // It is being written.
+                }
+                Thread.Sleep(Quiet);
             }
         }
 
@@ -108,7 +186,7 @@ public static partial class CodeWorkerProgram
             {
                 _code.Compile();
             }
-            catch (IOException)
+            catch (Exception unread) when (IsHeld(unread))
             {
                 // The files are being written: they are looked at again as that ends.
             }
@@ -121,7 +199,7 @@ public static partial class CodeWorkerProgram
         {
             while (ReadTold(input) is { } told)
             {
-                Volatile.Write(ref _asked, told.Settle);
+                Volatile.Write(ref _told, told);
                 _look.Set();
             }
             // Whoever started it is gone or wants no more; the game's code may be running still.
@@ -165,17 +243,18 @@ public static partial class CodeWorkerProgram
             {
                 try
                 {
+                    // Being written the last time, or gone since it was found.
+                    if (attempt > 1) _code.Look();
                     return (HasEngine ? null : _code.Left()) ?? _code.Compile();
                 }
-                catch (IOException) when (attempt < MostReads)
+                catch (Exception unread) when (IsHeld(unread))
                 {
-                    // Being written, or gone since it was found.
+                    if (attempt == MostReads)
+                    {
+                        _isUnread = true;
+                        return Unread(unread);
+                    }
                     Thread.Sleep(Quiet);
-                    _code.Look();
-                }
-                catch (IOException unread)
-                {
-                    return CompiledGame.Of([new ProjectBuildResult(_root, null, [new Diagnostic(Severity.Error, unread.Message, _root, 0, 0, 0)])]);
                 }
             }
         }
@@ -198,30 +277,29 @@ public static partial class CodeWorkerProgram
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void Describe(CompiledGame code)
         {
-            LoadEngine();
             using var scripting = new ScriptingHost();
+            if (Load(code, scripting) is { } wrong)
+            {
+                Fail([.. code.Problems, .. wrong]);
+                return;
+            }
+            var parts = new CodeDescriber(Making, _faults).Describe();
+            Making(null);
+            new CodeDescription(CodeDescription.CurrentVersion, parts, code.Problems, scripting.Api.Describe()).Write(_file);
+            Say(new(WorkerSays.Ready) { Code = _code.Id });
+        }
+
+        /// <summary>Loads the engine and the game's projects; what was wrong with one, or null.</summary>
+        private IEnumerable<CodeProblem>? Load(CompiledGame code, ScriptingHost scripting)
+        {
+            LoadEngine();
             foreach (var project in code.Projects)
             {
                 scripting.CSharp.Built(new ProjectBuildResult(project.Project, [], project.Image!, null));
                 scripting.Host.Load(project.Project, [], out var module);
-                if (scripting.CSharp.CodeOf(module) is not null) continue;
-                Fail([.. code.Problems, .. scripting.Host.Diagnostics(module).Select(CodeProblem.Of)]);
-                return;
+                if (scripting.CSharp.CodeOf(module) is null) return [.. scripting.Host.Diagnostics(module).Select(CodeProblem.Of)];
             }
-            var known = _faults.ToDictionary(fault => fault.Key, fault => fault.Value.Fault);
-            Ready(new CodeDescriber(Making, known).Describe());
-            // Those that did not come back in older code may in this one. They are tried when the rest is known already.
-            foreach (var older in _faults.Values.Where(fault => fault.Code != _code.Id).ToList()) _faults.Remove(older.Name);
-            if (_faults.Count == known.Count) return;
-            known = _faults.ToDictionary(fault => fault.Key, fault => fault.Value.Fault);
-            Ready(new CodeDescriber(Making, known).Describe());
-
-            void Ready(List<PartDescription> parts)
-            {
-                Making(null);
-                new CodeDescription(CodeDescription.CurrentVersion, parts, code.Problems, scripting.Api.Describe()).Write(_file);
-                Say(new(WorkerSays.Ready));
-            }
+            return null;
         }
 
         private void Making(string? script) => Say(new(WorkerSays.Making) { Name = script, Code = _code.Id });
@@ -289,11 +367,18 @@ internal sealed record WorkerLine(WorkerSays Says)
     public int Settle { get; init; }
 }
 
-/// <summary>A line the worker's program is told: all of it as it starts, later only the number to answer when it has seen
-/// to the files as they are now.</summary>
+/// <summary>A line the worker's program is told, always all of it.</summary>
+/// <param name="Faults">The scripts it makes none of.</param>
+/// <param name="Leave">The files whose code ended the program: they are left until one changes.</param>
+/// <param name="Settle">The number to answer when it has seen to the files as they are now.</param>
+internal sealed record WorkerTold(IReadOnlyList<KnownFault>? Faults, string? Leave, int Settle)
+{
+    /// <summary>Has it only make one of each of these scripts, in the code of the files <see cref="Code"/> stands for, and
+    /// end.</summary>
+    public IReadOnlyList<string>? Try { get; init; }
 
-/// <param name="Leave">The files whose code ended the program as it loaded: they are left until one changes.</param>
-internal sealed record WorkerTold(IReadOnlyList<KnownFault> Faults, string? Leave, int Settle);
+    public string? Code { get; init; }
+}
 
 /// <summary>A script none can be made of, and the files that was found in.</summary>
 internal sealed record KnownFault(string Name, string Fault, string Code);

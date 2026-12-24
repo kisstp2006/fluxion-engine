@@ -42,6 +42,14 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
         return parts;
     }
 
+    /// <summary>Makes one of each of these scripts, for whoever waits to know which come back.</summary>
+    public void Try(IEnumerable<string> scripts)
+    {
+        using var nowhere = new GameWorld();
+        foreach (var name in scripts)
+            if (ScriptTypes.Find(name) is { } script) Describe(script, nowhere);
+    }
+
     private static PartDescription Describe(SceneComponent component, GameWorld nowhere)
     {
         var snakeCase = component.Type.GetCustomAttribute<ComponentAttribute>()?.SnakeCaseFields == true;

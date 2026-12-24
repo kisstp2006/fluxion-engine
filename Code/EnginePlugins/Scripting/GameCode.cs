@@ -30,10 +30,12 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     private const string Unsaid = "MSBuild did not say how it is compiled: does its Directory.Build.props import the engine's Fluxion.props?";
 
     private static readonly HashSet<string> SourceEnding = new(StringComparer.OrdinalIgnoreCase) { ".cs" };
-    private static readonly string[] ProjectFilePatterns = ["Directory.*", "*.config", "global.json", ".editorconfig"];
+    private const string SharedProjectFiles = "Directory.*";
+    private static readonly string[] ProjectFilePatterns = [SharedProjectFiles, "*.config", "global.json", ".editorconfig"];
 
     private readonly List<Project> _projects =
-        [.. new[] { ProjectTemplate.PluginsProject, ProjectTemplate.GameProject }.Select(path => new Project(Path.GetFullPath(path, root))).Where(project => File.Exists(project.Path))];
+        [.. new[] { ProjectTemplate.PluginsProject, ProjectTemplate.GameProject }
+            .Where(path => path == ProjectTemplate.GameProject || File.Exists(Path.Combine(root, path))).Select(path => new Project(Path.GetFullPath(path, root)))];
     private readonly Dictionary<string, DateTime> _engine = [];
     /// <summary>What the generators read of the whole game beside its sources.</summary>
     private List<FileInfo> _others = [];
@@ -42,6 +44,8 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     {
         public readonly string Path = path, Folder = System.IO.Path.GetDirectoryName(path)!;
         public List<FileInfo> Sources = [];
+        /// <summary>Whether its project file picks them, which only MSBuild can say.</summary>
+        public bool PicksSources;
         public ProjectCompiler? Compiler;
         /// <summary>Its code as last compiled, the files that was of, and the other project's code it was compiled
         /// with.</summary>
@@ -68,7 +72,14 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     /// <summary>Looks at the files: whether any is another than at the last look.</summary>
     public bool Look()
     {
-        var endings = _projects.SelectMany(project => ProjectCompiler.EndingsTaken(File.ReadAllText(project.Path))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var endings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sharedPicks = Directory.EnumerateFiles(root, SharedProjectFiles).Any(file => ProjectCompiler.PicksSources(File.ReadAllText(file)));
+        foreach (var project in _projects)
+        {
+            var said = File.ReadAllText(project.Path);
+            endings.UnionWith(ProjectCompiler.EndingsTaken(said));
+            project.PicksSources = sharedPicks || ProjectCompiler.PicksSources(said);
+        }
         _others = endings.Count == 0 ? [] : FilesIn(root, endings);
         foreach (var project in _projects) project.Sources = FilesIn(project.Folder, SourceEnding);
         var id = IdOf(_projects.SelectMany(project => project.Sources).Concat(_others).Concat(ProjectFiles()));
@@ -99,7 +110,7 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     /// none did.</summary>
     public CompiledGame? Left()
     {
-        if (!File.Exists(CompiledFile) || Prepare() is not null) return null;
+        if (!File.Exists(CompiledFile) || !IsPrepared(out _)) return null;
         foreach (var project in _projects)
         {
             if ((project.Compiler ??= CompilerOf(project)) is not { } compiler || !File.Exists(compiler.OutputPath)) return null;
@@ -132,27 +143,32 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         foreach (var file in Uses.Where(used => used.Project.Length > 0).Select(used => used.File).Concat(compiler.Generators)) _engine.TryAdd(file, File.GetLastWriteTimeUtc(file));
     }
 
-
     /// <summary>Makes sure of what the compilers are given; what was wrong with a project file, or null.</summary>
     private ProjectBuildResult? Prepare()
     {
-        var stamp = Path.Combine(codeFolder, "inputs.txt");
-        // Another version of the engine may ask for another build.
-        var now = $"{IdOf(ProjectFiles())} {typeof(GameCode).Module.ModuleVersionId}";
-        if (File.Exists(stamp) && File.ReadAllText(stamp) == now) return null;
+        if (IsPrepared(out var now)) return null;
         Directory.CreateDirectory(codeFolder);
-        File.Delete(stamp);
+        File.Delete(PreparedFile);
         if (WriteInputs() is { } failed) return failed;
-        File.WriteAllText(stamp, now);
-        foreach (var project in _projects) Forget(project);
+        File.WriteAllText(PreparedFile, now);
+        foreach (var project in _projects)
+        {
+            project.Compiler?.Dispose();
+            project.Compiler = null;
+            project.Built = null;
+        }
         return null;
     }
 
-    private static void Forget(Project project)
+    private string PreparedFile => Path.Combine(codeFolder, "inputs.txt");
+
+    /// <summary>Whether MSBuild was asked about the files as they are <paramref name="now"/>: the project files, and which
+    /// sources there are where one picks among them. Another version of the engine may ask for another build.</summary>
+    private bool IsPrepared(out string now)
     {
-        project.Compiler?.Dispose();
-        project.Compiler = null;
-        project.Built = null;
+        var pickedFrom = _projects.Where(project => project.PicksSources).SelectMany(project => project.Sources).Select(file => file.FullName);
+        now = $"{IdOf(ProjectFiles())} {HashOf(string.Join('\n', pickedFrom.Order(StringComparer.OrdinalIgnoreCase)))} {typeof(GameCode).Module.ModuleVersionId}";
+        return File.Exists(PreparedFile) && File.ReadAllText(PreparedFile) == now;
     }
 
     private ProjectBuildResult? WriteInputs()
@@ -172,26 +188,21 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
     private ProjectBuildResult Compile(Project project, List<ProjectBuildResult> before)
     {
         project.Compiler ??= CompilerOf(project);
-        if (project.Compiler?.TryTakeFiles([.. project.Sources.Select(file => file.FullName)], [.. _others.Select(file => file.FullName)]) == false)
-        {
-            // The project file picks its files itself.
-            if (WriteInputs() is { } failed) return failed;
-            Forget(project);
-            project.Compiler = CompilerOf(project);
-        }
         if (project.Compiler is not { } compiler) return new ProjectBuildResult(project.Path, null, [new Diagnostic(Severity.Error, Unsaid, project.Path, 0, 0, 0)]);
+        compiler.TakeFiles(project.PicksSources ? null : [.. project.Sources.Select(file => file.FullName)], [.. _others.Select(file => file.FullName)]);
         KeepTimes(compiler);
         var files = IdOf(project.Sources.Concat(_others));
         if (project.Built is { } last && project.BuiltOf == files && project.BuiltWith.SequenceEqual(before)) return last;
         foreach (var used in before) compiler.Reference(Path.GetFileNameWithoutExtension(_projects.First(other => other.Path == used.Project).Compiler!.OutputPath), used.Image!);
         var built = compiler.Compile(withSymbols: false);
+        // No error of the code's: whoever asked for it waits until the file can be read.
+        if (compiler.Unread is { } unread) throw new IOException(unread);
         (project.Built, project.BuiltOf, project.BuiltWith) = (built, files, [.. before]);
         if (built.Succeeded)
         {
             // For the project that references it, and for the next process.
             Directory.CreateDirectory(Path.GetDirectoryName(compiler.OutputPath)!);
             File.WriteAllBytes(compiler.OutputPath, built.Image!);
-
         }
         return built;
     }
@@ -230,8 +241,10 @@ internal sealed class GameCode(string root, string codeFolder) : IDisposable
         var said = new StringBuilder();
         foreach (var file in files.OrderBy(file => file.FullName, StringComparer.OrdinalIgnoreCase))
             said.Append(file.FullName).Append('|').Append(file.LastWriteTimeUtc.Ticks).Append('\n');
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(said.ToString())));
+        return HashOf(said.ToString());
     }
+
+    private static string HashOf(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     public void Dispose()
     {

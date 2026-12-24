@@ -6,7 +6,8 @@ using Fluxion.Core.Project;
 using Fluxion.Plugins.Scripting;
 
 // A game's code followed as an editor follows it, in a folder with spaces and accents: constructors that never come
-// back, errors, mended code, sources that move, and another build at the same time.
+// back, threads that throw, errors, mended code, sources that move, files held by others, and another build at the same
+// time.
 const string GuardCode = """
     namespace Meadow;
 
@@ -23,9 +24,10 @@ const string GuardCode = """
 
     [Component] public struct Post { public int Number; }
     """;
-const string BadCode = """
-    namespace Meadow;
-    public sealed class Endless : Script { public int Kept = 1; public Endless() { while (true) Thread.Sleep(1); } }
+// Its default is the program it was described in.
+const string WhereCode = "namespace Meadow; public sealed class Where : Script { public int Program = Environment.ProcessId; }";
+const string EndlessCode = "namespace Meadow; public sealed class Endless : Script { public int Kept = 1; public Endless() { while (true) Thread.Sleep(1); } }";
+const string BadCode = EndlessCode + "\n" + """
     public sealed class Deep : Script { public Deep() => Down(1); static int Down(int depth) => Down(depth + 1) + depth; }
     public sealed class Leaves : Script { public Leaves() => Environment.Exit(0); }
     public sealed class Refuses : Script { public Refuses() => throw new InvalidOperationException("no luck"); }
@@ -33,34 +35,34 @@ const string BadCode = """
 const int Saves = 5;
 var checks = 0;
 var watch = Stopwatch.StartNew();
-var waitAtMost = TimeSpan.FromMinutes(2);
+// Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
+var waitAtMost = TimeSpan.FromMinutes(10);
 var work = Directory.CreateTempSubdirectory("Égi út ");
 try
 {
     var root = NewGame("Őszi rét, 2");
     Check(File.ReadAllLines(Path.Combine(root, ".gitignore")).Contains(".fluxion/"), "a new game's repository leaves the folder out");
-    string guard = Path.Combine(root, "Game", "Guard.cs"), bad = Path.Combine(root, "Game", "Bad.cs");
+    string guard = Path.Combine(root, "Game", "Guard.cs"), bad = Path.Combine(root, "Game", "Bad.cs"), project = Path.Combine(root, "Game", "Game.csproj");
     File.WriteAllText(guard, GuardCode);
     File.WriteAllText(bad, BadCode);
-    var alone = Task.Run(EndsWithItsStarter);
+    File.WriteAllText(Path.Combine(root, "Game", "Where.cs"), WhereCode);
+    EndsWithItsStarter(root);
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
     {
         if (Environment.GetEnvironmentVariable("FLUXION_TEST_SHOW") is not null) worker.Changed += () => Said($"{worker.State} {string.Join(", ", worker.Problems)}");
         Constructors(worker);
         Check(!Directory.Exists(Path.Combine(root, "Game", "obj")) && !Directory.Exists(Path.Combine(root, "Plugins", "bin")), "nothing is written but in its own folder");
         Mended(worker);
-        using var build = AnotherBuild();
         Errors(worker);
+        BesideAnotherBuild(worker);
         Sources(worker);
-        ProjectFile(worker);
+        HeldFile(worker);
         Initializers(worker);
-        build.WaitForExit();
-        Check(build.ExitCode == 0, "another build at the same time is well too");
-        Said("another build ended");
+        LaterEnd(worker);
+        ProjectFile(worker);
     }
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
         Check(Part(worker, "Meadow.Guard").Fields.Count == 2, "another worker knows at once what the last one knew");
-    alone.Wait();
     Console.WriteLine($"Fluxion code worker: {checks} checks passed");
 
     void Constructors(CodeWorker worker)
@@ -78,6 +80,14 @@ try
 
     void Mended(CodeWorker worker)
     {
+        File.WriteAllText(bad, EndlessCode);
+        Settle(worker);
+        var program = ProgramOf(worker);
+        File.WriteAllText(guard, GuardCode + "\npublic sealed class Beside : Script;");
+        Settle(worker);
+        Check(Part(worker, "Meadow.Endless").Fault == "its constructor did not return" && Part(worker, "Meadow.Beside").Fault is null, "one that never returns is known to in the code after");
+        Check(ProgramOf(worker) == program, "and trying it again does not end the program that follows the code");
+        File.WriteAllText(guard, GuardCode);
         File.WriteAllText(bad, "namespace Meadow; public sealed class Endless : Script { public int Kept = 1; }");
         Settle(worker);
         Check(Part(worker, "Meadow.Endless") is { Fault: null, Fields: [{ Default: "1" }] } && worker.Latest!.Parts.All(part => part.Name != "Meadow.Deep"), "mended, it is made again");
@@ -99,24 +109,25 @@ try
         Settle(worker);
         Check(worker.State == CodeWorkerState.Ready && worker.Latest!.ToJson() == before.ToJson(), "mended, it is as it was, to the last character");
         Check(File.ReadAllText(Path.Combine(root, ".fluxion", "code", "description.json")) == before.ToJson(), "and so is the file");
+        Said("errors said");
+    }
 
+    // The files are saved over and over, as each is right: that build reads them too.
+    void BesideAnotherBuild(CodeWorker worker)
+    {
+        using var build = AnotherBuild();
         var took = new List<double>();
-        for (var save = 1; save <= Saves; save++)
+        for (var save = 1; save <= Saves || !build.HasExited; save++)
         {
-            using var known = new ManualResetEventSlim();
-            var name = "Pace" + save;
-            void Look()
-            {
-                if (worker.State == CodeWorkerState.Ready && Part(worker, "Meadow.Guard").Fields.Any(field => field.Key == name)) known.Set();
-            }
-            worker.Changed += Look;
             var began = Stopwatch.GetTimestamp();
-            File.WriteAllText(guard, GuardCode.Replace("Speed", name));
-            Check(known.Wait(waitAtMost), "a save is seen with nobody asking");
+            File.WriteAllText(guard, GuardCode.Replace("Speed", "Pace" + save));
+            WaitFor(worker, () => IsGuardWith(worker, "Pace" + save), "a save is seen with nobody asking");
             took.Add(Stopwatch.GetElapsedTime(began).TotalMilliseconds);
-            worker.Changed -= Look;
         }
-        Said("from a save to its description: " + string.Join(", ", took.Select(milliseconds => milliseconds.ToString("0", CultureInfo.InvariantCulture))) + " ms");
+        Check(build.ExitCode == 0, "another build at the same time is well too");
+        took.Sort();
+        Said(string.Create(CultureInfo.InvariantCulture, $"{took.Count} saves beside another build, described after {took[0]:0} to {took[^1]:0} ms, half of them by {took[took.Count / 2]:0}"));
+        File.WriteAllText(guard, GuardCode);
     }
 
     void Sources(CodeWorker worker)
@@ -136,13 +147,46 @@ try
         Said("sources moved");
     }
 
+    // As by an IDE that saves it, or a program that looks through it.
+    void HeldFile(CodeWorker worker)
+    {
+        var program = ProgramOf(worker);
+        using (File.Open(project, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            File.WriteAllText(guard, GuardCode.Replace("Speed", "Held"));
+            WaitFor(worker, () => worker.State == CodeWorkerState.Failed && worker.Problems is [{ IsError: true } problem] && problem.Message.Contains("Game.csproj"), "a project file nobody else may read is said");
+        }
+        WaitFor(worker, () => IsGuardWith(worker, "Held"), "and read once it can be, though nothing is written then");
+        Check(ProgramOf(worker) == program, "by the same program");
+        using (File.Open(guard, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            File.WriteAllText(bad, "namespace Meadow; public sealed class Other : Script;");
+            File.SetLastWriteTimeUtc(guard, DateTime.UtcNow);
+            WaitFor(worker, () => worker.State == CodeWorkerState.Failed, "nor a source");
+        }
+        WaitFor(worker, () => IsGuardWith(worker, "Held") && worker.Latest!.Parts.Any(part => part.Name == "Meadow.Other"), "which is read again too");
+        File.Delete(bad);
+        Said("held files read once they were let go");
+    }
+
     void ProjectFile(CodeWorker worker)
     {
-        var project = Path.Combine(root, "Game", "Game.csproj");
-        File.WriteAllText(project, File.ReadAllText(project).Replace("</PropertyGroup>", "<DefineConstants>$(DefineConstants);EXTRA</DefineConstants></PropertyGroup>"));
-        File.WriteAllText(guard, GuardCode + "\n#if EXTRA\npublic sealed class Extra : Script;\n#endif");
+        var old = Directory.CreateDirectory(Path.Combine(root, "Game", "Old")).FullName;
+        File.WriteAllText(Path.Combine(old, "Old.cs"), "no code");
+        File.WriteAllText(project, File.ReadAllText(project).Replace("</PropertyGroup>", """
+            <DefineConstants>$(DefineConstants);EXTRA</DefineConstants></PropertyGroup><ItemGroup><Compile Remove="Old/**" /></ItemGroup>
+            """));
+        const string Extra = GuardCode + "\n#if EXTRA\npublic sealed class Extra : Script;\n#endif";
+        File.WriteAllText(guard, Extra);
         Settle(worker);
-        Check(Part(worker, "Meadow.Extra") is not null, "a changed project file is taken: " + string.Join("\n", worker.Problems));
+        Check(Part(worker, "Meadow.Extra") is not null && worker.State == CodeWorkerState.Ready, "a changed project file is taken, and the files it picks: " + string.Join("\n", worker.Problems));
+        var asked = File.GetLastWriteTimeUtc(Path.Combine(root, ".fluxion", "code", "inputs.txt"));
+        File.WriteAllText(guard, Extra.Replace("Speed", "Picked"));
+        Settle(worker);
+        Check(IsGuardWith(worker, "Picked") && File.GetLastWriteTimeUtc(Path.Combine(root, ".fluxion", "code", "inputs.txt")) == asked, "MSBuild is not asked again for a save");
+        File.WriteAllText(bad, "namespace Meadow; public sealed class Added : Script;");
+        Settle(worker);
+        Check(Part(worker, "Meadow.Added") is not null, "but for a file more");
         Said("a changed project file taken");
     }
 
@@ -150,9 +194,23 @@ try
     {
         File.WriteAllText(bad, "static class First { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Run() => Environment.Exit(0); }");
         Settle(worker);
-        Check(worker.State == CodeWorkerState.Failed && worker.Problems is [{ IsError: true } problem] && problem.Message.Contains("module initializer") && Part(worker, "Meadow.Extra") is not null,
+        Check(worker.State == CodeWorkerState.Failed && worker.Problems is [{ IsError: true } problem] && problem.Message.Contains("module initializer") && Part(worker, "Meadow.Guard").Fields.Count == 2,
               "code that ends the program as it loads: " + string.Join("\n", worker.Problems));
         Said("a bad initializer said");
+    }
+
+    void LaterEnd(CodeWorker worker)
+    {
+        File.WriteAllText(bad, """
+            namespace Meadow;
+            public sealed class Late : Script { public Late() => new Thread(() => { Thread.Sleep(300); throw new Exception("too late"); }).Start(); }
+            """);
+        WaitFor(worker, () => worker.State == CodeWorkerState.Failed && worker.Problems is [{ IsError: true } problem] && problem.Message.Contains("too late at Meadow.Late."),
+              "code that ends the program after it was described is said, with where");
+        File.WriteAllText(guard, GuardCode.Replace("Speed", "Calm"));
+        File.Delete(bad);
+        WaitFor(worker, () => IsGuardWith(worker, "Calm"), "and mended, it is followed again");
+        Said("a thread that throws later said");
     }
 
     Process AnotherBuild()
@@ -168,23 +226,23 @@ finally
 }
 
 // As when the tool that started it is gone, however that ended: its end of the pipe closes.
-void EndsWithItsStarter()
+void EndsWithItsStarter(string root)
 {
-    var root = NewGame("Másik rét");
-    File.WriteAllText(Path.Combine(root, "Game", "Endless.cs"), "public sealed class Endless : Script { public Endless() { while (true) Thread.Sleep(1); } }");
     var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var argument in (string[])[Path.Combine(AppContext.BaseDirectory, "fluxion.dll"), CodeWorkerProgram.Command, root]) start.ArgumentList.Add(argument);
     using var program = Process.Start(start)!;
     _ = program.StandardError.ReadToEndAsync();
-    program.StandardInput.WriteLine(JsonSerializer.Serialize(new { Faults = Array.Empty<string>(), Settle = 0 }));
+    program.StandardInput.WriteLine(JsonSerializer.Serialize(new { Faults = new[] { Known("Meadow.Deep"), Known("Meadow.Leaves") }, Settle = 0 }));
     program.StandardInput.Flush();
-    while (program.StandardOutput.ReadLine() is { } line && !line.Contains("\"Endless\"")) { }
+    while (program.StandardOutput.ReadLine() is { } line && !line.Contains("\"Meadow.Endless\"")) { }
     Check(!program.HasExited, "it is in a constructor that does not return");
     program.StandardInput.Close();
     var ended = program.WaitForExit(TimeSpan.FromSeconds(10));
     if (!ended) program.Kill();
     Check(ended, "and ends all the same when its starter is gone");
     Said("ended with its starter");
+
+    static object Known(string script) => new { Name = script, Fault = "ended the program", Code = "" };
 }
 
 string NewGame(string title)
@@ -199,6 +257,24 @@ void Settle(CodeWorker worker)
     using var stop = new CancellationTokenSource(waitAtMost);
     worker.Settled(stop.Token).GetAwaiter().GetResult();
 }
+
+void WaitFor(CodeWorker worker, Func<bool> isSo, string what)
+{
+    using var known = new ManualResetEventSlim();
+    void Look()
+    {
+        if (isSo()) known.Set();
+    }
+    worker.Changed += Look;
+    Look();
+    Check(known.Wait(waitAtMost), what);
+    worker.Changed -= Look;
+}
+
+static bool IsGuardWith(CodeWorker worker, string field) =>
+    worker.State == CodeWorkerState.Ready && Part(worker, "Meadow.Guard").Fields.Any(known => known.Key == field);
+
+static string? ProgramOf(CodeWorker worker) => Part(worker, "Meadow.Where").Fields[0].Default;
 
 static PartDescription Part(CodeWorker worker, string name) =>
     worker.Latest!.Parts.FirstOrDefault(part => part.Name == name) ?? throw new InvalidOperationException($"{name} is not described: {worker.State} {string.Join("\n", worker.Problems)}");

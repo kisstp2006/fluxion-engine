@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace Fluxion.Plugins.Scripting;
+
+/// <summary>A program of a <see cref="CodeWorker"/>'s that runs: what it is told, what it says, and why it ended.</summary>
+internal sealed class WorkerProcess : IDisposable
+{
+    private const string Unhandled = "Unhandled exception. ", StackPlace = "   at ";
+
+    private readonly Process _program;
+    private bool _saidPlace;
+
+    /// <summary>How it ended: what it had said last, whether it was ended as it did not go on, and its exit code.</summary>
+    public readonly record struct Ending(WorkerLine Last, bool Hung, int Code);
+
+    /// <summary>What it said on its error output last, of an exception what was thrown and where; empty when nothing.</summary>
+    public string Error { get; private set; } = "";
+
+    /// <summary>Whether an exception ended it. Those of constructors and initializers are caught, so a thread that the
+    /// game's code had started threw it.</summary>
+    public bool Threw { get; private set; }
+
+    /// <summary>Starts <paramref name="tool"/> on the game in <paramref name="root"/>.</summary>
+    public WorkerProcess(string tool, string root)
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), StandardOutputEncoding = Encoding.UTF8,
+            // Not the game's folder, which a running program would keep from being moved.
+            WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(tool))!,
+        };
+        foreach (var argument in (string[])[tool, CodeWorkerProgram.Command, root]) start.ArgumentList.Add(argument);
+        _program = Process.Start(start) ?? throw new IOException("dotnet did not start");
+        _program.ErrorDataReceived += (_, said) => HearError(said.Data);
+        _program.BeginErrorReadLine();
+    }
+
+    private void HearError(string? line)
+    {
+        if (string.IsNullOrEmpty(line)) return;
+        if (line.StartsWith(Unhandled, StringComparison.Ordinal)) (Threw, Error) = (true, line[Unhandled.Length..]);
+        else if (!Threw) Error = line;
+        else if (!_saidPlace && line.StartsWith(StackPlace, StringComparison.Ordinal)) (_saidPlace, Error) = (true, $"{Error} {line.Trim()}");
+        // .NET ends it by itself, but writes the whole stack first, which takes seconds.
+        if (line.StartsWith("Stack overflow", StringComparison.Ordinal)) _program.Kill();
+    }
+
+    public void Tell(WorkerTold told)
+    {
+        try
+        {
+            _program.StandardInput.WriteLine(JsonSerializer.Serialize(told, WorkerJson.Default.WorkerTold));
+            _program.StandardInput.Flush();
+        }
+        catch (IOException)
+        {
+            // It ended: the one started in its place is told all again.
+        }
+    }
+
+    /// <summary>Gives <paramref name="heard"/> each line until the program ends, or ends it when the game's code in it does
+    /// not go on: a script's constructor for <paramref name="patience"/>, the loading for longer.</summary>
+    public Ending Hear(TimeSpan patience, Action<WorkerLine> heard)
+    {
+        // Loading takes the engine's modules and the game's initializers: longer than one script.
+        const int LoadingPatience = 15;
+        var last = new WorkerLine(WorkerSays.Compiling);
+        while (true)
+        {
+            var line = _program.StandardOutput.ReadLineAsync();
+            var wait = last switch
+            {
+                { Says: WorkerSays.Making, Name: not null } => patience,
+                { Says: WorkerSays.Loading } => patience * LoadingPatience,
+                _ => Timeout.InfiniteTimeSpan,
+            };
+            if (!line.Wait(wait))
+            {
+                _program.Kill();
+                _program.WaitForExit();
+                return new(last, Hung: true, 0);
+            }
+            if (line.Result is not { } text) break;
+            if (Read(text) is not { } said) continue;
+            if (said.Says != WorkerSays.Settled) last = said;
+            heard(said);
+        }
+        _program.WaitForExit();
+        return new(last, Hung: false, _program.ExitCode);
+    }
+
+    /// <summary>A line of the program's, or null for what the game's code printed past it.</summary>
+    private static WorkerLine? Read(string text)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(text, WorkerJson.Default.WorkerLine);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Has it end by itself.</summary>
+    public void Close()
+    {
+        try
+        {
+            _program.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // It ended already.
+        }
+    }
+
+    public void Kill() => _program.Kill();
+
+    public void Dispose() => _program.Dispose();
+}

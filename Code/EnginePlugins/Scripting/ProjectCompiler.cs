@@ -37,7 +37,6 @@ public sealed partial class ProjectCompiler : IDisposable
     private readonly Dictionary<string, Additional> _additional = new(StringComparer.OrdinalIgnoreCase);
     private readonly GeneratorContext _generators;
     private readonly EmitOptions _emit = new(debugInformationFormat: DebugInformationFormat.PortablePdb);
-    private readonly bool _takesAllSources;
     private readonly HashSet<string> _allOf;
     private CSharpCompilation _compilation;
     private GeneratorDriver _driver;
@@ -53,7 +52,6 @@ public sealed partial class ProjectCompiler : IDisposable
         Uses = inputs.Uses;
         Generators = inputs.Generators;
         var said = File.ReadAllText(project);
-        _takesAllSources = !said.Contains("<Compile ", StringComparison.Ordinal) && !said.Contains("EnableDefault", StringComparison.Ordinal);
         _allOf = EndingsTaken(said);
         _parse = new CSharpParseOptions(inputs.Language, DocumentationMode.Parse, SourceCodeKind.Regular, inputs.Defines);
         var trees = new List<SyntaxTree>();
@@ -91,26 +89,33 @@ public sealed partial class ProjectCompiler : IDisposable
     /// <summary>The compiler of <paramref name="project"/> from what its last build wrote, or null when no build
     /// wrote it: a project that does not import the engine's <c>Fluxion.props</c>, or one never built. The build wrote it
     /// to the project's <c>obj</c> folder unless <paramref name="objFolder"/> says where: whoever does says too whether
-    /// that is still so.</summary>
+    /// that is still so, and takes the project's own files as there are now (<see cref="TakeFiles"/>): one gone since is left
+    /// out.</summary>
     public static ProjectCompiler? For(string project, string? objFolder = null)
     {
         project = Path.GetFullPath(project);
-        var inputs = Path.Combine(objFolder ?? Path.Combine(Path.GetDirectoryName(project)!, "obj"), InputsFile);
+        var folder = Path.GetDirectoryName(project)! + Path.DirectorySeparatorChar;
+        var inputs = Path.Combine(objFolder ?? Path.Combine(folder, "obj"), InputsFile);
         if (!File.Exists(inputs) || objFolder is null && File.GetLastWriteTimeUtc(inputs) < File.GetLastWriteTimeUtc(project)) return null;
         var read = CompileInputs.Read(File.ReadAllLines(inputs));
+        if (objFolder is not null) read.Sources.RemoveAll(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !File.Exists(path));
         return read.Sources.All(File.Exists) && read.References.All(File.Exists) && read.Additional.All(File.Exists) ? new ProjectCompiler(project, read) : null;
     }
 
-    /// <summary>Takes the project's files as they are found now, some new and some gone, where its project file takes all
-    /// there are of their kind; false where it picks them, which only MSBuild knows how.</summary>
-    internal bool TryTakeFiles(IReadOnlyCollection<string> sources, IReadOnlyCollection<string> others)
+    /// <summary>Whether a project file picks its sources, so that only MSBuild knows which they are, rather than takes all
+    /// there are in its folder.</summary>
+    internal static bool PicksSources(string projectFile) =>
+        projectFile.Contains("<Compile ", StringComparison.Ordinal) || projectFile.Contains("EnableDefault", StringComparison.Ordinal);
+
+    /// <summary>Takes the project's files as they are found now, some new and some gone. The <paramref name="sources"/> are
+    /// null where the project file picks them.</summary>
+    internal void TakeFiles(IReadOnlyCollection<string>? sources, IReadOnlyCollection<string> others)
     {
-        var folder = Path.GetDirectoryName(_project)! + Path.DirectorySeparatorChar;
-        var here = _sources.Keys.Where(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !IsBuilt(Path.GetRelativePath(folder, path)))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (!here.SetEquals(sources))
+        if (sources is not null)
         {
-            if (!_takesAllSources) return false;
+            var folder = Path.GetDirectoryName(_project)! + Path.DirectorySeparatorChar;
+            var here = _sources.Keys.Where(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !IsBuilt(Path.GetRelativePath(folder, path)))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var path in here.Except(sources, StringComparer.OrdinalIgnoreCase))
             {
                 _compilation = _compilation.RemoveSyntaxTrees(_sources[path].Tree);
@@ -138,7 +143,6 @@ public sealed partial class ProjectCompiler : IDisposable
                 _driver = _driver.AddAdditionalTexts([text]);
             }
         }
-        return true;
     }
 
     [GeneratedRegex("""<AdditionalFiles\s[^>]*?Include="([^"]*)""")]
@@ -157,12 +161,16 @@ public sealed partial class ProjectCompiler : IDisposable
     internal static bool IsBuiltFolder(ReadOnlySpan<char> name) =>
         name.StartsWith('.') || name.Equals("bin", StringComparison.OrdinalIgnoreCase) || name.Equals("obj", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>What was said of a file that could not be read at the last compile; null when all were.</summary>
+    internal string? Unread { get; private set; }
+
     /// <summary>The project compiled from its files as they are now: each file written since the last compile is read
     /// again. Gives the code and its symbols in memory, or the errors, with every error and warning the compiler and
     /// the generators said. Without <paramref name="withSymbols"/>, for code nobody will debug, it is quicker.</summary>
     public ProjectBuildResult Compile(bool withSymbols = true)
     {
         var problems = new List<Diagnostic>();
+        Unread = null;
         foreach (var (path, held) in _sources.ToList())
         {
             var written = File.GetLastWriteTimeUtc(path);
@@ -175,6 +183,7 @@ public sealed partial class ProjectCompiler : IDisposable
             }
             catch (IOException unread)
             {
+                Unread = unread.Message;
                 problems.Add(new Diagnostic(Severity.Error, $"the file could not be read: {unread.Message}", path, 0, 0, 0));
             }
         }
