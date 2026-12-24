@@ -17,12 +17,12 @@ using Fluxion.Platform;
 
 namespace Fluxion.Core.Application;
 
-/// <summary>A game in a window: the platform and its window, the input fed from its events, and the
-/// <see cref="GameState"/> whose world runs each frame. <see cref="Run"/> runs frames until the window is closed or
-/// <see cref="RequestQuit"/> is called; <see cref="RunFrame"/> runs one, for a host with its own loop.</summary>
 /// <summary>Hears a platform event as it comes; true keeps it from the game's input, as a tool window typed into does.</summary>
 public delegate bool PlatformEventHandler(in Event happened);
 
+/// <summary>A game in a window: the platform and its window, the input fed from its events, and the
+/// <see cref="GameState"/> whose world runs each frame. <see cref="Run"/> runs frames until the window is closed or
+/// <see cref="RequestQuit"/> is called; <see cref="RunFrame"/> runs one, for a host with its own loop.</summary>
 public class GameApplication : IDisposable
 {
     private bool _disposed;

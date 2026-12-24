@@ -167,12 +167,12 @@ internal sealed class GiRenderer3D : IDisposable
     }
     private Action<CommandList>? _bindShading;
 
-    /// <summary>Whether the frame's screen passes run: the light from nearby, and the reflections.</summary>
     /// <summary>Whether the screen may add its light from nearby and trace its reflections where the world's GI asks
     /// for them: the quality presets turn them off where the GPU has no time for them.</summary>
     public bool ScreenLightAllowed { get; set; } = true;
     public bool ScreenReflectionsAllowed { get; set; } = true;
 
+    /// <summary>Whether the frame's screen passes run: the light from nearby, and the reflections.</summary>
     public bool ScreenLight { get; private set; }
     public bool ScreenReflections { get; private set; }
 
