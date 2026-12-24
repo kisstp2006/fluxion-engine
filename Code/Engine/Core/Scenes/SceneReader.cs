@@ -77,6 +77,8 @@ public sealed partial class SceneReader
     private readonly Uuid? _instance;
     /// <summary>An entity that is there already, for the scene's root to be made of; none for a new one.</summary>
     private readonly EntityId _into;
+    /// <summary>The parts that scripts of this scene and of those in it point at and that were not there; null where nobody asks.</summary>
+    private List<MissingPart>? _missingParts;
     /// <summary>The place of the change being read among an instance's changes; -1 for none.</summary>
     private int _change = -1;
 
@@ -109,7 +111,7 @@ public sealed partial class SceneReader
     {
         if (options.WithoutCode) world.ModuleOrAdd<SceneKept>().WithoutCode = true;
         var spawned = new List<EntityId>();
-        var reader = new SceneReader(world, options, source, spawned, [source], options.Instance) { _links = options is { LayersByDistance: true, Problems: null } ? [] : null };
+        var reader = new SceneReader(world, options, source, spawned, [source], options.Instance) { _links = options is { LayersByDistance: true, Problems: null } ? [] : null, _missingParts = [] };
         try
         {
             fixed (byte* whole = json)
@@ -117,6 +119,7 @@ public sealed partial class SceneReader
                 reader.PointAt(whole, json.Length);
                 reader.FindAll();
                 foreach (var _ in reader.MakeAll(options.Parent)) { }
+                reader.SayMissingParts();
             }
             if (reader._links is { Count: > 0 } links && world.TryGetModule<SceneLayers>(out var layers)) layers.Take(links);
             return reader.Roots;
@@ -509,7 +512,7 @@ public sealed partial class SceneReader
             throw new SceneException($"{_source}: \"{path}\" is an instance of itself, and would never end");
         try
         {
-            var inner = new SceneReader(World, _options, path, _spawned, _within, uuid, made.Root) { _links = _links };
+            var inner = new SceneReader(World, _options, path, _spawned, _within, uuid, made.Root) { _links = _links, _missingParts = _missingParts };
             foreach (var step in inner.ReadText(BytesOf(files, path), default)) yield return step;
             (made.Root, made.Parts) = (inner.Roots[0], inner.Parts);
             World.ModuleOrAdd<SceneKept>().MarkInstance(made.Root, path, made.Parts);
@@ -1156,6 +1159,36 @@ public sealed partial class SceneReader
         var entity = Entity(ref json, key);
         return entity.IsNone ? default : new GameEntity(World, entity);
     }
+
+    /// <summary>A part of the entity a UUID names. The handle is kept where the entity has no such part, so that it is written back and
+    /// is right once the entity has it, and that is said when everything is read: the entity may come later in the scene.</summary>
+    public Component<T> Part<T>(ref Utf8JsonReader json, string key) where T : unmanaged
+    {
+        var entity = WorldEntity(ref json, key);
+        if (entity.IsNone) return default;
+        var part = new Component<T>(entity);
+        if (_missingParts is not null && !IsThere<T>(World.Entities, entity.Id))
+            _missingParts.Add(new(entity, typeof(T).Name, Where(key), PlaceOf(key), _isInside, _entity, IsThere<T>));
+        return part;
+    }
+
+    private static bool IsThere<T>(Ecs.World entities, EntityId entity) where T : unmanaged => entities.Has<T>(entity) || entities.IsDisabled<T>(entity);
+
+    /// <summary>Says which of the parts that scripts point at are still not there, everything being read.</summary>
+    private void SayMissingParts()
+    {
+        foreach (var missing in _missingParts!)
+        {
+            if (!missing.Entity.IsAlive || missing.IsThere(World.Entities, missing.Entity.Id)) continue;
+            var reason = $"{missing.Entity} has no {missing.Part}, which this points at";
+            if (ListsProblems) _problems!.Add(new(missing.On, missing.IsInside ? missing.Where : missing.Place, reason, SceneProblemKind.MissingEntity));
+            else Log.Warning($"{missing.Where}: {reason}");
+        }
+        _missingParts.Clear();
+    }
+
+    /// <summary>A field of a script that points at a part its entity had not when the field was read.</summary>
+    private readonly record struct MissingPart(GameEntity Entity, string Part, string Where, string Place, bool IsInside, Uuid On, Func<Ecs.World, EntityId, bool> IsThere);
 
     /// <summary>The entity a UUID names: in this scene first, then in the world; none for <c>null</c>.</summary>
     public EntityId Entity(ref Utf8JsonReader json, string key)
