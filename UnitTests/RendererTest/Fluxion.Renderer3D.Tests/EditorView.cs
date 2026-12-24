@@ -67,6 +67,7 @@ static class EditorView
             }
             using (var made = Make(graphics, resources, path))
                 check(Near(Middle(Drawn(graphics, made, watched, view, picture)), Middle(first)), $"{path}: a renderer made again after another was disposed draws the same meshes and materials");
+            OpensInSteps(graphics, resources, watched, view, picture, first, path, check);
             ManyPictures(graphics, resources, box, view, picture, path, check);
             PickFlat(resources, view, path, check);
             Pick(resources, watched, view, box, path, check);
@@ -94,6 +95,40 @@ static class EditorView
         var renderer = new SceneRenderer3D(graphics, resources, path);
         new RenderingSettings3D { Quality = Quality3D.Medium, RenderScale = 1 }.ApplyTo(renderer);
         return renderer;
+    }
+
+    /// <summary>A renderer that opens a time at a go beside one that goes on drawing: both draw what they would alone, and one let go
+    /// of half-way leaves the device as it was.</summary>
+    private static void OpensInSteps(GraphicsDevice graphics, ResourceManager resources, GameWorld world, ViewCamera3D view, Texture picture, byte[] alone,
+                                     GeometryPath3D path, Action<bool, string> check)
+    {
+        const int FewSteps = 5;
+        using var beside = Make(graphics, resources, path);
+        using (var opening = SceneRenderer3D.Begin(graphics, resources, path))
+        {
+            var (steps, goesOn, early) = (0, true, false);
+            while (!opening.Continue(TimeSpan.FromMilliseconds(1)))
+            {
+                early |= opening.Renderer is not null;
+                if (opening.IsCompiling) Thread.Sleep(1);
+                else if (++steps % FewSteps == 0) goesOn &= IsRed(Middle(Drawn(graphics, beside, world, view, picture, 1)));
+            }
+            check(steps > FewSteps && !early, $"{path}: a renderer opens a time at a go, in {steps} steps, and is not given out before it is there");
+            check(goesOn, $"{path}: another goes on drawing meanwhile");
+            using var opened = opening.Renderer!;
+            new RenderingSettings3D { Quality = Quality3D.Medium, RenderScale = 1 }.ApplyTo(opened);
+            var drawn = Middle(Drawn(graphics, opened, world, view, picture));
+            check(Near(drawn, Middle(alone)), $"{path}: and it draws what one made at once does {drawn}");
+            check(opening.Continue(TimeSpan.Zero), $"{path}: once open it stays so");
+        }
+        using (var given = SceneRenderer3D.Begin(graphics, resources, path))
+            for (var steps = 0; steps < FewSteps;)
+                if (!given.Continue(TimeSpan.Zero) && !given.IsCompiling) steps++;
+        using (SceneRenderer3D.Begin(graphics, resources, path)) { }
+        check(Near(Middle(Drawn(graphics, beside, world, view, picture)), Middle(alone)), $"{path}: one let go of before it was there leaves the others drawing");
+        using var atOnce = SceneRenderer3D.Begin(graphics, resources, path);
+        check(atOnce.Continue(Timeout.InfiniteTimeSpan) && atOnce.Renderer is not null, $"{path}: and one with no end of time is there at once");
+        atOnce.Renderer?.Dispose();
     }
 
     private static byte[] Drawn(GraphicsDevice graphics, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture, int frames = 24)

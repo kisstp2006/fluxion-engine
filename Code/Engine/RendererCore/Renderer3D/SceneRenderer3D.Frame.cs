@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
@@ -99,6 +100,7 @@ public sealed partial class SceneRenderer3D
         }
         else if (capturing is not null) (_hasPrevious, _pyramidHolds) = (false, false);
         RemakeShading();
+        WorkInTurns.MayPause();
         // A headset's eyes leave out the depth of field, as the wearer's own eyes focus, and the motion blur, which would
         // smear the world as the head turns.
         var focus = capturing is null && !_stereo && through is null && cameraEntity.TryGet<DepthOfField3D>(out var focusGiven) ? focusGiven.Value : (DepthOfField3D?)null;
@@ -123,6 +125,7 @@ public sealed partial class SceneRenderer3D
             var mouse = world.Input.Mouse;
             PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
         }
+        WorkInTurns.MayPause();
         WriteView(scene);
         _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
         _probes?.Update(world, scene.Transforms, world.Time.Alpha);
@@ -138,6 +141,7 @@ public sealed partial class SceneRenderer3D
         _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, debugView == DebugView3D.None, capturing is not null,
             _frame, _width, _height, SecondEye?._fog.HasPartner == true ? both : null);
         GatherFlat(world, scene, lens, capturing is null && debugView == DebugView3D.None);
+        WorkInTurns.MayPause();
         _shadows.MomentsWanted = ShadowMomentsWanted || _fog.CellsOn || _particles.Lighting;
         var noisy = lens.Jitter && TemporalAntialiasing && debugView == DebugView3D.None;
         // What both eyes read is lit by lamps either sees and by the sun as far as either sees.
@@ -148,6 +152,7 @@ public sealed partial class SceneRenderer3D
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
         _lights.Upload();
+        WorkInTurns.MayPause();
         // In stereo the screen's light is left out too: the second eye would see the left eye's.
         if (_gi is not null && capturing is null && _gi.Update(world, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic || _stereo, (uint)_frame))
             _gi.Reimport(_graph);
@@ -171,6 +176,7 @@ public sealed partial class SceneRenderer3D
         // Stamps are drawn whatever the frame shows: they are made once.
         if (_characterDecals.Drawing) _characterDecals.MakePipelines(Materials.Bindless);
         if (_characterDecals.Fit()) _graph.Replace(_gSheets, _characterDecals.Sheets);
+        WorkInTurns.MayPause();
         _temporalOn = lit && lens.Jitter;
         _lens.Prepare(_stereo, _eye, _width, _height);
         // FSR sees through a perspective camera alone.
@@ -186,6 +192,7 @@ public sealed partial class SceneRenderer3D
         if (capturing is null && Antialiasing == Antialiasing3D.Smaa) _post.TonedFor(ToneFormat());
         WriteLighting(world, environment, cameraEntity, lens);
         var blur = capturing is null && !_stereo && through is null && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
+        WorkInTurns.MayPause();
         TracePaths(paths, world, scene, environment);
         _lensEffects.Prepare(effects, _lights, _camera);
         // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.

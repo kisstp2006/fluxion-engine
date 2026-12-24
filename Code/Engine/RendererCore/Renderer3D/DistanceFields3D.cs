@@ -141,10 +141,12 @@ internal sealed class DistanceFields3D : IDisposable
         Array.Fill(noOne, -1f);
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
+            WorkInTurns.MayPause();
             Distances[cascade] = device.CreateTexture(new TextureDesc
             {
                 Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = Format.R16Float, Usage = Usage.Sampled | Usage.Storage,
             }, MemoryMarshal.AsBytes(far.AsSpan()), $"3D distance field {cascade}");
+            WorkInTurns.MayPause();
             Owners[cascade] = device.CreateTexture(new TextureDesc
             {
                 Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = Format.R32Float, Usage = Usage.Sampled | Usage.Storage,
@@ -154,6 +156,7 @@ internal sealed class DistanceFields3D : IDisposable
             _jobOf[cascade] = new int[BricksPerCascade];
             Array.Fill(_jobOf[cascade], -1);
         }
+        WorkInTurns.MayPause();
         (MeshDistances, MeshSurfaces) = MakeAtlases(_atlasDepth);
         Instances = new GpuList<GpuFieldInstance>(device, "3D field instances", FirstInstances);
         MeshFields = new GpuList<GpuMeshField>(device, "3D mesh fields", 256);

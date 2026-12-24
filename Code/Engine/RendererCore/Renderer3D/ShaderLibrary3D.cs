@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Collections.Concurrent;
 using System.Text;
+using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
 
@@ -224,6 +225,7 @@ internal sealed class ShaderLibrary3D(Device device)
     public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures, string? surfaces = null,
                                                                      bool depthOnly = false, HlslOptimization optimization = HlslOptimization.Full)
     {
+        WorkInTurns.MayPause();
         Asked?.Invoke(device.Backend, new Variant(name, features, surfaces, depthOnly));
         var module = Compile(device.Backend, device.ShaderCache, name, features, surfaces, depthOnly);
         return (device.CreateShader(SourcesOf(module, name, optimization)), module);
