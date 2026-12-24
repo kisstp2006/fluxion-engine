@@ -114,7 +114,7 @@ internal static class BlendTrees
         for (var index = 0; index < points.Length; index++)
         {
             if (index == middle) continue;
-            var turn = Wrapped(MathF.Atan2(points[index].Y, points[index].X) - angle);
+            var turn = Angles.Wrapped(MathF.Atan2(points[index].Y, points[index].X) - angle);
             if (turn <= 0 && -turn < leastBefore)
             {
                 leastBefore = -turn;
@@ -215,11 +215,4 @@ internal static class BlendTrees
 
     /// <summary>The angle from <paramref name="from"/> to <paramref name="to"/>, between minus and plus half a turn.</summary>
     private static float SignedAngle(Vector2 from, Vector2 to) => MathF.Atan2(from.X * to.Y - from.Y * to.X, Vector2.Dot(from, to));
-
-    private static float Wrapped(float angle)
-    {
-        while (angle > MathF.PI) angle -= 2 * MathF.PI;
-        while (angle < -MathF.PI) angle += 2 * MathF.PI;
-        return angle;
-    }
 }
