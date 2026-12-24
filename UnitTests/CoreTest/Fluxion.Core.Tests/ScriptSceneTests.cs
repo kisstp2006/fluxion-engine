@@ -282,10 +282,9 @@ internal static partial class Program
             var count = world.Entities.Count;
             var scripts = world.Module<Scripts>().Count;
             var wrong = $$"""{ "fluxion_scene": 3, "entities": [ { "name": "w" }, { "scripts": [ { "type": "{{GuardType}}", "Health": "lots" } ] } ] }""";
-            var failure = Catch<SceneException>(() => Scene.Load(world, Encoding.UTF8.GetBytes(wrong), source: "wrong.json"));
-            Check(failure?.Message.Contains("wrong.json: /entities/1/scripts/0/Health: expected a 32-bit whole number") == true,
-                  "a wrong value is said, where: " + failure?.Message);
-            Check(world.Entities.Count == count && world.Module<Scripts>().Count == scripts, "and the world is as it was");
+            var errors = Log.ErrorCount;
+            Scene.Load(world, Encoding.UTF8.GetBytes(wrong), source: "wrong.json");
+            Check(world.Entities.Count == count + 2 && world.Module<Scripts>().Count == scripts + 1 && Log.ErrorCount == errors + 1, "a scene with a wrong value in a script opens, and that is said");
             Check(Throws<SceneException>(() => Scene.Load(world, """{ "fluxion_scene": 3, "entities": [ { "scripts": [ { "Health": 1 } ] } ] }"""u8)),
                   "a script that says no type");
         }

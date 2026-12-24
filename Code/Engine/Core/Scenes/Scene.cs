@@ -22,7 +22,8 @@ public sealed class SceneLoadOptions
     public ResourceManager? Resources { get; init; }
     /// <summary>Takes each fault of the scene, which then opens with the rest of it right: a wrong value leaves its field
     /// as it was, and an instance whose scene cannot be read is an empty entity in its place. Only what is no scene at all
-    /// is thrown. Null, as a game has it: the first fault is thrown, and the world is left as it was.</summary>
+    /// is thrown. Null, as a game has it: a script's field with a wrong value has what it has without it, a script whose constructor throws is not
+    /// there, and the log says so once; any other fault is thrown, and the world is left as it was.</summary>
     public ICollection<SceneProblem>? Problems { get; init; }
     /// <summary>Runs none of the game's code: no script is made, and no component of code that can be unloaded is put on.
     /// Their text is kept, in order, and written back; whether the game has them is not asked.</summary>
@@ -101,6 +102,7 @@ public static class Scene
     internal const string ChangesKey = "changes";
     internal const string PathKey = "path";
     internal const string DeletedKey = "deleted";
+    internal const string ConnectionsKey = "connections";
     internal const string LayerKey = "SceneLayer";
     internal const string LayerSceneKey = "scene";
     internal const string ScriptsKey = "scripts";
@@ -181,11 +183,17 @@ public sealed class SceneKept : WorldModule
     private readonly Dictionary<EntityId, List<string>> _lostChanges = [];
     private readonly Dictionary<(EntityId Instance, string Key), string> _asRead = [];
     private readonly Dictionary<EntityId, Fluxion.Id.Uuid> _lostParents = [];
+    private readonly HashSet<string> _said = [];
+    private readonly List<string> _oldConnections = [];
+    private readonly HashSet<string> _saidOld = [];
 
     /// <summary>The keys of an instance that say what differs from its file.</summary>
     internal static readonly string[] InstanceKeys = [Scene.RemovedKey, Scene.RemovedGroupsKey, Scene.ChangesKey];
 
     protected override void Initialize() { }
+
+    /// <summary>Whether a fault of a scene was not said in this world yet.</summary>
+    internal bool IsNews(string fault) => _said.Add(fault);
 
     /// <summary>Whether a scene was read into the world without the game's code, and so what is kept of it is text.</summary>
     internal bool WithoutCode { get; set; }
@@ -300,6 +308,17 @@ public sealed class SceneKept : WorldModule
     internal void KeepAsRead(EntityId instance, string key, string json) => _asRead[(instance, key)] = json;
 
     internal string? AsRead(EntityId instance, string key) => _asRead.GetValueOrDefault((instance, key));
+
+    /// <summary>What an older scene listed beside its entities, each as its JSON.</summary>
+    internal IReadOnlyList<string> OldConnections => _oldConnections;
+
+    internal void KeepOldConnection(string json)
+    {
+        if (!_oldConnections.Contains(json)) _oldConnections.Add(json);
+    }
+
+    /// <summary>Whether nothing was said yet of what is old in the scene from <paramref name="source"/>.</summary>
+    internal bool IsNewToSay(string source) => _saidOld.Add(source);
 
     /// <summary>Keeps what an entity hung from that is not there, such as a part of an instance whose file is missing.</summary>
     internal void KeepParent(EntityId entity, Fluxion.Id.Uuid parent) => _lostParents[entity] = parent;

@@ -10,7 +10,7 @@ namespace Fluxion.Core.Assets;
 public static class AssetFiles
 {
     /// <summary>The endings of what lies beside an asset, belongs to it and goes where it goes.</summary>
-    public static IReadOnlyList<string> Beside { get; } = [AssetDatabase.UidExtension, ".import"];
+    public static IReadOnlyList<string> Beside { get; } = [AssetDatabase.UidExtension, ImportFile.Extension];
     /// <summary>A copy of a folder is made under a hidden name first, so that nobody sees half of it.</summary>
     private const string Unfinished = ".unfinished-";
 

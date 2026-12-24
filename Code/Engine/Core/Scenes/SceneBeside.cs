@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text.Json;
+using Fluxion.Core.World;
 using Fluxion.Ecs;
 
 namespace Fluxion.Core.Scenes;
@@ -10,7 +11,7 @@ namespace Fluxion.Core.Scenes;
 public abstract class SceneBeside(string key)
 {
     private static readonly Lock Guard = new();
-    private static SceneBeside[] _all = [];
+    private static SceneBeside[] _all = [new ConnectionsInScenes()];
 
     public string Key { get; } = key;
 
@@ -19,6 +20,9 @@ public abstract class SceneBeside(string key)
 
     /// <summary>Reads the key's value, from the token <paramref name="json"/> is at to the one it ends at.</summary>
     public abstract void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json);
+
+    /// <summary>Lets go of all it holds of the entity: an instance is without what its own scene gave it, or a layer goes.</summary>
+    public abstract void TakeOff(GameWorld world, EntityId entity);
 
     /// <summary>Reads only some of the value's fields, as after a brush changed a few chunks of a large tile map; the others stay as
     /// they are.</summary>

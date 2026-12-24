@@ -340,6 +340,12 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [{ "uuid": "22222222-2222-4222-8222-222222222222", "name": "other map", "instance": "res://level.json", {{Cells("2,0")}} }] }"""), new SceneLoadOptions { Files = application.Files, Resources = application.Resources });
     var map = world.FindByName("other map");
     Check(map.TileAt(33, 1).Has(TileFlags.Present) && map.TileAt(1, 1).IsEmpty, "an instance has its own tiles and no more");
+
+    // One that has the tiles of its scene taken off has none, and says so when it is saved.
+    Scene.Load(world, Encoding.UTF8.GetBytes("""{ "fluxion_scene": 3, "entities": [{ "uuid": "33333333-3333-4333-8333-333333333333", "name": "bare map", "instance": "res://level.json", "removed": ["cells"] }] }"""), new SceneLoadOptions { Files = application.Files, Resources = application.Resources });
+    Check(world.FindByName("bare map").TileAt(1, 1).IsEmpty, "an instance's tiles are taken off");
+    var bare = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources, Indent = 0 }));
+    Check(bare.Contains("\"removed\":[\"cells\"]"), "and are still when it is saved: " + bare);
 }
 
 // ---- What a 2D scene names ---------------------------------------------------------------------

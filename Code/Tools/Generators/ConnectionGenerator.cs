@@ -121,12 +121,12 @@ public sealed class ConnectionGenerator : IIncrementalGenerator
         return null;
     }
 
-    /// <summary>As the API's, and beside those a text, and no entity.</summary>
+    /// <summary>As the API's, and beside those a text, and 0 for no entity and for a struct with nothing in it.</summary>
     private static string? DefaultOf(IParameterSymbol parameter, string type) =>
         !parameter.HasExplicitDefaultValue ? null
         : parameter.ExplicitDefaultValue is string text ? Literal(text)
         : type == "text" ? "\"\""
-        : type == Handle ? "0UL"
+        : parameter.ExplicitDefaultValue is null ? "0UL"
         : ApiGenerator.DefaultOf(parameter);
 
     /// <summary>The code of a script's list of what a scene may have called: its marked methods, its own before its base's.</summary>
