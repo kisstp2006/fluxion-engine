@@ -428,6 +428,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     }
 
     /// <summary>What a shape is made from: the collider, the links from its body down to it composed, and its sprite.</summary>
+    [SkipLocalsInit] // Only the links written are read.
     private bool TryInputs(EntityId entity, in Transform2D place, in Collider2D collider, EntityId owner, out Inputs inputs)
     {
         inputs = default;
