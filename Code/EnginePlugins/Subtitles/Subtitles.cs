@@ -131,13 +131,13 @@ public sealed class Subtitles : WorldModule
         return _application.Resources.Get(words);
     }
 
-    internal unsafe void Draw(Ui ui)
+    internal unsafe void Draw(Ui ui, ushort leastFontSize)
     {
         if (!Draws || _lines.Count == 0) return;
         // The first element of a frame is the whole interface's ground, over which the others stand. Where nothing else has laid one,
         // this is it; after another it is nothing.
         ui.Empty(new Declaration { Width = Sizing.Grow(), Height = Sizing.Grow(), Passthrough = true });
-        var size = (ushort)MathF.Round(_settings.FontSize * PlayerSize);
+        var size = Math.Max((ushort)MathF.Round(_settings.FontSize * PlayerSize), leastFontSize);
         var floating = new Floating
         {
             Attach = Attach.Root, ZIndex = Over, Offset = new(0, -_settings.FromBottom),
@@ -188,6 +188,6 @@ internal sealed class ShowSubtitles : GameSystem
     {
         var subtitles = World.Module<Subtitles>();
         subtitles.Listen();
-        if (World.TryGetModule<Interface>(out var layer) && layer.Ui is { } ui) subtitles.Draw(ui);
+        if (World.TryGetModule<Interface>(out var layer) && layer.Ui is { } ui) subtitles.Draw(ui, layer.LeastFontSize);
     }
 }

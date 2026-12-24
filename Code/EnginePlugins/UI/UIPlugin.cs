@@ -80,6 +80,10 @@ public sealed class Interface : WorldModule
 
     internal static float ScaleOfPlayer(bool inHeadset) => (inHeadset ? SavedHeadsetScale : SavedScale).Value;
 
+    /// <summary>The smallest letters are to be now: <see cref="UISettings.LeastHeadsetFontSize"/> while a headset shows the game,
+    /// and else nought. Controls keep to it by themselves, and what lays itself out on <see cref="Ui"/> asks.</summary>
+    public ushort LeastFontSize => Service?.LeastFontSize ?? 0;
+
     /// <summary>Whether the pointer is over the interface, rather than the game behind it: a game's click there is
     /// the interface's.</summary>
     public bool WantsPointer => Service?.Ui.WantsPointer() ?? false;
@@ -217,7 +221,7 @@ public sealed class UserInterface : GameService
         }
     }
 
-    private ushort _leastFontSize;
+    internal ushort LeastFontSize { get; private set; }
     /// <summary>How many pixels one unit of the interface is.</summary>
     internal float Scale => _scale;
 
@@ -236,7 +240,7 @@ public sealed class UserInterface : GameService
         var inHeadset = _application.Graphics?.Flat is not null;
         var scale = (_settings.Scale > 0 ? _settings.Scale : 1) * Interface.ScaleOfPlayer(inHeadset);
         if (inHeadset && _settings.HeadsetScale > 0) scale *= _settings.HeadsetScale;
-        _leastFontSize = inHeadset ? _settings.LeastHeadsetFontSize : (ushort)0;
+        LeastFontSize = inHeadset ? _settings.LeastHeadsetFontSize : (ushort)0;
         var (width, height) = SurfaceSize();
         var surface = Surface.Of(width, height, scale);
         if (_application.Window is { } window)
@@ -281,7 +285,7 @@ public sealed class UserInterface : GameService
         _frameOpen = true;
         _activeControls?.Process(Ui, seconds);
         _worldInterfaces?.Update(seconds, Ui);
-        if (_activeControls is not null) (_activeControls.ViewPicture, _activeControls.CanDraw, _activeControls.LeastFontSize) = (_viewPicture, _canDraw, _leastFontSize);
+        if (_activeControls is not null) (_activeControls.ViewPicture, _activeControls.CanDraw, _activeControls.LeastFontSize) = (_viewPicture, _canDraw, LeastFontSize);
         // What is over the interface, or typed into a field, is the interface's: the game's unhandled input is not.
         input.PointerHandled |= Ui.WantsPointer();
         input.KeyboardHandled |= Ui.WantsKeyboard();
