@@ -18,8 +18,9 @@ internal sealed record PictureFile(string Path, DecodedImage Picture, PictureImp
 // Pictures whose files changed, read again and exchanged under the ids they have.
 public sealed partial class Textures2D : IReloader
 {
-    /// <summary>How much of a picture goes to the graphics card at a time: about a millisecond's worth.</summary>
-    private const int BytesAtATime = 4 << 20;
+    /// <summary>How much of a picture goes to the graphics card in a frame: about a millisecond's worth. With more, the
+    /// frame could come to wait for the card.</summary>
+    private const int BytesAFrame = 4 << 20;
     private int _reloads;
 
     IEnumerable<string> IReloader.Files
@@ -89,17 +90,14 @@ public sealed partial class Textures2D : IReloader
             {
                 _made = device.CreateTexture(DescOf(width, height), label: path);
                 _rowsWritten = 0;
+                // Room for a large one takes its own time.
+                if (Stopwatch.GetTimestamp() >= until) return false;
             }
             var rowBytes = (int)width * BytesPerPixel;
-            var rowsAtATime = (uint)Math.Max(BytesAtATime / rowBytes, 1);
-            while (_rowsWritten < height)
-            {
-                var rows = Math.Min(rowsAtATime, height - _rowsWritten);
-                device.WriteTexture(_made, picture.Pixels.AsSpan((int)_rowsWritten * rowBytes, (int)rows * rowBytes), new TextureRegion(0, 0, _rowsWritten, 0, width, rows, 1));
-                _rowsWritten += rows;
-                if (_rowsWritten < height && Stopwatch.GetTimestamp() >= until) return false;
-            }
-            return true;
+            var rows = Math.Min((uint)Math.Max(BytesAFrame / rowBytes, 1), height - _rowsWritten);
+            device.WriteTexture(_made, picture.Pixels.AsSpan((int)_rowsWritten * rowBytes, (int)rows * rowBytes), new TextureRegion(0, 0, _rowsWritten, 0, width, rows, 1));
+            _rowsWritten += rows;
+            return _rowsWritten == height;
         }
 
         public override void LetGo()
