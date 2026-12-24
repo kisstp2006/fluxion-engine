@@ -57,16 +57,21 @@ vec4 surface_kept(vec3 here) {
     return vec4(gi_surface_roughness, gi_surface_glows != 0u ? -along : along, 0.0, 1.0);
 }
 
+// How far a pixel has moved since the frame before, on the screen, from its places in both, for the debug view of it.
+vec2 moved_on_screen(vec4 now, vec4 before) {
+    return compiled(debug_views) ? (now.xy / now.w - before.xy / before.w) * vec2(0.5, -0.5) : vec2(0.0);
+}
+
 vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {
     vec4 result = vec4(0.0);
     gi_surface_roughness = 1.0;
     gi_surface_glows = 0u;
     walk_hidden_too = 0u;
-    if (debug_view == view_none || debug_view == view_exposure) {
+    if (!compiled(debug_views) || debug_view == view_none || debug_view == view_exposure) {
         toon_character = (number >> character_shift) & character_bits;
         gi_on_screen = 1u;
         result = subsurface_split(lit_pixel(here, vertex_normal, axis_u, picture_place, chosen, back_face, pixel), pixel);
-        if (debug_view == view_exposure) {
+        if (compiled(debug_views) && debug_view == view_exposure) {
             // How far each pixel is from the middle grey exposure aims at, a colour a stop.
             float luminance = luminance_of(result.rgb);
             float stops = log2(max(luminance, least_squared) / 0.18);

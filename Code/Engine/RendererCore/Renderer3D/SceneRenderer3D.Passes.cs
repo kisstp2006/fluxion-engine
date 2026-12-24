@@ -384,6 +384,7 @@ public sealed partial class SceneRenderer3D
         list.BeginPass(ShadeTarget());
         list.SetViewport(new Viewport(0, 0, _width, _height));
         if (overdraw) DrawSurfaces(list, _overdraw, GpuConstants.ShadesAll);
+        else if (_debugView != DebugView3D.None) DrawSurfaces(list, _viewed, GpuConstants.ShadesAll);
         else
         {
             var plain = _lit.Plain.For(_frameHasExtras);

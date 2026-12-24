@@ -15,7 +15,7 @@
 // the toon passes timed alone; with "particlesbench [backend] [low]", 100 000 particles timed; with "mergebench [backend]", the grid as instances and merged; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
 // written beside it; with "fog [backend] [low] [part]", the fog alone, on the low-power GPU after "low", or one part of
 // it. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
-// its cost at 1080p. With "xrbench [backend]", both eyes through the simulated headset at the VR preset, timed in Sponza
+// its cost at 1080p. With "windowbench [hall|room]", whole frames in a window of their own. With "xrbench [backend]", both eyes through the simulated headset at the VR preset, timed in Sponza
 // and Bistro at a Quest 2's and a Quest 3's eye size. With "quick", every group on the first GPU of each backend along
 // its compute path alone; FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
 using System.Diagnostics;
@@ -194,6 +194,12 @@ if (mode == "gibench")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         GiBench.Run(gpu, files, path, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
+    return;
+}
+if (mode == "windowbench")
+{
+    // Whole frames in a window that does not wait for the screen: of a hall, of a room, or of the one named.
+    WindowBench.Run(files, folder, args.Length > 1 ? args[1] : null);
     return;
 }
 if (mode == "composebench")
