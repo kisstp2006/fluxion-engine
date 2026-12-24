@@ -48,6 +48,32 @@ static class Shadows
         CutOut(graphics, files, path, check);
         foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Hard]) RoundBall(graphics, files, path, check, filter);
         RoundInShade(graphics, files, path, check);
+        CastersFollowed(graphics, files, path, check);
+    }
+
+    /// <summary>What moves is drawn into the shadows as moving, also where another world with more in it, all of it moving,
+    /// was drawn before.</summary>
+    private static void CastersFollowed(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Many = 64, Few = 4;
+        using var stage = new Stage(graphics, files, path);
+        using var crowded = new GameWorld();
+        var box = MeshInstance3D.Of(stage.Mesh("box", Mesh3D.Box(Vector3.One)));
+        for (var at = 0; at < Many; at++) crowded.Spawn(Transform3D.At(at, 0, 0), box);
+        for (var at = 0; at < Few; at++) stage.World.Spawn(Transform3D.At(at, 0, 0), box);
+        var scene = stage.Renderer.Scene;
+        var casters = new ShadowCasters();
+        void Next(GameWorld world)
+        {
+            scene.Gather(world, 1);
+            casters.Update(scene);
+        }
+        Next(crowded);
+        for (var frame = 0; frame <= ShadowCasters.StillAfterFrames; frame++) Next(stage.World);
+        check(casters.Moving.Count == 0, $"{path}: what stands still long enough is not among what moves ({casters.Moving.Count})");
+        for (var at = 0; at < Many; at++) stage.World.Spawn(Transform3D.At(at, 2, 0), box);
+        Next(stage.World);
+        check(casters.Moving.Count == Many, $"{path}: what came is among what moves ({casters.Moving.Count} of {Many})");
     }
 
     /// <summary>A stage lit only by its lights, its camera at <paramref name="from"/> looking at <paramref name="at"/>,

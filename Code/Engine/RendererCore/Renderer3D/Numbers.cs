@@ -41,6 +41,8 @@ internal static class SlotBits
 
     public static bool Has(this ulong[] words, int slot) => (words[slot / LongBits] >> (slot % LongBits) & 1) != 0;
 
+    public static bool Has(this uint[] words, int slot) => (words[slot / IntBits] >> (slot % IntBits) & 1) != 0;
+
     /// <summary>The slots whose bit is on, in order.</summary>
     public static OnSlots On(this ulong[] words) => new(words);
 
