@@ -364,6 +364,14 @@ internal sealed class DistanceFields3D : IDisposable
     {
         var remade = false;
         if (HoldMade) return remade;
+        if (SceneRenderer3D.Repeatable && !_made.IsEmpty)
+        {
+            // Threads end in any order, and a field's place in the atlas is the order it came in: all together, by their meshes.
+            if (_made.Count < _pending) return remade;
+            var inOrder = _made.OrderBy(made => made.Of.Index).ToArray();
+            _made.Clear();
+            foreach (var made in inOrder) _made.Enqueue(made);
+        }
         while (_made.TryDequeue(out var made))
         {
             _pending--;
