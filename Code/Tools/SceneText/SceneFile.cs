@@ -78,6 +78,31 @@ public sealed class SceneFile
         }
     }
 
+    /// <summary>A scene of only these entities, or of all, in which each has its key for a UUID: what a world is made from in
+    /// which entities go by their keys. Nothing else is another, but it is not the text to save.</summary>
+    public byte[] ToLoad(IEnumerable<SceneEntity>? entities = null)
+    {
+        var bytes = new List<byte>(Head.Text.Length + End.Text.Length);
+        bytes.AddRange(Head.Text.Span);
+        if (!HasList) return ToBytes();
+        var rewriter = new SceneRewriter(NewLine);
+        var isFirst = true;
+        foreach (var entity in entities ?? _entities)
+        {
+            if (!isFirst) bytes.Add((byte)',');
+            isFirst = false;
+            bytes.AddRange(ToLoad(entity, rewriter).Span);
+        }
+        bytes.AddRange(End.Text.Span[SceneGaps.LengthOf(End.Text.Span)..]);
+        return [.. bytes];
+    }
+
+    /// <summary>The object of one entity with its key for a UUID.</summary>
+    public ReadOnlyMemory<byte> ToLoad(SceneEntity entity) => ToLoad(entity, new SceneRewriter(NewLine));
+
+    private static ReadOnlyMemory<byte> ToLoad(SceneEntity entity, SceneRewriter rewriter) => entity.Uuid == entity.Key ? entity.Object
+        : rewriter.Set(entity.Object.ToArray(), 0, SceneSyntax.Uuid, Encoding.UTF8.GetBytes($"\"{entity.Key}\""));
+
     public SceneEntity? Find(Guid key) => key == HeadKey || key == EndKey ? null : _byKey.GetValueOrDefault(key);
 
     /// <summary>The entities of a name, or of the end of a path of names: <c>Room/Lamp</c> is each Lamp that hangs from

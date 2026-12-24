@@ -27,6 +27,9 @@ public sealed class SceneLoadOptions
     /// <summary>Runs none of the game's code: no script is made, and no component of code that can be unloaded is put on.
     /// Their text is kept, in order, and written back; whether the game has them is not asked.</summary>
     public bool WithoutCode { get; init; }
+    /// <summary>Takes the ids an old scene gives the paths in it, and gives them to what is read later: an editor keeps one with
+    /// an open scene for <see cref="Scene.Follow"/> and for the entities it adds.</summary>
+    public Dictionary<string, Assets.AssetId>? AssetsByPath { get; init; }
 }
 
 /// <summary>How a scene is written.</summary>
@@ -104,6 +107,20 @@ public static class Scene
         return Load(world, bytes, new SceneLoadOptions { Files = files, Resources = resources, Parent = parent }, path);
     }
 
+    /// <summary>Has an entity of a scene opened <see cref="SceneLoadOptions.WithoutCode"/> follow a change of its text without
+    /// anything being made anew: only the keys whose values differ are read, and what is no longer said goes. It keeps its
+    /// place among its siblings, unless it hangs from another parent, where it comes last.</summary>
+    /// <param name="before">The entity's object as it was read last; empty to read all of it again, as when what it points at
+    /// was made anew.</param>
+    /// <param name="index">Its place in the scene's list, which problems are said with.</param>
+    /// <returns>The keys that were read or taken away; null where nothing was done because the entity has to be made anew, as
+    /// when an instance no longer says a value that its own scene then gives again.</returns>
+    public static IReadOnlyList<string>? Follow(GameWorld world, EntityId entity, ReadOnlySpan<byte> before, ReadOnlySpan<byte> now, SceneLoadOptions options, int index = 0)
+    {
+        if (!options.WithoutCode) throw new ArgumentException("only a scene opened without its code can follow its text", nameof(options));
+        return SceneReader.Follow(world, entity, before, now, options, index);
+    }
+
     /// <summary>The world, or a branch of it, as a scene's JSON.</summary>
     public static byte[] Save(GameWorld world, SceneSaveOptions? options = null)
     {
@@ -135,8 +152,8 @@ public sealed class SceneKept : WorldModule
         if (!_unknown.TryGetValue(entity, out var kept)) _unknown[entity] = kept = [];
         var at = kept.FindIndex(held => held.Key == key);
         if (at >= 0 && over) json = SceneText.Over(kept[at].Value, json);
-        if (at >= 0) kept.RemoveAt(at);
-        kept.Add(new(key, json));
+        if (at >= 0) kept[at] = new(key, json);
+        else kept.Add(new(key, json));
     }
 
     /// <summary>Forgets a component's text: an instance is without what its own scene gave it.</summary>
@@ -144,6 +161,8 @@ public sealed class SceneKept : WorldModule
     {
         if (_unknown.TryGetValue(entity, out var kept)) kept.RemoveAll(held => held.Key == key);
     }
+
+    internal void DropScripts(EntityId entity) => _unknownScripts.Remove(entity);
 
     /// <summary>Keeps a script's text. An instance's is given over the first of its type its own scene has that is not
     /// among <paramref name="given"/>, the places of those already given.</summary>

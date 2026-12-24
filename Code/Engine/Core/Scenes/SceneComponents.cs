@@ -53,6 +53,8 @@ public abstract class SceneComponent(string name, Type type)
     /// <summary>Writes every field at its default, as an object.</summary>
     internal abstract void WriteDefaults(SceneWriter writer);
     internal abstract void Remove(Ecs.World world, EntityId entity);
+    /// <summary>Whether some of its fields are kept outside of it (<see cref="SceneComponentMembers{T}"/>).</summary>
+    internal abstract bool HasMembersBeside { get; }
 }
 
 internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write, SceneField[] fields)
@@ -84,17 +86,17 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
         var world = reader.World.Entities;
         var value = _defaults;
         var held = false;
-        if (overriding)
+        if (overriding || reader.ReadsAgain)
         {
             ref var existing = ref world.FindEvenDisabled<T>(entity);
             if (!Unsafe.IsNullRef(ref existing))
             {
-                value = existing;
+                if (overriding) value = existing;
                 held = true;
             }
         }
         var wasOn = !held || !world.IsDisabled<T>(entity);
-        var on = wasOn;
+        var on = wasOn || !overriding;
         while (SceneReader.NextField(ref json))
         {
             if (!reader.ListsProblems)
@@ -151,6 +153,8 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
         SceneComponentMembers<T>.Write?.Invoke(writer, EntityId.None);
         writer.Json.WriteEndObject();
     }
+
+    internal override bool HasMembersBeside => SceneComponentMembers<T>.Read is not null;
 
     internal override void Remove(Ecs.World world, EntityId entity)
     {

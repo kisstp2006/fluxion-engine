@@ -41,6 +41,23 @@ public sealed class SceneEntity
         SceneSyntax.TryFind(_text.Span, Read().Start, SceneSyntax.Split(path), out var found)
             ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
 
+    /// <summary>Its object as the file has it, <c>{ … }</c>. The same piece of memory is given until it is changed.</summary>
+    public ReadOnlyMemory<byte> Object => _text[Read().Start..];
+
+    /// <summary>Whether a value somewhere in it is one of these UUIDs, its own and its parent's left out.</summary>
+    public bool Names(IReadOnlySet<Guid> uuids)
+    {
+        var json = new Utf8JsonReader(Body, SceneSyntax.Reading);
+        var isOfEntity = false;
+        while (json.Read())
+        {
+            if (json.TokenType == JsonTokenType.PropertyName)
+                isOfEntity = json.CurrentDepth == 1 && (SceneSyntax.IsText(ref json, SceneSyntax.Uuid) || SceneSyntax.IsText(ref json, SceneSyntax.Parent));
+            else if (!isOfEntity && SceneSyntax.UuidOf(ref json) is { } uuid && uuids.Contains(uuid)) return true;
+        }
+        return false;
+    }
+
     /// <summary>The gap before the entity and then its object.</summary>
     internal ReadOnlyMemory<byte> Text
     {

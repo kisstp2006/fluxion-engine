@@ -262,6 +262,18 @@ public sealed class GraphicsDevice : IDisposable
         return graphics;
     }
 
+    /// <summary>One that draws with the GPU of <paramref name="host"/> beside it, with layers and pictures of its own and without
+    /// a place in the host's frame: for a game that is a guest in another program's window. The host outlives it.</summary>
+    public static GraphicsDevice Beside(GraphicsDevice host, uint width, uint height)
+    {
+        var graphics = new GraphicsDevice(host.Device, width, height) { _isGuest = true };
+        graphics.MakeOffscreen();
+        return graphics;
+    }
+
+    /// <summary>Whether the GPU belongs to another one of these.</summary>
+    private bool _isGuest;
+
     private void MakeOffscreen()
     {
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
@@ -554,7 +566,7 @@ public sealed class GraphicsDevice : IDisposable
         }
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
         if (!_surface.IsNone) Device.Destroy(_surface);
-        Device.Dispose();
+        if (!_isGuest) Device.Dispose();
         _glContext?.Dispose();
     }
 }

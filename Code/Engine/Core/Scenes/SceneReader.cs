@@ -33,7 +33,7 @@ public sealed class SceneException(string message) : FormatException(message)
 /// its UUID, its parent and the scene it is an instance of; then, once every entity is made, each entity from where it
 /// starts, so that a reference to one further on finds it. A value is read from the token it starts at, and leaves the
 /// reader at the token it ends at.</remarks>
-public sealed class SceneReader
+public sealed partial class SceneReader
 {
     private const string EntitiesKey = "entities";
     private const string AssetsKey = "assets";
@@ -47,7 +47,7 @@ public sealed class SceneReader
     private readonly string _source;
     private readonly List<EntityId> _spawned;
     private readonly HashSet<string> _within;
-    private readonly Dictionary<string, AssetId> _assetsByPath = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AssetId> _assetsByPath;
     private readonly Dictionary<Uuid, EntityId> _byFileUuid = [];
     /// <summary>The script types this scene named, last first, each with its name as the scene has it: a scene names
     /// few, many times each.</summary>
@@ -82,6 +82,7 @@ public sealed class SceneReader
         _within = within;
         _problems = options.Problems;
         _isInside = within.Count > 1;
+        _assetsByPath = !_isInside && options.AssetsByPath is { } kept ? kept : new(StringComparer.Ordinal);
     }
 
     public GameWorld World { get; }
