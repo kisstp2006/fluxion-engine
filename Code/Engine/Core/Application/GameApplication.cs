@@ -11,6 +11,7 @@ using Fluxion.Core.Input;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 using Fluxion.Platform;
@@ -61,6 +62,7 @@ public class GameApplication : IDisposable
         // The plugins start last, so their services find the window and the GPU.
         try
         {
+            WorkInTurns.MayPause();
             if (options.Supervised) Supervise();
             if (options.Supervisor is { } supervisor) Log.AddWriter(_supervisor = new SupervisorLink(supervisor, _commands.Enqueue, SupervisorGone));
             SettingsProblems = IsGuest ? [] : [.. CVars.LoadFrom(Files), .. Input.Actions.Player.LoadFrom(Files)];
@@ -110,6 +112,7 @@ public class GameApplication : IDisposable
                 Graphics.AddLayer(_diagnostics);
             }
             unreadable?.Throw();
+            WorkInTurns.MayPause();
             using (Log.Group("Plugins"))
             {
                 Plugins.Start(project, this, EngineVersion, options.Plugins, options.PluginProblems);
