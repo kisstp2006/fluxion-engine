@@ -33,5 +33,24 @@ internal static partial class Program
         var failing = BackgroundWork.Run(() => throw new InvalidOperationException("on purpose"));
         Check(SpinWait.SpinUntil(() => failing.IsCompleted, WaitedMilliseconds) && failing.IsFaulted && BackgroundWork.Run(() => Items).Result == Items,
               "work that fails says so and stops nothing else");
+
+        // Other programs that keep every core busy, as a compiler does: threads of this one stand for them.
+        const int Steps = 200_000_000;
+        var isBusy = true;
+        var programs = Enumerable.Range(0, Environment.ProcessorCount * 2).Select(_ => new Thread(() => { while (Volatile.Read(ref isBusy)) Thread.SpinWait(Items); }) { IsBackground = true }).ToArray();
+        foreach (var other in programs) other.Start();
+        var beside = BackgroundWork.Run(() =>
+        {
+            var sum = 0u;
+            for (var step = 0u; step < Steps; step++) sum = sum * 31 + step;
+            return sum;
+        });
+        var began = Environment.TickCount64;
+        var isDone = SpinWait.SpinUntil(() => beside.IsCompleted, WaitedMilliseconds);
+        GC.Collect(0);
+        Console.WriteLine($"      done after {Environment.TickCount64 - began} ms with a halt while every core is busy with something else");
+        Volatile.Write(ref isBusy, false);
+        foreach (var other in programs) other.Join();
+        Check(isDone, "it goes on while other programs keep every core busy");
     }
 }
