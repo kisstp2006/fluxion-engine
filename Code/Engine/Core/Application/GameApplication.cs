@@ -213,8 +213,6 @@ public class GameApplication : IDisposable
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
         Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
-        Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
-        Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
         _frameLimit = options.FrameLimit;
         var root = options.ProjectRoot ?? GameApplicationOptions.FindProjectRoot();
         using var project = ReadProject(root, out var unreadable);
@@ -667,21 +665,6 @@ public class GameApplication : IDisposable
     private readonly FramePacer _pacer = new();
     private long _frameDue;
     private const int MinimizedWaitMilliseconds = 100;
-
-    /// <summary>The state does not run, whatever it is, and the last picture stays: how the program that plays the game pauses
-    /// it. A game that pauses itself uses <see cref="GameWorld.Paused"/>.</summary>
-    public bool IsHeld
-    {
-        get;
-        set
-        {
-            // The time it was held is not a frame.
-            if (field && !value) State?.WorldIfActive?.Time.Restart();
-            field = value;
-        }
-    }
-
-    private bool _runsOne;
 
     /// <summary>The state does not run, whatever it is, and the last picture stays: how the program that plays the game pauses
     /// it. A game that pauses itself uses <see cref="GameWorld.Paused"/>.</summary>
