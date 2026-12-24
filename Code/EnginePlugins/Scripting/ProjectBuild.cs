@@ -46,6 +46,10 @@ public static partial class ProjectBuild
     [GeneratedRegex(@"^\s*(?<where>.*?) ?: (?<severity>error|warning)(?: (?<code>[A-Za-z]*(?<number>\d+))| ): (?<message>.*?)(?: \[[^\]]+\])?$")]
     private static partial Regex OtherDiagnostic();
 
+    /// <summary>One project after the other in one program: MSBuild else starts one for each processor, which on a busy
+    /// computer takes many times longer than to find that the engine's few projects are built already.</summary>
+    private const string OneAfterTheOther = "-m:1";
+
     /// <summary>Builds <paramref name="project"/>, a <c>.csproj</c>, in its Debug configuration, with what it
     /// references. <paramref name="restore"/> false skips the package restore, for a rebuild whose project file has
     /// not changed.</summary>
@@ -65,17 +69,17 @@ public static partial class ProjectBuild
         return (Read(project, output, succeeded), referenced.Succeeded ? referenced : null);
     }
 
-    /// <summary>Has MSBuild write what the compilers of a game's project and of the project it references are given,
-    /// without compiling them, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
+    /// <summary>Has MSBuild build a game's program and write what the compilers of its project and of the project it references
+    /// are given, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
     /// or writes. The engine's projects are built as in any build, in the configuration the game is
     /// played in: an engine that is built already is not built once more. It ends with this program, and its compiler serves
-    /// no other build, which would lose it then. It builds one project after the other in one program: MSBuild else starts
-    /// one for each processor, which takes longer than so few projects do. It has the priority of any program: with a lower
+    /// no other build, which would lose it then. It has the priority of any program: with a lower
     /// one a busy computer never comes to it. Gives what it said.</summary>
-    internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) WriteInputs(string project, string codeFolder)
+    /// <param name="inputsAlone">Writes only what the compilers are given and runs none, for code that does not compile.</param>
+    internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) BuildInto(string codeFolder, string project, bool inputsAlone)
     {
         var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
-        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, "-t:Compile", "-p:Configuration=Release", "-nodeReuse:false", "-m:1", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
+        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, inputsAlone ? "-t:Compile" : "-t:Build", inputsAlone ? "-p:FluxionInputsAlone=true" : "-p:CopyRetryCount=2", "-p:Configuration=Release", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
         return (Read(project, output, succeeded).Diagnostics, succeeded);
     }
 
@@ -88,7 +92,7 @@ public static partial class ProjectBuild
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(project)!,
         };
-        foreach (var argument in (string[])["build", project, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-p:GenerateFullPaths=true"])
+        foreach (var argument in (string[])["build", project, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-p:GenerateFullPaths=true", OneAfterTheOther])
             start.ArgumentList.Add(argument);
         if (!restore) start.ArgumentList.Add("--no-restore");
         foreach (var option in options) start.ArgumentList.Add(option);

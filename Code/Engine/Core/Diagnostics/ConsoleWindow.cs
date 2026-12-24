@@ -17,6 +17,9 @@ public static partial class ConsoleWindow
     private const int PeHeaderPointer = 0x3C, SubsystemOffset = 0x5C, ConsoleSubsystem = 3, HeaderBytes = 1024;
 
     private static bool _allocated;
+    /// <summary>Who is told what the game itself writes to the console, line by line.</summary>
+    private static Action<LogLevel, string>? _hears;
+    private static bool _isEchoed;
 
     /// <summary>Whether the game was built as a console program.</summary>
     public static bool BuiltWithConsole { get; } = ReadBuiltWithConsole();
@@ -78,8 +81,7 @@ public static partial class ConsoleWindow
         Span<uint> attached = stackalloc uint[2];
         if (!_allocated && GetConsoleProcessList(ref MemoryMarshal.GetReference(attached), (uint)attached.Length) > 1) return false;
         Console.Out.Flush();
-        Console.SetOut(TextWriter.Null);
-        Console.SetError(TextWriter.Null);
+        Bind(TextWriter.Null, TextWriter.Null);
         _allocated = false;
         return FreeConsole();
     }
@@ -102,9 +104,26 @@ public static partial class ConsoleWindow
     {
         SetConsoleOutputCP(Utf8CodePage);
         var encoding = new UTF8Encoding(false);
-        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), encoding) { AutoFlush = true });
-        Console.SetError(new StreamWriter(Console.OpenStandardError(), encoding) { AutoFlush = true });
+        Bind(new StreamWriter(Console.OpenStandardOutput(), encoding) { AutoFlush = true }, new StreamWriter(Console.OpenStandardError(), encoding) { AutoFlush = true });
     }
+
+    /// <summary>Tells what the game's own code writes to the console to <paramref name="hears"/> as well, from the thread it is
+    /// written on, whether there is a console or not; the log's lines are left out. Null ends it.</summary>
+    internal static void Echo(Action<LogLevel, string>? hears)
+    {
+        _hears = hears;
+        if (hears is null || _isEchoed) return;
+        _isEchoed = true;
+        Bind(Console.Out, Console.Error);
+    }
+
+    private static void Bind(TextWriter output, TextWriter error)
+    {
+        Console.SetOut(Heard(output, LogLevel.Info));
+        Console.SetError(Heard(error, LogLevel.Error));
+    }
+
+    private static TextWriter Heard(TextWriter own, LogLevel level) => _isEchoed ? new ConsoleEcho(own, line => _hears?.Invoke(level, line)) : own;
 
     /// <summary>The subsystem in the program's header: a console program's or a windowed one's.</summary>
     private static bool ReadBuiltWithConsole()
