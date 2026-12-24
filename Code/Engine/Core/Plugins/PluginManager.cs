@@ -25,11 +25,13 @@ public sealed class PluginManager : IDisposable
 
     public bool IsEnabled(string id) => _started.Exists(plugin => plugin.Id == id);
 
-    /// <summary>Reads the settings and starts the plugins <paramref name="project"/> turns on.</summary>
-    public void Start(ProjectFile project, GameApplication? application, string engineVersion, IReadOnlyList<string>? alsoEnabled = null)
+    /// <summary>Reads the settings and starts the plugins <paramref name="project"/> turns on. With
+    /// <paramref name="problemsFound"/>, those that cannot be on are left out and said there; without it, they are thrown.</summary>
+    public void Start(ProjectFile project, GameApplication? application, string engineVersion, IReadOnlyList<string>? alsoEnabled = null,
+        ICollection<string>? problemsFound = null)
     {
         if (_running) throw new InvalidOperationException("the plugins are started already");
-        var order = Order([.. project.EnabledPlugins, .. alsoEnabled ?? []], engineVersion);
+        var order = Order([.. project.EnabledPlugins, .. alsoEnabled ?? []], engineVersion, problemsFound);
         foreach (var settings in SettingsCatalog.All)
             if (settings.Plugin is null || order.Exists(plugin => plugin.Id == settings.Plugin))
                 _settingsByType[settings.Type] = project.SettingsOf(settings);
@@ -56,7 +58,7 @@ public sealed class PluginManager : IDisposable
 
     /// <summary>The plugins in the order they start: each after those it depends on and those it uses that are on,
     /// otherwise as the project lists them.</summary>
-    private static List<PluginDescriptor> Order(IReadOnlyList<string> enabled, string engineVersion)
+    private static List<PluginDescriptor> Order(IReadOnlyList<string> enabled, string engineVersion, ICollection<string>? problemsFound)
     {
         var problems = new List<string>();
         var wanted = new List<PluginDescriptor>();
@@ -65,8 +67,10 @@ public sealed class PluginManager : IDisposable
             if (PluginCatalog.Find(id) is not { } plugin) problems.Add($"the plugin {id} is turned on but is not built into the game");
             else if (!wanted.Contains(plugin)) wanted.Add(plugin);
         }
+        var unfit = new List<PluginDescriptor>();
         foreach (var plugin in wanted)
         {
+            var before = problems.Count;
             if (!PluginCatalog.AtLeast(engineVersion, plugin.MinimumEngine))
                 problems.Add($"{plugin.Name} needs engine {plugin.MinimumEngine}, and this is {engineVersion}");
             foreach (var needed in plugin.DependsOn)
@@ -76,8 +80,15 @@ public sealed class PluginManager : IDisposable
                 else if (!PluginCatalog.AtLeast(other.Version, needed.MinimumVersion))
                     problems.Add($"{plugin.Name} needs {other.Name} {needed.MinimumVersion}, and it is {other.Version}");
             }
+            if (problems.Count > before) unfit.Add(plugin);
         }
-        if (problems.Count > 0) throw new InvalidOperationException(string.Join("; ", problems));
+        if (problemsFound is not null)
+        {
+            foreach (var problem in problems) problemsFound.Add(problem);
+            // What needs one that is left out goes with it, and says so the next time round.
+            if (unfit.Count > 0) return Order([.. wanted.Except(unfit).Select(plugin => plugin.Id)], engineVersion, problemsFound);
+        }
+        else if (problems.Count > 0) throw new InvalidOperationException(string.Join("; ", problems));
 
         var order = new List<PluginDescriptor>(wanted.Count);
         var visiting = new HashSet<string>(StringComparer.Ordinal);

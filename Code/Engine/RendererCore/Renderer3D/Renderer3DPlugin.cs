@@ -34,7 +34,8 @@ public sealed class Graphics3D : GameService
         application.Resources.AddKind<Material>(MaterialFile.Extension);
         if (application.Graphics is not { } graphics) return;
         Pictures.ForArray = (graphics.Device.Caps.Features & Fluxion.Rhi.Features.Bindless) == 0;
-        if (!settings.MadeWhenAsked) Make(graphics);
+        // A program whose guest the game is draws its worlds into pictures, mostly with renderers of its own.
+        if (!settings.MadeWhenAsked && !application.IsGuest) Make(graphics);
     }
 
     /// <summary>The layer that draws the 3D world; null with no GPU that can. With <see cref="RenderingSettings3D.MadeWhenAsked"/>
