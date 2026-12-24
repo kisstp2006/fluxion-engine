@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
-using System.Runtime.Loader;
 using Fluxion.Core.Project;
 using Fluxion.Plugins.Scripting;
 
@@ -45,6 +42,7 @@ internal static class DescribeCommand
         var code = hasProject ? OfGame(root) : OfEngine();
         if (file is null) Console.WriteLine(code.ToJson());
         else code.Write(file);
+        foreach (var part in code.Parts.Where(part => part is { OfTheGame: true, Fault: not null })) Console.Error.WriteLine($"{part.Name}: {part.Fault}");
         foreach (var problem in code.Problems.Where(problem => problem.IsError)) Console.Error.WriteLine(problem);
         return code.Problems.Any(problem => problem.IsError) ? 1 : 0;
     }
@@ -57,17 +55,11 @@ internal static class DescribeCommand
         return CodeDescription.OfLoaded(scripting);
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The tool loads a game's code, so it runs on JIT.")]
+    /// <summary>In a program of its own, for a script that never comes back to be named and not waited for.</summary>
     private static CodeDescription OfGame(string root)
     {
-        using var run = DevelopmentRun.Start(root);
-        if (run.Game is { } game)
-        {
-            var context = AssemblyLoadContext.GetLoadContext(game)!;
-            foreach (var used in game.GetReferencedAssemblies())
-                RuntimeHelpers.RunModuleConstructor(context.LoadFromAssemblyName(used).ManifestModule.ModuleHandle);
-        }
-        var said = new[] { run.PluginsModule, run.GameModule }.Where(module => module != 0).SelectMany(module => run.Scripting.Host.Diagnostics(module));
-        return CodeDescription.OfLoaded(run.Scripting, [.. said.Select(CodeProblem.Of)]);
+        using var worker = CodeWorker.Start(root, new CodeWorkerOptions());
+        worker.Settled(CancellationToken.None).Wait();
+        return worker.Latest!;
     }
 }

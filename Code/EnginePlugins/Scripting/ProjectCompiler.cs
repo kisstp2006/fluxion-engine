@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Text.RegularExpressions;
 using Fluxion.Scripting;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -24,7 +25,7 @@ namespace Fluxion.Plugins.Scripting;
 /// analyzers that only warn. For those the project is built with MSBuild, and a compiler is made again from what that
 /// build wrote.</para>
 /// </summary>
-public sealed class ProjectCompiler : IDisposable
+public sealed partial class ProjectCompiler : IDisposable
 {
     /// <summary>The file in the project's <c>obj</c> folder that a build writes the compiler's inputs to.</summary>
     public const string InputsFile = "fluxion-compile.txt";
@@ -36,6 +37,8 @@ public sealed class ProjectCompiler : IDisposable
     private readonly Dictionary<string, Additional> _additional = new(StringComparer.OrdinalIgnoreCase);
     private readonly GeneratorContext _generators;
     private readonly EmitOptions _emit = new(debugInformationFormat: DebugInformationFormat.PortablePdb);
+    private readonly bool _takesAllSources;
+    private readonly HashSet<string> _allOf;
     private CSharpCompilation _compilation;
     private GeneratorDriver _driver;
 
@@ -46,6 +49,12 @@ public sealed class ProjectCompiler : IDisposable
     private ProjectCompiler(string project, CompileInputs inputs)
     {
         _project = project;
+        OutputPath = inputs.Output;
+        Uses = inputs.Uses;
+        Generators = inputs.Generators;
+        var said = File.ReadAllText(project);
+        _takesAllSources = !said.Contains("<Compile ", StringComparison.Ordinal) && !said.Contains("EnableDefault", StringComparison.Ordinal);
+        _allOf = EndingsTaken(said);
         _parse = new CSharpParseOptions(inputs.Language, DocumentationMode.Parse, SourceCodeKind.Regular, inputs.Defines);
         var trees = new List<SyntaxTree>();
         foreach (var path in inputs.Sources)
@@ -58,28 +67,100 @@ public sealed class ProjectCompiler : IDisposable
             MetadataReference.CreateFromImage(File.ReadAllBytes(path), filePath: path)).ToList();
         _compilation = CSharpCompilation.Create(inputs.Assembly, trees, references, inputs.Options);
         _generators = new GeneratorContext($"{Path.GetFileNameWithoutExtension(project)} generators");
-        var generators = inputs.Generators.SelectMany(path => new AnalyzerFileReference(path, _generators).GetGenerators(LanguageNames.CSharp));
+        var generatorFiles = inputs.Generators.Select(path => new AnalyzerFileReference(path, _generators)).ToList();
+        foreach (var path in inputs.Generators) _generators.AddDependencyLocation(path);
+        var generators = generatorFiles.SelectMany(file => file.GetGenerators(LanguageNames.CSharp));
         foreach (var path in inputs.Additional) _additional[path] = new Additional(new FileText(path), File.GetLastWriteTimeUtc(path));
         var configs = inputs.OptionFiles.Select(path => AnalyzerConfig.Parse(SourceText.From(File.ReadAllText(path)), path));
         _driver = CSharpGeneratorDriver.Create(generators, _additional.Values.Select(additional => additional.Text), _parse,
                                                new ConfigOptions(AnalyzerConfigSet.Create(configs.ToImmutableArray())));
     }
 
+    /// <summary>Where a build writes the project's assembly.</summary>
+    public string OutputPath { get; }
+
+    /// <summary>The assemblies it runs with.</summary>
+    internal IReadOnlyList<UsedAssembly> Uses { get; }
+
+    /// <summary>The files of its source generators.</summary>
+    internal IReadOnlyList<string> Generators { get; }
+
+    /// <summary>An assembly's file, and the project it was built from; empty for a package's and .NET's own.</summary>
+    internal sealed record UsedAssembly(string File, string Project);
+
     /// <summary>The compiler of <paramref name="project"/> from what its last build wrote, or null when no build
-    /// wrote it: a project that does not import the engine's <c>Fluxion.props</c>, or one never built.</summary>
-    public static ProjectCompiler? For(string project)
+    /// wrote it: a project that does not import the engine's <c>Fluxion.props</c>, or one never built. The build wrote it
+    /// to the project's <c>obj</c> folder unless <paramref name="objFolder"/> says where: whoever does says too whether
+    /// that is still so.</summary>
+    public static ProjectCompiler? For(string project, string? objFolder = null)
     {
         project = Path.GetFullPath(project);
-        var inputs = Path.Combine(Path.GetDirectoryName(project)!, "obj", InputsFile);
-        if (!File.Exists(inputs) || File.GetLastWriteTimeUtc(inputs) < File.GetLastWriteTimeUtc(project)) return null;
+        var inputs = Path.Combine(objFolder ?? Path.Combine(Path.GetDirectoryName(project)!, "obj"), InputsFile);
+        if (!File.Exists(inputs) || objFolder is null && File.GetLastWriteTimeUtc(inputs) < File.GetLastWriteTimeUtc(project)) return null;
         var read = CompileInputs.Read(File.ReadAllLines(inputs));
-        return read.Sources.All(File.Exists) && read.References.All(File.Exists) ? new ProjectCompiler(project, read) : null;
+        return read.Sources.All(File.Exists) && read.References.All(File.Exists) && read.Additional.All(File.Exists) ? new ProjectCompiler(project, read) : null;
     }
+
+    /// <summary>Takes the project's files as they are found now, some new and some gone, where its project file takes all
+    /// there are of their kind; false where it picks them, which only MSBuild knows how.</summary>
+    internal bool TryTakeFiles(IReadOnlyCollection<string> sources, IReadOnlyCollection<string> others)
+    {
+        var folder = Path.GetDirectoryName(_project)! + Path.DirectorySeparatorChar;
+        var here = _sources.Keys.Where(path => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !IsBuilt(Path.GetRelativePath(folder, path)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!here.SetEquals(sources))
+        {
+            if (!_takesAllSources) return false;
+            foreach (var path in here.Except(sources, StringComparer.OrdinalIgnoreCase))
+            {
+                _compilation = _compilation.RemoveSyntaxTrees(_sources[path].Tree);
+                _sources.Remove(path);
+            }
+            foreach (var path in sources.Except(here, StringComparer.OrdinalIgnoreCase))
+            {
+                var source = new Source(Parse(path), File.GetLastWriteTimeUtc(path));
+                _sources[path] = source;
+                _compilation = _compilation.AddSyntaxTrees(source.Tree);
+            }
+        }
+        foreach (var ending in _allOf)
+        {
+            var found = others.Where(path => Path.GetExtension(path) == ending).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in _additional.Keys.Where(path => Path.GetExtension(path) == ending && !found.Contains(path)).ToList())
+            {
+                _driver = _driver.RemoveAdditionalTexts([_additional[path].Text]);
+                _additional.Remove(path);
+            }
+            foreach (var path in found.Where(path => !_additional.ContainsKey(path)))
+            {
+                var text = new FileText(path);
+                _additional[path] = new Additional(text, File.GetLastWriteTimeUtc(path));
+                _driver = _driver.AddAdditionalTexts([text]);
+            }
+        }
+        return true;
+    }
+
+    [GeneratedRegex("""<AdditionalFiles\s[^>]*?Include="([^"]*)""")]
+    private static partial Regex AdditionalFiles();
+
+    /// <summary>The endings of the files a project file gives the generators every one of, <c>**/*.uid</c>.</summary>
+    internal static HashSet<string> EndingsTaken(string projectFile) =>
+        [.. AdditionalFiles().Matches(projectFile).SelectMany(taken => taken.Groups[1].Value.Split(';')).Select(static taken => taken.Trim())
+            .Where(taken => taken.Contains("**/*.", StringComparison.Ordinal)).Select(taken => taken[taken.LastIndexOf('.')..])];
+
+    /// <summary>Whether a file, by its path inside the project, is one a build made or a tool keeps: it is below
+    /// <c>bin</c>, <c>obj</c> or a hidden folder.</summary>
+    internal static bool IsBuilt(string relative) =>
+        relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).SkipLast(1).Any(static folder => IsBuiltFolder(folder));
+
+    internal static bool IsBuiltFolder(ReadOnlySpan<char> name) =>
+        name.StartsWith('.') || name.Equals("bin", StringComparison.OrdinalIgnoreCase) || name.Equals("obj", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The project compiled from its files as they are now: each file written since the last compile is read
     /// again. Gives the code and its symbols in memory, or the errors, with every error and warning the compiler and
-    /// the generators said.</summary>
-    public ProjectBuildResult Compile()
+    /// the generators said. Without <paramref name="withSymbols"/>, for code nobody will debug, it is quicker.</summary>
+    public ProjectBuildResult Compile(bool withSymbols = true)
     {
         var problems = new List<Diagnostic>();
         foreach (var (path, held) in _sources.ToList())
@@ -110,11 +191,11 @@ public sealed class ProjectCompiler : IDisposable
         _driver = _driver.RunGeneratorsAndUpdateCompilation(_compilation, out var generated, out var generatorSaid);
         using var image = new MemoryStream();
         using var symbols = new MemoryStream();
-        var emitted = generated.Emit(image, symbols, options: _emit);
+        var emitted = generated.Emit(image, withSymbols ? symbols : null, options: _emit);
         foreach (var said in generatorSaid.Concat(emitted.Diagnostics))
             if (said.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning && !said.IsSuppressed) problems.Add(Said(said));
         return emitted.Success
-            ? new ProjectBuildResult(_project, problems, image.ToArray(), symbols.ToArray())
+            ? new ProjectBuildResult(_project, problems, image.ToArray(), withSymbols ? symbols.ToArray() : null)
             : new ProjectBuildResult(_project, null, problems);
     }
 
@@ -158,7 +239,8 @@ public sealed class ProjectCompiler : IDisposable
     /// <summary>What a build wrote of its compiler's inputs.</summary>
     private sealed class CompileInputs
     {
-        public string Assembly = "";
+        public string Assembly = "", Output = "";
+        public readonly List<UsedAssembly> Uses = [];
         public LanguageVersion Language = LanguageVersion.Default;
         public string[] Defines = [];
         public CSharpCompilationOptions Options = new(OutputKind.DynamicallyLinkedLibrary);
@@ -177,6 +259,8 @@ public sealed class ProjectCompiler : IDisposable
                 switch (line[..equals])
                 {
                     case "assembly": inputs.Assembly = value; break;
+                    case "output": inputs.Output = value; break;
+                    case "uses" when value.Split('|') is [var assembly, var project]: inputs.Uses.Add(new UsedAssembly(assembly, project)); break;
                     case "kind": kind = value; break;
                     case "language":
                         if (!LanguageVersionFacts.TryParse(value, out inputs.Language)) inputs.Language = LanguageVersion.Default;
@@ -219,8 +303,9 @@ public sealed class ProjectCompiler : IDisposable
     private sealed class GeneratorContext(string name) : AssemblyLoadContext(name, isCollectible: true), IAnalyzerAssemblyLoader
     {
         private readonly Dictionary<string, Assembly> _loaded = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _files = new(StringComparer.OrdinalIgnoreCase);
 
-        public void AddDependencyLocation(string fullPath) { }
+        public void AddDependencyLocation(string fullPath) => _files.TryAdd(Path.GetFileNameWithoutExtension(fullPath), fullPath);
 
         [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = CompilesAtRunTime)]
         public Assembly LoadFromPath(string fullPath)
@@ -230,7 +315,9 @@ public sealed class ProjectCompiler : IDisposable
             return _loaded[fullPath] = LoadFromStream(image);
         }
 
-        protected override Assembly? Load(AssemblyName assemblyName) => null;
+        /// <summary>One generator's assembly may use another's, as .NET's own do.</summary>
+        protected override Assembly? Load(AssemblyName assemblyName) =>
+            assemblyName.Name is { } name && _files.TryGetValue(name, out var file) ? LoadFromPath(file) : null;
     }
 
     /// <summary>A file the generators are given beside the sources, read when they ask.</summary>

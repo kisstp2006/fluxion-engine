@@ -22,6 +22,9 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
     /// <summary>The version of the file this writes and reads.</summary>
     public const int CurrentVersion = 1;
 
+    private const int MostTries = 100;
+    private static readonly TimeSpan TryAgain = TimeSpan.FromMilliseconds(20);
+
     /// <summary>Describes the code loaded in this program, one of each script made for its defaults, and the scripting
     /// API of <paramref name="scripting"/>.</summary>
     public static CodeDescription OfLoaded(ScriptingHost scripting, IReadOnlyList<CodeProblem>? problems = null) =>
@@ -34,7 +37,19 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var unfinished = $"{file}.{Environment.ProcessId}";
         File.WriteAllText(unfinished, ToJson());
-        File.Move(unfinished, file, overwrite: true);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(unfinished, file, overwrite: true);
+                return;
+            }
+            catch (Exception held) when (held is IOException or UnauthorizedAccessException && attempt < MostTries)
+            {
+                // Windows replaces no file while it is read.
+                Thread.Sleep(TryAgain);
+            }
+        }
     }
 
     public static CodeDescription Read(string file)

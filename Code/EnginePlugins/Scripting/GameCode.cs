@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Fluxion.Core.Project;
+using Fluxion.Scripting;
+
+namespace Fluxion.Plugins.Scripting;
+
+/// <summary>A game's projects as they compiled, the last of them the Game project, and what was wrong.</summary>
+internal sealed record CompiledGame(IReadOnlyList<ProjectBuildResult> Projects, IReadOnlyList<CodeProblem> Problems)
+{
+    public bool Succeeded => Projects.All(project => project.Succeeded);
+
+    public static CompiledGame Of(IReadOnlyList<ProjectBuildResult> projects) => new(projects, [.. projects.SelectMany(project => project.Diagnostics).Select(CodeProblem.Of)]);
+}
+
+/// <summary>What is kept beside the code compiled last: the files it is of, and the compiler's warnings.</summary>
+internal sealed record CompiledFiles(string Id, IReadOnlyList<CodeProblem> Problems);
+
+/// <summary>A game's Plugins and Game projects as a tool compiles them, over and over as they are saved: beside any
+/// build of theirs, everything written inside <paramref name="codeFolder"/>. MSBuild says what the compilers are given,
+/// asked again only when a project file changes; the compiling is done in this process.</summary>
+internal sealed class GameCode(string root, string codeFolder) : IDisposable
+{
+    /// <summary>What another build holds a file open for is tried again: this often, this long after.</summary>
+    private const int MostTries = 5;
+    private static readonly TimeSpan TryAgain = TimeSpan.FromSeconds(1);
+
+    private const string Unsaid = "MSBuild did not say how it is compiled: does its Directory.Build.props import the engine's Fluxion.props?";
+
+    private static readonly HashSet<string> SourceEnding = new(StringComparer.OrdinalIgnoreCase) { ".cs" };
+    private static readonly string[] ProjectFilePatterns = ["Directory.*", "*.config", "global.json", ".editorconfig"];
+
+    private readonly List<Project> _projects =
+        [.. new[] { ProjectTemplate.PluginsProject, ProjectTemplate.GameProject }.Select(path => new Project(Path.GetFullPath(path, root))).Where(project => File.Exists(project.Path))];
+    private readonly Dictionary<string, DateTime> _engine = [];
+    /// <summary>What the generators read of the whole game beside its sources.</summary>
+    private List<FileInfo> _others = [];
+
+    private sealed class Project(string path)
+    {
+        public readonly string Path = path, Folder = System.IO.Path.GetDirectoryName(path)!;
+        public List<FileInfo> Sources = [];
+        public ProjectCompiler? Compiler;
+        /// <summary>Its code as last compiled, the files that was of, and the other project's code it was compiled
+        /// with.</summary>
+        public ProjectBuildResult? Built;
+        public string BuiltOf = "";
+        public List<ProjectBuildResult> BuiltWith = [];
+    }
+
+    /// <summary>Stands for the files as last looked at: the same for the same files.</summary>
+    public string Id { get; private set; } = "";
+
+    /// <summary>The assemblies the game runs with, the engine's and the packages'.</summary>
+    public IEnumerable<ProjectCompiler.UsedAssembly> Uses =>
+        _projects.SelectMany(project => project.Compiler?.Uses ?? []).Where(used => _projects.All(project => !used.Project.Equals(project.Path, StringComparison.OrdinalIgnoreCase)))
+            .DistinctBy(used => used.File, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether a project was not compiled yet, so that its next compile takes the longest.</summary>
+    public bool IsCold => _projects.Any(project => project is { Compiler: not null, Built: null });
+
+    /// <summary>Whether an engine assembly was built again since the code was first compiled: what this process loaded is
+    /// then the older one.</summary>
+    public bool EngineChanged => _engine.Any(file => File.GetLastWriteTimeUtc(file.Key) != file.Value);
+
+    /// <summary>Looks at the files: whether any is another than at the last look.</summary>
+    public bool Look()
+    {
+        var endings = _projects.SelectMany(project => ProjectCompiler.EndingsTaken(File.ReadAllText(project.Path))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _others = endings.Count == 0 ? [] : FilesIn(root, endings);
+        foreach (var project in _projects) project.Sources = FilesIn(project.Folder, SourceEnding);
+        var id = IdOf(_projects.SelectMany(project => project.Sources).Concat(_others).Concat(ProjectFiles()));
+        var changed = id != Id;
+        Id = id;
+        return changed;
+    }
+
+    /// <summary>Each project's code compiled from its files. One that has an error is the last given.</summary>
+    public CompiledGame Compile()
+    {
+        if (Prepare() is { } failed) return CompiledGame.Of([failed]);
+        // What stays of an older compile is not to be taken for this one's.
+        File.Delete(CompiledFile);
+        var built = new List<ProjectBuildResult>();
+        foreach (var project in _projects)
+        {
+            var code = Compile(project, built);
+            built.Add(code);
+            if (!code.Succeeded) return CompiledGame.Of(built);
+        }
+        var game = CompiledGame.Of(built);
+        File.WriteAllText(CompiledFile, JsonSerializer.Serialize(new CompiledFiles(CompiledId, game.Problems), WorkerJson.Default.CompiledFiles));
+        return game;
+    }
+
+    /// <summary>The code of these same files as another process compiled it, which takes a fraction of the time; null where
+    /// none did.</summary>
+    public CompiledGame? Left()
+    {
+        if (!File.Exists(CompiledFile) || Prepare() is not null) return null;
+        foreach (var project in _projects)
+        {
+            if ((project.Compiler ??= CompilerOf(project)) is not { } compiler || !File.Exists(compiler.OutputPath)) return null;
+            KeepTimes(compiler);
+        }
+        if (Kept() is not { } files || files.Id != CompiledId) return null;
+        return new([.. _projects.Select(project => new ProjectBuildResult(project.Path, [], File.ReadAllBytes(project.Compiler!.OutputPath), symbols: null))], files.Problems);
+    }
+
+    private CompiledFiles? Kept()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(File.ReadAllText(CompiledFile), WorkerJson.Default.CompiledFiles);
+        }
+        catch (JsonException)
+        {
+            // The process that wrote it was ended meanwhile.
+            return null;
+        }
+    }
+
+    private string CompiledFile => Path.Combine(codeFolder, "compiled.json");
+
+    private string CompiledId => $"{Id} {IdOf(_engine.Keys.Select(file => new FileInfo(file)))}";
+
+    /// <summary>Remembers when each engine assembly was built that the project uses or is compiled by.</summary>
+    private void KeepTimes(ProjectCompiler compiler)
+    {
+        foreach (var file in Uses.Where(used => used.Project.Length > 0).Select(used => used.File).Concat(compiler.Generators)) _engine.TryAdd(file, File.GetLastWriteTimeUtc(file));
+    }
+
+
+    /// <summary>Makes sure of what the compilers are given; what was wrong with a project file, or null.</summary>
+    private ProjectBuildResult? Prepare()
+    {
+        var stamp = Path.Combine(codeFolder, "inputs.txt");
+        // Another version of the engine may ask for another build.
+        var now = $"{IdOf(ProjectFiles())} {typeof(GameCode).Module.ModuleVersionId}";
+        if (File.Exists(stamp) && File.ReadAllText(stamp) == now) return null;
+        Directory.CreateDirectory(codeFolder);
+        File.Delete(stamp);
+        if (WriteInputs() is { } failed) return failed;
+        File.WriteAllText(stamp, now);
+        foreach (var project in _projects) Forget(project);
+        return null;
+    }
+
+    private static void Forget(Project project)
+    {
+        project.Compiler?.Dispose();
+        project.Compiler = null;
+        project.Built = null;
+    }
+
+    private ProjectBuildResult? WriteInputs()
+    {
+        var game = _projects[^1].Path;
+        for (var attempt = 1; ; attempt++)
+        {
+            var (said, succeeded) = ProjectBuild.WriteInputs(game, codeFolder);
+            if (succeeded) return null;
+            if (attempt == MostTries || !said.Any(IsHeldOpen)) return new ProjectBuildResult(game, null, said);
+            Thread.Sleep(TryAgain);
+        }
+    }
+
+    private static bool IsHeldOpen(Diagnostic said) => said.Severity == Severity.Error && said.Message.Contains("another process", StringComparison.OrdinalIgnoreCase);
+
+    private ProjectBuildResult Compile(Project project, List<ProjectBuildResult> before)
+    {
+        project.Compiler ??= CompilerOf(project);
+        if (project.Compiler?.TryTakeFiles([.. project.Sources.Select(file => file.FullName)], [.. _others.Select(file => file.FullName)]) == false)
+        {
+            // The project file picks its files itself.
+            if (WriteInputs() is { } failed) return failed;
+            Forget(project);
+            project.Compiler = CompilerOf(project);
+        }
+        if (project.Compiler is not { } compiler) return new ProjectBuildResult(project.Path, null, [new Diagnostic(Severity.Error, Unsaid, project.Path, 0, 0, 0)]);
+        KeepTimes(compiler);
+        var files = IdOf(project.Sources.Concat(_others));
+        if (project.Built is { } last && project.BuiltOf == files && project.BuiltWith.SequenceEqual(before)) return last;
+        foreach (var used in before) compiler.Reference(Path.GetFileNameWithoutExtension(_projects.First(other => other.Path == used.Project).Compiler!.OutputPath), used.Image!);
+        var built = compiler.Compile(withSymbols: false);
+        (project.Built, project.BuiltOf, project.BuiltWith) = (built, files, [.. before]);
+        if (built.Succeeded)
+        {
+            // For the project that references it, and for the next process.
+            Directory.CreateDirectory(Path.GetDirectoryName(compiler.OutputPath)!);
+            File.WriteAllBytes(compiler.OutputPath, built.Image!);
+
+        }
+        return built;
+    }
+
+    private ProjectCompiler? CompilerOf(Project project)
+    {
+        var folder = Path.Combine(codeFolder, Path.GetFileNameWithoutExtension(project.Path), "obj");
+        if (ProjectCompiler.For(project.Path, folder) is { } compiler) return compiler;
+        // A file went since MSBuild was asked.
+        return WriteInputs() is null ? ProjectCompiler.For(project.Path, folder) : null;
+    }
+
+    /// <summary>What says how the projects are built.</summary>
+    private IEnumerable<FileInfo> ProjectFiles() =>
+        _projects.Select(project => new FileInfo(project.Path)).Concat(ProjectFilePatterns.SelectMany(new DirectoryInfo(root).EnumerateFiles));
+
+    /// <summary>The files below <paramref name="folder"/> with one of <paramref name="endings"/>, none a build made. The
+    /// folders are read once and say when each file was written: thousands of files are looked at with each save.</summary>
+    private static List<FileInfo> FilesIn(string folder, HashSet<string> endings)
+    {
+        var found = new List<FileInfo>();
+        var folders = new Stack<DirectoryInfo>([new DirectoryInfo(folder)]);
+        while (folders.TryPop(out var next))
+            foreach (var entry in next.EnumerateFileSystemInfos())
+                if (entry is DirectoryInfo inner)
+                {
+                    if (!ProjectCompiler.IsBuiltFolder(inner.Name)) folders.Push(inner);
+                }
+                else if (endings.Contains(entry.Extension)) found.Add((FileInfo)entry);
+        return found;
+    }
+
+    /// <summary>A text for the files as they were found: which there are and when each was written.</summary>
+    private static string IdOf(IEnumerable<FileInfo> files)
+    {
+        var said = new StringBuilder();
+        foreach (var file in files.OrderBy(file => file.FullName, StringComparer.OrdinalIgnoreCase))
+            said.Append(file.FullName).Append('|').Append(file.LastWriteTimeUtc.Ticks).Append('\n');
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(said.ToString())));
+    }
+
+    public void Dispose()
+    {
+        foreach (var project in _projects) project.Compiler?.Dispose();
+    }
+}
