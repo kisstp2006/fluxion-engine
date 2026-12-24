@@ -159,8 +159,11 @@ internal static partial class Program
         Check(Written(Doors.East) == "\"east\"" && Written(Doors.North) == "\"north\"", "a member of an enum with gaps is written by its own name: " + Written(Doors.East));
         Check(Written(Doors.North | Doors.East) == "3" && Read("3") == (Doors.North | Doors.East), "what no member is, as a number");
         Check(Read("\"north\"") == Doors.North && Read("\"South\"") == Doors.South && Read("\"secret\"") == Doors.Secret, "each read by its name");
-        var wrong = Catch<SceneException>(() => Read("\"\""));
-        Check(wrong?.Message.Contains("one of none, north, east, south") == true, "and a name none has is said: " + wrong?.Message);
+        var log = new Errors();
+        Log.AddWriter(log);
+        var none = Read("\"\"");
+        Log.RemoveWriter(log);
+        Check(none == new Forecaster().Open && log.Said is [var said] && said.Contains("one of none, north, east, south"), "and a name none has is said, and the default used: " + string.Join("\n", log.Said));
     }
 
     private static void EveryFieldOfAScript()

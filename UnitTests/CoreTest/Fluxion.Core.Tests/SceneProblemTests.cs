@@ -118,6 +118,44 @@ internal static partial class Program
             Check(Throws<SceneException>(() => Scene.Load(strict, Encoding.UTF8.GetBytes(none), new SceneLoadOptions { Problems = problems })), "what is no scene is thrown all the same: " + none);
     }
 
+    /// <summary>A game opens a scene with a script that is wrong: what does not fit has its default, and each fault is said once.</summary>
+    private static void WrongScriptsPlayed()
+    {
+        const string Doors = "{ \"uuid\": \"" + SecondUuid + "\", \"name\": \"door\", ";
+        var project = NewFolder("wrong-scripts");
+        File.WriteAllText(Path.Combine(project, "door.json"), $$"""
+            { "fluxion_scene": 3, "entities": [ {{Doors}} "scripts": [
+              { "Weight": "heavy", "type": "{{BearerType}}", "Hinge": { "Turn": 2, "Rusty": 7 }, "Loads": [ 4, "x" ], "enabled": "no", "pause": "sometimes" },
+              { "type": "{{RefusesType}}", "Kept": 2 }, { "type": "{{BearerType}}", "Weight": 9 } ] } ] }
+            """);
+        var scene = $$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "{{FirstUuid}}", "name": "gate", "instance": "res://door.json", "scripts": [ { "type": "{{BearerType}}", "Weight": 3 }, { "type": "{{BearerType}}", "Weight": [] } ] },
+              { "uuid": "{{ThirdUuid}}", "name": "last", "scripts": [ { "type": "{{BearerType}}", "Weight": 5 } ] } ] }
+            """;
+        using var files = new GameFiles(project, TestUserFolder);
+        using var world = TestWorld();
+        var log = new Errors();
+        var said = log.Said;
+        Log.AddWriter(log);
+        try
+        {
+            Scene.Load(world, Encoding.UTF8.GetBytes(scene), new SceneLoadOptions { Files = files }, "level.json");
+            var gate = world.FindByName("gate");
+            Check(gate.Scripts.Count == 2 && gate.Scripts[0] is Bearer { Weight: 3, Hinge: { Turn: 2, Rusty: false }, Loads: [1], Enabled: true } && gate.Scripts[1] is Bearer { Weight: 9 } && world.FindByName("last").GetScript<Bearer>() is { Weight: 5 },
+                "what fits is read, and the rest has its default or what the instance's own scene gave it");
+            string[] wanted = ["door.json: /entities/0/scripts/0/Weight: ", "/scripts/0/Hinge/Rusty: ", "/scripts/0/Loads: ", "/scripts/0/enabled: ", "/scripts/0/pause: ", "/scripts/1: the constructor of ", "level.json: /entities/0/scripts/1/Weight: "];
+            Check(said.Count == wanted.Length && wanted.Zip(said).All(pair => pair.Second.Contains(pair.First)) && said[0].Contains("door (") && said[0].Contains("Bearer") && said[5].Contains("not today"), "with the scene, the thing, the script and the field: " + string.Join("\n", said));
+            Check(Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions())).Contains("last") && world.Module<SceneKept>().UnknownScriptsOf(gate.Id) is [var kept] && kept.Contains("\"Kept\": 2"), "a script that was not made is kept as its text");
+            Scene.Load(world, files.ReadBytes("res://door.json"), new SceneLoadOptions { Files = files, Instance = EntityTree.NewUuid() }, "res://door.json");
+            Check(said.Count == wanted.Length, "and not said again when the scene is made once more: " + string.Join("\n", said));
+        }
+        finally
+        {
+            Log.RemoveWriter(log);
+        }
+    }
+
     private static void ReadWithoutCode()
     {
         var project = NewFolder("codeless-scenes");
