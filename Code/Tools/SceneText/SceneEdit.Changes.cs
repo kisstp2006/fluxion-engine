@@ -5,7 +5,8 @@ using System.Text.Json;
 
 namespace Fluxion.SceneText;
 
-// What a scene changes inside an instance: a list in the instance's own object, an item for each part that differs.
+// What a scene changes inside an instance: a list in the instance's own object, an item for each part that differs. What differs of
+// the instance's root stands in that object itself, and a call takes the root like any other part, by the instance's key.
 public sealed partial class SceneEdit
 {
     /// <summary>Changes a value of a part of an instance, at a path such as <c>SpotLight3D/intensity</c>, <c>enabled</c> or
@@ -20,24 +21,23 @@ public sealed partial class SceneEdit
         SceneRewriter.ValueOf(json);
         SceneSyntax.Split(path);
         var change = ChangeOf(instance, part, partPath);
-        Remove(instance, $"{change}/{SceneSyntax.Deleted}");
-        Set(instance, $"{change}/{path}", json);
+        if (part != instance) Remove(instance, change + SceneSyntax.Deleted);
+        Set(instance, change + path, json);
     }
 
     /// <summary>Puts a changed value back to what the instance's own file has. A component left with no changed field goes too,
     /// unless <paramref name="isAdded"/>: one the file does not have is there by its name alone.</summary>
     public void PutBack(Guid instance, Guid part, string path, bool isAdded = false)
     {
-        if (IndexOfChange(instance, part) is not (>= 0 and var index)) return;
-        var change = $"{SceneSyntax.Changes}/{index}";
-        Remove(instance, $"{change}/{path}");
+        if (HolderOf(instance, part) is not { } change) return;
+        Remove(instance, change + path);
         var names = SceneSyntax.Split(path);
         for (var depth = names.Length - 1; depth > 0 && !(isAdded && depth == 1); depth--)
         {
-            var above = $"{change}/{string.Join('/', names[..depth])}";
+            var above = change + string.Join('/', names[..depth].Select(SceneSyntax.PathOf));
             if (Target(instance).Json(above) is { } left && IsEmpty(left)) Remove(instance, above);
         }
-        if (Target(instance).Changes[index] is { IsDeleted: false, Changed.Count: 0 }) PutBack(instance, part);
+        DropWithoutChanges(instance, part);
     }
 
     /// <summary>Puts a part back to what the instance's own file has, one that was deleted too.</summary>
@@ -52,8 +52,8 @@ public sealed partial class SceneEdit
     public void TakeOffInside(Guid instance, Guid part, string partPath, string name)
     {
         var change = ChangeOf(instance, part, partPath);
-        Remove(instance, $"{change}/{name}");
-        var list = $"{change}/{SceneSyntax.Removed}";
+        Remove(instance, change + SceneSyntax.PathOf(name));
+        var list = change + SceneSyntax.Removed;
         if (Target(instance).Json(list) is not { } removed) Set(instance, list, $"[{Text(name)}]");
         else if (SceneSyntax.ItemsAt(Encoding.UTF8.GetBytes(removed), 0) is { } items && !HasText(removed, items, name)) Set(instance, $"{list}/{items.All.Count}", Text(name));
     }
@@ -61,22 +61,33 @@ public sealed partial class SceneEdit
     /// <summary>Has the instance be without a part, and what hangs from it there.</summary>
     public void DeleteInside(Guid instance, Guid part, string partPath)
     {
+        if (part == instance) throw new ArgumentException("an instance is deleted itself, and not inside itself");
         var change = ChangeOf(instance, part, partPath);
-        foreach (var name in Target(instance).Changes[IndexOfChange(instance, part)].Changed) Remove(instance, $"{change}/{name}");
-        Set(instance, $"{change}/{SceneSyntax.Deleted}", "true");
+        foreach (var name in Target(instance).Changes[IndexOfChange(instance, part)].Changed) Remove(instance, change + SceneSyntax.PathOf(name));
+        Set(instance, change + SceneSyntax.Deleted, "true");
     }
 
-    /// <summary>The path of the part's item among the instance's changes, which is added when there is none.</summary>
+    /// <summary>Drops the item of a part nothing is said of any more.</summary>
+    private void DropWithoutChanges(Guid instance, Guid part)
+    {
+        if (IndexOfChange(instance, part) is >= 0 and var index && Target(instance).Changes[index] is { IsDeleted: false, Changed.Count: 0 }) PutBack(instance, part);
+    }
+
+    /// <summary>What the paths of a part's differences start with; null when it has none.</summary>
+    private string? HolderOf(Guid instance, Guid part) =>
+        part == instance ? "" : IndexOfChange(instance, part) is >= 0 and var index ? $"{SceneSyntax.Changes}/{index}/" : null;
+
+    /// <summary>As <see cref="HolderOf"/>, the part's item added among the instance's changes when there is none.</summary>
     private string ChangeOf(Guid instance, Guid part, string partPath)
     {
         var target = Target(instance);
         if (target.Instance is null) throw new ArgumentException($"{_file.PathOf(target)} is no instance, and what it holds is changed itself");
-        if (IndexOfChange(instance, part) is >= 0 and var index) return $"{SceneSyntax.Changes}/{index}";
+        if (HolderOf(instance, part) is { } holder) return holder;
         var item = $"{{ {Text(SceneSyntax.Uuid)}: {Text(part.ToString())}, {Text(SceneSyntax.Path)}: {Text(partPath)} }}";
         var count = target.Changes.Count;
         if (count == 0) Set(instance, SceneSyntax.Changes, $"[ {item} ]");
         else Set(instance, $"{SceneSyntax.Changes}/{count}", item);
-        return $"{SceneSyntax.Changes}/{count}";
+        return $"{SceneSyntax.Changes}/{count}/";
     }
 
     private int IndexOfChange(Guid instance, Guid part)

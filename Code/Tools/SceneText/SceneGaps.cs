@@ -52,6 +52,8 @@ internal static class SceneGaps
 
     public static bool HasLineBreak(ReadOnlySpan<byte> gap) => Read(gap).LineBreak >= 0;
 
+    public static bool HasComment(ReadOnlySpan<byte> gap) => Read(gap).HasComment;
+
     /// <summary>What sets an item apart from the one before: the line break and indent, or the spaces, right before it.</summary>
     public static byte[] SeparatorOf(ReadOnlySpan<byte> gap)
     {

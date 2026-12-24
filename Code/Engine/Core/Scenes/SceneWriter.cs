@@ -84,6 +84,12 @@ public sealed partial class SceneWriter
         else WriteBranch(_options.Root, writeParent: false);
         WriteHungAway();
         Json.WriteEndArray();
+        if (_options.Root.IsNone && _kept is { OldConnections: { Count: > 0 } old })
+        {
+            Json.WriteStartArray(Scene.ConnectionsKey);
+            foreach (var connection in old) Json.WriteRawValue(connection, skipInputValidation: true);
+            Json.WriteEndArray();
+        }
         Json.WriteEndObject();
         Json.Flush();
     }
