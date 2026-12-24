@@ -49,7 +49,7 @@ public sealed partial class PhysicsWorld3D
         ref var place = ref _entities.Find<Transform3D>(owner, _transformId);
         ref var link = ref _bodies[owner.Index];
         if (Unsafe.IsNullRef(ref place) || link.Entity != owner) return;
-        if (link.Role == Role.Static) SyncStatic(owner, place);
+        if (link.Role == Role.Static) SyncStatic(owner, place, new Shared { Parent = _tree.ParentOf(owner) });
         else Update(ref link, place, link.Rigid, followsParent: link.Role == Role.Area);
     }
 
