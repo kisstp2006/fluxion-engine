@@ -46,7 +46,10 @@ internal sealed class Glows3D(Device device) : IDisposable
     private readonly Dictionary<(Mesh3D Mesh, int Surface, Vector3 Scale), Task<GlowShape3D>> _making = [];
     private readonly List<Glowing> _glowing = [];
     private readonly List<int> _marked = [];
-    private Vector3[] _emissions = [];
+    /// <summary>A bit for each slot in the field that has a surface that glows.</summary>
+    private ulong[] _glows = [];
+    /// <summary>What each material gave off when last asked, and which give off otherwise since.</summary>
+    private (Vector3 Emission, bool DoubleSided)[] _given = [];
     private bool[] _relit = [];
     private Vector3 _chosenFrom;
     private bool _tooMany;
@@ -58,22 +61,36 @@ internal sealed class Glows3D(Device device) : IDisposable
     /// <summary>The parts asked for.</summary>
     public GpuList<GpuGlow> Parts { get; } = new(device, "3D glows", Most);
 
-    /// <summary>Chooses the parts again where an instance or a material's glow <paramref name="changed"/>, or, where there are
-    /// more than can be asked for, the eye has gone on; and marks each instance chosen with its parts' area.</summary>
-    public void Update(DistanceFields3D fields, GpuScene scene, GeometryPool pool, MaterialTable materials, Vector3 eye, bool changed)
+    /// <summary>Chooses the parts again where an instance that glows is among the slots <paramref name="changed"/> or was, where
+    /// what a material gives off changed, or, where there are more than can be asked for, the eye has gone on; and marks each
+    /// instance chosen with its parts' area. Every slot is looked at when <paramref name="everything"/> is new.</summary>
+    public void Update(DistanceFields3D fields, GpuScene scene, GeometryPool pool, MaterialTable materials, Vector3 eye, List<int> changed, bool everything)
     {
         (RelitLow, RelitHigh) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
-        changed |= Relit(materials);
-        changed |= TakeMade();
-        if (!changed && !(_tooMany && Vector3.Distance(eye, _chosenFrom) > ChosenAgainAfter)) return;
+        everything |= Relit(materials);
+        var again = TakeMade() | everything;
+        if (_glows.Length < SlotBits.LongsFor(scene.Count)) Array.Resize(ref _glows, SlotBits.LongsFor(scene.Count * 2));
+        if (everything)
+        {
+            Array.Clear(_glows);
+            for (var slot = 0; slot < scene.Count; slot++) _glows.Set(slot, HasGlow(fields, scene, pool, slot));
+        }
+        else
+            foreach (var slot in changed)
+            {
+                var glows = HasGlow(fields, scene, pool, slot);
+                again |= glows || _glows.Has(slot);
+                _glows.Set(slot, glows);
+            }
+        if (!again && !(_tooMany && Vector3.Distance(eye, _chosenFrom) > ChosenAgainAfter)) return;
         _chosenFrom = eye;
         foreach (var slot in _marked) Mark(fields, slot, 0);
         _marked.Clear();
         _glowing.Clear();
         Parts.Clear();
         var asked = 0;
-        for (var slot = 0; slot < scene.Count; slot++)
-            if (fields.Takes(slot) && Look(fields, scene, pool, materials, slot, eye) is { Parts: > 0 } found)
+        foreach (var slot in _glows.On())
+            if (Look(fields, scene, pool, slot, eye) is { Parts: > 0 } found)
             {
                 _glowing.Add(found);
                 asked += found.Parts;
@@ -81,27 +98,47 @@ internal sealed class Glows3D(Device device) : IDisposable
         _tooMany = asked > Most;
         if (_tooMany) _glowing.Sort(static (one, other) => other.Brightness.CompareTo(one.Brightness));
         foreach (var glowing in _glowing)
-            if (Parts.Count + glowing.Parts <= Most) Add(fields, scene, pool, materials, glowing);
+            if (Parts.Count + glowing.Parts <= Most) Add(fields, scene, pool, glowing);
     }
 
-    /// <summary>Whether what any material gives off is other than when last asked; which do is kept, but for those new.</summary>
+    /// <summary>Whether what any material gives off, or from which sides, is other than when last asked; which give off
+    /// otherwise is kept, but for those new.</summary>
     private bool Relit(MaterialTable materials)
     {
-        var known = _emissions.Length;
-        var relit = materials.MaterialCount != known;
-        if (relit)
+        var known = _given.Length;
+        var changed = materials.MaterialCount != known;
+        if (changed)
         {
-            Array.Resize(ref _emissions, materials.MaterialCount);
+            Array.Resize(ref _given, materials.MaterialCount);
             Array.Resize(ref _relit, materials.MaterialCount);
         }
-        for (var material = 0; material < _emissions.Length; material++)
+        for (var at = 0; at < _given.Length; at++)
         {
-            var emission = materials.At(material).Emission;
-            _relit[material] = emission != _emissions[material] && material < known;
-            relit |= emission != _emissions[material];
-            _emissions[material] = emission;
+            var material = materials.At(at);
+            var given = (material.Emission, material.DoubleSided);
+            _relit[at] = material.Emission != _given[at].Emission && at < known;
+            changed |= given != _given[at];
+            _given[at] = given;
         }
-        return relit;
+        return changed;
+    }
+
+    /// <summary>Whether a slot is in the field and any of its surfaces glows; the box of what is relit grows round it where one
+    /// is.</summary>
+    private bool HasGlow(DistanceFields3D fields, GpuScene scene, GeometryPool pool, int slot)
+    {
+        if (!fields.Takes(slot)) return false;
+        ref var instance = ref scene.Instances[slot];
+        var glows = false;
+        for (var surface = 0; surface < pool.Entries[(int)instance.Mesh]!.Mesh.Surfaces.Length; surface++)
+        {
+            var material = MaterialOf(fields, instance, surface);
+            glows |= Color.Luminance(_given[material].Emission) > 0;
+            if (!_relit[material]) continue;
+            RelitLow = Vector3.Min(RelitLow, fields.KeptBox(slot).Low);
+            RelitHigh = Vector3.Max(RelitHigh, fields.KeptBox(slot).High);
+        }
+        return glows;
     }
 
     private static Vector3 ScaleOf(in Matrix4x4 world)
@@ -147,7 +184,7 @@ internal sealed class Glows3D(Device device) : IDisposable
         instance.Material != GpuConstants.NoMaterial ? (int)instance.Material : fields.MaterialOf((int)instance.Mesh, surface);
 
     /// <summary>How many parts what glows of an instance has, and how bright it is from the eye.</summary>
-    private Glowing Look(DistanceFields3D fields, GpuScene scene, GeometryPool pool, MaterialTable materials, int slot, Vector3 eye)
+    private Glowing Look(DistanceFields3D fields, GpuScene scene, GeometryPool pool, int slot, Vector3 eye)
     {
         ref var instance = ref scene.Instances[slot];
         var mesh = pool.Entries[(int)instance.Mesh]!.Mesh;
@@ -156,12 +193,7 @@ internal sealed class Glows3D(Device device) : IDisposable
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
         {
             var material = MaterialOf(fields, instance, surface);
-            if (_relit[material])
-            {
-                RelitLow = Vector3.Min(RelitLow, fields.KeptBox(slot).Low);
-                RelitHigh = Vector3.Max(RelitHigh, fields.KeptBox(slot).High);
-            }
-            var emission = Color.Luminance(_emissions[material]);
+            var emission = Color.Luminance(_given[material].Emission);
             if (!(emission > 0)) continue;
             if (scale == Vector3.Zero) scale = ScaleOf(DistanceFields3D.MatrixOf(instance.WorldX, instance.WorldY, instance.WorldZ));
             var shape = ShapeOf(mesh, surface, scale);
@@ -174,7 +206,7 @@ internal sealed class Glows3D(Device device) : IDisposable
         return new Glowing(slot, parts, power / apart);
     }
 
-    private void Add(DistanceFields3D fields, GpuScene scene, GeometryPool pool, MaterialTable materials, in Glowing glowing)
+    private void Add(DistanceFields3D fields, GpuScene scene, GeometryPool pool, in Glowing glowing)
     {
         ref var instance = ref scene.Instances[glowing.Slot];
         var mesh = pool.Entries[(int)instance.Mesh]!.Mesh;
@@ -186,10 +218,10 @@ internal sealed class Glows3D(Device device) : IDisposable
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
         {
             var material = MaterialOf(fields, instance, surface);
-            if (!(Color.Luminance(_emissions[material]) > 0)) continue;
+            if (!(Color.Luminance(_given[material].Emission) > 0)) continue;
             var shape = ShapeOf(mesh, surface, scale);
             // What shows both its faces glows on both.
-            var bothSides = materials.At(material).DoubleSided;
+            var bothSides = _given[material].DoubleSided;
             var each = shape.Area / Math.Max(shape.Parts.Length, 1);
             area += shape.Area * (bothSides ? 2 : 1);
             foreach (var part in shape.Parts)
