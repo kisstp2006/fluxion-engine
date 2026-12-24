@@ -45,8 +45,8 @@ sealed class Runs(string engine, string libraries)
     private static readonly string[] CardPaths =
         ["Data/Base/Shaders/", "Code/Engine/Core/Graphics/GraphicsDevice.cs", "Code/Engine/Core/Graphics/ShaderCache.cs", "Code/Engine/Core/Graphics/GlContext.cs",
             "Code/Engine/Core/Graphics/WindowSurface.cs", "Code/Engine/Core/Graphics/DisplayStretch.cs", "Code/Engine/Core/Graphics/FlatPicture.cs",
-            "Code/Engine/Core/Graphics/PlacedPicture.cs", "Code/Engine/RendererCore/Renderer3D/ShaderLibrary3D.cs", "Code/Engine/RendererCore/Renderer3D/DriverShaders3D.cs",
-            "Code/Engine/RendererCore/Renderer3D/RenderGraph"];
+            "Code/Engine/Core/Graphics/PlacedPicture.cs", "Code/Engine/RendererCore/Renderer3D/Gpu/ShaderLibrary3D.cs", "Code/Engine/RendererCore/Renderer3D/Gpu/DriverShaders3D.cs",
+            "Code/Engine/RendererCore/Renderer3D/Gpu/RenderGraph"];
     private static readonly string[] CardLibraries = ["fluxion-rhi/", "fluxion-shader/"];
     /// <summary>What no C# test reads: the documentation, the CI, the benches and what fetches large scenes.</summary>
     private static readonly string[] Untested = [".github/", ".gitignore", ".gitattributes", "LICENSE", "Code/Tools/Bench/", "Scenes/"];
