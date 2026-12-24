@@ -20,6 +20,8 @@ var watch = Stopwatch.StartNew();
 var checks = new Checks();
 try
 {
+    // Only waits for other programs, and shares nothing with the groups.
+    var commands = Wanted("commands") ? Task.Run(() => CommandTests.Run(checks)) : Task.CompletedTask;
     foreach (var (name, run) in groups)
     {
         if (!Wanted(name)) continue;
@@ -35,6 +37,7 @@ try
         }
         Console.WriteLine($"  {name} in {watch.ElapsedMilliseconds - since} ms");
     }
+    commands.GetAwaiter().GetResult();
 }
 catch (Exception error)
 {
