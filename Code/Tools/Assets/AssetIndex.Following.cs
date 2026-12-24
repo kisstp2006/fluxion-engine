@@ -186,7 +186,7 @@ public sealed partial class AssetIndex
         {
             if (!found.File.IsThere) entry = entry with { File = default, Names = [], IsData = false };
             else if (Try(() => FileReading.Read(whole, look.Path)) is { } file)
-                entry = entry with { File = found.File, Last = found.File, Content = file.Content, IsData = file.IsData, Names = file.Names };
+                entry = entry with { File = found.File, Last = found.File, Content = file.Content, Sample = file.Sample, IsData = file.IsData, Names = file.Names };
             else entry = entry with { File = found.File with { IsUnsure = true }, Last = found.File };
             if (known.File.IsThere != found.File.IsThere) entry = entry with { Since = _comparison };
         }
