@@ -340,6 +340,9 @@ public sealed partial class Scripts : WorldModule
         _input.DropStopped();
         _unhandled.DropStopped();
         _stop.DropStopped();
+        // One that went before it could start does not start any more.
+        _starting.RemoveAll(static script => script.Stopped);
+        _heldBack.RemoveAll(static script => script.Stopped);
         // Off its entity, a script may be put on one again.
         foreach (var script in _stopping)
         {

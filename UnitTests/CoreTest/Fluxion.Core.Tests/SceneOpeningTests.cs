@@ -86,6 +86,7 @@ internal static partial class Program
         LayersWaitForTheirScene();
         LetGoHalfWay();
         ClearedMeanwhile();
+        LetGoStartsNothing();
         FaultyInSteps();
         LargeSceneInSteps();
     }
@@ -227,6 +228,58 @@ internal static partial class Program
         });
         foreach (var root in world.Roots) Check(root == holder || opening.Roots.Contains(root), "once it is there its roots are the world's");
         Check(!world.FindUuid(Uuid.Parse(Player)).IsNone && world.Roots.Count == opening.Roots.Count + 1, "and the next level is whole");
+    }
+
+    /// <summary>A script whose entity went before it could start never starts.</summary>
+    private static void LetGoStartsNothing()
+    {
+        using var files = new GameFiles(IslandProject(), TestUserFolder);
+        using var resources = new ResourceManager(files);
+        var many = string.Join(",", Enumerable.Range(0, 200).Select(static _ => """{ "scripts": [ { "type": "Fluxion.Core.Tests.Scenes.Newcomer" } ] }"""));
+        var text = Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{many}} ] }""");
+        foreach (var isWithParent in new[] { false, true })
+        {
+            using var world = new GameWorld();
+            Newcomer.Starts = 0;
+            var parent = world.Spawn();
+            var opening = Scene.Begin(world, text, new SceneLoadOptions { Files = files, Resources = resources, Parent = isWithParent ? parent.Id : default });
+            while (opening.Progress < 0.9f)
+            {
+                opening.Continue(TimeSpan.Zero);
+                resources.Update();
+            }
+            world.Step();
+            var acts = new ActsOnce(isWithParent ? parent.Despawn : opening.Dispose);
+            world.AddSystem(acts);
+            for (var frame = 0; frame < 3; frame++) world.Step();
+            opening.Dispose();
+            world.Step();
+            Check(Newcomer.Starts == 0, $"no script of a scene that was let go starts: {Newcomer.Starts} did");
+        }
+        using var other = new GameWorld();
+        Script? script = null;
+        other.AddSystem(new ActsOnce(() =>
+        {
+            var entity = other.Spawn();
+            script = entity.AddScript<Newcomer>();
+            entity.Despawn();
+        }));
+        for (var frame = 0; frame < 3; frame++) other.Step();
+        Check(Newcomer.Starts == 0, "nor one that came and went in a frame");
+        other.Spawn().AddScript(script!);
+        other.Step();
+        Check(Newcomer.Starts == 1, "put on another it starts, once");
+    }
+
+    /// <summary>Does one thing in the first frame it is there.</summary>
+    internal sealed class ActsOnce(Action act) : GameSystem
+    {
+        private bool _isDone;
+        protected override void Update()
+        {
+            if (!_isDone) act();
+            _isDone = true;
+        }
     }
 
     private static void FaultyInSteps()
