@@ -30,6 +30,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
     private const string SavedMembersName = "Fluxion.Core.Scripting.SavedMembersAttribute";
     private const string EntityName = "Fluxion.Core.World.Entity";
     private const string EntityIdName = "Fluxion.Ecs.EntityId";
+    private const string ComponentName = "Fluxion.Core.World.Component<T>";
     private const string AssetIdName = "Fluxion.Core.Assets.AssetId";
     private const string HandleName = "Fluxion.Core.Resources.Handle<T>";
     private const string ListName = "System.Collections.Generic.List<T>";
@@ -69,7 +70,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
     private sealed record SavedInfo(string Script, string Members);
 
     private sealed record ScriptInfo(string TypeName, string Name, int Hooks, string Hears, bool Generic, string? Make,
-        string Hints, string Fields, string Read, string Write, string Extra, string Former, string Problems, Location? Where)
+        string Hints, string Fields, string Read, string Write, string Extra, string Former, string Answers, string Problems, Location? Where)
     {
         public bool CanCreate => Make != null;
     }
@@ -193,7 +194,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var where = type.Locations.FirstOrDefault();
         if (type.IsGenericType && type.TypeArguments.Any(Open))
             return new(TypeOf(type.ConstructUnboundGenericType()), FullName(type), hooks, string.Join(",", hears), Generic: true, Make: null,
-                       "", "", "", "", "", "", code.Problems.ToString(), where);
+                       "", "", "", "", "", "", "", code.Problems.ToString(), where);
 
         var typeName = TypeOf(type);
         var make = Maker(code, type, typeName, compilation);
@@ -216,7 +217,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         // A closed generic one is named as its code names it: Game.Holder<Game.Coin>.
         return new(typeName, type.IsGenericType ? type.ToDisplayString() : FullName(type), hooks, string.Join(",", hears), Generic: false, make,
                    ApiGenerator.HintsOf(type) ?? "", code.Fields.ToString(), code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(),
-                   type.IsGenericType ? "" : FormerNames.Joined(type), code.Problems.ToString(), where);
+                   type.IsGenericType ? "" : FormerNames.Joined(type), ConnectionGenerator.AnswersOf(type, typeName), code.Problems.ToString(), where);
     }
 
     /// <summary>What <paramref name="level"/> declares that a scene saves, each with its key: its public fields and the
@@ -369,6 +370,8 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var display = type.ToDisplayString();
         if (display == EntityName) return $"reader.WorldEntity(ref json, {key})";
         if (display == EntityIdName) return $"reader.Entity(ref json, {key})";
+        if (type.OriginalDefinition.ToDisplayString() == ComponentName)
+            return $"reader.Part<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>(ref json, {key})";
         if (display == AssetIdName) return $"reader.Asset(ref json, {key})";
         if (type.OriginalDefinition.ToDisplayString() == HandleName)
             return $"reader.Resource<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>(ref json, {key})";
@@ -395,6 +398,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         if (type.SpecialType == SpecialType.System_String) return $"writer.TextValue({source});";
         var display = type.ToDisplayString();
         if (display == EntityName || display == EntityIdName) return $"writer.EntityValue({source});";
+        if (type.OriginalDefinition.ToDisplayString() == ComponentName) return $"writer.EntityValue({source}.Entity);";
         if (display == AssetIdName) return $"writer.AssetValue({source});";
         if (type.OriginalDefinition.ToDisplayString() == HandleName) return $"writer.ResourceValue({source});";
         if (IsSceneNamed(type)) return $"writer.NamedValue({source});";
@@ -549,7 +553,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             if (script.CanCreate)
                 source.Append(", static () => ").Append(script.Make).Append(", Read").Append(number).Append(", Write").Append(number);
             source.Append(')');
-            if (script.Hints.Length > 0 || script.Hears.Length > 0 || script.Fields.Length > 0)
+            if (script.Hints.Length > 0 || script.Hears.Length > 0 || script.Fields.Length > 0 || script.Answers.Length > 0)
             {
                 source.AppendLine().AppendLine("        {");
                 if (script.Hints.Length > 0) source.Append("            Hints = ").Append(script.Hints).AppendLine(",");
@@ -561,6 +565,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
                     source.AppendLine("            },");
                 }
                 if (script.Fields.Length > 0) source.AppendLine("            Fields =").AppendLine("            [").Append(script.Fields).AppendLine("            ],");
+                if (script.Answers.Length > 0) source.AppendLine("            Answers =").AppendLine("            [").Append(script.Answers).AppendLine("            ],");
                 source.Append("        }");
             }
             source.AppendLine(");");

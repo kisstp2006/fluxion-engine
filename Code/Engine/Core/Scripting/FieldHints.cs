@@ -52,6 +52,16 @@ public sealed class UsedWhenAttribute(string field, params string[] values) : Fi
     public IReadOnlyList<string> Values { get; } = values;
 }
 
+/// <summary>On an <see cref="World.Entity"/> field: only things with this part fit, a component or a script. The field stays free to
+/// hold any other, and an editor offers those that fit. A <see cref="World.Component{T}"/> field says it by its type.
+/// <code>
+/// [PointsAt(typeof(Door))] public Entity Way;
+/// </code></summary>
+public sealed class PointsAtAttribute(Type part) : FieldHintAttribute
+{
+    public Type Part { get; } = part;
+}
+
 /// <summary>What a <see cref="HandleAttribute"/> field is, to whoever drags it in the scene rather than typing it.</summary>
 public enum HandleShape
 {
