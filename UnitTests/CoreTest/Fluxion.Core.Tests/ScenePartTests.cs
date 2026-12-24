@@ -76,6 +76,7 @@ internal static partial class Program
             var entity = world.Spawn();
             Check(SceneParts.Get(entity, component.Name) is null && !SceneParts.Remove(entity, component.Name), component.Name + " is not there before it is given");
             SceneParts.Set(entity, component.Name, "{}");
+            Check(SceneParts.On(entity).Contains(component.Name), component.Name + " is among what the entity has");
             var given = SceneParts.Get(entity, component.Name);
             Check(given == "{}", $"{component.Name} at its defaults gives no field: {given}");
             SceneParts.Set(entity, component.Name, given!);

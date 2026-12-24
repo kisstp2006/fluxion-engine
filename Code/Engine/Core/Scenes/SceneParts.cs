@@ -25,6 +25,17 @@ public static class SceneParts
         return Written(entity.World, options, writesAll: false, writer => part.Write(writer, entity.Id, disabled: !on));
     }
 
+    /// <summary>The names of the components an entity has, those switched off too: also of one inside an instance, of which no scene's text
+    /// tells.</summary>
+    public static IReadOnlyList<string> On(Entity entity)
+    {
+        var names = new List<string>();
+        if (!entity.IsAlive) return names;
+        foreach (var part in SceneComponents.All)
+            if (part.IsEnabled(entity.World.Entities, entity.Id) is not null) names.Add(part.Name);
+        return names;
+    }
+
     /// <summary>As <see cref="Get"/>, with every field, and whether it is switched on.</summary>
     internal static string? GetAll(Entity entity, string component)
     {

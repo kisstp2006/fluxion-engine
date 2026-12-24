@@ -367,6 +367,12 @@ internal static partial class Program
         static List<string> SeenBy(GameWorld world, string gate) => world.FindUuid(Uuid.Parse(gate)).GetScript<Portal>()!.Seen;
         GameEntity BellOf(GameWorld world, string gate) => world.FindUuid(Uuid.Parse(InsideOf(gate, GateBell)));
 
+        File.WriteAllText(Path.Combine(project, "told.json"), $$"""
+            { "fluxion_scene": 3, "entities": [ { "uuid": "{{GateRoot}}", "name": "Gate", "connections": [ { "on": "Scored", "call": "{{Call}}.Count", "with": { "points": 1, "by": "{{GateRoot}}" } } ] } ] }
+            """);
+        using (var world = Opened($$"""{ "fluxion_scene": 3, "entities": [ { "uuid": "{{First}}", "instance": "res://told.json" } ] }"""))
+            Check(world.Module<SceneConnections>().Of(world.FindUuid(Uuid.Parse(First))) is [{ With: var with }] && with == $$"""{ "points": 1, "by": "{{First}}" }""", "what a method is given goes by what the world calls it too");
+
         string changed;
         using (var world = Opened($$"""{ "fluxion_scene": 3, "entities": [ { "uuid": "{{First}}", "instance": "res://gate.json" }, { "uuid": "{{Second}}", "name": "Other", "instance": "res://gate.json" } ] }"""))
         {
