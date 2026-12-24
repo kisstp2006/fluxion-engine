@@ -55,7 +55,7 @@ public sealed class NameChanges
     /// <param name="moves">All at once, each path as it is before any of them.</param>
     public static NameChanges Of(AssetIndex index, IReadOnlyList<PathMove> moves)
     {
-        var plain = moves.Select(move => new PathMove(index.Inside(move.From), index.Inside(move.To))).ToList();
+        var plain = moves.Select(move => new PathMove(index.Inside(move.From), AssetFiles.AsOnDisk(index.Root, index.Inside(move.To)))).ToList();
         var (pathOf, users) = index.NamesForMove(path => Moved(path) != path);
         var before = pathOf.ToDictionary(name => name.Value, name => name.Key, StringComparer.Ordinal);
         var now = AssetNames.Of(index.PathsWithId().Select(Moved));
