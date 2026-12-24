@@ -57,16 +57,9 @@ public struct Transform2D
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly Vector2 Apply(float x, float y)
     {
-        var (sine, cosine) = SineCosine;
-        return Apply(x, y, sine, cosine);
-    }
-
-    /// <summary>The same for one of many points, with the <see cref="SineCosine"/> worked out once.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal readonly Vector2 Apply(float x, float y, float sine, float cosine)
-    {
         var scaledX = x * ScaleX;
         var scaledY = y * ScaleY;
+        var (sine, cosine) = SineCosine;
         return new(X + scaledX * cosine - scaledY * sine, Y + scaledX * sine + scaledY * cosine);
     }
 
