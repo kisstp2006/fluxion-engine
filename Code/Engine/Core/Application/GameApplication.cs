@@ -521,8 +521,9 @@ public class GameApplication : IDisposable
     /// <code>
     /// _next = Application.Preload("res://levels/two.scene");   // as the player nears the door
     /// if (_next.Finished) LoadScene("res://levels/two.scene"); // as it opens
+    /// _next.LetGo();                                           // open, it holds its files itself
     /// </code>
-    /// The files stay loaded, as those of an open scene do.</summary>
+    /// The files stay loaded until <see cref="ScenePreload.LetGo"/>.</summary>
     public ScenePreload Preload(string path)
     {
         var preload = new ScenePreload(this, path);

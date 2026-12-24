@@ -43,6 +43,9 @@ internal static partial class Program
         Check(later.TryRead("old", out read) && read is { Level: 5, AddedLater: "new" }, "an older save is brought up to date");
         later.Write("old", read!);
         Check(!saves.TryRead("old", out _, out problem) && problem == SaveProblem.Newer && later.TryRead("old", out read) && read.Level == 5, "and a newer one is left alone by the older game");
+        var newer = File.ReadAllText(Path.Combine(user, "saves", "old.json"));
+        saves.Write("old", new Progress());
+        Check(File.ReadAllText(Path.Combine(user, "saves", "old.newer")) == newer && saves.List().Count == 3, "which keeps a copy, to be there once it saves over it");
 
         var broken = Path.Combine(user, "saves", "one.json");
         File.WriteAllText(broken, File.ReadAllText(broken)[..40]);
