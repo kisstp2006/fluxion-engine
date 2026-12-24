@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="First Person Room" Description="Walk, open a door, light a lamp, carry a crate" Group="Games" Order="55"
+          Title="My Room" Requires="Renderer3D,Physics3D,Audio,UI"
+          Controls="Walk with W, A, S and D, run with Shift and look with the mouse. E uses and picks up what you look at, the left mouse button tosses it, and Esc quits. A controller works too." />
