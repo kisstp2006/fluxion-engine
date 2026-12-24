@@ -12,7 +12,7 @@ const int PaintedSide = 256, PaintedCells = PaintedSide * PaintedSide;
 const int SolidSide = 128, SolidChunks = SolidSide / TileChunk.Side * (SolidSide / TileChunk.Side), Rebuilds = 50;
 const int ScreenWidth = 960, ScreenHeight = 540, TilePixels = 16;
 const int ScreenColumns = ScreenWidth / TilePixels, ScreenRows = (ScreenHeight + TilePixels - 1) / TilePixels, ScreenTiles = ScreenColumns * ScreenRows;
-const int Runs = 5, WarmUpFrames = 200, MeasuredFrames = 2000;
+const int Runs = 5, WarmUpFrames = 200, FrameRuns = 200, MeasuredFrames = 50;
 // Two whole tiles and a ramp, and a picture that is no more than that.
 const string TileSetText = """
     {
@@ -89,31 +89,37 @@ using (var application = Headless())
     Console.WriteLine($"a chunk's body made again:                 {bestRebuild,8:F1} ns  ({physics.BodyCount} bodies)");
 }
 
-double BestFrame(bool tiled)
+// A frame with a screen of tiles for each map: the later ones lie behind the earlier, so they are found out of order.
+double BestFrame(int maps)
 {
     using var application = Headless();
     var map = MakeMap(application);
-    if (tiled)
+    for (var one = 0; one < maps; one++)
+    {
+        if (one > 0) map = application.State!.World.Spawn(new Transform2D(), map.Get<TileMap2D>().Value with { SortLayer = (short)-one });
         for (var y = 0; y < ScreenRows; y++)
             // Pictures only, so the frame is the drawing and no bodies.
             for (var x = 0; x < ScreenColumns; x++) map.SetTile(x, y, TileCell.At(0, 3, (byte)(y & 1)));
+    }
     for (var frame = 0; frame < WarmUpFrames; frame++) application.RunFrame();
     var best = double.MaxValue;
-    for (var run = 0; run < Runs; run++)
+    for (var run = 0; run < FrameRuns; run++)
     {
         var started = Stopwatch.GetTimestamp();
         for (var frame = 0; frame < MeasuredFrames; frame++) application.RunFrame();
         best = Math.Min(best, Stopwatch.GetElapsedTime(started).TotalNanoseconds / MeasuredFrames);
     }
     var drawn = application.Plugins.Service<Graphics2D>().Renderer?.Stats.Drawn ?? -1;
-    if (tiled && drawn != ScreenTiles) throw new InvalidOperationException($"the frame drew {drawn} tiles, not {ScreenTiles}");
+    if (maps > 0 && drawn != maps * ScreenTiles) throw new InvalidOperationException($"the frame drew {drawn} tiles, not {maps * ScreenTiles}");
     return best;
 }
 
-var emptyFrame = BestFrame(tiled: false);
-var tiledFrame = BestFrame(tiled: true);
+var emptyFrame = BestFrame(maps: 0);
+var tiledFrame = BestFrame(maps: 1);
+var layeredFrame = BestFrame(maps: 2);
 Console.WriteLine($"a headless frame, no tiles:                {emptyFrame,8:F1} ns");
 Console.WriteLine($"a headless frame, {ScreenTiles} tiles on screen:   {tiledFrame,8:F1} ns  ({(tiledFrame - emptyFrame) / ScreenTiles:F1} ns a tile)");
+Console.WriteLine($"and as many behind them, found after them: {layeredFrame,8:F1} ns  ({(layeredFrame - emptyFrame) / (2 * ScreenTiles):F1} ns a tile)");
 return 0;
 
 internal sealed class Empty : GameState;

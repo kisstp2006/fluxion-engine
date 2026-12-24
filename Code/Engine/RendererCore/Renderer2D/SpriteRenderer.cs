@@ -70,17 +70,13 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private const int RankBytes = 11;
     private const int Radix = 256;
 
-    /// <summary>What a quad is drawn with: a texture of the world's, or a font's atlas when negative.</summary>
-    private struct DrawnWith
-    {
-        public int Source;
-        public SpriteBlend Blend;
-    }
-
-    private struct Ranked
+    /// <summary>Quads gathered after each other with one rank, as a map's tiles and a label's letters are: sorted and drawn
+    /// together. Their source is a texture of the world's, or a font's atlas when negative.</summary>
+    private struct Run
     {
         public UInt128 Rank;
-        public int At;
+        public int First, Count, Source;
+        public SpriteBlend Blend;
     }
 
     private readonly Graphics2D _library;
@@ -94,12 +90,10 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
 
     private SpriteInstance[] _instances = new SpriteInstance[FirstRoom];
     private SpriteInstance[] _sortedInstances = new SpriteInstance[FirstRoom];
-    private DrawnWith[] _drawn = new DrawnWith[FirstRoom];
-    private DrawnWith[] _sortedDrawn = new DrawnWith[FirstRoom];
-    private Ranked[] _ranks = new Ranked[FirstRoom];
-    private Ranked[] _room = new Ranked[FirstRoom];
+    private Run[] _runs = new Run[FirstRoom];
+    private Run[] _sortedRuns = new Run[FirstRoom];
     private readonly int[] _counts = new int[Radix];
-    private int _count;
+    private int _count, _runCount;
     private int _culled;
     private int _chunksDrawn, _chunksCulled;
 
@@ -187,7 +181,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private void DrawWorld(GameWorld? world, in RenderTarget target, View2D? from = null)
     {
         var clear = target.Clear;
-        _count = _culled = _chunksDrawn = _chunksCulled = 0;
+        _count = _runCount = _culled = _chunksDrawn = _chunksCulled = 0;
         var time = 0f;
         var view = from ?? View2D.Screen(target.Width, target.Height);
         if (world is not null && world.TryGetModule<Scene2D>(out var scene))
@@ -405,9 +399,18 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         if (_count == _instances.Length) Grow();
         _instances[_count] = instance;
-        _drawn[_count] = new DrawnWith { Source = source, Blend = blend };
-        _ranks[_count] = new Ranked { Rank = rank, At = _count };
-        _count++;
+        if (_runCount > 0)
+        {
+            ref var last = ref _runs[_runCount - 1];
+            // The blend is part of the rank, but a font's number may be a texture's too.
+            if (last.Rank == rank && last.Source == source)
+            {
+                last.Count++;
+                _count++;
+                return;
+            }
+        }
+        _runs[_runCount++] = new Run { Rank = rank, First = _count++, Count = 1, Source = source, Blend = blend };
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -415,11 +418,9 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         var room = _instances.Length * 2;
         Array.Resize(ref _instances, room);
-        Array.Resize(ref _drawn, room);
-        Array.Resize(ref _ranks, room);
+        Array.Resize(ref _runs, room);
         _sortedInstances = new SpriteInstance[room];
-        _sortedDrawn = new DrawnWith[room];
-        _room = new Ranked[room];
+        _sortedRuns = new Run[room];
     }
 
     /// <summary>Back to front: the layer, then the order, then the blend and the texture, each run of them kept in the
@@ -432,44 +433,42 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         return ((UInt128)biased << LayerShift) | ((UInt128)orderBits << OrderShift) | ((UInt128)(uint)blend << BlendShift) | source;
     }
 
-    /// <summary>A stable radix sort a byte at a time, over only the bytes that differ; a world found in order already
-    /// is left as it is.</summary>
+    /// <summary>A stable radix sort of the runs a byte at a time, over only the bytes that differ; a world found in order
+    /// already is left as it is.</summary>
     private void Sort()
     {
-        var ranks = _ranks.AsSpan(0, _count);
+        var runs = _runs.AsSpan(0, _runCount);
         var sorted = true;
-        for (var at = 1; at < ranks.Length && sorted; at++) sorted = ranks[at - 1].Rank <= ranks[at].Rank;
+        for (var at = 1; at < runs.Length && sorted; at++) sorted = runs[at - 1].Rank <= runs[at].Rank;
         if (sorted)
         {
             // In order as gathered: the gathered instances are the ones drawn, and the next frame gathers into the others.
             (_sortedInstances, _instances) = (_instances, _sortedInstances);
-            (_sortedDrawn, _drawn) = (_drawn, _sortedDrawn);
+            (_sortedRuns, _runs) = (_runs, _sortedRuns);
             return;
         }
         UInt128 differ = 0;
-        var first = ranks[0].Rank;
-        foreach (ref readonly var ranked in ranks) differ |= ranked.Rank ^ first;
-        var from = ranks;
-        var into = _room.AsSpan(0, _count);
+        var first = runs[0].Rank;
+        foreach (ref readonly var run in runs) differ |= run.Rank ^ first;
+        var (from, into) = (_runs, _sortedRuns);
         for (var place = 0; place < RankBytes; place++)
         {
             var shift = place * 8;
             if ((byte)(differ >> shift) == 0) continue;
             Array.Clear(_counts);
-            foreach (ref readonly var ranked in from) _counts[(byte)(ranked.Rank >> shift)]++;
+            foreach (ref readonly var run in from.AsSpan(0, _runCount)) _counts[(byte)(run.Rank >> shift)]++;
             var total = 0;
             for (var digit = 0; digit < Radix; digit++) (total, _counts[digit]) = (total + _counts[digit], total);
-            foreach (ref readonly var ranked in from) into[_counts[(byte)(ranked.Rank >> shift)]++] = ranked;
-            var swap = from;
-            from = into;
-            into = swap;
+            foreach (ref readonly var run in from.AsSpan(0, _runCount)) into[_counts[(byte)(run.Rank >> shift)]++] = run;
+            (from, into) = (into, from);
         }
-        ranks = from;
-        for (var at = 0; at < ranks.Length; at++)
+        (_sortedRuns, _runs) = (from, into);
+        var placed = 0;
+        foreach (ref var run in _sortedRuns.AsSpan(0, _runCount))
         {
-            var found = ranks[at].At;
-            _sortedInstances[at] = _instances[found];
-            _sortedDrawn[at] = _drawn[found];
+            _instances.AsSpan(run.First, run.Count).CopyTo(_sortedInstances.AsSpan(placed));
+            run.First = placed;
+            placed += run.Count;
         }
     }
 
@@ -503,11 +502,12 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var linear = textures.SamplerFor(TextureFilter.Linear, TextureWrap.Clamp);
         var draws = 0;
         var blend = -1;
-        for (var start = 0; start < _count;)
+        for (var next = 0; next < _runCount;)
         {
-            var drawn = _sortedDrawn[start];
-            var end = start + 1;
-            while (end < _count && _sortedDrawn[end].Source == drawn.Source && _sortedDrawn[end].Blend == drawn.Blend) end++;
+            var drawn = _sortedRuns[next++];
+            // Runs apart only in their order are still one draw.
+            for (; next < _runCount && _sortedRuns[next].Source == drawn.Source && _sortedRuns[next].Blend == drawn.Blend; next++)
+                drawn.Count += _sortedRuns[next].Count;
             if ((int)drawn.Blend != blend)
             {
                 blend = (int)drawn.Blend;
@@ -519,10 +519,9 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 _commands.SetTexture(TextureSlot, texture.Gpu, texture.Sampler);
             }
             else if (fonts.FaceOf(new FontId((uint)-drawn.Source)) is { } face) _commands.SetTexture(TextureSlot, face.Texture, linear);
-            _commands.SetVertexBuffer(1, _instanceBuffer, (uint)(start * SpriteInstance.Size));
-            _commands.Draw(QuadCorners, (uint)(end - start));
+            _commands.SetVertexBuffer(1, _instanceBuffer, (uint)(drawn.First * SpriteInstance.Size));
+            _commands.Draw(QuadCorners, (uint)drawn.Count);
             draws++;
-            start = end;
         }
         return draws;
     }
