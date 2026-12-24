@@ -17,7 +17,7 @@ public enum SaveProblem : byte
     Empty,
     /// <summary>Its file is not what was written to it: a copy is kept beside it.</summary>
     Damaged,
-    /// <summary>A newer version of the game wrote it.</summary>
+    /// <summary>A newer version of the game wrote it: a copy is kept beside it.</summary>
     Newer,
 }
 
@@ -49,7 +49,7 @@ public sealed class SaveSlots<TSave> where TSave : class
 {
     public const string DefaultFolder = "user://saves";
     private const string Extension = ".json";
-    private const string DamagedExtension = ".damaged";
+    private const string DamagedExtension = ".damaged", NewerExtension = ".newer";
     private const string VersionField = "version", SavedAtField = "saved_at", ContentField = "save";
 
     private readonly GameFiles _files;
@@ -98,8 +98,9 @@ public sealed class SaveSlots<TSave> where TSave : class
 
     public bool TryRead(string slot, [NotNullWhen(true)] out TSave? save) => TryRead(slot, out save, out _);
 
-    /// <summary>The save in the slot; false where there is none to be had, and why. A damaged file is named in the log and
-    /// copied beside itself, <c>one.damaged</c>, so that it is not lost with the next save.</summary>
+    /// <summary>The save in the slot; false where there is none to be had, and why. A damaged file, and one of a newer version
+    /// of the game, is named in the log and copied beside itself, <c>one.damaged</c> or <c>one.newer</c>, so that it is not lost
+    /// with the next save.</summary>
     public bool TryRead(string slot, [NotNullWhen(true)] out TSave? save, out SaveProblem problem)
     {
         (save, problem) = (null, SaveProblem.Empty);
@@ -111,7 +112,7 @@ public sealed class SaveSlots<TSave> where TSave : class
             if (version > _version)
             {
                 problem = SaveProblem.Newer;
-                Log.Warning($"{file} is a save of version {version}, and this game reads up to {_version}");
+                KeepCopy(slot, NewerExtension, bytes, $"it is of version {version}, and this game reads up to {_version}");
                 return false;
             }
             if (version < _version) _upgrade?.Invoke(version, content);
@@ -122,11 +123,16 @@ public sealed class SaveSlots<TSave> where TSave : class
         catch (Exception wrong) when (IsDamage(wrong))
         {
             problem = SaveProblem.Damaged;
-            var kept = $"{_folder}/{slot}{DamagedExtension}";
-            _files.WriteBytes(kept, bytes);
-            Log.Warning($"{file} cannot be read ({wrong.Message}): a copy is kept as {kept}");
+            KeepCopy(slot, DamagedExtension, bytes, wrong.Message);
             return false;
         }
+    }
+
+    private void KeepCopy(string slot, string extension, byte[] bytes, string why)
+    {
+        var kept = $"{_folder}/{slot}{extension}";
+        _files.WriteBytes(kept, bytes);
+        Log.Warning($"{FileOf(slot)} cannot be read ({why}): a copy is kept as {kept}");
     }
 
     /// <summary>The slots with a save in them, the last written first: those that cannot be read too, with why.</summary>

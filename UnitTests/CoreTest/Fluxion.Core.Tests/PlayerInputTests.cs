@@ -48,6 +48,18 @@ internal static partial class Program
         Check(again.Actions["jump"].Bindings.SequenceEqual(PlayerGame[0].Bindings) && !again.Actions.Player.AnyChanged, "one action as the game has it");
         player.ResetAll();
         Check(input.Actions["jump"].Bindings.Count == 3 && !player.AnyChanged, "and every action");
+
+        // A game that gives its inputs in code, after the player's were read.
+        again = new InputManager();
+        again.Actions.Player.Read("""{ "actions": { "dash": [ { "from": { "type": "key", "key": "e" }, "to": { "type": "key", "key": "f" } } ] } }""");
+        var dash = again.Actions.Add(new InputActionDefinition("dash", []));
+        Check(dash.Bind(key(Key.E)) && !dash.Bind(key(Key.E)) && dash.Bindings.SequenceEqual([key(Key.F)]), "what the player put in the place of an input goes over one bound in code");
+        dash.UnbindAll();
+        dash.Bind(key(Key.E));
+        Check(dash.Bindings.SequenceEqual([key(Key.F)]) && again.Actions.Player.IsChanged(dash), "and over one bound again");
+        dash.Bind(key(Key.F));
+        again.Actions.Player.Reset(dash);
+        Check(dash.Bindings.SequenceEqual([key(Key.E), key(Key.F)]) && dash.Unbind(key(Key.F)) && !dash.Unbind(key(Key.F)), "and without the player's, the game's own are all there");
     }
 
     private static void PlayerInputsKept()

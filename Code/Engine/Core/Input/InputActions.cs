@@ -150,30 +150,30 @@ public sealed class InputAction : IScriptHandle<InputAction>
         return length > 1 ? toward / length : toward;
     }
 
-    /// <summary>One more input, given by the game; one it has already is not added twice. Says whether it was added. What
-    /// the player chooses goes to <see cref="InputActions.Player"/>, which keeps it.</summary>
+    /// <summary>One more input, given by the game; one it has given already is not added twice. Says whether it was added.
+    /// What the player chooses goes to <see cref="InputActions.Player"/>, which keeps it: where the player has another in the
+    /// place of <paramref name="binding"/>, that one is what the action gets.</summary>
     public bool Bind(InputBinding binding)
     {
-        if (BindingList.Contains(binding)) return false;
-        BindingList.Add(binding);
+        if (_given.Contains(binding)) return false;
         _given.Add(binding);
-        BindingsChanged();
+        ApplyPlayer();
         return true;
     }
 
+    /// <summary>Takes away an input the game gave; false for one it did not. The player's own stay.</summary>
     public bool Unbind(InputBinding binding)
     {
-        if (!BindingList.Remove(binding)) return false;
-        _given.Remove(binding);
-        BindingsChanged();
+        if (!_given.Remove(binding)) return false;
+        ApplyPlayer();
         return true;
     }
 
+    /// <summary>Takes away every input the game gave. The player's own stay.</summary>
     public void UnbindAll()
     {
-        BindingList.Clear();
         _given.Clear();
-        BindingsChanged();
+        ApplyPlayer();
     }
 
     private void BindingsChanged() => _set?.BindingsChanged();

@@ -72,6 +72,16 @@ internal static partial class Program
         Check(preload is { Finished: true, Progress: 1 } && readier.Asked == 2, $"read and taken in, a little a frame: {readier.Asked}");
         Check(application.Resources.LoadedFrom<TextResource>(["res://note.txt"]).Single().Text == "a note" && application.State!.World.Roots.Count == 0,
               "its files are here, and nothing of it is in the world");
+        var used = application.Resources.Load<TextResource>("res://note.txt");
+        preload.LetGo();
+        preload.LetGo();
+        Check(application.Resources.Get(used) is { Text: "a note" }, "let go, a file somebody uses stays");
+        application.Resources.Release(used);
+        Check(!application.Resources.LoadedFrom<TextResource>(["res://note.txt"]).Any(), "and goes with the last who does");
+        var turnedBack = application.Preload("res://next.scene");
+        turnedBack.LetGo();
+        for (var frame = 0; frame < 3; frame++) application.RunFrame();
+        Check(turnedBack is { Finished: true, Error: null } && !application.Resources.LoadedFrom<TextResource>(["res://note.txt"]).Any(), "one let go on its way is not waited for");
         var missing = application.Preload("res://none.scene");
         Check(missing is { Finished: true, Error: not null }, "a scene that is not there says so");
     }

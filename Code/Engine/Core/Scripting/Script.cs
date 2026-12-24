@@ -162,7 +162,7 @@ public abstract class Script
     internal void HearUnhandledInput(InputEvent input) => OnUnhandledInput(input);
 }
 
-/// <summary>Scripts on an entity., and those of a whole world.</summary>
+/// <summary>Scripts on an entity, and those of a whole world.</summary>
 public static class EntityScripts
 {
     extension(Entity entity)

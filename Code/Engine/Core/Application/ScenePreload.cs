@@ -19,7 +19,7 @@ public sealed class ScenePreload
         {
             _named = new SceneFiles(application.Files.ReadBytes(path), application.Files, application.Resources);
         }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or Fluxion.Vfs.VfsException)
+        catch (Exception failure)
         {
             (Error, Finished) = (failure.Message, true);
             Log.Error($"{path} is not made ready: {failure.Message}");
@@ -31,11 +31,19 @@ public sealed class ScenePreload
     /// <summary>How much of it is ready, nought to one: its files are half of it, and taking them in the other.</summary>
     public float Progress => Finished ? 1 : (_named!.Progress + (_named.Contents.AllRead ? _readied : 0)) / 2;
 
-    /// <summary>Whether all of it is ready, or its scene could not be read: <see cref="Error"/> says which.</summary>
+    /// <summary>Whether all of it is ready, or was let go, or its scene could not be read: <see cref="Error"/> says so.</summary>
     public bool Finished { get; private set; }
 
     /// <summary>Why the scene could not be read; null for one that was.</summary>
     public string? Error { get; }
+
+    /// <summary>Keeps its files ready no longer: for a player who turned back at the door, and once the scene is open, which
+    /// then holds what it uses itself. A file that nothing else uses goes from memory.</summary>
+    public void LetGo()
+    {
+        _named?.LetGoOfAll();
+        Finished = true;
+    }
 
     /// <summary>Takes in more of what has been read, for about <paramref name="time"/>.</summary>
     internal void Update(IReadOnlyList<ISceneReadier> readiers, TimeSpan time)

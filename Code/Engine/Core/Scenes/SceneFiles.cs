@@ -52,7 +52,13 @@ internal sealed class SceneFiles
     /// <summary>The scene holds what it uses by now: what was held for it is let go.</summary>
     public void LetGo()
     {
-        foreach (var file in _loading) file.LetGoIfShared();
+        foreach (var file in _loading) file.LetGo(onlyIfShared: true);
+    }
+
+    /// <summary>The scene is not waited for any more: what was held for it is let go, and goes where nothing else uses it.</summary>
+    public void LetGoOfAll()
+    {
+        foreach (var file in _loading) file.LetGo(onlyIfShared: false);
     }
 
     /// <summary>Starts reading every file a string in <paramref name="scene"/> names. JSON that is not whole is left for
