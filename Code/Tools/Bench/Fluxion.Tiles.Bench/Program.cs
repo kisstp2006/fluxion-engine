@@ -3,10 +3,11 @@
 // with a screen of tiles beside one without; and headless frames of maps larger than the screen, of sprites under
 // parents and of much text; and how long the physics takes to go over colliders that hang from bodies at rest. Each case
 // is the best of several runs. dotnet publish -c Release, then run the exe pinned to one core; "frames" after it runs
-// those three alone, "colliders" the last.
+// those three alone, "colliders" the last, and "card D3D12" maps on the graphics card, full and thin, still and scrolled past.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Core.Application;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.World;
 using Fluxion.Plugins.Physics2D;
 using Fluxion.Renderer2D;
@@ -19,6 +20,7 @@ const int Runs = 5, WarmUpFrames = 200, FrameRuns = 200, MeasuredFrames = 50;
 const int LargeWidth = 1920, LargeHeight = 1080, LargeLayers = 3, CellsAround = TileChunk.Side * 4;
 const int Parents = 2_000, SpritesUnderEach = 10, Labels = 100, LettersInEach = 50;
 const int LargeRuns = 100, LargeFrames = 10;
+const int CardStep = 4;
 const int CollidersUnderEach = 4, Syncs = 1000;
 // Two whole tiles and a ramp, and a picture that is no more than that.
 const string TileSetText = """
@@ -120,6 +122,67 @@ void HangingColliders()
     Console.WriteLine($"{Parents * CollidersUnderEach} colliders under bodies gone over:   {times[0],8:F1} us  ({times[Syncs / 2]:F1} in the middle)");
 }
 
+// Maps drawn by the graphics card itself through a view that stands or moves: the processor's time and the card's, a frame
+// begun once the card is done with the one before.
+void CardFrames(Fluxion.Rhi.Backend backend, int oneCellIn, float step)
+{
+    const int Settling = 100, Frames = 600, CellsPast = CardStep * (Settling + Frames) / TilePixels + TileChunk.Side;
+    using var application = new GameApplication(new GameApplicationOptions
+    {
+        Backend = Fluxion.Platform.Backend.None, GraphicsBackend = backend, CapturePath = Path.Combine(folder, "card.png"), SoftwareCapture = false,
+        Width = LargeWidth, Height = LargeHeight, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Physics2D"], ShowConsole = false,
+    });
+    var map = MakeMap(application);
+    var world = application.State!.World;
+    for (var layer = 0; layer < LargeLayers; layer++)
+    {
+        if (layer > 0) map = world.Spawn(new Transform2D(), map.Get<TileMap2D>().Value with { SortLayer = (short)layer });
+        for (var y = -CellsAround; y < LargeHeight / TilePixels + CellsAround; y++)
+            for (var x = -CellsAround; x < LargeWidth / TilePixels + CellsPast; x++)
+                if ((x + y * 7 & int.MaxValue) % oneCellIn == 0) map.SetTile(x, y, TileCell.At(0, 3, 0));
+    }
+    var graphics = application.Graphics!;
+    var renderer = application.Plugins.Service<Graphics2D>().Renderer!;
+    var picture = graphics.CreatePicture(LargeWidth, LargeHeight, "tiles");
+    var target = new RenderTarget(default, picture, LargeWidth, LargeHeight, Fluxion.Rhi.Color4.Black);
+    var (before, after) = (new Fluxion.Rhi.CommandList(1), new Fluxion.Rhi.CommandList(1));
+    before.Timestamp(0);
+    after.Timestamp(1);
+    var waiting = graphics.Device.CreateBuffer(Fluxion.Rhi.BufferKind.Vertex, sizeof(uint), false, "waited for", Fluxion.Rhi.BufferUsage.Storage);
+    var nothing = new uint[1];
+    var (processor, card, draws) = (new double[Frames], new List<double>(Frames), 0);
+    for (var frame = -Settling; frame < Frames; frame++)
+    {
+        var view = View2D.Screen(LargeWidth, LargeHeight);
+        view = view with { X = view.X + step * (frame + Settling) };
+        graphics.Device.Submit(before);
+        var started = Stopwatch.GetTimestamp();
+        renderer.Render(world, view, target);
+        var took = Stopwatch.GetElapsedTime(started).TotalMicroseconds;
+        graphics.Device.Submit(after);
+        // The marks of the frame before, then a wait for this one: what is read back is of no use.
+        var isTimed = graphics.Device.TryGetTimings(out var timings);
+        graphics.Device.ReadBuffer<uint>(waiting, 0, nothing);
+        if (frame < 0) continue;
+        processor[frame] = took;
+        if (isTimed) card.Add((timings.Marks[1] - timings.Marks[0]) / 1000.0);
+        draws += renderer.Stats.DrawCalls;
+    }
+    graphics.Device.Destroy(waiting);
+    graphics.Device.Destroy(picture);
+    Array.Sort(processor);
+    card.Sort();
+    Console.WriteLine($"{backend}, one cell in {oneCellIn,3}, {(step == 0 ? "still" : "scrolled"),-8}: processor {processor[0],7:F1} us ({processor[Frames / 2]:F1} in the middle, {processor[Frames * 99 / 100]:F1} of the longest hundredth), "
+        + $"card {card[0],7:F1} us ({card[card.Count / 2]:F1}); {renderer.Stats.Drawn} quads, {(double)draws / Frames:F1} draws a frame");
+}
+
+if (args is ["card", var asked])
+{
+    var backend = Enum.Parse<Fluxion.Rhi.Backend>(asked, ignoreCase: true);
+    foreach (var oneCellIn in (int[])[1, 4, 8, 16, 32])
+        foreach (var step in (float[])[0, CardStep]) CardFrames(backend, oneCellIn, step);
+    return 0;
+}
 if (args is ["colliders"])
 {
     HangingColliders();
