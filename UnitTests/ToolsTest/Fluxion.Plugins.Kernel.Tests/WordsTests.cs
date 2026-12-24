@@ -51,5 +51,9 @@ static class WordsTests
             check.Same(string.Join(' ', host.Problems.Select(problem => problem.PluginId)), "acme.hungarian acme.a", "and is a problem of whose it is");
             check.That(host.Problems[1].Fault.Message is { } message && message.Contains("hu.json") && message.Contains("line 2"), host.Problems[1].Fault.Message);
         }
+
+        Write("a/words/hu.json", """{ "four": "\ud83d four", "three": "három" }""");
+        using (var host = PluginHost.Start(options))
+            check.Same($"{host.Words["acme.a.four"]} {host.Words["acme.a.three"]} {host.Problems.Count(problem => problem.PluginId == "acme.a")}", "four three 1", "so is one with half a character in it");
     }
 }
