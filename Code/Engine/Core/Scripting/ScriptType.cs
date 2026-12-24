@@ -103,6 +103,18 @@ public class ScriptType
     /// <summary>The fields a scene holds, in the order the type declares them, its base's after.</summary>
     public IReadOnlyList<ScriptField> Fields { get; init; } = [];
 
+    /// <summary>Its methods a scene may have called: those marked <see cref="ConnectableAttribute"/>, its base's after its
+    /// own.</summary>
+    public IReadOnlyList<ScriptAnswer> Answers { get; init; } = [];
+
+    /// <summary>The one called <paramref name="name"/>, or null.</summary>
+    public ScriptAnswer? Answer(string name)
+    {
+        foreach (var answer in Answers)
+            if (answer.Name == name) return answer;
+        return null;
+    }
+
     /// <summary>The doc and hints of the script itself.</summary>
     public FieldHints Hints { get; init; } = FieldHints.None;
 
