@@ -262,7 +262,7 @@ public sealed partial class SceneRenderer3D
         _particles.Upload();
         _billboards.Upload();
         // An eye's depth goes to its own image, for the headset.
-        var overlaid = _stereo ? !_eye.Depth.IsNone : main && graphics.WorldDepthWanted && !_intoPicture;
+        var overlaid = _stereo ? !_eye.Depth.IsNone : main && (_intoPicture ? DepthWanted : graphics.WorldDepthWanted);
         if (overlaid && !_stereo) MakeOverlayDepth();
         _graph.SetEnabled(_overlayDepthPass, overlaid);
         // A frame of two eyes is timed from the first eye's first pass to the second eye's last.
