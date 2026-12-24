@@ -2,10 +2,13 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Time;
 using Fluxion.Plugins.Audio;
+using Fluxion.Plugins.Import;
 using Fluxion.Plugins.Scripting;
 
 namespace Described
@@ -112,13 +115,25 @@ internal static class DescribedCode
     public static void Run()
     {
         using var scripting = new ScriptingHost();
+        var heard = new Heard();
+        Log.AddWriter(heard);
         var code = CodeDescription.OfLoaded(scripting, [new("Game/Door.cs", 3, 9, "CS0103: no such name", true)]);
+        Program.Check(heard.Lines.Count == 0, "nobody hears what was only tried to describe it: " + string.Join("; ", heard.Lines));
+        ImportSettingsCatalog.Find(typeof(ModelImportSettings))!.Read(new ModelImportSettings(), JsonElement.Parse("""{ "materials": [{}] }"""), "res://one.glb");
+        Program.Check(heard.Lines is [var line] && line.Contains("res://one.glb"), "but what a file has is told, with the file: " + string.Join("; ", heard.Lines));
+        Log.RemoveWriter(heard);
         ReadBack(code, scripting);
         Scripts(code);
         Components(code);
         Connections(code);
         Imports(code);
         EngineAgrees(code);
+    }
+
+    private sealed class Heard : LogWriter
+    {
+        public readonly List<string> Lines = [];
+        public override void Write(in LogEntry entry) => Lines.Add(entry.Said);
     }
 
     private static void ReadBack(CodeDescription code, ScriptingHost scripting)
