@@ -71,7 +71,9 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         return files.TryReadBytes(folder + relative, out var bytes) ? bytes : null;
     }
 
-    protected override ModelResource Create(ModelResource decoded, string path)
+    protected override ModelResource Create(ModelResource decoded, string path) => decoded.Parts.While(resources, () => Kept(decoded, path));
+
+    private ModelResource Kept(ModelResource decoded, string path)
     {
         if (files.Assets.TryFindId(path, out var owner)) decoded.AddPartsTo(files.Assets, owner);
         if (animated) decoded.Rig.AddTo(resources, path, decoded);
