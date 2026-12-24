@@ -39,7 +39,7 @@ internal static partial class Program
         var project = NewFolder("scene-layers");
         void Write(string name, string entities) => File.WriteAllText(Path.Combine(project, name), $$"""{ "fluxion_scene": 3, "entities": [ {{entities}} ] }""");
         Write("island.json", $$"""
-            { "uuid": "{{IslandRoot}}", "name": "Island", "Marked": {}, "groups": ["land"], "scripts": [ { "type": "Fluxion.Core.Tests.Scenes.LandScript" } ] },
+            { "uuid": "{{IslandRoot}}", "name": "Island", "Marked": {}, "Transform3D": { "position": { "x": 3 } }, "groups": ["land"], "scripts": [ { "type": "Fluxion.Core.Tests.Scenes.LandScript" } ] },
             { "uuid": "{{Palm}}", "parent": "{{IslandRoot}}", "name": "Palm", "Placed": { "x": 1, "y": 2 }, "Follows": { "target": "{{InsideOf(Hut, LampRoot)}}" } },
             { "uuid": "{{Hut}}", "parent": "{{IslandRoot}}", "name": "Hut", "instance": "res://hut.json", "SceneLayer": { "within": 5 }, "Transform3D": { "position": { "x": 10 } } }
             """);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Numerics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -74,6 +75,11 @@ public sealed class LoadedLayer
     /// <summary>Where the game put the entity while the layer was away, and whether it switched it.</summary>
     internal Dictionary<string, string> MovedTo = [];
     internal bool IsSwitched;
+
+    /// <summary>Where the entity stood in the world when the making began, and its own places then.</summary>
+    internal LayerStanding Stands;
+    internal Dictionary<string, string> PlacesBefore = [];
+
     internal bool WasNear;
     internal float MadeShare;
     internal LayerFiles? Files;
@@ -81,3 +87,6 @@ public sealed class LoadedLayer
     internal List<EntityId> Made = [];
     internal HeldResources Held = new();
 }
+
+/// <summary>Where the box of a layer stands in the world.</summary>
+internal readonly record struct LayerStanding(bool IsIn2D, Vector3 Position, Quaternion Rotation, Vector3 Scale);
