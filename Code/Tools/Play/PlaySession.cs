@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text;
+
+namespace Fluxion.Play;
+
+/// <summary>One play of a project's game: built, started in its own window as a program of its own, and listened to until
+/// it ends. Nothing it does can harm the program that plays it.
+/// <code>
+/// var play = new PlaySession(new PlayOptions { ProjectFolder = folder, Scene = "res://levels/two.json", OverlayFolder = unsaved });
+/// play.Said += line => output.Add(line);
+/// play.Ended += end => ShowEnd(end);
+/// play.Start();
+/// …
+/// await play.StopAsync();
+/// </code>
+/// The events come one at a time, from another thread than the one that started it. A listener that throws does not hold up
+/// the game or the other events: <see cref="Completion"/> throws the first such fault once the game has ended.</summary>
+public sealed class PlaySession : IDisposable
+{
+    /// <summary>How .NET begins what it says of an exception nothing caught.</summary>
+    private const string Uncaught = "Unhandled exception.";
+
+    private readonly PlayOptions _options;
+    private readonly string _folder;
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly TaskCompletionSource<PlayEnd> _end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>Held while an event is told, so that they come one at a time.</summary>
+    private readonly Lock _telling = new();
+    /// <summary>Held to start, ask and end the program.</summary>
+    private readonly Lock _program = new();
+    private readonly StringBuilder _errors = new();
+    private Process? _game;
+    private string _lastError = "";
+    private bool _started;
+    private Exception? _listenersFault;
+
+    public PlaySession(PlayOptions options)
+    {
+        _options = options;
+        _folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.ProjectFolder)) + Path.DirectorySeparatorChar;
+    }
+
+    /// <summary>Said while the game is built and while it runs.</summary>
+    public event Action<PlayLine>? Said;
+    public event Action<PlayState>? StateChanged;
+    /// <summary>After the last line; once.</summary>
+    public event Action<PlayEnd>? Ended;
+
+    public PlayState State { get; private set; }
+
+    /// <summary>The game's process while it runs; nought before and after.</summary>
+    public int ProcessId { get; private set; }
+
+    /// <summary>How it ended, once it has.</summary>
+    public Task<PlayEnd> Completion => _end.Task;
+
+    /// <summary>Begins to build, and starts the game when that is done. Returns at once.</summary>
+    public void Start()
+    {
+        if (_started) throw new InvalidOperationException("a session plays once: make another");
+        _started = true;
+        _ = Task.Run(PlayAsync);
+    }
+
+    /// <summary>Asks the game to end as its window's close button does, and ends it by force when it does not in
+    /// <see cref="PlayOptions.StopTime"/>. A build under way is given up.</summary>
+    public async Task<PlayEnd> StopAsync()
+    {
+        if (!_started) return new PlayEnd(PlayOutcome.Stopped, null);
+        _stopping.Cancel();
+        Send("quit");
+        if (await Task.WhenAny(_end.Task, Task.Delay(_options.StopTime)).ConfigureAwait(false) != _end.Task) Kill();
+        return await _end.Task.ConfigureAwait(false);
+    }
+
+    /// <summary>A command for the game's console, taken before its next frame: <c>renderer.vsync off</c>. False where no
+    /// game runs.</summary>
+    public bool Send(string command)
+    {
+        lock (_program)
+        {
+            if (_game is not { HasExited: false } game) return false;
+            try
+            {
+                game.StandardInput.WriteLine(command);
+                game.StandardInput.Flush();
+                return true;
+            }
+            catch (Exception gone) when (gone is IOException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Ends a game that still runs, by force.</summary>
+    public void Dispose()
+    {
+        _stopping.Cancel();
+        Kill();
+    }
+
+    private async Task PlayAsync()
+    {
+        PlayEnd end;
+        try
+        {
+            Change(PlayState.Building);
+            var program = await BuildAsync().ConfigureAwait(false);
+            end = program is null || _stopping.IsCancellationRequested ? NothingRan() : await RunAsync(program).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            end = NothingRan();
+        }
+        catch (Exception failed)
+        {
+            Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Program, failed.Message));
+            end = NothingRan();
+        }
+        Change(PlayState.Ended);
+        lock (_telling) Raise(() => Ended?.Invoke(end));
+        if (_listenersFault is { } fault) _end.SetException(fault);
+        else _end.SetResult(end);
+    }
+
+    private PlayEnd NothingRan() => new(_stopping.IsCancellationRequested ? PlayOutcome.Stopped : PlayOutcome.NotStarted, null);
+
+    /// <summary>Builds the game, telling its errors and warnings: the program it wrote, or null when it did not build.</summary>
+    private async Task<string?> BuildAsync()
+    {
+        var project = Path.Combine(_folder, _options.GameProject);
+        if (!File.Exists(project))
+        {
+            Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Build, $"there is no {project} to build"));
+            return null;
+        }
+        // Where the program is, is asked of the same build: "-getProperty" alone would not build.
+        var start = Program("dotnet", _options.Build ? ["build", project] : ["msbuild", project]);
+        foreach (var argument in (string[])["-nologo", "-v:q", "-tl:off", "-clp:NoSummary", $"-p:Configuration={_options.Configuration}", "-p:GenerateFullPaths=true"])
+            start.ArgumentList.Add(argument);
+        if (_options.Build)
+        {
+            start.ArgumentList.Add("-t:Build");
+            start.ArgumentList.Add("-restore");
+        }
+        start.ArgumentList.Add("-getProperty:TargetPath");
+        start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+        using var build = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
+        build.StandardInput.Close();
+        using var given = _stopping.Token.Register(() => End(build));
+        var (said, program, wrong) = (new HashSet<string>(StringComparer.Ordinal), (string?)null, false);
+        void Read(string line)
+        {
+            if (PlayText.OfBuild(line) is { } problem)
+            {
+                wrong |= problem.Level == PlayLevel.Error;
+                // A project two others use says its warnings twice.
+                if (said.Add(line)) Tell(problem);
+            }
+            else if (line.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && Path.IsPathFullyQualified(line)) program = line;
+        }
+        await Task.WhenAll(EachLineAsync(build.StandardOutput, Read), EachLineAsync(build.StandardError, Read)).ConfigureAwait(false);
+        await build.WaitForExitAsync().ConfigureAwait(false);
+        _stopping.Token.ThrowIfCancellationRequested();
+        if (build.ExitCode == 0 && program is not null && File.Exists(program)) return program;
+        if (!wrong)
+            Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Build,
+                build.ExitCode == 0 ? "the game is not built yet" : $"the build failed and said no error: run dotnet build on {project} to see why"));
+        return null;
+    }
+
+    private async Task<PlayEnd> RunAsync(string library)
+    {
+        var program = Path.ChangeExtension(library, ".exe");
+        List<string> arguments = ["--project", _folder, "--supervised"];
+        if (_options.Scene is { } scene) arguments.AddRange(["--scene", scene]);
+        if (_options.OverlayFolder is { } overlay) arguments.AddRange(["--overlay", Path.GetFullPath(overlay)]);
+        arguments.AddRange(_options.Arguments);
+        var start = File.Exists(program) ? Program(program, arguments) : Program("dotnet", [library, .. arguments]);
+        Process game;
+        lock (_program)
+        {
+            _stopping.Token.ThrowIfCancellationRequested();
+            game = _game = Process.Start(start) ?? throw new InvalidOperationException($"{program} did not start");
+            ProcessId = game.Id;
+        }
+        try
+        {
+            Change(PlayState.Running);
+            await Task.WhenAll(EachLineAsync(game.StandardOutput, line => Tell(PlayText.OfGame(line, _folder))), EachLineAsync(game.StandardError, HearError))
+                .ConfigureAwait(false);
+            await game.WaitForExitAsync().ConfigureAwait(false);
+            TellErrors();
+            var stopped = _stopping.IsCancellationRequested;
+            return new PlayEnd(stopped ? PlayOutcome.Stopped : game.ExitCode == 0 ? PlayOutcome.Finished : PlayOutcome.Crashed, game.ExitCode);
+        }
+        finally
+        {
+            lock (_program)
+            {
+                // Whatever went wrong with listening to it, no game is left behind that nobody can stop.
+                if (!game.HasExited) End(game);
+                _game = null;
+                ProcessId = 0;
+                game.Dispose();
+            }
+        }
+    }
+
+    /// <summary>A line of the error output. What .NET says of an exception nothing caught is one text to the program's end.</summary>
+    private void HearError(string line)
+    {
+        if (_errors.Length == 0 && !line.StartsWith(Uncaught, StringComparison.Ordinal))
+        {
+            if (line.Length > 0) Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Program, line));
+            return;
+        }
+        if (_errors.Length > 0) _errors.Append('\n');
+        _errors.Append(line);
+    }
+
+    private void TellErrors()
+    {
+        var text = _errors.ToString().TrimEnd();
+        if (text.Length == 0) return;
+        // The engine has mostly said it in the log before it let it go.
+        var first = text.Split('\n')[0][Uncaught.Length..].Trim();
+        if (first.Length > 0 && _lastError.Contains(first, StringComparison.Ordinal)) return;
+        Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Program, text, Place: PlayText.PlaceIn(text, _folder)));
+    }
+
+    private ProcessStartInfo Program(string file, IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo(file)
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _folder,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        foreach (var (name, value) in _options.Environment) start.Environment[name] = value;
+        return start;
+    }
+
+    private static async Task EachLineAsync(StreamReader output, Action<string> read)
+    {
+        while (await output.ReadLineAsync().ConfigureAwait(false) is { } line) read(line);
+    }
+
+    private void Kill()
+    {
+        lock (_program)
+            if (_game is { } game) End(game);
+    }
+
+    private static void End(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception gone) when (gone is InvalidOperationException or Win32Exception or AggregateException)
+        {
+            // It ended by itself meanwhile.
+        }
+    }
+
+    private void Change(PlayState state)
+    {
+        lock (_telling)
+        {
+            State = state;
+            Raise(() => StateChanged?.Invoke(state));
+        }
+    }
+
+    private void Tell(PlayLine line)
+    {
+        lock (_telling)
+        {
+            if (line.Level == PlayLevel.Error) _lastError = line.Text;
+            Raise(() => Said?.Invoke(line));
+        }
+    }
+
+    /// <summary>What a game writes must be read whatever the listeners do, or it waits to be read and never ends.</summary>
+    private void Raise(Action tell)
+    {
+        try
+        {
+            tell();
+        }
+        catch (Exception fault)
+        {
+            _listenersFault ??= fault;
+        }
+    }
+}

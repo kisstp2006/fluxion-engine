@@ -73,11 +73,11 @@ public struct Camera3D
     public const float UsualFieldOfView = 75 * MathF.PI / 180, UsualNear = 0.05f, UsualFar = 4000;
     public Projection3D Projection;
     /// <summary>Radians, top to bottom.</summary>
-    [Unit("°")] public float FieldOfView = UsualFieldOfView;
+    [Handle(HandleShape.FieldOfView), Unit("°")] public float FieldOfView = UsualFieldOfView;
     /// <summary>Metres, top to bottom, for an orthographic camera.</summary>
-    [Unit("m")] public float Size = 1;
+    [Handle(HandleShape.Height), Unit("m")] public float Size = 1;
     [Unit("m")] public float Near = UsualNear;
-    [Unit("m")] public float Far = UsualFar;
+    [Handle(HandleShape.Range), Unit("m")] public float Far = UsualFar;
     public bool Current = true;
     public short Priority;
     /// <summary>The render layers it draws.</summary>

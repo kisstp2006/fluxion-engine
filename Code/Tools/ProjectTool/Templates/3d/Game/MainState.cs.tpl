@@ -7,26 +7,17 @@ using Fluxion.Core.World;
 using Fluxion.Platform;
 using Fluxion.Renderer3D;
 
+/// <summary>What moves in scenes/main.json, where the mill, its valley, the light and the camera stand.</summary>
 public sealed class MainState : GameState
 {
-    private Entity _camera, _rotor;
-    private float _yaw = 0.5f;
+    private Entity _camera, _sails;
     private bool _turning = true;
 
     protected override void OnActivated()
     {
         if (Application.MainScene is { } scene) LoadScene(scene);
-
-        World.Spawn(new Background3D { Color = new(0.52f, 0.81f, 0.94f, 1) },
-            new Environment3D { AmbientIntensity = 3500, Tonemap = Tonemap3D.Neutral });
-        var sun = Transform3D.At(-4, 7, 5);
-        sun.LookAt(Vector3.Zero, Vector3.UnitY);
-        World.Spawn(sun, DirectionalLight3D.Sun(32_000), new Shadow3D { Cascades = 2, MaxDistance = 25 });
-
-        _rotor = Windmill.Build(World, Application.Plugins.Service<Graphics3D>());
-        var lens = Camera3D.Orthographic(7, far: 30) with { Jitter = true };
-        _camera = World.Spawn(new Transform3D(), lens, Exposure3D.At(13));
-        AimCamera();
+        _camera = World.FindByName("Camera");
+        _sails = World.FindPath("Mill/Sails");
         Console.WriteLine({{ControlsLiteral}});
     }
 
@@ -36,19 +27,17 @@ public sealed class MainState : GameState
         if (keys.JustPressed(Key.Escape)) Application.RequestQuit();
         if (keys.JustPressed(Key.Space)) _turning = !_turning;
 
+        // The sails hang from the hub, so only it needs to turn.
         var dt = World.Time.Delta;
-        if (_turning) _rotor.Get<Transform3D>().Value.RotateZ(-0.7f * dt);
-        _yaw += keys.Axis(Key.Left, Key.Right) * dt;
+        if (_turning && _sails.IsAlive) _sails.Get<Transform3D>().Value.RotateZ(-0.7f * dt);
+        if (!_camera.IsAlive) return;
         ref var lens = ref _camera.Get<Camera3D>().Value;
         lens.Size = Math.Clamp(lens.Size + keys.Axis(Key.Up, Key.Down) * 4 * dt, 3, 12);
-        AimCamera();
-    }
 
-    private void AimCamera()
-    {
-        var target = new Vector3(0, 0.85f, 0);
+        // Round the middle of the valley, from where the scene has it.
+        var turn = keys.Axis(Key.Left, Key.Right) * dt;
         ref var camera = ref _camera.Get<Transform3D>().Value;
-        camera.Position = target + new Vector3(10 * MathF.Sin(_yaw), 4.5f, 10 * MathF.Cos(_yaw));
-        camera.LookAt(target, Vector3.UnitY);
+        camera.Position = Vector3.Transform(camera.Position, Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn));
+        camera.RotateY(turn);
     }
 }

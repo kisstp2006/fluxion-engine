@@ -87,6 +87,14 @@ internal static partial class Program
         assets.Rescan();
         Check(assets.PathOf(hero) == "res://levels/hero.txt", "a file moved with its .uid keeps its id");
 
+        using (File.Open(Path.Combine(project, "levels", "hero.txt.uid"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            assets.Rescan();
+            Check(assets.Count == 0, "an id another program is writing waits for the next look");
+        }
+        assets.Rescan();
+        Check(assets.PathOf(hero) == "res://levels/hero.txt", "which finds it");
+
         File.WriteAllText(Path.Combine(project, "levels", "map.txt"), "map");
         var map = assets.EnsureId("res://levels/map.txt");
         Check(File.ReadAllText(Path.Combine(project, "levels", "map.txt.uid")) == map + "\n", "a new id is written beside its file, one line");

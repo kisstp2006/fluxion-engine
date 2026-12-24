@@ -39,6 +39,7 @@
     <Project Path="Code/Tools/ComparePictures/Fluxion.ComparePictures.csproj" />
     <Project Path="Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
     <Project Path="Code/Tools/IconFontMaker/Fluxion.IconFontMaker.csproj" />
+    <Project Path="Code/Tools/Play/Fluxion.Play.csproj" />
     <Project Path="Code/Tools/PluginKernel/Fluxion.Plugins.Kernel.csproj" />
     <Project Path="Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
     <Project Path="Code/Tools/ProjectWizard/Fluxion.ProjectWizard.csproj" />
@@ -48,6 +49,7 @@
   <Folder Name="/UnitTests/">
     <Project Path="UnitTests/EnginePluginsTest/Audio/Fluxion.Sound.Tests/Fluxion.Sound.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.IconFontMaker.Tests/Fluxion.IconFontMaker.Tests.csproj" />
+    <Project Path="UnitTests/ToolsTest/Fluxion.Play.Tests/Fluxion.Play.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.Plugins.Kernel.Tests/Fluxion.Plugins.Kernel.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.ProjectTool.Tests/Fluxion.ProjectTool.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.SceneText.Tests/Fluxion.SceneText.Tests.csproj" />

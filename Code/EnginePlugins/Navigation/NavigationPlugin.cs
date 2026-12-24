@@ -20,6 +20,8 @@ public sealed class NavigationPlugin : GamePlugin;
 /// <summary>Reads <c>.navmesh</c> files: what a region's mesh handle loads.</summary>
 public sealed class NavigationMeshLoader : ResourceLoader<NavigationMesh, NavigationMesh>
 {
+    public override IReadOnlyList<string> Endings => [NavigationMesh.Extension];
+
     protected override NavigationMesh Decode(byte[] bytes, string path) => NavigationMesh.Read(bytes);
 
     protected override NavigationMesh Create(NavigationMesh decoded, string path) => decoded;

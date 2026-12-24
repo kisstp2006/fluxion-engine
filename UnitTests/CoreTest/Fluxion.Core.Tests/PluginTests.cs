@@ -271,9 +271,9 @@ internal static partial class Program
               && ProjectTemplate.IsName(ProjectTemplate.SuggestName("2 Fast")), "game titles and C# identifiers are distinct");
         Check(ProjectTemplate.SuggestName("night flight") == "NightFlight" && ProjectTemplate.SuggestName("Entity") == "GameEntity"
               && ProjectTemplate.SuggestName("system") == "GameSystem", "a title's words are capitalised, and none hides a type the game uses");
-        foreach (var id in (string[])["ui-basic", "ui-advanced"])
+        foreach (var id in (string[])["ui-basic", "ui-advanced", "2d", "2d-basic", "3d", "3d-basic"])
         {
-            var ui = ProjectTemplate.Plan(catalog, folder + id, "Paper", id);
+            var ui = ProjectTemplate.Plan(catalog, folder + " scene " + id, "Paper", id);
             ui.Create();
             var scene = File.ReadAllText(Path.Combine(ui.Folder, ProjectTemplate.MainScenePath));
             Check(!scene.Contains("res://") && !scene.Contains("{{") && ui.Files.Where(p => p.StartsWith("Assets/") && p.EndsWith(".uid"))
@@ -314,8 +314,7 @@ internal static partial class Program
         {
             var basic = ProjectTemplate.Plan(catalog, folder + id, "White", id);
             Check(basic.Modules.Count == 1 && basic.Modules[0].Id == catalog.Starter(id).Requires.Single()
-                  && !basic.Files.Any(p => p.StartsWith("Assets/") || p.EndsWith(".png"))
-                  && basic.Files.Count(p => p.EndsWith(".uid")) == 1, $"{id} runs with just its renderer and scene");
+                  && basic.Files.Where(p => p.StartsWith("Assets/")).All(p => p.EndsWith(".mat3d") || p.EndsWith(".mat3d.uid")), $"{id} runs with just its renderer, its scene and the materials in it");
         }
         var mill = ProjectTemplate.Plan(catalog, folder + " 3D", "Windmill", "3d", ["Navigation"]);
         Check(mill.Modules.Select(m => m.Id).SequenceEqual(["Renderer3D", "Physics3D", "Navigation"])

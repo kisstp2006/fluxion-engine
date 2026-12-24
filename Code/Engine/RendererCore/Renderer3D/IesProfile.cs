@@ -150,6 +150,8 @@ public sealed class IesProfile
 /// <summary>Reads an IES LM-63 file as a profile.</summary>
 internal sealed class IesLoader : ResourceLoader<IesProfile, IesProfile>
 {
+    public override IReadOnlyList<string> Endings => [".ies"];
+
     protected override IesProfile Decode(byte[] bytes, string path) => IesProfile.Parse(Encoding.Latin1.GetString(bytes), path);
 
     protected override IesProfile Create(IesProfile decoded, string path) => decoded;

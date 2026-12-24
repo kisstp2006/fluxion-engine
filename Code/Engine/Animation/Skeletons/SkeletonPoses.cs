@@ -246,6 +246,7 @@ public sealed class PoseSkeletons : GameSystem
 
 /// <summary>What the game's systems and scripts moved of a skeleton worked out again, before the frame is drawn.</summary>
 [RunIn(Phase.Late, Band = SystemBand.EngineLast)]
+[RunsStill]
 public sealed class PoseSkeletonsLate : GameSystem
 {
     private SkeletonPoses _poses = null!;

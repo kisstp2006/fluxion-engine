@@ -169,6 +169,7 @@ public sealed class Sounds : GameService
     private Sounds(GameApplication application, Backend backend)
     {
         _application = application;
+        application.Resources.AddEndings(typeof(AudioClipId), [".wav", ".ogg", ".mp3"]);
         try
         {
             Device = new Device(backend);

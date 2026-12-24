@@ -4,24 +4,21 @@ using System;
 using System.Numerics;
 
 /// <summary>Fly over the valley and touch each star with the balloon.</summary>
-internal sealed class Flight
+internal sealed class Flight(Vector2 start, Vector2[] stars)
 {
     public const float Width = 960, Height = 540;
     private const float Speed = 235;
-    private static readonly Vector2[] Stars = [
-        new(148, 281), new(301, 112), new(457, 349), new(604, 137), new(810, 263)
-    ];
 
-    private readonly bool[] _collected = new bool[Stars.Length];
-    private Vector2 _position = new(346, 239);
+    private readonly bool[] _collected = new bool[stars.Length];
+    private Vector2 _position = start;
     public Vector2 Velocity { get; private set; }
     public Vector2 Balloon { get; private set; }
     public int Score { get; private set; }
-    public int StarCount => Stars.Length;
+    public int StarCount => stars.Length;
     public bool Collected(int index) => _collected[index];
 
     public Vector2 Star(int index, float time) =>
-        Stars[index] + new Vector2(0, 6 * MathF.Sin(2 * time + index));
+        stars[index] + new Vector2(0, 6 * MathF.Sin(2 * time + index));
 
     public void Update(Vector2 input, float delta, float time)
     {

@@ -22,6 +22,8 @@ public sealed class AnimationPlugin : GamePlugin;
 /// <summary>Reads <c>.anim</c> files: what a player's library handle loads.</summary>
 public sealed class AnimationLibraryLoader : ResourceLoader<AnimationLibrary, AnimationLibrary>
 {
+    public override IReadOnlyList<string> Endings => [AnimationFile.Extension];
+
     protected override AnimationLibrary Decode(byte[] bytes, string path) => AnimationFile.Read(bytes, path);
 
     protected override AnimationLibrary Create(AnimationLibrary decoded, string path) => decoded;
