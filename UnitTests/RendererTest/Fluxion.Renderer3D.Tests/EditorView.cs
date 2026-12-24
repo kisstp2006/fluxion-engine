@@ -230,7 +230,12 @@ static class EditorView
     /// placed before the table grew are drawn as those after it.</summary>
     private static void ManyPictures(GraphicsDevice graphics, ResourceManager resources, Handle<Mesh3D> box, ViewCamera3D view, Texture picture, GeometryPath3D path, Action<bool, string> check)
     {
-        const int Many = 2200, Side = 256;
+        // A table of pictures grows past 2048. Without one they are layers of a texture, made with room for twice as many as there
+        // are and no more than the device has.
+        var hasTable = (graphics.Device.Caps.Features & Features.Bindless) != 0;
+        var most = (int)graphics.Device.Caps.Limits.MaxTextureLayers;
+        var many = hasTable ? 2200 : most / 2 + 100;
+        const int Side = 256;
         var texels = new byte[Side * Side * 4];
         for (var at = 0; at < texels.Length; at += 4) (texels[at], texels[at + 3]) = (220, 255);
         var red = resources.Add("red picture", Picture.FromRgba(Side, Side, texels));
@@ -243,20 +248,36 @@ static class EditorView
             var middle = Middle(Drawn(graphics, renderer, world, view, picture, 12));
             check(isRed ? IsRed(middle) : IsGreen(middle), $"{path}: {what} {middle}");
         }
+        // Solid ones are alike in every texel: they share a layer's bytes, or two thousand would take most of a gigabyte.
+        var green = MaterialTable.LayerOf(Picture.Solid(0, 200, 0));
+        void Add(int from, int to)
+        {
+            for (var at = from; at < to; at++)
+            {
+                var own = Picture.Solid(0, 200, (byte)(at & 15));
+                own.Layer = green;
+                world.Spawn(Transform3D.At(at % 50 - 25, -20, -at / 50) with { Scale = new Vector3(0.1f) }, MeshInstance3D.Of(box),
+                            Material3D.Of(resources.Add($"pictured {at}", new Material { Picture = resources.Add($"green {at}", own) })));
+            }
+        }
         using (var renderer = Make(graphics, resources, path))
         {
             Draws(renderer, true, "a pictured surface is drawn");
             using (var beside = Make(graphics, resources, path)) Draws(beside, true, "and by a second renderer");
-            for (var at = 0; at < Many; at++)
-            {
-                var own = resources.Add($"green {at}", Picture.Solid(0, 200, (byte)(at & 15)));
-                world.Spawn(Transform3D.At(at % 50 - 25, -20, -at / 50) with { Scale = new Vector3(0.1f) }, MeshInstance3D.Of(box),
-                            Material3D.Of(resources.Add($"pictured {at}", new Material { Picture = own })));
-            }
+            Add(0, many);
             Draws(renderer, true, "and is as it was after so many more that the table of pictures grew");
             var last = resources.Add("last", new Material { Picture = resources.Add("last picture", Picture.Solid(0, 200, 0)) });
             first.Get<Material3D>().Value.Material = last;
             Draws(renderer, false, "a picture placed after the table grew is drawn");
+            if (!hasTable)
+            {
+                Add(many, most);
+                Draws(renderer, false, "and is still where the device has no layers left for more");
+                first.Get<Material3D>().Value.Material = resources.Load<Material>($"pictured {most - 1}");
+                var middle = Middle(Drawn(graphics, renderer, world, view, picture, 12));
+                check(middle.R > 90 && !IsRed(middle) && !IsGreen(middle), $"{path}: a picture there is no layer for is drawn white {middle}");
+                first.Get<Material3D>().Value.Material = last;
+            }
         }
         using var made = Make(graphics, resources, path);
         Draws(made, false, "and by a renderer made after both were gone, its table grown too");
@@ -371,7 +392,8 @@ static class EditorView
         File.WriteAllText(Path.Combine(folder, "project.fluxion"), """{"fluxion_project":2,"plugins":{"enabled":["Renderer2D","Renderer3D"]},"rendering_3d":{"made_when_asked":true}}""");
         using var application = new Fluxion.Core.Application.GameApplication(new Fluxion.Core.Application.GameApplicationOptions
         {
-            Backend = Fluxion.Platform.Backend.None, GraphicsBackend = backend, CapturePath = Path.Combine(folder, "frame.png"),
+            // Vulkan has no device in software.
+            Backend = Fluxion.Platform.Backend.None, GraphicsBackend = backend, SoftwareCapture = backend != Backend.Vulkan, CapturePath = Path.Combine(folder, "frame.png"),
             Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Renderer3D"], ShowConsole = false,
         });
         application.RunFrame();
