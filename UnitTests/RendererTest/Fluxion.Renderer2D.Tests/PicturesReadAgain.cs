@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Scenes;
+using Fluxion.Core.World;
+using Fluxion.Renderer2D;
+using Fluxion.Rhi;
+
+/// <summary>How a picture's own file says it is brought in, and pictures that change while they are drawn.</summary>
+static class PicturesReadAgain
+{
+    private const int Side = 8, LargeSide = 4096, ManyTimes = 100;
+    private const uint Width = 64, Height = 64;
+
+    public static void Run(GameApplication application, Action<bool, string> check)
+    {
+        var graphics = application.Graphics!;
+        var service = application.Plugins.Service<Graphics2D>();
+        var (textures, resources, files) = (service.Textures, application.Resources, application.Files);
+        var folder = files.ProjectRoot;
+        string PathOf(string name) => Path.Combine(folder, name);
+        void Paint(string name, int side, Color color) => File.WriteAllBytes(PathOf(name), PictureOf(side, color));
+        void Reload(string name)
+        {
+            resources.Reload([$"res://{name}"]);
+            resources.FinishAll();
+        }
+
+        // What a picture's .import says, between what the scene says and what the project does.
+        Paint("changing.png", Side, Color.Red);
+        var id = files.Assets.EnsureId("res://changing.png");
+        File.WriteAllText(PathOf("changing.png.import"), """{ "filter": "nearest", "wrap": "mirror" }""");
+        var usual = textures.Load(id);
+        var told = textures.Load(id, TextureFilter.Linear, TextureWrap.Repeat);
+        check(textures.ReadingOf(usual) == (TextureFilter.Nearest, TextureWrap.Mirror) && textures.ReadingOf(told) == (TextureFilter.Linear, TextureWrap.Repeat),
+              $"a picture is read as its import says, unless who loads it does: {textures.ReadingOf(usual)} {textures.ReadingOf(told)}");
+        application.SetState(new Empty());
+        var scene = application.State!.World;
+        scene.Spawn(Transform2D.At(0, 0), Sprite2D.Of(usual)).Name = "usual";
+        scene.Spawn(Transform2D.At(0, 0), Sprite2D.Of(told)).Name = "told";
+        var saved = Encoding.UTF8.GetString(Scene.Save(scene, new SceneSaveOptions { Resources = resources }));
+        check(!saved.Contains("nearest") && !saved.Contains("mirror") && saved.Contains("linear") && saved.Contains("repeat"), "a scene does not say again what the import says: " + saved);
+
+        // Changed on the disk: the same id shows it.
+        var world = new GameWorld(new Fluxion.Core.Time.FrameTime(1f / 60));
+        world.ModuleOrAdd<Scene2D>().ClearColor = Color.Blue;
+        world.Spawn(Transform2D.At(32, 32), new Sprite2D { Texture = usual, Width = 32, Height = 32 });
+        var picture = graphics.CreatePicture(Width, Height, "read again");
+        var pixels = new byte[Width * Height * 4];
+        (byte, byte, byte) Shown()
+        {
+            service.Renderer!.Render(world, View2D.Screen(Width, Height), new RenderTarget(default, picture, Width, Height, Color4.Black));
+            graphics.Device.ReadTexture(picture, pixels);
+            var middle = (int)((Height / 2 * Width + Width / 2) * 4);
+            return (pixels[middle], pixels[middle + 1], pixels[middle + 2]);
+        }
+        try
+        {
+            check(Shown() is (255, 0, 0), $"drawn at first {Shown()}");
+            Paint("changing.png", Side * 2, Color.Green);
+            File.WriteAllText(PathOf("changing.png.import"), """{ "wrap": "repeat" }""");
+            Reload("changing.png");
+            check(Shown() is (0, 255, 0) && textures.SizeOf(usual) == (Side * 2, Side * 2) && textures.SizeOf(told) == (Side * 2, Side * 2), $"the same ids show what the file is now {Shown()}");
+            check(textures.ReadingOf(usual) == (TextureFilter.Linear, TextureWrap.Repeat) && textures.ReadingOf(told) == (TextureFilter.Linear, TextureWrap.Repeat), "and are read as its import says now");
+            File.WriteAllText(PathOf("changing.png"), "no picture");
+            Reload("changing.png");
+            check(Shown() is (0, 255, 0), $"a broken file leaves the old {Shown()}");
+            File.Delete(PathOf("changing.png"));
+            Reload("changing.png");
+            check(Shown() is (0, 255, 0), $"and so does one that is gone {Shown()}");
+
+            // A picture that was not there is drawn once it is.
+            Paint("late.png", Side, Color.Red);
+            var lateId = files.Assets.EnsureId("res://late.png");
+            File.Delete(PathOf("late.png"));
+            var late = textures.LoadNamed(lateId, null, null);
+            var white = textures.SizeOf(late);
+            Paint("late.png", Side, Color.Red);
+            Reload("late.png");
+            check(white == (1, 1) && textures.SizeOf(late) == (Side, Side), "white until then, and the same id after");
+
+            // Many times, and the graphics card holds what it held.
+            Paint("changing.png", 512, Color.Red);
+            Reload("changing.png");
+            Shown();
+            var held = Used();
+            for (var time = 0; time < ManyTimes; time++)
+            {
+                files.Lay("res://changing.png", time % 2 == 0 ? GreenPicture : RedPicture);
+                Reload("changing.png");
+                if (time % 10 == 0) Shown();
+            }
+            check(Shown() is (255, 0, 0), $"the last of a hundred is shown {Shown()}");
+            for (var frame = 0; frame < 4; frame++) Shown();
+            var grown = Used() - held;
+            Console.WriteLine($"a hundred changes of a picture: {grown / 1024} KB more on the graphics card, of {held / 1024} KB");
+            check(grown < 512 * 512 * 4 * 4, $"a hundred changes leave no more on the graphics card than before: {grown / 1024} KB more, of {held / 1024} KB");
+            check(textures.Count < 100, "nor in the table");
+            files.Lay("res://changing.png", null);
+
+            // A large one is taken a bit each frame.
+            Paint("large.png", LargeSide, Color.Red);
+            var large = textures.Load(files.Assets.EnsureId("res://large.png"));
+            for (var frame = 0; frame < 3; frame++) Shown();
+            Paint("large.png", LargeSide, Color.Green);
+            resources.Reload(["res://large.png"]);
+            var (longest, frames) = (0.0, 0);
+            var started = Stopwatch.GetTimestamp();
+            while (resources.IsReloading && Stopwatch.GetElapsedTime(started).TotalSeconds < 15)
+            {
+                var began = Stopwatch.GetTimestamp();
+                resources.Update();
+                var took = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                if (took > longest) longest = took;
+                if (took > 0.05) frames++;
+                Shown();
+                Thread.Sleep(1);
+            }
+            Console.WriteLine($"a {LargeSide} x {LargeSide} picture read again: {longest:F2} ms the longest of {frames} frames, there after {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms");
+            check(!resources.IsReloading && longest < 16, $"a large picture never holds a frame up: {longest:F1} ms");
+            textures.Release(large);
+        }
+        finally
+        {
+            graphics.Device.Destroy(picture);
+        }
+
+        long Used() => graphics.Device.TryGetMemory(out var memory) ? (long)(memory.TotalKib - memory.AvailableKib) * 1024 : 0;
+    }
+
+    private static readonly byte[] GreenPicture = PictureOf(512, Color.Green), RedPicture = PictureOf(512, Color.Red);
+
+    private static byte[] PictureOf(int side, Color color)
+    {
+        var pixels = new byte[side * side * 4];
+        var texel = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
+        texel.Fill((uint)(color.R * 255) | (uint)(color.G * 255) << 8 | (uint)(color.B * 255) << 16 | 0xFF000000);
+        return Fluxion.Image.Image.EncodePng(pixels, side, side);
+    }
+}

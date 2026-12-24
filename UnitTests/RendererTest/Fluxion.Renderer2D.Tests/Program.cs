@@ -520,6 +520,7 @@ using (var application = new GameApplication(new GameApplicationOptions
     using var application = Make(capture: true);
     application.SetState(new Empty());
     application.RunFrame();
+    PicturesReadAgain.Run(application, Check);
     AnyWorld.Run(application, Check);
 }
 
