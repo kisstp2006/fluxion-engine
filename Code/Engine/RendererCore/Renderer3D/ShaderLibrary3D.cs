@@ -183,11 +183,18 @@ internal sealed class ShaderLibrary3D(Device device)
     private static void CompileAll(IReadOnlyList<(Backend Backend, Variant Variant)> wanted, nint cache, Func<string, string, Result> precompileHlsl)
     {
         var modules = new CompiledShader?[wanted.Count];
-        // What fails here fails again, and is said, when the shader is made.
-        OnOwnThreads(wanted.Count, index =>
+        // What is kept needs no thread, which might come to its turn only after seconds on a busy computer.
+        var missing = new List<int>();
+        for (var index = 0; index < modules.Length; index++)
         {
             var (backend, variant) = wanted[index];
-            if (backend is not (Backend.D3D11 or Backend.D3D12)) return;
+            if (backend is Backend.D3D11 or Backend.D3D12 && !Compiled.TryGetValue(KeyOf(backend, variant), out modules[index])) missing.Add(index);
+        }
+        // What fails here fails again, and is said, when the shader is made.
+        OnOwnThreads(missing.Count, next =>
+        {
+            var index = missing[next];
+            var (backend, variant) = wanted[index];
             try
             {
                 modules[index] = Compile(backend, cache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
@@ -261,10 +268,13 @@ internal sealed class ShaderLibrary3D(Device device)
         return text.Append("\n}\n").ToString();
     }
 
+    private static (Backend, string) KeyOf(Backend backend, in Variant variant) =>
+        (backend, (variant.Features == AllFeatures ? variant.Name : $"{variant.Name}/{variant.Features}" + (variant.Surfaces is null ? "" : "/" + variant.Surfaces))
+                  + (variant.DepthOnly ? "/depth" : ""));
+
     private static CompiledShader Compile(Backend backend, nint cache, string name, uint features, string? surfaces, bool depthOnly)
     {
-        var key = (backend, (features == AllFeatures ? name : $"{name}/{features}" + (surfaces is null ? "" : "/" + surfaces))
-                            + (depthOnly ? "/depth" : ""));
+        var key = KeyOf(backend, new(name, features, surfaces, depthOnly));
         if (Compiled.TryGetValue(key, out var kept)) return kept;
         var target = backend switch
         {
