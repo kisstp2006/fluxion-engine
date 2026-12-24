@@ -48,6 +48,19 @@ public static class ModelScenes
     /// step makes a node, whole with its mesh, and gives how much of the model is made.</summary>
     internal static IEnumerable<float> Fill(GameWorld world, ModelResource model, Entity root, string name)
     {
+        model.BeginMaking();
+        try
+        {
+            foreach (var made in Make(world, model, root, name)) yield return made;
+        }
+        finally
+        {
+            model.EndMaking();
+        }
+    }
+
+    private static IEnumerable<float> Make(GameWorld world, ModelResource model, Entity root, string name)
+    {
         root.Name = name;
         root.Add(new Transform3D());
         var rig = model.Rig;
@@ -83,6 +96,7 @@ public static class ModelScenes
 
     private static bool IsToon(ModelResource model)
     {
+        if (model.Shading is ModelShading.Pbr or ModelShading.Openpbr) return false;
         foreach (var material in model.Model.Materials)
             if (material.HasMtoon) return true;
         return false;

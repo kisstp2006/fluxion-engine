@@ -12,8 +12,10 @@ using Fluxion.Renderer3D;
 /// before it is shown, and the one before gone from there.</summary>
 static class PicturesReadAgain
 {
-    private const int Side = 64, LargeSide = 4096, ManyTimes = 100, SettledFrames = 6;
+    private const int Side = 512, LargeSide = 4096, ManyTimes = 100, SettledFrames = 6;
     private const long Budget = 16 << 20;
+    /// <summary>How much more the card may hold after them, in bytes: a few pictures, not one for each time.</summary>
+    private const long MostGrown = 8 << 20;
     /// <summary>What a frame may be held up by one, in milliseconds.</summary>
     private const double Longest = 16;
 
@@ -62,14 +64,14 @@ static class PicturesReadAgain
             {
                 Change(time % 2 == 0 ? green : red);
                 stage.Draw();
-                if (time == ManyTimes / 10) (places, used) = (table.PictureCount, Used(graphics));
+                if (time == ManyTimes / 10) (places, used) = (table.PictureCount, GraphicsMemory.Used());
             }
             check(Shows(0, 255), $"{what} {ManyTimes} times is drawn as the last");
             stage.Draw(SettledFrames);
             check(table.PicturesKept == kept && Limit.AtMost(table.PictureCount, places), $"{what} {ManyTimes} times leaves no picture behind ({table.PicturesKept} kept, {table.PictureCount} places)");
-            var grown = Used(graphics) - used;
+            var grown = GraphicsMemory.Used() - used;
             Console.WriteLine($"  {what} {ManyTimes} times: {grown / 1024} KB more on the graphics card, of {used / 1024} KB");
-            check(Limit.AtMost(grown, 1 << 20), $"{what} {ManyTimes} times takes no more of the graphics card ({grown / 1024} KB more)");
+            check(used > 0 && Limit.AtMost(grown, MostGrown), $"{what} {ManyTimes} times takes no more of the graphics card ({grown / 1024} KB more)");
 
             if (streamed) continue;
             // A large one, uncompressed so that it is as much as can be, never holds a frame up.
@@ -107,9 +109,6 @@ static class PicturesReadAgain
             files.Lay(name + ".import", null);
         }
     }
-
-    private static long Used(GraphicsDevice graphics) =>
-        graphics.Device.TryGetMemory(out var memory) ? (long)(memory.TotalKib - memory.AvailableKib) * 1024 : 0;
 
     private static byte[] PictureOf(int side, byte red, byte green)
     {

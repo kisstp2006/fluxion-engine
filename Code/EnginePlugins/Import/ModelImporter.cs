@@ -26,10 +26,16 @@ public static class ModelImporter
     /// 3D renderer, which keeps its own of them, and does not hold on to <paramref name="bytes"/>: its pictures are copied out
     /// of them, to be given back once the renderer has its own.</summary>
     public static ModelResource Import(byte[] bytes, ModelImportSettings? settings = null, Func<string, byte[]?>? readBeside = null, string source = "model",
-                                       bool forRenderer = false)
+                                       bool forRenderer = false) =>
+        Import(bytes, settings ?? new ModelImportSettings(), readBeside, source, forRenderer, default, null, null);
+
+    /// <param name="limits">What the project says of its pictures where the settings do not.</param>
+    /// <param name="given">Which of its pictures are files' in place of its own, which are not decoded then.</param>
+    /// <param name="clips">The <c>.anim</c> library its root plays instead of its own animations, if any.</param>
+    internal static ModelResource Import(byte[] bytes, ModelImportSettings settings, Func<string, byte[]?>? readBeside, string source,
+                                         bool forRenderer, PictureLimits limits, Func<ImportedModel, bool[]>? given, string? clips)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        settings ??= new ModelImportSettings();
         var options = new ImportOptions
         {
             Flags = (forRenderer ? ImportFlags.None : ImportFlags.BorrowBytes) | (readBeside is null ? ImportFlags.None : ImportFlags.FetchImages),
@@ -40,17 +46,23 @@ public static class ModelImporter
         try
         {
             Parallel.For(0, model.Meshes.Count, BackgroundWork.SharedAlike, index => model.ProcessMesh(index, forRenderer ? ImportFlags.Toon : MeshletWork | ImportFlags.Toon));
-            var shown = ModelMeshes3D.ImagesOf(model, material => !settings.Materials.ContainsKey(material.Name));
+            var shown = ModelMeshes3D.ImagesOf(model, material => settings.MaterialFor(material.Name) is null);
+            var isGiven = given?.Invoke(model);
+            var asked = limits.With(settings.TextureCompression, settings.MaxImageSize);
             Parallel.For(0, model.Images.Count, BackgroundWork.SharedAlike, index =>
             {
-                if (settings.Materials.Count == 0 || shown[index]) model.ProcessImage(index, ImageWork, settings.MaxImageSize);
+                if ((settings.Materials.Length == 0 || shown[index]) && isGiven?[index] != true)
+                    model.ProcessImage(index, asked.Uncompressed ? ImportFlags.DecodeImages : ImageWork, asked.MaxSize);
             });
             model.FinishToon();
-            var humanBones = HumanBonesOf(model, settings);
-            var animations = model.Animations.Count == 0 ? null : model.Clips(ClipFlagsOf(model, settings), humanBones);
+            var humanBones = HumanBonesOf(model, settings, source);
+            var animations = clips ?? (model.Animations.Count == 0 ? null : model.Clips(ClipFlagsOf(model, settings, humanBones), humanBones));
             // What the file held that is left out or mended, in its author's log rather than nowhere.
             foreach (var note in model.Notes) Log.Warning($"{source}: {note}");
-            return new ModelResource(model, animations, new ModelRig(model, animations, settings.Scale, source, humanBones)) { CastShadow = settings.CastShadow };
+            return new ModelResource(model, animations, new ModelRig(model, animations, settings.Scale, source, humanBones))
+            {
+                CastShadow = settings.CastShadow, Shading = settings.Shading,
+            };
         }
         catch
         {
@@ -59,25 +71,39 @@ public static class ModelImporter
         }
     }
 
-    private static ClipFlags ClipFlagsOf(ImportedModel model, ModelImportSettings settings)
+    private static ClipFlags ClipFlagsOf(ImportedModel model, ModelImportSettings settings, int[] humanBones)
     {
         var flags = ClipFlags.Thin;
         if (settings.LoopAnimations) flags |= ClipFlags.Loop;
-        if (settings.HumanoidAnimations && (model.Avatar is not null || settings.HumanoidBones.Count > 0)) flags |= ClipFlags.Humanoid;
+        if (settings.HumanoidAnimations && (model.Avatar is not null || humanBones.Length > 0)) flags |= ClipFlags.Humanoid;
         return flags;
     }
 
-    /// <summary>The nodes <see cref="ModelImportSettings.HumanoidBones"/> names, a node for each of a person's bones;
-    /// none where an avatar or a <c>.vrma</c> says its own.</summary>
-    private static int[] HumanBonesOf(ImportedModel model, ModelImportSettings settings)
+    /// <summary>The nodes that are a person's bones by what the settings say, a node for each in
+    /// <see cref="ImportedModel.HumanBoneName"/>'s order; none for no person, and where an avatar or a <c>.vrma</c> says its
+    /// own. A bone or a node there is not is said and passed over.</summary>
+    private static int[] HumanBonesOf(ImportedModel model, ModelImportSettings settings, string source)
     {
-        if (settings.HumanoidBones.Count == 0 || model.Avatar is not null || model.Motion is not null) return [];
+        if (settings.Humanoid == ModelHumanoid.None || model.Avatar is not null || model.Motion is not null) return [];
+        var isMixamo = settings.Humanoid == ModelHumanoid.Mixamo;
+        var listed = isMixamo ? MixamoBones.Find(model) : settings.HumanoidBones.Nodes;
+        if (listed.Count == 0)
+        {
+            if (isMixamo) Log.Warning($"{source}: no node of it is named as a Mixamo rig's, and it is no person");
+            return [];
+        }
         var nodeByName = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var index = model.Nodes.Count - 1; index >= 0; index--) nodeByName[model.Nodes[index].Name] = index;
+        var placeOf = Enumerable.Range(0, ImportedModel.HumanBoneCount).ToDictionary(ImportedModel.HumanBoneName, StringComparer.Ordinal);
         var bones = new int[ImportedModel.HumanBoneCount];
-        for (var bone = 0; bone < bones.Length; bone++)
-            bones[bone] = settings.HumanoidBones.TryGetValue(ImportedModel.HumanBoneName(bone), out var name) && nodeByName.TryGetValue(name, out var node)
-                ? node : ImportedModel.None;
+        Array.Fill(bones, ImportedModel.None);
+        foreach (var (bone, name) in listed)
+        {
+            if (!placeOf.TryGetValue(bone, out var place)) Log.Warning($"{source}: a person has no bone {bone}, and it is passed over");
+            else if (!nodeByName.TryGetValue(name, out var node)) Log.Warning($"{source}: it has no node {name} to be a person's {bone}, and it is passed over");
+            else bones[place] = node;
+        }
+        if (bones[placeOf["hips"]] == ImportedModel.None) Log.Warning($"{source}: a person needs hips, and none of its nodes is said to be them");
         return bones;
     }
 }

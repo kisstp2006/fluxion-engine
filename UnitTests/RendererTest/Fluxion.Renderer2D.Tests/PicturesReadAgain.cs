@@ -88,7 +88,7 @@ static class PicturesReadAgain
             Paint("changing.png", 512, Color.Red);
             Reload("changing.png");
             Shown();
-            var held = Used();
+            var held = GraphicsMemory.Used();
             for (var time = 0; time < ManyTimes; time++)
             {
                 files.Lay("res://changing.png", time % 2 == 0 ? GreenPicture : RedPicture);
@@ -97,9 +97,9 @@ static class PicturesReadAgain
             }
             check(Shown() is (255, 0, 0), $"the last of a hundred is shown {Shown()}");
             for (var frame = 0; frame < 4; frame++) Shown();
-            var grown = Used() - held;
+            var grown = GraphicsMemory.Used() - held;
             Console.WriteLine($"a hundred changes of a picture: {grown / 1024} KB more on the graphics card, of {held / 1024} KB");
-            check(grown < 512 * 512 * 4 * 4, $"a hundred changes leave no more on the graphics card than before: {grown / 1024} KB more, of {held / 1024} KB");
+            check(held > 0 && grown < 512 * 512 * 4 * 4, $"a hundred changes leave no more on the graphics card than before: {grown / 1024} KB more, of {held / 1024} KB");
             check(textures.Count < 100, "nor in the table");
             files.Lay("res://changing.png", null);
 
@@ -129,8 +129,6 @@ static class PicturesReadAgain
         {
             graphics.Device.Destroy(picture);
         }
-
-        long Used() => graphics.Device.TryGetMemory(out var memory) ? (long)(memory.TotalKib - memory.AvailableKib) * 1024 : 0;
     }
 
     private static readonly byte[] GreenPicture = PictureOf(512, Color.Green), RedPicture = PictureOf(512, Color.Red);
