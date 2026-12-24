@@ -20,6 +20,9 @@ namespace Fluxion.Plugins.Scripting;
 public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription> Parts, IReadOnlyList<CodeProblem> Problems,
     [property: JsonConverter(typeof(RawJson))] string Api)
 {
+    /// <summary>What a connection may have any entity do, whatever is on it: <c>Entity.Despawn</c>.</summary>
+    public IReadOnlyList<MethodDescription> EntityAnswers { get; init; } = [];
+
     /// <summary>The settings kinds of files are imported by, by the kind.</summary>
     public IReadOnlyList<ImportDescription> Imports { get; init; } = [];
 
@@ -32,7 +35,10 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
     /// <summary>Describes the code loaded in this program, one of each script made for its defaults, and the scripting
     /// API of <paramref name="scripting"/>.</summary>
     public static CodeDescription OfLoaded(ScriptingHost scripting, IReadOnlyList<CodeProblem>? problems = null) =>
-        new(CurrentVersion, new CodeDescriber().Describe(), problems ?? [], scripting.Api.Describe());
+        Of(new CodeDescriber(), problems ?? [], scripting);
+
+    internal static CodeDescription Of(CodeDescriber describer, IReadOnlyList<CodeProblem> problems, ScriptingHost scripting) =>
+        new(CurrentVersion, describer.Describe(), problems, scripting.Api.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports() };
 
     /// <summary>Writes it whole or not at all: another program may read the file at any time.</summary>
     public void Write(string file)
@@ -154,6 +160,7 @@ public sealed record CodeProblem(string File, int Line, int Column, string Messa
 }
 
 [JsonSerializable(typeof(CodeDescription))]
+[JsonSerializable(typeof(string))]
 internal sealed partial class CodeJson : JsonSerializerContext
 {
     /// <summary>With text as it is, rather than its accents escaped.</summary>
