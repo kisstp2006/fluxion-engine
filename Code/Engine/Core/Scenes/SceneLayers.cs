@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json.Nodes;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
@@ -542,7 +543,7 @@ public sealed class SceneLayers : WorldModule
             .Where(static place => place.Text is not null).ToDictionary(static place => place.name, static place => place.Text!);
 
     private static string[] GroupsIn(string text) =>
-        JsonNode.Parse(text, documentOptions: new() { AllowTrailingCommas = true, CommentHandling = System.Text.Json.JsonCommentHandling.Skip })?[Scene.GroupsKey] is JsonArray groups
+        JsonNode.Parse(text, documentOptions: HandWrittenJson.Document)?[Scene.GroupsKey] is JsonArray groups
             ? [.. groups.Select(static group => (string)group!)] : [];
 
     public override void Dispose()

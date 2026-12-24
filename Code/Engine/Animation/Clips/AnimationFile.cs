@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Animation.Clips;
 
@@ -38,7 +39,7 @@ public static class AnimationFile
     /// library, or one of a newer version.</summary>
     public static AnimationLibrary Read(ReadOnlySpan<byte> bytes, string source)
     {
-        using var document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        using var document = JsonDocument.Parse(bytes.ToArray(), HandWrittenJson.Document);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version))
             throw new InvalidDataException($"{source} is no animation library: it has no \"{Header}\"");

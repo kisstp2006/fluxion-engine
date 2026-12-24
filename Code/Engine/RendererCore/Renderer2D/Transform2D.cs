@@ -45,13 +45,21 @@ public struct Transform2D
         Y += dy;
     }
 
+    /// <summary>The rotation's sine and cosine, not worked out for what is not turned, as most things are; the sine of a
+    /// nought is that nought, its sign too.</summary>
+    internal readonly (float Sine, float Cosine) SineCosine
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Rotation == 0 ? (Rotation, 1) : MathF.SinCos(Rotation);
+    }
+
     /// <summary>A point of its own space, in its parent's.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly Vector2 Apply(float x, float y)
     {
         var scaledX = x * ScaleX;
         var scaledY = y * ScaleY;
-        var (sine, cosine) = MathF.SinCos(Rotation);
+        var (sine, cosine) = SineCosine;
         return new(X + scaledX * cosine - scaledY * sine, Y + scaledX * sine + scaledY * cosine);
     }
 
@@ -150,6 +158,7 @@ public sealed class Transforms2D : WorldModule
 
     /// <summary>Where <paramref name="entity"/>, whose own transform is <paramref name="local"/>, is in the world,
     /// each link interpolated <paramref name="alpha"/> of the way; false when its chain has a dead link or is a cycle.</summary>
+    [SkipLocalsInit] // Only the links written are read, and clearing room for all of them takes longer than the walk.
     public bool TryResolve(EntityId entity, in Transform2D local, float alpha, out Transform2D placed)
     {
         var above = _tree.ParentOf(entity);

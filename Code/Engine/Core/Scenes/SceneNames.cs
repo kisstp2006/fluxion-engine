@@ -30,7 +30,7 @@ internal sealed class SceneNames(GameFiles files, bool leavesLayers = false, Act
     /// <param name="keepsFirst">For a layer's own text, whose first entity is the layer and is not passed over.</param>
     public void Find(ReadOnlySpan<byte> scene, bool keepsFirst = false)
     {
-        var json = new Utf8JsonReader(scene, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        var json = new Utf8JsonReader(scene, HandWrittenJson.Reader);
         var (isInstance, isInLayer) = (false, false);
         try
         {

@@ -74,6 +74,11 @@ static class Primitives
             check(Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources })) is var saved
                   && saved.Contains("\"PrimitiveMesh3D\"") && saved.Contains("\"mesh\": null"), "a scene keeps the numbers and not the mesh");
             check(application.Resources.EndingsOf(typeof(Material)).Contains(".mat3d") && application.Resources.KindsOf("wall.PNG").Contains(typeof(Picture)), "what a material and a picture are read from");
+            File.WriteAllText(Path.Combine(folder, "wall.mat3d"), """
+                { // As people write: a comment, and a comma after the last.
+                  "metallic": 1, "roughness": 0.25, }
+                """);
+            check(application.Resources.Get(application.Resources.Load<Material>("res://wall.mat3d")) is { Metallic: 1, Roughness: 0.25f }, "a material's file may have a comment and a last comma");
         }
         Directory.Delete(folder, recursive: true);
 

@@ -10,105 +10,187 @@ using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
 using Fluxion.Rhi;
-using Fluxion.ShaderCompiler;
 
 namespace Fluxion.Renderer3D;
 
 // One frame from its world: what changed is written, the light and the exposure are set and the passes are run.
 public sealed partial class SceneRenderer3D
 {
+    /// <summary>The frame being drawn: what its steps hand on to each other.</summary>
+    private struct FrameAtWork
+    {
+        public GraphicsDevice Graphics;
+        public GameWorld World;
+        public Scene3D Scene;
+        /// <summary>The probe's face drawn in place of a camera's picture, if one is.</summary>
+        public ProbeCapture3D? Capturing;
+        /// <summary>The camera from outside the world it is seen through, if it is.</summary>
+        public ViewCamera3D? Through;
+        /// <summary>Whether it is the world's own: it gathers and uploads the scene, which captures, views and a second eye draw as it
+        /// stands.</summary>
+        public bool IsMain;
+        /// <summary>The camera's entity, or the one an outside camera is to look like.</summary>
+        public Entity Camera;
+        public Camera3D Lens;
+        /// <summary>Where the camera is; and in stereo the head, about which the eye stands at <see cref="Placed"/>.</summary>
+        public Core.Spatial.Transform3D Placed, Head;
+        /// <summary>The angles an eye sees through, which are not alike to both sides.</summary>
+        public FieldOfView3D? OffAxis;
+        /// <summary>After how many frames the camera's jitter begins again.</summary>
+        public int JitterLength;
+        /// <summary>What the camera asks of the picture, where the frame takes it.</summary>
+        public PathTracing3D? Paths;
+        public DepthOfField3D? Focus;
+        public Lens3D? Effects;
+        /// <summary>What both eyes see, where their view is not too wide for shadows and the fog's cells seen from behind them both.</summary>
+        public FogView? BothEyes;
+        /// <summary>Whether it is lit by the lights and shadows the first eye gathered.</summary>
+        public bool BorrowsLights;
+        /// <summary>Whether the eye is toned once more for the window; whether light scatters under skin; whether lines are drawn on toon
+        /// surfaces.</summary>
+        public bool Mirrored, Scatters, DrawsLineArt;
+    }
+
+    /// <summary>Whether the frame shows the world as it is lit, not a debug view of it.</summary>
+    private bool ShowsLight => _debugView == DebugView3D.None;
+
     /// <summary>The frame into <paramref name="target"/>; false with no world or camera, when it is only cleared.</summary>
     private bool Draw(GraphicsDevice graphics, in RenderTarget target)
     {
         var started = Stopwatch.GetTimestamp();
         _frame++;
         _target = target;
-        var world = World;
-        Camera3D lens = default;
-        Core.Spatial.Transform3D placed = default;
-        Entity cameraEntity = default;
-        var scene = world is not null && world.TryGetModule<Scene3D>(out var found) ? found : null;
-        var capturing = Capture;
-        _viewPictures = graphics.Views;
-        var viewing = !ViewOf.IsNone;
-        // The world's own frame: it gathers and uploads the scene, which captures, views and a second eye draw as it stands.
-        var main = capturing is null && !viewing && _owner is null;
-        var through = main && !_stereo ? Through : null;
-        var hasCamera = capturing is not null || through is not null ? scene is not null
-            : viewing ? scene is not null && scene.TryCamera(ViewOf, out cameraEntity, out lens, out placed)
-            : scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
-        if (capturing is not null) (lens, placed) = (capturing.Lens, capturing.Placed);
-        if (through is not null && scene is not null)
-        {
-            (lens, placed) = (through.Lens, through.Placed);
-            cameraEntity = through.LooksLike;
-            if (!cameraEntity.IsAlive || cameraEntity.World != world) scene.TryFindCamera(out cameraEntity, out _, out _);
-        }
-        _background = scene?.Background ?? new Background3D().Color;
-        if (world is null || scene is null || !hasCamera)
+        if (!TryFindCamera(graphics, out var frame))
         {
             ClearOnly(target);
             return false;
         }
-        if (!ReferenceEquals(world, _lastWorld))
+        ChooseSizes(ref frame);
+        var remade = GatherScene(frame);
+        RemakeShading();
+        WorkInTurns.MayPause();
+        PlaceCamera(ref frame, remade);
+        WorkInTurns.MayPause();
+        GatherLights(ref frame);
+        WorkInTurns.MayPause();
+        PlanShadows(frame);
+        GatherDecals(frame);
+        WorkInTurns.MayPause();
+        UploadLights(frame);
+        WorkInTurns.MayPause();
+        PreparePicture(ref frame);
+        EnableScenePasses(ref frame);
+        EnableTransparentPasses(frame);
+        EnableToonPasses(ref frame);
+        EnablePicturePasses(frame);
+        Submit(frame);
+        CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        FinishFrame(frame);
+        return true;
+    }
+
+    /// <summary>The world to draw and the camera it is seen through; false where one of them is missing.</summary>
+    private bool TryFindCamera(GraphicsDevice graphics, out FrameAtWork frame)
+    {
+        frame = default;
+        var world = World;
+        var scene = world is not null && world.TryGetModule<Scene3D>(out var found) ? found : null;
+        var capturing = Capture;
+        _viewPictures = graphics.Views;
+        var viewing = !ViewOf.IsNone;
+        var main = capturing is null && !viewing && _owner is null;
+        var through = main && !_stereo ? Through : null;
+        var hasCamera = capturing is not null || through is not null ? scene is not null
+            : viewing ? scene is not null && scene.TryCamera(ViewOf, out frame.Camera, out frame.Lens, out frame.Placed)
+            : scene is not null && scene.TryFindCamera(out frame.Camera, out frame.Lens, out frame.Placed);
+        if (capturing is not null) (frame.Lens, frame.Placed) = (capturing.Lens, capturing.Placed);
+        if (through is not null && scene is not null)
         {
-            // What the frames before gathered is another world's.
-            if (_lastWorld is not null) ForgetFrames();
-            _lastWorld = world;
+            (frame.Lens, frame.Placed) = (through.Lens, through.Placed);
+            frame.Camera = through.LooksLike;
+            if (!frame.Camera.IsAlive || frame.Camera.World != world) scene.TryFindCamera(out frame.Camera, out _, out _);
         }
-        var debugView = _debugView = through?.DebugView ?? scene.DebugView;
-        var head = placed;
+        _background = scene?.Background ?? new Background3D().Color;
+        if (world is null || scene is null || !hasCamera) return false;
+        (frame.Graphics, frame.World, frame.Scene) = (graphics, world, scene);
+        (frame.Capturing, frame.Through, frame.IsMain) = (capturing, through, main);
+        if (ReferenceEquals(world, _lastWorld)) return true;
+        // What the frames before gathered is another world's.
+        if (_lastWorld is not null) ForgetFrames();
+        _lastWorld = world;
+        return true;
+    }
+
+    /// <summary>What the frame shows, where an eye stands, and the size the world is drawn at.</summary>
+    private void ChooseSizes(ref FrameAtWork frame)
+    {
+        ref var lens = ref frame.Lens;
+        _debugView = frame.Through?.DebugView ?? frame.Scene.DebugView;
+        frame.Head = frame.Placed;
         if (_stereo)
         {
             // The eye where the runtime puts it about the head, which is the camera, seeing through its own angles.
-            _worldPerMetre = placed.Scale.X;
-            placed = Core.Spatial.Transform3D.Compose(placed, Core.Spatial.Transform3D.At(_eye.Position) with { Rotation = _eye.Rotation });
+            _worldPerMetre = frame.Placed.Scale.X;
+            frame.Placed = Core.Spatial.Transform3D.Compose(frame.Placed, Core.Spatial.Transform3D.At(_eye.Position) with { Rotation = _eye.Rotation });
             lens.FieldOfView = _eye.Lens.Up - _eye.Lens.Down;
             // A headset's eyes are gathered over frames whatever the camera says, so that the render scale draws them
             // smaller and upscales them.
             lens.Jitter = true;
         }
-        PathTracing3D? paths = main && !_stereo && through is null && debugView == DebugView3D.None && cameraEntity.TryGet<PathTracing3D>(out var pathsAsked)
-            ? pathsAsked.Value : null;
+        frame.Paths = frame.IsMain && !_stereo && frame.Through is null && ShowsLight && frame.Camera.TryGet<PathTracing3D>(out var paths) ? paths.Value : null;
         // Paths go through all of each pixel by themselves: there is nothing for the jitter to add.
-        lens.Jitter &= paths is null;
-        FieldOfView3D? offAxis = _stereo ? _eye.Lens : null;
+        lens.Jitter &= frame.Paths is null;
+        frame.OffAxis = _stereo ? _eye.Lens : null;
         // The world is drawn smaller and upscaled where its frames are gathered and the scale asks.
-        SizeTo(target.Width, target.Height, capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && debugView == DebugView3D.None);
+        SizeTo(_target.Width, _target.Height, frame.Capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && ShowsLight);
         if (_owner is null) Materials.MipBias = _upscaled ? MathF.Log2((float)_width / _outWidth) : 0;
         // Only gathering needs the jitter; the longer the cycle, the more of each picture pixel's places the drawn
         // world's samples fall on (FSR's eight times the square of the upscale).
         lens.Jitter &= TemporalAntialiasing;
-        var jitterLength = CameraView3D.JitterCycle(_outWidth, _width);
-        // A capture draws what its owner has gathered and uploaded, from a view the last frame did not see; a render
-        // view what its owner has, from its own camera.
-        var remade = !main;
-        if (main)
+        frame.JitterLength = CameraView3D.JitterCycle(_outWidth, _width);
+    }
+
+    /// <summary>The world's instances, meshes and materials gathered, and what changed of them written; whether a buffer the passes read
+    /// was made again. A capture draws what its owner has gathered and uploaded, from a view the last frame did not see; a render view
+    /// what its owner has, from its own camera.</summary>
+    private bool GatherScene(in FrameAtWork frame)
+    {
+        if (!frame.IsMain)
         {
-            _screens!.Update(world, Scene);
-            if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
-            Scene.SpreadsNewMeshes = Mirroring;
-            Scene.Gather(world, world.Time.Alpha);
-            _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
-            _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
-            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis), scene.LodErrorPixels, _outHeight);
-            remade = Pool.Upload() | _remadeBetween;
-            _remadeBetween = false;
-            remade |= Scene.Upload();
-            Materials.PlaceLive(graphics.Views, world);
-            Materials.Upload(ClockOf(world));
+            if (frame.Capturing is not null) (_hasPrevious, _pyramidHolds) = (false, false);
+            return true;
         }
-        else if (capturing is not null) (_hasPrevious, _pyramidHolds) = (false, false);
-        RemakeShading();
-        WorkInTurns.MayPause();
+        var (world, scene, alpha) = (frame.World, frame.Scene, frame.World.Time.Alpha);
+        _screens!.Update(world, Scene);
+        if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
+        Scene.SpreadsNewMeshes = Mirroring;
+        Scene.Gather(world, alpha);
+        _meshDecals.Gather(world, scene.Transforms, alpha);
+        _characterDecals.Gather(world, scene.Transforms, alpha, Scene, Pool);
+        Pool.Streaming.Update(Scene, ViewFrom(frame), scene.LodErrorPixels, _outHeight);
+        var remade = Pool.Upload() | _remadeBetween;
+        _remadeBetween = false;
+        remade |= Scene.Upload();
+        Materials.PlaceLive(frame.Graphics.Views, world);
+        Materials.Upload(ClockOf(world));
+        return remade;
+    }
+
+    /// <summary>The camera at the size drawn, with this frame's jitter.</summary>
+    private CameraView3D ViewFrom(in FrameAtWork frame) => CameraView3D.From(frame.Lens, frame.Placed, _width, _height, _frame, frame.JitterLength, frame.OffAxis);
+
+    /// <summary>What the camera asks of the picture, the buffers large enough for the scene, and the view everything after is drawn
+    /// from.</summary>
+    private void PlaceCamera(ref FrameAtWork frame, bool remade)
+    {
         // A headset's eyes leave out the depth of field, as the wearer's own eyes focus, and the motion blur, which would
         // smear the world as the head turns.
-        var focus = capturing is null && !_stereo && through is null && cameraEntity.TryGet<DepthOfField3D>(out var focusGiven) ? focusGiven.Value : (DepthOfField3D?)null;
+        var ownCamera = frame.Capturing is null && !_stereo && frame.Through is null;
+        frame.Focus = ownCamera && frame.Camera.TryGet<DepthOfField3D>(out var focus) ? focus.Value : null;
         // Nor do a camera's lens and film change them; debug views show what is drawn as it is. A camera outside the world has
         // none of the three.
-        var effects = capturing is null && !_stereo && through is null && debugView == DebugView3D.None && cameraEntity.TryGet<Lens3D>(out var effectsGiven)
-            ? effectsGiven.Value.Clamped : (Lens3D?)null;
-        if ((_toon.Made || focus is not null || paths is not null) && !_lightStorage)
+        frame.Effects = ownCamera && ShowsLight && frame.Camera.TryGet<Lens3D>(out var effects) ? effects.Value.Clamped : null;
+        if ((_toon.Made || frame.Focus is not null || frame.Paths is not null) && !_lightStorage)
         {
             _lightStorage = true;
             _graph.Resize(_gLight, LightDesc());
@@ -116,49 +198,67 @@ public sealed partial class SceneRenderer3D
         _itemsNeeded = ItemsNeeded();
         remade |= Size(Scene.Count, Pool.Meshlets.Count, _itemsNeeded);
         if (remade) Reimport();
-        _viewLayers = lens.CullMask & ~(_stereo ? RenderLayers3D.OthersEyes : RenderLayers3D.OwnEyes);
-        _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis);
-        if (main)
-        {
-            (scene.Seen, scene.SeenSize, scene.SeenThrough) = (_camera, new Vector2(_outWidth, _outHeight), effects ?? default);
-            // The window only mirrors a headset's eyes: there a hand points, or nothing does.
-            var mouse = world.Input.Mouse;
-            PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
-        }
-        WorkInTurns.MayPause();
-        WriteView(scene);
-        _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
-        _probes?.Update(world, scene.Transforms, world.Time.Alpha);
+        _viewLayers = frame.Lens.CullMask & ~(_stereo ? RenderLayers3D.OthersEyes : RenderLayers3D.OwnEyes);
+        _camera = ViewFrom(frame);
+        if (!frame.IsMain) return;
+        var (world, scene) = (frame.World, frame.Scene);
+        (scene.Seen, scene.SeenSize, scene.SeenThrough) = (_camera, new Vector2(_outWidth, _outHeight), frame.Effects ?? default);
+        // The window only mirrors a headset's eyes: there a hand points, or nothing does.
+        var mouse = world.Input.Mouse;
+        PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
+    }
+
+    /// <summary>The sky, the probes, the lights, the toon characters, the fog and what is flat in the world, as the camera sees them.</summary>
+    private void GatherLights(ref FrameAtWork frame)
+    {
+        var (world, transforms, alpha) = (frame.World, frame.Scene.Transforms, frame.World.Time.Alpha);
+        ref readonly var lens = ref frame.Lens;
+        WriteView(frame.Scene);
+        _sky.Update(world, transforms, _camera, alpha, _frame, world.Time.Elapsed, _width, _height);
+        _probes?.Update(world, transforms, alpha);
         // In stereo the reflection probes are left out: the second eye has none.
-        var borrows = _stereo && _owner is { _sharesShadows: true };
-        if (borrows) _lights.CopyFrom(_owner!._lights);
-        else _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _stereo ? null : _probes, capturing?.Shadows ?? true,
-            through is { Headlamp: true } && !_sky.Active ? HeadlampLux(cameraEntity, lens) : 0);
-        if (capturing is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
+        frame.BorrowsLights = _stereo && _owner is { _sharesShadows: true };
+        if (frame.BorrowsLights) _lights.CopyFrom(_owner!._lights);
+        else _lights.Gather(world, transforms, _camera, alpha, _sky, _stereo ? null : _probes, frame.Capturing?.Shadows ?? true,
+            frame.Through is { Headlamp: true } && !_sky.Active ? HeadlampLux(frame.Camera, lens) : 0);
+        if (frame.Capturing is null) _toon.Gather(world, transforms, alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
-        // Two eyes read shadows and the fog's cells seen from behind them both, where their view is not too wide for that.
-        FogView? both = _pairedEye is { } paired ? FogView.Between(lens, head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
-        _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, debugView == DebugView3D.None, capturing is not null,
-            _frame, _width, _height, SecondEye?._fog.HasPartner == true ? both : null);
-        GatherFlat(world, scene, lens, capturing is null && debugView == DebugView3D.None);
-        WorkInTurns.MayPause();
+        frame.BothEyes = _pairedEye is { } paired ? FogView.Between(lens, frame.Head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
+        _fog.Update(world, transforms, _camera, alpha, _lights, _sky.Active, ShowsLight, frame.Capturing is not null,
+            _frame, _width, _height, SecondEye?._fog.HasPartner == true ? frame.BothEyes : null);
+        GatherFlat(world, frame.Scene, lens, frame.Capturing is null && ShowsLight);
+    }
+
+    /// <summary>Which lights' shadows are drawn, and where: what both eyes read is lit by lamps either sees and by the sun as far as
+    /// either sees.</summary>
+    private void PlanShadows(in FrameAtWork frame)
+    {
+        ref readonly var lens = ref frame.Lens;
         _shadows.MomentsWanted = ShadowMomentsWanted || _fog.CellsOn || _particles.Lighting;
-        var noisy = lens.Jitter && TemporalAntialiasing && debugView == DebugView3D.None;
-        // What both eyes read is lit by lamps either sees and by the sun as far as either sees.
-        _sharesShadows = both is not null && ShareShadows;
-        if (borrows) _shadows.Borrow(Scene, _camera, noisy, _frame);
-        else if (both is { } union && (ShareShadows || _fog.SharesCells)) _shadows.Plan(_lights, Scene, union.Camera, lens.Near, noisy, _frame, SecondEye?._shadows);
+        var noisy = lens.Jitter && TemporalAntialiasing && ShowsLight;
+        _sharesShadows = frame.BothEyes is not null && ShareShadows;
+        if (frame.BorrowsLights) _shadows.Borrow(Scene, _camera, noisy, _frame);
+        else if (frame.BothEyes is { } union && (ShareShadows || _fog.SharesCells)) _shadows.Plan(_lights, Scene, union.Camera, lens.Near, noisy, _frame, SecondEye?._shadows);
         else _shadows.Plan(_lights, Scene, _camera, lens.Near, noisy, _frame);
-        _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
+    }
+
+    /// <summary>The box decals in view, whose rows in the lights' texture follow the lights'; with them all lights are known, and written.</summary>
+    private void GatherDecals(in FrameAtWork frame)
+    {
+        _decals.Gather(frame.World, frame.Scene.Transforms, _camera, frame.World.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
         _lights.Upload();
-        WorkInTurns.MayPause();
+    }
+
+    /// <summary>The light from everywhere brought up to date, the decals written, and what the passes read of both made large enough.</summary>
+    private void UploadLights(in FrameAtWork frame)
+    {
         // In stereo the screen's light is left out too: the second eye would see the left eye's.
-        if (_gi is not null && capturing is null && _gi.Update(world, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic || _stereo, (uint)_frame))
+        if (_gi is not null && frame.Capturing is null && _gi.Update(frame.World, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic || _stereo, (uint)_frame))
             _gi.Reimport(_graph);
         _decals.Upload(_lights);
         _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
-        if (capturing is null) Materials.WritePictures();
+        if (frame.Capturing is null) Materials.WritePictures();
         if (_lights.Remade) _graph.Replace(_gSpheres, _lights.Spheres);
         if (_decals.Remade)
         {
@@ -166,8 +266,7 @@ public sealed partial class SceneRenderer3D
             _graph.Replace(_gDecalGroups, _decals.Groups);
         }
         SizeTiles((uint)_lights.BinnedCount, (uint)_decals.VisibleCount);
-        var lit = _debugView == DebugView3D.None;
-        _meshDecalsOn = lit && _meshDecals.Count > 0;
+        _meshDecalsOn = ShowsLight && _meshDecals.Count > 0;
         if (_meshDecalsOn)
         {
             _meshDecals.MakePipeline(Materials.Bindless, DepthFormat);
@@ -176,58 +275,79 @@ public sealed partial class SceneRenderer3D
         // Stamps are drawn whatever the frame shows: they are made once.
         if (_characterDecals.Drawing) _characterDecals.MakePipelines(Materials.Bindless);
         if (_characterDecals.Fit()) _graph.Replace(_gSheets, _characterDecals.Sheets);
-        WorkInTurns.MayPause();
-        _temporalOn = lit && lens.Jitter;
+    }
+
+    /// <summary>How the lit frame becomes the picture: its frames gathered, its exposure, and what the camera's lens and the passes
+    /// after the light do to it.</summary>
+    private void PreparePicture(ref FrameAtWork frame)
+    {
+        var world = frame.World;
+        ref readonly var lens = ref frame.Lens;
+        var isPicture = frame.Capturing is null;
+        _temporalOn = ShowsLight && lens.Jitter;
         _lens.Prepare(_stereo, _eye, _width, _height);
         // FSR sees through a perspective camera alone.
-        _fsrOn = _temporalOn && _upscaler && Antialiasing == Antialiasing3D.Fsr && !_camera.Orthographic && capturing is null;
+        _fsrOn = _temporalOn && _upscaler && Antialiasing == Antialiasing3D.Fsr && !_camera.Orthographic && isPicture;
         (_fsrNear, _fsrFar, _fsrFov, _frameSeconds) = (lens.Near, lens.Far, lens.FieldOfView, world.Time.Delta);
-        _meteredOn = lit && capturing is null;
+        _meteredOn = ShowsLight && isPicture;
         // A second eye reads the exposure its owner metered.
         if (_stereo) _meteredOn &= _owner is null;
         if (!_temporalOn) _temporalFrames = 0;
         if (_temporalOn) _parity ^= 1;
         _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
         var environment = EnvironmentOf(world);
-        if (capturing is null && Antialiasing == Antialiasing3D.Smaa) _post.TonedFor(ToneFormat());
-        WriteLighting(world, environment, cameraEntity, lens);
-        var blur = capturing is null && !_stereo && through is null && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
+        var smooths = isPicture && Antialiasing == Antialiasing3D.Smaa;
+        if (smooths) _post.TonedFor(ToneFormat());
+        WriteLighting(world, environment, frame.Camera, lens);
+        var blur = isPicture && !_stereo && frame.Through is null && frame.Camera.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
         WorkInTurns.MayPause();
-        TracePaths(paths, world, scene, environment);
-        _lensEffects.Prepare(effects, _lights, _camera);
+        TracePaths(frame.Paths, world, frame.Scene, environment);
+        _lensEffects.Prepare(frame.Effects, _lights, _camera);
         // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.
-        var mirrored = _stereo && _owner is null && Mirroring;
-        if (mirrored) MakeMirrorPicture(ToneFormat());
-        var mirror = mirrored ? _device.InfoOf(_mirrorPicture) : default;
-        _post.Prepare(new PostRenderer3D.Frame(lens, focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, lit && capturing is null,
-            _upscaled && _temporalOn, capturing is null && Antialiasing == Antialiasing3D.Smaa, LinearTarget(), mirror.Width, mirror.Height));
-        var binned = _lights.BinnedCount > 0 || _decals.VisibleCount > 0;
+        frame.Mirrored = FirstEye && Mirroring;
+        if (frame.Mirrored) MakeMirrorPicture(ToneFormat());
+        var mirror = frame.Mirrored ? _device.InfoOf(_mirrorPicture) : default;
+        _post.Prepare(new PostRenderer3D.Frame(lens, frame.Focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, ShowsLight && isPicture,
+            _upscaled && _temporalOn, smooths, LinearTarget(), mirror.Width, mirror.Height));
+    }
+
+    /// <summary>The passes that bring the scene up to date, bin its lights and shade its opaque surfaces.</summary>
+    private void EnableScenePasses(ref FrameAtWork frame)
+    {
+        var main = frame.IsMain;
         _graph.SetEnabled(_scatterPass, main && Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, main && Scene.SkinJobs.Count > 0);
         _graph.SetEnabled(_boundPass, main && Scene.BoundsJobs.Count > 0);
         _graph.SetEnabled(_meshDecalPass, _meshDecalsOn);
         _graph.SetEnabled(_stampPass, main && _characterDecals.Drawing);
         _graph.SetEnabled(_pictureLayersPass, main && Materials.DrawsLive);
-        _graph.SetEnabled(_boundDecalsPass, _decals.VisibleCount > 0);
-        _graph.SetEnabled(_binDepthPass, binned);
-        _graph.SetEnabled(_binTilesPass, binned);
-        _graph.SetEnabled(_binDecalTilesPass, _decals.VisibleCount > 0);
-        _graph.SetEnabled(_shadePass, debugView != DebugView3D.Overdraw);
-        _graph.SetEnabled(_overdrawPass, debugView == DebugView3D.Overdraw);
-        if (debugView == DebugView3D.Overdraw) MakeOverdraw();
-        else if (debugView != DebugView3D.None) MakeViewed(ref _viewed, ref _viewedOf, Shading, default);
-        var scatters = debugView != DebugView3D.Overdraw && (_lit.Features & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0;
-        if (scatters) WriteProfiles();
-        _graph.SetEnabled(_subsurfacePass, scatters);
-        _graph.SetEnabled(_subsurfaceBackPass, scatters);
+        var (binsDecals, binsAny) = (_decals.VisibleCount > 0, _lights.BinnedCount > 0 || _decals.VisibleCount > 0);
+        _graph.SetEnabled(_boundDecalsPass, binsDecals);
+        _graph.SetEnabled(_binDepthPass, binsAny);
+        _graph.SetEnabled(_binTilesPass, binsAny);
+        _graph.SetEnabled(_binDecalTilesPass, binsDecals);
+        var showsOverdraw = _debugView == DebugView3D.Overdraw;
+        _graph.SetEnabled(_shadePass, !showsOverdraw);
+        _graph.SetEnabled(_overdrawPass, showsOverdraw);
+        if (showsOverdraw) MakeOverdraw();
+        else if (!ShowsLight) MakeViewed(ref _viewed, ref _viewedOf, Shading, default);
+        frame.Scatters = !showsOverdraw && (_lit.Features & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0;
+        if (frame.Scatters) WriteProfiles();
+        _graph.SetEnabled(_subsurfacePass, frame.Scatters);
+        _graph.SetEnabled(_subsurfaceBackPass, frame.Scatters);
+    }
+
+    /// <summary>The passes of what is drawn after the opaque surfaces, and the levels of the light it and the screen's light read.</summary>
+    private void EnableTransparentPasses(in FrameAtWork frame)
+    {
         _after.Begin(_camera.ViewProjection, LightList.ViewDepthRow(_camera.View), _viewLayers);
-        if (lit) Scene.OfferDrawnAfter(_after);
+        if (ShowsLight) Scene.OfferDrawnAfter(_after);
         _after.Finish();
         // None are drawn before the passes that draw them are made (RemakeShading).
         var weighted = _after.WeightedCount > 0 && !_lit.Accumulate.IsNone;
         _graph.SetEnabled(_colourPyramidPass, _after.Refracts);
         _graph.SetEnabled(_colourLevelsPass, _after.Refracts);
-        var screenGi = capturing is null && _gi is not null && (_gi.ScreenLight || _gi.ScreenReflections);
+        var screenGi = frame.Capturing is null && _gi is not null && (_gi.ScreenLight || _gi.ScreenReflections);
         _graph.SetEnabled(_giColourPass, screenGi);
         _graph.SetEnabled(_giColourLevelsPass, screenGi);
         _graph.SetEnabled(_accumulatePass, weighted);
@@ -235,30 +355,43 @@ public sealed partial class SceneRenderer3D
         _graph.SetEnabled(_compositePass, weighted);
         _graph.SetEnabled(_transparentPass, _after.SortedCount > 0 || _particles.Drawing || _billboards.Drawing);
         _graph.SetEnabled(_particlesPass, _particles.Count > 0);
+    }
+
+    /// <summary>The passes of the toon surfaces' own shadows, outlines and lines.</summary>
+    private void EnableToonPasses(ref FrameAtWork frame)
+    {
         _toon.Begin(_camera.ViewProjection, _viewLayers, Pool.Vertices.Buffer);
-        if (_toon.Made && capturing is null) Scene.OfferToon(_toon);
+        if (_toon.Made && frame.Capturing is null) Scene.OfferToon(_toon);
         _toon.Finish();
         _graph.SetEnabled(_toonShadowPass, _toon.Made && _toon.Shadows);
-        _graph.SetEnabled(_outlinePrepassPass, lit && _toon.OutlineCount > 0);
-        _graph.SetEnabled(_outlinePass, lit && _toon.OutlineCount > 0);
-        var lineArt = lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0;
-        _graph.SetEnabled(_lineArtPass, lineArt);
-        _graph.SetEnabled(_skyDrawPass, _sky.Active && lit);
-        _graph.SetEnabled(_tonePass, capturing is null);
-        _graph.SetEnabled(_mirrorPass, mirrored);
-        _graph.SetEnabled(_probeCopyPass, capturing is not null);
+        _graph.SetEnabled(_outlinePrepassPass, ShowsLight && _toon.OutlineCount > 0);
+        _graph.SetEnabled(_outlinePass, ShowsLight && _toon.OutlineCount > 0);
+        frame.DrawsLineArt = ShowsLight && _lightStorage && _toon.LineArt && _toon.InViewCount > 0;
+        _graph.SetEnabled(_lineArtPass, frame.DrawsLineArt);
+    }
+
+    /// <summary>The passes that make the picture of the light: the sky behind it, its frames gathered, metered and toned, and what the
+    /// headset's lens hides filled.</summary>
+    private void EnablePicturePasses(in FrameAtWork frame)
+    {
+        _graph.SetEnabled(_skyDrawPass, _sky.Active && ShowsLight);
+        _graph.SetEnabled(_tonePass, frame.Capturing is null);
+        _graph.SetEnabled(_mirrorPass, frame.Mirrored);
+        _graph.SetEnabled(_probeCopyPass, frame.Capturing is not null);
         _graph.SetEnabled(_temporalPasses[0], _temporalOn && _parity == 0);
         _graph.SetEnabled(_temporalPasses[1], _temporalOn && _parity == 1);
         foreach (var pass in (ReadOnlySpan<int>)[_fsrMotionPass, _fsrPass, _fsrCoveragePass]) _graph.SetEnabled(pass, _fsrOn);
-        _graph.SetEnabled(_histogramPass, _meteredOn);
-        _graph.SetEnabled(_localSplatPass, _meteredOn);
-        _graph.SetEnabled(_localBlurPass, _meteredOn);
-        _graph.SetEnabled(_adaptPass, _meteredOn);
+        foreach (var pass in (ReadOnlySpan<int>)[_histogramPass, _localSplatPass, _localBlurPass, _adaptPass]) _graph.SetEnabled(pass, _meteredOn);
         if (_lens.On)
-            _lens.Reach(LensReads(lineArt, scatters), _camera.PlainViewProjection, _hasPrevious ? _previousPlain : null, _camera.Eye, _camera.Forward,
+            _lens.Reach(LensReads(frame.DrawsLineArt, frame.Scatters), _camera.PlainViewProjection, _hasPrevious ? _previousPlain : null, _camera.Eye, _camera.Forward,
                 MathF.Max(_shadows.NearestSeen, _camera.Near));
         _graph.SetEnabled(_lensFillPass, _lens.Fills);
         _shadows.SetEnabled(_graph);
+    }
+
+    /// <summary>What the frame is drawn with written to the GPU, and its passes handed over.</summary>
+    private void Submit(in FrameAtWork frame)
+    {
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
         _sky.Enable(_graph);
         _fog.Enable(_graph);
@@ -270,15 +403,20 @@ public sealed partial class SceneRenderer3D
         _particles.Upload();
         _billboards.Upload();
         // An eye's depth goes to its own image, for the headset.
-        var overlaid = _stereo ? !_eye.Depth.IsNone : main && (_intoPicture ? DepthWanted : graphics.WorldDepthWanted);
+        var overlaid = _stereo ? !_eye.Depth.IsNone : frame.IsMain && (_intoPicture ? DepthWanted : frame.Graphics.WorldDepthWanted);
         if (overlaid && !_stereo) MakeOverlayDepth();
         _graph.SetEnabled(_overlayDepthPass, overlaid);
         // A frame of two eyes is timed from the first eye's first pass to the second eye's last.
         _graph.Execute(FirstEye ? (int)MarkFrameStart : -1, _stereo && _owner is not null ? (int)MarkFrameEnd : -1);
-        if (main && !_stereo && !_intoPicture) graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
-        if (main) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
+        if (frame.IsMain && !_stereo && !_intoPicture)
+            frame.Graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
+        if (frame.IsMain) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
-        CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+
+    /// <summary>What the next frame needs of this one kept, and the probes and render views of the same world drawn.</summary>
+    private void FinishFrame(in FrameAtWork frame)
+    {
         _pyramidHolds = true;
         _previousPlain = _camera.PlainViewProjection;
         _previousViewRow = LightList.ViewDepthRow(_camera.View);
@@ -287,11 +425,10 @@ public sealed partial class SceneRenderer3D
         _fsrBefore = _fsrOn;
         _meteredBefore |= _meteredOn;
         _probes?.FrameDone();
-        _probes?.Capture(graphics, world);
-        _views?.Render(graphics, world);
-        if (!_stereo) _views?.Show(graphics);
-        if (main) CountQuietFrames(world, scene.Transforms, through);
-        return true;
+        _probes?.Capture(frame.Graphics, frame.World);
+        _views?.Render(frame.Graphics, frame.World);
+        if (!_stereo) _views?.Show(frame.Graphics);
+        if (frame.IsMain) CountQuietFrames(frame.World, frame.Scene.Transforms, frame.Through);
     }
 
     /// <summary>The next frame is drawn as a first one: nothing of the ones before is in it.</summary>

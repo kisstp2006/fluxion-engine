@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 using Fluxion.Id;
@@ -307,5 +308,5 @@ public sealed partial class SceneWriter
     }
 
     private static JsonNode Parsed(string json) =>
-        JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })!;
+        JsonNode.Parse(json, documentOptions: HandWrittenJson.Document)!;
 }

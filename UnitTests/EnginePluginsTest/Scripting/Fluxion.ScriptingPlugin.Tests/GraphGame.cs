@@ -171,9 +171,6 @@ internal static class GraphGame
         return graph.Write();
     }
 
-    /// <summary>Each frame presses the input action whose handle it is given, then keeps whether the action is down
-    /// and the frame's number: the engine's objects a graph holds by handle, and those in use. A handle's type is
-    /// <paramref name="handle"/>, as the engine's API names it.</summary>
     /// <summary>Holds two handles a scene keeps: an entity it points at, and an input action.</summary>
     public static string Pointer(string handle)
     {
@@ -200,6 +197,9 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>Each frame presses the input action whose handle it is given, then keeps whether the action is down
+    /// and the frame's number: the engine's objects a graph holds by handle, and those in use. A handle's type is
+    /// <paramref name="handle"/>, as the engine's API names it.</summary>
     public static string Presser(string handle)
     {
         var graph = new GraphFile { Name = "presser" };
