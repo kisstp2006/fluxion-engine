@@ -428,6 +428,7 @@ internal static partial class Program
         ScriptsOnInstances();
         EveryComponentByName();
         OneFieldGiven();
+        OneSwitch();
         FormerNamesRead();
         EnumsWithGaps();
         EveryFieldOfAScript();
