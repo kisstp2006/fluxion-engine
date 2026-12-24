@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Ecs;
@@ -137,7 +138,7 @@ public sealed class Skeleton
     /// <summary>A <c>.skeleton</c> file's skeleton; throws <see cref="InvalidDataException"/> for what is not one.</summary>
     public static Skeleton Read(ReadOnlySpan<byte> bytes)
     {
-        using var document = JsonDocument.Parse(bytes.ToArray());
+        using var document = JsonDocument.Parse(bytes.ToArray(), HandWrittenJson.Document);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version) || version.GetInt32() != Version)
             throw new InvalidDataException($"not a skeleton of version {Version}");

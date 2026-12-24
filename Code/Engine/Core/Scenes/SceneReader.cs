@@ -31,8 +31,6 @@ public sealed partial class SceneReader
     /// <summary>The longest key of an entity's object looked up from the stack; a longer one is made a text.</summary>
     private const int MostKeyLength = 128;
 
-    private static readonly JsonReaderOptions Options = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
-
     private readonly SceneLoadOptions _options;
     private readonly string _source;
     private readonly List<EntityId> _spawned;
@@ -184,9 +182,9 @@ public sealed partial class SceneReader
             try
             {
                 // Read through before anything of it is taken.
-                var ahead = new Utf8JsonReader(json, Options);
+                var ahead = new Utf8JsonReader(json, HandWrittenJson.Reader);
                 while (ahead.Read()) { }
-                var from = new Utf8JsonReader(json, Options);
+                var from = new Utf8JsonReader(json, HandWrittenJson.Reader);
                 from.Read();
                 if (reader.ListsProblems) reader._entity = entity.World.Tree.UuidOrNew(entity.Id);
                 component.Read(reader, entity.Id, ref from, overriding: true);
@@ -202,7 +200,7 @@ public sealed partial class SceneReader
     internal static void ReadBeside(GameEntity entity, SceneFieldsBeside beside, ReadOnlySpan<byte> json)
     {
         var reader = new SceneReader(entity.World, new SceneLoadOptions(), "", [], []);
-        var from = new Utf8JsonReader(json, Options);
+        var from = new Utf8JsonReader(json, HandWrittenJson.Reader);
         from.Read();
         while (NextField(ref from)) beside.Read(reader, entity.Id, ref from);
     }
@@ -216,7 +214,7 @@ public sealed partial class SceneReader
             var reader = new SceneReader(world, new SceneLoadOptions(), Source, [], []) { _whole = whole, _length = json.Length };
             try
             {
-                var from = new Utf8JsonReader(json, Options);
+                var from = new Utf8JsonReader(json, HandWrittenJson.Reader);
                 from.Read();
                 while (NextField(ref from)) reader.ReadField(ref from, script.ScriptType, script);
             }
@@ -280,7 +278,7 @@ public sealed partial class SceneReader
     /// <summary>The first reading: the whole text checked, and where each entity is.</summary>
     private IEnumerable<float> FindAll()
     {
-        var place = new FindingPlace { State = new JsonReaderState(Options) };
+        var place = new FindingPlace { State = new JsonReaderState(HandWrittenJson.Reader) };
         while (FindMore(ref place)) yield return 0;
     }
 
@@ -653,7 +651,7 @@ public sealed partial class SceneReader
     {
         _entityIndex = _found[index].Index;
         _entityStart = _found[index].Start;
-        var item = new Utf8JsonReader(Whole[_entityStart..], Options);
+        var item = new Utf8JsonReader(Whole[_entityStart..], HandWrittenJson.Reader);
         item.Read();
         return ReadEntity(ref item, entity, _found[index], parent);
     }

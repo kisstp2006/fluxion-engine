@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.Text.Json;
 using System.Text.Encodings.Web;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Renderer2D;
 
@@ -374,8 +375,6 @@ public sealed class TileSet
 
     // ---- The file ------------------------------------------------------------------------------
 
-    private static readonly JsonDocumentOptions Reading = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
-
     /// <summary>A set from a <c>.tileset</c> file's text, its textures named and not yet read. A file that does not make
     /// sense throws, saying why; a tile or a layer that does not is passed over and said to <paramref name="warn"/>.</summary>
     public static TileSet Parse(string name, ReadOnlySpan<byte> json, Action<string>? warn = null)
@@ -384,7 +383,7 @@ public sealed class TileSet
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(json.ToArray(), Reading);
+            document = JsonDocument.Parse(json.ToArray(), HandWrittenJson.Document);
         }
         catch (JsonException failed)
         {

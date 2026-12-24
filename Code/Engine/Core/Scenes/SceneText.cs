@@ -3,20 +3,19 @@ using System.Buffers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Core.Scenes;
 
 /// <summary>What is done with a component or a script that is kept as its text.</summary>
 internal static class SceneText
 {
-    private static readonly JsonDocumentOptions Options = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
-
     /// <summary>The object <paramref name="json"/> given over <paramref name="under"/>, field by field, as an instance's
     /// component is given over its own scene's.</summary>
     public static string Over(string under, string json)
     {
-        using var below = JsonDocument.Parse(under, Options);
-        using var above = JsonDocument.Parse(json, Options);
+        using var below = JsonDocument.Parse(under, HandWrittenJson.Document);
+        using var above = JsonDocument.Parse(json, HandWrittenJson.Document);
         var text = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(text, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
             WriteOver(writer, below.RootElement, above.RootElement);
@@ -26,7 +25,7 @@ internal static class SceneText
     /// <summary>The type a script's text says, or null.</summary>
     public static string? TypeOf(string script)
     {
-        using var parsed = JsonDocument.Parse(script, Options);
+        using var parsed = JsonDocument.Parse(script, HandWrittenJson.Document);
         return parsed.RootElement.ValueKind == JsonValueKind.Object && parsed.RootElement.TryGetProperty(Scene.ScriptTypeKey, out var type)
             && type.ValueKind == JsonValueKind.String ? type.GetString() : null;
     }

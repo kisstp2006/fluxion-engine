@@ -40,7 +40,7 @@ public sealed class MaterialFile
     {
         ArgumentNullException.ThrowIfNull(pictures);
         ArgumentNullException.ThrowIfNull(files);
-        using var document = JsonDocument.Parse(json.ToArray());
+        using var document = JsonDocument.Parse(json.ToArray(), HandWrittenJson.Document);
         var root = document.RootElement;
         var file = new MaterialFile(new Material
         {

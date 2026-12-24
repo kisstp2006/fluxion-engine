@@ -26,8 +26,6 @@ public static class ImportFile
     /// <summary>How many presets a file may go on from, one after another.</summary>
     public const int MostBases = 8;
 
-    private static readonly JsonDocumentOptions Lenient = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-
     /// <summary>The settings of the asset at <paramref name="asset"/>, <c>res://</c> or <c>uid://</c>: the class's own values, over
     /// them its bases', the furthest first, and over those its own file's.</summary>
     public static T Read<T>(GameFiles files, string asset) where T : class, new() => (T)Read(files, asset, DescriptorOf(typeof(T)));
@@ -102,7 +100,7 @@ public static class ImportFile
             var text = bytes.AsMemory();
             // A byte order mark, as some editors write.
             if (text.Span.StartsWith("\uFEFF"u8)) text = text["\uFEFF"u8.Length..];
-            var json = JsonDocument.Parse(text, Lenient);
+            var json = JsonDocument.Parse(text, HandWrittenJson.Document);
             if (json.RootElement.ValueKind == JsonValueKind.Object) return json;
             json.Dispose();
             if (!quiet) Log.Warning($"{path}: it is no JSON object, and is passed over");
