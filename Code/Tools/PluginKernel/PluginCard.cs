@@ -60,6 +60,7 @@ public sealed record PluginCard
         foreach (var row in Rows)
         {
             if (!typeById.TryAdd(row.Id, row.Type)) throw new PluginCardException(file, $"two rows have the id {row.Id}: {typeById[row.Id]} and {row.Type}");
+            if (row is { Kind: ServiceAttribute.Kind, Type: "" }) throw new PluginCardException(file, $"{row.Id} is a service and has no type");
             if (row is { Replaces: not null, Wraps: not null }) throw new PluginCardException(file, $"{row.Id} both replaces a row and wraps one; it can do only one of them");
             if (row.Values.Keys.FirstOrDefault(RowCard.OwnKeys.Contains) is { } taken) throw new PluginCardException(file, $"{row.Id} has a value called {taken}, which means something else on a card");
         }
@@ -168,6 +169,9 @@ public sealed record RowCard(string Kind, string Id, string Type, IReadOnlyDicti
 {
     /// <summary>What the card itself says of a row; no value may be called so.</summary>
     internal static readonly string[] OwnKeys = ["kind", "id", "type", "replaces", "wraps"];
+
+    /// <summary>For a service: the class or interface it is asked for by.</summary>
+    internal string? Gives => Values.GetValueOrDefault(ServiceAttribute.GivesValue);
 
     internal static RowCard From(JsonElement element, string plugin)
     {

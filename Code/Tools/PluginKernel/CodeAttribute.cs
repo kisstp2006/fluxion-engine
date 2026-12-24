@@ -67,9 +67,9 @@ internal sealed class CodeAttribute
         {
             if (name is null) return Simple;
             var comma = name.IndexOf(',', name.LastIndexOf(']') + 1);
-            if (comma < 0) return new(name, "");
+            if (comma < 0) return new(Names.WithoutDlls(name), "");
             var dllName = name[(comma + 1)..].Split(',')[0].Trim();
-            return new(name[..comma], dllName);
+            return new(Names.WithoutDlls(name[..comma]), dllName);
         }
 
         public PrimitiveTypeCode GetUnderlyingEnumType(CodeName type) => dll.All.Find(type, dll)?.EnumNumber

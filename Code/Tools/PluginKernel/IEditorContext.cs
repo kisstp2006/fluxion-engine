@@ -17,7 +17,8 @@ public interface IEditorContext
 
     /// <summary>Makes what a row is of: an object of its class, with all rows round it that wrap it, or, for a row on a
     /// method, a delegate that calls it. Null where its plugin fails at it: that is then off and listed among the
-    /// problems, and only it.</summary>
+    /// problems, and only it. Null too where it is no <typeparamref name="T"/>, which is a problem of the one that
+    /// asks.</summary>
     T? Make<T>(PluginRow row) where T : class;
 
     /// <summary>The shared object that a plugin gives as <typeparamref name="T"/>. Throws where none does.</summary>

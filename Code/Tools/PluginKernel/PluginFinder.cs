@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Plugins.Kernel;
 
-/// <summary>A card file that was found: the plugin it is of, or, where it cannot be read, its folder's name.</summary>
+/// <summary>A card file that was found: the plugin it is of, or its folder where the card could never be read.</summary>
 /// <param name="Fault">What is known to be wrong before anything of it runs.</param>
 internal sealed record FoundPlugin(PluginFolder Place, string File, string Id, PluginCard? Card, PluginState? Fault);
 
@@ -14,12 +14,13 @@ internal static class PluginFinder
     /// <summary>All there are, those to be preferred first: by place, and in one place the newest version that fits the
     /// program, as programs of several ages may use the same installed plugins.</summary>
     public static List<FoundPlugin> Find(PluginHostOptions options) =>
-        [.. options.Folders.SelectMany(place => Files(place.Path, FoldersDeep).Select(file => Read(place, file))
+        [.. options.Folders.SelectMany(place => In(place, place.Path, FoldersDeep)
             .OrderBy(found => found.Id, StringComparer.Ordinal)
             .ThenByDescending(found => found.Card is { } card && (card.EditorApi is not { } wanted || options.Choices.EditorApi == default || options.Choices.EditorApi.Serves(wanted)))
             .ThenByDescending(found => found.Card?.Version))];
 
-    public static FoundPlugin Read(PluginFolder place, string file)
+    /// <param name="knownId">The plugin's id, where its card could be read before.</param>
+    public static FoundPlugin Read(PluginFolder place, string file, string? knownId = null)
     {
         try
         {
@@ -28,7 +29,7 @@ internal static class PluginFinder
         }
         catch (Exception error) when (error is PluginCardException or IOException or UnauthorizedAccessException)
         {
-            return new(place, file, Path.GetFileName(PluginCard.FolderOf(file)), null, new(PluginStatus.Broken, $"The plugin's card cannot be read: {error.Message}", []));
+            return Unreadable(place, file, knownId, "The plugin's card cannot be read: " + error.Message);
         }
     }
 
@@ -40,10 +41,22 @@ internal static class PluginFinder
             ? new(PluginStatus.DllMissing, $"{card.Title} has a file missing: {missing} is not in {card.Folder}.", []) : null;
     }
 
-    private static IEnumerable<string> Files(string folder, int deeper)
+    private static FoundPlugin[] In(PluginFolder place, string folder, int deeper)
     {
         var file = Path.Combine(folder, PluginCard.FileName);
-        if (File.Exists(file)) return [file];
-        return deeper > 0 && Directory.Exists(folder) ? Directory.EnumerateDirectories(folder).SelectMany(inside => Files(inside, deeper - 1)) : [];
+        if (File.Exists(file)) return [Read(place, file)];
+        if (deeper == 0 || !Directory.Exists(folder)) return [];
+        try
+        {
+            return [.. Directory.EnumerateDirectories(folder).SelectMany(inside => In(place, inside, deeper - 1))];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return [Unreadable(place, file, null, "The folder cannot be looked into for plugins: " + error.Message)];
+        }
     }
+
+    /// <summary>The whole folder is its name then: many are called the same, as a version or net10.0.</summary>
+    private static FoundPlugin Unreadable(PluginFolder place, string file, string? knownId, string reason) =>
+        new(place, file, knownId ?? PluginCard.FolderOf(file), null, new(PluginStatus.Broken, reason, []));
 }
