@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
+using System.Security.Cryptography;
+
+namespace Fluxion.SceneText;
+
+/// <summary>What became of a scene's file since it was read or saved here.</summary>
+public enum OnDisk { Same, Changed, Gone }
+
+/// <summary>Puts a scene on the disk so that its file is at every moment either the old one or the new one, whole.</summary>
+public static class SceneSaver
+{
+    private const string TimeFormat = "yyyy-MM-dd HH-mm-ss-fffffff";
+
+    /// <summary>Saves a scene. The version before goes to <c>olderFolder/file name/time.json</c>, where the last
+    /// <paramref name="keep"/> stay; none is kept without such a folder. Scenes of one name in different folders need
+    /// different folders for it too.</summary>
+    /// <exception cref="IOException">The disk is full, or the file is locked or read-only. The old file is as it was,
+    /// and the scene is still open with all its changes.</exception>
+    public static void Save(SceneFile file, string path, string? olderFolder, int keep = 10)
+    {
+        path = Path.GetFullPath(path);
+        var bytes = file.ToBytes();
+        var beside = $"{path}.{Guid.NewGuid():N}.saving";
+        var older = olderFolder is null ? null : Path.Combine(olderFolder, Path.GetFileName(path));
+        string? former = null;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using (var stream = new FileStream(beside, FileMode.CreateNew, FileAccess.Write))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            if (older is not null && File.Exists(path))
+            {
+                Directory.CreateDirectory(older);
+                former = Path.Combine(older, DateTime.Now.ToString(TimeFormat, CultureInfo.InvariantCulture) + Path.GetExtension(path));
+                File.Copy(path, former);
+                // A read-only file has a read-only copy, which could not be deleted again.
+                File.SetAttributes(former, FileAttributes.Normal);
+            }
+            File.Move(beside, path, overwrite: true);
+        }
+        catch (Exception wrong) when (wrong is IOException or UnauthorizedAccessException)
+        {
+            File.Delete(beside);
+            if (former is not null) File.Delete(former);
+            throw new IOException($"{path} is not saved, and the file is as it was: {wrong.Message}", wrong);
+        }
+        file.DiskHash = SHA256.HashData(bytes);
+        if (older is not null && former is not null) DropOldest(older, keep);
+    }
+
+    /// <summary>Whether another program changed or deleted the file since it was read or saved here.</summary>
+    public static OnDisk Check(SceneFile file, string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return SHA256.HashData(stream).AsSpan().SequenceEqual(file.DiskHash) ? OnDisk.Same : OnDisk.Changed;
+        }
+        catch (Exception gone) when (gone is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return OnDisk.Gone;
+        }
+    }
+
+    private static void DropOldest(string folder, int keep)
+    {
+        // The names are times, so their order is that of the versions.
+        foreach (var version in Directory.GetFiles(folder).OrderDescending(StringComparer.Ordinal).Skip(keep))
+        {
+            try
+            {
+                File.Delete(version);
+            }
+            catch (Exception held) when (held is IOException or UnauthorizedAccessException)
+            {
+                // The scene is saved; a version somebody looks at goes the next time.
+            }
+        }
+    }
+}
