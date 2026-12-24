@@ -48,7 +48,8 @@ public sealed record PluginCard
     internal static string FolderOf(string file) => Path.GetDirectoryName(Path.GetFullPath(file))!;
 
     /// <summary>Two cards are equal where they say the same and lie in the same folder.</summary>
-    public bool Equals(PluginCard? other) => other is not null && Folder == other.Folder && Json() == other.Json();
+    public bool Equals(PluginCard? other) => 
+        ReferenceEquals(this, other) || other is not null && Id == other.Id && Folder == other.Folder && Json() == other.Json();
 
     public override int GetHashCode() => HashCode.Combine(Id, Folder);
 
