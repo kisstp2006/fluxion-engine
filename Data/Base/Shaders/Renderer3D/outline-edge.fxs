@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The edge round what outline-mask.fxs drew: a pixel outside it takes the edge's colour as far as the nearest pixel inside
+// is within the edge's width, less over the last pixel so that the edge is smooth.
+
+uniform edge : 0 {
+    vec4 edge_colour;
+    // In pixels.
+    float edge_width;
+}
+
+texture2d mask : 0;
+
+const int reach = 5;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    ivec2 at = ivec2(frag_coord);
+    vec2 last = vec2(texture_size(mask, 0)) - vec2(1.0);
+    if (texel_fetch(mask, at, 0).x > 0.5) {
+        discard;
+    }
+    float nearest = float(reach) * 2.0;
+    for (int y = -reach; y <= reach; y = y + 1) {
+        for (int x = -reach; x <= reach; x = x + 1) {
+            if (texel_fetch(mask, ivec2(clamp(vec2(at + ivec2(x, y)), vec2(0.0), last)), 0).x > 0.5) {
+                nearest = min(nearest, length(vec2(float(x), float(y))));
+            }
+        }
+    }
+    float covered = clamp(edge_width + 1.0 - nearest, 0.0, 1.0);
+    if (covered <= 0.0) {
+        discard;
+    }
+    target = vec4(edge_colour.rgb, edge_colour.a * covered);
+}

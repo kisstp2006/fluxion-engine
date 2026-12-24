@@ -79,6 +79,9 @@ public sealed class Graphics3D : GameService
 
     public ResourceManager Resources => _application.Resources;
 
+    /// <summary>What finds the meshes of any world a ray meets.</summary>
+    public Picker3D Picker => field ??= new Picker3D(Resources);
+
     /// <summary>What reads the project's pictures for materials, on any thread.</summary>
     public PictureFiles Pictures { get; }
 

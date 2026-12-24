@@ -25,4 +25,17 @@ public sealed class ViewCamera3D
     /// <summary>Whether a world with neither a light nor a sky is lit from where the camera stands, so that a scene just begun
     /// is not black. On, as it starts.</summary>
     public bool Headlamp { get; set; } = true;
+
+    /// <summary>The ray into the world through <paramref name="pointer"/>, in pixels from the top left of a picture of this
+    /// size, for <see cref="Picker3D"/>; none for a picture of no size.</summary>
+    public (Vector3 From, Vector3 Along)? RayThrough(Vector2 pointer, uint width, uint height) =>
+        CameraView3D.From(Lens, Placed, width, height, 0).RayThrough(pointer, new Vector2(width, height));
+
+    /// <summary>Where <paramref name="point"/> of the world is on a picture of this size, in pixels from its top left; none for
+    /// one behind the camera.</summary>
+    public Vector2? PixelOf(Vector3 point, uint width, uint height)
+    {
+        var seen = Vector4.Transform(new Vector4(point, 1), CameraView3D.From(Lens, Placed, width, height, 0).PlainViewProjection);
+        return seen.W <= 0 ? null : new Vector2((seen.X / seen.W + 1) / 2 * width, (1 - seen.Y / seen.W) / 2 * height);
+    }
 }

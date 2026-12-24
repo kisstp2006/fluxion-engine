@@ -524,7 +524,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "placing", "letting-go", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "placing", "editor-view", "letting-go", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -574,6 +574,7 @@ foreach (var (name, _, open) in setups)
                     () => Particles.Run(graphics, files, path, Check));
             run.Run("views", place, "a second camera's picture on a sprite, a 2D world's on a mesh, and the pointer through the mesh's UVs",
                     () => Views.Run(graphics, files, path, Check));
+            run.Run("editor-view", place, "any world drawn from outside it, settled, picked and outlined", () => EditorView.Run(graphics, files, path, Check));
             run.Run("xr", place, "two eyes, each from its own place, with its depth, without depth of field, motion blur or a lens, the left mirrored in the window",
                     () => Xr.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
