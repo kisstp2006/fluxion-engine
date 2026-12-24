@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What names what in a project: found in every kind of text, followed through anything that happens to the files, and kept
+// through a program that is killed; moves and copies, what they change in code, and sheets cut into frames. The random changes
+// are ten thousand with FLUXION_TEST_ACTS=10000, and others with another FLUXION_TEST_SEED.
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.Versioning;
+using Fluxion.Assets.Tests;
+
+[assembly: SupportedOSPlatform("windows")]
+
+if (KeptTests.IsChild(args)) return KeptTests.KeepUntilKilled(args);
+var watch = Stopwatch.StartNew();
+try
+{
+    (string Name, Action Run)[] groups =
+    [
+        ("index", IndexTests.Run), ("names in code", NameTests.Run), ("moves and copies", FileTests.Run), ("sheets", SheetTests.Run),
+        ("random changes", RandomTests.Run), ("killed while writing", KeptTests.Run), ("a large project", SpeedTests.Run),
+    ];
+    foreach (var (name, run) in groups)
+    {
+        if (args.Length > 0 && !args.Contains(name)) continue;
+        run();
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{watch.Elapsed.TotalSeconds,6:0.0} s  {name}"));
+    }
+    Console.WriteLine($"Fluxion.Assets: {Expect.Count} checks passed");
+    return 0;
+}
+catch (Exception failed)
+{
+    Console.Error.WriteLine(failed);
+    return 1;
+}

@@ -71,6 +71,53 @@ public sealed class AssetDatabase
         lock (_guard) ScanAll();
     }
 
+    /// <summary>Takes over what another has found already, a tool that follows the files itself, in place of reading every
+    /// <c>.uid</c> file. Paths are from the project's root; of two with one id the first counts.</summary>
+    public void Take(IReadOnlyList<(AssetId Id, string Path)> all)
+    {
+        lock (_guard)
+        {
+            _pathById.Clear();
+            _idByPath.Clear();
+            _scanned = true;
+            foreach (var (id, path) in all) Remember(id, path);
+        }
+    }
+
+    /// <summary>Follows a file or a folder that was moved with the <c>.uid</c> files in it, without looking at the disc. Where that
+    /// is a folder nothing is looked for in, it is forgotten.</summary>
+    public void Moved(string from, string to)
+    {
+        var (before, now) = (Plain(from), Plain(to));
+        lock (_guard)
+        {
+            if (!_scanned) return;
+            var moved = _pathById.Where(asset => asset.Value.Equals(before, StringComparison.OrdinalIgnoreCase) || asset.Value.StartsWith(before + Separator, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var (id, path) in moved)
+            {
+                _pathById.Remove(id);
+                _idByPath.Remove(path);
+            }
+            foreach (var (id, path) in moved)
+            {
+                var moving = now + path[before.Length..];
+                if (!moving.Split(Separator).SkipLast(1).Any(IsPassedOver)) Remember(id, moving);
+            }
+        }
+
+        static string Plain(string path) => WithoutScheme(path).Replace(Path.DirectorySeparatorChar, Separator).Trim(Separator);
+    }
+
+    /// <summary>Reads the <c>.uid</c> file of one asset that came, unless its id is another's.</summary>
+    internal void TryAdd(string relative)
+    {
+        lock (_guard)
+        {
+            relative = relative.Replace(Path.DirectorySeparatorChar, Separator);
+            if (_scanned && !relative.Split(Separator).SkipLast(1).Any(IsPassedOver) && File.Exists(Path.Combine(ProjectRoot, relative)) && ReadId(Path.Combine(ProjectRoot, relative + UidExtension)) is { } id) Remember(id, relative);
+        }
+    }
+
     private void ScanAll()
     {
         _pathById.Clear();
@@ -126,7 +173,7 @@ public sealed class AssetDatabase
         if (_pathById.TryAdd(id, relative)) _idByPath.TryAdd(relative, id);
     }
 
-    private static string WithoutScheme(string path) =>
+    internal static string WithoutScheme(string path) =>
         path.StartsWith(ProjectScheme, StringComparison.Ordinal) ? path[ProjectScheme.Length..] : path;
 
     /// <summary>The asset's path from the project's root, <c>art/hero.png</c>, or a part's,

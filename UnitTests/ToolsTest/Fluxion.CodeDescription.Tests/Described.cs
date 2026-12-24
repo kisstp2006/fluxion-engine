@@ -22,6 +22,15 @@ namespace Described
         public Vector2 Middle { get; set; }
     }
 
+    public struct Wave
+    {
+        public int Enemies = 5;
+        public List<Bounds>? Gates;
+        public Color Tint = new(0, 1, 0);
+
+        public Wave() { }
+    }
+
     [Message] public readonly record struct Knocked(int Times);
 
     /// <summary>One field of each shape.</summary>
@@ -48,6 +57,7 @@ namespace Described
         public Bounds Bounds = new() { NearEdge = 2, Middle = new(4, 5) };
         public List<Bounds> Several = [new() { NearEdge = 1 }];
         public float[]? Heights;
+        public List<Wave> Waves = [];
         public float Farthest = float.PositiveInfinity;
         [NonSerialized] public int Hidden;
 
@@ -70,6 +80,22 @@ namespace Described
         public int Number = number;
     }
 
+    [Message] public readonly record struct Rang(int Bell, EntityId Where);
+
+    [Sends(typeof(Rang))]
+    public sealed class Gate : Script
+    {
+        [Message] public readonly record struct Opened(float Speed, Mood Mood);
+
+        public Component<Fluxion.Core.Time.Timer> Clock;
+        [PointsAt(typeof(EveryShape))] public Entity Guard;
+
+        /// <summary>Opens it.</summary>
+        [Connectable] public void Open(int times, float speed = 1.5f, Mood mood = Mood.VeryAngry, string words = "é", Entity by = default, bool all = true) { }
+
+        public void Hidden() { }
+    }
+
     [Component(Name = "Plot", SnakeCaseFields = true)]
     public struct Plot
     {
@@ -90,6 +116,8 @@ internal static class DescribedCode
         ReadBack(code, scripting);
         Scripts(code);
         Components(code);
+        Connections(code);
+        Imports(code);
         EngineAgrees(code);
     }
 
@@ -152,7 +180,7 @@ internal static class DescribedCode
             ("Notes", FieldShape.Asset, "Fluxion.Core.Resources.TextResource", "null"), ("Sound", FieldShape.Asset, "Fluxion.Plugins.Audio.AudioClipId", "null"),
             ("Bus", FieldShape.Text, "Fluxion.Plugins.Audio.AudioBusId", "\"Master\""),
             ("Bounds", FieldShape.Group, "Described.Bounds", """{"NearEdge":2,"Mood":"calm","Middle":[4,5]}"""),
-            ("Several", FieldShape.List, null, """[{"NearEdge":1,"Mood":"calm","Middle":[0,0]}]"""), ("Heights", FieldShape.List, null, "null"),
+            ("Several", FieldShape.List, null, """[{"NearEdge":1,"Mood":"calm","Middle":[0,0]}]"""), ("Heights", FieldShape.List, null, "null"), ("Waves", FieldShape.List, null, "[]"),
             ("Farthest", FieldShape.Number, "Single", "null"),
         ];
         Program.Check(every.Fields.Count == expected.Length, "each field a scene holds and no other");
@@ -166,10 +194,15 @@ internal static class DescribedCode
         Program.Check(Field(every, "Sides").Choices.Select(choice => $"{choice.Name} {choice.Value}").SequenceEqual(["none 0", "left 1", "far_right 4"]), "and a flags enum's, with their numbers");
         Program.Check(Field(every, "Bounds").Fields is [{ Key: "NearEdge", Default: "2", Shape: FieldShape.Number } edge, { Key: "Mood", Shape: FieldShape.Choice }, { Key: "Middle", Default: "[4,5]", Shape: FieldShape.Vector }]
                       && Said(edge) == "range.maximum=5 range.minimum=0 range.step=0 unit=m", "a struct's fields inside it");
-        Program.Check(Field(every, "Several").Item is { Shape: FieldShape.Group, Fields: [{ Key: "NearEdge", Default: null }, _, _] } && Field(every, "Heights").Item is { Shape: FieldShape.Number }, "what a list holds");
+        Program.Check(Field(every, "Several").Item is { Shape: FieldShape.Group, Default: """{"NearEdge":0,"Mood":"calm","Middle":[0,0]}""", Fields: [{ Key: "NearEdge", Default: "0" }, _, _] }
+                      && Field(every, "Heights").Item is { Shape: FieldShape.Number, Default: "0" }, "what a list holds, as a new item starts: " + Field(every, "Several").Item);
+        var wave = Field(every, "Waves").Item!;
+        Program.Check(wave is { Default: """{"Enemies":5,"Gates":null,"Tint":{"R":0,"G":1,"B":0,"A":1}}""", Fields: [{ Default: "5" }, { Default: "null" }, { Shape: FieldShape.Colour, Default: """{"R":0,"G":1,"B":0,"A":1}""" }] },
+                      "with what its constructor gives it, though the list is empty: " + wave.Default);
+        Program.Check(wave.Fields[1].Item is { Default: """{"NearEdge":0,"Mood":"calm","Middle":[0,0]}""" }, "and so in a list of an item's");
 
         Program.Check(PartOf(code, "Described.Throws") is { Fault: "its constructor threw InvalidOperationException: no luck", Fields: [{ Key: "Kept", Default: null }] }, "one that cannot be made is described without defaults");
-        Program.Check(PartOf(code, "Described.Asks") is { Fault: { } asks, Fields.Count: 1 } && asks.Contains("takes arguments"), "and so one that asks for arguments");
+        Program.Check(PartOf(code, "Described.Asks") is { Fault: { } asks, Fields.Count: 1 } && asks.Contains("takes arguments") && !PartOf(code, "Described.Asks").CanCreate && PartOf(code, "Described.Throws").CanCreate, "and so one that asks for arguments");
     }
 
     private static void Components(CodeDescription code)
@@ -179,6 +212,30 @@ internal static class DescribedCode
                       "a vector saved under a key for each number");
         Program.Check(Field(plot, "most_bounds").Fields.Select(field => $"{field.Key} {field.Default}").SequenceEqual(["near_edge 0", "mood \"very_angry\"", """middle {"x":0,"y":0}"""]),
                       "a struct's inside a component, keyed as a scene keys them: " + Field(plot, "most_bounds").Default);
+    }
+
+    private static void Connections(CodeDescription code)
+    {
+        var gate = PartOf(code, "Described.Gate");
+        Program.Check(gate.Sends is [{ Name: "Gate.Opened", Fields: [{ Key: "Speed", Shape: FieldShape.Number }, { Key: "Mood", Shape: FieldShape.Choice }] }, { Name: "Rang", Fields: [{ Key: "Bell" }, { Shape: FieldShape.Entity }] }],
+                      "the messages declared in a script and those it says it sends: " + string.Join(", ", gate.Sends));
+        Program.Check(gate.Answers is [{ Name: "Open", Doc: "Opens it.", Parameters: var taken }]
+                      && taken.Select(parameter => $"{parameter.Key} {parameter.Shape} {parameter.Default ?? "to be given"}")
+                          .SequenceEqual(["times Whole to be given", "speed Number 1.5", "mood Choice \"very_angry\"", "words Text \"é\"", "by Entity null", "all Switch true"]),
+                      "what it may be called for, with the defaults: " + string.Join(", ", gate.Answers.SelectMany(answer => answer.Parameters)));
+        Program.Check(Field(gate, "Clock") is { Shape: FieldShape.Entity } clock && Said(clock) == "pointsAt=Timer" && Said(Field(gate, "Guard")) == "pointsAt=Described.EveryShape", "what a field may point at, by the name a scene gives it: " + Field(gate, "Clock"));
+        var timer = PartOf(code, "Timer");
+        Program.Check(timer.Sends is [{ Name: "Timer.Timeout", Fields: [] }] && timer.Answers.Single(answer => answer.Name == "Start") is { Parameters: [{ Key: "seconds", Default: "-1" }] },
+                      "and so of a component: " + string.Join(", ", timer.Answers));
+        Program.Check(code.EntityAnswers.Any(answer => answer.Name == "Despawn") && code.Parts.SelectMany(part => part.Answers).Concat(code.EntityAnswers).SelectMany(answer => answer.Parameters).All(parameter => parameter.Shape != FieldShape.Other),
+                      "and of any entity, each with a shape: " + string.Join(", ", code.Parts.SelectMany(part => part.Answers).Concat(code.EntityAnswers).Where(answer => answer.Parameters.Any(parameter => parameter.Shape == FieldShape.Other)).Select(answer => answer.Name)));
+    }
+
+    private static void Imports(CodeDescription code)
+    {
+        var picture = code.Imports.Single(import => import.Kind == "picture");
+        Program.Check(picture.Endings.Contains(".png") && picture.Fields.Single(field => field.Key == "filter") is { Shape: FieldShape.Choice, Default: "\"project\"", Choices: [_, { Name: "linear" }, _] }
+                      && picture.Fields.Single(field => field.Key == "max_size") is { Shape: FieldShape.Whole, Default: "0" } most && Said(most).Contains("unit=px"), "the settings of a kind of files: " + picture);
     }
 
     /// <summary>Of every engine component: each struct's fields are the keys a scene has, and each choice is read as its

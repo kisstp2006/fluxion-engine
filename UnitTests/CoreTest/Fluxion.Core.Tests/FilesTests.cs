@@ -108,12 +108,15 @@ internal static partial class Program
 
     private static void GeneratedAssets()
     {
-        // The project beside the tests: art/hero.txt and art/hero.json, art/hero-sprites/idle_2.txt, levels/3d.txt.
+        // The project beside the tests: art/hero.txt and art/hero.json, art/hero-sprites/idle_2.txt, art/hero sprites/run.txt,
+        // art/art.txt, levels/3d.txt.
         Check(GameAssets.Art.HeroTxt == AssetId.Parse(HeroUid), "a constant per asset, by its UUID");
         Check(!GameAssets.Art.HeroJson.IsNone && GameAssets.Art.HeroJson != GameAssets.Art.HeroTxt, "files of one name keep their kinds apart");
         using var files = new GameFiles(Path.Combine(AppContext.BaseDirectory, "Project"), TestUserFolder);
         Check(files.ReadText(GameAssets.Art.HeroSprites.Idle2.ToString()).Trim() == "idle", "a folder is a class, a name an identifier");
         Check(files.Assets.PathOf(GameAssets.Levels._3d) == "res://levels/3d.txt", "and a name that starts with a digit too");
+        Check(files.ReadText(GameAssets.Art.ArtTxt.ToString()).Trim() == "art", "a file called as its folder has its kind added, as a class has no member of its own name");
+        Check(files.ReadText(GameAssets.Art.HeroSprites.Run.ToString()).Trim() == "run", "two folders whose names say the same are one class");
     }
 
     private static void PlayerSettingsFile()

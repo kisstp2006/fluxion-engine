@@ -19,11 +19,16 @@ namespace Fluxion.Plugins.Scripting;
 
 /// <summary>Describes the components and scripts of the code loaded now. A script's defaults are a new one's, so one of
 /// each is made: <paramref name="making"/> is told its name first, for whoever waits to know which never came back, and
-/// one named in <paramref name="faults"/> is not made again.</summary>
-internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDictionary<string, string>? faults = null)
+/// one named in <paramref name="faults"/> is not made again. One that cannot be made has the defaults it had among
+/// <paramref name="former"/>; <paramref name="placeOf"/> says where a type, or a member of it, is declared.</summary>
+internal sealed partial class CodeDescriber(Action<string>? making = null, IReadOnlyDictionary<string, string>? faults = null,
+    IReadOnlyList<PartDescription>? former = null, Func<Type, string?, CodePlace?>? placeOf = null)
 {
     private const string Reflects = "A description is made of code loaded at run time, which only a build run by the JIT does.";
     private const string TakesArguments = "each of its constructors takes arguments, so a scene cannot make one";
+    /// <summary>What an object holds is read out of it by giving it a value and having it written: null when it takes none.</summary>
+    private delegate JsonElement? AsWritten(string json);
+
     /// <summary>What a component's own field and a script's fields are inside of: more than any the generators take.</summary>
     private const int MostNesting = 8;
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -50,24 +55,26 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
             if (ScriptTypes.Find(name) is { } script) Describe(script, nowhere);
     }
 
-    private static PartDescription Describe(SceneComponent component, GameWorld nowhere)
+    private PartDescription Describe(SceneComponent component, GameWorld nowhere)
     {
         var snakeCase = component.Type.GetCustomAttribute<ComponentAttribute>()?.SnakeCaseFields == true;
-        using var defaults = JsonDocument.Parse(SceneParts.Defaults(component, nowhere));
-        var fields = component.Fields.Select(field => Describe(field.Name, field.Member, field.Type, field.Hints, defaults.RootElement, snakeCase)).ToList();
-        return Part(component.Name, component.Type, component.Hints, fields, null);
+        var defaults = JsonElement.Parse(SceneParts.Defaults(component, nowhere));
+        return Part(component.Name, component.Type, component.Hints,
+            [.. component.Fields.Select(field => Describe(component.Type, field.Name, field.Member, field.Type, field.Hints, defaults, null, snakeCase))]) with { Sends = SentBy(component.Type), Answers = AnswersOf(component.Type, component.Name) };
     }
 
     private PartDescription Describe(ScriptType script, GameWorld nowhere)
     {
         var fault = faults?.GetValueOrDefault(script.Name) ?? (script.CanCreate ? null : TakesArguments);
-        JsonDocument? defaults = null;
+        Script? made = null;
+        JsonElement? defaults = null;
         if (fault is null)
         {
             making?.Invoke(script.Name);
             try
             {
-                defaults = JsonDocument.Parse(SceneParts.AllOf(script.Create(), nowhere));
+                made = script.Create();
+                defaults = JsonElement.Parse(SceneParts.AllOf(made, nowhere));
             }
             catch (Exception thrown)
             {
@@ -75,25 +82,86 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
                 fault = $"its constructor threw {cause.GetType().Name}: {cause.Message}";
             }
         }
-        using (defaults)
+        var part = Part(script.Name, script.Type, script.Hints,
+            [.. script.Fields.Select(field => Describe(script.Type, field.Name, field.Member, field.ValueType, field.Hints, defaults, defaults is null ? null : Given, snakeCase: false))]);
+        part = part with { IsScript = true, Hears = HeardBy(script.Type), Raises = RaisedBy(script.Type), Sends = SentBy(script.Type), Answers = AnswersOf(script), Fault = fault, CanCreate = script.CanCreate };
+        return fault is null || !script.CanCreate ? part : WithFormerDefaults(part);
+
+        JsonElement? Given(string json)
         {
-            var fields = script.Fields.Select(field => Describe(field.Name, field.Member, field.ValueType, field.Hints, defaults?.RootElement, snakeCase: false)).ToList();
-            return Part(script.Name, script.Type, script.Hints, fields, fault) with { IsScript = true, Hears = HeardBy(script.Type), Raises = RaisedBy(script.Type) };
+            try
+            {
+                SceneParts.Give(made!, json, nowhere);
+                return JsonElement.Parse(SceneParts.AllOf(made!, nowhere));
+            }
+            catch (Exception)
+            {
+                // A property's setter is the game's, and may want another value than a new item's.
+                return null;
+            }
         }
     }
 
-    private static PartDescription Part(string name, Type type, FieldHints hints, List<FieldDescription> fields, string? fault) =>
-        new(name, IsScript: false, type.IsCollectible, hints.Doc, hints.Get<CategoryAttribute>()?.Category, FormerNamesOf(hints), fields, [], [], fault);
+    private PartDescription Part(string name, Type type, FieldHints hints, List<FieldDescription> fields) =>
+        new(name, IsScript: false, type.IsCollectible, hints.Doc, hints.Get<CategoryAttribute>()?.Category, FormerNamesOf(hints), fields, [], [], Fault: null) { Place = placeOf?.Invoke(type, null) };
 
-    private static FieldDescription Describe(string key, string member, Type type, FieldHints hints, JsonElement? owner, bool snakeCase, int depth = 0)
+    private PartDescription WithFormerDefaults(PartDescription part)
     {
-        var given = DefaultOf(key, owner);
+        if (former?.FirstOrDefault(before => before.Name == part.Name || part.FormerNames.Contains(before.Name)) is not { } known) return part;
+        var fields = part.Fields.Select(field => WithFormerDefault(field, known.Fields)).ToList();
+        return part with { Fields = fields, HasOldDefaults = fields.Any(field => field.Default is not null) };
+    }
+
+    /// <summary>The field with the default the one of its key had, if that was of the same type.</summary>
+    private static FieldDescription WithFormerDefault(FieldDescription field, IReadOnlyList<FieldDescription> former)
+    {
+        var known = former.FirstOrDefault(before => before.Key == field.Key) ?? former.FirstOrDefault(before => field.FormerNames.Contains(before.Key));
+        if (known is null || known.Shape != field.Shape || known.Of != field.Of) return field;
+        return field with
+        {
+            Default = known.Default, Fields = [.. field.Fields.Select(inside => WithFormerDefault(inside, known.Fields))],
+            Item = field.Item is { } item && known.Item is { } knownItem ? WithFormerDefault(item, [knownItem]) : field.Item,
+        };
+    }
+
+    /// <param name="owner">What holds the field, at its defaults.</param>
+    /// <param name="given">Gives that a value.</param>
+    private FieldDescription Describe(Type declaring, string key, string member, Type type, FieldHints hints, JsonElement? owner, AsWritten? given, bool snakeCase, int depth = 0)
+    {
+        AsWritten? valueGiven = given is null ? null : json => given($"{{{JsonSerializer.Serialize(key, CodeJson.Relaxed.String)}:{json}}}") is { ValueKind: JsonValueKind.Object } now && now.TryGetProperty(key, out var value) ? value : null;
+        return Describe(key, member, type, hints, DefaultOf(key, owner), valueGiven, snakeCase, depth) with { Place = placeOf?.Invoke(declaring, member) };
+    }
+
+    private FieldDescription Describe(string key, string member, Type type, FieldHints hints, (string Text, JsonElement Value)? value, AsWritten? given, bool snakeCase, int depth)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
         var shape = ShapeOf(type);
         var item = shape == FieldShape.List && depth < MostNesting ? ItemOf(type) : null;
-        return new(key, member, shape, TypeOf(shape, type), given?.Text, hints.Doc, ChoicesOf(type), HintsOf(hints), FormerNamesOf(hints),
-            shape == FieldShape.Group && depth < MostNesting ? FieldsOf(type, given?.Value, snakeCase, depth + 1) : [],
-            item is null ? null : Describe("", "", item, FieldHints.None, null, snakeCase, depth + 1));
+        return new(key, member, shape, TypeOf(shape, type), value?.Text, hints.Doc, ChoicesOf(type), HintsOf(hints, PartHeldBy(type)), FormerNamesOf(hints),
+            shape == FieldShape.Group && depth < MostNesting ? FieldsOf(type, value?.Value, given, snakeCase, depth + 1) : [], item is null ? null : DescribeItem(item, given, snakeCase, depth + 1));
     }
+
+    /// <summary>What a list holds, its default a new item's: the list is given one that says nothing of itself.</summary>
+    private FieldDescription DescribeItem(Type item, AsWritten? listGiven, bool snakeCase, int depth)
+    {
+        AsWritten? given = listGiven is null ? null : json => listGiven($"[{json}]") is { ValueKind: JsonValueKind.Array } list && list.GetArrayLength() == 1 ? list[0] : null;
+        (string, JsonElement)? value = given?.Invoke(NewItem(item)) is { } made ? (made.GetRawText(), made) : null;
+        return Describe("", "", item, FieldHints.None, value, given, snakeCase, depth);
+    }
+
+    /// <summary>A new item as a scene gives it, for the reader to make the rest of.</summary>
+    private static string NewItem(Type item) => ShapeOf(item) switch
+    {
+        FieldShape.Switch => "false",
+        FieldShape.Whole or FieldShape.Number or FieldShape.Choice or FieldShape.Flags => "0",
+        FieldShape.Text when item == typeof(string) => "\"\"",
+        FieldShape.Vector => item == typeof(Vector2) ? "[0,0]" : item == typeof(Vector3) ? "[0,0,0]" : "[0,0,0,0]",
+        FieldShape.Turn => "[0,0,0,1]",
+        FieldShape.Colour => """{"R":1,"G":1,"B":1,"A":1}""",
+        FieldShape.List => "[]",
+        FieldShape.Group => "{}",
+        _ => "null",
+    };
 
     /// <summary>The JSON a field's default is, out of its owner's; of several keys, an object of them.</summary>
     private static (string Text, JsonElement Value)? DefaultOf(string key, JsonElement? owner)
@@ -114,7 +182,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
         if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4)) return FieldShape.Vector;
         if (type == typeof(Quaternion)) return FieldShape.Turn;
         if (type == typeof(Color)) return FieldShape.Colour;
-        if (type == typeof(EntityId) || type == typeof(Core.World.Entity)) return FieldShape.Entity;
+        if (type == typeof(EntityId) || type == typeof(Core.World.Entity) || PartHeldBy(type) is not null) return FieldShape.Entity;
         if (type == typeof(AssetId) || ResourceOf(type) is not null) return FieldShape.Asset;
         if (NamesAsset(type) is { } asset) return asset ? FieldShape.Asset : FieldShape.Text;
         if (ItemOf(type) is { } item) return type.IsValueType && item == typeof(byte) ? FieldShape.Text : FieldShape.List;
@@ -161,7 +229,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
     /// <summary>A struct's fields, as the generators find them: all it has, however private, a hidden one under its
     /// property's name.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = Reflects)]
-    private static List<FieldDescription> FieldsOf(Type type, JsonElement? defaults, bool snakeCase, int depth)
+    private List<FieldDescription> FieldsOf(Type type, JsonElement? defaults, AsWritten? given, bool snakeCase, int depth)
     {
         var fields = new List<FieldDescription>();
         foreach (var field in type.GetFields(Instance))
@@ -170,7 +238,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
             MemberInfo said = field.Name.StartsWith('<') && type.GetProperty(name, Instance) is { } property ? property : field;
             var key = said.GetCustomAttribute<SavedAsAttribute>() is { } saved && snakeCase ? string.Join(", ", saved.Names) : snakeCase ? SnakeCase(name) : name;
             var hints = new FieldHints(null, [.. said.GetCustomAttributes().Where(hint => hint is FieldHintAttribute or FormerNameAttribute || hint.GetType().Namespace == typeof(CategoryAttribute).Namespace)]);
-            fields.Add(Describe(key, name, field.FieldType, hints, defaults, snakeCase, depth));
+            fields.Add(Describe(type, key, name, field.FieldType, hints, defaults, given, snakeCase, depth));
         }
         return fields;
     }
@@ -193,11 +261,12 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
 
     /// <summary>Each hint by its attribute's name: the value of its one property, or each of several after a dot.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = Reflects)]
-    private static IReadOnlyDictionary<string, string> HintsOf(FieldHints hints)
+    private static IReadOnlyDictionary<string, string> HintsOf(FieldHints hints, Type? partHeld)
     {
-        if (hints.All.Count == 0) return NoHints;
+        if (hints.All.Count == 0 && partHeld is null) return NoHints;
         const string Ending = "Attribute";
         var said = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        if (partHeld is not null) said[PointsAt] = PartNameOf(partHeld);
         foreach (var hint in hints.All)
         {
             if (hint is FormerNameAttribute) continue;
@@ -214,6 +283,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
     private static string TextOf(object value) => value switch
     {
         bool switched => switched ? "true" : "false",
+        Type part => PartNameOf(part),
         IEnumerable<string> list => string.Join(",", list),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "",
     };
