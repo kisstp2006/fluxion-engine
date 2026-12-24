@@ -13,6 +13,7 @@ public sealed class SceneFile
     /// <summary>What stands before and after the list of entities is held as two more entities, under keys no entity has.</summary>
     internal static readonly Guid HeadKey = Guid.Empty, EndKey = Guid.AllBitsSet;
     private static ReadOnlySpan<byte> ByteOrderMark => [0xEF, 0xBB, 0xBF];
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly List<SceneEntity> _entities = [];
     private readonly Dictionary<Guid, SceneEntity> _byKey = [];
@@ -96,6 +97,9 @@ public sealed class SceneFile
         return _open = new(this, name);
     }
 
+    /// <summary>The keys of all entities, and of what stands before and after them.</summary>
+    internal IEnumerable<Guid> Keys => _byKey.Keys;
+
     internal SceneEntity? ParentOf(SceneEntity entity) => entity.Parent is { } parent ? Find(parent) : null;
 
     internal int IndexOf(SceneEntity entity) => _entities.IndexOf(entity);
@@ -153,6 +157,14 @@ public sealed class SceneFile
     /// <summary>Cuts the text into its pieces, and gives what stands before and after the entities.</summary>
     private (SceneEntity Head, SceneEntity End) Split(byte[] text, int start)
     {
+        try
+        {
+            StrictUtf8.GetCharCount(text);
+        }
+        catch (DecoderFallbackException wrong)
+        {
+            throw At(wrong.Index, "this is no letter in UTF-8, in which a scene has to be saved");
+        }
         var json = new Utf8JsonReader(text.AsSpan(start), SceneSyntax.Reading);
         var hasVersion = false;
         var listStart = -1;
@@ -163,13 +175,13 @@ public sealed class SceneFile
             if (json.TokenType != JsonTokenType.StartObject) throw Wrong(ref json, "a scene is an object");
             while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
             {
-                if (json.ValueTextEquals(SceneSyntax.Header))
+                if (SceneSyntax.IsText(ref json, SceneSyntax.Header))
                 {
                     json.Read();
                     hasVersion = json.TokenType == JsonTokenType.Number && json.TryGetInt32(out var version) && version == SceneSyntax.Version
                         ? true : throw Wrong(ref json, $"only scenes of version {SceneSyntax.Version} can be read");
                 }
-                else if (json.ValueTextEquals(SceneSyntax.Entities))
+                else if (SceneSyntax.IsText(ref json, SceneSyntax.Entities))
                 {
                     if (listStart >= 0) throw Wrong(ref json, "a scene has one list of entities, and this is a second");
                     json.Read();
@@ -210,7 +222,7 @@ public sealed class SceneFile
             Guid? uuid = null;
             while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
             {
-                var isUuid = json.ValueTextEquals(SceneSyntax.Uuid);
+                var isUuid = SceneSyntax.IsText(ref json, SceneSyntax.Uuid);
                 json.Read();
                 if (isUuid) uuid = SceneSyntax.UuidOf(ref json);
                 json.Skip();

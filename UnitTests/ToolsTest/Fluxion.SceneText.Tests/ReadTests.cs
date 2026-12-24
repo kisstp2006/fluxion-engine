@@ -57,11 +57,18 @@ static class ReadTests
         Fails("{ \"fluxion_scene\": 3 }\n}", 2, 1);
         Fails("[]", 1, 1);
         Fails("", 1, 1);
+        // Written in the code page of an old editor, where é is one byte. In a comment it is no text of the scene, but would be lost by an edit.
+        FailsAt(Encoding.Latin1.GetBytes("{ \"fluxion_scene\": 3, // e\n  \"entities\": [\n    { \"name\": \"Lé\" } ] }"), 3, 17, "UTF-8");
+        FailsAt(Encoding.Latin1.GetBytes("// Lé\n{ \"fluxion_scene\": 3 }"), 1, 5, "UTF-8");
+        FailsAt(Encoding.Latin1.GetBytes("{ \"fluxion_scene\": 3 } // é"), 1, 27, "UTF-8");
+        FailsAt(Encoding.Unicode.GetPreamble(), 1, 1, "UTF-8");
 
-        static void Fails(string text, int line, int column)
+        static void Fails(string text, int line, int column) => FailsAt(Encoding.UTF8.GetBytes(text), line, column, "");
+
+        static void FailsAt(byte[] text, int line, int column, string reason)
         {
-            var wrong = Expect.Throws<SceneTextException>(() => Read(text), text);
-            Expect.True(wrong.Line == line && wrong.Column == column && wrong.File == "test", $"{wrong.Message}, and not at {line},{column}");
+            var wrong = Expect.Throws<SceneTextException>(() => SceneFile.Read(text, "test"), Encoding.UTF8.GetString(text));
+            Expect.True(wrong.Line == line && wrong.Column == column && wrong.File == "test" && wrong.Message.Contains(reason), $"{wrong.Message}, and not at {line},{column}");
         }
     }
 

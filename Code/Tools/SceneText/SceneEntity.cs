@@ -67,12 +67,12 @@ public sealed class SceneEntity
             json.Read();
             while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
             {
-                var key = json.GetString();
+                var key = SceneSyntax.TextOf(ref json);
                 json.Read();
                 if (key == SceneSyntax.Uuid) uuid = SceneSyntax.UuidOf(ref json);
                 else if (key == SceneSyntax.Parent) parent = SceneSyntax.UuidOf(ref json);
-                else if (json.TokenType == JsonTokenType.String && key == SceneSyntax.Name) name = json.GetString();
-                else if (json.TokenType == JsonTokenType.String && key == SceneSyntax.Instance) instance = json.GetString();
+                else if (json.TokenType == JsonTokenType.String && key == SceneSyntax.Name) name = SceneSyntax.TextOf(ref json);
+                else if (json.TokenType == JsonTokenType.String && key == SceneSyntax.Instance) instance = SceneSyntax.TextOf(ref json);
                 json.Skip();
             }
         }
