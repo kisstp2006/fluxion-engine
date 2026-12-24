@@ -1223,9 +1223,8 @@ internal static class Game
         public static class Till { public static Shelf.Holder<Coin> Make() => new(); }
         """, MetadataReference.CreateFromImage(shelf));
 
-    /// <summary>A game with a component and a function of the scripting API, which multiplies by
-    /// <paramref name="times"/>; <paramref name="more"/> gives it another function.</summary>
-    /// <summary>The Doors game: <paramref name="more"/> adds a function, <paramref name="by"/> gives Twice another
+    /// <summary>The Doors game, with a component and a function of the scripting API, which multiplies by <paramref name="times"/>:
+    /// <paramref name="more"/> adds a function, <paramref name="by"/> gives Twice another
     /// parameter, with a default, and <paramref name="wide"/> lays the Door out otherwise.</summary>
     public static byte[] CompileDoors(int times, bool more = false, bool by = false, bool wide = false) => Build("Doors", $$"""
         using Fluxion.Core.Scripting;

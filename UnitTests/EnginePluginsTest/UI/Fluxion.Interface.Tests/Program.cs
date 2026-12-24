@@ -31,7 +31,8 @@ File.WriteAllText(Path.Combine(folder, "project.fluxion"), """
     {"fluxion_project":2,"plugins":{"enabled":["UI","Renderer2D"]},"gui":{"theme":"res://ui.theme"}}
     """);
 File.WriteAllText(Path.Combine(folder, "ui.theme"), """
-    {"fluxion_theme":1,"types":{"Panel":{"styles":{"normal":{"background":"#204060","border":0,"corners":0}}}}}
+    { // As people write: a comment, and a comma after the last.
+      "fluxion_theme":1,"types":{"Panel":{"styles":{"normal":{"background":"#204060","border":0,"corners":0}}}},}
     """);
 byte[] texel = [20, 200, 80, 255];
 File.WriteAllBytes(Path.Combine(folder, "picture.png"), Fluxion.Image.Image.EncodePng(texel, 1, 1));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 
 namespace Fluxion.Plugins.Subtitles;
@@ -58,7 +59,7 @@ public sealed class SoundWords
     /// <summary>The words in a file's bytes; <paramref name="path"/> is what a fault in them is told with.</summary>
     public static SoundWords Read(ReadOnlyMemory<byte> bytes, string path)
     {
-        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        using var document = JsonDocument.Parse(bytes, HandWrittenJson.Document);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(VersionField, out var version) || !version.TryGetInt32(out var number))
             throw new InvalidDataException($"{path} is no words file: it has no \"{VersionField}\"");

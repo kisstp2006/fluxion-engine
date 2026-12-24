@@ -4,6 +4,7 @@ using System.Text.Json;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Animation.Animators;
 
@@ -53,7 +54,7 @@ public static class AnimatorFile
     /// controller, or one of a newer version.</summary>
     public static AnimatorController Read(ReadOnlySpan<byte> bytes, string source)
     {
-        using var document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        using var document = JsonDocument.Parse(bytes.ToArray(), HandWrittenJson.Document);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version))
             throw new InvalidDataException($"{source} is no animator controller: it has no \"{Header}\"");

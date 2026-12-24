@@ -180,8 +180,8 @@ public sealed partial class AnimatorInstance
             {
                 ref readonly var bound = ref binding.Tracks[turnTrack];
                 heading = YawAt(clip, bound, TimeIn(clip, from));
-                var turned = Wrapped(YawAt(clip, bound, TimeIn(clip, to)) - heading);
-                if (laps != 0) turned += laps * Wrapped(YawAt(clip, bound, clip.Length) - YawAt(clip, bound, 0));
+                var turned = Angles.Wrapped(YawAt(clip, bound, TimeIn(clip, to)) - heading);
+                if (laps != 0) turned += laps * Angles.Wrapped(YawAt(clip, bound, clip.Length) - YawAt(clip, bound, 0));
                 yaw += weight * turned;
             }
             var placeTrack = key < _rootPlaceTracks.Length ? _rootPlaceTracks[key] : -1;
@@ -218,12 +218,6 @@ public sealed partial class AnimatorInstance
     {
         var rest = _rootTurnSlot >= 0 ? Rig.SlotAt(_rootTurnSlot).Rest.Rotation : Quaternion.Identity;
         return Quaternion.Normalize(_rootParent.Rotation * turn * Quaternion.Conjugate(_rootParent.Rotation * rest));
-    }
-
-    private static float Wrapped(float radians)
-    {
-        var turns = MathF.Round(radians / (2 * MathF.PI));
-        return radians - turns * 2 * MathF.PI;
     }
 
     /// <summary>The root kept where it rests across the ground, and facing as at rest about the up axis where the

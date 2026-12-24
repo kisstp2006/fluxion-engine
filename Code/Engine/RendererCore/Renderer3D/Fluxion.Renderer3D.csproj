@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Renderer3D</RootNamespace>
-    <Description>The engine's 3D world on the GPU: meshes cut into meshlets in persistent buffers, materials and their pictures in one table, perspective and orthographic cameras, and a frame that culls instances and meshlets in two phases against a depth pyramid, through task and mesh shaders where the GPU has them and a compute pass and indirect draws where it does not, bends skinned and morphed meshes once a frame, and draws a depth, normal and motion prepass and an unlit or debug picture.</Description>
+    <Description>The engine's 3D world on the GPU: meshes cut into meshlets in persistent buffers, materials and their pictures in one table, perspective and orthographic cameras, and a frame that culls instances and meshlets in two phases against a depth pyramid, through task and mesh shaders where the GPU has them and a compute pass and indirect draws where it does not, bends skinned and morphed meshes once a frame, and draws a depth, normal and motion prepass and then the lit picture: lights and their shadows, light from everywhere, sky and fog, toon surfaces, particles and what is seen through, gathered over frames and toned.</Description>
     <!-- Offers the plugin to new projects. -->
     <FluxionModule>Renderer3D</FluxionModule>
     <FluxionModuleName>3D renderer</FluxionModuleName>
