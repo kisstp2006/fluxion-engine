@@ -49,16 +49,19 @@ internal static partial class Program
         using (var work = new WorkInTurns(() => { WorkInTurns.MayPause(); throw new InvalidDataException("no such picture"); }))
         {
             Check(!work.Continue(TimeSpan.Zero), "a fault comes when it comes");
-            var said = "";
-            try
+            for (var ask = 0; ask < 2; ask++)
             {
-                work.Continue(TimeSpan.Zero);
+                var said = "";
+                try
+                {
+                    work.Continue(TimeSpan.Zero);
+                }
+                catch (InvalidDataException fault)
+                {
+                    said = fault.Message;
+                }
+                Check(said == "no such picture" && work.Finished, "and is thrown to who goes on with it, however often");
             }
-            catch (InvalidDataException fault)
-            {
-                said = fault.Message;
-            }
-            Check(said == "no such picture" && work.Finished, "and is thrown to who goes on with it");
         }
         Check(!WorkInTurns.Pause(), "elsewhere there is nobody to give a turn to");
         WorkInTurns.MayPause();
