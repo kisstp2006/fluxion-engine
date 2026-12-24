@@ -13,6 +13,7 @@ public sealed class SceneEntity
 
     private ReadOnlyMemory<byte> _text;
     private Facts? _facts;
+    private Guid[]? _named;
 
     internal SceneEntity(Guid key, ReadOnlyMemory<byte> text)
     {
@@ -47,22 +48,31 @@ public sealed class SceneEntity
     /// <summary>Whether a value somewhere in it is one of these UUIDs, its own and its parent's left out.</summary>
     public bool Names(IReadOnlySet<Guid> uuids)
     {
+        _named ??= FindNamed();
+        foreach (var uuid in _named)
+            if (uuids.Contains(uuid)) return true;
+        return false;
+    }
+
+    private Guid[] FindNamed()
+    {
+        var found = new List<Guid>();
         var json = new Utf8JsonReader(Body, SceneSyntax.Reading);
         var isOfEntity = false;
         while (json.Read())
         {
             if (json.TokenType == JsonTokenType.PropertyName)
                 isOfEntity = json.CurrentDepth == 1 && (SceneSyntax.IsText(ref json, SceneSyntax.Uuid) || SceneSyntax.IsText(ref json, SceneSyntax.Parent));
-            else if (!isOfEntity && SceneSyntax.UuidOf(ref json) is { } uuid && uuids.Contains(uuid)) return true;
+            else if (!isOfEntity && SceneSyntax.UuidOf(ref json) is { } uuid) found.Add(uuid);
         }
-        return false;
+        return [.. found];
     }
 
     /// <summary>The gap before the entity and then its object.</summary>
     internal ReadOnlyMemory<byte> Text
     {
         get => _text;
-        set => (_text, _facts) = (value, null);
+        set => (_text, _facts, _named) = (value, null, null);
     }
 
     internal int Start => Read().Start;
