@@ -65,6 +65,8 @@ static class EditorView
             using (var made = Make(graphics, resources, path))
                 check(Near(Middle(Drawn(graphics, made, watched, view, picture)), Middle(first)), $"{path}: a renderer made again after another was disposed draws the same meshes and materials");
             Pick(resources, watched, view, box, path, check);
+            Windows(graphics, resources, watched, view, path, check);
+            MadeWhenAsked(graphics.Device.Backend, path, check);
         }
         finally
         {
@@ -180,6 +182,48 @@ static class EditorView
         var taken = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         Console.WriteLine($"  {path}: a ray through {Many} meshes takes {taken:0.0} ms");
         check(taken < 50, $"{path}: a ray through {Many} meshes is quick, {taken:0.0} ms");
+    }
+
+    /// <summary>Two hidden windows on the one device, each drawn, given another size, drawn again, and closed.</summary>
+    private static void Windows(GraphicsDevice graphics, ResourceManager resources, GameWorld world, ViewCamera3D view, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var context = Fluxion.Platform.Context.Create();
+        Fluxion.Platform.Window Open() => context.CreateWindow(new Fluxion.Platform.WindowOptions { Title = "a tool's panel", Width = 200, Height = 150, Visible = false });
+        var (one, other) = (Open(), Open());
+        using (var renderer = Make(graphics, resources, path))
+        using (var first = new WindowSurface(graphics, (nint)one.NativeHandle, 200, 150))
+        using (var second = new WindowSurface(graphics, (nint)other.NativeHandle, 200, 150))
+        {
+            for (var frame = 0; frame < 6; frame++)
+            {
+                if (frame == 3) first.Resize(260, 180);
+                foreach (var window in (WindowSurface[])[first, second])
+                {
+                    renderer.Render(world, view, window.Target(Color4.Black));
+                    window.Present();
+                }
+            }
+            first.Resize(0, 0);
+            check((first.Width, first.Height, second.Width) == (260, 180, 200), $"{path}: two windows are drawn by one device, each of its own size, and one with no inside keeps its last");
+        }
+    }
+
+    /// <summary>A program that says so has no 3D renderer until something asks for it, and draws with it from then on.</summary>
+    private static void MadeWhenAsked(Backend backend, GeometryPath3D path, Action<bool, string> check)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "fluxion-3d-when-asked");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "project.fluxion"), """{"fluxion_project":2,"plugins":{"enabled":["Renderer3D"]},"rendering_3d":{"made_when_asked":true}}""");
+        using var application = new Fluxion.Core.Application.GameApplication(new Fluxion.Core.Application.GameApplicationOptions
+        {
+            Backend = Fluxion.Platform.Backend.None, GraphicsBackend = backend, CapturePath = Path.Combine(folder, "frame.png"),
+            Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer3D"], ShowConsole = false,
+        });
+        application.RunFrame();
+        var service = application.Plugins.Service<Graphics3D>();
+        check(service.MadeRenderer is null, $"{path}: a renderer made when asked for is not there before");
+        check(service.Renderer is { } made && ReferenceEquals(service.MadeRenderer, made) && ReferenceEquals(service.Renderer, made), $"{path}: and is made once, as it is asked for");
+        application.RunFrame();
     }
 
     private static (int R, int G, int B) Middle(byte[] pixels) => Pictures.At(pixels, Width, ((int)Width / 2, (int)Height / 2));
