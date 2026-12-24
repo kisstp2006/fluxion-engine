@@ -68,7 +68,7 @@ public sealed partial class SceneReader
     /// <summary>The fields a struct's value being read is in, <c>/hinge</c>; kept only while problems are listed.</summary>
     private string _nested = "";
     /// <summary>What takes the scene's faults, and the entity they are on; null when the first is thrown.</summary>
-    private readonly ICollection<SceneProblem>? _problems;
+    private ICollection<SceneProblem>? _problems;
     private Uuid _entity;
     /// <summary>Whether the scene being read is inside the one opened: its faults are then said with its path.</summary>
     private readonly bool _isInside;
@@ -781,13 +781,33 @@ public sealed partial class SceneReader
         }
         var script = given is not null ? Given(scripts.ListOn(on.Id), type) : null;
         var made = script is null;
-        script ??= ListsProblems ? CreateOrSay(type) : type.Create();
+        var whole = json;
+        try
+        {
+            script ??= CreateOrSay(type);
+        }
+        catch (SceneException wrong) when (!ListsProblems)
+        {
+            SayOnce(on, wrong.Message, "and its text is kept");
+            World.ModuleOrAdd<SceneKept>().KeepScript(on.Id, RawText(ref json), given);
+            return;
+        }
         while (NextField(ref json))
         {
             if (!ListsProblems)
             {
                 var start = json.TokenStartIndex;
-                ReadField(ref json, type, script);
+                try
+                {
+                    ReadField(ref json, type, script);
+                }
+                catch (Exception)
+                {
+                    json = whole;
+                    while (NextField(ref json) && json.TokenStartIndex != start) json.Skip();
+                    ReadWhatFits(ref json, type, script, on);
+                    continue;
+                }
                 if (HasSeenLinks) KeepLink(on.Id, null, script, start, in json);
                 continue;
             }
@@ -802,6 +822,35 @@ public sealed partial class SceneReader
             }
         }
         if (made) on.AddScript(script);
+    }
+
+    /// <summary>Reads a field of a script again, in a game, whose value does not fit: as a tool reads it, so that the fields of a struct
+    /// that fit are read, and the rest holds what a new script has. What is wrong is said.</summary>
+    private void ReadWhatFits(ref Utf8JsonReader json, ScriptType type, Script script, GameEntity on)
+    {
+        var problems = new List<SceneProblem>();
+        var field = json;
+        _seen.Clear();
+        _problems = problems;
+        try
+        {
+            ReadField(ref json, type, script);
+        }
+        catch (Exception wrong)
+        {
+            PassOver(ref json, field, wrong);
+        }
+        finally
+        {
+            (_problems, _nested) = (null, "");
+        }
+        foreach (var problem in problems) SayOnce(on, $"{(_isInside ? "" : _source + ": ")}{problem.Place}: {problem.Message}", $"and {type.Name} has there what it has without it");
+    }
+
+    /// <summary>Says a fault the scene is opened with all the same, once in a world however often the scene is made in it.</summary>
+    private void SayOnce(GameEntity on, string wrong, string outcome)
+    {
+        if (World.ModuleOrAdd<SceneKept>().IsNews(wrong)) Log.Error($"{wrong}, on {on}, {outcome}");
     }
 
     private void ReadField(ref Utf8JsonReader json, ScriptType type, Script script)
