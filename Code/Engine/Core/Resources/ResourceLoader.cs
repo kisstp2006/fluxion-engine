@@ -15,6 +15,14 @@ public abstract class ResourceLoader<T> where T : class
     /// None for what is made in code or with something else.</summary>
     public virtual IReadOnlyList<string> Endings => [];
 
+    /// <summary>Whether what it made of a file is made again when the file changes (<see cref="ResourceManager.Reload"/>):
+    /// <paramref name="part"/> is what its name has after the file's and a <c>#</c>, "" for the file's own. Only a loader whose
+    /// resources nothing holds but by their handles says so.</summary>
+    public virtual bool Reloads(string part) => false;
+
+    /// <summary>On the game's thread, before the file at <paramref name="path"/> is read again: forgets what was kept of it.</summary>
+    public virtual void Reloading(string path) { }
+
     internal abstract object DecodeFile(byte[] bytes, string path);
     internal abstract T CreateFrom(object decoded, string path);
 
@@ -76,6 +84,7 @@ public sealed class BytesResource(byte[] bytes)
 internal sealed class TextLoader : ResourceLoader<TextResource, TextResource>
 {
     public override IReadOnlyList<string> Endings => [".txt", ".json", ".csv", ".xml", ".md"];
+    public override bool Reloads(string part) => part.Length == 0;
 
     protected override TextResource Decode(byte[] bytes, string path) => new(Encoding.UTF8.GetString(bytes));
     protected override TextResource Create(TextResource decoded, string path) => decoded;
@@ -83,6 +92,7 @@ internal sealed class TextLoader : ResourceLoader<TextResource, TextResource>
 
 internal sealed class BytesLoader : ResourceLoader<BytesResource, BytesResource>
 {
+    public override bool Reloads(string part) => part.Length == 0;
     protected override BytesResource Decode(byte[] bytes, string path) => new(bytes);
     protected override BytesResource Create(BytesResource decoded, string path) => decoded;
 }
