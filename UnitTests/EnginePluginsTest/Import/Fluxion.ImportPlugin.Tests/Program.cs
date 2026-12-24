@@ -228,6 +228,66 @@ AssetId animationsId;
         Check(wrong.Message.Contains("none.glb", StringComparison.Ordinal), "a model that is not there is a scene's mistake, which names it");
     }
 
+    // A model as a layer: made step by step when a viewpoint is near, as its scene changes it, and freed when it is far.
+    var farUuid = Uuid.Random();
+    var farScene = $$"""
+        { "fluxion_scene": 3, "entities": [
+          { "uuid": "{{farUuid}}", "name": "Far arm", "instance": "{{armId}}", "Transform3D": { "position": { "x": 100 } }, "SceneLayer": { "within": 10 } }] }
+        """;
+    var whole = NewWorld();
+    var tool = new SceneLoadOptions { Files = application.Files, Resources = application.Resources };
+    var hand = Drawn(Scene.Load(whole, Encoding.UTF8.GetBytes(farScene), tool)[0])[0];
+    var partUuid = hand.Uuid;
+    hand.Get<MeshInstance3D>().Value.CastShadow = true;
+    var changed = Encoding.UTF8.GetString(Scene.Save(whole, new SceneSaveOptions { Resources = application.Resources }));
+    using (var written = System.Text.Json.JsonDocument.Parse(changed))
+    {
+        var change = written.RootElement.GetProperty("entities")[0].GetProperty("changes").EnumerateArray().Single();
+        Check(change.GetProperty("uuid").GetString() == partUuid.ToString() && change.GetProperty("path").GetString() is { Length: > 0 }
+              && change.GetProperty("MeshInstance3D").EnumerateObject().Count() == 1, "what a scene changes in a model is written as the changed field alone: " + changed);
+    }
+    // A model of its own, which no scene before this holds.
+    foreach (var extension in (string[])["", ".import"])
+        File.Copy(Path.Combine(folder, "models", "arm.glb" + extension), Path.Combine(folder, "models", "far.glb" + extension), overwrite: true);
+    var farId = assets.EnsureId("res://models/far.glb");
+    File.WriteAllText(Path.Combine(folder, "far.scene"), changed.Replace(armId.ToString(), farId.ToString(), StringComparison.Ordinal));
+    world = NewWorld();
+    var far = application.State!.LoadScene("res://far.scene")[0];
+    var layers = world.Module<SceneLayers>();
+    var layer = layers.Of(far)!;
+    var walker = world.Spawn(Transform3D.At(0, 0, 0));
+    layers.AddViewpoint(walker);
+    application.RunFrame();
+    Check(!layer.IsHere && Drawn(far).Count == 0, "a model that is far is not there");
+    for (var round = 0; round < 2; round++)
+    {
+        walker.Get<Transform3D>().Value.Position = new Vector3(95, 0, 0);
+        RunUntil(() => layer.IsHere);
+        var part = world.FindUuid(partUuid);
+        Check(layer.IsHere && !part.IsNone && part.Get<MeshInstance3D>().Value.CastShadow, $"a model comes when a viewpoint is near, changed as the scene says: {layer.State} {layer.Error}");
+        var shape = part.Get<MeshInstance3D>().Value.Mesh;
+        Check(application.Resources.Get(shape) is not null, "with its meshes");
+        walker.Get<Transform3D>().Value.Position = default;
+        RunUntil(() => layer.State == LayerState.Away);
+        Check(layer.State == LayerState.Away && !part.IsAlive && application.Resources.Get(shape) is null, "and its meshes are freed when it goes, as nothing else holds them");
+    }
+
+    GameWorld NewWorld()
+    {
+        application.SetState(new Empty());
+        application.RunFrame();
+        return application.State!.World;
+    }
+
+    void RunUntil(Func<bool> isSo)
+    {
+        for (var tries = 0; tries < LoadingTries && !isSo(); tries++)
+        {
+            application.RunFrame();
+            Thread.Sleep(1);
+        }
+    }
+
     static List<Entity> Drawn(Entity root)
     {
         var found = new List<Entity>();

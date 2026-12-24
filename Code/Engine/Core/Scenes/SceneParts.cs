@@ -25,6 +25,13 @@ public static class SceneParts
         return Written(entity.World, options, writesAll: false, writer => part.Write(writer, entity.Id, disabled: !on));
     }
 
+    /// <summary>As <see cref="Get"/>, with every field, and whether it is switched on.</summary>
+    internal static string? GetAll(Entity entity, string component)
+    {
+        var part = Known(component);
+        return part.IsEnabled(entity.World.Entities, entity.Id) is null ? null : Written(entity.World, null, writesAll: true, writer => part.WriteAll(writer, entity.Id));
+    }
+
     /// <summary>Gives the entity's component the fields in <paramref name="json"/>, and leaves its others as they are; an
     /// entity that has none is given one, its others at their defaults. A wrong value is a <see cref="SceneException"/>
     /// that says where, and changes no field of the component.</summary>

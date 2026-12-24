@@ -33,6 +33,7 @@ try
     Check(engineCode.RootElement.GetProperty("api").GetProperty("functions").GetArrayLength() > 0, "empty engine API");
 
     EditScene();
+    EditInsideInstances();
 
     var starters = catalog.Starters.ToArray();
     if (Environment.GetEnvironmentVariable("FLUXION_TEST_STARTERS") is { Length: > 0 } named)
@@ -113,6 +114,38 @@ void EditScene()
     Invoke(1, "scene", "list", scene);
     Invoke(1, "scene", "set", scene, Lamp, "SpotLight3D/intensity", "900");
     Check(File.ReadAllBytes(scene).AsSpan().SequenceEqual(oldBytes), "a scene that is not UTF-8 is left alone");
+}
+
+// What an instance holds is changed by a path of names, two instances deep, and put back.
+void EditInsideInstances()
+{
+    const string Room = "aaaaaaaa-0000-4000-8000-000000000001", RoomDesk = "aaaaaaaa-0000-4000-8000-000000000002", Desk = "bbbbbbbb-0000-4000-8000-000000000001";
+    const string FirstLamp = "bbbbbbbb-0000-4000-8000-000000000002", SecondLamp = "bbbbbbbb-0000-4000-8000-000000000003";
+    var project = Directory.CreateDirectory(Path.Combine(work.FullName, "rooms")).FullName;
+    File.WriteAllText(Path.Combine(project, ProjectFile.FileName), "{}");
+    string Write(string name, string entities)
+    {
+        var path = Path.Combine(project, name);
+        File.WriteAllText(path, $$"""{ "fluxion_scene": 3, "entities": [ {{entities}} ] }""");
+        return path;
+    }
+    Write("desk.scene", $$"""{ "uuid": "{{Desk}}", "name": "Desk" }, { "uuid": "{{FirstLamp}}", "parent": "{{Desk}}", "name": "Lamp" }, { "uuid": "{{SecondLamp}}", "parent": "{{Desk}}", "name": "Lamp" }""");
+    Write("room.scene", $$"""{ "uuid": "{{Room}}", "name": "Room" }, { "uuid": "{{RoomDesk}}", "parent": "{{Room}}", "instance": "res://desk.scene" }""");
+    var scene = Write("level.scene", $$"""{ "uuid": "{{Room}}", "name": "Hall", "instance": "res://room.scene" }""");
+    var before = File.ReadAllText(scene);
+    var wanted = Room;
+    foreach (var step in (string[])[RoomDesk, SecondLamp])
+    {
+        var bytes = new byte[16];
+        Fluxion.Id.Uuid.Parse(step).WriteBytes(bytes);
+        wanted = Fluxion.Id.Uuid.FromName(Fluxion.Id.Uuid.Parse(wanted), bytes).ToString();
+    }
+    Invoke(0, "scene", "change", scene, "Hall", "Desk/Lamp#2", "SpotLight3D/intensity", "900");
+    var changes = Invoke(0, "scene", "changes", scene);
+    Check(changes.Contains(wanted) && changes.Contains("Desk/Lamp#2") && changes.Contains("SpotLight3D"), "a part two instances deep, by its path: " + changes);
+    Invoke(1, "scene", "change", scene, "Hall", "Desk/Lamp#3", "SpotLight3D/intensity", "900");
+    Invoke(0, "scene", "back", scene, "Hall", "Desk/Lamp#2");
+    Check(File.ReadAllText(scene) == before, "and put back the file is as it was: " + File.ReadAllText(scene));
 }
 
 void Check(bool ok, string detail)

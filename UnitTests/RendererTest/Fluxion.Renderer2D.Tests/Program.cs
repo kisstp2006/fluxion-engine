@@ -457,6 +457,38 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     Check(graphics.Textures.Count == shared, "and goes with the last");
 }
 
+// ---- Parts of a 2D scene that come when the camera is near
+
+{
+    using var application = Make();
+    application.SetState(new Empty());
+    var level = Path.Combine(folder, "street.scene");
+    var row = string.Join(", ", Enumerable.Range(0, 5).Select(at => $$"""{ "uuid": "cccccccc-0000-4000-8000-00000000000{{at}}", "name": "House {{at}}", "instance": "res://house.scene", "Transform2D": { "x": {{at * 1000}} }, "SceneLayer": { "within": 300, "size": { "x": 200, "y": 200 } } }"""));
+    File.WriteAllText(Path.Combine(folder, "house.scene"), """
+        { "fluxion_scene": 3, "entities": [ { "uuid": "dddddddd-0000-4000-8000-000000000000", "name": "House", "Transform2D": {}, "Sprite": {} },
+          { "uuid": "dddddddd-0000-4000-8000-000000000001", "parent": "dddddddd-0000-4000-8000-000000000000", "name": "Wall", "Transform2D": {}, "RigidBody2D": { "kind": "static" }, "Collider2D": { "extents": { "x": 8, "y": 8 } } } ] }
+        """);
+    File.WriteAllText(level, $$"""{ "fluxion_scene": 3, "entities": [ { "name": "Eye", "Transform2D": {}, "Camera2D": {} }, {{row}} ] }""");
+    application.State!.LoadScene("res://street.scene");
+    var world = application.State.World;
+    var eye = world.FindByName("Eye");
+    var layers = world.Module<SceneLayers>().Layers.ToList();
+    var physics = world.Module<PhysicsWorld2D>();
+    string There() => string.Concat(layers.Select(static layer => layer.IsHere ? 1 : 0));
+    foreach (var (x, wanted) in ((float, string)[])[(0, "10000"), (1400, "01000"), (1425, "01000"), (1500, "00000"), (4000, "00001"), (0, "10000")])
+    {
+        eye.Get<Transform2D>().Value.X = x;
+        for (var frame = 0; frame < 2000 && There() != wanted; frame++)
+        {
+            application.RunFrame();
+            Thread.Sleep(1);
+        }
+        for (var frame = 0; frame < 5; frame++) application.RunFrame();
+        Check(There() == wanted, $"with the camera at {x} the houses {wanted} are there, and not {There()}: {string.Join(' ', layers.Select(static layer => layer.Distance))}");
+        Check(physics.BodyCount == wanted.Count(static there => there == '1'), $"and their walls alone are in the physics: {physics.BodyCount}");
+    }
+}
+
 // ---- What the project says of pictures and of falling
 
 var project = Path.Combine(folder, "with-settings");
