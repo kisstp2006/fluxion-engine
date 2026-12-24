@@ -59,17 +59,23 @@ mesh(32) triangles(64, 124) {
     for (uint corner = local_index; corner < vertex_count; corner += 32u) {
         uint mesh_vertex = meshlet_data[meshlets[meshlet].vertex_offset + corner];
         uint now = instances[instance].vertex_base + mesh_vertex;
-        uint before = instances[instance].previous_vertex_base + mesh_vertex;
         vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
             vec3(pool[now].x, pool[now].y, pool[now].z));
-        vec3 previous = placed(instances[instance].previous_x, instances[instance].previous_y, instances[instance].previous_z,
-            vec3(pool[before].x, pool[before].y, pool[before].z));
         vec4 on_screen = view_projection * vec4(place, 1.0);
         position[corner] = on_screen;
         surface_place[corner] = place;
         screen_places[corner] = on_screen;
-        now_place[corner] = motion_view_projection * vec4(place, 1.0);
-        before_place[corner] = previous_view_projection * vec4(previous, 1.0);
+        vec4 screen_now = vec4(0.0);
+        vec4 screen_before = vec4(0.0);
+        if (compiled(debug_views)) {
+            uint before = instances[instance].previous_vertex_base + mesh_vertex;
+            vec3 previous = placed(instances[instance].previous_x, instances[instance].previous_y, instances[instance].previous_z,
+                vec3(pool[before].x, pool[before].y, pool[before].z));
+            screen_now = motion_view_projection * vec4(place, 1.0);
+            screen_before = previous_view_projection * vec4(previous, 1.0);
+        }
+        now_place[corner] = screen_now;
+        before_place[corner] = screen_before;
         vec3 vertex_normal = turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(pool[now].normal));
         normal[corner] = vertex_normal;
         along_normal[corner] = dot(place - eye_place.xyz, vertex_normal);
@@ -104,7 +110,7 @@ fragment {
     if (cut_out(uint(material), uv)) {
         discard;
     }
-    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
+    vec2 motion = moved_on_screen(now_place, before_place);
     bool back_face = mirrored != 0 ? front_facing : !front_facing;
     gi_lightmap_place = lightmapped != 0 ? lightmap_uv : vec2(-1.0);
     begin_shadow_rise(surface_place - eye_place.xyz, normal, along_normal, back_face);

@@ -44,6 +44,8 @@ internal enum MaterialFeatures : uint
     /// <summary>OpenPBR's with more than a base that scatters and mirrors: a coat, fuzz, a thin film, a grain, or light
     /// let through or scattered under it.</summary>
     OpenPbrLayers = 4194304,
+    /// <summary>Not a material's: a lit pass with the code of the debug views.</summary>
+    DebugViews = 8388608,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
     Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon,
 }

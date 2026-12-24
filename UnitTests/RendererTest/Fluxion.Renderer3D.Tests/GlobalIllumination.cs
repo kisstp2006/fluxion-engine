@@ -462,14 +462,15 @@ static class GlobalIllumination
     /// <summary>Draws until the meshes' distance fields, made apart from the frames, are in the world's field, as a game
     /// would behind its loading screen. While they are made nothing is drawn: the probes' rays turn with each frame, and
     /// a busy computer would otherwise have them at another turn once the field is whole.</summary>
-    internal static void AwaitFields(Stage stage)
+    internal static void AwaitFields(Stage stage, Action? draw = null)
     {
         if (stage.Renderer.Gi is not { } gi) return;
-        stage.Draw();
+        draw ??= () => stage.Draw();
+        draw();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (gi.Active && (gi.Fields.Pending > 0 || gi.Fields.Waiting > 0) && clock.Elapsed.TotalSeconds < MostFieldSeconds)
             if (gi.Fields.BeingMade > 0) Thread.Sleep(1);
-            else stage.Draw();
+            else draw();
         if (gi.Fields.Pending > 0 || gi.Fields.Waiting > 0)
             Console.WriteLine($"  the fields were not done after {clock.Elapsed.TotalSeconds:0} s: {gi.Fields.Pending} meshes' still being made, {gi.Fields.Waiting} bricks waiting");
     }

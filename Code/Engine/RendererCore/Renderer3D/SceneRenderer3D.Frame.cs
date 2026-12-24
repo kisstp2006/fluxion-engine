@@ -208,6 +208,7 @@ public sealed partial class SceneRenderer3D
         _graph.SetEnabled(_shadePass, debugView != DebugView3D.Overdraw);
         _graph.SetEnabled(_overdrawPass, debugView == DebugView3D.Overdraw);
         if (debugView == DebugView3D.Overdraw) MakeOverdraw();
+        else if (debugView != DebugView3D.None) MakeViewed(ref _viewed, ref _viewedOf, Shading, default);
         var scatters = debugView != DebugView3D.Overdraw && (_lit.Features & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0;
         if (scatters) WriteProfiles();
         _graph.SetEnabled(_subsurfacePass, scatters);
