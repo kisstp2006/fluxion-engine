@@ -156,7 +156,7 @@ if (mode == "toon")
 if (mode == "gi")
 {
     // The light from everywhere alone, on the first GPU (the low-power one, "low") through Direct3D 12 or the backend
-    // named: its rooms, its reflections, its lightmaps, or all of them.
+    // named: its field, its rooms, its reflections, its lightmaps, or all of them.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     var part = args.Skip(2).FirstOrDefault(arg => arg != "low");
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
@@ -164,6 +164,11 @@ if (mode == "gi")
     foreach (var path in meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
     {
         if (part is null or "letting-go") LettingGo.Fields(gpu, files, path, run.Say);
+        if (part is null or "field" && path == GeometryPath3D.Compute)
+        {
+            FieldComposing.Run(gpu, files, run.Say);
+            FieldFollowing.Run(gpu, files, run.Say);
+        }
         if (part is null or "rooms") GlobalIllumination.Run(gpu, files, path, folder, run.Say);
         if (part is null or "reflections") Reflections.Run(gpu, files, path, folder, run.Say);
         if (part is null or "lightmaps") GlobalIllumination.Lightmapped(gpu, files, path, folder, run.Say);
@@ -618,6 +623,7 @@ foreach (var (name, _, open) in setups)
                     LettingGo.Fields(graphics, files, path, Check);
                     GlobalIllumination.Run(graphics, files, path, folder, Check);
                     FieldComposing.Run(graphics, files, Check);
+                    FieldFollowing.Run(graphics, files, Check);
                     Reflections.Run(graphics, files, path, folder, Check);
                     GlobalIllumination.Lightmapped(graphics, files, path, folder, Check);
                 });

@@ -38,6 +38,33 @@ internal static class SlotBits
         ref var word = ref words[slot / IntBits];
         word = on ? word | bit : word & ~bit;
     }
+
+    public static bool Has(this ulong[] words, int slot) => (words[slot / LongBits] >> (slot % LongBits) & 1) != 0;
+
+    /// <summary>The slots whose bit is on, in order.</summary>
+    public static OnSlots On(this ulong[] words) => new(words);
+
+    public struct OnSlots(ulong[] words)
+    {
+        private int _word = -1;
+        private ulong _bits;
+
+        public readonly OnSlots GetEnumerator() => this;
+
+        public readonly int Current => _word * LongBits + BitOperations.TrailingZeroCount(_bits);
+
+        public bool MoveNext()
+        {
+            // The slot last given is the lowest bit still on.
+            _bits &= _bits - 1;
+            while (_bits == 0)
+            {
+                if (++_word >= words.Length) return false;
+                _bits = words[_word];
+            }
+            return true;
+        }
+    }
 }
 
 /// <summary>How many groups of a compute shader's threads a job takes.</summary>

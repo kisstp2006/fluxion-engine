@@ -96,11 +96,19 @@ internal sealed class DistanceFields3D : IDisposable
     private uint[] _keptMesh = new uint[FirstInstances], _keptMaterial = new uint[FirstInstances];
     private bool[] _keptIn = new bool[FirstInstances];
     private Vector3[] _keptLow = new Vector3[FirstInstances], _keptHigh = new Vector3[FirstInstances];
-    /// <summary>By slot and cascade, the farthest a point of the slot may have moved since it was composed there; and which
-    /// slots have moved so in any.</summary>
+    /// <summary>By slot and cascade, the farthest a point of the slot may have moved since it was composed there; by slot, the
+    /// <see cref="_follow"/> it last moved so in any, or nought; and the slots that did, until they rest.</summary>
     private float[] _drift = new float[FirstInstances * Cascades];
-    private bool[] _drifts = new bool[FirstInstances];
+    private int[] _drifted = new int[FirstInstances];
+    private readonly List<int> _drifting = [];
     private int _keptCount, _layout = -1;
+    /// <summary>A rise each time the scene is followed, and each time a mesh's field comes or leaves; and up to where of the
+    /// fields and of the scene it was followed.</summary>
+    private int _follow, _fieldsRevision, _fieldsFollowed;
+    private long _sceneFrame;
+    private readonly List<int> _moved = [], _restyled = [], _changed = [];
+    /// <summary>A bit for each slot that is drawn but left out of the field.</summary>
+    private ulong[] _leftOutSlots = new ulong[SlotBits.LongsFor(FirstInstances)];
 
     private readonly Int3[] _origins = new Int3[Cascades];
     private bool _placed;
@@ -217,6 +225,8 @@ internal sealed class DistanceFields3D : IDisposable
     internal long PackedVoxels => _packer.Voxels;
     internal int TakenCount => _keptIn.Take(_keptCount).Count(taken => taken);
     internal long AssignedTotal, JobsTotal;
+    internal ReadOnlySpan<GpuFieldJob> Jobs => CollectionsMarshal.AsSpan(_jobs);
+    internal ReadOnlySpan<int> JobInstances => _jobInstances.AsSpan(0, _jobs.Count == 0 ? 0 : _assigned.Count);
     /// <summary>Whether the instance in <paramref name="slot"/> is in the field; and the place in the material table of a
     /// surface's own material, of a mesh by its place in the pool.</summary>
     internal bool Takes(int slot) => _keptIn[slot];
@@ -294,7 +304,8 @@ internal sealed class DistanceFields3D : IDisposable
         foreach (var job in _jobs) _jobOf[job.Cascade][SlotOf(new Int3(job.BrickX, job.BrickY, job.BrickZ))] = -1;
         _jobs.Clear();
         Place(eye);
-        Glows.Update(this, scene, pool, materials, eye, changed: Follow(scene, everything));
+        Follow(scene, everything);
+        Glows.Update(this, scene, pool, materials, eye, changed: everything || _changed.Count > 0);
         TakeJobs();
         remade |= Instances.Upload();
         remade |= MeshFields.Upload();
@@ -330,6 +341,7 @@ internal sealed class DistanceFields3D : IDisposable
             var entry = pool.Entries[at];
             if (_fieldOf[at] == entry) continue;
             if (_boxes[at] is { } box) _packer.GiveBack(box);
+            if (_fields[at] is not null) _fieldsRevision++;
             if (_materials[at].Count > 0) Materials.GiveBack(_materials[at].At, _materials[at].Count);
             (_fieldOf[at], _fields[at], _boxes[at], _materials[at]) = (entry, null, null, (0, 0));
             if (entry is null || entry.Bendable) continue;
@@ -361,6 +373,8 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>For the tests: while set, the fields made are kept out of the atlas, as if making them were
     /// slow.</summary>
     internal bool HoldMade { get; set; }
+    /// <summary>For the tests: while set, every slot is looked at each frame, as if the scene did not say which changed.</summary>
+    internal bool WalksAll { get; set; }
 
     /// <summary>How long a frame puts fields made since into the atlases: one at least, and the rest in the next.</summary>
     private static readonly long PuttingTicks = Stopwatch.Frequency / 500;
@@ -384,6 +398,7 @@ internal sealed class DistanceFields3D : IDisposable
             var mesh = made.Of.Index;
             if (made.Field is not { } field || _fieldOf[mesh] != made.Of || pool.Entries[mesh] != made.Of) continue;
             _fields[mesh] = field;
+            _fieldsRevision++;
             AskedVoxels += (long)field.Width * field.Height * field.Depth;
             remade |= Allot(mesh);
             if (Stopwatch.GetTimestamp() >= until && !SceneRenderer3D.Repeatable) break;
@@ -527,27 +542,29 @@ internal sealed class DistanceFields3D : IDisposable
             DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift), moved);
             drift = 0;
         }
-        _drifts[slot] = false;
+        _drifted[slot] = 0;
     }
 
     /// <summary>An instance that moved from its kept box to another, no point of it farther than
     /// <paramref name="moved"/>: composed again in the cascades it has moved far enough to be seen in.</summary>
     private void DirtyMoved(int slot, Vector3 low, Vector3 high, float moved)
     {
-        _drifts[slot] = false;
+        var drifted = _drifted[slot] != 0;
+        _drifted[slot] = 0;
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
             ref var drift = ref _drift[slot * Cascades + cascade];
             if (cascade > 0 && drift + moved <= UnseenDrift * VoxelOf(cascade))
             {
                 drift += moved;
-                _drifts[slot] = true;
+                _drifted[slot] = _follow;
                 continue;
             }
             DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift), moved: true);
             DirtyBox(cascade, low, high, moved: true);
             drift = 0;
         }
+        if (_drifted[slot] != 0 && !drifted) _drifting.Add(slot);
     }
 
     /// <summary>The bricks of a cascade's window a box reaches, its band round it and all.</summary>
@@ -565,68 +582,87 @@ internal sealed class DistanceFields3D : IDisposable
         return (from, to);
     }
 
-    /// <summary>Every slot against what it was composed as: one that moved, changed or came or went has the bricks round
-    /// where it was and where it is composed again. Whether any did.</summary>
-    private bool Follow(GpuScene scene, bool everything)
+    /// <summary>Has the bricks round what moved, changed, came or went composed again, where it was and where it is. Only the
+    /// slots the scene says changed are looked at, but for all of them once meshes' fields came or left, as nothing of the
+    /// scene tells of that.</summary>
+    private void Follow(GpuScene scene, bool everything)
     {
-        var changed = everything;
+        _follow++;
+        _changed.Clear();
         var count = scene.Count;
         Grow(count);
-        for (var slot = 0; slot < Math.Max(count, _keptCount); slot++)
+        if (everything || _fieldsFollowed != _fieldsRevision || WalksAll)
         {
-            if (slot >= count)
-            {
-                changed |= _keptIn[slot];
-                if (_keptIn[slot]) DirtyKept(slot);
-                if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
-                _keptIn[slot] = false;
-                continue;
-            }
-            ref var gpu = ref scene.Instances[slot];
-            var mesh = gpu.Mesh;
-            var taking = gpu.Layers != 0 && (gpu.Flags & (uint)(InstanceFlags.Bent | InstanceFlags.NoGi)) == 0 && mesh < _fields.Count && _fields[(int)mesh] is not null;
-            if (gpu.Layers != 0 && !taking) _leftOut.Add(gpu.Sphere);
-            var same = !everything && taking == _keptIn[slot] && mesh == _keptMesh[slot] && gpu.Material == _keptMaterial[slot];
-            if (same && gpu.WorldX == _keptRows[slot * 3] && gpu.WorldY == _keptRows[slot * 3 + 1] && gpu.WorldZ == _keptRows[slot * 3 + 2])
-            {
-                // Come to rest, it is composed where it is.
-                if (_drifts[slot]) DirtyKept(slot, moved: true);
-                continue;
-            }
-            changed = true;
-            var onlyMoved = same && taking;
-            var was = MatrixOf(_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]);
-            if (_keptIn[slot] && !onlyMoved) DirtyKept(slot);
-            // All of it placed again is no move: what was there is where it was.
-            if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
-            (_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]) = (gpu.WorldX, gpu.WorldY, gpu.WorldZ);
-            (_keptMesh[slot], _keptMaterial[slot], _keptIn[slot]) = (mesh, gpu.Material, taking);
-            if (!taking)
-            {
-                Instances.Set(slot, new GpuFieldInstance { Mesh = NoMesh });
-                continue;
-            }
-            var world = MatrixOf(gpu.WorldX, gpu.WorldY, gpu.WorldZ);
-            Matrix4x4.Invert(world, out var inverse);
-            GpuScene.Rows(inverse, out var inverseX, out var inverseY, out var inverseZ);
-            var least = MathF.Min(new Vector3(world.M11, world.M12, world.M13).Length(),
-                MathF.Min(new Vector3(world.M21, world.M22, world.M23).Length(), new Vector3(world.M31, world.M32, world.M33).Length()));
-            Instances.Set(slot, new GpuFieldInstance { InverseX = inverseX, InverseY = inverseY, InverseZ = inverseZ, Mesh = mesh, Material = gpu.Material, Scale = least });
-            var field = _fields[(int)mesh]!;
-            var size = new Vector3(field.Width - 1, field.Height - 1, field.Depth - 1) * field.Voxel;
-            var (low, high) = WorldBox(world, field.Corner, field.Corner + size);
-            if (onlyMoved)
-            {
-                // How far its points moved is as a box of the mesh's space placed by the difference of the two.
-                var (from, to) = WorldBox(world - was, field.Corner, field.Corner + size);
-                DirtyMoved(slot, low, high, Vector3.Max(Vector3.Abs(from), Vector3.Abs(to)).Length());
-            }
-            (_keptLow[slot], _keptHigh[slot]) = (low, high);
-            if (!onlyMoved) DirtyKept(slot);
-            if (!everything) Moved(low, high);
+            // Fewer than before only comes with everything.
+            for (var slot = count; slot < _keptCount; slot++) Leave(slot);
+            for (var slot = 0; slot < count; slot++) FollowSlot(scene, slot, everything);
         }
-        _keptCount = count;
-        return changed;
+        else
+        {
+            scene.ChangedSince(_sceneFrame, _moved, _restyled);
+            foreach (var slot in _moved) FollowSlot(scene, slot, everything: false);
+            foreach (var slot in _restyled) FollowSlot(scene, slot, everything: false);
+        }
+        (_keptCount, _fieldsFollowed, _sceneFrame) = (count, _fieldsRevision, scene.Frame);
+        // Come to rest, a thing is composed where it is.
+        for (var at = _drifting.Count - 1; at >= 0; at--)
+        {
+            var slot = _drifting[at];
+            if (_drifted[slot] == _follow) continue;
+            if (_drifted[slot] != 0) DirtyKept(slot, moved: true);
+            _drifting.RemoveAt(at);
+        }
+        foreach (var slot in _leftOutSlots.On()) _leftOut.Add(scene.Instances[slot].Sphere);
+    }
+
+    /// <summary>A slot nothing is in any more.</summary>
+    private void Leave(int slot)
+    {
+        _leftOutSlots.Set(slot, false);
+        if (_keptIn[slot]) DirtyKept(slot);
+        _keptIn[slot] = false;
+    }
+
+    /// <summary>A slot against what it was composed as. Looked at a second time it is as it was left the first.</summary>
+    private void FollowSlot(GpuScene scene, int slot, bool everything)
+    {
+        ref var gpu = ref scene.Instances[slot];
+        var mesh = gpu.Mesh;
+        var taking = gpu.Layers != 0 && (gpu.Flags & (uint)(InstanceFlags.Bent | InstanceFlags.NoGi)) == 0 && mesh < _fields.Count && _fields[(int)mesh] is not null;
+        _leftOutSlots.Set(slot, gpu.Layers != 0 && !taking);
+        if (!taking && !_keptIn[slot]) return;
+        var onlyMoved = !everything && taking && _keptIn[slot] && mesh == _keptMesh[slot] && gpu.Material == _keptMaterial[slot];
+        if (onlyMoved && gpu.WorldX == _keptRows[slot * 3] && gpu.WorldY == _keptRows[slot * 3 + 1] && gpu.WorldZ == _keptRows[slot * 3 + 2]) return;
+        _changed.Add(slot);
+        var was = MatrixOf(_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]);
+        if (_keptIn[slot] && !onlyMoved) DirtyKept(slot);
+        // All of it placed again is no move: what was there is where it was.
+        if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
+        (_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]) = (gpu.WorldX, gpu.WorldY, gpu.WorldZ);
+        (_keptMesh[slot], _keptMaterial[slot], _keptIn[slot]) = (mesh, gpu.Material, taking);
+        if (!taking)
+        {
+            Instances.Set(slot, new GpuFieldInstance { Mesh = NoMesh });
+            return;
+        }
+        var world = MatrixOf(gpu.WorldX, gpu.WorldY, gpu.WorldZ);
+        Matrix4x4.Invert(world, out var inverse);
+        GpuScene.Rows(inverse, out var inverseX, out var inverseY, out var inverseZ);
+        var least = MathF.Min(new Vector3(world.M11, world.M12, world.M13).Length(),
+            MathF.Min(new Vector3(world.M21, world.M22, world.M23).Length(), new Vector3(world.M31, world.M32, world.M33).Length()));
+        Instances.Set(slot, new GpuFieldInstance { InverseX = inverseX, InverseY = inverseY, InverseZ = inverseZ, Mesh = mesh, Material = gpu.Material, Scale = least });
+        var field = _fields[(int)mesh]!;
+        var size = new Vector3(field.Width - 1, field.Height - 1, field.Depth - 1) * field.Voxel;
+        var (low, high) = WorldBox(world, field.Corner, field.Corner + size);
+        if (onlyMoved)
+        {
+            // How far its points moved is as a box of the mesh's space placed by the difference of the two.
+            var (from, to) = WorldBox(world - was, field.Corner, field.Corner + size);
+            DirtyMoved(slot, low, high, Vector3.Max(Vector3.Abs(from), Vector3.Abs(to)).Length());
+        }
+        (_keptLow[slot], _keptHigh[slot]) = (low, high);
+        if (!onlyMoved) DirtyKept(slot);
+        if (!everything) Moved(low, high);
     }
 
     private void Grow(int count)
@@ -641,7 +677,8 @@ internal sealed class DistanceFields3D : IDisposable
             Array.Resize(ref _keptLow, size);
             Array.Resize(ref _keptHigh, size);
             Array.Resize(ref _drift, size * Cascades);
-            Array.Resize(ref _drifts, size);
+            Array.Resize(ref _drifted, size);
+            Array.Resize(ref _leftOutSlots, SlotBits.LongsFor(size));
         }
         if (Instances.Count < count) Instances.Reserve(count - Instances.Count);
     }
