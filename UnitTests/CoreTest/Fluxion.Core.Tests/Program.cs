@@ -397,6 +397,10 @@ internal static partial class Program
         MainSceneOpened();
         StillWorldLooked();
         PlayedAsAsked();
+        StartPlaces();
+        StartChangedByATool();
+        SupervisedOverAStream();
+        SupervisorThatDoesNotRead();
         StretchPlaced();
         StretchDrawn();
         WindowAsAsked();

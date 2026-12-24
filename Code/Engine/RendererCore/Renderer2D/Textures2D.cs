@@ -11,7 +11,7 @@ using RhiFilter = Fluxion.Rhi.Filter;
 namespace Fluxion.Renderer2D;
 
 /// <summary>A texture of the 2D world's: none is the white texel, which a tint turns into any colour. A scene names it
-/// by its picture's <c>uid://</c>, or, read other than smoothly and to its edge,
+/// by its picture's <c>uid://</c>, or, read otherwise than its <c>.import</c> and the project say,
 /// <c>{ "file": "uid://…", "filter": "nearest", "wrap": "repeat" }</c>; one made in code has no name to be saved by.</summary>
 public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
 {
@@ -36,7 +36,7 @@ public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
     static TextureId ISceneNamed<TextureId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         TextureFilter? filter = null;
-        var wrap = TextureWrap.Clamp;
+        TextureWrap? wrap = null;
         if (json.TokenType == JsonTokenType.StartObject)
         {
             var fields = json;
@@ -58,17 +58,16 @@ public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
     {
         var textures = Graphics2D.Of(writer.World)?.Textures;
         var asset = textures?.AssetOf(texture) ?? AssetId.None;
-        var (filter, wrap) = textures?.ReadingOf(texture) ?? default;
-        var usual = textures?.DefaultFilter ?? TextureFilter.Linear;
-        if (asset.IsNone || (filter, wrap) == (usual, TextureWrap.Clamp))
+        var (filter, wrap) = textures?.SaidOf(texture) ?? default;
+        if (asset.IsNone || filter is null && wrap is null)
         {
             writer.AssetValue(asset);
             return;
         }
         writer.Json.WriteStartObject();
         writer.Asset(FileKey, asset);
-        if (filter != usual) writer.Member(FilterKey, (long)filter, FilterNames);
-        if (wrap != TextureWrap.Clamp) writer.Member(WrapKey, (long)wrap, WrapNames);
+        if (filter is { } read) writer.Member(FilterKey, (long)read, FilterNames);
+        if (wrap is { } edge) writer.Member(WrapKey, (long)edge, WrapNames);
         writer.Json.WriteEndObject();
     }
 }
@@ -86,8 +85,9 @@ public enum TextureFilter : byte
 public enum TextureWrap : byte { Clamp, Repeat, Mirror }
 
 /// <summary>The 2D world's textures: made from pixels or read from the game's files, on the GPU when there is one, with
-/// their sizes kept either way so a game with no window lays out and collides as one with.</summary>
-public sealed class Textures2D : IDisposable
+/// their sizes kept either way so a game with no window lays out and collides as one with. A picture is read as who loads
+/// it says, else as its <c>.import</c> does (<see cref="PictureImport"/>), else as the project does.</summary>
+public sealed partial class Textures2D : IDisposable
 {
     private const uint WhiteTexelSize = 1;
     private const int BytesPerPixel = 4;
@@ -105,6 +105,15 @@ public sealed class Textures2D : IDisposable
         public TextureFilter Filter;
         public TextureWrap Wrap;
         public AssetId Asset;
+        /// <summary>The file it was read from; null for one made in code.</summary>
+        public string? File;
+        /// <summary>What who loaded it said of how it is read, and what is so where nobody says.</summary>
+        public TextureFilter? AskedFilter;
+        public TextureWrap? AskedWrap;
+        public TextureFilter UsualFilter;
+        public TextureWrap UsualWrap;
+        /// <summary>Which reading of its file it is of: see <see cref="Reload"/>.</summary>
+        public int Reload;
         public int MoreHolders;
         /// <summary>A bit for each texel, set where it is not clear; none until it is asked for.</summary>
         public BitArray? Solid;
@@ -115,7 +124,7 @@ public sealed class Textures2D : IDisposable
 
     private readonly Device? _device;
     private readonly GameFiles _files;
-    private readonly Dictionary<(AssetId, TextureFilter, TextureWrap), TextureId> _byAsset = [];
+    private readonly Dictionary<(AssetId, TextureFilter?, TextureWrap?), TextureId> _byAsset = [];
     private readonly Sampler[] _samplers = new Sampler[FilterCount * WrapCount];
     private Entry[] _entries = new Entry[16];
     private int _count;
@@ -149,9 +158,9 @@ public sealed class Textures2D : IDisposable
 
     /// <summary>The PNG, JPEG or other picture of an asset: read once, shared after that by all who read it the same
     /// way, each letting it go with <see cref="Release"/>.</summary>
-    public TextureId Load(AssetId asset, TextureFilter? filter = null, TextureWrap wrap = TextureWrap.Clamp)
+    public TextureId Load(AssetId asset, TextureFilter? filter = null, TextureWrap? wrap = null)
     {
-        if (_byAsset.TryGetValue((asset, filter ?? DefaultFilter, wrap), out var held))
+        if (_byAsset.TryGetValue((asset, filter, wrap), out var held))
         {
             _entries[held.Index].MoreHolders++;
             return held;
@@ -161,17 +170,28 @@ public sealed class Textures2D : IDisposable
     }
 
     /// <summary>A PNG, JPEG or other picture from the game's files, a texture of its own each time.</summary>
-    public TextureId Load(GameFiles files, string path, TextureFilter? filter = null, TextureWrap wrap = TextureWrap.Clamp)
+    public TextureId Load(GameFiles files, string path, TextureFilter? filter = null, TextureWrap? wrap = null) =>
+        Add(PictureFile.Read(files, path), filter, wrap);
+
+    /// <summary>A texture of a file's picture, decoded before on any thread.</summary>
+    internal TextureId Add(PictureFile file, TextureFilter? filter = null, TextureWrap? wrap = null)
     {
-        var picture = Fluxion.Image.Image.Decode(files.ReadBytes(path));
-        var made = FromPixels((uint)picture.Width, (uint)picture.Height, picture.Pixels, filter, wrap, path);
-        if (files.Assets.TryFindId(path, out var asset)) _entries[made.Index].Asset = asset;
+        var (usualFilter, usualWrap) = UsualOf(file.Import);
+        var made = FromPixels((uint)file.Picture.Width, (uint)file.Picture.Height, file.Picture.Pixels, filter ?? usualFilter, wrap ?? usualWrap, file.Path);
+        ref var entry = ref _entries[made.Index];
+        (entry.File, entry.AskedFilter, entry.AskedWrap, entry.UsualFilter, entry.UsualWrap) = (file.Path, filter, wrap, usualFilter, usualWrap);
+        if (_files.Assets.TryFindId(file.Path, out var asset)) entry.Asset = asset;
         return made;
     }
 
+    /// <summary>How a picture is read where who loads it does not say.</summary>
+    private (TextureFilter Filter, TextureWrap Wrap) UsualOf(PictureImport import) =>
+        (import.Filter switch { PictureFilter.Linear => TextureFilter.Linear, PictureFilter.Nearest => TextureFilter.Nearest, _ => DefaultFilter },
+         import.Wrap switch { PictureWrap.Repeat => TextureWrap.Repeat, PictureWrap.Mirror => TextureWrap.Mirror, _ => TextureWrap.Clamp });
+
     /// <summary>The texture a scene names. One that cannot be had is said once, is drawn as the white texel, and keeps
     /// its name for the scene to be saved with.</summary>
-    internal TextureId LoadNamed(AssetId asset, TextureFilter? filter, TextureWrap wrap)
+    internal TextureId LoadNamed(AssetId asset, TextureFilter? filter, TextureWrap? wrap)
     {
         try
         {
@@ -180,7 +200,10 @@ public sealed class Textures2D : IDisposable
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException or Fluxion.Image.ImageException)
         {
             Log.Warning($"a scene's picture cannot be had ({failed.Message}): it is drawn white");
-            return Share(FromPixels(WhiteTexelSize, WhiteTexelSize, WhiteTexel, filter, wrap), asset);
+            var white = FromPixels(WhiteTexelSize, WhiteTexelSize, WhiteTexel, filter, wrap ?? TextureWrap.Clamp);
+            ref var entry = ref _entries[white.Index];
+            (entry.File, entry.AskedFilter, entry.AskedWrap, entry.UsualFilter) = (_files.Assets.PathOf(asset), filter, wrap, DefaultFilter);
+            return Share(white, asset);
         }
     }
 
@@ -188,7 +211,7 @@ public sealed class Textures2D : IDisposable
     {
         ref var entry = ref _entries[texture.Index];
         entry.Asset = asset;
-        _byAsset[(asset, entry.Filter, entry.Wrap)] = texture;
+        _byAsset[(asset, entry.AskedFilter, entry.AskedWrap)] = texture;
         return texture;
     }
 
@@ -204,6 +227,13 @@ public sealed class Textures2D : IDisposable
     {
         ref readonly var entry = ref EntryOf(texture);
         return (entry.Filter, entry.Wrap);
+    }
+
+    /// <summary>What a file has to say of how a texture is read: nothing where it is read as usual.</summary>
+    internal (TextureFilter? Filter, TextureWrap? Wrap) SaidOf(TextureId texture)
+    {
+        ref readonly var entry = ref EntryOf(texture);
+        return (entry.AskedFilter == entry.UsualFilter ? null : entry.AskedFilter, entry.AskedWrap == entry.UsualWrap ? null : entry.AskedWrap);
     }
 
     /// <summary>Makes an existing render texture available to sprites without taking ownership of it.</summary>
@@ -236,7 +266,8 @@ public sealed class Textures2D : IDisposable
             entry.MoreHolders--;
             return;
         }
-        if (_byAsset.TryGetValue((entry.Asset, entry.Filter, entry.Wrap), out var shared) && shared == texture) _byAsset.Remove((entry.Asset, entry.Filter, entry.Wrap));
+        var name = (entry.Asset, entry.AskedFilter, entry.AskedWrap);
+        if (_byAsset.TryGetValue(name, out var shared) && shared == texture) _byAsset.Remove(name);
         if (_device is not null && !entry.External) _device.Destroy(entry.Gpu);
         entry = default;
         _free.Push(texture.Index);
@@ -310,11 +341,7 @@ public sealed class Textures2D : IDisposable
         var entry = new Entry { Width = width, Height = height, Live = true, Filter = filter, Wrap = wrap };
         if (_device is not null)
         {
-            entry.Gpu = _device.CreateTexture(new TextureDesc
-            {
-                Dimension = Dimension.D2, Width = width, Height = height, DepthOrLayers = 1, MipLevels = 1, Samples = 1,
-                Format = Format.Rgba8Unorm, Usage = Usage.Sampled,
-            }, rgba, label);
+            entry.Gpu = _device.CreateTexture(DescOf(width, height), rgba, label);
             entry.Sampler = SamplerFor(filter, wrap);
         }
         uint index;
@@ -327,6 +354,12 @@ public sealed class Textures2D : IDisposable
         _entries[index] = entry;
         return index;
     }
+
+    private static TextureDesc DescOf(uint width, uint height) => new()
+    {
+        Dimension = Dimension.D2, Width = width, Height = height, DepthOrLayers = 1, MipLevels = 1, Samples = 1,
+        Format = Format.Rgba8Unorm, Usage = Usage.Sampled,
+    };
 
     private static SamplerDesc SamplerOf(TextureFilter filter, TextureWrap wrap)
     {

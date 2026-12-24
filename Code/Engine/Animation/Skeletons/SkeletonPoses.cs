@@ -150,7 +150,9 @@ public sealed class SkeletonPoses : WorldModule
     {
         ref var component = ref World.Entities.Find<Skeleton3D>(entity, _skeletonId);
         if (Unsafe.IsNullRef(ref component)) return null;
-        if (_poses.TryGetValue(entity, out var held) && held.Handle == component.Skeleton) return held;
+        // Another skeleton under the same handle is its model's, read again.
+        if (_poses.TryGetValue(entity, out var held) && held.Handle == component.Skeleton
+            && (held.Handle.IsNone || Resources?.Get(held.Handle) is not { } now || now == held.Skeleton)) return held;
         if (Resources?.Get(component.Skeleton) is not { } skeleton)
         {
             if (_poses.Remove(entity)) Generation++;
