@@ -155,9 +155,10 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private LitPipelines3D _lit = null!;
     private LitPipelines3D? _litNext;
     private readonly bool _litByOwner;
-    /// <summary>The surfaces counted over each other, made as they are first asked for, and the lit passes it was made with.</summary>
-    private Pipeline _overdraw;
-    private LitPipelines3D? _overdrawOf;
+    /// <summary>The surfaces counted over each other, and drawn as any other debug view, made as they are first asked for, and
+    /// the lit passes each was made with.</summary>
+    private Pipeline _overdraw, _viewed;
+    private LitPipelines3D? _overdrawOf, _viewedOf;
 
     private bool _frameHasExtras;
     private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
@@ -617,12 +618,16 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     /// <summary>The surfaces counted over each other, with the material extensions and custom surfaces the lit passes have.</summary>
-    private void MakeOverdraw()
+    private void MakeOverdraw() => MakeViewed(ref _overdraw, ref _overdrawOf, Everything, BlendState.Additive);
+
+    /// <summary>A shading of all the surfaces with the code of the debug views, which only a frame that shows one is drawn with.</summary>
+    private void MakeViewed(ref Pipeline viewed, ref LitPipelines3D? madeOf, DepthState depth, BlendState blend)
     {
-        if (_overdrawOf == _lit) return;
-        _overdrawOf = _lit;
-        Replace(ref _overdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, Path == GeometryPath3D.Compute ? ShadeAttributes : [],
-            (uint)(_lit.Features | MaterialFeatures.FrameExtras), surfaces: _lit.Surfaces, optimization: _lit.Optimization, second: ScreenGi3D.SurfaceFormat));
+        if (madeOf == _lit) return;
+        madeOf = _lit;
+        Replace(ref viewed, Raster(ShadeName, LightFormat, depth, blend, Path == GeometryPath3D.Compute ? ShadeAttributes : [],
+            (uint)(_lit.Features | MaterialFeatures.FrameExtras | MaterialFeatures.DebugViews), surfaces: _lit.Surfaces, optimization: _lit.Optimization,
+            second: ScreenGi3D.SurfaceFormat));
     }
 
     /// <summary>Every shader the renderer may want compiled together on all the cores before it makes the first, which a
@@ -1072,7 +1077,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<Pipeline> pipelines =
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
-            _cullMeshlets, _emit, _prepass, _prepassMasked, _overdraw, _meshPrepass, _meshPrepassMasked,
+            _cullMeshlets, _emit, _prepass, _prepassMasked, _overdraw, _viewed, _meshPrepass, _meshPrepassMasked,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _toneLens, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _giColourFirst, _composite, _overlayDepthCopy, _pictureLayer, _mirror,
