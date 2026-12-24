@@ -136,8 +136,9 @@ dotnet run --project Code/Tools/ProjectTool -c Release -- export ../MyGame-copy 
 
 The wizard makes a game from a window: pick a starter, a folder and the engine's modules. `new` does the same
 from the terminal, `new --list` naming the starters and modules. Both make the game's folder: its project file,
-main scene, solution, and Game and Plugins projects built against this engine. `run` builds and runs it,
-reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
+main scene, solution, and Game and Plugins projects built against this engine. A starter is a scene
+with short scripts on the things in it, whose values and connections are changed in the editor. `run` builds and
+runs it, reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
 the scenes and assets, and the licences, in a folder of its own.
 
 ## 🌆 Scenes
