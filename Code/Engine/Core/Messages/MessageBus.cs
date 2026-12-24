@@ -204,7 +204,8 @@ public sealed class MessageBus
         {
             if (!_waiting) return;
             _waiting = false;
-            foreach (var channel in _inUse) channel.Deliver(world);
+            // Counted anew at each: a handler may send a message of a kind that was never sent before.
+            for (var index = 0; index < _inUse.Count; index++) _inUse[index].Deliver(world);
         }
         throw new InvalidOperationException($"messages kept sending messages for {MaxDeliveryRounds} rounds: a handler answers itself");
     }

@@ -71,6 +71,7 @@ ClosedElsewhere();
 ApiDescribed();
 ApiCalled();
 GameApiReloads();
+ConnectionsReload();
 GraphsRun();
 GraphFilesReload();
 PluginsReload();
@@ -759,6 +760,32 @@ unsafe void GraphFilesReload()
 [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The tests run on the JIT.")]
 [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "The tests run on the JIT.")]
 [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The tests run on the JIT.")]
+// A scene's connections are found again by their names in the newer code: a method, a message and a constant. One whose
+// method is gone is kept, does nothing, and calls again when a later build has it.
+void ConnectionsReload()
+{
+    using var scripting = new ScriptingHost();
+    using var world = new GameWorld(new FrameTime(FrameSeconds));
+    scripting.CSharp.Attach(world);
+    Check(scripting.Host.Load(Path.GetFullPath("Bells/Bells.csproj"), Game.CompileBells(1), out var module) == ScriptingStatus.Ok, "a game with a marked method loads");
+    var older = Game.ContextOf(scripting, module);
+    const string Row = """{ "on": "Rung", "call": "Bells.Bell.Ring", "with": { "times": { "from": "Times" }, "side": "Right" } }""";
+    var bell = Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ { "name": "bell", "scripts": [ { "type": "Bells.Bell" } ], "connections": [ {{Row}} ] } ] }"""))[0];
+    int Rung()
+    {
+        Game.Ring(scripting, module, bell, 3);
+        world.Step();
+        return Game.Read<int>(bell.Scripts[0], "Total");
+    }
+    world.Step();
+    Check(Rung() == 31, "a message of the game's calls a method of the game's");
+    Check(scripting.Host.Reload(module, Game.CompileBells(2)) == ScriptingStatus.Ok && Rung() == 31 + 302, $"the newer method is called after a reload: {Game.Read<int>(bell.Scripts[0], "Total")}");
+    Check(Game.IsCollected(older), "and nothing of a connection holds the older code");
+    Check(scripting.Host.Reload(module, Game.CompileBells(2, method: "Chime")) == ScriptingStatus.Ok && Rung() == 333, "a method that is gone is not called");
+    Check(Encoding.UTF8.GetString(Scene.Save(world)).Contains(Row), "its row stays as it was written");
+    Check(scripting.Host.Reload(module, Game.CompileBells(1)) == ScriptingStatus.Ok && Rung() == 333 + 31, "and calls again once it is back");
+}
+
 void PluginsReload()
 {
     var user = Path.Combine(Path.GetTempPath(), $"fluxion-plugins-reload-{Environment.ProcessId}");
@@ -1230,6 +1257,35 @@ internal static class Game
         }
         """);
 
+    /// <summary>A bell that a connection rings: ten times over in version 1 and a hundred in 2, where the sides have changed places.</summary>
+    public static byte[] CompileBells(int version, string method = "Ring") => Build("Bells", $$"""
+        using Fluxion.Core.Messages;
+        using Fluxion.Core.Scripting;
+        using Fluxion.Core.World;
+
+        namespace Bells;
+        [Message] public readonly record struct Rung(int Times);
+        public enum Side { {{(version == 1 ? "Left, Right" : "Middle, Left, Right")}} }
+
+        [Sends(typeof(Rung))]
+        public sealed class Bell : Script
+        {
+            public int Total;
+            [Connectable] public void {{method}}(int times, Side side) => Total += times * {{(version == 1 ? 10 : 100)}} + (int)side;
+        }
+
+        public static class Poke
+        {
+            public static void Ring(Entity bell, int times) => bell.Send(new Rung(times));
+        }
+        """);
+
+    public static void Ring(ScriptingHost scripting, ulong module, Entity bell, int times) =>
+        scripting.CSharp.CodeOf(module)!.Assembly.GetType("Bells.Poke")!.GetMethod("Ring")!.Invoke(null, [bell, times]);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static WeakReference ContextOf(ScriptingHost scripting, ulong module) => new(AssemblyLoadContext.GetLoadContext(scripting.CSharp.CodeOf(module)!.Assembly));
+
     /// <summary>A game built against another engine's scripting API than this one's.</summary>
     public static byte[] CompileStale() => Build("Stale", """
         [assembly: Fluxion.Core.Scripting.BuiltAgainst("Fluxion.Core", 1UL)]
@@ -1282,14 +1338,16 @@ internal static class Game
         entity.Scripts[0].GetType().Assembly.GetType("Game.Poke")!.GetMethod("Hit")!.Invoke(null, [entity, damage]);
 
     /// <summary>Whether the first version's context is gone, after a few collections.</summary>
-    public static bool Collected()
+    public static bool Collected() => IsCollected(_older!);
+
+    public static bool IsCollected(WeakReference context)
     {
-        for (var round = 0; round < 10 && _older!.IsAlive; round++)
+        for (var round = 0; round < 10 && context.IsAlive; round++)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
         }
-        return !_older!.IsAlive;
+        return !context.IsAlive;
     }
 
     public static T? Read<T>(object owner, string field)

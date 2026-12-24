@@ -167,6 +167,9 @@ public abstract class ApiComponent(string name, string? doc, string type)
     public string? Doc { get; } = doc;
     public string Type { get; } = type;
 
+    /// <summary>The struct itself.</summary>
+    public abstract Type Component { get; }
+
     /// <summary>Where the entity's component is in its storage, or 0 when it has none.</summary>
     public abstract nint Find(ulong entity);
 
@@ -180,6 +183,8 @@ public abstract class ApiComponent(string name, string? doc, string type)
 /// <summary>The component <typeparamref name="T"/> on the entity of a handle.</summary>
 public sealed unsafe class ApiComponent<T>(string name, string? doc, string type) : ApiComponent(name, doc, type) where T : unmanaged
 {
+    public override Type Component => typeof(T);
+
     public override nint Find(ulong entity) =>
         ApiCall.FromHandle<Entity>(entity).TryGet<T>(out var component) ? (nint)Unsafe.AsPointer(ref component.Value) : 0;
 
@@ -218,7 +223,12 @@ public sealed unsafe class ApiEvent<T>(string name, string? doc, string? payload
 {
     public override object Connect(Entity entity, ApiHeard heard)
     {
-        MessageHandler<T> handler = (Entity _, in T message) => heard(Unsafe.AsPointer(ref Unsafe.AsRef(in message)));
+        // A copy on the stack, which stays where it is while it is pointed at: the queue of messages may be moved.
+        MessageHandler<T> handler = (Entity _, in T message) =>
+        {
+            var copy = message;
+            heard(&copy);
+        };
         entity.Connect(handler);
         return handler;
     }

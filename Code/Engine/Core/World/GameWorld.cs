@@ -68,6 +68,8 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     {
         TryGetModule<Scripting.Scripts>(out var scripts);
         scripts?.LetGoOfHearing(reload);
+        TryGetModule<Scenes.SceneConnections>(out var connections);
+        connections?.LetGoOfCode(reload);
         for (var index = 0; index < _modules.Count; index++)
         {
             var module = _modules[index];
@@ -83,6 +85,7 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
         Schedule.Swap(reload);
         Messages.Swap(reload);
         scripts?.Swap(reload);
+        connections?.BindAgain();
     }
 
     /// <summary>Takes a system out of the world; false when it was not in it.</summary>
@@ -230,7 +233,7 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
             Time.Pass(seconds);
             for (var phase = Phase.Input; phase < Phase.Shutdown; phase++) Schedule.Run(phase, this, still: true);
             Tree.Sweep();
-            foreach (var module in _modules) module.OnFrameEnd();
+            EndFrame();
         }
         finally
         {
@@ -257,7 +260,13 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
         // What was despawned straight in the entities takes what hung from it, and its name, with it; the families
         // close up the holes the frame left.
         Tree.Sweep();
-        foreach (var module in _modules) module.OnFrameEnd();
+        EndFrame();
+    }
+
+    /// <summary>Counted anew at each, as a module may have another join.</summary>
+    private void EndFrame()
+    {
+        for (var index = 0; index < _modules.Count; index++) _modules[index].OnFrameEnd();
     }
 
     /// <summary>As many fixed steps as the time makes room for, each with the step as its delta and the input's

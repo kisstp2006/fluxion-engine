@@ -12,8 +12,6 @@ public sealed class SceneFile
 {
     /// <summary>What stands before and after the list of entities is held as two more entities, under keys no entity has.</summary>
     internal static readonly Guid HeadKey = Guid.Empty, EndKey = Guid.AllBitsSet;
-    private static ReadOnlySpan<byte> ByteOrderMark => [0xEF, 0xBB, 0xBF];
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly List<SceneEntity> _entities = [];
     private readonly Dictionary<Guid, SceneEntity> _byKey = [];
@@ -24,9 +22,8 @@ public sealed class SceneFile
         Name = name;
         History = new(this);
         DiskHash = SHA256.HashData(text);
-        var lineBreak = text.AsSpan().IndexOf((byte)'\n');
-        NewLine = lineBreak > 0 && text[lineBreak - 1] == '\r' ? "\r\n" : "\n";
-        var start = text.AsSpan().StartsWith(ByteOrderMark) ? ByteOrderMark.Length : 0;
+        NewLine = SceneSyntax.NewLineOf(text);
+        var start = SceneSyntax.StartOf(text);
         ObjectStart = start + SceneGaps.LengthOf(text.AsSpan(start));
         (Head, End) = Split(text, start);
         _byKey[HeadKey] = Head;
@@ -114,6 +111,24 @@ public sealed class SceneFile
     /// a Room.</summary>
     public IReadOnlyList<SceneEntity> Named(string nameOrPath) => [.. _entities.Where(entity => IsNamed(entity, nameOrPath))];
 
+    /// <summary>Who names one of these UUIDs, and where. Which UUIDs an entity names is known for all of them, so only the text of those
+    /// that name one is read.</summary>
+    public IReadOnlyList<SceneUse> UsesOf(IReadOnlySet<Guid> uuids) => UsesOf(uuids.Contains);
+
+    /// <summary>As the other, of each UUID that is <paramref name="isWanted"/>: such as those nothing has.</summary>
+    public IReadOnlyList<SceneUse> UsesOf(Func<Guid, bool> isWanted)
+    {
+        var found = new List<SceneUse>();
+        foreach (var entity in _entities)
+        {
+            if (!entity.Names(isWanted)) continue;
+            var json = new Utf8JsonReader(entity.Body, SceneSyntax.Reading);
+            json.Read();
+            SceneUse.Find(ref json, entity, "", isWanted, found);
+        }
+        return found;
+    }
+
     /// <summary>The names from the root to the entity: <c>House/Room/Lamp</c>. One without a name is a question mark.</summary>
     public string PathOf(SceneEntity entity)
     {
@@ -192,14 +207,7 @@ public sealed class SceneFile
     /// <summary>Cuts the text into its pieces, and gives what stands before and after the entities.</summary>
     private (SceneEntity Head, SceneEntity End) Split(byte[] text, int start)
     {
-        try
-        {
-            StrictUtf8.GetCharCount(text);
-        }
-        catch (DecoderFallbackException wrong)
-        {
-            throw At(wrong.Index, "this is no letter in UTF-8, in which a scene has to be saved");
-        }
+        if (SceneSyntax.IndexOfNoLetter(text) is >= 0 and var place) throw At(place, "this is no letter in UTF-8, in which a scene has to be saved");
         var json = new Utf8JsonReader(text.AsSpan(start), SceneSyntax.Reading);
         var hasVersion = false;
         var listStart = -1;
@@ -232,8 +240,7 @@ public sealed class SceneFile
         }
         catch (JsonException wrong)
         {
-            var line = LineStart(text, (int)(wrong.LineNumber ?? 0));
-            throw At(line + (line == 0 ? start : 0) + (int)(wrong.BytePositionInLine ?? 0), SceneSyntax.ReasonOf(wrong));
+            throw SceneTextException.Of(Name, text, start, wrong);
         }
         if (!hasVersion) throw At(start, $"a scene says \"{SceneSyntax.Header}\": {SceneSyntax.Version}, and this does not");
         if (listStart < 0)
@@ -274,20 +281,7 @@ public sealed class SceneFile
 
         SceneTextException Wrong(ref Utf8JsonReader json, string message) => At(start + (int)json.TokenStartIndex, message);
 
-        SceneTextException At(int place, string message)
-        {
-            var before = text.AsSpan(..Math.Min(place, text.Length));
-            var line = before.LastIndexOf((byte)'\n') + 1;
-            if (line == 0) line = Math.Min(start, before.Length);
-            return new(Name, before.Count((byte)'\n') + 1, Encoding.UTF8.GetCharCount(before[line..]) + 1, message);
-        }
-    }
-
-    private static int LineStart(ReadOnlySpan<byte> text, int line)
-    {
-        var place = 0;
-        for (; line > 0; line--) place += text[place..].IndexOf((byte)'\n') + 1;
-        return place;
+        SceneTextException At(int place, string message) => SceneTextException.At(Name, text, start, place, message);
     }
 
     /// <summary>A key for an entity whose UUID cannot be one: the same each time the same text is read.</summary>

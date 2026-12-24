@@ -848,7 +848,11 @@ public sealed class EntityTree
         if (!node.Uuid.IsNil && _byUuid.TryGetValue(node.Uuid, out var holder) && holder == entity) _byUuid.Remove(node.Uuid);
         for (var group = 0; group < node.GroupCount; group++)
             if (_groups.TryGetValue(node.Groups![group], out var members)) MarkDead(members, _groupsWithDead);
-        if (node.Connected) _world.Messages.Forget(entity);
+        if (node.Connected)
+        {
+            _world.Messages.Forget(entity);
+            if (_world.TryGetModule<Scenes.SceneConnections>(out var connections)) connections.Forget(entity);
+        }
         if (node.Scripted && _world.TryGetModule<Scripts>(out var scripts)) scripts.Died(entity);
         if (node.Parent.IsNone && !node.Placed) _unplacedStale = true;
         if (node.Children.Members is { } children) _letGo.Add(children);

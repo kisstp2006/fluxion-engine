@@ -80,6 +80,22 @@ namespace Described
         public int Number = number;
     }
 
+    [Message] public readonly record struct Rang(int Bell, EntityId Where);
+
+    [Sends(typeof(Rang))]
+    public sealed class Gate : Script
+    {
+        [Message] public readonly record struct Opened(float Speed, Mood Mood);
+
+        public Component<Fluxion.Core.Time.Timer> Clock;
+        [PointsAt(typeof(EveryShape))] public Entity Guard;
+
+        /// <summary>Opens it.</summary>
+        [Connectable] public void Open(int times, float speed = 1.5f, Mood mood = Mood.VeryAngry, string words = "é", Entity by = default, bool all = true) { }
+
+        public void Hidden() { }
+    }
+
     [Component(Name = "Plot", SnakeCaseFields = true)]
     public struct Plot
     {
@@ -100,6 +116,8 @@ internal static class DescribedCode
         ReadBack(code, scripting);
         Scripts(code);
         Components(code);
+        Connections(code);
+        Imports(code);
         EngineAgrees(code);
     }
 
@@ -194,6 +212,30 @@ internal static class DescribedCode
                       "a vector saved under a key for each number");
         Program.Check(Field(plot, "most_bounds").Fields.Select(field => $"{field.Key} {field.Default}").SequenceEqual(["near_edge 0", "mood \"very_angry\"", """middle {"x":0,"y":0}"""]),
                       "a struct's inside a component, keyed as a scene keys them: " + Field(plot, "most_bounds").Default);
+    }
+
+    private static void Connections(CodeDescription code)
+    {
+        var gate = PartOf(code, "Described.Gate");
+        Program.Check(gate.Sends is [{ Name: "Gate.Opened", Fields: [{ Key: "Speed", Shape: FieldShape.Number }, { Key: "Mood", Shape: FieldShape.Choice }] }, { Name: "Rang", Fields: [{ Key: "Bell" }, { Shape: FieldShape.Entity }] }],
+                      "the messages declared in a script and those it says it sends: " + string.Join(", ", gate.Sends));
+        Program.Check(gate.Answers is [{ Name: "Open", Doc: "Opens it.", Parameters: var taken }]
+                      && taken.Select(parameter => $"{parameter.Key} {parameter.Shape} {parameter.Default ?? "to be given"}")
+                          .SequenceEqual(["times Whole to be given", "speed Number 1.5", "mood Choice \"very_angry\"", "words Text \"é\"", "by Entity null", "all Switch true"]),
+                      "what it may be called for, with the defaults: " + string.Join(", ", gate.Answers.SelectMany(answer => answer.Parameters)));
+        Program.Check(Field(gate, "Clock") is { Shape: FieldShape.Entity } clock && Said(clock) == "pointsAt=Timer" && Said(Field(gate, "Guard")) == "pointsAt=Described.EveryShape", "what a field may point at, by the name a scene gives it: " + Field(gate, "Clock"));
+        var timer = PartOf(code, "Timer");
+        Program.Check(timer.Sends is [{ Name: "Timer.Timeout", Fields: [] }] && timer.Answers.Single(answer => answer.Name == "Start") is { Parameters: [{ Key: "seconds", Default: "-1" }] },
+                      "and so of a component: " + string.Join(", ", timer.Answers));
+        Program.Check(code.EntityAnswers.Any(answer => answer.Name == "Despawn") && code.Parts.SelectMany(part => part.Answers).Concat(code.EntityAnswers).SelectMany(answer => answer.Parameters).All(parameter => parameter.Shape != FieldShape.Other),
+                      "and of any entity, each with a shape: " + string.Join(", ", code.Parts.SelectMany(part => part.Answers).Concat(code.EntityAnswers).Where(answer => answer.Parameters.Any(parameter => parameter.Shape == FieldShape.Other)).Select(answer => answer.Name)));
+    }
+
+    private static void Imports(CodeDescription code)
+    {
+        var picture = code.Imports.Single(import => import.Kind == "picture");
+        Program.Check(picture.Endings.Contains(".png") && picture.Fields.Single(field => field.Key == "filter") is { Shape: FieldShape.Choice, Default: "\"project\"", Choices: [_, { Name: "linear" }, _] }
+                      && picture.Fields.Single(field => field.Key == "max_size") is { Shape: FieldShape.Whole, Default: "0" } most && Said(most).Contains("unit=px"), "the settings of a kind of files: " + picture);
     }
 
     /// <summary>Of every engine component: each struct's fields are the keys a scene has, and each choice is read as its

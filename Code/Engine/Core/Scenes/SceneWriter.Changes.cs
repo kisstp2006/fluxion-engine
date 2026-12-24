@@ -56,7 +56,7 @@ public sealed partial class SceneWriter
 
     /// <summary>What the scene calls an entity: a part of an instance goes by the instance's UUID and its steps from there, also
     /// where the world had to give it another.</summary>
-    private Uuid UuidInFile(EntityId entity)
+    internal Uuid UuidInFile(EntityId entity)
     {
         if (entity == _template) return _templateIs;
         if (_kept is null || !_kept.TryPlaceOf(entity, out var place) || place.Steps is not { } steps) return World.Tree.UuidOrNew(entity);
