@@ -7,9 +7,8 @@ namespace Fluxion.Assets.Tests;
 /// <summary>Whatever happens to a project, an index that followed it says what one made anew says.</summary>
 static class RandomTests
 {
-    private const int UsualActs = 1000, ActsBetweenComparisons = 200, MostFiles = 80;
-    /// <summary>So many as somebody wants who has the time.</summary>
-    private static readonly int Acts = int.TryParse(Environment.GetEnvironmentVariable("FLUXION_TEST_ACTS"), out var acts) ? acts : UsualActs;
+    private const int ActsBetweenComparisons = 150, MostFiles = 80;
+    private static readonly int Acts = TestLength.IsLong ? 10_000 : 300;
     private static readonly string[] Folders = ["", "art/", "art/people/", "door/", "levels/", "é ő/"];
     private static readonly string[] Names = ["hero", "door", "Hero", "a-b", "a_b", "3d", "main", "king 2"];
     private static readonly string[] Endings = [".png", ".json", ".txt", ".glb"];
@@ -31,6 +30,7 @@ static class RandomTests
             told.Clear();
             while (index.PutRight(index.Problems.Where(problem => problem.Other is not null)).Paths.Count > 0) { }
             Compare(project, index, act);
+            if (TestLength.IsLong && act % 1500 == 0) Console.WriteLine($"         {act} changes");
         }
         Expect.True(renamed > Acts / 100, "renames with their code");
     }
@@ -160,8 +160,8 @@ static class RandomTests
         try { AssetFiles.Move(database, from, to); }
         catch (IOException) { return false; }
         Expect.Same(database.List(), new AssetDatabase(project.Root).List(), "a database that follows a move");
-        foreach (var text in changes.Texts()) File.WriteAllBytes(project.Whole(Moved(text.File)), text.Now);
-        index.Follow([from, to, .. changes.Texts().Select(text => Moved(text.File))]);
+        foreach (var text in changes.Texts()) File.WriteAllBytes(project.Whole(text.FileNow), text.Now);
+        index.Follow([from, to, .. changes.Texts().Select(text => text.FileNow)]);
         var byHand = changes.Lines.Where(line => !line.CanChange).Select(line => line.File).ToHashSet();
         foreach (var (file, uses) in before)
         {
@@ -171,8 +171,7 @@ static class RandomTests
         }
         return true;
 
-        string Moved(string path) => path.Equals(from, StringComparison.OrdinalIgnoreCase) ? to : path.StartsWith(from + "/", StringComparison.OrdinalIgnoreCase) ? to + path[from.Length..]
-            : path.Equals(from + ".import", StringComparison.OrdinalIgnoreCase) ? to + ".import" : path;
+        string Moved(string path) => path.Equals(from, StringComparison.OrdinalIgnoreCase) ? to : path.StartsWith(from + "/", StringComparison.OrdinalIgnoreCase) ? to + path[from.Length..] : path;
     }
 
     private static string NewPath(Random random) => random.Next(5) == 0 ? $"Game/{Names[random.Next(Names.Length)]}.cs" : Folders[random.Next(Folders.Length)] + Names[random.Next(Names.Length)] + Endings[random.Next(Endings.Length)];

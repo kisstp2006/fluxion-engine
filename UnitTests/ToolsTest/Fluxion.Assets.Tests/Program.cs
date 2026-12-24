@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // What names what in a project: found in every kind of text, followed through anything that happens to the files, and kept
-// through a program that is killed; moves and copies, what they change in code, and sheets cut into frames. The random changes
-// are ten thousand with FLUXION_TEST_ACTS=10000, and others with another FLUXION_TEST_SEED.
+// through a program that is killed; moves and copies, what they change in code, and sheets cut into frames. With
+// FLUXION_TEST_LONG=1 there are ten thousand random changes and a project of ten thousand files, which takes minutes;
+// FLUXION_TEST_SEED makes other changes.
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
