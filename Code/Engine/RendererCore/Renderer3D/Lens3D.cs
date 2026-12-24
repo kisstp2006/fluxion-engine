@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
@@ -14,22 +15,22 @@ public struct Lens3D
     private const float LeastDistortion = -1f / 3;
 
     /// <summary>How much darker the picture is toward its corners, from nought to one.</summary>
-    public float Vignette;
+    [Range(0, MostVignette)] public float Vignette;
     /// <summary>How strong a film's grain is, another each frame: at one, up to a fifteenth of white either way in the
     /// middle tones.</summary>
-    public float FilmGrain;
+    [Range(0, MostStrength)] public float FilmGrain;
     /// <summary>How far the colours fall apart between the picture's middle and its corners: 0.1 is much.</summary>
-    public float ChromaticAberration;
+    [Range(0, MostAberration)] public float ChromaticAberration;
     /// <summary>A wide lens's bend: above nought a barrel's, the middle larger and the corners where they are; below it, a
     /// pincushion's, the middle as it is and the corners larger. A ray through the pointer
     /// (<see cref="Scene3D.RayThrough"/>) goes to what is shown under it; what is drawn over the world is not bent.</summary>
-    public float Distortion;
+    [Range(LeastDistortion, MostStrength)] public float Distortion;
     /// <summary>How much edges are sharpened: how many times a pixel's difference from its neighbours is added to it.</summary>
-    public float Sharpen;
+    [Range(0, MostStrength)] public float Sharpen;
     /// <summary>How strong the flare is that the sun and the brightest lamps in view make: a halo and a streak at each, and
     /// ghosts across the picture's middle from it. It takes a lamp that is seen, a sky's sun or a surface that glows where
     /// the light is.</summary>
-    public float Flare;
+    [Range(0, MostStrength)] public float Flare;
 
     /// <summary>Whether any of it changes the picture.</summary>
     internal readonly bool Any => Vignette > 0 || FilmGrain > 0 || ChromaticAberration > 0 || Distortion != 0 || Sharpen > 0 || Flare > 0;

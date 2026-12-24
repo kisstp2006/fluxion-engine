@@ -88,6 +88,29 @@ public sealed class SceneReader
         }
     }
 
+    /// <summary>Reads <paramref name="component"/>'s object over the entity's, or over its defaults where it has none.</summary>
+    internal static unsafe void ReadPart(GameEntity entity, SceneComponent component, ReadOnlySpan<byte> json, SceneLoadOptions options)
+    {
+        const string Source = "a component";
+        fixed (byte* whole = json)
+        {
+            var reader = new SceneReader(entity.World, options, Source, [], []) { _whole = whole, _length = json.Length, _component = component.Name };
+            try
+            {
+                // Read through before anything of it is taken.
+                var ahead = new Utf8JsonReader(json, Options);
+                while (ahead.Read()) { }
+                var from = new Utf8JsonReader(json, Options);
+                from.Read();
+                component.Read(reader, entity.Id, ref from, overriding: true);
+            }
+            catch (JsonException wrong)
+            {
+                throw new SceneException($"{Source}: {wrong.Message}");
+            }
+        }
+    }
+
     private unsafe List<EntityId> ReadWhole(ReadOnlySpan<byte> json, EntityId parent, Uuid? instance)
     {
         fixed (byte* whole = json)
@@ -442,7 +465,7 @@ public sealed class SceneReader
         foreach (var (known, name) in _scriptTypes)
             if (item.ValueTextEquals(name)) return known;
         var type = ScriptTypes.Find(item.GetString()!);
-        if (type is not null) _scriptTypes.Insert(0, (type, Encoding.UTF8.GetBytes(type.Name)));
+        if (type is not null) _scriptTypes.Insert(0, (type, Encoding.UTF8.GetBytes(item.GetString()!)));
         return type;
     }
 
@@ -667,17 +690,23 @@ public sealed class SceneReader
         Encoding.UTF8.GetBytes(text, bytes);
     }
 
-    /// <summary>An enum member by its name in snake case, or by its number where it was written as one.</summary>
-    public long Member(ref Utf8JsonReader json, string key, ReadOnlySpan<string> names)
+    /// <summary>An enum member by its name in snake case, or by its number where it was written as one:
+    /// <paramref name="names"/> are by the members' values, empty where there is none, and <paramref name="others"/> the
+    /// names members had before, or have beyond those.</summary>
+    public long Member(ref Utf8JsonReader json, string key, ReadOnlySpan<string> names, ReadOnlySpan<(string Name, long Value)> others = default)
     {
         if (json.TokenType == JsonTokenType.Number) return Int64(ref json, key);
         if (json.TokenType != JsonTokenType.String) throw Wrong(key, "a text");
         for (var at = 0; at < names.Length; at++)
-            if (json.ValueTextEquals(names[at])) return at;
+            if (names[at].Length > 0 && json.ValueTextEquals(names[at])) return at;
         var text = json.GetString()!;
         for (var at = 0; at < names.Length; at++)
-            if (string.Equals(names[at].Replace("_", ""), text, StringComparison.OrdinalIgnoreCase)) return at;
-        throw Wrong(key, "one of " + string.Join(", ", names.ToArray()));
+            if (names[at].Length > 0 && IsNamed(names[at], text)) return at;
+        foreach (var (name, value) in others)
+            if (IsNamed(name, text)) return value;
+        throw Wrong(key, "one of " + string.Join(", ", names.ToArray().Where(static name => name.Length > 0)));
+
+        static bool IsNamed(string name, string text) => name == text || string.Equals(name.Replace("_", ""), text, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The entity a UUID names, of this world, as a script holds one; none for <c>null</c>.</summary>

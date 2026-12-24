@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Buffers;
+using System.Text;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Core.Scenes;
+
+/// <summary>One component of an entity as its part of a scene's JSON, by its name: what a tool reads and writes, which
+/// knows a component by its name alone.
+/// <code>
+/// var before = SceneParts.Get(lamp, "SpotLight3D");           // {"color":[1,0.9,0.8],"intensity":900}
+/// SceneParts.Set(lamp, "SpotLight3D", """{ "intensity": 400 }""");
+/// </code>
+/// A name no component here has is an <see cref="ArgumentException"/>.</summary>
+public static class SceneParts
+{
+    /// <summary>The entity's component as a scene has it, without the fields that hold their defaults, on one line unless
+    /// <paramref name="options"/> say otherwise; null when it has none.</summary>
+    public static string? Get(Entity entity, string component, SceneSaveOptions? options = null)
+    {
+        var part = Known(component);
+        if (part.IsEnabled(entity.World.Entities, entity.Id) is not { } on) return null;
+        return Written(entity.World, options, writesAll: false, writer => part.Write(writer, entity.Id, disabled: !on));
+    }
+
+    /// <summary>Gives the entity's component the fields in <paramref name="json"/>, and leaves its others as they are; an
+    /// entity that has none is given one, its others at their defaults. A wrong value is a <see cref="SceneException"/>
+    /// that says where, and changes no field of the component.</summary>
+    public static void Set(Entity entity, string component, string json, SceneLoadOptions? options = null) =>
+        SceneReader.ReadPart(entity, Known(component), Encoding.UTF8.GetBytes(json), options ?? new SceneLoadOptions());
+
+    /// <summary>Takes the component off the entity: whether it had one.</summary>
+    public static bool Remove(Entity entity, string component)
+    {
+        var part = Known(component);
+        if (part.IsEnabled(entity.World.Entities, entity.Id) is null) return false;
+        part.Remove(entity.World.Entities, entity.Id);
+        return true;
+    }
+
+    /// <summary>Switches the entity's component on or off; it keeps its fields.</summary>
+    public static void SetEnabled(Entity entity, string component, bool on)
+    {
+        var part = Known(component);
+        if (part.IsEnabled(entity.World.Entities, entity.Id) is null) throw new InvalidOperationException($"the entity has no {component} to switch {(on ? "on" : "off")}");
+        part.SetEnabled(entity.World.Entities, entity.Id, on);
+    }
+
+    /// <summary>Every field of a component with its default.</summary>
+    public static string Defaults(string component)
+    {
+        using var nowhere = new GameWorld();
+        return Defaults(Known(component), nowhere);
+    }
+
+    /// <summary>As <see cref="Defaults(string)"/>, for a tool that asks for many: <paramref name="nowhere"/> is any
+    /// world, and is not changed.</summary>
+    public static string Defaults(SceneComponent component, GameWorld nowhere) => Written(nowhere, null, writesAll: true, component.WriteDefaults);
+
+    /// <summary>Every field of a script, those that hold their defaults too: a new one's are its defaults.</summary>
+    public static string AllOf(Script script, GameWorld nowhere) => Written(nowhere, null, writesAll: true, writer =>
+    {
+        writer.Json.WriteStartObject();
+        script.ScriptType.WriteAll(writer, script);
+        writer.Json.WriteEndObject();
+    });
+
+    private static SceneComponent Known(string component) =>
+        SceneComponents.Find(component) ?? throw new ArgumentException($"no component here is called \"{component}\"", nameof(component));
+
+    private static string Written(GameWorld world, SceneSaveOptions? options, bool writesAll, Action<SceneWriter> write)
+    {
+        var text = new ArrayBufferWriter<byte>();
+        var writer = new SceneWriter(world, text, options ?? new SceneSaveOptions { Indent = 0 }) { WritesAll = writesAll };
+        write(writer);
+        writer.Json.Flush();
+        return Encoding.UTF8.GetString(text.WrittenSpan);
+    }
+}

@@ -41,6 +41,11 @@ public sealed class SceneWriter
     public GameWorld World { get; }
     public Utf8JsonWriter Json { get; }
 
+    /// <summary>Whether every field is written, those at their defaults too, as an inspector lists them: what keeps
+    /// fields beside a component then writes each it has. A value no JSON holds, such as infinity, is then
+    /// <c>null</c>.</summary>
+    public bool WritesAll { get; init; }
+
     internal void WriteWhole()
     {
         var entities = World.Entities;
@@ -96,7 +101,11 @@ public sealed class SceneWriter
             foreach (var id in World.Entities.ComponentsOf(archetype))
                 if (Describe(id) is { Component: { } component } described) _written.Add((component, described.Disabled));
         _written.Sort(static (first, second) => string.CompareOrdinal(first.Component.Name, second.Component.Name));
-        foreach (var (component, disabled) in _written) component.Write(this, entity, disabled);
+        foreach (var (component, disabled) in _written)
+        {
+            Json.WritePropertyName(component.Name);
+            component.Write(this, entity, disabled);
+        }
         foreach (var beside in SceneBeside.All) beside.Write(this, entity);
         WriteScripts(entity);
         if (_kept is not null)
@@ -158,7 +167,7 @@ public sealed class SceneWriter
         if (_byId.TryGetValue(id, out var known)) return known;
         var info = World.Entities.InfoOf(id);
         var named = info.Disabled ? World.Entities.InfoOf(info.Other).Name : info.Name;
-        return _byId[id] = (SceneComponents.Find(named), info.Disabled);
+        return _byId[id] = (SceneComponents.Named(named), info.Disabled);
     }
 
     // ---- What the generated code writes with ----------------------------------------------------
@@ -177,11 +186,23 @@ public sealed class SceneWriter
         else Json.WriteString(key, Spell(id));
     }
 
+    public void Number(string key, float number)
+    {
+        Json.WritePropertyName(key);
+        Number(number);
+    }
+
+    public void Number(string key, double number)
+    {
+        Json.WritePropertyName(key);
+        Number(number);
+    }
+
     /// <summary>An enum member by its name, or its number when it has none.</summary>
     public void Member(string key, long value, ReadOnlySpan<string> names)
     {
-        if ((ulong)value < (ulong)names.Length) Json.WriteString(key, names[(int)value]);
-        else Json.WriteNumber(key, value);
+        Json.WritePropertyName(key);
+        MemberValue(value, names);
     }
 
     /// <summary>A name kept in bytes: the text before the first zero.</summary>
@@ -206,6 +227,18 @@ public sealed class SceneWriter
     }
 
     // A script's values, with no key: what follows a key the generated code wrote, or an item of a list.
+
+    public void Number(float number)
+    {
+        if (WritesAll && !float.IsFinite(number)) Json.WriteNullValue();
+        else Json.WriteNumberValue(number);
+    }
+
+    public void Number(double number)
+    {
+        if (WritesAll && !double.IsFinite(number)) Json.WriteNullValue();
+        else Json.WriteNumberValue(number);
+    }
 
     /// <summary>A text, or <c>null</c>.</summary>
     public void TextValue(string? text)
@@ -235,15 +268,22 @@ public sealed class SceneWriter
 
     public void NamedValue<T>(T value) where T : struct, ISceneNamed<T> => T.Write(this, value);
 
+    /// <summary>As <see cref="Member"/>; <paramref name="names"/> are by the members' values, empty where there is
+    /// none.</summary>
     public void MemberValue(long value, ReadOnlySpan<string> names)
     {
-        if ((ulong)value < (ulong)names.Length) Json.WriteStringValue(names[(int)value]);
+        if ((ulong)value < (ulong)names.Length && names[(int)value].Length > 0) Json.WriteStringValue(names[(int)value]);
         else Json.WriteNumberValue(value);
     }
 
     public void ResourceValue<T>(Handle<T> handle) where T : class
     {
         if (handle.IsNone)
+        {
+            Json.WriteNullValue();
+            return;
+        }
+        if (_options.Resources is null && WritesAll)
         {
             Json.WriteNullValue();
             return;
@@ -265,7 +305,7 @@ public sealed class SceneWriter
     private void Numbers(ReadOnlySpan<float> numbers)
     {
         Json.WriteStartArray();
-        foreach (var number in numbers) Json.WriteNumberValue(number);
+        foreach (var number in numbers) Number(number);
         Json.WriteEndArray();
     }
 }

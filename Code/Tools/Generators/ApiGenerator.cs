@@ -594,7 +594,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
 
     private static bool IsHint(INamedTypeSymbol type)
     {
-        if (type.ContainingNamespace?.ToDisplayString() == DesignerNamespace) return true;
+        if (type.ContainingNamespace?.ToDisplayString() == DesignerNamespace || type.ToDisplayString() == FormerNames.AttributeName) return true;
         for (var level = type.BaseType; level != null; level = level.BaseType)
             if (level.ToDisplayString() == FieldHintName) return true;
         return false;
