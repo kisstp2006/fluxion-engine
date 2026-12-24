@@ -239,6 +239,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         Sync();
         Physics.Step(seconds);
         AfterStep();
+        CarryAfterStep();
         UpdateAreas();
         UpdateRayCasts();
     }
