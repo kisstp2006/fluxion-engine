@@ -3,7 +3,8 @@
 // the input with its actions, and the application's frame on the headless platform;
 // then the tree, and a scene of scripted entities read with the frame that starts them,
 // and written.
-// dotnet publish -c Release, then run the exe pinned to one core.
+// dotnet publish -c Release, then run the exe pinned to one core. "follow" for
+// the components followed alone.
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
@@ -14,6 +15,9 @@ const int SystemCount = 50, MessagesPerFrame = 1000, WarmUpFrames = 1000, Measur
 const int ActionCount = 32, EventsPerFrame = 4;
 const int ScriptCount = 10000, ScriptWarmUpFrames = 100, ScriptFrames = 500;
 const float FrameSeconds = 1f / 60f;
+
+FollowBench.Run();
+if (args is ["follow"]) return;
 
 double BestNanosecondsPerFrame(GameWorld world, int warmUpFrames = WarmUpFrames, int measuredFrames = MeasuredFrames)
 {
