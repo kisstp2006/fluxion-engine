@@ -62,7 +62,7 @@ public static class ProjectTemplate
         "sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked " +
         "unsafe ushort using virtual void volatile while global var dynamic Program MainState GameApplication GameApplicationOptions GameState " +
         // A namespace of one of these names hides the type or namespace the game's own files mean.
-        "GameAssets Entity Console System Fluxion"
+        "GameAssets Entity Script Console System Fluxion"
         ).Split(' '), StringComparer.Ordinal);
     private static readonly HashSet<string> DeviceNames = new(
         "CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9 LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9".Split(' '),
@@ -96,7 +96,6 @@ public static class ProjectTemplate
         if (!Path.IsPathRooted(engine)) engine = "$(MSBuildThisFileDirectory)" + engine;
         var projects = catalog.SolutionProjects(enabled).Select(path =>
             new XElement("Project", new XAttribute("Path", Path.GetRelativePath(folder, path).Replace('\\', '/'))));
-        var hasState = !File.Exists(Path.Combine(starter.Folder, GameFolder, "Program.cs.tpl"));
         var tokens = new Dictionary<string, string>
         {
             ["Namespace"] = name,
@@ -106,7 +105,6 @@ public static class ProjectTemplate
             ["EngineProjects"] = string.Join("\n    ", projects),
             ["SceneHeader"] = Scene.Header,
             ["SceneVersion"] = Scene.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            ["StartsWith"] = hasState ? "`Game/MainState.cs` is the first game state." : "It opens the main scene, and the scripts in `Game` are on the things of the scenes.",
             ["Controls"] = starter.Controls,
             ["ControlsLiteral"] = JsonValue.Create(starter.Controls)!.ToJsonString(Json),
         };
@@ -147,8 +145,7 @@ public static class ProjectTemplate
                 }
             }
         }
-        // A template whose Program.cs only opens the main scene has no first state.
-        string[] gameFiles = starter.Application ? [] : hasState ? [GameFolder + "/MainState.cs", MainScenePath] : [MainScenePath];
+        string[] gameFiles = starter.Application ? [] : [MainScenePath];
         foreach (var required in (string[])[name + ".slnx", "Directory.Build.props", GameProject, GameFolder + "/Program.cs",
                                            PluginsProject, .. gameFiles])
             if (!files.ContainsKey(required)) throw new InvalidDataException($"Template '{starter.Id}' is missing {required}.");
@@ -159,11 +156,10 @@ public static class ProjectTemplate
             WriteText(path + AssetDatabase.UidExtension, id);
             return id;
         }
-        foreach (var path in files.Keys.Where(p => p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
+        // Those a scene names have one wherever they are, as a scene that others are made of.
+        foreach (var path in files.Keys.Where(p => (p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || ids.ContainsKey(p))
                  && !p.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToArray())
             if (!files.ContainsKey(path + AssetDatabase.UidExtension)) AddId(path);
-        // A scene that another has instances of is named by its UUID too.
-        foreach (var path in ids.Keys.Where(path => files.ContainsKey(path) && !files.ContainsKey(path + AssetDatabase.UidExtension)).ToArray()) AddId(path);
         var application = new JsonObject { ["name"] = title };
         if (!starter.Application) application["main_scene"] = AddId(MainScenePath);
         var project = new JsonObject
