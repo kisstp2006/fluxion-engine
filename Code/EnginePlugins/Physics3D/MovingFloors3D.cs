@@ -92,10 +92,12 @@ public sealed partial class PhysicsWorld3D
         return seconds > 0 ? ride.Carried / seconds : Vector3.Zero;
     }
 
-    /// <summary>Keeps what the character stands on after its move, or that it stands on nothing.</summary>
-    private void Stand(EntityId character, EntityId floor)
+    /// <summary>Keeps what the character stands on after its move, or that it stands on nothing. How far the floor has
+    /// carried it is counted from its last move of its own (<paramref name="moving"/>).</summary>
+    private void Stand(EntityId character, EntityId floor, bool moving)
     {
-        if (!floor.IsNone && PlaceOfFloor(floor) is { } placed) _rides[character] = new Ride { Floor = floor, Placed = placed };
+        var carried = !moving && _rides.TryGetValue(character, out var ride) ? ride.Carried : Vector3.Zero;
+        if (!floor.IsNone && PlaceOfFloor(floor) is { } placed) _rides[character] = new Ride { Floor = floor, Placed = placed, Carried = carried };
         else _rides.Remove(character);
     }
 

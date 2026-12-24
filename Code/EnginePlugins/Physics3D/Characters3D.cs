@@ -13,7 +13,8 @@ namespace Fluxion.Plugins.Physics3D;
 /// as many as <see cref="CharacterBody3D.MaxSlides"/> pieces, each stopping <see cref="CharacterBody3D.SafeMargin"/>
 /// short of what it meets; what it met is a floor, a wall or a ceiling by how it faces the up direction; it stays put
 /// on a slope, keeps to the floor walking off the top of one or down a step, walks up kerbs and stairs, and is carried by
-/// a floor that moves. Before it moves, a body something pushed into is put back out.</summary>
+/// a floor that moves. Before it moves, a body something pushed into is put back out. It goes through what it has a
+/// collision exception with.</summary>
 public sealed partial class PhysicsWorld3D
 {
     private const int MostOverlaps = 16;
@@ -26,6 +27,13 @@ public sealed partial class PhysicsWorld3D
     private const float FloorTolerance = 0.01f;
     /// <summary>How little a lift may be, of the step height, before a step up is given up.</summary>
     private const float LeastLift = 0.25f;
+
+    /// <summary>How finely a way past an excepted body is searched: of the character's thickness a piece, a hull's taken
+    /// for the least, in metres, and how often the piece where it meets something is halved.</summary>
+    private const float SearchedPiece = 0.5f, ThinHull = 0.1f;
+    private const int SearchedHalvings = 10;
+    /// <summary>How squarely a move must go into what it touches to be stopped by it, as the cosine of the angle.</summary>
+    private const float LeastInto = 1e-3f;
 
     private enum Facing : byte { Floor, Wall, Ceiling }
 
@@ -69,7 +77,16 @@ public sealed partial class PhysicsWorld3D
 
     /// <summary>Moves <paramref name="character"/> by its velocity for this step, sliding along what it meets, and says
     /// what it stands on. Whether anything stopped it.</summary>
-    public bool MoveAndSlide(EntityId character)
+    public bool MoveAndSlide(EntityId character) => Slide(character, null);
+
+    /// <summary>Moves <paramref name="character"/> by <paramref name="motion"/> as <see cref="MoveAndSlide"/> does, sliding,
+    /// stepping up and keeping to the floor, beside its own velocity, which stays as it is: for a step an animation makes, or
+    /// a player walking about their room. What it meets is added to its <see cref="SlideCollisions"/>. Whether anything
+    /// stopped it.</summary>
+    public bool SlideBy(EntityId character, Vector3 motion) => Slide(character, motion);
+
+    /// <summary>A character's move: by its velocity for this step, or by <paramref name="given"/> beside it.</summary>
+    private bool Slide(EntityId character, Vector3? given)
     {
         ref var held = ref CharacterOf(character);
         var state = held;
@@ -81,10 +98,10 @@ public sealed partial class PhysicsWorld3D
         var result = state;
         result.OnFloor = result.OnWall = result.OnCeiling = false;
         result.FloorNormal = result.WallNormal = Vector3.Zero;
-        var motion = state.Velocity * World.Time.Delta;
+        var motion = given ?? state.Velocity * World.Time.Delta;
         var collided = false;
         var slides = (int)Math.Max(state.MaxSlides, 1u);
-        var met = SlidesOf(character, slides);
+        var met = SlidesOf(character, slides, keep: given is not null);
         for (var slide = 0; slide < slides; slide++)
         {
             if (motion.LengthSquared() < LeastMotion) break;
@@ -144,7 +161,13 @@ public sealed partial class PhysicsWorld3D
         }
         // Up a step, it is on a floor it has not met yet.
         if (result.OnFloor && floor.IsNone && Cast(mover, -up * (2 * state.SafeMargin)) is { } stood) floor = EntityOf(stood.Shape);
-        Stand(character, floor);
+        Stand(character, floor, moving: given is null);
+        if (given is not null)
+        {
+            result.Velocity = state.Velocity;
+            result.OnWall |= state.OnWall;
+            floorVelocity = state.FloorVelocity;
+        }
         result.Floor = floor;
         result.FloorVelocity = result.OnFloor ? floorVelocity : Vector3.Zero;
         // Jumped or walked off a floor that moves: on with its speed.
@@ -162,9 +185,9 @@ public sealed partial class PhysicsWorld3D
         return ref state;
     }
 
-    /// <summary>The character's list of what its slide met, emptied, with room for every slide: the first thing it
+    /// <summary>The character's list of what its slide met, emptied unless <paramref name="keep"/>, with room for every slide: the first thing it
     /// meets takes no memory.</summary>
-    private List<Collision3D> SlidesOf(EntityId character, int slides)
+    private List<Collision3D> SlidesOf(EntityId character, int slides, bool keep)
     {
         if (++_slideSweep == 0)
         {
@@ -176,8 +199,8 @@ public sealed partial class PhysicsWorld3D
         }
         ref var met = ref CollectionsMarshal.GetValueRefOrAddDefault(_slides, character, out _);
         met ??= new List<Collision3D>(slides);
-        met.Clear();
-        met.EnsureCapacity(slides);
+        if (!keep) met.Clear();
+        met.EnsureCapacity(met.Count + slides);
         return met;
     }
 
@@ -221,10 +244,65 @@ public sealed partial class PhysicsWorld3D
         {
             var (geometry, offset, mask) = mover.Shapes[index];
             var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
-            if (!Physics.CastShape(geometry, ShapePlaced(mover, offset), motion, out var hit, filter) || hit.InitiallyOverlapping) continue;
+            if (!Physics.CastShape(geometry, ShapePlaced(mover, offset), motion, out var hit, filter)) continue;
+            if (IsExcepted(mover.Entity, hit.Shape))
+            {
+                // The one it goes through hides what is past it.
+                if (SearchPast(mover, index, motion) is not { } past) continue;
+                hit = past;
+            }
+            if (hit.InitiallyOverlapping) continue;
             if (best is not { } found || hit.Fraction < found.Fraction) best = hit;
         }
         return best;
+    }
+
+    /// <summary>Whether a shape is of something the character has a collision exception with.</summary>
+    private bool IsExcepted(EntityId character, Shape shape) =>
+        _exceptions.Count > 0 && ObjectOf(EntityOf(shape)) is { IsNone: false } other && _exceptions.ContainsKey(EntityPair.Of(character, other));
+
+    /// <summary>The first thing one of the body's shapes meets along <paramref name="motion"/> that it has no exception with,
+    /// found by asking what it is in at places along the way.</summary>
+    private ShapeHit? SearchPast(in Mover mover, int index, Vector3 motion)
+    {
+        var length = motion.Length();
+        if (length < LeastStep) return null;
+        var placed = ShapePlaced(mover, mover.Shapes[index].Offset);
+        var pieces = (int)MathF.Ceiling(length / MathF.Max(ThicknessOf(mover.Shapes[index].Geometry) * SearchedPiece, LeastStep));
+        var free = 0f;
+        for (var piece = 0; piece <= pieces; piece++)
+        {
+            var reached = (float)piece / pieces;
+            if (InTheWay(mover, index, placed, motion, reached) is not { } found) { free = reached; continue; }
+            for (var halving = 0; halving < SearchedHalvings && reached > free; halving++)
+            {
+                var middle = (free + reached) / 2;
+                if (InTheWay(mover, index, placed, motion, middle) is { } nearer) (reached, found) = (middle, nearer);
+                else free = middle;
+            }
+            return new ShapeHit { Shape = found.Shape, Body = found.Body, Point = found.Point, Normal = found.Normal, Fraction = free };
+        }
+        return null;
+    }
+
+    /// <summary>How thin a shape is, from its middle out: a hull is taken for a thin one.</summary>
+    private static float ThicknessOf(in Geometry geometry) => geometry.Type switch
+    {
+        GeometryType.Sphere => geometry.Radius,
+        GeometryType.Box => MathF.Min(geometry.Half.X, MathF.Min(geometry.Half.Y, geometry.Half.Z)),
+        GeometryType.Capsule or GeometryType.Cylinder => geometry.RoundRadius,
+        _ => ThinHull,
+    };
+
+    /// <summary>What a shape of the body goes into with <paramref name="fraction"/> of its motion made.</summary>
+    private Penetration? InTheWay(in Mover mover, int index, in PhysicsTransform placed, Vector3 motion, float fraction)
+    {
+        var (geometry, _, mask) = mover.Shapes[index];
+        Span<Penetration> found = stackalloc Penetration[MostOverlaps];
+        var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
+        foreach (var solid in Physics.Penetrations(geometry, placed with { Position = placed.Position + motion * fraction }, found, filter))
+            if (Vector3.Dot(solid.Normal, motion) < -LeastInto * motion.Length() && !IsExcepted(mover.Entity, solid.Shape)) return solid;
+        return null;
     }
 
     /// <summary>Pushes the body out of whatever it is nearer than its margin: the deepest first, a few times over.</summary>
@@ -240,7 +318,7 @@ public sealed partial class PhysicsWorld3D
                 var (geometry, offset, mask) = mover.Shapes[index];
                 var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
                 foreach (var pushed in Physics.Penetrations(geometry, ShapePlaced(mover, offset), found, filter))
-                    if (deepest is not { } held || pushed.Depth > held.Depth) deepest = pushed;
+                    if ((deepest is not { } held || pushed.Depth > held.Depth) && !IsExcepted(mover.Entity, pushed.Shape)) deepest = pushed;
             }
             if (deepest is not { } outward || outward.Depth <= tolerance + mover.Margin * 0.5f) return;
             MoveBy(ref mover, outward.Normal * (outward.Depth - mover.Margin * 0.5f));

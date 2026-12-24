@@ -31,6 +31,11 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
     [ScriptApi]
     public float Vignette { get; set; }
 
+    /// <summary>How black the whole view is, from 0 for none to 1 for nothing seen: for a head in a wall, or a cut from one
+    /// place to another. An <c>XrLocomotion3D</c> with a body sets it.</summary>
+    [ScriptApi]
+    public float Fade { get; set; }
+
     /// <summary>Whether something else draws the player's hands, an avatar say, so that the bare ones are not.</summary>
     public bool HandsDrawn { get; set; }
 
@@ -42,7 +47,10 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
     internal XrFloor FloorWanted;
 
     /// <summary>How high the player's own floor is in the world with the play space at <paramref name="origin"/>.</summary>
-    internal float FloorIn(in Transform3D origin) => origin.Position.Y - (FloorWanted == XrFloor.Seated ? XrHeadset.GuessedEyeHeight : 0);
+    internal float FloorIn(in Transform3D origin) => origin.Position.Y - FloorBelow * origin.Scale.Y;
+
+    /// <summary>How far below the play space's origin the player's own floor is, in the play space.</summary>
+    internal float FloorBelow => FloorWanted == XrFloor.Seated ? XrHeadset.GuessedEyeHeight : 0;
 
     internal bool RecenterWanted;
 

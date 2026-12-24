@@ -5,7 +5,8 @@
 uniform Vignette : 0 {
     // The tangents of the angles to the picture's left, right, top and bottom.
     vec4 lens;
-    // The tangents of the angles where the dark begins and where it is full, and how dark it is there.
+    // The tangents of the angles where the dark begins and where it is full, how dark it is there, and how
+    // dark all of the picture is at the least.
     vec4 opening;
 }
 
@@ -19,5 +20,5 @@ vertex {
 
 fragment {
     vec2 way = vec2(mix(lens.x, lens.y, place.x), mix(lens.w, lens.z, place.y));
-    target = vec4(0.0, 0.0, 0.0, smoothstep(opening.x, opening.y, length(way)) * opening.z);
+    target = vec4(0.0, 0.0, 0.0, max(smoothstep(opening.x, opening.y, length(way)) * opening.z, opening.w));
 }
