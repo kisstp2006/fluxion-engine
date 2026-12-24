@@ -193,6 +193,11 @@ public static class ScriptTypes
     private static readonly List<ScriptType> Named = [];
     private static readonly FormerNames<ScriptType> ByFormerName = new();
     private static ScriptType[] _all = [];
+    private static int _changes;
+
+    /// <summary>Counts up each time a type comes or goes, as when a game's code is loaded again: whoever keeps types found by
+    /// their names finds them again then.</summary>
+    internal static int Changes => Volatile.Read(ref _changes);
 
     public static void Add(ScriptType type)
     {
@@ -208,6 +213,7 @@ public static class ScriptTypes
                 ByFormerName.Add(type.Name, type.Hints, type.Type, type);
             }
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
+            _changes++;
         }
         LoadedCode.WhenAnyUnloaded(type.Type, Forget);
     }
@@ -226,6 +232,7 @@ public static class ScriptTypes
                 ByFormerName.Add(type.Name, type.Hints, type.Type, type);
             }
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
+            _changes++;
         }
     }
 
