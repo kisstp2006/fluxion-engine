@@ -12,8 +12,23 @@ public sealed class Scene2D : WorldModule
     /// <summary>The service the world's 2D things are drawn from; null in a world no <see cref="Graphics2D"/> made.</summary>
     public Graphics2D? Library { get; internal set; }
 
-    /// <summary>What the picture is cleared to before the world is drawn: null is the application's.</summary>
+    /// <summary>What the picture is cleared to by code, over the scene's <see cref="Background2D"/>: null leaves it to that.</summary>
     public Color? ClearColor { get; set; }
+
+    /// <summary>What is seen where nothing is drawn: <see cref="ClearColor"/> while code sets one, or else what the world's
+    /// <see cref="Background2D"/> says; null for neither.</summary>
+    public Color? Background
+    {
+        get
+        {
+            if (ClearColor is { } set) return set;
+            Background2D? shown = null;
+            foreach (var chunk in World.Entities.Query<Background2D>())
+                foreach (ref readonly var background in chunk.Column<Background2D>(0))
+                    if (shown is not { } other || background.Priority > other.Priority) shown = background;
+            return shown?.Color;
+        }
+    }
 
     /// <summary>The picture the world is drawn into, in pixels.</summary>
     public uint Width { get; internal set; } = 1;
