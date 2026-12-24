@@ -138,13 +138,16 @@ void BuildsRead()
         C:\Meadow\Game\Guard.cs(12,9): error CS0103: The name 'Helth' does not exist in the current context [C:\Meadow\Game\Game.csproj]
         C:\Meadow\Game\Door.cs(3,1,3,9): warning FXCORE004: Door.Key is left out of scenes [C:\Meadow\Game\Game.csproj]
         C:\Meadow\Plugins\Plugins.csproj : error MSB4025: The project file could not be loaded.
+        C:\Meadow\Directory.Build.props : error : The engine is not there. [C:\Meadow\Game\Game.csproj]
         """;
     var failed = ProjectBuild.Read(@"C:\Meadow\Game\Game.csproj", Output, succeeded: false);
-    Check(!failed.Succeeded && failed.Diagnostics.Count == 3, "a failed build: each diagnostic once");
+    Check(!failed.Succeeded && failed.Diagnostics.Count == 4, "a failed build: each diagnostic once");
     Check(failed.Diagnostics[0] is { Severity: Severity.Error, File: @"C:\Meadow\Game\Guard.cs", Line: 12, Column: 9, Code: 103 }
           && failed.Diagnostics[0].Message == "CS0103: The name 'Helth' does not exist in the current context", "an error with its file, line, column and code");
     Check(failed.Diagnostics[1] is { Severity: Severity.Warning, Line: 3, Column: 1, Code: 4 }, "a warning, its span's start");
     Check(failed.Diagnostics[2] is { Severity: Severity.Error, File: @"C:\Meadow\Plugins\Plugins.csproj", Line: 0, Code: 4025 }, "an error of no line");
+    Check(failed.Diagnostics[3] is { Severity: Severity.Error, File: @"C:\Meadow\Directory.Build.props", Message: "The engine is not there.", Code: 0 }, "an error of no code, as a check in a project file gives");
+    Check(ProjectBuild.Read(@"C:\Meadow\Game\Game.csproj", "  Restoring\nOut of memory\n\n", succeeded: false).Diagnostics is [{ Severity: Severity.Error } unsaid] && unsaid.Message.EndsWith("Out of memory"), "a build that says no error: what it said last");
     const string Both = """
           Plugins -> C:\Meadow\Plugins\bin\Debug\net10.0\Meadow.Plugins.dll
           Game -> C:\Meadow\Game\bin\Debug\net10.0\Meadow.dll
