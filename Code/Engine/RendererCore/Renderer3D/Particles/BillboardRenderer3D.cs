@@ -207,27 +207,32 @@ internal sealed class BillboardRenderer3D : IDisposable
                 face.Upload();
                 var depth = label.NoDepthTest ? DepthWay.None : DepthWay.Tested;
                 var pipeline = PipelineOf(SpriteBlend.Alpha, depth);
-                if (OutOfView(_planes, whole)) continue;
                 var texel = 1f / face.Side;
                 // The lines are laid out from where they are aligned to: the words' left, middle or right.
                 var from = laid.Width * label.Alignment switch { TextAlignment.Center => Half, TextAlignment.Right => 1, _ => 0 };
+                if (OutOfView(_planes, PartOf(whole, laid, from, laid.LettersFrom, laid.LettersTo))) continue;
                 var tint = label.Color.Linear;
                 var first = _quadCount;
                 foreach (var glyph in laid.Glyphs)
-                {
-                    var left = (glyph.X + from) / laid.Width;
-                    var right = (glyph.X + glyph.Width + from) / laid.Width;
-                    var top = 1 - glyph.Y / laid.Height;
-                    var bottom = 1 - (glyph.Y + glyph.Height) / laid.Height;
-                    var part = new Corners(whole.Corner + whole.Across * left + whole.Rise * bottom, whole.Across * (right - left), whole.Rise * (top - bottom));
-                    AddQuad(part, GlyphCode, 0, SpriteBlend.Alpha, new Vector4(glyph.U0 * texel, glyph.V0 * texel, glyph.U1 * texel, glyph.V1 * texel), tint);
-                }
+                    AddQuad(PartOf(whole, laid, from, glyph.From, glyph.To), GlyphCode, 0, SpriteBlend.Alpha,
+                        new Vector4(glyph.U0 * texel, glyph.V0 * texel, glyph.U1 * texel, glyph.V1 * texel), tint);
                 AddBatch(new Batch
                 {
                     First = first, Count = _quadCount - first, Own = face.Texture, Pipeline = pipeline, Depth = depth, Along = AlongOf(depthRow, whole),
                 });
             }
         }
+    }
+
+    /// <summary>The corners of a part of a label, from its left top to its right bottom as it was laid out, in
+    /// <paramref name="whole"/>, the box of its lines, which start <paramref name="from"/> before their origin.</summary>
+    private static Corners PartOf(in Corners whole, LaidText laid, float from, Vector2 leftTop, Vector2 rightBottom)
+    {
+        var left = (leftTop.X + from) / laid.Width;
+        var right = (rightBottom.X + from) / laid.Width;
+        var top = 1 - leftTop.Y / laid.Height;
+        var bottom = 1 - rightBottom.Y / laid.Height;
+        return new Corners(whole.Corner + whole.Across * left + whole.Rise * bottom, whole.Across * (right - left), whole.Rise * (top - bottom));
     }
 
     /// <summary>The label's layout, made again where its text or how it is laid out changed.</summary>
