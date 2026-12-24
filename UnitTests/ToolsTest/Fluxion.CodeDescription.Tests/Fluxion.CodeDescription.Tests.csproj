@@ -20,6 +20,7 @@
     <ProjectReference Include="../../../Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Ragdoll/Fluxion.RagdollPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Subtitles/Fluxion.Subtitles.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/XRBody/Fluxion.XRBodyPlugin.csproj" />

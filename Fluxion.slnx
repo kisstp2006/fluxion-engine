@@ -15,6 +15,7 @@
     <Project Path="Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
     <Project Path="Code/EnginePlugins/Ragdoll/Fluxion.RagdollPlugin.csproj" />
     <Project Path="Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+    <Project Path="Code/EnginePlugins/Subtitles/Fluxion.Subtitles.csproj" />
     <Project Path="Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
     <Project Path="Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
     <Project Path="Code/EnginePlugins/XRBody/Fluxion.XRBodyPlugin.csproj" />
@@ -63,6 +64,7 @@
     <Project Path="UnitTests/EnginePluginsTest/Physics3D/Fluxion.Physics3DPlugin.Tests/Fluxion.Physics3DPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Ragdoll/Fluxion.RagdollPlugin.Tests/Fluxion.RagdollPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Scripting/Fluxion.ScriptingPlugin.Tests/Fluxion.ScriptingPlugin.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/Subtitles/Fluxion.Subtitles.Tests/Fluxion.Subtitles.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests/Fluxion.Interface.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/XR/Fluxion.XRPlugin.Tests/Fluxion.XRPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Csg/Fluxion.CsgPlugin.Tests/Fluxion.CsgPlugin.Tests.csproj" />
