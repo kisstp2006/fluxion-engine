@@ -17,9 +17,9 @@ internal readonly struct SceneRewriter(string newLine)
     private const char LineBreak = '\n', CarriageReturn = '\r';
 
     /// <summary>The order the engine writes an entity in, where a new part finds its place: the components stand together
-    /// behind the last of these, and the scripts behind them.</summary>
-    private static readonly string[] FirstParts = [SceneSyntax.Uuid, SceneSyntax.Parent, SceneSyntax.Name, "enabled", "groups", SceneSyntax.Instance, "removed"];
-    private const string LastPart = "scripts";
+    /// behind the last of these, and then the scripts and the changes inside an instance.</summary>
+    private static readonly string[] FirstParts = [SceneSyntax.Uuid, SceneSyntax.Parent, SceneSyntax.Name, "enabled", "groups", SceneSyntax.Instance, SceneSyntax.Removed, SceneSyntax.RemovedGroups];
+    private static readonly string[] LastParts = [SceneSyntax.Scripts, SceneSyntax.Changes];
 
     private readonly byte[] _newLine = Encoding.UTF8.GetBytes(newLine);
 
@@ -167,7 +167,7 @@ internal readonly struct SceneRewriter(string newLine)
         static int RankOf(string name)
         {
             var first = Array.IndexOf(FirstParts, name);
-            return first >= 0 ? first : FirstParts.Length + (name == LastPart ? 1 : 0);
+            return first >= 0 ? first : FirstParts.Length + 1 + Array.IndexOf(LastParts, name);
         }
     }
 

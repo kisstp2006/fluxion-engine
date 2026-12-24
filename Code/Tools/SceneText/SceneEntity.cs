@@ -35,6 +35,18 @@ public sealed class SceneEntity
         SceneSyntax.ItemsAt(_text.Span, Read().Start)!.All.Select(item => item.Name).Distinct()
             .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance));
 
+    /// <summary>What the scene changes in the parts of the instance this is, in the file's order.</summary>
+    public IReadOnlyList<SceneChange> Changes
+    {
+        get
+        {
+            var found = new List<SceneChange>();
+            if (!SceneSyntax.TryFind(_text.Span, Start, [SceneSyntax.Changes], out var list) || SceneSyntax.ItemsAt(_text.Span, list.ValueStart) is not { IsList: true } items) return found;
+            foreach (var item in items.All) found.Add(SceneChange.Read(_text.Span, item.ValueStart));
+            return found;
+        }
+    }
+
     /// <summary>The value at a path such as <c>SpotLight3D/intensity</c> or <c>scripts/0/Health</c>, as the file has it;
     /// null when it is not written there.</summary>
     public string? Json(string path) =>

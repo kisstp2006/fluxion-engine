@@ -55,6 +55,8 @@ public abstract class SceneComponent(string name, Type type)
     internal abstract void Write(SceneWriter writer, EntityId entity, bool disabled);
     /// <summary>Writes every field at its default, as an object.</summary>
     internal abstract void WriteDefaults(SceneWriter writer);
+    /// <summary>Writes every field of the entity's and whether it is switched on, as an object.</summary>
+    internal abstract void WriteAll(SceneWriter writer, EntityId entity);
     internal abstract void Remove(Ecs.World world, EntityId entity);
 }
 
@@ -104,7 +106,9 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
         {
             if (!reader.ListsProblems)
             {
+                var start = json.TokenStartIndex;
                 if (!ReadField(reader, entity, ref json, ref value, ref on)) json.Skip();
+                if (reader.HasSeenLinks) reader.KeepLink(entity, Name, null, start, in json);
                 continue;
             }
             var field = json;
@@ -148,13 +152,26 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
 
     internal override void WriteDefaults(SceneWriter writer)
     {
-        // The writer leaves out what holds its default, so it is given defaults that are other in every byte.
-        var other = _defaults;
-        foreach (ref var part in MemoryMarshal.AsBytes(new Span<T>(ref other))) part = (byte)~part;
         writer.Json.WriteStartObject();
-        write(writer, in _defaults, in other);
-        SceneComponentMembers<T>.Write?.Invoke(writer, EntityId.None);
+        WriteEvery(writer, EntityId.None, in _defaults);
         writer.Json.WriteEndObject();
+    }
+
+    internal override void WriteAll(SceneWriter writer, EntityId entity)
+    {
+        writer.Json.WriteStartObject();
+        writer.Json.WriteBoolean(EnabledKey, !writer.World.Entities.IsDisabled<T>(entity));
+        WriteEvery(writer, entity, in writer.World.Entities.FindEvenDisabled<T>(entity));
+        writer.Json.WriteEndObject();
+    }
+
+    private void WriteEvery(SceneWriter writer, EntityId entity, in T value)
+    {
+        // The writer leaves out what holds its default, so it is given defaults that are other in every byte.
+        var other = value;
+        foreach (ref var part in MemoryMarshal.AsBytes(new Span<T>(ref other))) part = (byte)~part;
+        write(writer, in value, in other);
+        SceneComponentMembers<T>.Write?.Invoke(writer, entity);
     }
 
     internal override void Remove(Ecs.World world, EntityId entity)

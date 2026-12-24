@@ -53,7 +53,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
 
     /// <summary>Reads a scene into the state's world, its resources loaded by the application: the roots it made.</summary>
     public IReadOnlyList<Entity> LoadScene(string path, Entity parent = default) =>
-        Scene.Load(World, Application.Files, path, Application.Resources, parent.IsNone ? default : parent.Id);
+        Scene.Load(World, Application.Files.ReadBytes(path), Scenes.SceneLoading.OptionsOf(Application.Files, Application.Resources, parent.IsNone ? default : parent.Id, Application.SceneReadiers), path);
 
     /// <summary>Reads a scene and the files it names in the background, and opens it in the state's world once all are here
     /// and on the graphics card: for a loading screen, which goes on drawing. A state left before that never opens it.

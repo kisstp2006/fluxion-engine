@@ -71,7 +71,9 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         return files.TryReadBytes(folder + relative, out var bytes) ? bytes : null;
     }
 
-    protected override ModelResource Create(ModelResource decoded, string path)
+    protected override ModelResource Create(ModelResource decoded, string path) => decoded.Parts.While(resources, () => Kept(decoded, path));
+
+    private ModelResource Kept(ModelResource decoded, string path)
     {
         if (files.Assets.TryFindId(path, out var owner)) decoded.AddPartsTo(files.Assets, owner);
         if (animated) decoded.Rig.AddTo(resources, path, decoded);
@@ -108,11 +110,11 @@ public sealed class ModelImports : GameService
     }
 
     /// <summary>A model as a scene's entity names it for its instance.</summary>
-    private static Entity Instance(GameWorld world, ResourceManager resources, string path)
+    private static IEnumerable<float> Instance(GameWorld world, ResourceManager resources, string path, Entity root)
     {
         var handle = resources.Load<ModelResource>(path);
-        return resources.Get(handle) is { } model ? ModelScenes.Spawn(world, model, Path.GetFileNameWithoutExtension(resources.PathOf(handle)!))
-            : throw new InvalidOperationException(resources.ErrorOf(handle));
+        var model = resources.Get(handle) ?? throw new InvalidOperationException(resources.ErrorOf(handle));
+        return ModelScenes.Fill(world, model, root, Path.GetFileNameWithoutExtension(resources.PathOf(handle)!));
     }
 
     /// <summary>The triangles of a model's mesh, by the part's id.</summary>

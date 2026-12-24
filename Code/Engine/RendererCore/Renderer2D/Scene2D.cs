@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -43,7 +44,23 @@ public sealed class Scene2D : WorldModule
 
     private Transforms2D _transforms = null!;
 
-    protected override void Initialize() => _transforms = World.ModuleOrAdd<Transforms2D>();
+    protected override void Initialize()
+    {
+        _transforms = World.ModuleOrAdd<Transforms2D>();
+        var seen = World.ModuleOrAdd<Viewpoint2D>();
+        seen.Source = (out Vector2 middle) =>
+        {
+            var found = TryFindCamera(out _, out var lens, out var placed);
+            middle = found ? lens.Target(placed) : default;
+            return found;
+        };
+        seen.Places = (EntityId entity, out Vector2 position, out float rotation, out Vector2 scale) =>
+        {
+            var found = _transforms.TryWorldTransform(entity, out var placed);
+            (position, rotation, scale) = (new(placed.X, placed.Y), placed.Rotation, new(placed.ScaleX, placed.ScaleY));
+            return found;
+        };
+    }
 
     /// <summary>The active camera with the highest priority, placed where it is in the world; false for none, and the
     /// world is then drawn in pixels from the top left.</summary>
