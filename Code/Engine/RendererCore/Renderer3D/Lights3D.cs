@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
@@ -22,9 +23,9 @@ public struct DirectionalLight3D
     public const float NoonIlluminance = 100_000;
     public Color Color = Color.White;
     /// <summary>Lux on a surface facing it: about 100 000 for the sun at noon, 10 000 for an overcast day.</summary>
-    public float Illuminance = NoonIlluminance;
+    [Unit("lx")] public float Illuminance = NoonIlluminance;
     /// <summary>How wide it looks across, in radians: the sun is about half a degree.</summary>
-    public float AngularSize = 0.00935f;
+    [Unit("°")] public float AngularSize = 0.00935f;
     /// <summary>How much of its light a surface gives back as a gloss: one as the surface's roughness and metal say.</summary>
     public float Specular = 1;
     /// <summary>How much dust in the air it shows in the fog, its own beyond the fog's: as many times
@@ -51,19 +52,19 @@ public struct PointLight3D
 {
     public Color Color = Color.White;
     /// <summary>800 lumens is a 60 W incandescent bulb's.</summary>
-    public float Intensity = 800;
+    [Unit("lm")] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
     /// <summary>How far it reaches, in metres: it fades to nothing on the way, as light does.</summary>
-    public float Range = 10;
+    [Unit("m")] public float Range = 10;
     /// <summary>The bulb's radius, in metres: its gloss on a smooth surface is as wide.</summary>
-    public float Radius = 0.02f;
+    [Unit("m")] public float Radius = 0.02f;
     public float Specular = 1;
     public Handle<IesProfile> Profile;
     public Handle<Picture> Cookie;
     /// <summary>Whether it fades out as the camera moves away from it.</summary>
     public bool DistanceFade;
-    public float DistanceFadeBegin = 40;
-    public float DistanceFadeLength = 10;
+    [Unit("m")] public float DistanceFadeBegin = 40;
+    [Unit("m")] public float DistanceFadeLength = 10;
     /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
     public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
@@ -82,20 +83,20 @@ public struct PointLight3D
 public struct SpotLight3D
 {
     public Color Color = Color.White;
-    public float Intensity = 800;
+    [Unit("lm")] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
-    public float Range = 10;
-    public float Radius = 0.02f;
+    [Unit("m")] public float Range = 10;
+    [Unit("m")] public float Radius = 0.02f;
     public float Specular = 1;
     /// <summary>From the middle of the cone to its edge, in radians.</summary>
-    public float Angle = MathF.PI / 4;
+    [Unit("°"), Range(0, MathF.PI / 2)] public float Angle = MathF.PI / 4;
     /// <summary>How much of the cone, from its edge in, it softens over: nought a hard edge, one all of it.</summary>
-    public float Blend = 0.15f;
+    [Range(0, 1)] public float Blend = 0.15f;
     public Handle<IesProfile> Profile;
     public Handle<Picture> Cookie;
     public bool DistanceFade;
-    public float DistanceFadeBegin = 40;
-    public float DistanceFadeLength = 10;
+    [Unit("m")] public float DistanceFadeBegin = 40;
+    [Unit("m")] public float DistanceFadeLength = 10;
     /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
     public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
@@ -114,17 +115,17 @@ public struct SpotLight3D
 public struct AreaLight3D
 {
     public Color Color = Color.White;
-    public float Intensity = 800;
+    [Unit("lm")] public float Intensity = 800;
     public LightUnit3D Unit = LightUnit3D.Lumens;
     public AreaShape3D Shape;
-    public float Width = 1;
-    public float Height = 1;
-    public float Range = 10;
+    [Unit("m")] public float Width = 1;
+    [Unit("m")] public float Height = 1;
+    [Unit("m")] public float Range = 10;
     public float Specular = 1;
     public Handle<Picture> Cookie;
     public bool DistanceFade;
-    public float DistanceFadeBegin = 40;
-    public float DistanceFadeLength = 10;
+    [Unit("m")] public float DistanceFadeBegin = 40;
+    [Unit("m")] public float DistanceFadeLength = 10;
     /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
     public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
@@ -161,7 +162,7 @@ public struct Environment3D
 {
     /// <summary>Light from everywhere, what a shadow is lit by, times <see cref="AmbientIntensity"/> nits.</summary>
     public Color AmbientColor = Color.White;
-    public float AmbientIntensity = 1000;
+    [Unit("cd/m²")] public float AmbientIntensity = 1000;
     public Tonemap3D Tonemap = Tonemap3D.AgX;
     /// <summary>Fog, thicker the further, and below <see cref="FogHeight"/> the deeper: lit by the light from everywhere
     /// and by the suns and lamps where their shadows let them reach it, in shafts.</summary>
@@ -171,30 +172,30 @@ public struct Environment3D
     /// <summary>How much of the way a metre of fog hides, everywhere.</summary>
     public float FogDensity = 0.02f;
     /// <summary>Below this height, in metres, the fog thickens by <see cref="FogHeightDensity"/> a metre further down.</summary>
-    public float FogHeight;
+    [Unit("m")] public float FogHeight;
     public float FogHeightDensity;
     /// <summary>How much more of the light the fog throws on than back, from -1 to 1: brighter looking toward a light the
     /// higher it is (Henyey and Greenstein's g).</summary>
-    public float FogAnisotropy = 0.35f;
+    [Range(-1, 1)] public float FogAnisotropy = 0.35f;
     /// <summary>How much of the light passing through it a metre of dusty air throws aside, and so hides of what is behind
     /// it, where a light of one <see cref="PointLight3D.Volumetric"/> shows its dust, with fog or without: 0.02 is
     /// mist, a room's dust a fifth of it or less.</summary>
     public float DustDensity = 0.02f;
     /// <summary>How far from the camera, in metres, the fog is worked out in cells, its shafts and lamps' glow and its
     /// volumes with it; past it the fog is reckoned as a whole, by its height alone.</summary>
-    public float FogDistance = 96;
+    [Unit("m")] public float FogDistance = 96;
     /// <summary>Glow round what is bright: <see cref="GlowIntensity"/> of the light spread wide and mixed back in its
     /// place, which keeps its sum, so that the brighter a thing is the more it glows and nothing is made brighter than
     /// the light that was there.</summary>
     public bool Glow;
-    public float GlowIntensity = 0.04f;
+    [Range(0, 1)] public float GlowIntensity = 0.04f;
     /// <summary>How far the glow spreads, from nought to one: one is the widest.</summary>
-    public float GlowSpread = 0.7f;
+    [Range(0, 1)] public float GlowSpread = 0.7f;
     /// <summary>The light graded before its tone curve: how colourful and how contrasting round middle grey (one keeps it
     /// as it is), warmer or cooler from -1 to 1, and its dark and its bright each multiplied by a colour of its own.</summary>
     public float Saturation = 1;
     public float Contrast = 1;
-    public float Temperature;
+    [Range(-1, 1)] public float Temperature;
     public Color ShadowTint = Color.White;
     public Color HighlightTint = Color.White;
 
@@ -232,13 +233,13 @@ public struct Exposure3D
 {
     public ExposureMode3D Mode;
     /// <summary>Stops brighter than the meter says.</summary>
-    public float Compensation;
+    [Unit("EV")] public float Compensation;
     /// <summary>The EV100 a <see cref="ExposureMode3D.Fixed"/> exposure is.</summary>
-    public float Ev100 = 10;
+    [Unit("EV")] public float Ev100 = 10;
     public Metering3D Metering = Metering3D.CentreWeighted;
     /// <summary>The darkest and the brightest scene automatic exposure follows, in EV100.</summary>
-    [SavedAs("minimum_ev100")] public float MinEv100 = -6;
-    [SavedAs("maximum_ev100")] public float MaxEv100 = 18;
+    [Unit("EV")] [SavedAs("minimum_ev100")] public float MinEv100 = -6;
+    [Unit("EV")] [SavedAs("maximum_ev100")] public float MaxEv100 = 18;
     /// <summary>How fast it follows the light as the scene brightens, and as it darkens: an eye's are quicker to the
     /// bright than to the dark.</summary>
     public float AdaptToBright = 3;
@@ -246,8 +247,8 @@ public struct Exposure3D
     /// <summary>Local exposure: how much of the highlights' and of the shadows' distance from middle grey is kept (one:
     /// all, as without), and how much of the detail on them.</summary>
     public bool Local = true;
-    public float HighlightContrast = 0.6f;
-    public float ShadowContrast = 0.8f;
+    [Range(0, 1)] public float HighlightContrast = 0.6f;
+    [Range(0, 1)] public float ShadowContrast = 0.8f;
     public float Detail = 1;
 
     public Exposure3D() { }

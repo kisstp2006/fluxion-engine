@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Assets;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Physics3D;
@@ -25,9 +26,9 @@ public struct RigidBody3D
 {
     [SavedAs("type")] public BodyKind3D Kind = BodyKind3D.Dynamic;
     /// <summary>Metres a second.</summary>
-    public Vector3 LinearVelocity;
+    [Unit("m/s")] public Vector3 LinearVelocity;
     /// <summary>Radians a second about each axis.</summary>
-    public Vector3 AngularVelocity;
+    [Unit("°/s")] public Vector3 AngularVelocity;
     /// <summary>How much of its speed it loses a second; below nought, the world's.</summary>
     public float LinearDamp = -1;
     /// <summary>How much of its spin it loses a second; below nought, the world's.</summary>
@@ -48,19 +49,19 @@ public struct Collider3D
 {
     public ColliderShape3D Shape;
     /// <summary>Half a box's size each way.</summary>
-    public Vector3 Extents = new(0.5f);
+    [Unit("m")] public Vector3 Extents = new(0.5f);
     /// <summary>A sphere's, a capsule's and a cylinder's.</summary>
-    public float Radius = 0.5f;
+    [Unit("m")] public float Radius = 0.5f;
     /// <summary>A capsule's from end to end, and a cylinder's, along its entity's y.</summary>
-    public float Height = 2;
+    [Unit("m")] public float Height = 2;
     /// <summary>The mesh a convex or mesh collider is made from, as <see cref="CollisionMeshes3D"/> holds it.</summary>
     public AssetId Mesh;
     /// <summary>From its entity's place, in the entity's space.</summary>
-    public Vector3 Offset;
+    [Unit("m")] public Vector3 Offset;
     public Quaternion Rotation = Quaternion.Identity;
     public float Friction = 0.6f;
-    public float Bounce;
-    public float Density = 1;
+    [Range(0, 1)] public float Bounce;
+    [Unit("kg/m³")] public float Density = 1;
     /// <summary>Pushes nothing and is still heard: its contacts begin and end.</summary>
     public bool Sensor;
     /// <summary>The layers it is on, and the layers it meets.</summary>
@@ -93,17 +94,17 @@ public struct Joint3D
     public EntityId Connected;
     public JointKind3D Kind;
     /// <summary>The joint on this entity's body.</summary>
-    public Vector3 Position;
+    [Unit("m")] public Vector3 Position;
     public Quaternion Rotation = Quaternion.Identity;
     /// <summary>The joint on the connected body, or in the world.</summary>
-    public Vector3 ConnectedPosition;
+    [Unit("m")] public Vector3 ConnectedPosition;
     public Quaternion ConnectedRotation = Quaternion.Identity;
     /// <summary>A ball's cone its x axes swing in, in radians.</summary>
     public bool LimitSwing;
-    public float Swing = MathF.PI / 4;
+    [Unit("°")] public float Swing = MathF.PI / 4;
     /// <summary>A ball's turn about x, or a hinge's about z, in radians.</summary>
     public bool LimitTwist;
-    public float TwistLower = -MathF.PI / 4, TwistUpper = MathF.PI / 4;
+    [Unit("°")] public float TwistLower = -MathF.PI / 4, TwistUpper = MathF.PI / 4;
     /// <summary>Whether the two bodies still collide.</summary>
     public bool CollideConnected;
 
@@ -116,19 +117,19 @@ public struct Joint3D
 public struct CharacterBody3D
 {
     /// <summary>Metres a second: what <c>MoveAndSlide</c> moves it by, and changes where it is stopped.</summary>
-    public Vector3 Velocity;
+    [Unit("m/s")] public Vector3 Velocity;
     public Vector3 UpDirection = Vector3.UnitY;
     public MotionMode3D MotionMode;
     /// <summary>How steep a floor may be, in radians: steeper is a wall.</summary>
-    [SavedAs("floor_max_angle")] public float MaxFloorAngle = MathF.PI / 4;
+    [Unit("°"), Range(0, MathF.PI / 2)] [SavedAs("floor_max_angle")] public float MaxFloorAngle = MathF.PI / 4;
     /// <summary>How far down it looks for the floor it walked off, to keep to it.</summary>
-    public float FloorSnapLength = 0.1f;
+    [Unit("m")] public float FloorSnapLength = 0.1f;
     /// <summary>Stands still on a slope rather than sliding down it.</summary>
     public bool FloorStopOnSlope = true;
     /// <summary>How high a kerb or a stair it walks up onto.</summary>
-    public float MaxStepHeight = 0.3f;
+    [Unit("m")] public float MaxStepHeight = 0.3f;
     /// <summary>How far short of what it meets it stops.</summary>
-    public float SafeMargin = 0.001f;
+    [Unit("m")] public float SafeMargin = 0.001f;
     /// <summary>How many pieces a move is cut into as it slides.</summary>
     public uint MaxSlides = 4;
     public bool OnFloor, OnWall, OnCeiling;
@@ -175,7 +176,7 @@ public struct Area3D
 [Component(Name = "RayCast3D", SnakeCaseFields = true)]
 public struct RayCast3D
 {
-    public Vector3 Target = -Vector3.UnitY;
+    [Unit("m")] public Vector3 Target = -Vector3.UnitY;
     public uint CollisionMask = uint.MaxValue;
     /// <summary>Areas and sensors stop it too.</summary>
     public bool HitAreas;

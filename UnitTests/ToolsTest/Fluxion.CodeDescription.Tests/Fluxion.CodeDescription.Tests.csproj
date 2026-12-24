@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Every engine module, for their components and scripts to be described and read by name. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Fluxion.CodeDescription.Tests</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <Import Project="../../../Fluxion.props" />
+  <PropertyGroup>
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Code/EnginePlugins/Audio/Fluxion.Sound.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Csg/Fluxion.CsgPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/DebugDraw/Fluxion.DebugDrawing.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Navigation/Fluxion.Navigation.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Ragdoll/Fluxion.RagdollPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/XRBody/Fluxion.XRBodyPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
+  </ItemGroup>
+</Project>
