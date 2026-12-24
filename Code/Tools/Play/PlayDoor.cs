@@ -66,8 +66,10 @@ public sealed class PlayDoor : IDisposable
                 }
                 catch (IOException)
                 {
-                    // One that knocked and went.
-                    door.Disconnect();
+                    // One that knocked and went before the door saw it: its pipe is of no use any more, and the next one gets another.
+                    var gone = door;
+                    door = Open(name);
+                    gone.Dispose();
                     continue;
                 }
                 var visitor = door;

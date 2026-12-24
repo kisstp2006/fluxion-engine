@@ -94,6 +94,13 @@ internal static class DoorTests
         using (var silent = Knock(folder)) await silent.WriteAsync("{\"hel"u8.ToArray());
         answer = new PlayWelcome("res://a.json");
         check(PlayWire.ReadWelcome(await Greet(folder, "{\"hello\":1}")) == answer, "and the next one comes in all the same");
+        // Many that come and go at once: some are gone before the door has seen them.
+        const int Knockers = 8, Knocks = 50;
+        await Task.WhenAll(Enumerable.Range(0, Knockers).Select(_ => Task.Run(() =>
+        {
+            for (var knock = 0; knock < Knocks; knock++) Knock(folder).Dispose();
+        }))).WaitAsync(Patience);
+        check(PlayWire.ReadWelcome(await Greet(folder, "{\"hello\":1}")) == answer, "and after many that came and went");
     }
 
     private static async Task Joins(string folder, Action<bool, string> check)
