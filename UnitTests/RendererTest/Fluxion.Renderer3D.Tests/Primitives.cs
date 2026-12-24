@@ -56,6 +56,18 @@ static class Primitives
             wall.Get<PrimitiveMesh3D>().Value.Shape = PrimitiveShape3D.Sphere;
             world.Look();
             check(meshes.Count == 2 && wall.Get<MeshInstance3D>().Value.Mesh != shared && other.Get<MeshInstance3D>().Value.Mesh == shared, "one made a sphere has a mesh of its own");
+            wall.Enabled = false;
+            world.Look();
+            check(meshes.Count == 1, "one switched off lets its mesh go");
+            wall.Enabled = true;
+            world.Look();
+            check(meshes.Count == 2 && application.Resources.Get(wall.Get<MeshInstance3D>().Value.Mesh) is { VertexCount: > 24 }, "and has one again when it is switched on");
+            using (var second = application.MakeStillWorld())
+            {
+                Scene.Load(second, Encoding.UTF8.GetBytes(TwoBoxes));
+                second.Look();
+            }
+            check(application.Resources.Get(shared) is not null, "a world closed beside it takes only its own meshes along");
             other.Despawn();
             world.Look();
             check(meshes.Count == 1 && application.Resources.Get(shared) is null, "the last one gone, its mesh is let go");
