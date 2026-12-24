@@ -65,21 +65,33 @@ public static partial class ProjectBuild
         return (Read(project, output, succeeded), referenced.Succeeded ? referenced : null);
     }
 
+    /// <summary>Has MSBuild write what the compilers of a game's project and of the project it references are given,
+    /// without compiling them, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
+    /// or writes. The engine's projects are built as in any build. Gives what it said.</summary>
+    internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) WriteInputs(string project, string codeFolder)
+    {
+        var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
+        var (output, succeeded) = Build(project, restore: true, default, "-t:Compile", "-nodeReuse:false", "-p:FluxionCodeFolder=" + folder);
+        return (Read(project, output, succeeded).Diagnostics, succeeded);
+    }
+
     /// <summary>What <c>dotnet build</c> says of a project, and whether it built.</summary>
-    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel)
+    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, params ReadOnlySpan<string> options)
     {
         project = Path.GetFullPath(project);
         var start = new ProcessStartInfo("dotnet")
         {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(project)!,
         };
         foreach (var argument in (string[])["build", project, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-p:GenerateFullPaths=true"])
             start.ArgumentList.Add(argument);
         if (!restore) start.ArgumentList.Add("--no-restore");
+        foreach (var option in options) start.ArgumentList.Add(option);
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_NOLOGO"] = "1";
         using var build = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
+        build.StandardInput.Close();
         var errors = build.StandardError.ReadToEndAsync(cancel);
         var output = build.StandardOutput.ReadToEnd();
         build.WaitForExit();

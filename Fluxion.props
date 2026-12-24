@@ -1,6 +1,18 @@
 <Project>
   <!-- What a game's projects build with, imported by the Directory.Build.props a new game is given: the engine's
        core and its generators, the project's folder for them, and the engine's namespaces. -->
+  <!-- A game's project read for a tool that describes its code: what it builds goes to a folder of its own, beside any
+       build of an IDE's, and its compiler is given its inputs and not run. -->
+  <PropertyGroup Condition="'$(FluxionCodeFolder)' != '' and '$(FluxionProjectRoot)' != ''">
+    <BaseIntermediateOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/bin/</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <SkipCopyBuildProduct>true</SkipCopyBuildProduct>
+    <UseCommonOutputDirectory>true</UseCommonOutputDirectory>
+    <SkipCompilerExecution>true</SkipCompilerExecution>
+    <ProvideCommandLineArgs>true</ProvideCommandLineArgs>
+  </PropertyGroup>
   <PropertyGroup>
     <FluxionEngine Condition="'$(FluxionEngine)' == ''">$(MSBuildThisFileDirectory)</FluxionEngine>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../</FluxionDeps>
@@ -42,6 +54,6 @@
   <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true'">
     <WriteLinesToFile File="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'fluxion-compile.txt'))"
                       Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="assembly=$(AssemblyName);output=$(TargetPath);kind=$(OutputType);language=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);optimize=$(Optimize);checked=$(CheckForOverflowUnderflow);defines=$(DefineConstants.Replace(';', ','));nowarn=$(NoWarn.Replace(';', ','));@(Compile->'source=%(FullPath)');@(ReferencePathWithRefAssemblies->'reference=%(FullPath)');@(Analyzer->'generator=%(FullPath)');@(EditorConfigFiles->'options=%(FullPath)');@(AdditionalFiles->'additional=%(FullPath)')" />
+                      Lines="assembly=$(AssemblyName);output=$(TargetPath);kind=$(OutputType);language=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);optimize=$(Optimize);checked=$(CheckForOverflowUnderflow);defines=$(DefineConstants.Replace(';', ','));nowarn=$(NoWarn.Replace(';', ','));@(Compile->'source=%(FullPath)');@(ReferencePathWithRefAssemblies->'reference=%(FullPath)');@(ReferencePath->'uses=%(FullPath)|%(MSBuildSourceProjectFile)');@(Analyzer->'generator=%(FullPath)');@(EditorConfigFiles->'options=%(FullPath)');@(AdditionalFiles->'additional=%(FullPath)')" />
   </Target>
 </Project>

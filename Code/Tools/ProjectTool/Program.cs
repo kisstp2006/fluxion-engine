@@ -25,6 +25,8 @@ try
 {
     if (args.Length >= 1 && args[0] == "run") return Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "describe") return DescribeCommand.Run(args.AsSpan(1));
+    // What a tool that follows the code starts; nobody types it.
+    if (args is [CodeWorkerProgram.Command, var project]) return CodeWorkerProgram.Run(project);
     if (args.Length >= 1 && args[0] == "new") return NewProject.Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "plugin") return PluginCommand.Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "scene") return SceneCommand.Run(args.AsSpan(1));
