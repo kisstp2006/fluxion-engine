@@ -4,7 +4,8 @@
 // its attributes, its id (its namespace's last part, its folder), the
 // services in its namespace with what their constructors ask for, the
 // systems in its namespace that can be made with nothing, and every
-// [ProjectSettings] class with a reader and a writer for its fields. A module
+// [ProjectSettings] class with a reader and a writer for its fields. So is every
+// [ImportSettings] class, how a kind of files is brought in. A module
 // initializer hands them to the engine, and calls the same of every
 // referenced assembly, so an executable brings in its plugins' assemblies'.
 // Nothing is looked up when the game runs, so it runs compiled ahead of time.
@@ -29,6 +30,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
     private const string DependsOnName = "Fluxion.Core.Plugins.DependsOnAttribute";
     private const string UsesIfPresentName = "Fluxion.Core.Plugins.UsesIfPresentAttribute";
     private const string SettingsAttributeName = "Fluxion.Core.Project.ProjectSettingsAttribute";
+    private const string ImportAttributeName = "Fluxion.Core.Assets.ImportSettingsAttribute";
     private const string SecretName = "Fluxion.Core.Project.SecretAttribute";
     private const string ApplicationName = "Fluxion.Core.Application.GameApplication";
     private const string ContextName = "Fluxion.Core.Plugins.PluginContext";
@@ -40,12 +42,13 @@ public sealed class PluginGenerator : IIncrementalGenerator
     private const string ClassPrefix = "PluginsOf_";
     private const string Plugins = "global::Fluxion.Core.Plugins.";
     private const string Project = "global::Fluxion.Core.Project.";
+    private const string Assets = "global::Fluxion.Core.Assets.";
 
     private static readonly DiagnosticDescriptor CannotRegister = new(
         "FXCORE002", "A plugin part that cannot be registered", "{0} cannot be registered: {1}",
         "Fluxion.Core", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    private enum Kind { Plugin, Service, Settings, System }
+    private enum Kind { Plugin, Service, Settings, Import, System }
 
     /// <summary>One type of interest, already written as the code that registers it, with its namespace to find its
     /// plugin by, and what the plugin's own line needs.</summary>
@@ -119,6 +122,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
         var typeName = TypeOf(type);
         var space = NamespaceOf(type);
         if (AttributeOf(type, SettingsAttributeName) is { } settings) return DescribeSettings(type, settings, typeName, space, where);
+        if (AttributeOf(type, ImportAttributeName) is { } import) return DescribeImport(type, import, typeName, space, where);
         if (Derives(type, GamePluginName)) return DescribePlugin(type, typeName, space, where);
         if (Derives(type, GameServiceName)) return DescribeService(type, typeName, space, where);
         if (Derives(type, GameSystemName) && Unreachable(type) == null
@@ -211,7 +215,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
             if (field.IsStatic || field.IsConst || field.IsReadOnly || field.DeclaredAccessibility != Accessibility.Public) continue;
             var key = SnakeCase(field.Name);
             var secret = AttributeOf(field, SecretName) != null;
-            var read = ReadOf(field, section, key);
+            var read = ReadOf(field, $"{Project}SettingsValues.PassedOver({Literal(section)}, {Literal(key)}, value);");
             var write = WriteOf(field.Type, "settings." + field.Name, key);
             if (read == null || write == null)
                 return new(Kind.Settings, typeName, space, "", $"its field {field.Name} is a {field.Type.Name}, which a settings file does not hold", where);
@@ -228,14 +232,51 @@ public sealed class PluginGenerator : IIncrementalGenerator
         return new(Kind.Settings, typeName, space, code, null, where);
     }
 
+    private static Part DescribeImport(INamedTypeSymbol type, AttributeData attribute, string typeName, string space, Location? where)
+    {
+        Part Wrong(string problem) => new(Kind.Import, typeName, space, "", problem, where);
+        if (Unreachable(type) is { } hidden) return Wrong($"{hidden} is private or protected");
+        if (!type.InstanceConstructors.Any(made => made.Parameters.Length == 0 && made.DeclaredAccessibility == Accessibility.Public))
+            return Wrong("import settings need a public constructor that takes nothing");
+        if (attribute.ConstructorArguments.Length < 2 || attribute.ConstructorArguments[0].Value is not string kind) return Wrong("[ImportSettings] says no kind of files");
+        var endings = attribute.ConstructorArguments[1].Values.Select(ending => ending.Value as string).OfType<string>().ToList();
+        if (endings.FirstOrDefault(ending => !ending.StartsWith(".", StringComparison.Ordinal)) is { } bare) return Wrong($"an ending begins with a dot, and {bare} does not");
+        var held = type.GetMembers().OfType<IFieldSymbol>()
+            .Where(field => !field.IsStatic && !field.IsConst && !field.IsReadOnly && field.DeclaredAccessibility == Accessibility.Public).ToList();
+        var keys = new HashSet<string>(held.Select(field => SnakeCase(field.Name)));
+        var fields = new List<string>();
+        var reads = new StringBuilder();
+        var writes = new StringBuilder();
+        foreach (var field in held)
+        {
+            var key = SnakeCase(field.Name);
+            var write = WriteOf(field.Type, "settings." + field.Name, key);
+            if (ReadOf(field, $"{Assets}ImportSettingsCatalog.PassedOver(file, {Literal(key)}, value);") is not { } read || write == null)
+                return Wrong($"its field {field.Name} is a {field.Type.Name}, which a settings file does not hold");
+            fields.Add($"new {Assets}ImportField({Literal(key)}, {Literal(field.Name)}, typeof({TypeOf(field.Type)}), {HintsOf(field)})");
+            // The key it has now goes before one it had, and a former one that is another field's by now is that field's.
+            var found = new[] { key }.Concat(FormerNames.Of(field).Select(SnakeCase).Where(former => !keys.Contains(former)))
+                .Select(name => $"json.TryGetProperty({Literal(name)}, out var value)").ToList();
+            reads.Append("{ if (").Append(string.Join(" || ", found.Select((condition, at) => at == 0 ? condition : condition.Replace("out var value", "out value")))).Append(") { ").Append(read).Append(" } } ");
+            writes.Append("{ ").Append(write).Append(" } ");
+        }
+        var code = $"new {Assets}ImportSettingsDescriptor(typeof({typeName}), {Literal(kind)}, {Array("string", endings.Select(Literal))}, __FLUXION_PLUGIN__, {HintsOf(type)}, "
+                 + $"{Array(Assets + "ImportField", fields)}, static () => new {typeName}(), "
+                 + $"static (target, json, file) => {{ var settings = ({typeName})target; {reads}}}, "
+                 + $"static (target, writer) => {{ var settings = ({typeName})target; {writes}}})";
+        return new(Kind.Import, typeName, space, code, null, where);
+    }
+
+    private static string HintsOf(ISymbol member) => ApiGenerator.HintsOf(member) ?? "global::Fluxion.Core.Scripting.FieldHints.None";
+
     /// <summary>The value read into the field, or a warning in the log where the file has something else there.</summary>
-    private static string? ReadOf(IFieldSymbol field, string section, string key)
+    private static string? ReadOf(IFieldSymbol field, string passedOver)
     {
         var target = "settings." + field.Name;
         var held = HeldBy(field.Type);
         if (TakeOf(held, target) is not { } take) return null;
         var nothing = SymbolEqualityComparer.Default.Equals(held, field.Type) ? "" : $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.Null) {target} = null; else ";
-        return $"{nothing}{take} else {Project}SettingsValues.PassedOver({Literal(section)}, {Literal(key)}, value);";
+        return $"{nothing}{take} else {passedOver}";
     }
 
     /// <summary>What a nullable field holds when it holds something; any other field's own type.</summary>
@@ -363,7 +404,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
             else parts.Add(part);
         }
         var plugins = parts.Where(part => part.Kind == Kind.Plugin).ToList();
-        var settings = parts.Where(part => part.Kind == Kind.Settings).ToList();
+        var settings = parts.Where(part => part.Kind is Kind.Settings or Kind.Import).ToList();
         if (plugins.Count == 0 && settings.Count == 0 && referenced.Length == 0) return;
 
         var source = new StringBuilder();
@@ -386,7 +427,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
         foreach (var section in settings)
         {
             var plugin = PluginOf(section.Namespace, plugins);
-            source.Append("        ").Append(Project).Append("SettingsCatalog.Add(")
+            source.Append("        ").Append(section.Kind == Kind.Import ? Assets + "ImportSettingsCatalog.Add(" : Project + "SettingsCatalog.Add(")
                   .Append(section.Code.Replace("__FLUXION_PLUGIN__", plugin == null ? "null" : Literal(plugin.PluginId))).AppendLine(");");
         }
         foreach (var plugin in plugins)

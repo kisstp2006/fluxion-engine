@@ -283,7 +283,7 @@ public static partial class CodeWorkerProgram
                 Fail([.. code.Problems, .. wrong]);
                 return;
             }
-            var parts = new CodeDescriber(Making, _faults).Describe();
+            var parts = new CodeDescriber(Making, _faults, CodeWorker.LastIn(_root)?.Parts, _code.PlaceOf).Describe();
             Making(null);
             new CodeDescription(CodeDescription.CurrentVersion, parts, code.Problems, scripting.Api.Describe()).Write(_file);
             Say(new(WorkerSays.Ready) { Code = _code.Id });

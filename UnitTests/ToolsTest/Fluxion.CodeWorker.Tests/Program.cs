@@ -53,6 +53,8 @@ try
         Constructors(worker);
         Check(!Directory.Exists(Path.Combine(root, "Game", "obj")) && !Directory.Exists(Path.Combine(root, "Plugins", "bin")), "nothing is written but in its own folder");
         Mended(worker);
+        Places(worker);
+        OldDefaults(worker);
         Errors(worker);
         BesideAnotherBuild(worker);
         Sources(worker);
@@ -95,6 +97,42 @@ try
         Settle(worker);
         Check(worker.State == CodeWorkerState.Ready && worker.Latest!.Parts.All(part => part.Name != "Meadow.Endless"), "a file taken away takes its scripts");
         Said("mended");
+    }
+
+    void Places(CodeWorker worker)
+    {
+        string first = Path.Combine(root, "Game", "Gate.First.cs"), second = Path.Combine(root, "Game", "Gate.Second.cs");
+        File.WriteAllText(first, "namespace Meadow;\n\npublic partial class Gate : Script\n{\n    public bool Open;\n}\n\npublic sealed class Latch : Gate\n{\n    public int Strength { get; set; } = 2;\n}\n");
+        File.WriteAllText(second, "namespace Meadow;\npublic partial class Gate { public Hinge Hinge; public Gate() { } }\npublic struct Hinge { public float Angle; }\n");
+        Settle(worker);
+        Check(Part(worker, "Meadow.Guard") is { Place: { File: "Game/Guard.cs", Line: 4 }, Fields: [{ Place: { File: "Game/Guard.cs", Line: 6 } }, { Place.Line: 7 }] } && Part(worker, "Meadow.Post").Place?.Line == 14, "where a part and its fields stand: " + Part(worker, "Meadow.Guard").Place);
+        var latch = Part(worker, "Meadow.Latch");
+        Check(latch.Place is { File: "Game/Gate.First.cs", Line: 8 } && Place(latch, "Strength") is { Line: 10 }, "several in one file each stand at their own line");
+        Check(Place(latch, "Open") is { File: "Game/Gate.First.cs", Line: 5 } && Place(latch, "Hinge") is { File: "Game/Gate.Second.cs", Line: 2 }, "and what one derives stands where it is declared");
+        Check(latch.Fields.Single(field => field.Key == "Hinge").Fields[0].Place is { File: "Game/Gate.Second.cs", Line: 3 }, "as a struct's field does");
+        Check(Part(worker, "Meadow.Gate").Place is { File: "Game/Gate.Second.cs", Line: 2 }, "a class in parts is where its constructor is");
+        Check(Part(worker, "Transform3D").Place is null, "the engine's are in no file of the game's");
+        File.WriteAllText(first, "\n" + File.ReadAllText(first));
+        Settle(worker);
+        Check(Place(Part(worker, "Meadow.Latch"), "Strength") is { Line: 11 }, "a line more is seen");
+        File.Delete(first);
+        File.Delete(second);
+        Settle(worker);
+        Said("places said");
+
+        static CodePlace? Place(PartDescription part, string key) => part.Fields.Single(field => field.Key == key).Place;
+    }
+
+    void OldDefaults(CodeWorker worker)
+    {
+        File.WriteAllText(guard, GuardCode.Replace("public void Notice", "public Guard() => throw new InvalidOperationException(); public int New = 4; public void Notice").Replace("float Speed", "double Speed"));
+        Settle(worker);
+        Check(Part(worker, "Meadow.Guard") is { Fault: not null, CanCreate: true, HasOldDefaults: true, Fields: [{ Key: "Speed", Default: null }, { Key: "Mood", Default: "\"alert\"" }, { Key: "New", Default: null }] },
+              "one that throws keeps the defaults it had, but for a field of another type: " + Part(worker, "Meadow.Guard").Fault);
+        File.WriteAllText(guard, GuardCode);
+        Settle(worker);
+        Check(Part(worker, "Meadow.Guard") is { Fault: null, HasOldDefaults: false, Fields: [{ Default: "3" }, _] }, "until it can be made");
+        Said("old defaults kept");
     }
 
     void Errors(CodeWorker worker)
