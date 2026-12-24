@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text;
+using System.Text.Json;
+
+namespace Fluxion.SceneText;
+
+/// <summary>One entity of a scene file. It is held as its text, and read closely only when something is asked of it.</summary>
+public sealed class SceneEntity
+{
+    /// <summary>What an entity's object says of the entity itself. Start is where the object starts, behind the gap that
+    /// parts it from the entity before.</summary>
+    private sealed record Facts(int Start, Guid? Uuid, Guid? Parent, string? Name, string? Instance);
+
+    private ReadOnlyMemory<byte> _text;
+    private Facts? _facts;
+
+    internal SceneEntity(Guid key, ReadOnlyMemory<byte> text)
+    {
+        Key = key;
+        _text = text;
+    }
+
+    /// <summary>The entity's UUID. One that has none, or one an entity before it has already, goes by a key made from its
+    /// place, which is never written to the file.</summary>
+    public Guid Key { get; }
+    /// <summary>The UUID of what it hangs from, which may be inside an instance and so not in this file.</summary>
+    public Guid? Parent => Read().Parent;
+    public string? Name => Read().Name;
+    /// <summary>The scene or model it is an instance of, as the file names it.</summary>
+    public string? Instance => Read().Instance;
+
+    /// <summary>The names of what it is made of, in the file's order: its components, <c>scripts</c>, <c>groups</c> and
+    /// whatever else is written beside its UUID, parent, name and instance.</summary>
+    public IEnumerable<string> Parts =>
+        SceneSyntax.ItemsAt(_text.Span, Read().Start)!.All.Select(item => item.Name).Distinct()
+            .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance));
+
+    /// <summary>The value at a path such as <c>SpotLight3D/intensity</c> or <c>scripts/0/Health</c>, as the file has it;
+    /// null when it is not written there.</summary>
+    public string? Json(string path) =>
+        SceneSyntax.TryFind(_text.Span, Read().Start, SceneSyntax.Split(path), out var found)
+            ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
+
+    /// <summary>The gap before the entity and then its object.</summary>
+    internal ReadOnlyMemory<byte> Text
+    {
+        get => _text;
+        set => (_text, _facts) = (value, null);
+    }
+
+    internal int Start => Read().Start;
+    /// <summary>The UUID the file gives it, which another entity may have too.</summary>
+    internal Guid? Uuid => Read().Uuid;
+    internal ReadOnlySpan<byte> Gap => _text.Span[..Start];
+    internal ReadOnlySpan<byte> Body => _text.Span[Start..];
+
+    private Facts Read()
+    {
+        if (_facts is not null) return _facts;
+        var start = SceneGaps.LengthOf(_text.Span);
+        Guid? uuid = null, parent = null;
+        string? name = null, instance = null;
+        // What stands before the list of entities or after it is held as an entity too, and has no object.
+        if (start < _text.Length && _text.Span[start] == '{')
+        {
+            var json = new Utf8JsonReader(_text.Span[start..], SceneSyntax.Reading);
+            json.Read();
+            while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
+            {
+                var key = SceneSyntax.TextOf(ref json);
+                json.Read();
+                if (key == SceneSyntax.Uuid) uuid = SceneSyntax.UuidOf(ref json);
+                else if (key == SceneSyntax.Parent) parent = SceneSyntax.UuidOf(ref json);
+                else if (json.TokenType == JsonTokenType.String && key == SceneSyntax.Name) name = SceneSyntax.TextOf(ref json);
+                else if (json.TokenType == JsonTokenType.String && key == SceneSyntax.Instance) instance = SceneSyntax.TextOf(ref json);
+                json.Skip();
+            }
+        }
+        return _facts = new(start, uuid, parent, name, instance);
+    }
+}

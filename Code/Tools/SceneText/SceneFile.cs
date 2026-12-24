@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Fluxion.SceneText;
+
+/// <summary>A scene file held as its text: what stands before its list of entities, the text of each entity, and what
+/// stands after. What no edit touches is given back byte for byte, comments and unknown fields with it. One thread at a
+/// time may use it.</summary>
+public sealed class SceneFile
+{
+    /// <summary>What stands before and after the list of entities is held as two more entities, under keys no entity has.</summary>
+    internal static readonly Guid HeadKey = Guid.Empty, EndKey = Guid.AllBitsSet;
+    private static ReadOnlySpan<byte> ByteOrderMark => [0xEF, 0xBB, 0xBF];
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private readonly List<SceneEntity> _entities = [];
+    private readonly Dictionary<Guid, SceneEntity> _byKey = [];
+    private SceneEdit? _open;
+
+    private SceneFile(byte[] text, string name)
+    {
+        Name = name;
+        History = new(this);
+        DiskHash = SHA256.HashData(text);
+        var lineBreak = text.AsSpan().IndexOf((byte)'\n');
+        NewLine = lineBreak > 0 && text[lineBreak - 1] == '\r' ? "\r\n" : "\n";
+        var start = text.AsSpan().StartsWith(ByteOrderMark) ? ByteOrderMark.Length : 0;
+        ObjectStart = start + SceneGaps.LengthOf(text.AsSpan(start));
+        (Head, End) = Split(text, start);
+        _byKey[HeadKey] = Head;
+        _byKey[EndKey] = End;
+    }
+
+    /// <summary>The path it was opened from, or the name it was given.</summary>
+    public string Name { get; }
+    public IReadOnlyList<SceneEntity> Entities => _entities;
+    public SceneHistory History { get; }
+    /// <summary>Raised when a step is done, undone or redone, with what was done to the text.</summary>
+    public event Action<SceneStep>? Changed;
+
+    /// <summary>Raised before <see cref="Changed"/>, for the journal: a step is on the disk before anybody who hears of it
+    /// may throw, or edit on.</summary>
+    internal event Action<SceneStep>? Journaling;
+
+    internal SceneEntity Head { get; }
+    internal SceneEntity End { get; }
+    /// <summary>Where the scene's object starts in <see cref="Head"/>.</summary>
+    internal int ObjectStart { get; }
+    internal string NewLine { get; }
+    /// <summary>The hash of the file as it was last read or saved: another program's change is seen by it.</summary>
+    internal byte[] DiskHash { get; set; }
+    /// <summary>False for a scene that is written without a list of entities yet.</summary>
+    internal bool HasList => Head.Text.Span[^1] == '[';
+
+    /// <exception cref="SceneTextException">It is no scene, or its text is broken.</exception>
+    public static SceneFile Open(string path) => new(File.ReadAllBytes(path), path);
+
+    /// <summary>Reads a scene from its bytes, which it keeps.</summary>
+    public static SceneFile Read(byte[] text, string name) => new(text, name);
+
+    public byte[] ToBytes()
+    {
+        var length = Head.Text.Length + End.Text.Length;
+        foreach (var entity in _entities) length += entity.Text.Length;
+        var bytes = new byte[length];
+        var rest = bytes.AsMemory();
+        Put(Head);
+        foreach (var entity in _entities) Put(entity);
+        Put(End);
+        return bytes;
+
+        void Put(SceneEntity piece)
+        {
+            piece.Text.CopyTo(rest);
+            rest = rest[piece.Text.Length..];
+        }
+    }
+
+    public SceneEntity? Find(Guid key) => key == HeadKey || key == EndKey ? null : _byKey.GetValueOrDefault(key);
+
+    /// <summary>The entities of a name, or of the end of a path of names: <c>Room/Lamp</c> is each Lamp that hangs from
+    /// a Room.</summary>
+    public IReadOnlyList<SceneEntity> Named(string nameOrPath) => [.. _entities.Where(entity => IsNamed(entity, nameOrPath))];
+
+    /// <summary>The names from the root to the entity: <c>House/Room/Lamp</c>. One without a name is a question mark.</summary>
+    public string PathOf(SceneEntity entity)
+    {
+        var names = new List<string>();
+        var met = new HashSet<SceneEntity>();
+        // A file written by hand may have entities that hang from each other in a circle.
+        for (var at = entity; at is not null && met.Add(at); at = ParentOf(at)) names.Insert(0, at.Name ?? "?");
+        return string.Join('/', names);
+    }
+
+    /// <summary>Begins an edit, which is one step to undo. Only one can be open.</summary>
+    public SceneEdit Edit(string name)
+    {
+        ThrowIfEditing();
+        return _open = new(this, name);
+    }
+
+    /// <summary>The keys of all entities, and of what stands before and after them.</summary>
+    internal IEnumerable<Guid> Keys => _byKey.Keys;
+
+    internal SceneEntity? ParentOf(SceneEntity entity) => entity.Parent is { } parent ? Find(parent) : null;
+
+    internal int IndexOf(SceneEntity entity) => _entities.IndexOf(entity);
+
+    /// <summary>An entity, or what stands before or after them.</summary>
+    internal SceneEntity Piece(Guid key) => _byKey[key];
+
+    internal bool Holds(SceneEntity piece) => _byKey.GetValueOrDefault(piece.Key) == piece;
+
+    internal void PutIn(int index, SceneEntity entity)
+    {
+        _entities.Insert(index, entity);
+        _byKey[entity.Key] = entity;
+    }
+
+    internal void TakeOut(int index)
+    {
+        _byKey.Remove(_entities[index].Key);
+        _entities.RemoveAt(index);
+    }
+
+    internal void ThrowIfEditing()
+    {
+        if (_open is not null) throw new InvalidOperationException($"the edit \"{_open.Name}\" of {Name} is still open");
+    }
+
+    /// <summary>Ends the open edit, with the step it left if it changed something.</summary>
+    internal void EndEdit(SceneStep? step)
+    {
+        _open = null;
+        if (step is not null) Done(step);
+    }
+
+    /// <summary>Does a step that undoes or redoes one.</summary>
+    internal void Do(SceneStep step)
+    {
+        step.ApplyLists(this);
+        step.ApplyTexts(this);
+        Done(step);
+    }
+
+    private void Done(SceneStep step)
+    {
+        History.Note(step);
+        Journaling?.Invoke(step);
+        Changed?.Invoke(step);
+    }
+
+    private bool IsNamed(SceneEntity entity, string path)
+    {
+        if (entity.Name is not { } name) return false;
+        if (name == path) return true;
+        return path.EndsWith("/" + name, StringComparison.Ordinal) && ParentOf(entity) is { } parent && IsNamed(parent, path[..^(name.Length + 1)]);
+    }
+
+    /// <summary>Cuts the text into its pieces, and gives what stands before and after the entities.</summary>
+    private (SceneEntity Head, SceneEntity End) Split(byte[] text, int start)
+    {
+        try
+        {
+            StrictUtf8.GetCharCount(text);
+        }
+        catch (DecoderFallbackException wrong)
+        {
+            throw At(wrong.Index, "this is no letter in UTF-8, in which a scene has to be saved");
+        }
+        var json = new Utf8JsonReader(text.AsSpan(start), SceneSyntax.Reading);
+        var hasVersion = false;
+        var listStart = -1;
+        var found = new List<(int End, Guid? Uuid)>();
+        try
+        {
+            json.Read();
+            if (json.TokenType != JsonTokenType.StartObject) throw Wrong(ref json, "a scene is an object");
+            while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
+            {
+                if (SceneSyntax.IsText(ref json, SceneSyntax.Header))
+                {
+                    json.Read();
+                    hasVersion = json.TokenType == JsonTokenType.Number && json.TryGetInt32(out var version) && version == SceneSyntax.Version
+                        ? true : throw Wrong(ref json, $"only scenes of version {SceneSyntax.Version} can be read");
+                }
+                else if (SceneSyntax.IsText(ref json, SceneSyntax.Entities))
+                {
+                    if (listStart >= 0) throw Wrong(ref json, "a scene has one list of entities, and this is a second");
+                    json.Read();
+                    if (json.TokenType != JsonTokenType.StartArray) throw Wrong(ref json, "the entities are a list");
+                    listStart = start + (int)json.TokenStartIndex + 1;
+                    while (json.Read() && json.TokenType != JsonTokenType.EndArray) found.Add(ReadEntity(ref json));
+                }
+                else json.Skip();
+            }
+            // Behind the scene's object nothing may follow: the reader throws at anything else.
+            json.Read();
+        }
+        catch (JsonException wrong)
+        {
+            var line = LineStart(text, (int)(wrong.LineNumber ?? 0));
+            throw At(line + (line == 0 ? start : 0) + (int)(wrong.BytePositionInLine ?? 0), SceneSyntax.ReasonOf(wrong));
+        }
+        if (!hasVersion) throw At(start, $"a scene says \"{SceneSyntax.Header}\": {SceneSyntax.Version}, and this does not");
+        if (listStart < 0)
+        {
+            var items = SceneSyntax.ItemsAt(text, ObjectStart)!;
+            listStart = items.EndBefore(items.All.Count);
+        }
+
+        var written = found.Select(entity => entity.Uuid).OfType<Guid>().ToHashSet();
+        var end = listStart;
+        foreach (var (entityEnd, uuid) in found)
+        {
+            var free = uuid is { } own && own != EndKey && !_byKey.ContainsKey(own);
+            PutIn(_entities.Count, new(free ? uuid!.Value : KeyOfPlace(_entities.Count, written), text.AsMemory(end..entityEnd)));
+            end = entityEnd;
+        }
+        return (new(HeadKey, text.AsMemory(..listStart)), new(EndKey, text.AsMemory(end..)));
+
+        (int End, Guid? Uuid) ReadEntity(ref Utf8JsonReader json)
+        {
+            if (json.TokenType != JsonTokenType.StartObject) throw Wrong(ref json, "an entity is an object");
+            Guid? uuid = null;
+            while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
+            {
+                var isUuid = SceneSyntax.IsText(ref json, SceneSyntax.Uuid);
+                json.Read();
+                if (isUuid) uuid = SceneSyntax.UuidOf(ref json);
+                json.Skip();
+            }
+            return (start + (int)json.TokenStartIndex + 1, uuid);
+        }
+
+        SceneTextException Wrong(ref Utf8JsonReader json, string message) => At(start + (int)json.TokenStartIndex, message);
+
+        SceneTextException At(int place, string message)
+        {
+            var before = text.AsSpan(..Math.Min(place, text.Length));
+            var line = before.LastIndexOf((byte)'\n') + 1;
+            if (line == 0) line = Math.Min(start, before.Length);
+            return new(Name, before.Count((byte)'\n') + 1, Encoding.UTF8.GetCharCount(before[line..]) + 1, message);
+        }
+    }
+
+    private static int LineStart(ReadOnlySpan<byte> text, int line)
+    {
+        var place = 0;
+        for (; line > 0; line--) place += text[place..].IndexOf((byte)'\n') + 1;
+        return place;
+    }
+
+    /// <summary>A key for an entity whose UUID cannot be one: the same each time the same text is read.</summary>
+    private static Guid KeyOfPlace(int place, HashSet<Guid> written)
+    {
+        const int LastPartLength = 8;
+        var lastPart = new byte[LastPartLength];
+        for (byte attempt = 1; ; attempt++)
+        {
+            lastPart[^1] = attempt;
+            var key = new Guid(place, 0, 0, lastPart);
+            if (!written.Contains(key)) return key;
+        }
+    }
+}

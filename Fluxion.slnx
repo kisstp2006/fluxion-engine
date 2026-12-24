@@ -39,14 +39,18 @@
     <Project Path="Code/Tools/ComparePictures/Fluxion.ComparePictures.csproj" />
     <Project Path="Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
     <Project Path="Code/Tools/IconFontMaker/Fluxion.IconFontMaker.csproj" />
+    <Project Path="Code/Tools/PluginKernel/Fluxion.Plugins.Kernel.csproj" />
     <Project Path="Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
     <Project Path="Code/Tools/ProjectWizard/Fluxion.ProjectWizard.csproj" />
     <Project Path="Code/Tools/RunTests/Fluxion.RunTests.csproj" />
+    <Project Path="Code/Tools/SceneText/Fluxion.SceneText.csproj" />
   </Folder>
   <Folder Name="/UnitTests/">
     <Project Path="UnitTests/EnginePluginsTest/Audio/Fluxion.Sound.Tests/Fluxion.Sound.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.IconFontMaker.Tests/Fluxion.IconFontMaker.Tests.csproj" />
+    <Project Path="UnitTests/ToolsTest/Fluxion.Plugins.Kernel.Tests/Fluxion.Plugins.Kernel.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.ProjectTool.Tests/Fluxion.ProjectTool.Tests.csproj" />
+    <Project Path="UnitTests/ToolsTest/Fluxion.SceneText.Tests/Fluxion.SceneText.Tests.csproj" />
     <Project Path="UnitTests/AnimationTest/Fluxion.Animation.Tests/Fluxion.Animation.Tests.csproj" />
     <Project Path="UnitTests/CoreTest/Fluxion.Core.Tests/Fluxion.Core.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/ImmediateUI/Fluxion.ImmediateUI.Tests/Fluxion.ImmediateUI.Tests.csproj" />

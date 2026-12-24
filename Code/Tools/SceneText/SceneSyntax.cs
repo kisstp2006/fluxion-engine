@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace Fluxion.SceneText;
+
+/// <summary>A field of an object or an item of a list: where its key and its value stand in the text. An item of a
+/// list is named by its number, and has no key.</summary>
+internal readonly record struct SceneItem(string Name, int Start, int KeyEnd, int ValueStart, int ValueEnd);
+
+/// <summary>What an object or a list holds, and where it opens and closes: <see cref="Open"/> is behind its first
+/// bracket and <see cref="Close"/> at its last.</summary>
+internal sealed record SceneItems(bool IsList, int Open, int Close, List<SceneItem> All)
+{
+    /// <summary>Of a key written twice the last one counts, as it does for the engine.</summary>
+    public int IndexOf(string name) => All.FindLastIndex(item => item.Name == name);
+
+    public int EndBefore(int index) => index == 0 ? Open : All[index - 1].ValueEnd;
+    public int StartOf(int index) => index == All.Count ? Close : All[index].Start;
+}
+
+/// <summary>Finds things in a scene's text, which may have comments and trailing commas, as the engine reads it.</summary>
+internal static class SceneSyntax
+{
+    public const string Header = "fluxion_scene", Entities = "entities";
+    public const string Uuid = "uuid", Parent = "parent", Name = "name", Instance = "instance";
+    public const int Version = 3;
+    private const int Quotes = 2;
+    private const int UuidLength = 36, UuidLengthBare = 32, UuidLengthInBraces = 38;
+
+    public static readonly JsonReaderOptions Reading = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+    private static readonly JsonDocumentOptions ReadingValues = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+
+    /// <summary>What the object or list at <paramref name="start"/> holds; null when neither starts there.</summary>
+    public static SceneItems? ItemsAt(ReadOnlySpan<byte> text, int start)
+    {
+        if (text[start] is not ((byte)'{' or (byte)'[')) return null;
+        var isList = text[start] == '[';
+        var json = new Utf8JsonReader(text[start..], Reading);
+        json.Read();
+        var items = new List<SceneItem>();
+        while (json.Read() && json.TokenType is not (JsonTokenType.EndObject or JsonTokenType.EndArray))
+        {
+            var itemStart = start + (int)json.TokenStartIndex;
+            var (name, keyEnd) = (items.Count.ToString(CultureInfo.InvariantCulture), itemStart);
+            if (!isList)
+            {
+                (name, keyEnd) = (TextOf(ref json), itemStart + json.ValueSpan.Length + Quotes);
+                json.Read();
+            }
+            var (valueStart, valueEnd) = SkipValue(ref json);
+            items.Add(new(name, itemStart, keyEnd, start + valueStart, start + valueEnd));
+        }
+        return new(isList, start + 1, start + (int)json.TokenStartIndex, items);
+    }
+
+    /// <summary>Passes over the value the reader is at, and says where it starts and ends.</summary>
+    public static (int Start, int End) SkipValue(ref Utf8JsonReader json)
+    {
+        var start = (int)json.TokenStartIndex;
+        if (json.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+        {
+            json.Skip();
+            return (start, (int)json.TokenStartIndex + 1);
+        }
+        return (start, start + json.ValueSpan.Length + (json.TokenType == JsonTokenType.String ? Quotes : 0));
+    }
+
+    /// <summary>Finds the value at a path in the object or list at <paramref name="start"/>.</summary>
+    public static bool TryFind(ReadOnlySpan<byte> text, int start, ReadOnlySpan<string> path, out SceneItem found)
+    {
+        found = default;
+        foreach (var name in path)
+        {
+            if (ItemsAt(text, start) is not { } items || items.IndexOf(name) is not (>= 0 and var index)) return false;
+            found = items.All[index];
+            start = found.ValueStart;
+        }
+        return true;
+    }
+
+    /// <summary>A path's parts: <c>scripts/0/Health</c> is three.</summary>
+    public static string[] Split(string path)
+    {
+        var names = path.Split('/');
+        return names.Contains("") ? throw new ArgumentException($"\"{path}\" is no path of a value, such as Sprite/color") : names;
+    }
+
+    /// <summary>Whether two values mean the same, however they are written: 1 is 1.0. Those with half a letter in an escape are
+    /// not compared.</summary>
+    public static bool Same(ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second)
+    {
+        if (first.Span.SequenceEqual(second.Span)) return true;
+        using var one = JsonDocument.Parse(first, ReadingValues);
+        using var other = JsonDocument.Parse(second, ReadingValues);
+        try
+        {
+            return JsonElement.DeepEquals(one.RootElement, other.RootElement);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The text the reader is at. One with half a letter in an escape, as <c>\ud83d</c>, is valid JSON but no text,
+    /// and is given as it is written.</summary>
+    public static string TextOf(ref Utf8JsonReader json)
+    {
+        try
+        {
+            return json.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            return Encoding.UTF8.GetString(json.ValueSpan);
+        }
+    }
+
+    public static bool IsText(ref Utf8JsonReader json, string text) => json.ValueIsEscaped ? TextOf(ref json) == text : json.ValueTextEquals(text);
+
+    /// <summary>The UUID a value is, or null: the nil one names nothing.</summary>
+    public static Guid? UuidOf(ref Utf8JsonReader json)
+    {
+        // Every text of a scene may come here, and only one as long as a UUID is worth a closer look.
+        if (json.TokenType != JsonTokenType.String || !json.ValueIsEscaped && json.ValueSpan.Length is not (UuidLength or UuidLengthBare or UuidLengthInBraces)) return null;
+        return Guid.TryParse(TextOf(ref json), out var uuid) && uuid != Guid.Empty ? uuid : null;
+    }
+
+    /// <summary>What a JSON reader says is wrong, without the place it adds, which counts from 0.</summary>
+    public static string ReasonOf(JsonException wrong)
+    {
+        var place = wrong.Message.IndexOf(" LineNumber:", StringComparison.Ordinal);
+        return place < 0 ? wrong.Message : wrong.Message[..place];
+    }
+}

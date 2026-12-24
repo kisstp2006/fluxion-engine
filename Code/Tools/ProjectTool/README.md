@@ -34,6 +34,8 @@ The checks use temporary directories. They read the active catalog, preview and 
 
 `fluxion run <folder> -- --headless --frames 3` runs a short game check. `fluxion api <folder> --out output/api.json` creates the output directory as needed. Omit `--out` for JSON on stdout. The fingerprint goes to stderr. Outside a game, `fluxion api` exports the engine API.
 
+`fluxion scene list <file>` lists a scene's entities, and `fluxion scene set <file> Room/Lamp SpotLight3D/intensity 900` changes one value and leaves the rest of the file as it is, byte for byte. The entity is given by its UUID, its name or a path of names. The value is JSON, so a text needs its quotes: `'"Lamp"'`. In a project, the last ten versions before are in `.fluxion/older`.
+
 The CLI returns 2 for invalid arguments and 1 for project, build or I/O errors. Successful commands return 0. A running game can also return its own exit code.
 
 ## Adding a starter or module
