@@ -9,19 +9,34 @@ namespace Fluxion.Core.Graphics;
 /// <summary>What fluxion-rhi and Fluxion Shader ask to keep through the fx_rhi_shader_cache its <see cref="Hooks"/>
 /// point at, under their 32-byte keys: the bytecode Direct3D's HLSL compiler made, the DXIL DXC made, each keyed by
 /// what it was made from; and the driver's compiled pipelines (Direct3D 12's pipeline library, Vulkan's pipeline cache,
-/// OpenGL's program binaries), keyed by the card and the driver and stored again as they grow. Each is kept for the life
+/// OpenGL's program binaries), keyed by the card and the driver and stored again as they grow. Each small one is kept for the life
 /// of the process, so that a device opened again, or a renderer made again on one, does not compile again what was
 /// compiled before; and on disk in <see cref="Folder"/>, so that the next run does not either: a file a key, written
 /// whole beside its place and then moved there, so that a process reading the folder never sees part of one. A file
 /// read is marked as written then, and once a process, in the background, what no run has read or written for
-/// <see cref="KeptUnused"/> is deleted, so that shaders edited away do not pile up.</summary>
+/// <see cref="KeptUnused"/> is deleted, so that shaders edited away do not pile up. What a driver keeps of its pipelines is many megabytes: it is only on disk, and
+/// is given to the device as the file itself in memory.</summary>
 internal static unsafe class ShaderCache
 {
     private const int KeyBytes = 32;
     /// <summary>Where DXBC's header keeps the length of the whole, and how long the header is.</summary>
     private const int DxbcLengthOffset = 24, DxbcHeaderBytes = 32;
 
+    /// <summary>From how many bytes on a file is held as memory rather than read, and written beside the frame: a driver's pipelines are
+    /// stored again between two frames, which must not wait for the disk.</summary>
+    private const int LargeFrom = 1 << 20;
+    /// <summary>The most a driver's pipelines are kept in. The file has those of every program and of every shader there ever was here,
+    /// and none can be taken out: past this it is begun anew, for one slower start.</summary>
+    internal static long MostKeptPipelines { get; set; } = 256L << 20;
+
     private static readonly ConcurrentDictionary<(UInt128, UInt128), byte[]> Kept = new();
+    /// <summary>The files given out as memory, by where they start.</summary>
+    private static readonly ConcurrentDictionary<nint, MappedFile> Mapped = new();
+    private static readonly Lock Writing = new();
+    /// <summary>The number of the last of what was stored under each name, of all that was given to a thread to write.</summary>
+    private static readonly Dictionary<(UInt128, UInt128), int> Newest = [];
+    private static Thread? _writer;
+    private static int _stored;
     private static readonly DiskCache Disk = new(DiskCache.SharedFolder("ShaderCache"));
 
     /// <summary>A fx_rhi_shader_cache: context, load, release, store and keep_source, the last of which it does
@@ -78,6 +93,18 @@ internal static unsafe class ShaderCache
         var name = KeyOf(key);
         if (!Kept.TryGetValue(name, out var kept))
         {
+            WaitForWriter(name);
+            if (Disk.Map(new(key, KeyBytes), LargeFrom) is { } file)
+            {
+                if (file.Length > MostKeptPipelines || !IsWhole(new(file.Start, (int)file.Length)))
+                {
+                    file.Dispose();
+                    return 0;
+                }
+                (*bytes, *size) = ((nint)file.Start, (nuint)file.Length);
+                Mapped[*bytes] = file;
+                return 1;
+            }
             if (Read(key) is not { } read) return 0;
             kept = Kept.GetOrAdd(name, read);
         }
@@ -88,34 +115,60 @@ internal static unsafe class ShaderCache
     }
 
     [UnmanagedCallersOnly]
-    private static void Release(nint context, nint bytes) => NativeMemory.Free((void*)bytes);
+    private static void Release(nint context, nint bytes)
+    {
+        if (Mapped.TryRemove(bytes, out var file)) file.Dispose();
+        else NativeMemory.Free((void*)bytes);
+    }
 
-    /// <summary>From how many bytes on a file is written beside the frame: a driver's pipelines, many megabytes, are
-    /// stored again between two frames, which must not wait for the disk.</summary>
-    private const int WrittenBesideFrom = 1 << 20;
-
-    private static readonly Lock Beside = new();
-
-    /// <summary>Keeps the bytes under key, in the process and on disk, in place of any kept there before, as fluxion-rhi
-    /// stores a pipeline cache again when it grows.</summary>
+    /// <summary>Keeps the bytes under key, in the process and on disk, or on disk alone where they are many, in place of any kept there
+    /// before, as fluxion-rhi stores a pipeline cache again when it grows.</summary>
     [UnmanagedCallersOnly]
     private static void Store(nint context, byte* key, byte* bytes, nuint size)
     {
+        var name = KeyOf(key);
+        if (size >= LargeFrom && Folder is not null)
+        {
+            WriteBeside(name, new ReadOnlySpan<byte>(key, KeyBytes).ToArray(), bytes, size);
+            return;
+        }
+        // What was many before is few now: the thread must not come after this.
+        WaitForWriter(name);
         var stored = GC.AllocateUninitializedArray<byte>((int)size);
         new ReadOnlySpan<byte>(bytes, stored.Length).CopyTo(stored);
-        var name = KeyOf(key);
         Kept[name] = stored;
-        var kept = new ReadOnlySpan<byte>(key, KeyBytes).ToArray();
-        if (stored.Length < WrittenBesideFrom) Disk.Write(kept, stored);
-        else new Thread(() => WriteNewest(name, kept, stored)) { Name = "Shader cache", IsBackground = false }.Start();
+        Disk.Write(new ReadOnlySpan<byte>(key, KeyBytes), stored);
     }
 
-    /// <summary>Writes what was stored, unless something newer was stored under its name since. The thread is one the
-    /// process waits for, as a device stores its pipelines while it closes.</summary>
-    private static void WriteNewest((UInt128, UInt128) name, byte[] key, byte[] stored)
+    /// <summary>Writes a copy of the bytes on a thread of its own, unless something newer is stored under the name before it comes to
+    /// that. It is a thread the process waits for, as a device stores its pipelines while it closes.</summary>
+    private static void WriteBeside((UInt128, UInt128) name, byte[] key, byte* bytes, nuint size)
     {
-        lock (Beside)
-            if (!Kept.TryGetValue(name, out var newest) || newest == stored) Disk.Write(key, stored);
+        var copy = (nint)NativeMemory.Alloc(size);
+        NativeMemory.Copy(bytes, (void*)copy, size);
+        lock (Writing)
+        {
+            Kept.TryRemove(name, out _);
+            var (number, before) = (++_stored, _writer);
+            Newest[name] = number;
+            _writer = new Thread(() =>
+            {
+                before?.Join();
+                bool isNewest;
+                lock (Writing) isNewest = Newest[name] == number;
+                if (isNewest) Disk.Write(key, file => file.Write(new ReadOnlySpan<byte>((void*)copy, (int)size)));
+                NativeMemory.Free((void*)copy);
+            }) { Name = "Shader cache", IsBackground = false };
+            _writer.Start();
+        }
+    }
+
+    /// <summary>Until what was stored under the name is on disk, where a device opens again right after another closed.</summary>
+    private static void WaitForWriter((UInt128, UInt128) name)
+    {
+        Thread? writer;
+        lock (Writing) writer = Newest.ContainsKey(name) ? _writer : null;
+        writer?.Join();
     }
 
     /// <summary>What is kept on disk under key; null where there is nothing, or what is there is not whole.</summary>

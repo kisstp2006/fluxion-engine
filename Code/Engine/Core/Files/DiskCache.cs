@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.IO.MemoryMappedFiles;
+
 namespace Fluxion.Core.Files;
 
 /// <summary>What is slow to make - a compiled shader, a compressed picture - kept on disk between runs, a file a key:
@@ -35,6 +37,10 @@ public sealed class DiskCache(string? folder)
         return bytes;
     });
 
+    /// <summary>The file kept under <paramref name="key"/> as memory, of which only what is looked at is read; null where there is none,
+    /// and where it has fewer than <paramref name="least"/> bytes. Something newer can be kept under the key meanwhile.</summary>
+    public MappedFile? Map(ReadOnlySpan<byte> key, long least) => Read(key, file => file.Length >= least ? new MappedFile(file) : null);
+
     /// <summary>What <paramref name="read"/> makes of the file kept under <paramref name="key"/>; null where there is none,
     /// where it says null, and where the file ends too early.</summary>
     public T? Read<T>(ReadOnlySpan<byte> key, Func<FileStream, T?> read) where T : class
@@ -68,11 +74,28 @@ public sealed class DiskCache(string? folder)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using (var file = File.Create(partial)) write(file);
-            File.Move(partial, path, overwrite: true);
+            Replace(path, partial);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             TryDelete(partial);
+        }
+    }
+
+    /// <summary>Puts a file whole in place of another, which a process may hold as memory: it is then moved aside and deleted, and lasts for
+    /// that process until it lets go.</summary>
+    private static void Replace(string path, string with)
+    {
+        try
+        {
+            File.Move(with, path, overwrite: true);
+        }
+        catch (UnauthorizedAccessException) when (File.Exists(path))
+        {
+            var aside = with + PartExtension;
+            File.Move(path, aside);
+            File.Move(with, path, overwrite: true);
+            TryDelete(aside);
         }
     }
 
@@ -116,5 +139,33 @@ public sealed class DiskCache(string? folder)
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
         }
+    }
+}
+
+/// <summary>A file on disk as memory to read.</summary>
+public sealed unsafe class MappedFile : IDisposable
+{
+    private readonly MemoryMappedFile _file;
+    private readonly MemoryMappedViewAccessor _view;
+
+    internal MappedFile(FileStream file)
+    {
+        Length = file.Length;
+        _file = MemoryMappedFile.CreateFromFile(file, mapName: null, capacity: 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
+        _view = _file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+        byte* start = null;
+        _view.SafeMemoryMappedViewHandle.AcquirePointer(ref start);
+        Start = start;
+    }
+
+    public byte* Start { get; }
+    public long Length { get; }
+
+    /// <summary>The memory is gone after this.</summary>
+    public void Dispose()
+    {
+        _view.SafeMemoryMappedViewHandle.ReleasePointer();
+        _view.Dispose();
+        _file.Dispose();
     }
 }
