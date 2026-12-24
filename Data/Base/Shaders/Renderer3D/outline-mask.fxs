@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Where the things to be outlined are on the picture: each drawn whole, whatever stands before it, as one.
+// Where the things to be outlined are on the picture: each drawn whole, whatever stands before it, as one. All of one shape are
+// drawn at once, each with its own place on the picture.
 
 attribute vec3 position_in : 0;
-
-uniform placed : 0 {
-    mat4 place_on_picture;
-}
+attribute vec4 place_x : 1;
+attribute vec4 place_y : 2;
+attribute vec4 place_z : 3;
+attribute vec4 place_w : 4;
 
 vertex {
-    position = place_on_picture * vec4(position_in, 1.0);
+    position = place_x * position_in.x + place_y * position_in.y + place_z * position_in.z + place_w;
 }
 
 fragment {

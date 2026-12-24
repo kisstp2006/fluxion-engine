@@ -149,6 +149,7 @@ internal static partial class Program
         }
         LostChanges(files, options, saving);
         ChangesOfWhatCannotBeRead();
+        KeepsWhatIsLocked();
     }
 
     /// <summary>A file that is missing or broken for a while costs nothing of what a scene says of its instances.</summary>
@@ -221,5 +222,20 @@ internal static partial class Program
         Scene.Load(still, Encoding.UTF8.GetBytes(tuned), withoutCode, "level.json");
         saved = Encoding.UTF8.GetString(Scene.Save(still, new SceneSaveOptions { Resources = saving.Resources, Indent = 0 }));
         Check(saved == tuned.Replace(" ", ""), "a world without the game's code keeps the changes to scripts as they are: " + saved);
+    }
+
+    /// <summary>A tool keeps in the file which entities a click in its view passes over.</summary>
+    private static void KeepsWhatIsLocked()
+    {
+        var scene = $$"""{"fluxion_scene":3,"entities":[{"uuid":"{{FirstDesk}}","name":"Wall","locked":true,"icon":"Door"}]}""";
+        var problems = new List<SceneProblem>();
+        foreach (var options in (SceneLoadOptions[])[new(), new() { Problems = problems }, new() { Problems = problems, WithoutCode = true }])
+        {
+            using var world = new GameWorld();
+            Scene.Load(world, Encoding.UTF8.GetBytes(scene), options, "level.json");
+            var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Indent = 0 }));
+            Check(saved == scene, "a locked entity is written back as it was: " + saved);
+        }
+        Check(problems.Count == 0, "and is no fault: " + string.Join("; ", problems));
     }
 }

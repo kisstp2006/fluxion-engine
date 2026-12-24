@@ -2,11 +2,13 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Renderer2D;
 
 namespace Fluxion.Plugins.UI;
 
@@ -56,6 +58,15 @@ public sealed class ControlTexts : WorldModule
         Register<LineEdit>(("text", Member.Text), ("placeholder_text", Member.Placeholder));
     }
 
+    /// <summary>What it is for those who show it: a text, or the file that its text names.</summary>
+    private static Type TypeOf(Member member) => member switch
+    {
+        Member.Theme => typeof(Handle<SceneThemes>),
+        Member.Font or Member.BoldFont => typeof(FontId),
+        Member.Texture or Member.Icon => typeof(TextureId),
+        _ => typeof(string),
+    };
+
 #pragma warning restore CA2255
 
     private static void Register<T>(params (string Name, Member Member)[] fields) where T : unmanaged
@@ -66,7 +77,7 @@ public sealed class ControlTexts : WorldModule
             {
                 if (!json.ValueTextEquals(name)) continue;
                 json.Read();
-                reader.World.ModuleOrAdd<ControlTexts>().Set(entity, member, reader.Text(ref json, name));
+                reader.World.ModuleOrAdd<ControlTexts>().Set(entity, member, json.TokenType == JsonTokenType.Null ? "" : reader.Text(ref json, name));
                 return true;
             }
             return false;
@@ -86,7 +97,7 @@ public sealed class ControlTexts : WorldModule
             foreach (var (_, member) in fields) texts._values.Remove((entity, member));
         }
 
-        SceneComponentMembers<T>.Register(Read, Write, Forget, [.. fields.Select(static field => new SceneField(field.Name, field.Member.ToString(), typeof(string), FieldHints.None))]);
+        SceneComponentMembers<T>.Register(Read, Write, Forget, [.. fields.Select(static field => new SceneField(field.Name, field.Member.ToString(), TypeOf(field.Member), FieldHints.None))]);
     }
 }
 

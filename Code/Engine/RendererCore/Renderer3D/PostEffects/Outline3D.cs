@@ -4,6 +4,7 @@ using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
+using Fluxion.Ecs;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -15,8 +16,8 @@ public sealed class Outline3D : IDisposable
 {
     private const string Label = "outline";
     private const string MaskShader = "Fluxion.Renderer3D.outline-mask.fxs", EdgeShader = "Fluxion.Renderer3D.outline-edge.fxs";
-    /// <summary>What uniform blocks are kept apart by, which every graphics card takes.</summary>
-    private const int BlockRoom = 256;
+    /// <summary>A place on the picture is given as the rows of its matrix.</summary>
+    private const int Rows = 4, PlaceBytes = Rows * 4 * sizeof(float);
     private const int FirstRoom = 16;
 
     /// <summary>The widest edge: how far outline-edge.fxs looks.</summary>
@@ -31,7 +32,9 @@ public sealed class Outline3D : IDisposable
     }
 
     private readonly record struct Shape(GpuBuffer Corners, GpuBuffer Indices, uint Count);
-    private readonly record struct Placed(Shape Shape, Matrix4x4 OnPicture);
+    /// <summary>Those of one shape, by where each is on the picture.</summary>
+    private readonly Dictionary<Shape, List<Matrix4x4>> _placed = [];
+    private readonly HashSet<EntityId> _met = [];
 
     private readonly Device _device;
     private readonly ResourceManager _resources;
@@ -41,9 +44,8 @@ public sealed class Outline3D : IDisposable
     private readonly Sampler _sampler;
     private readonly CommandList _commands = new();
     private readonly Dictionary<Mesh3D, Shape> _shapes = [];
-    private readonly List<Placed> _placed = [];
     private GpuBuffer _places;
-    private byte[] _placeBytes = new byte[FirstRoom * BlockRoom];
+    private int _room = FirstRoom;
     private Texture _picture;
     private uint _width, _height;
 
@@ -52,17 +54,21 @@ public sealed class Outline3D : IDisposable
         ArgumentNullException.ThrowIfNull(graphics);
         ArgumentNullException.ThrowIfNull(resources);
         (_device, _resources) = (graphics.Device, resources);
-        var (shader, module) = graphics.CreateShader(GraphicsDevice.ReadShader(typeof(Outline3D).Assembly, MaskShader), Label);
+        var (shader, _) = graphics.CreateShader(GraphicsDevice.ReadShader(typeof(Outline3D).Assembly, MaskShader), Label);
         _maskShader = shader;
         _mask = _device.CreatePipeline(new PipelineSetup
         {
             Shader = shader, Cull = Cull.None, ColorFormats = [Format.R8Unorm], Label = Label,
-            Attributes = [new(0, VertexFormat.Float3, 0, 0)], Buffers = [new((uint)Marshal.SizeOf<Vector3>())],
-            UniformBlocks = [.. module.Blocks.Select(block => block.Name)],
+            Attributes =
+            [
+                new(0, VertexFormat.Float3, 0, 0),
+                .. Enumerable.Range(0, Rows).Select(row => new VertexAttribute((uint)row + 1, VertexFormat.Float4, (uint)(row * PlaceBytes / Rows), 1)),
+            ],
+            Buffers = [new((uint)Marshal.SizeOf<Vector3>()), new(PlaceBytes, VertexStep.PerInstance)],
         });
         _edge = graphics.CreatePicturePipeline(typeof(Outline3D).Assembly, EdgeShader, GraphicsDevice.ColorFormat, BlendState.Alpha);
         _edgeBlock = _device.CreateBuffer(BufferKind.Uniform, (nuint)Marshal.SizeOf<EdgeBlock>(), true, Label);
-        _places = _device.CreateBuffer(BufferKind.Uniform, (nuint)_placeBytes.Length, true, Label);
+        _places = _device.CreateBuffer(BufferKind.Vertex, (nuint)(_room * PlaceBytes), true, Label);
         _sampler = _device.CreateSampler(Samplers3D.LinearOfFirst);
     }
 
@@ -78,10 +84,11 @@ public sealed class Outline3D : IDisposable
     {
         ArgumentNullException.ThrowIfNull(chosen);
         ArgumentNullException.ThrowIfNull(camera);
-        _placed.Clear();
+        foreach (var places in _placed.Values) places.Clear();
+        _met.Clear();
         var seen = CameraView3D.From(camera.Lens, camera.Placed, target.Width, target.Height, 0).PlainViewProjection;
         foreach (var entity in chosen) Gather(entity, seen);
-        if (_placed.Count == 0) return;
+        if (_placed.Values.All(places => places.Count == 0)) return;
         Fit(target.Width, target.Height);
         Upload();
 
@@ -89,13 +96,15 @@ public sealed class Outline3D : IDisposable
         _commands.BeginPass(new RenderTarget(default, _picture, _width, _height, new Color4(0, 0, 0, 0)).Pass());
         _commands.SetViewport(new Viewport(0, 0, _width, _height));
         _commands.SetPipeline(_mask);
-        for (var at = 0; at < _placed.Count; at++)
+        var first = 0;
+        foreach (var (shape, places) in _placed)
         {
-            var shape = _placed[at].Shape;
-            _commands.SetUniformBuffer(0, _places, (uint)(at * BlockRoom), BlockRoom);
+            if (places.Count == 0) continue;
             _commands.SetVertexBuffer(0, shape.Corners);
+            _commands.SetVertexBuffer(1, _places, (uint)(first * PlaceBytes));
             _commands.SetIndexBuffer(shape.Indices, IndexFormat.U32);
-            _commands.DrawIndexed(shape.Count);
+            _commands.DrawIndexed(shape.Count, (uint)places.Count);
+            first += places.Count;
         }
         _commands.EndPass();
         _commands.BeginPass((target with { Clear = null }).Pass());
@@ -110,12 +119,19 @@ public sealed class Outline3D : IDisposable
 
     private void Gather(Entity entity, in Matrix4x4 seen)
     {
-        if (!entity.IsAlive) return;
+        // One that is chosen itself and hangs from another chosen one is drawn once.
+        if (!entity.IsAlive || !_met.Add(entity.Id)) return;
         if (entity.TryGet<MeshInstance3D>(out var instance) && instance.Value.Visible && !instance.Value.Mesh.IsNone && _resources.Get(instance.Value.Mesh) is { Indices.Length: > 0 } mesh
             && entity.TryGet<Transform3D>(out var local)
             && entity.World.ModuleOrAdd<Transforms3D>().TryResolve(entity.Id, local.Value, entity.World.Time.Alpha, out var placed))
-            _placed.Add(new Placed(ShapeOf(mesh), placed.Matrix * seen));
+            Place(ShapeOf(mesh), placed.Matrix * seen);
         foreach (var child in entity.Children) Gather(child, seen);
+    }
+
+    private void Place(in Shape shape, in Matrix4x4 onPicture)
+    {
+        if (!_placed.TryGetValue(shape, out var places)) _placed[shape] = places = [];
+        places.Add(onPicture);
     }
 
     private Shape ShapeOf(Mesh3D mesh)
@@ -131,6 +147,7 @@ public sealed class Outline3D : IDisposable
     {
         mesh.LetGo -= Forget;
         if (!_shapes.Remove(mesh, out var shape)) return;
+        _placed.Remove(shape);
         _device.Destroy(shape.Corners);
         _device.Destroy(shape.Indices);
     }
@@ -148,15 +165,19 @@ public sealed class Outline3D : IDisposable
 
     private void Upload()
     {
-        var length = _placed.Count * BlockRoom;
-        if (_placeBytes.Length < length)
+        var count = _placed.Values.Sum(places => places.Count);
+        if (_room < count)
         {
-            _placeBytes = new byte[BitOperations.RoundUpToPowerOf2((uint)length)];
+            _room = (int)BitOperations.RoundUpToPowerOf2((uint)count);
             _device.Destroy(_places);
-            _places = _device.CreateBuffer(BufferKind.Uniform, (nuint)_placeBytes.Length, true, Label);
+            _places = _device.CreateBuffer(BufferKind.Vertex, (nuint)(_room * PlaceBytes), true, Label);
         }
-        for (var at = 0; at < _placed.Count; at++) MemoryMarshal.Write(_placeBytes.AsSpan(at * BlockRoom), _placed[at].OnPicture);
-        _device.UpdateBuffer<byte>(_places, 0, _placeBytes.AsSpan(0, length));
+        var first = 0;
+        foreach (var places in _placed.Values)
+        {
+            if (places.Count > 0) _device.UpdateBuffer<Matrix4x4>(_places, (nuint)(first * PlaceBytes), CollectionsMarshal.AsSpan(places));
+            first += places.Count;
+        }
         var block = new EdgeBlock { Color = Color, Width = Math.Clamp(Width, 0, MostWidth) };
         _device.UpdateBuffer<EdgeBlock>(_edgeBlock, 0, new ReadOnlySpan<EdgeBlock>(in block));
     }

@@ -19,7 +19,7 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
 
     /// <summary>The order the engine writes an entity in, where a new part finds its place: the components stand together
     /// behind the last of these, and then the scripts and the changes inside an instance.</summary>
-    private static readonly string[] FirstParts = [SceneSyntax.Uuid, SceneSyntax.Parent, SceneSyntax.Name, "enabled", "groups", SceneSyntax.Instance, SceneSyntax.Removed, SceneSyntax.RemovedGroups];
+    private static readonly string[] FirstParts = [SceneSyntax.Uuid, SceneSyntax.Parent, SceneSyntax.Name, "icon", "enabled", "locked", "groups", SceneSyntax.Instance, SceneSyntax.Removed, SceneSyntax.RemovedGroups];
     private static readonly string[] LastParts = [SceneSyntax.Scripts, SceneSyntax.Changes];
 
     private readonly byte[] _newLine = Encoding.UTF8.GetBytes(newLine);
