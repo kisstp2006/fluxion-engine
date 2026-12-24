@@ -97,6 +97,16 @@ public sealed class AssetDatabase
         lock (_guard) Fill(all, isWhole);
     }
 
+    /// <summary>Takes over what another database of the same project knows now, without a search and without waiting for one: two of one
+    /// program, as a tool's own and its engine's, need not both read every <c>.uid</c> file.</summary>
+    public void TakeFrom(AssetDatabase other)
+    {
+        IReadOnlyList<(AssetId, string)> all;
+        bool isWhole;
+        lock (other._guard) (all, isWhole) = ([.. other._pathById.Select(asset => (asset.Key, asset.Value))], other._scanned);
+        if (all.Count > 0 || isWhole) Take(all, isWhole);
+    }
+
     private void Fill(IReadOnlyList<(AssetId Id, string Path)> all, bool isWhole)
     {
         (_pathById, _idByPath, _scanned) = (new(all.Count), new(all.Count, StringComparer.Ordinal), isWhole);
