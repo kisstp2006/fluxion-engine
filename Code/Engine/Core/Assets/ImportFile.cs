@@ -49,8 +49,9 @@ public static class ImportFile
         return [.. chain.Select(file => file.Path)];
     }
 
-    /// <summary>Settings from the text of one file, with no base: for a file that is not in a project.</summary>
-    public static T Parse<T>(ReadOnlySpan<byte> json, string name = "") where T : class, new()
+    /// <summary>Settings from the text of one file, with no base: for a file that is not in a project.
+    /// <paramref name="name"/> is what a warning calls it.</summary>
+    public static T Parse<T>(ReadOnlySpan<byte> json, string name = "import settings") where T : class, new()
     {
         var settings = new T();
         if (Open(json.ToArray(), name, quiet: false) is not { } document) return settings;
