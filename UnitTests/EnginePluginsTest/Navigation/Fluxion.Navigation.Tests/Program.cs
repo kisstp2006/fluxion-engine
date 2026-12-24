@@ -607,6 +607,64 @@ void WantTowardNext(Entity agent, float speed)
 }
 
 {
+    // The floor beyond a door goes and comes back under agents on their way over it.
+    using var application = Make();
+    var world = Fresh(application);
+    var navigation = world.Module<NavigationWorld3D>();
+    world.Spawn(Transform3D.At(0, -0.5f, 0), Collider3D.Box(new Vector3(8, 0.5f, 3)));
+    var settings = new NavigationRegion3D { Scope = NavigationScope3D.Scene, BakeBoundsSize = new Vector3(8, 4, 8) };
+    var near = world.Spawn(new Transform3D(), settings with { BakeBoundsCenter = new Vector3(-4, 0, 0) });
+    var beyond = world.Spawn(new Transform3D(), settings with { BakeBoundsCenter = new Vector3(4, 0, 0) });
+    near.BakeNavigationMesh();
+    beyond.BakeNavigationMesh();
+    var walker = Walker(world, new Vector3(-6, 0, 0), NavigationAgent3D.To(new Vector3(6, 0, 0)));
+    var staying = Walker(world, new Vector3(-6, 0, 2), NavigationAgent3D.To(new Vector3(-2, 0, 2)));
+    int changed = 0, unmoved = 0;
+    walker.Connect((Entity _, in NavigationAgent3D.PathChanged _) => changed++);
+    staying.Connect((Entity _, in NavigationAgent3D.PathChanged _) => unmoved++);
+    void Ask()
+    {
+        world.Step();
+        walker.NextPathPosition();
+        staying.NextPathPosition();
+        world.Step();
+    }
+    float Ends() => navigation.PathOf(walker.Id)[^1].X;
+    Ask();
+    Check(changed == 1 && unmoved == 1 && MathF.Abs(Ends() - 6) < 0.3f, "both have a way, one of them through the door");
+
+    ref var floor = ref beyond.Get<NavigationRegion3D>().Value;
+    var held = floor.NavigationMesh;
+    floor.NavigationMesh = default;
+    Ask();
+    Check(changed == 2 && unmoved == 1 && Ends() < 0.1f, $"the floor gone, the way over it is found again at once, and the other left as it is: {changed}, {unmoved}, {Ends()}");
+    Walk(world, walker, 10);
+    Check(walker.IsNavigationFinished() && !walker.IsTargetReached(), "it ends short, at the door");
+    var elsewhere = world.Spawn(Transform3D.At(0, 0, 50), settings with { NavigationMesh = held });
+    world.Step();
+    Check(!walker.IsNavigationFinished(), "any change may let it on");
+    Ask();
+    Check(changed == 3 && unmoved == 1 && walker.IsNavigationFinished(), $"one that does not leaves it there: {changed}");
+    beyond.Get<NavigationRegion3D>().Value.NavigationMesh = held;
+    world.Step();
+    Walk(world, walker, 10);
+    Check(walker.IsTargetReached() && unmoved == 1, $"the floor back, it goes on to its target: {walker.Get<Transform3D>().Value.Position}");
+
+    // Many at once are done a few a frame.
+    navigation.MostRefindsPerFrame = 2;
+    var crowd = Enumerable.Range(0, 5).Select(index => Walker(world, new Vector3(-6, 0, index - 2), NavigationAgent3D.To(new Vector3(6, 0, 0)))).ToArray();
+    foreach (var agent in crowd) agent.NextPathPosition();
+    beyond.Get<NavigationRegion3D>().Value.NavigationMesh = default;
+    foreach (var done in (int[])[2, 4, 5])
+    {
+        world.Step();
+        foreach (var agent in crowd) agent.NextPathPosition();
+        var stopped = crowd.Count(agent => navigation.PathOf(agent.Id)[^1].X < 0.1f);
+        Check(stopped == done, $"{done} of five have found their way again: {stopped}");
+    }
+}
+
+{
     using var application = Make();
     var world = Fresh(application);
     var region = world.Spawn(new Transform3D(), new NavigationRegion3D());
