@@ -31,6 +31,8 @@ public sealed class SceneFile
         (Head, End) = Split(text, start);
         _byKey[HeadKey] = Head;
         _byKey[EndKey] = End;
+        // A long text is gone over now, when it is read, rather than at the first change.
+        foreach (var entity in _entities) _ = entity.Index;
     }
 
     /// <summary>The path it was opened from, or the name it was given.</summary>
@@ -59,6 +61,9 @@ public sealed class SceneFile
 
     /// <summary>Reads a scene from its bytes, which it keeps.</summary>
     public static SceneFile Read(byte[] text, string name) => new(text, name);
+
+    /// <summary>All of the text in its pieces, none of which is ever written to again.</summary>
+    internal IReadOnlyList<ReadOnlyMemory<byte>> Pieces => [Head.Text, .. _entities.Select(entity => entity.Text), End.Text];
 
     public byte[] ToBytes()
     {

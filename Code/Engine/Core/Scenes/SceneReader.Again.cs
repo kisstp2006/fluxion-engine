@@ -51,6 +51,20 @@ public sealed partial class SceneReader
         return [.. changed, .. gone];
     }
 
+    /// <summary>See <see cref="Scene.FollowSome"/>. What is wrong in it is left to the whole reading, which says where it is.</summary>
+    internal static bool FollowSome(GameWorld world, EntityId entity, string key, ReadOnlySpan<byte> given, IReadOnlyList<string>? order, SceneLoadOptions options)
+    {
+        if (SceneBeside.Find(key) is not { } beside) return false;
+        var reader = new SceneReader(world, new SceneLoadOptions { Files = options.Files, Resources = options.Resources, AssetsByPath = options.AssetsByPath, WithoutCode = true }, AgainSource, [], []);
+        if (!reader.MayUse(beside.GetType())) return false;
+        try
+        {
+            var json = new Utf8JsonReader(given, Options);
+            return json.Read() && beside.ReadSome(reader, entity, ref json, order);
+        }
+        catch (Exception wrong) when (wrong is SceneException or FormatException or JsonException) { return false; }
+    }
+
     private static readonly JsonDocumentOptions DocumentOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
     /// <summary>Whether a key's new value read over the old one leaves what it would have made alone. On an instance what is no
