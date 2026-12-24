@@ -18,6 +18,13 @@ internal sealed record SceneItems(bool IsList, int Open, int Close, List<SceneIt
 
     public int EndBefore(int index) => index == 0 ? Open : All[index - 1].ValueEnd;
     public int StartOf(int index) => index == All.Count ? Close : All[index].Start;
+
+    /// <summary>What is left after an item was taken out of the text, which is shorter by so much from there on.</summary>
+    public SceneItems Without(int index, int shorter) => this with
+    {
+        Close = Close - shorter,
+        All = [.. All[..index], .. All[(index + 1)..].Select(item => new SceneItem(item.Name, item.Start - shorter, item.KeyEnd - shorter, item.ValueStart - shorter, item.ValueEnd - shorter))],
+    };
 }
 
 /// <summary>Finds things in a scene's text, which may have comments and trailing commas, as the engine reads it.</summary>

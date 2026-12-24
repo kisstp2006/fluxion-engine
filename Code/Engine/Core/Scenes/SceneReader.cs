@@ -90,7 +90,7 @@ public sealed partial class SceneReader
         _within = within;
         _problems = options.Problems;
         _isInside = within.Count > 1;
-        (_instance, _into, _scope) = (instance, into, scope ?? new SceneScope(instance) { Source = source });
+        (_instance, _into, _scope) = (instance, into, scope ?? new SceneScope(instance, _isInside ? null : options.AssetsByPath) { Source = source });
     }
 
     public GameWorld World { get; }

@@ -75,7 +75,16 @@ internal static partial class Program
         Check(CommandConsole.Split("a b;; c \"d e\"").Select(words => string.Join("|", words)).SequenceEqual(["a|b", "", "c|d e"]), "lines split");
 
         using var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None, UserRoot = TestUserFolder });
-        application.SetState(new LevelState([]));
+        var level = new LevelState([]);
+        application.SetState(level);
+        application.RunFrame();
+        var ran = level.World.Time.Frame;
+        application.Console.Execute("game.pause on");
+        Check(application.RunFrame() && application.RunFrame() && level.World.Time.Frame == ran, "a game held still runs no frame of its world");
+        application.Console.Execute("game.frame");
+        Check(application.RunFrame() && application.RunFrame() && level.World.Time.Frame == ran + 1 && level.World.Time.Delta == level.World.Time.FixedDelta, "but the one it is asked for, a fixed step long");
+        application.Console.Execute("game.pause off");
+        Check(application.RunFrame() && level.World.Time.Frame == ran + 2, "and goes on when it is let go");
         application.Console.Execute("quit");
         Check(!application.RunFrame(), "quit ends the game");
     }

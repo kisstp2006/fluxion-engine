@@ -100,12 +100,42 @@ public sealed class TileMaps : WorldModule
         if (_lastMap == map) _last = null;
     }
 
-    /// <summary>A chunk of <paramref name="cells"/> put in at once, as a scene has it.</summary>
+    private readonly List<TileChunk> _read = [];
+
+    /// <summary>A scene is about to say all the chunks of a map with <see cref="LoadChunk"/>.</summary>
+    internal void BeginRead(EntityId map) => _read.Clear();
+
+    /// <summary>A chunk of <paramref name="cells"/> put in at once, as a scene has it. One that has these cells already stays
+    /// as it is, so that nothing made of it is made anew.</summary>
     internal void LoadChunk(EntityId map, int chunkX, int chunkY, ReadOnlySpan<TileCell> cells)
     {
+        if (!cells.ContainsAnyExcept(TileCell.Empty)) return;
         var chunk = ChunkAt(map, chunkX, chunkY) ?? MakeChunk(map, chunkX, chunkY);
-        chunk.Load(cells);
-        if (chunk.IsEmpty) RemoveChunk(map, chunk);
+        if (!chunk.Cells.SequenceEqual(cells)) chunk.Load(cells);
+        _read.Add(chunk);
+    }
+
+    /// <summary>What was painted before does not stay under what the scene has, and the chunks have the scene's order.</summary>
+    internal void EndRead(EntityId map)
+    {
+        if (_read.Count == 0)
+        {
+            Clear(map);
+            return;
+        }
+        var chunks = _chunks[map];
+        if (!chunks.SequenceEqual(_read))
+        {
+            var said = _read.ToHashSet();
+            foreach (var chunk in chunks)
+                if (!said.Contains(chunk)) _byPlace.Remove(new Place(map, chunk.X, chunk.Y));
+            chunks.Clear();
+            // One that is said twice is there once.
+            foreach (var chunk in _read)
+                if (said.Remove(chunk)) chunks.Add(chunk);
+            _last = null;
+        }
+        _read.Clear();
     }
 
     private TileChunk MakeChunk(EntityId map, int chunkX, int chunkY)
@@ -171,6 +201,9 @@ public sealed class TileMaps : WorldModule
         TileRectangle? used = null;
         foreach (var chunk in ChunksOf(map))
         {
+            // All of it is in what was found already, as the most of a large map is.
+            if (used is { } sofar && sofar.X <= chunk.X * TileChunk.Side && sofar.Y <= chunk.Y * TileChunk.Side
+                && sofar.X + sofar.Width >= (chunk.X + 1) * TileChunk.Side && sofar.Y + sofar.Height >= (chunk.Y + 1) * TileChunk.Side) continue;
             var cells = chunk.Cells;
             for (var at = 0; at < cells.Length; at++)
             {
@@ -273,23 +306,29 @@ internal sealed class TileCellsInScenes() : SceneBeside(Name)
     {
         if (json.TokenType != JsonTokenType.StartObject) reader.Fail(Key, "a map's tiles, which is an object of its chunks");
         var maps = reader.World.ModuleOrAdd<TileMaps>();
-        // What was painted before does not stay under what the scene has.
-        maps.Clear(entity);
+        maps.BeginRead(entity);
         Span<TileCell> cells = stackalloc TileCell[TileChunk.CellCount];
-        while (SceneReader.NextField(ref json))
+        try
         {
-            var place = json.GetString()!;
-            var comma = place.IndexOf(',');
-            int x = 0, y = 0;
-            if (comma < 0 || !int.TryParse(place.AsSpan(0, comma), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
-                || !int.TryParse(place.AsSpan(comma + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y))
-                reader.Fail(Key, $"chunks under their places, written \"x,y\", and \"{place}\" is not one");
-            json.Read();
-            byte[]? bytes = null;
-            if (json.TokenType != JsonTokenType.String || !json.TryGetBytesFromBase64(out bytes) || bytes.Length != ChunkBytes)
-                reader.Fail(Key, $"a chunk's tiles, which are {ChunkBytes} bytes in base64");
-            bytes.CopyTo(MemoryMarshal.AsBytes(cells));
-            maps.LoadChunk(entity, x, y, cells);
+            while (SceneReader.NextField(ref json))
+            {
+                var place = json.GetString()!;
+                var comma = place.IndexOf(',');
+                int x = 0, y = 0;
+                if (comma < 0 || !int.TryParse(place.AsSpan(0, comma), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
+                    || !int.TryParse(place.AsSpan(comma + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y))
+                    reader.Fail(Key, $"chunks under their places, written \"x,y\", and \"{place}\" is not one");
+                json.Read();
+                byte[]? bytes = null;
+                if (json.TokenType != JsonTokenType.String || !json.TryGetBytesFromBase64(out bytes) || bytes.Length != ChunkBytes)
+                    reader.Fail(Key, $"a chunk's tiles, which are {ChunkBytes} bytes in base64");
+                bytes.CopyTo(MemoryMarshal.AsBytes(cells));
+                maps.LoadChunk(entity, x, y, cells);
+            }
+        }
+        finally
+        {
+            maps.EndRead(entity);
         }
     }
 }

@@ -13,6 +13,8 @@ public sealed class SceneEntity
 
     private ReadOnlyMemory<byte> _text;
     private Facts? _facts;
+    private Guid[]? _named;
+    private string[]? _parts;
 
     internal SceneEntity(Guid key, ReadOnlyMemory<byte> text)
     {
@@ -31,9 +33,11 @@ public sealed class SceneEntity
 
     /// <summary>The names of what it is made of, in the file's order: its components, <c>scripts</c>, <c>groups</c> and
     /// whatever else is written beside its UUID, parent, name and instance.</summary>
-    public IEnumerable<string> Parts =>
-        SceneSyntax.ItemsAt(_text.Span, Read().Start)!.All.Select(item => item.Name).Distinct()
-            .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance));
+    public IEnumerable<string> Parts => _parts ??=
+    [
+        .. SceneSyntax.ItemsAt(_text.Span, Read().Start)!.All.Select(item => item.Name).Distinct()
+            .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance)),
+    ];
 
     /// <summary>What the scene changes in the parts of the instance this is, in the file's order.</summary>
     public IReadOnlyList<SceneChange> Changes
@@ -53,11 +57,37 @@ public sealed class SceneEntity
         SceneSyntax.TryFind(_text.Span, Read().Start, SceneSyntax.Split(path), out var found)
             ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
 
+    /// <summary>Its object as the file has it, <c>{ … }</c>. The same piece of memory is given until it is changed.</summary>
+    public ReadOnlyMemory<byte> Object => _text[Read().Start..];
+
+    /// <summary>Whether a value somewhere in it is one of these UUIDs, its own and its parent's left out.</summary>
+    public bool Names(IReadOnlySet<Guid> uuids)
+    {
+        _named ??= FindNamed();
+        foreach (var uuid in _named)
+            if (uuids.Contains(uuid)) return true;
+        return false;
+    }
+
+    private Guid[] FindNamed()
+    {
+        var found = new List<Guid>();
+        var json = new Utf8JsonReader(Body, SceneSyntax.Reading);
+        var isOfEntity = false;
+        while (json.Read())
+        {
+            if (json.TokenType == JsonTokenType.PropertyName)
+                isOfEntity = json.CurrentDepth == 1 && (SceneSyntax.IsText(ref json, SceneSyntax.Uuid) || SceneSyntax.IsText(ref json, SceneSyntax.Parent));
+            else if (!isOfEntity && SceneSyntax.UuidOf(ref json) is { } uuid) found.Add(uuid);
+        }
+        return [.. found];
+    }
+
     /// <summary>The gap before the entity and then its object.</summary>
     internal ReadOnlyMemory<byte> Text
     {
         get => _text;
-        set => (_text, _facts) = (value, null);
+        set => (_text, _facts, _named, _parts) = (value, null, null, null);
     }
 
     internal int Start => Read().Start;

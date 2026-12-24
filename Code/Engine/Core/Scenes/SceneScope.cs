@@ -8,7 +8,7 @@ namespace Fluxion.Core.Scenes;
 
 /// <summary>What one reading of a scene's file calls its entities. A UUID in a file means what the file sees when it is opened
 /// alone: a part of an instance in it goes by the instance's UUID in that file, whatever the world calls it.</summary>
-internal sealed class SceneScope(Uuid? instance)
+internal sealed class SceneScope(Uuid? instance, Dictionary<string, AssetId>? assetsByPath = null)
 {
     /// <summary>The instance the file is read as; null for a scene opened itself.</summary>
     public Uuid? Instance { get; } = instance;
@@ -18,8 +18,8 @@ internal sealed class SceneScope(Uuid? instance)
     /// <summary>The instances in the file whose parts are not in <see cref="Entities"/> yet: most scenes never ask.</summary>
     public List<(Uuid Uuid, List<InstancePart> Parts)> Instances { get; } = [];
 
-    /// <summary>The assets an old scene names by their paths.</summary>
-    public Dictionary<string, AssetId> AssetsByPath { get; } = new(StringComparer.Ordinal);
+    /// <summary>The assets an old scene names by their paths, kept by whoever opened it where it gave the list.</summary>
+    public Dictionary<string, AssetId> AssetsByPath { get; } = assetsByPath ?? new(StringComparer.Ordinal);
 
     /// <summary>The file, for what is said of it later.</summary>
     public string Source { get; init; } = "";

@@ -72,6 +72,14 @@ public sealed class GameApplicationOptions
     /// the output (<see cref="Diagnostics.JsonLogWriter"/>), a line on the input is a command for the
     /// <see cref="GameApplication.Console"/>, and an error ends the game without waiting to be read in its window.</summary>
     public bool Supervised { get; set; }
+    /// <summary>What another program draws its window with, where the game is a guest in that program, as in an editor that
+    /// shows its scenes. The game then has no window and no layer in the program's frame, makes its pictures on the same GPU
+    /// beside it, and leaves alone what belongs to the whole program: the settings, the console window and the log's file.
+    /// Whoever gives it disposes it, after the game.</summary>
+    public GraphicsDevice? Host { get; set; }
+    /// <summary>Takes in words what is wrong with the plugins the project turns on, which are then left out while the rest
+    /// start. Null, as a game has it: nothing starts, and all of it is thrown.</summary>
+    public ICollection<string>? PluginProblems { get; set; }
 
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
@@ -200,8 +208,11 @@ public class GameApplication : IDisposable
     public GameApplication(GameApplicationOptions? options = null)
     {
         options ??= new GameApplicationOptions();
+        IsGuest = options.Host is not null;
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
+        Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
+        Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
         _frameLimit = options.FrameLimit;
         var root = options.ProjectRoot ?? GameApplicationOptions.FindProjectRoot();
         using var project = ReadProject(root, out var unreadable);
@@ -212,8 +223,11 @@ public class GameApplication : IDisposable
         MainScene = options.MainScene ?? project.MainScene;
         InputActions = project.Settings<InputSettings>().Actions;
         project.Settings<TouchSettings>().ApplyTo(Input);
-        FramePacer.MaxFramesPerSecond.SetDefault(settings.MaxFps);
-        GraphicsDevice.VerticalSync.SetDefault(display.VsyncMode != VsyncMode.Disabled);
+        if (!IsGuest)
+        {
+            FramePacer.MaxFramesPerSecond.SetDefault(settings.MaxFps);
+            GraphicsDevice.VerticalSync.SetDefault(display.VsyncMode != VsyncMode.Disabled);
+        }
         Files = new GameFiles(root, options.UserRoot ?? GameFiles.DefaultUserRoot(settings.UserFolder.Length > 0 ? settings.UserFolder : title), options.ProgramRoot, overlayRoot: options.OverlayRoot);
         Resources = new ResourceManager(Files);
         _capturePath = options.CapturePath;
@@ -223,20 +237,20 @@ public class GameApplication : IDisposable
         try
         {
             if (_supervised) Supervise();
-            SettingsProblems = [.. CVars.LoadFrom(Files), .. Input.Actions.Player.LoadFrom(Files)];
+            SettingsProblems = IsGuest ? [] : [.. CVars.LoadFrom(Files), .. Input.Actions.Player.LoadFrom(Files)];
             // Before the settings are noted as loaded, so this run's choice is not saved as the player's.
             if (options.VerticalSync is { } waits) GraphicsDevice.VerticalSync.Value = waits;
             _settingsAsLoaded = CVars.Save();
             _bindingsAsLoaded = Input.Actions.Player.Write();
-            ConsoleWindow.Start(options.ShowConsole);
-            if (options.LogToFile ?? (options.Backend != Backend.None && _frameLimit is null && _capturePath is null)) StartLogFile();
+            if (!IsGuest) ConsoleWindow.Start(options.ShowConsole);
+            if (options.LogToFile ?? (options.Backend != Backend.None && !IsGuest && _frameLimit is null && _capturePath is null)) StartLogFile();
             Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
             Log.AddWriter(Errors);
             Log.Info($"Fluxion {EngineVersion} on {RuntimeInformation.OSDescription}, {RuntimeInformation.FrameworkDescription}");
             if (SettingsProblems.Count > 0)
                 using (Log.Group("Settings"))
                     foreach (var problem in SettingsProblems) Log.Warning(problem);
-            Context = Context.Create(options.Backend);
+            Context = Context.Create(IsGuest ? Backend.None : options.Backend);
             var rendering = project.Settings<RenderingSettings>();
             var backend = options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? rendering.Backend : options.GraphicsBackend;
             var (width, height) = (options.Width ?? display.WindowSize.Width, options.Height ?? display.WindowSize.Height);
@@ -250,6 +264,7 @@ public class GameApplication : IDisposable
                 using (Log.Group("Graphics device")) (Window, Graphics) = OpenWindow(asked, backend, options.CapturePath is not null);
                 ShowWindow(Window.Value, Graphics, settings, display);
             }
+            else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
             // With no window, the null interface runs every layer and draws nothing.
             else if (backend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(width, height, backend: Fluxion.Rhi.Backend.None);
             else if (options.CapturePath is not null)
@@ -270,7 +285,7 @@ public class GameApplication : IDisposable
             unreadable?.Throw();
             using (Log.Group("Plugins"))
             {
-                Plugins.Start(project, this, EngineVersion, options.Plugins);
+                Plugins.Start(project, this, EngineVersion, options.Plugins, options.PluginProblems);
                 foreach (var plugin in Plugins.Enabled) Log.Dev($"{plugin.Name} {plugin.Version}");
             }
         }
@@ -555,6 +570,8 @@ public class GameApplication : IDisposable
 
     /// <summary>The connection to the window system.</summary>
     public Context Context { get; }
+    /// <summary>Whether another program runs it, whose graphics it shares: see <see cref="GameApplicationOptions.Host"/>.</summary>
+    public bool IsGuest { get; }
     /// <summary>Null without a window system.</summary>
     public Window? Window { get; }
     public InputManager Input { get; } = new();
@@ -677,6 +694,21 @@ public class GameApplication : IDisposable
     private long _frameDue;
     private const int MinimizedWaitMilliseconds = 100;
 
+    /// <summary>The state does not run, whatever it is, and the last picture stays: how the program that plays the game pauses
+    /// it. A game that pauses itself uses <see cref="GameWorld.Paused"/>.</summary>
+    public bool IsHeld
+    {
+        get;
+        set
+        {
+            // The time it was held is not a frame.
+            if (field && !value) State?.WorldIfActive?.Time.Restart();
+            field = value;
+        }
+    }
+
+    private bool _runsOne;
+
     /// <summary>The scene the game starts in, as the project file names it; null when it names none.</summary>
     public string? MainScene { get; }
 
@@ -709,7 +741,13 @@ public class GameApplication : IDisposable
         UpdatePreloads();
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         Plugins.Update();
-        State?.Update();
+        if (!IsHeld) State?.Update();
+        else if (_runsOne)
+        {
+            _runsOne = false;
+            State?.WorldIfActive?.Time.StepOnce();
+            State?.Update();
+        }
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         // A minimised window is not drawn into, though a headset still shows the flat layers.
         var windowShown = Window?.IsIconified != true;
@@ -838,8 +876,8 @@ public class GameApplication : IDisposable
                 Context.Dispose();
                 try
                 {
-                    if (CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
-                    if (Input.Actions.Player.Write() != _bindingsAsLoaded) Input.Actions.Player.SaveTo(Files);
+                    if (!IsGuest && CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
+                    if (!IsGuest && Input.Actions.Player.Write() != _bindingsAsLoaded) Input.Actions.Player.SaveTo(Files);
                 }
                 finally
                 {
