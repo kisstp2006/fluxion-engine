@@ -357,7 +357,7 @@ internal enum WorkerSays { Compiling, Loading, Making, Ready, Failed, Settled }
 /// <param name="Says">What it does from now on.</param>
 internal sealed record WorkerLine(WorkerSays Says)
 {
-    /// <summary>The script it makes one of next; null when it made the last.</summary>
+    /// <summary>The script it makes one of next; null when it is made and read.</summary>
     public string? Name { get; init; }
 
     /// <summary>The files it is of.</summary>
