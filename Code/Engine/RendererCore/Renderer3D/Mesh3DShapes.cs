@@ -65,10 +65,13 @@ public sealed partial class Mesh3D
     }
 
     /// <summary>A flat square <paramref name="size"/> across in x and z, facing up.</summary>
-    public static Mesh3D Plane(float size, Handle<Material> material = default)
+    public static Mesh3D Plane(float size, Handle<Material> material = default) => Plane(new Vector2(size), material);
+
+    /// <summary>A flat rectangle, as wide in x and as deep in z as <paramref name="size"/>, facing up.</summary>
+    public static Mesh3D Plane(Vector2 size, Handle<Material> material = default)
     {
         var half = size / 2;
-        Vector3[] positions = [new(-half, 0, half), new(half, 0, half), new(half, 0, -half), new(-half, 0, -half)];
+        Vector3[] positions = [new(-half.X, 0, half.Y), new(half.X, 0, half.Y), new(half.X, 0, -half.Y), new(-half.X, 0, -half.Y)];
         Vector3[] normals = [Vector3.UnitY, Vector3.UnitY, Vector3.UnitY, Vector3.UnitY];
         Vector2[] uvs = [new(0, 1), new(1, 1), new(1, 0), new(0, 0)];
         return new Mesh3D(positions, normals, uvs, [0, 1, 2, 0, 2, 3], [new MeshSurface3D(0, 6, material)]) { Name = "plane" };
@@ -131,6 +134,10 @@ public sealed partial class Mesh3D
     /// <summary>A cylinder standing on its end, its middle at the origin.</summary>
     public static Mesh3D Cylinder(float radius, float height, int segments = 32, Handle<Material> material = default) =>
         Lathe([new(0, -height / 2), new(radius, -height / 2), new(radius, height / 2), new(0, height / 2)], segments, material: material);
+
+    /// <summary>A cone standing on its wide end, its middle at the origin.</summary>
+    public static Mesh3D Cone(float radius, float height, int segments = 32, Handle<Material> material = default) =>
+        Lathe([new(0, -height / 2), new(radius, -height / 2), new(0, height / 2)], segments, material: material);
 
     /// <summary>A pole with round ends, <paramref name="height"/> from end to end, its middle at the origin.</summary>
     public static Mesh3D Capsule(float radius, float height, int segments = 32, int rings = 8, Handle<Material> material = default)
