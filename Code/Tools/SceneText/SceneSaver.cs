@@ -10,6 +10,7 @@ public enum OnDisk { Same, Changed, Gone }
 /// <summary>Puts a scene on the disk so that its file is at every moment either the old one or the new one, whole.</summary>
 public static class SceneSaver
 {
+    private const int MostKept = 10;
     private const string TimeFormat = "yyyy-MM-dd HH-mm-ss-fffffff";
 
     /// <summary>Saves a scene. The version before goes to <c>olderFolder/file name/time.json</c>, the time in UTC, where the last
@@ -17,10 +18,24 @@ public static class SceneSaver
     /// different folders for it too.</summary>
     /// <exception cref="IOException">The disk is full, or the file is locked or read-only. The old file is as it was,
     /// and the scene is still open with all its changes.</exception>
-    public static void Save(SceneFile file, string path, string? olderFolder, int keep = 10)
+    public static void Save(SceneFile file, string path, string? olderFolder, int keep = MostKept)
+    {
+        var bytes = file.ToBytes();
+        var older = Replace(bytes, path, olderFolder);
+        file.DiskHash = SHA256.HashData(bytes);
+        if (older is not null) DropOldest(older, keep);
+    }
+
+    /// <summary>Saves any file so, as a <see cref="JsonText"/>'s.</summary>
+    public static void Save(ReadOnlyMemory<byte> bytes, string path, string? olderFolder, int keep = MostKept)
+    {
+        if (Replace(bytes, path, olderFolder) is { } older) DropOldest(older, keep);
+    }
+
+    /// <summary>Puts the bytes in the file's place, and gives the folder its version before was kept in; null for none.</summary>
+    private static string? Replace(ReadOnlyMemory<byte> bytes, string path, string? olderFolder)
     {
         path = Path.GetFullPath(path);
-        var bytes = file.ToBytes();
         var beside = $"{path}.{Guid.NewGuid():N}.saving";
         var older = olderFolder is null ? null : Path.Combine(olderFolder, Path.GetFileName(path));
         string? former = null;
@@ -29,7 +44,7 @@ public static class SceneSaver
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using (var stream = new FileStream(beside, FileMode.CreateNew, FileAccess.Write))
             {
-                stream.Write(bytes);
+                stream.Write(bytes.Span);
                 stream.Flush(flushToDisk: true);
             }
             if (older is not null && File.Exists(path))
@@ -48,8 +63,7 @@ public static class SceneSaver
             if (former is not null) File.Delete(former);
             throw new IOException($"{path} is not saved, and the file is as it was: {wrong.Message}", wrong);
         }
-        file.DiskHash = SHA256.HashData(bytes);
-        if (older is not null && former is not null) DropOldest(older, keep);
+        return former is null ? null : older;
     }
 
     /// <summary>Whether another program changed or deleted the file since it was read or saved here.</summary>

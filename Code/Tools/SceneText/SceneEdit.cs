@@ -60,6 +60,30 @@ public sealed partial class SceneEdit : IDisposable
         else Rewrite(target, SceneRewriter.Remove(target.Text.ToArray(), target.Start, path));
     }
 
+    /// <summary>Puts an item of a list, as <c>scripts</c>, to another place in it with the comments about it. The other items keep every
+    /// byte.</summary>
+    /// <param name="to">Its place afterwards.</param>
+    /// <exception cref="ArgumentException">There is no such list or item; nothing is changed.</exception>
+    public void MoveItem(Guid entity, string path, int from, int to)
+    {
+        var target = Target(entity, path);
+        if (PieceOf(target, path, part => _rewriter.MoveItem(part, 0, path, from, to)) is { } piece) Rewrite(target, piece);
+        else Rewrite(target, _rewriter.MoveItem(target.Text.ToArray(), target.Start, path, from, to));
+    }
+
+    /// <summary>Gives a field or a component another key, in its place and with its value as it is; nothing when it is not
+    /// there.</summary>
+    /// <param name="path">As <c>scripts/0/Health</c>.</param>
+    /// <param name="newKey">As <c>Life</c>.</param>
+    /// <exception cref="ArgumentException">There is a field of the new key already, or it is an item of a list; nothing is changed.</exception>
+    public void RenameKey(Guid entity, string path, string newKey)
+    {
+        var target = Target(entity, path);
+        if (!path.Contains('/') && newKey is SceneSyntax.Uuid or SceneSyntax.Parent) throw new ArgumentException($"{newKey} is what the scene knows an entity by, and no name for {path}");
+        if (path.Contains('/') && PieceOf(target, path, part => SceneRewriter.RenameKey(part, 0, path, newKey)) is { } piece) Rewrite(target, piece);
+        else Rewrite(target, SceneRewriter.RenameKey(target.Text.ToArray(), target.Start, path, newKey));
+    }
+
     /// <summary>Adds an entity from its JSON, or a list of them, such as a copied branch. Those that hang from nothing in
     /// the list hang from <paramref name="parent"/>, behind its child <paramref name="after"/>, or first when that is
     /// null. A UUID that is missing or taken is made anew, and what the added ones say of each other follows.</summary>
