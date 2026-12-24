@@ -513,6 +513,30 @@ public class GameApplication : IDisposable
     /// <summary>What takes in a scene opened in the background before it opens (<see cref="GameState.LoadSceneAsync"/>): the
     /// renderers add themselves.</summary>
     public List<Scenes.ISceneReadier> SceneReadiers { get; } = [];
+
+    private readonly List<ScenePreload> _preloads = [];
+
+    /// <summary>Gets the files of a scene ready while the one there is plays on, whatever state plays, so that it opens
+    /// without a wait:
+    /// <code>
+    /// _next = Application.Preload("res://levels/two.scene");   // as the player nears the door
+    /// if (_next.Finished) LoadScene("res://levels/two.scene"); // as it opens
+    /// </code>
+    /// The files stay loaded, as those of an open scene do.</summary>
+    public ScenePreload Preload(string path)
+    {
+        var preload = new ScenePreload(this, path);
+        if (!preload.Finished) _preloads.Add(preload);
+        return preload;
+    }
+
+    private void UpdatePreloads()
+    {
+        if (_preloads.Count == 0) return;
+        var each = Scenes.SceneLoading.ReadyingTime / _preloads.Count;
+        foreach (var preload in _preloads) preload.Update(SceneReadiers, each);
+        _preloads.RemoveAll(static preload => preload.Finished);
+    }
     /// <summary>The plugins the project turns on, their services and the settings sections.</summary>
     public PluginManager Plugins { get; } = new();
 
@@ -681,6 +705,7 @@ public class GameApplication : IDisposable
         Input.Gamepads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         Resources.Update();
+        UpdatePreloads();
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         Plugins.Update();
         State?.Update();
@@ -813,6 +838,7 @@ public class GameApplication : IDisposable
                 try
                 {
                     if (CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
+                    if (Input.Actions.Player.Write() != _bindingsAsLoaded) Input.Actions.Player.SaveTo(Files);
                 }
                 finally
                 {
@@ -823,4 +849,3 @@ public class GameApplication : IDisposable
         }
     }
 }
-                    if (Input.Actions.Player.Write() != _bindingsAsLoaded) Input.Actions.Player.SaveTo(Files);
