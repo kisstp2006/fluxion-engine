@@ -29,6 +29,34 @@ static class RandomEditTests
         Expect.SameBytes(file.ToBytes(), scene.Bytes, $"{scene.Name}: all undone");
         while (file.History.Redo() is not null) { }
         Expect.SameBytes(file.ToBytes(), last, $"{scene.Name}: all done again");
+        BringBack(file, last, scene);
+    }
+
+    /// <summary>All of an older version is brought back in one step, after which nothing else is as it was, and one undo gives back the rest.</summary>
+    private static void BringBack(SceneFile file, byte[] last, TestScene scene)
+    {
+        var both = file.Entities.Select(entity => entity.Key).Intersect(SceneFile.Read([.. scene.Bytes], scene.Name).Entities.Select(entity => entity.Key)).ToHashSet();
+        var stay = file.Entities.Where(entity => both.Contains(entity.Key)).ToHashSet();
+        using (var edit = file.Edit("Bring back"))
+        {
+            edit.TakeOver(SceneFile.Read([.. scene.Bytes], scene.Name));
+            edit.Cancel();
+        }
+        Expect.SameBytes(file.ToBytes(), last, $"{scene.Name}: brought back and thought better of");
+        using (var edit = file.Edit("Bring back"))
+        {
+            edit.TakeOver(SceneFile.Read([.. scene.Bytes], scene.Name));
+            edit.Commit();
+        }
+        Expect.SameBytes(file.ToBytes(), scene.Bytes, $"{scene.Name}: brought back");
+        Expect.True(file.Entities.Where(entity => both.Contains(entity.Key)).All(stay.Contains), $"{scene.Name}: what is in both is the same still");
+        file.History.Undo();
+        Expect.SameBytes(file.ToBytes(), last, $"{scene.Name}: and undone");
+        file.History.Redo();
+        Expect.SameBytes(file.ToBytes(), scene.Bytes, $"{scene.Name}: and done again");
+        using var nothing = file.Edit("Bring back");
+        nothing.TakeOver(SceneFile.Read([.. scene.Bytes], scene.Name));
+        Expect.True(nothing.Commit() is null, $"{scene.Name}: the same again is no step");
     }
 
     private static void SameScene(SceneFile file, SceneFile again, string what)
