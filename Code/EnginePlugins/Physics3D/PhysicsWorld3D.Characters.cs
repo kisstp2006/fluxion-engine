@@ -135,6 +135,8 @@ public sealed partial class PhysicsWorld3D
                     // A wall stops what goes into it - but not the fall along it.
                     var flat = Flatten(normal, up, state.MotionMode);
                     if (Vector3.Dot(result.Velocity, flat) < 0) result.Velocity -= flat * Vector3.Dot(result.Velocity, flat);
+                    // Nor does one that leans away lift who walks into it off the floor.
+                    if (state.OnFloor && Vector3.Dot(normal, up) > 0) normal = flat;
                     break;
             }
             // What is left slides along what it met.
@@ -360,7 +362,7 @@ public sealed partial class PhysicsWorld3D
         }
         MoveBy(ref mover, went);
         var drop = -raised - up * (state.SafeMargin * 2);
-        if (Cast(mover, drop) is { } below && (FacingOf(state, up, below.Normal) == Facing.Floor || FloorAhead(ref mover, forward, drop, up, state)))
+        if (Cast(mover, drop) is { } below && !RollsAway(below) && (FacingOf(state, up, below.Normal) == Facing.Floor || FloorAhead(ref mover, forward, drop, up, state)))
         {
             MoveBy(ref mover, drop * below.Fraction);
             return forward - went;
@@ -368,6 +370,10 @@ public sealed partial class PhysicsWorld3D
         MoveBy(ref mover, -(went + raised));
         return null;
     }
+
+    /// <summary>Whether what was met is a loose ball, which is no step: it is gone from under a foot.</summary>
+    private bool RollsAway(in ShapeHit met) =>
+        Physics.TryGet(met.Shape, out var shape, out var body, out _) && shape.Geometry.Type == GeometryType.Sphere && Physics.Get(body).Type == BodyType.Dynamic;
 
     /// <summary>Whether there is a floor to come down onto further on than the raised body has got, looked for as far
     /// on as it may step up; the body is left where it was.</summary>
