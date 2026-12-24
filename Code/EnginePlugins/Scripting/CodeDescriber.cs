@@ -21,7 +21,7 @@ namespace Fluxion.Plugins.Scripting;
 /// each is made: <paramref name="making"/> is told its name first, for whoever waits to know which never came back, and
 /// one named in <paramref name="faults"/> is not made again. One that cannot be made has the defaults it had among
 /// <paramref name="former"/>; <paramref name="placeOf"/> says where a type, or a member of it, is declared.</summary>
-internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDictionary<string, string>? faults = null,
+internal sealed partial class CodeDescriber(Action<string>? making = null, IReadOnlyDictionary<string, string>? faults = null,
     IReadOnlyList<PartDescription>? former = null, Func<Type, string?, CodePlace?>? placeOf = null)
 {
     private const string Reflects = "A description is made of code loaded at run time, which only a build run by the JIT does.";
@@ -60,7 +60,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
         var snakeCase = component.Type.GetCustomAttribute<ComponentAttribute>()?.SnakeCaseFields == true;
         var defaults = JsonElement.Parse(SceneParts.Defaults(component, nowhere));
         return Part(component.Name, component.Type, component.Hints,
-            [.. component.Fields.Select(field => Describe(component.Type, field.Name, field.Member, field.Type, field.Hints, defaults, null, snakeCase))]);
+            [.. component.Fields.Select(field => Describe(component.Type, field.Name, field.Member, field.Type, field.Hints, defaults, null, snakeCase))]) with { Sends = SentBy(component.Type), Answers = AnswersOf(component.Type, component.Name) };
     }
 
     private PartDescription Describe(ScriptType script, GameWorld nowhere)
@@ -84,7 +84,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
         }
         var part = Part(script.Name, script.Type, script.Hints,
             [.. script.Fields.Select(field => Describe(script.Type, field.Name, field.Member, field.ValueType, field.Hints, defaults, defaults is null ? null : Given, snakeCase: false))]);
-        part = part with { IsScript = true, Hears = HeardBy(script.Type), Raises = RaisedBy(script.Type), Fault = fault, CanCreate = script.CanCreate };
+        part = part with { IsScript = true, Hears = HeardBy(script.Type), Raises = RaisedBy(script.Type), Sends = SentBy(script.Type), Answers = AnswersOf(script), Fault = fault, CanCreate = script.CanCreate };
         return fault is null || !script.CanCreate ? part : WithFormerDefaults(part);
 
         JsonElement? Given(string json)
@@ -134,9 +134,10 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
 
     private FieldDescription Describe(string key, string member, Type type, FieldHints hints, (string Text, JsonElement Value)? value, AsWritten? given, bool snakeCase, int depth)
     {
+        type = Nullable.GetUnderlyingType(type) ?? type;
         var shape = ShapeOf(type);
         var item = shape == FieldShape.List && depth < MostNesting ? ItemOf(type) : null;
-        return new(key, member, shape, TypeOf(shape, type), value?.Text, hints.Doc, ChoicesOf(type), HintsOf(hints), FormerNamesOf(hints),
+        return new(key, member, shape, TypeOf(shape, type), value?.Text, hints.Doc, ChoicesOf(type), HintsOf(hints, PartHeldBy(type)), FormerNamesOf(hints),
             shape == FieldShape.Group && depth < MostNesting ? FieldsOf(type, value?.Value, given, snakeCase, depth + 1) : [], item is null ? null : DescribeItem(item, given, snakeCase, depth + 1));
     }
 
@@ -181,7 +182,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
         if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4)) return FieldShape.Vector;
         if (type == typeof(Quaternion)) return FieldShape.Turn;
         if (type == typeof(Color)) return FieldShape.Colour;
-        if (type == typeof(EntityId) || type == typeof(Core.World.Entity)) return FieldShape.Entity;
+        if (type == typeof(EntityId) || type == typeof(Core.World.Entity) || PartHeldBy(type) is not null) return FieldShape.Entity;
         if (type == typeof(AssetId) || ResourceOf(type) is not null) return FieldShape.Asset;
         if (NamesAsset(type) is { } asset) return asset ? FieldShape.Asset : FieldShape.Text;
         if (ItemOf(type) is { } item) return type.IsValueType && item == typeof(byte) ? FieldShape.Text : FieldShape.List;
@@ -260,11 +261,12 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
 
     /// <summary>Each hint by its attribute's name: the value of its one property, or each of several after a dot.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = Reflects)]
-    private static IReadOnlyDictionary<string, string> HintsOf(FieldHints hints)
+    private static IReadOnlyDictionary<string, string> HintsOf(FieldHints hints, Type? partHeld)
     {
-        if (hints.All.Count == 0) return NoHints;
+        if (hints.All.Count == 0 && partHeld is null) return NoHints;
         const string Ending = "Attribute";
         var said = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        if (partHeld is not null) said[PointsAt] = PartNameOf(partHeld);
         foreach (var hint in hints.All)
         {
             if (hint is FormerNameAttribute) continue;
@@ -281,6 +283,7 @@ internal sealed class CodeDescriber(Action<string>? making = null, IReadOnlyDict
     private static string TextOf(object value) => value switch
     {
         bool switched => switched ? "true" : "false",
+        Type part => PartNameOf(part),
         IEnumerable<string> list => string.Join(",", list),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "",
     };
