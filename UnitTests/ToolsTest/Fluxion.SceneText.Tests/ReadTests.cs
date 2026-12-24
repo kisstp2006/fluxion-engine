@@ -34,6 +34,10 @@ static class ReadTests
         Expect.Equal(file.PathOf(lamp), "Room/Lamp", "its path");
         var escaped = Read($$"""{"fluxion_scene":3,"entities":[{"uuid":"{{Room}}","n\u0061me":"\"A/B\""}]}""");
         Expect.True(escaped.Named("\"A/B\"").Count == 1, "an escaped key, and a name with a slash");
+        var twice = Read($$"""{"fluxion_scene":3,"entities":[{"uuid":"{{Room}}","Box":{"size":1,"s\u0069ze":[4,5]},"Box":{"size":[6,7,8]},"last":[]}]}""").Entities[0];
+        Expect.Equal(twice.Json("Box"), "{\"size\":[6,7,8]}", "of a key written twice the last one counts");
+        Expect.Equal(twice.Json("Box/size/2"), "8", "in what is in it too");
+        Expect.True(twice.Json("Box/size/3") is null && twice.Json("Box/size/02") is null && twice.Json("Box/size/x") is null && twice.Json("last/0") is null, "a list has only its own numbers");
         var circle = Read($$"""{"fluxion_scene":3,"entities":[{"uuid":"{{Room}}","name":"a","parent":"{{Lamp}}"},{"uuid":"{{Lamp}}","name":"b","parent":"{{Room}}"}]}""");
         Expect.Equal(circle.PathOf(circle.Entities[0]), "b/a", "entities that hang from each other end somewhere");
     }

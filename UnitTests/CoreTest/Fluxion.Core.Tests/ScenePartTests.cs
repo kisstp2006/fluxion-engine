@@ -42,6 +42,16 @@ namespace Fluxion.Core.Tests.Renamed
         public Gateway() { }
     }
 
+    /// <summary>Has a field under the word that a scene switches every component by.</summary>
+    [Component(Name = "Lantern", SnakeCaseFields = true)]
+    public struct Lantern
+    {
+        public bool Enabled = true;
+        public float Oil = 1;
+
+        public Lantern() { }
+    }
+
     /// <summary>Says what weather it is.</summary>
     [FormerName("Game.WeatherMan")]
     public sealed class Forecaster : Script
@@ -83,6 +93,23 @@ internal static partial class Program
             Check(SceneParts.Get(entity, component.Name) == given, component.Name + " given back what it gave is as it was");
             Check(SceneParts.Remove(entity, component.Name) && SceneParts.Get(entity, component.Name) is null, component.Name + " is taken off");
         }
+    }
+
+    private static void OneSwitch()
+    {
+        using var world = TestWorld();
+        var entity = world.Spawn(new Lantern { Oil = 3 });
+        void Is(string part, string all, string when)
+        {
+            Check(SceneParts.Get(entity, "Lantern") == part, $"{when}, a lantern: {SceneParts.Get(entity, "Lantern")}");
+            Check(SceneParts.All(entity).Contains(all), $"and all of it {when}: {SceneParts.All(entity)}");
+            Check(SceneParts.GetAll(entity, "Lantern")!.Split("enabled").Length == 2, "the switch is told once: " + SceneParts.GetAll(entity, "Lantern"));
+        }
+        Is("""{"oil":3}""", "\"Lantern\":" + """{"oil":3}""", "burning");
+        entity.Get<Lantern>().Value.Enabled = false;
+        Is("""{"enabled":false,"oil":3}""", "\"Lantern\":" + """{"enabled":false,"oil":3}""", "put out by its field");
+        SceneParts.SetEnabled(entity, "Lantern", false);
+        Is("""{"enabled":false,"oil":3}""", "\"Lantern\":" + """{"enabled":false,"oil":3}""", "put out both ways");
     }
 
     private static void OneFieldGiven()

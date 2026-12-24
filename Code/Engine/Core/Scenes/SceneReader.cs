@@ -741,6 +741,9 @@ public sealed partial class SceneReader
             case Scene.EnabledKey:
                 on = Boolean(ref json, Scene.EnabledKey);
                 return;
+            case Scene.LockedKey or Scene.IconKey:
+                World.ModuleOrAdd<SceneKept>().Keep(entity, name.ToString(), RawText(ref json), over: true);
+                return;
             case Scene.GroupsKey:
                 if (json.TokenType != JsonTokenType.StartArray) throw Wrong(Scene.GroupsKey, "the groups an entity is in, which is a list of names");
                 while (NextItem(ref json)) World.Tree.AddToGroup(entity, Text(ref json, Scene.GroupsKey));

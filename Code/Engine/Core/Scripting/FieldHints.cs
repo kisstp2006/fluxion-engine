@@ -24,6 +24,30 @@ public sealed class RangeAttribute(double minimum, double maximum) : FieldHintAt
     public double Step { get; set; }
 }
 
+/// <summary>From where to where a number usually is, where it may go beyond: the inspector's slider goes from
+/// <see cref="Minimum"/> to <see cref="Maximum"/>, and any other can be typed.
+/// <code>
+/// [Usual(0, 20_000, IsCurved = true), Unit("lm")] public float Intensity = 800;
+/// </code></summary>
+public sealed class UsualAttribute(double minimum, double maximum) : FieldHintAttribute
+{
+    public double Minimum { get; } = minimum;
+    public double Maximum { get; } = maximum;
+    /// <summary>The slider is finer the nearer it is to the least, as for the strength of a light, of which twice as much looks
+    /// like one step more.</summary>
+    public bool IsCurved { get; set; }
+}
+
+/// <summary>Two numbers that say from where to where something may be, the least in X and the most in Y: they stand in one box, and neither
+/// goes past the other.
+/// <code>
+/// [FromTo, Unit("s")] public Vector2 Wait = new(4, 9);
+/// </code></summary>
+public sealed class FromToAttribute : FieldHintAttribute;
+
+/// <summary>The colour of a light, which may be given as how hot what glows so is: 2700 K for a bulb, 6500 K for daylight.</summary>
+public sealed class KelvinAttribute : FieldHintAttribute;
+
 /// <summary>Text written over several lines.</summary>
 public sealed class MultilineAttribute : FieldHintAttribute;
 
@@ -51,6 +75,16 @@ public sealed class UsedWhenAttribute(string field, params string[] values) : Fi
 {
     public string Field { get; } = field;
     public IReadOnlyList<string> Values { get; } = values;
+}
+
+/// <summary>A field that means something only where the thing has another part too, as how far the shadow of a sun reaches: it is not
+/// shown without that part.
+/// <code>
+/// [UsedBeside(typeof(DirectionalLight3D))] public int Cascades = 4;
+/// </code></summary>
+public sealed class UsedBesideAttribute(Type part) : FieldHintAttribute
+{
+    public Type Part { get; } = part;
 }
 
 /// <summary>On an <see cref="World.Entity"/> field: only things with this part fit, a component or a script. The field stays free to
