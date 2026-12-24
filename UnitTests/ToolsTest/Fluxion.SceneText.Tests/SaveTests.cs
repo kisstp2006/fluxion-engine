@@ -13,6 +13,7 @@ static class SaveTests
     {
         using var folder = new TestFolder();
         KeepsOlderVersions(folder.Make("older"));
+        KeepsTheNewestWhateverTheClock(folder.Make("clock"));
         SeesOtherPrograms(folder.Make("others"));
         LeavesTheOldFileWhole(folder.Make("locked"));
     }
@@ -29,8 +30,7 @@ static class SaveTests
             SceneSaver.Save(file, path, older);
             Expect.SameBytes(File.ReadAllBytes(path), file.ToBytes(), "what is saved");
         }
-        var kept = Directory.GetFiles(Path.Combine(older, "room.json")).Order().Select(each => SceneFile.Open(each).Find(new(Lamp))!.Json("SpotLight3D/intensity")).ToArray();
-        Expect.Equal(string.Join(' ', kept), string.Join(' ', Enumerable.Range(Saves - Kept, Kept)), "the last ten, the newest last");
+        Expect.Equal(Versions(older), string.Join(' ', Enumerable.Range(Saves - Kept, Kept)), "the last ten, the newest last");
         Expect.Equal(string.Join(' ', Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order()), "older room.json", "and nothing else");
         var elsewhere = Path.Combine(folder, "new folder", "room.json");
         SceneSaver.Save(file, elsewhere, Path.Combine(folder, "older still"));
@@ -38,6 +38,34 @@ static class SaveTests
         SceneSaver.Save(file, path, olderFolder: null);
         Expect.Equal(Directory.GetFiles(older, "*", SearchOption.AllDirectories).Length, Kept, "without a folder none is kept");
     }
+
+    /// <summary>A clock set back must not make the newest versions the oldest.</summary>
+    private static void KeepsTheNewestWhateverTheClock(string folder)
+    {
+        var (path, older) = (Path.Combine(folder, "room.json"), Path.Combine(folder, "older"));
+        File.WriteAllText(path, Plain);
+        var file = SceneFile.Open(path);
+        const int Before = 11, After = 3;
+        for (var intensity = 1; intensity <= Before; intensity++) SaveDimmed(intensity);
+        foreach (var version in Directory.GetFiles(Path.Combine(older, "room.json")))
+        {
+            var name = Path.GetFileName(version);
+            var year = int.Parse(name[..4]);
+            File.Move(version, Path.Combine(older, "room.json", $"{year + 1}{name[4..]}"));
+        }
+        for (var intensity = Before + 1; intensity <= Before + After; intensity++) SaveDimmed(intensity);
+        Expect.Equal(Versions(older), string.Join(' ', Enumerable.Range(Before + After - Kept, Kept)), "the last ten, though the clock went back");
+
+        void SaveDimmed(int intensity)
+        {
+            Dim(file, intensity);
+            SceneSaver.Save(file, path, older);
+        }
+    }
+
+    /// <summary>What the lamp was in each older version, in the order of their names.</summary>
+    private static string Versions(string older) =>
+        string.Join(' ', Directory.GetFiles(Path.Combine(older, "room.json")).Order(StringComparer.Ordinal).Select(each => SceneFile.Open(each).Find(new(Lamp))!.Json("SpotLight3D/intensity")));
 
     private static void SeesOtherPrograms(string folder)
     {

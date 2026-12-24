@@ -12,7 +12,7 @@ public static class SceneSaver
 {
     private const string TimeFormat = "yyyy-MM-dd HH-mm-ss-fffffff";
 
-    /// <summary>Saves a scene. The version before goes to <c>olderFolder/file name/time.json</c>, where the last
+    /// <summary>Saves a scene. The version before goes to <c>olderFolder/file name/time.json</c>, the time in UTC, where the last
     /// <paramref name="keep"/> stay; none is kept without such a folder. Scenes of one name in different folders need
     /// different folders for it too.</summary>
     /// <exception cref="IOException">The disk is full, or the file is locked or read-only. The old file is as it was,
@@ -35,7 +35,7 @@ public static class SceneSaver
             if (older is not null && File.Exists(path))
             {
                 Directory.CreateDirectory(older);
-                former = Path.Combine(older, DateTime.Now.ToString(TimeFormat, CultureInfo.InvariantCulture) + Path.GetExtension(path));
+                former = Path.Combine(older, TimeAfterAll(older).ToString(TimeFormat, CultureInfo.InvariantCulture) + Path.GetExtension(path));
                 File.Copy(path, former);
                 // A read-only file has a read-only copy, which could not be deleted again.
                 File.SetAttributes(former, FileAttributes.Normal);
@@ -64,6 +64,17 @@ public static class SceneSaver
         {
             return OnDisk.Gone;
         }
+    }
+
+    /// <summary>The time now, or right after the newest version when the clock was set back since: the newest must not
+    /// count as the oldest.</summary>
+    private static DateTime TimeAfterAll(string folder)
+    {
+        var time = DateTime.UtcNow;
+        foreach (var version in Directory.GetFiles(folder))
+            if (DateTime.TryParseExact(Path.GetFileNameWithoutExtension(version), TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var other) && other >= time)
+                time = other.AddTicks(1);
+        return time;
     }
 
     private static void DropOldest(string folder, int keep)
