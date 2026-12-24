@@ -24,6 +24,13 @@ public static class PluginCatalog
     public static void Add(PluginDescriptor plugin)
     {
         lock (Guard) ById[plugin.Id] = plugin;
+        Scripting.LoadedCode.WhenUnloaded(plugin.Type.Assembly, Forget);
+    }
+
+    private static void Forget(System.Reflection.Assembly assembly)
+    {
+        lock (Guard)
+            foreach (var plugin in ById.Values.Where(plugin => plugin.Type.Assembly == assembly).ToList()) ById.Remove(plugin.Id);
     }
 
     public static PluginDescriptor? Find(string id)

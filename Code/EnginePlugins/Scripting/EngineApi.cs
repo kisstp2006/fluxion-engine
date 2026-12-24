@@ -52,7 +52,16 @@ public sealed unsafe class EngineApi : IDisposable
     /// does, links again to call the newer functions.</summary>
     public event Action? Changed;
 
-    public void Dispose() => ScriptApiParts.Added -= _added;
+    public void Dispose()
+    {
+        ScriptApiParts.Added -= _added;
+        // The tables are every host's: what stayed in them would keep a game's unloaded code from going.
+        foreach (var registered in _registered.Values)
+        {
+            foreach (var slot in registered.Calls.Values) Point(ref _calls, slot, null);
+            foreach (var slot in registered.Components.Values) Point(ref _components, slot, null);
+        }
+    }
 
     private void Register(ScriptApiPart part)
     {

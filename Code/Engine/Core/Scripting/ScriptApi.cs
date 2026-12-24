@@ -294,6 +294,12 @@ public static class ScriptApiParts
         }
         Added?.Invoke(part);
     }
+
+    /// <summary>Takes back a part whose assembly is unloaded, unless a newer one of that name took its place.</summary>
+    public static void Remove(ScriptApiPart part)
+    {
+        lock (Guard) Parts.Remove(part);
+    }
 }
 
 /// <summary>A call's arguments, as the scripting core gives them: a pointer to each.</summary>
