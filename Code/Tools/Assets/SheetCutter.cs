@@ -123,6 +123,44 @@ public static class SheetCutter
         return new(Usual, Usual);
     }
 
+    /// <summary>The grid of a sheet whose figures each lie in a cell of their own; null for one that is better cut by its empty
+    /// space. A picture without space between things, as one full of tiles, has the grid of its size.</summary>
+    public static SheetCut? GridOf(DecodedImage picture)
+    {
+        const int Nearer = 2;
+        var cut = Guess(picture.Width, picture.Height);
+        var figures = BySpace(picture, Nearer);
+        bool IsInOneCell(PixelBox figure) => figure.X / cut.Width == (figure.Right - 1) / cut.Width && figure.Y / cut.Height == (figure.Bottom - 1) / cut.Height;
+        return figures.Count <= 1 || figures.All(IsInOneCell) ? cut : null;
+    }
+
+    /// <summary>The point a figure stands on, in its box: below its middle by weight, as an arm held out is no reason to step aside, at
+    /// the foot of its lowest pixel. That of an empty box is below its middle.</summary>
+    public static (int X, int Y) FootOf(DecodedImage picture, PixelBox box)
+    {
+        var pixels = PixelsOf(picture);
+        var empty = Emptiness.Of(picture);
+        var (left, right) = (Math.Clamp(box.X, 0, picture.Width), Math.Clamp(box.Right, 0, picture.Width));
+        var (sum, count, bottom) = (0L, 0L, box.Height);
+        for (var y = Math.Max(box.Y, 0); y < Math.Min(box.Bottom, picture.Height); y++)
+        {
+            var row = pixels.Slice(y * picture.Width + left, Math.Max(right - left, 0));
+            for (var at = 0; at < row.Length;)
+            {
+                var full = empty.NextFull(row[at..]);
+                if (full < 0) break;
+                var from = at + full;
+                var length = empty.NextEmpty(row[from..]);
+                at = length < 0 ? row.Length : from + length;
+                // Twice the middle of the run for each of its pixels, so that it stays whole.
+                sum += (long)(from + at) * (at - from);
+                count += at - from;
+                bottom = y + 1 - box.Y;
+            }
+        }
+        return count == 0 ? (box.Width / 2, box.Height) : ((int)((sum + count) / (2 * count)) + left - box.X, bottom);
+    }
+
     private static ReadOnlySpan<uint> PixelsOf(DecodedImage picture) => MemoryMarshal.Cast<byte, uint>(picture.Pixels);
 
     /// <summary>Which pixels are empty: those whose number is from one to another.</summary>
