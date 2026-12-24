@@ -83,6 +83,24 @@ internal static partial class Program
         while (lines.Count == 0 || !lines[^1].Contains("stone")) lines.Add(heard.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).Result ?? throw new Exception("the log ended: " + string.Join('\n', lines)));
         Check(lines[^1] == """{"log":"Info","text":"kő\nand stone","depth":0}""", "the log over a stream: " + lines[^1]);
 
+        List<string> Until(string end)
+        {
+            var said = new List<string>();
+            while (said.Count == 0 || !said[^1].Contains(end))
+            {
+                var line = heard.ReadLineAsync();
+                Check(line.Wait(TimeSpan.FromSeconds(20)) && line.Result is not null, $"nothing with \"{end}\" is heard: " + string.Join('\n', said));
+                said.Add(line.Result!);
+            }
+            return said;
+        }
+        System.Console.Write("one ");
+        System.Console.WriteLine("line\r\nand árvíz");
+        Log.Info("once");
+        System.Console.Error.WriteLine("wrong");
+        Check(Until("wrong").SequenceEqual(["""{"log":"Info","text":"one line","depth":0}""", """{"log":"Info","text":"and árvíz","depth":0}""", """{"log":"Info","text":"once","depth":0}""", """{"log":"Error","text":"wrong","depth":0}"""]),
+            "what the game writes to its console is heard too, and the log but once");
+
         bool HeldWithin(bool held)
         {
             for (var watch = Stopwatch.StartNew(); watch.ElapsedMilliseconds < 5000; Thread.Sleep(5))

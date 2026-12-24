@@ -8,9 +8,16 @@ if (args is not [var templates] || !Directory.Exists(templates))
     Console.Error.WriteLine("make-samples <Code/Tools/ProjectTool/Templates>");
     return 1;
 }
-var cards = Directory.CreateDirectory(Path.Combine(templates, "cards", "Assets")).FullName;
-File.WriteAllBytes(Path.Combine(cards, "Cards.png"), CardPictures.Sheet());
-File.WriteAllBytes(Path.Combine(templates, "cards", "template.png"), CardPictures.Preview());
-foreach (var (name, sound) in CardSounds.All()) File.WriteAllBytes(Path.Combine(cards, name + ".wav"), Sound.Wave(sound));
-Console.WriteLine($"Written to {cards}");
+var cards = Path.Combine(templates, "cards", "Assets");
+Write(Path.Combine(cards, "Cards.png"), CardPictures.Sheet());
+Write(Path.Combine(templates, "cards", "template.png"), CardPictures.Preview());
+foreach (var (name, sound) in CardSounds.All()) Write(Path.Combine(cards, name + ".wav"), sound.ToWav());
+foreach (var (name, sound) in RoomSounds.All()) Write(Path.Combine(templates, "room", "Assets", "Sounds", name + ".wav"), sound.ToWav());
 return 0;
+
+static void Write(string file, byte[] bytes)
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+    File.WriteAllBytes(file, bytes);
+    Console.WriteLine($"{file}, {bytes.Length} bytes");
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-namespace Fluxion.SoundMaker;
+namespace Fluxion.SampleMaker;
 
 /// <summary>What is heard in the starter "room": shoes on boards, a door, a switch, a crate and the air outside.</summary>
 internal static class RoomSounds

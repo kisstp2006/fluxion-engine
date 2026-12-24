@@ -148,6 +148,7 @@ public sealed class ConsoleLogWriter : LogWriter
         var important = entry.Level <= LogLevel.Warning;
         var stream = important ? Console.Error : Console.Out;
         var coloured = SetColour(ColourOf(entry.Level), important);
+        ConsoleEcho.IsOfLog = true;
         try
         {
             stream.Write(new string(' ', entry.Depth * Indent));
@@ -159,6 +160,7 @@ public sealed class ConsoleLogWriter : LogWriter
         }
         finally
         {
+            ConsoleEcho.IsOfLog = false;
             if (coloured) ResetColour();
         }
     }
@@ -168,12 +170,14 @@ public sealed class ConsoleLogWriter : LogWriter
 
     private static void Line(int depth, string text)
     {
+        ConsoleEcho.IsOfLog = true;
         try
         {
             Console.Out.Write(new string(' ', depth * Indent));
             Console.Out.WriteLine(text);
         }
         catch (IOException) { }
+        finally { ConsoleEcho.IsOfLog = false; }
     }
 
     private static ConsoleColor? ColourOf(LogLevel level) => level switch
