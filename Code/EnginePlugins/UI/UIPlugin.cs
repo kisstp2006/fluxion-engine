@@ -239,8 +239,8 @@ public sealed class UserInterface : GameService
             break;
         }
         // A locked pointer steers the game, and one outside the window with no button held is nowhere: neither
-        // points at anything in the interface.
-        if (!fromTouch && (mouse.Locked || !mouse.Inside && !down)) (pointer, down) = (new Vector2(-1, -1), false);
+        // points at anything in the interface; nor does one whose next click is to be an action's input.
+        if (!fromTouch && (input.IsListening || mouse.Locked || !mouse.Inside && !down)) (pointer, down) = (new Vector2(-1, -1), false);
         var modifiers = input.Keyboard.Mods;
         Ui.SetShift((modifiers & Mods.Shift) != 0);
         Ui.SetControl((modifiers & Mods.Control) != 0);
@@ -330,7 +330,7 @@ public sealed class UserInterface : GameService
                 return true;
             }
             case EventKind.Key when happened.Key.Key == Key.Tab && happened.Key.Action != KeyAction.Release
-                                    && !Ui.HoldsEveryKey():
+                                    && !Ui.HoldsEveryKey() && !_application.Input.IsListening:
                 return Ui.Navigate((byte)((happened.Key.Mods & Mods.Shift) != 0 ? Way.Previous : Way.Next));
             case EventKind.TextDone when Ui.WantsKeyboard():
                 if (happened.TextDone.Submitted) Ui.SubmitFocused();

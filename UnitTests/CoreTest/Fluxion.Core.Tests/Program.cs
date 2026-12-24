@@ -356,6 +356,9 @@ internal static partial class Program
         Actions();
         FixedClock();
         InputMapFile();
+        PlayerInputs();
+        PlayerInputsKept();
+        WaitsForAKey();
         Fingers();
         Background();
         PointerEventsHeard();
