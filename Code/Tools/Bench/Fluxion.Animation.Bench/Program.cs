@@ -8,7 +8,8 @@
 // Then what twenty avatars cost a frame in what they do after the game: their spring bones, a hundred and fifty joints
 // each, and their faces, sixty expressions of three morphs each; and a number made of where the springs and the morphs
 // went, the same for two builds that move them the same to the last bit. "avatars" for these alone.
-// dotnet publish -c Release, then run the exe pinned to one core.
+// dotnet publish -c Release, then run the exe pinned to one core. "jobs" after it, not pinned, says instead how long a
+// small piece of work shared out over the pool's threads takes, with the pool idle and with it busy.
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -17,6 +18,7 @@ using System.Text;
 using Fluxion.Animation.Animators;
 using Fluxion.Animation.Avatars;
 using Fluxion.Animation.Clips;
+using Fluxion.Animation.Evaluation;
 using Fluxion.Animation.Humanoid;
 using Fluxion.Animation.Players;
 using Fluxion.Animation.Skeletons;
@@ -41,6 +43,22 @@ const string ControllerText = """
         { "name": "Upper", "weight": 0.5, "mask": "upper", "machine": { "default": "Wave", "states": [ { "name": "Wave", "motion": "wave" } ] } } ] }
     """;
 const int AvatarCount = 20, BackBones = 8, Tails = 30, TailJoints = 5, FaceExpressions = 60, MorphsAnExpression = 3, FramesWalked = 2000;
+if (args is ["jobs"])
+{
+    ShareOut("idle");
+    var stop = false;
+    void Hold()
+    {
+        // As long as a file or a shader is read; then the thread is free for whatever waits.
+        Thread.SpinWait(100_000);
+        if (!Volatile.Read(ref stop)) ThreadPool.QueueUserWorkItem(_ => Hold());
+    }
+    for (var one = 0; one < Environment.ProcessorCount * 2; one++) ThreadPool.QueueUserWorkItem(_ => Hold());
+    ShareOut("busy");
+    Volatile.Write(ref stop, true);
+    return;
+}
+
 var moveState = AnimatorState.Of("Base/Move");
 
 var folder = Path.Combine(Path.GetTempPath(), "fluxion-animation-bench");
@@ -191,6 +209,24 @@ void MeasureAvatars(string what, SpringBones3D? swinging, Expressions3D? made)
     Console.WriteLine($"{AvatarCount} avatars, {what}: fastest {took[0]:F1} us, median {took[FramesWalked / 2]:F1}, where they went {sum:x16}");
 }
 
+// Five ranges, as of seventeen to twenty animators, begun a frame apart as a game does.
+static void ShareOut(string pool)
+{
+    const int Ranges = 5, Times = 400;
+    using var jobs = new AnimationJobs();
+    var (work, times) = (new Spinning(), new double[Times]);
+    for (var time = 0; time < Times; time++)
+    {
+        Thread.Sleep(1);
+        var began = Stopwatch.GetTimestamp();
+        jobs.Run(work, Ranges, 1);
+        times[time] = Stopwatch.GetElapsedTime(began).TotalMicroseconds;
+    }
+    Array.Sort(times);
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+        $"{Ranges} ranges shared out, the pool {pool}: {times[0],8:F1} us at best, {times[Times / 2],8:F1} in the middle, {times[Times * 95 / 100],8:F1} at the 95th, {times[^1],8:F1} at most"));
+}
+
 static string NameOf(int bone) => "B" + bone.ToString(CultureInfo.InvariantCulture);
 
 static int ParentOf(int bone) => bone == 0 ? -1 : (bone - 1) / 2;
@@ -254,4 +290,9 @@ internal static class Checksum
     {
         foreach (var one in bytes) sum = (sum ^ one) * Prime;
     }
+}
+
+internal sealed class Spinning : IRangeWork
+{
+    public void Run(int start, int end) => Thread.SpinWait(500 * (end - start));
 }
