@@ -16,6 +16,9 @@ sealed record Run(string Name, string Project, int Seconds, int Threads = 1)
     /// <summary>For a run that draws what another draws, by another graphics API or on another device: only a change to how
     /// the engine speaks to the graphics card reaches it.</summary>
     public bool OtherDevice { get; init; }
+    /// <summary>For a long run about one part of the engine: what the paths of that part's own files have in them. Between
+    /// two steps of a work (<c>--near</c>) only a change to one of those reaches it.</summary>
+    public string[] OwnFiles { get; init; } = [];
 }
 
 /// <summary>Every run of the engine's tests, and which of them a change can reach.</summary>
@@ -28,14 +31,22 @@ sealed class Runs(string engine, string libraries)
     /// <summary>The 3D groups that hold materials against pictures of other renderers and by eye: about half of the time,
     /// they run beside the others.</summary>
     private const string MaterialGroups = "surfaces,toon,spheres,openpbr,matrix", OtherGroups = "-surfaces,-toon,-spheres,-openpbr,-matrix";
-    /// <summary>The starter that needs no module.</summary>
+    /// <summary>The 3D groups worth their time between two steps of a work: whether a scene starts, is placed, let go and
+    /// drawn as its pictures say.</summary>
+    private const string NearGroups = "starting,placing,letting-go,readying,pictures,models";
+    /// <summary>The starter that needs no module, and those made between two steps of a work.</summary>
     private const string EmptyStarter = "empty";
+    private static readonly string[] NearStarters = [EmptyStarter, "3d"];
     private const string Templates = "Code/Tools/ProjectTool/Templates/";
 
-    /// <summary>What decides how the engine speaks to the graphics card, beside the libraries that do.</summary>
+    /// <summary>What decides how the engine speaks to the graphics card, beside the libraries that do. Of the core's
+    /// graphics these are the files that make, draw or show something with it, and a new one that does belongs here: a
+    /// fault of one left out shows on the other devices only once all is run.</summary>
     private static readonly string[] CardPaths =
-        ["Data/Base/Shaders/", "Code/Engine/Core/Graphics/", "Code/Engine/RendererCore/Renderer3D/ShaderLibrary3D.cs", "Code/Engine/RendererCore/Renderer3D/DriverShaders3D.cs",
-            "Code/Engine/RendererCore/Renderer3D/RenderGraph"];
+        ["Data/Base/Shaders/", "Code/Engine/Core/Graphics/GraphicsDevice.cs", "Code/Engine/Core/Graphics/ShaderCache.cs", "Code/Engine/Core/Graphics/GlContext.cs",
+            "Code/Engine/Core/Graphics/WindowSurface.cs", "Code/Engine/Core/Graphics/DisplayStretch.cs", "Code/Engine/Core/Graphics/FlatPicture.cs",
+            "Code/Engine/Core/Graphics/PlacedPicture.cs", "Code/Engine/RendererCore/Renderer3D/Gpu/ShaderLibrary3D.cs", "Code/Engine/RendererCore/Renderer3D/Gpu/DriverShaders3D.cs",
+            "Code/Engine/RendererCore/Renderer3D/Gpu/RenderGraph"];
     private static readonly string[] CardLibraries = ["fluxion-rhi/", "fluxion-shader/"];
     /// <summary>What no C# test reads: the documentation, the CI, the benches and what fetches large scenes.</summary>
     private static readonly string[] Untested = [".github/", ".gitignore", ".gitattributes", "LICENSE", "Code/Tools/Bench/", "Scenes/"];
@@ -46,15 +57,15 @@ sealed class Runs(string engine, string libraries)
     [
         new("ProjectTool", Tool, 200, 3),
         new("Renderer3D on Direct3D 12", Renderer, 480, 2) { Arguments = ["quick"], Environment = [(OnCard, "1"), (Only, "D3D12"), (Groups, OtherGroups + ",-gi")], On = Card.First },
-        new("Materials on Direct3D 12", Renderer, 300, 2) { Arguments = ["quick"], Environment = [(OnCard, "1"), (Only, "D3D12"), (Groups, MaterialGroups)], On = Card.First },
+        new("Materials on Direct3D 12", Renderer, 300, 2) { Arguments = ["quick"], Environment = [(OnCard, "1"), (Only, "D3D12"), (Groups, MaterialGroups)], On = Card.First, OwnFiles = ["/Material", "/Toon", "/toon", "/OpenPbr", "/openpbr", "/surface-"] },
         new("Renderer3D on Direct3D 11", Renderer, 500, 2) { Arguments = ["quick"], Environment = [(OnCard, "1"), (Only, "D3D11"), (Groups, OtherGroups + ",-opengl")], On = Card.First, OtherDevice = true },
         new("Materials on Direct3D 11", Renderer, 400, 2) { Arguments = ["quick"], Environment = [(OnCard, "1"), (Only, "D3D11"), (Groups, MaterialGroups)], On = Card.First, OtherDevice = true },
         new("Renderer3D on Vulkan", Renderer, 450, 2) { Arguments = ["quick"], Environment = [(OnCard, "1"), (Only, "Vulkan"), (Groups, OtherGroups + ",-opengl")], On = Card.First, OtherDevice = true },
         new("Materials on Vulkan", Renderer, 300, 2) { Arguments = ["quick"], Environment = [(OnCard, "1"), (Only, "Vulkan"), (Groups, MaterialGroups)], On = Card.First, OtherDevice = true },
         new("Renderer3D on the processor", Renderer, 120, 4) { Arguments = ["quick"], Environment = [(OnCard, "0"), (Groups, SoftwareGroups)], OtherDevice = true },
-        new("Light from everywhere", Renderer, 60, 2) { Environment = [(OnCard, "1"), (Only, "D3D12 HighPerformance"), (Groups, "gi")], On = Card.First },
+        new("Light from everywhere", Renderer, 60, 2) { Environment = [(OnCard, "1"), (Only, "D3D12 HighPerformance"), (Groups, "gi")], On = Card.First, OwnFiles = ["/Gi", "/gi-", "/GlobalIllumination", "/Probe", "/probe", "/ScreenGi", "/DistanceFields", "/Glow", "/glow"] },
         new("Light from everywhere on the second card", Renderer, 130, 2) { Environment = [(OnCard, "1"), (Only, "D3D12 LowPower"), (Groups, "gi")], On = Card.Second, OtherDevice = true },
-        new("XR", "Fluxion.XRPlugin.Tests", 70, 3),
+        new("XR", "Fluxion.XRPlugin.Tests", 70, 3) { OwnFiles = ["/XR", "/fluxion-xr/"] },
         new("Scripting", "Fluxion.ScriptingPlugin.Tests", 30),
         new("Animation", "Fluxion.Animation.Tests", 10),
         new("Play", "Fluxion.Play.Tests", 20, 2),
@@ -63,6 +74,7 @@ sealed class Runs(string engine, string libraries)
         new("Plugin kernel", "Fluxion.Plugins.Kernel.Tests", 20, 2),
         new("Scene text", "Fluxion.SceneText.Tests", 10),
         new("Export", "Fluxion.Export.Tests", 5),
+        new("Assets", "Fluxion.Assets.Tests", 60),
         new("Core", Core, 10),
         new("Renderer2D", "Fluxion.Renderer2D.Tests", 10),
         new("Interface", Interface, 10),
@@ -95,7 +107,6 @@ sealed class Runs(string engine, string libraries)
     {
         var (reached, others) = (new List<Run>(), new List<Run>());
         var changes = files.Select(file => new Change(this, file)).Where(change => !change.Untested).ToArray();
-        var card = Array.Exists(changes, change => change.Card || change.Unknown);
         foreach (var run in All)
         {
             if (run.Project == Tool)
@@ -105,9 +116,38 @@ sealed class Runs(string engine, string libraries)
                 continue;
             }
             var from = _projects.BuiltFrom(ProjectOf(run));
-            if (Array.Exists(changes, change => change.Reaches(from) || run.Project == Core && change.ReadByCore)) (run.OtherDevice && !card ? others : reached).Add(run);
+            var reaching = Array.FindAll(changes, change => change.Reaches(from) || run.Project == Core && change.ReadByCore);
+            // The change to the card's part has to be one that reaches the run: an interface shader is nothing to the 3D renderer.
+            if (reaching.Length > 0) (run.OtherDevice && !Array.Exists(reaching, change => change.Card || change.Unknown) ? others : reached).Add(run);
         }
         return (reached, others);
+    }
+
+    /// <summary>What of <paramref name="reached"/> is worth its time between two steps of a work: a few groups of the 3D
+    /// renderer's tests, and <paramref name="moreGroups"/>, on Direct3D 12; the long runs about one part only where that
+    /// part's own files are among <paramref name="files"/>; and two starters. With it, what that leaves out.</summary>
+    public (List<Run> Kept, List<string> LeftOut) Near(IEnumerable<Run> reached, IReadOnlyCollection<string> files, string? moreGroups)
+    {
+        var (kept, leftOut) = (new List<Run>(), new List<string>());
+        var parts = files.Select(file => file.Replace(engine, "/", StringComparison.OrdinalIgnoreCase)).ToArray();
+        foreach (var run in reached)
+        {
+            if (run.OtherDevice || run.OwnFiles.Length > 0 && !Array.Exists(parts, file => run.OwnFiles.Any(file.Contains))) leftOut.Add(run.Name);
+            else if (run.Project == Renderer && run.OwnFiles.Length == 0)
+            {
+                kept.Add(run with { Environment = [.. run.Environment.Where(set => set.Name != Groups), (Groups, moreGroups is null ? NearGroups : $"{NearGroups},{moreGroups}")] });
+                leftOut.Add($"the other groups of {run.Name}");
+            }
+            else if (run.Project == Tool)
+            {
+                var asked = run.Environment.First(set => set.Name == Starters).Value;
+                var starters = NearStarters.Where(starter => asked.Length == 0 || asked.Split(',').Contains(starter)).ToArray();
+                if (starters.Length > 0) kept.Add(run with { Environment = [(Starters, string.Join(',', starters))] });
+                leftOut.Add($"the other starters of {run.Name}");
+            }
+            else kept.Add(run);
+        }
+        return (kept, leftOut);
     }
 
     /// <summary>The starters of new games to make and run for the changes, apart by commas; all of them where it is empty,

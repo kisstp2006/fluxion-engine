@@ -99,6 +99,19 @@ namespace Described
         public void Hidden() { }
     }
 
+    /// <summary>Names that ask the most of what makes a key of them: runs of capitals, numbers, one letter.</summary>
+    public struct Spelt
+    {
+        public float HTTPPort2, Ev100Least, UVScale, MaxUV, X;
+    }
+
+    [Component(Name = "Spelling", SnakeCaseFields = true)]
+    public struct Spelling
+    {
+        public float HTTPPort2, Ev100Least, UVScale, MaxUV, X;
+        public Spelt Inside;
+    }
+
     [Component(Name = "Plot", SnakeCaseFields = true)]
     public struct Plot
     {
@@ -227,6 +240,14 @@ internal static class DescribedCode
                       "a vector saved under a key for each number");
         Program.Check(Field(plot, "most_bounds").Fields.Select(field => $"{field.Key} {field.Default}").SequenceEqual(["near_edge 0", "mood \"very_angry\"", """middle {"x":0,"y":0}"""]),
                       "a struct's inside a component, keyed as a scene keys them: " + Field(plot, "most_bounds").Default);
+        // A scene's keys are made as the code is compiled, a saved world's too, and a tool's as the code is read: by one rule, though it is
+        // written three times.
+        var spelling = PartOf(code, "Spelling");
+        using var written = JsonDocument.Parse(SceneParts.Defaults("Spelling"));
+        Program.Check(spelling.Fields.Select(field => field.Key).SequenceEqual(["http_port2", "ev100_least", "uv_scale", "max_uv", "x", "inside"])
+                      && spelling.Fields.Select(field => field.Key).SequenceEqual(written.RootElement.EnumerateObject().Select(field => field.Name))
+                      && IsKeyedAs(Field(spelling, "inside"), written.RootElement.GetProperty("inside"))
+                      && SceneComponents.Find("Spelling")!.Schema!.Fields.Select(field => field.Name).SequenceEqual(spelling.Fields.Select(field => field.Key)), "names hard to spell are keyed as a scene keys them: " + written.RootElement);
     }
 
     private static void Connections(CodeDescription code)
@@ -264,12 +285,8 @@ internal static class DescribedCode
             {
                 var place = $"{part.Name}.{field.Key}";
                 Program.Check(field.Default is not null && (field.Shape != FieldShape.Other || place == "ControlShader.values"), $"{place} has a default and a shape: {field.Shape}");
-                if (field.Shape == FieldShape.Group)
-                {
-                    using var held = JsonDocument.Parse(field.Default!);
-                    var keys = field.Fields.SelectMany(inside => inside.Key.Split(", "));
-                    Program.Check(held.RootElement.EnumerateObject().Select(inside => inside.Name).SequenceEqual(keys), $"{place} is keyed as a scene keys it: {field.Default}");
-                }
+                using (var held = JsonDocument.Parse(field.Default!))
+                    Program.Check(IsKeyedAs(field, held.RootElement), $"{place} is keyed as a scene keys it: {field.Default}");
                 foreach (var choice in field.Choices)
                 {
                     var entity = world.Spawn();
@@ -280,6 +297,15 @@ internal static class DescribedCode
                 }
             }
     }
+
+    /// <summary>Whether the keys of the fields inside <paramref name="field"/>, however deep, are those <paramref name="written"/> has.</summary>
+    private static bool IsKeyedAs(FieldDescription field, JsonElement written) => written.ValueKind switch
+    {
+        JsonValueKind.Object when field.Shape == FieldShape.Group => written.EnumerateObject().Select(inside => inside.Name).SequenceEqual(field.Fields.SelectMany(inside => inside.Key.Split(", ")))
+            && field.Fields.Where(inside => written.TryGetProperty(inside.Key, out _)).All(inside => IsKeyedAs(inside, written.GetProperty(inside.Key))),
+        JsonValueKind.Array when field.Item is { } item => written.EnumerateArray().All(each => IsKeyedAs(item, each)),
+        _ => true,
+    };
 
     private static PartDescription PartOf(CodeDescription code, string name) => code.Parts.Single(part => part.Name == name);
 
