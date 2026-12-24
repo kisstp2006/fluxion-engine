@@ -119,7 +119,7 @@ public static class SettingsValues
         Log.Warning($"{ProjectFile.FileName}: {section}.{key} cannot be {Shortened(value.GetRawText())}, and is left as it was");
 
     /// <summary>As much of a value as a line of the log has room for.</summary>
-    private static string Shortened(string text)
+    internal static string Shortened(string text)
     {
         const int Longest = 80;
         return text.Length <= Longest ? text : text[..Longest] + "\u2026";
