@@ -12,7 +12,7 @@ public sealed class Door : Script
     [Message] public readonly record struct Shut;
 
     /// <summary>How far it opens. Less than nought is the other way.</summary>
-    [Range(-3.1, 3.1), Unit("°")] public float OpenAngle = 1.75f;
+    [Range(-MathF.PI, MathF.PI), Unit("°")] public float OpenAngle = float.DegreesToRadians(100);
     /// <summary>How long it takes.</summary>
     [Range(0.05, 10), Unit("s")] public float Duration = 0.95f;
     /// <summary>Whether it is open, or on its way to it.</summary>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Application;
 using Fluxion.Core.Project;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 
 namespace Fluxion.Core.Plugins;
@@ -49,9 +50,11 @@ public sealed class PluginManager : IDisposable
                 var made = service.Create(context);
                 _services.Add(made);
                 _serviceByType[service.Type] = made;
+                WorkInTurns.MayPause();
             }
             plugin.Start(context);
             for (var at = first; at < _services.Count; at++) _services[at].RunStart();
+            WorkInTurns.MayPause();
         }
         _updated = [.. _services];
     }
@@ -185,8 +188,15 @@ public sealed class PluginManager : IDisposable
     public void AddSystemsTo(GameWorld world)
     {
         foreach (var plugin in _started)
+        {
             foreach (var system in plugin.Systems) world.AddSystem(system());
-        foreach (var service in _services) service.RunWorldMade(world);
+            WorkInTurns.MayPause();
+        }
+        foreach (var service in _services)
+        {
+            service.RunWorldMade(world);
+            WorkInTurns.MayPause();
+        }
     }
 
     /// <summary>Each plugin's services stopped and then the plugin, the other way round from how they started.</summary>

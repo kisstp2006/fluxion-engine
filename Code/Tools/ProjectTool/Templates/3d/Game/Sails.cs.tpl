@@ -7,7 +7,7 @@ using Fluxion.Platform;
 public sealed class Sails : Script
 {
     /// <summary>How fast they turn. Less than nought turns them the other way.</summary>
-    [Range(-6, 6), Unit("°/s")] public float Speed = 0.7f;
+    [Range(-2 * MathF.PI, 2 * MathF.PI), Unit("°/s")] public float Speed = float.DegreesToRadians(40);
     /// <summary>Whether they turn from the start.</summary>
     public bool IsTurning = true;
     /// <summary>The key that holds them and lets them go.</summary>

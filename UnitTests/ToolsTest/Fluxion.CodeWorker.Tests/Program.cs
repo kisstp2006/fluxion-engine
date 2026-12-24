@@ -42,6 +42,8 @@ if (args is [AsTool, var followed])
     using var follows = CodeWorker.Start(followed, new CodeWorkerOptions());
     Thread.Sleep(Timeout.Infinite);
 }
+// Tries only the program the worker gives to be played: the rest takes minutes.
+const string ProgramAlone = "program";
 var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
@@ -55,6 +57,13 @@ try
     File.WriteAllText(guard, GuardCode);
     File.WriteAllText(bad, BadCode);
     File.WriteAllText(Path.Combine(root, "Game", "Where.cs"), WhereCode);
+    if (args is [ProgramAlone])
+    {
+        using var alone = CodeWorker.Start(NewGame("Játék, most"), new CodeWorkerOptions());
+        Played(alone, "Játék, most");
+        Console.WriteLine($"Fluxion code worker: {checks} checks passed");
+        return;
+    }
     ClosedWhileItBuilds(byItsTool: true);
     ClosedWhileItBuilds(byItsTool: false);
     EndsWithItsStarter(root);
@@ -74,6 +83,7 @@ try
         LaterEnd(worker);
         ProjectFile(worker);
     }
+    using (var worker = CodeWorker.Start(NewGame("Játék"), new CodeWorkerOptions())) Played(worker, "Játék");
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
         Check(Part(worker, "Meadow.Guard").Fields.Count == 2, "another worker knows at once what the last one knew");
     Console.WriteLine($"Fluxion code worker: {checks} checks passed");
@@ -261,6 +271,76 @@ try
         File.Delete(bad);
         WaitFor(worker, () => IsGuardWith(worker, "Calm"), "and mended, it is followed again");
         Said("a thread that throws later said");
+    }
+
+    // What the worker compiled is what is played, and MSBuild is asked only for what it alone can do.
+    void Played(CodeWorker worker, string title)
+    {
+        string root = Path.Combine(work.FullName, title), script = Path.Combine(root, "Game", "Walker.cs"), project = Path.Combine(root, "Game", "Game.csproj");
+        string asked = Path.Combine(root, ".fluxion", "code", "inputs.txt"), plain = File.ReadAllText(project), engine = Path.Combine(ProjectCatalog.FindEngine(), "README.md");
+        var program = ProgramFrom(worker);
+        Check(program is not null && File.Exists(Path.ChangeExtension(program, ".exe")) && !Directory.Exists(Path.Combine(root, "Game", "bin")), "a new game has its program, in the worker's own folder: " + program);
+        Runs(program!, "as it is given");
+        var once = File.GetLastWriteTimeUtc(asked);
+        var watch = Stopwatch.StartNew();
+        Check(ProgramFrom(worker) == program, "asked once more, it is the same");
+        Said($"the program of unchanged files after {watch.ElapsedMilliseconds} ms");
+
+        watch.Restart();
+        File.WriteAllText(script, "namespace Meadow; public sealed class Strolls : Script;");
+        Check(ProgramFrom(worker) == program && Has("Strolls"), "a script more is in it");
+        Said($"with a script more after {watch.ElapsedMilliseconds} ms");
+        using (File.Open(program!, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            File.WriteAllText(script, "namespace Meadow; public sealed class Marches : Script;");
+            Check(ProgramFrom(worker) == program && Has("Marches"), "also while a game that runs holds it");
+        }
+        File.WriteAllText(script, "namespace Meadow; public sealed class Marches : Script { int _wrong = missing; }");
+        Check(ProgramFrom(worker) is null, "of code with an error there is none");
+        File.WriteAllText(Path.Combine(root, "Plugins", "Shoe.cs"), "namespace Meadow; public sealed class Shoe;");
+        File.WriteAllText(script, "namespace Meadow; public sealed class Hops : Script { public Shoe Left = new(); }");
+        Check(ProgramFrom(worker) == program && Has("Hops") && Has("Shoe", "Meadow.Plugins.dll"), "mended there is, with the code of the other project");
+        Runs(program!, "after all that");
+        Check(File.GetLastWriteTimeUtc(asked) == once, "and MSBuild was asked but once");
+
+        var written = File.GetLastWriteTimeUtc(engine);
+        try
+        {
+            File.SetLastWriteTimeUtc(engine, DateTime.UtcNow);
+            Check(ProgramFrom(worker) == program && File.GetLastWriteTimeUtc(asked) > once, "a changed file of the engine has MSBuild look again");
+        }
+        finally { File.SetLastWriteTimeUtc(engine, written); }
+
+        var note = Path.Combine(root, "Game", "note.txt");
+        File.WriteAllText(note, "one");
+        File.WriteAllText(project, plain.Replace("</Project>", """<ItemGroup><None Update="note.txt" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>"""));
+        Check(ProgramFrom(worker) == program && Beside() == "one" && Has("Hops"), "what the project copies beside its program lies there");
+        File.WriteAllText(note, "two, longer");
+        Check(ProgramFrom(worker) == program && Beside() == "two, longer", "and is copied again when it changes");
+        File.WriteAllText(project, plain.Replace("</Project>", """<Target Name="Own" AfterTargets="Build"><Touch Files="own.txt" AlwaysCreate="true" /></Target></Project>"""));
+        Check(ProgramFrom(worker) is null && worker.State == CodeWorkerState.Ready, "a project with a target of its own is only whole when it is built itself");
+        File.WriteAllText(project, plain.Replace("</Project>", """<ItemGroup><EmbeddedResource Include="note.txt" /></ItemGroup></Project>"""));
+        Check(ProgramFrom(worker) is null, "as is one with a file inside its assembly");
+        File.WriteAllText(project, plain);
+        Check(ProgramFrom(worker) == program && Has("Hops"), "and without them it is played as before");
+        Said("its program given to be played");
+
+        string Beside() => File.ReadAllText(Path.Combine(Path.GetDirectoryName(program)!, "note.txt"));
+        bool Has(string type, string? file = null) => File.ReadAllBytes(file is null ? program! : Path.Combine(Path.GetDirectoryName(program)!, file)).AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(type)) >= 0;
+        void Runs(string assembly, string when)
+        {
+            using var game = Process.Start(new ProcessStartInfo(Path.ChangeExtension(assembly, ".exe"), ["--project", root, "--headless", "--frames", "3"]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!;
+            var said = game.StandardError.ReadToEndAsync();
+            game.StandardOutput.ReadToEnd();
+            game.WaitForExit();
+            Check(game.ExitCode == 0, $"the program runs {when}: {said.Result}");
+        }
+    }
+
+    string? ProgramFrom(CodeWorker worker)
+    {
+        using var stop = new CancellationTokenSource(waitAtMost);
+        return worker.ProgramAsync(stop.Token).GetAwaiter().GetResult();
     }
 
     Process AnotherBuild()
