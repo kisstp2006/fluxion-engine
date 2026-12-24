@@ -798,7 +798,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <code>
     /// using var renderer = new SceneRenderer3D(graphics, resources);
     /// settings.ApplyTo(renderer);
-    /// if (!renderer.Settled) renderer.Render(world, camera, new RenderTarget(default, picture, width, height, Color4.Black));
+    /// // After the camera, the world or the picture's size changed, and then until it has come to rest:
+    /// if (changed || !renderer.Settled) renderer.Render(world, camera, new RenderTarget(default, picture, width, height, Color4.Black));
     /// </code></summary>
     public bool Render(GameWorld world, ViewCamera3D camera, in RenderTarget target)
     {

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.CompilerServices;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Renderer2D;
 
 namespace Fluxion.Renderer3D;
 
@@ -31,12 +34,12 @@ public readonly record struct Box3D(Vector3 Low, Vector3 High, Transform3D Place
     }
 }
 
-/// <summary>Says which meshes of a 3D world a ray meets and where things are in it, for a tool or a game that lets its
+/// <summary>Says which meshes, sprites and labels of a 3D world are under a pointer or on a ray and where things are in it, for a tool or a game that lets its
 /// player point. It asks the world, not the picture, so nothing need be drawn. A mesh's triangles are sorted the first time
 /// a ray comes near it and kept as long as the mesh is.
 /// <code>
-/// if (camera.RayThrough(pointer, width, height) is var (from, along) &amp;&amp; picker.PickAt(world, from, along) is { } picked)
-///     Select(picked.Entity);
+/// picker.PickAt(world, camera, pointer, width, height, met);
+/// Select(met.Count > 0 ? met[0].Entity : Entity.None);
 /// </code></summary>
 public sealed class Picker3D(ResourceManager resources)
 {
@@ -52,6 +55,73 @@ public sealed class Picker3D(ResourceManager resources)
     }
 
     private readonly ConditionalWeakTable<Mesh3D, Known> _known = [];
+    private readonly LaidText _laid = new();
+
+    /// <summary>What is drawn at <paramref name="pointer"/>, in pixels from the top left, of the picture of this size that
+    /// <paramref name="camera"/> makes of <paramref name="world"/>, into <paramref name="met"/>, the nearest first: its meshes, as
+    /// the ray through it meets them, and its sprites and labels, each as a whole. A sprite of what a view draws is left
+    /// out.</summary>
+    public void PickAt(GameWorld world, ViewCamera3D camera, Vector2 pointer, uint width, uint height, List<Picked3D> met)
+    {
+        ArgumentNullException.ThrowIfNull(camera);
+        met.Clear();
+        if (camera.RayThrough(pointer, width, height) is not var (from, along)) return;
+        PickAt(world, from, along, met, camera.Lens.CullMask);
+        var seen = CameraView3D.From(camera.Lens, camera.Placed, width, height, 0);
+        PickFlat<Sprite3D>(world, seen, from, along, met, camera.Lens.CullMask);
+        PickFlat<Text3D>(world, seen, from, along, met, camera.Lens.CullMask);
+        met.Sort(static (one, other) => one.Distance.CompareTo(other.Distance));
+    }
+
+    private void PickFlat<T>(GameWorld world, in CameraView3D camera, Vector3 from, Vector3 along, List<Picked3D> met, uint layers) where T : unmanaged
+    {
+        var transforms = world.ModuleOrAdd<Transforms3D>();
+        foreach (var chunk in world.Entities.Query<Transform3D, T>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            for (var row = 0; row < places.Length; row++)
+            {
+                var entity = world.EntityOf(chunk.Entities[row]);
+                if (FlatOf(entity) is not { } flat || (flat.Layers & layers) == 0) continue;
+                if (!transforms.TryResolve(entity.Id, places[row], world.Time.Alpha, out var placed)) continue;
+                if (!flat.DoubleSided && flat.Billboard == Billboard3D.Disabled && !BillboardRenderer3D.FrontSeen(camera, placed)) continue;
+                if (BillboardRenderer3D.CornersOf(camera, placed, flat.Billboard, flat.Box) is not { } corners) continue;
+                var normal = Vector3.Normalize(Vector3.Cross(corners.Across, corners.Rise));
+                var facing = Vector3.Dot(normal, along);
+                var distance = Vector3.Dot(normal, corners.Corner - from) / facing;
+                // One seen edge-on has no distance that counts.
+                if (!(distance > 0) || !float.IsFinite(distance)) continue;
+                var point = from + along * distance;
+                var across = Vector3.Dot(point - corners.Corner, corners.Across) / corners.Across.LengthSquared();
+                var up = Vector3.Dot(point - corners.Corner, corners.Rise) / corners.Rise.LengthSquared();
+                if (across is >= 0 and <= 1 && up is >= 0 and <= 1) met.Add(new Picked3D(entity, distance, point, facing < 0 ? normal : -normal));
+            }
+        }
+    }
+
+    /// <summary>A sprite or a label: its box about its pivot (<see cref="BillboardRenderer3D.BoxOf"/>) and how it is
+    /// shown.</summary>
+    private readonly record struct Flat(Vector4 Box, Billboard3D Billboard, bool DoubleSided, uint Layers);
+
+    private Flat? FlatOf(Entity entity)
+    {
+        if (entity.TryGet<Sprite3D>(out var sprite))
+        {
+            ref readonly var given = ref sprite.Value;
+            if (given.Picture.IsNone || entity.Has<ViewTexture>() || resources.Get(given.Picture) is not { } picture) return null;
+            var (width, height) = BillboardRenderer3D.SizeOf(given, picture.Width, picture.Height);
+            if (!(width > 0 && height > 0)) return null;
+            return new Flat(BillboardRenderer3D.BoxOf(width, height, given.PivotX, given.PivotY), given.Billboard, given.DoubleSided, given.RenderLayers);
+        }
+        if (!entity.TryGet<Text3D>(out var words) || words.Value.Color.A <= 0 || !entity.World.TryGetModule<Texts2D>(out var texts)) return null;
+        ref readonly var label = ref words.Value;
+        if (texts.Of(entity.Id) is not { IsEmpty: false } text) return null;
+        if (!entity.World.TryGetModule<Scene2D>(out var scene) || scene.Library?.Fonts.FaceOf(label.Font) is not { } face) return null;
+        _laid.Make(face, BillboardRenderer3D.TextOf(label), text);
+        if (!(_laid.Width > 0 && _laid.Height > 0)) return null;
+        return new Flat(BillboardRenderer3D.BoxOf(_laid.Width * label.PixelSize, _laid.Height * label.PixelSize, label.PivotX, label.PivotY),
+                        label.Billboard, label.DoubleSided, label.RenderLayers);
+    }
 
     /// <summary>What the ray from <paramref name="from"/> along <paramref name="along"/> meets of <paramref name="world"/>'s
     /// meshes, the nearest first, into <paramref name="met"/>, each once where it is met first. Hidden meshes and the backs of
@@ -95,16 +165,20 @@ public sealed class Picker3D(ResourceManager resources)
         return met.Count > 0 ? met[0] : null;
     }
 
-    /// <summary>The box <paramref name="entity"/>'s own mesh fills; none for one without a mesh. A hidden one has one all the
-    /// same.</summary>
+    /// <summary>The box <paramref name="entity"/>'s own mesh, sprite or label fills; none for one with none of them. A hidden one
+    /// has one all the same; one that turns to the camera has the box it has unturned.</summary>
     public Box3D? BoundsOf(Entity entity)
     {
-        if (!entity.IsAlive || !entity.TryGet<MeshInstance3D>(out var instance) || !entity.TryGet<Transform3D>(out var local)) return null;
-        if (instance.Value.Mesh.IsNone || resources.Get(instance.Value.Mesh) is not { } mesh) return null;
+        if (!entity.IsAlive || !entity.TryGet<Transform3D>(out var local)) return null;
         var world = entity.World;
         if (!world.ModuleOrAdd<Transforms3D>().TryResolve(entity.Id, local.Value, world.Time.Alpha, out var placed)) return null;
-        var known = Of(mesh);
-        return new Box3D(known.Low, known.High, placed);
+        if (entity.TryGet<MeshInstance3D>(out var instance) && !instance.Value.Mesh.IsNone && resources.Get(instance.Value.Mesh) is { } mesh)
+        {
+            var known = Of(mesh);
+            return new Box3D(known.Low, known.High, placed);
+        }
+        if (FlatOf(entity) is not { Box: var box }) return null;
+        return new Box3D(new Vector3(box.X, box.Z, 0), new Vector3(box.Y, box.W, 0), placed);
     }
 
     private Known Of(Mesh3D mesh) => _known.GetValue(mesh, static mesh =>

@@ -156,8 +156,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                     region.V0 + frameHeight * (line + 1));
                 if (sprite.FlipX) (uv.X, uv.Z) = (uv.Z, uv.X);
                 if (sprite.FlipY) (uv.Y, uv.W) = (uv.W, uv.Y);
-                var width = MathF.Abs(frameWidth) * pictureWidth * sprite.PixelSize;
-                var height = MathF.Abs(frameHeight) * pictureHeight * sprite.PixelSize;
+                var (width, height) = SizeOf(sprite, pictureWidth, pictureHeight);
                 if (!(width > 0 && height > 0)) continue;
                 if (CornersOf(camera, placed, sprite.Billboard, BoxOf(width, height, sprite.PivotX, sprite.PivotY)) is not { } corners) continue;
                 var cut = sprite.Blend == SpriteBlend.Alpha && sprite.AlphaCut > 0;
@@ -256,6 +255,14 @@ internal sealed class BillboardRenderer3D : IDisposable
         _forgotten.Clear();
     }
 
+    /// <summary>How large a frame of <paramref name="sprite"/> is in its own metres, of a picture of so many texels.</summary>
+    public static (float Width, float Height) SizeOf(in Sprite3D sprite, int pictureWidth, int pictureHeight)
+    {
+        var region = sprite.Region;
+        var (across, down) = (Math.Max(sprite.FramesAcross, (ushort)1), Math.Max(sprite.FramesDown, (ushort)1));
+        return (MathF.Abs(region.U1 - region.U0) / across * pictureWidth * sprite.PixelSize, MathF.Abs(region.V1 - region.V0) / down * pictureHeight * sprite.PixelSize);
+    }
+
     /// <summary>A box <paramref name="width"/> by <paramref name="height"/> about its pivot: its left, right, bottom and
     /// top.</summary>
     public static Vector4 BoxOf(float width, float height, float pivotX, float pivotY) =>
@@ -279,7 +286,7 @@ internal sealed class BillboardRenderer3D : IDisposable
 
     /// <summary>Whether the camera is before the front of a flat thing facing <paramref name="placed"/>'s +z, not behind it nor
     /// in its plane.</summary>
-    private static bool FrontSeen(in CameraView3D camera, in Transform3D placed) =>
+    public static bool FrontSeen(in CameraView3D camera, in Transform3D placed) =>
         Vector3.Dot(camera.Orthographic ? -camera.Forward : camera.Eye - placed.Position, Vector3.Transform(Vector3.UnitZ, placed.Rotation)) > 0;
 
     /// <summary>The camera's right and up; or, turning only about the world's up, the way across toward it and up.</summary>

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.InteropServices;
+using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 
 namespace Fluxion.Renderer3D;
@@ -12,11 +14,12 @@ public sealed partial class SceneRenderer3D
 
     /// <summary>The frames drawn since something last changed or was on its way.</summary>
     private int _quietFrames;
-    private (int Meshes, int Materials, int Pictures) _lastRevisions;
+    private (int Meshes, int Materials, int Pictures, int Light) _lastRevisions;
 
     /// <summary>Whether the picture has come to rest: all it needs is read and compiled, nothing in it moved, and enough
-    /// frames were drawn since for its edges to be smooth and its light to gather. A tool then shows the picture it has until
-    /// something changes. A change the renderer does not see for itself, a light's or a setting's, is told with
+    /// frames were drawn since for its edges to be smooth and its light to gather. It tells of the frames drawn: a tool draws
+    /// one when it changes something, and goes on until this is true. Seen through a <see cref="ViewCamera3D"/>, a changed
+    /// light, sky or environment is noticed as a moved mesh is; a setting of the renderer's own is told with
     /// <see cref="Disturb"/>.</summary>
     public bool Settled => _quietFrames >= FramesToSettle;
 
@@ -26,9 +29,10 @@ public sealed partial class SceneRenderer3D
     /// <summary>Something of the picture changed: it is not <see cref="Settled"/> until it has come to rest again.</summary>
     public void Disturb() => _quietFrames = 0;
 
-    private void CountQuietFrames(GameWorld world)
+    private void CountQuietFrames(GameWorld world, Transforms3D transforms, ViewCamera3D? through)
     {
-        var revisions = (Pool.Revision, Materials.WrittenRevision, Materials.PicturesMoved);
+        var light = through is null ? 0 : LightOf(world, transforms, through);
+        var revisions = (Pool.Revision, Materials.WrittenRevision, Materials.PicturesMoved, light);
         // The first frame at a place has none before it to have stood still since.
         var moved = _stillFrames == 0 || Scene.Written > 0 || revisions != _lastRevisions;
         var coming = _litNext is not null || !ShadesAsAsked || !Repeatable && _lit.Outdone || _resources.Loading.Pending > 0 || _sky.Settling
@@ -36,5 +40,45 @@ public sealed partial class SceneRenderer3D
             || _gi is { Active: true } && _gi.Fields.Pending > 0 || _probes is { CapturingOnce: true };
         _lastRevisions = revisions;
         _quietFrames = moved || coming ? 0 : _quietFrames + 1;
+    }
+
+    /// <summary>One number of all that lights a world, that stands on it without a mesh and that the picture is shown by:
+    /// another once any of it changed.</summary>
+    private int LightOf(GameWorld world, Transforms3D transforms, ViewCamera3D through)
+    {
+        var told = new HashCode();
+        told.Add((through.DebugView, through.Headlamp, through.LooksLike, _outWidth, _outHeight));
+        Tell<DirectionalLight3D>(ref told, world, transforms);
+        Tell<PointLight3D>(ref told, world, transforms);
+        Tell<SpotLight3D>(ref told, world, transforms);
+        Tell<AreaLight3D>(ref told, world, transforms);
+        Tell<Shadow3D>(ref told, world, transforms);
+        Tell<Sky3D>(ref told, world, transforms);
+        Tell<Environment3D>(ref told, world, transforms);
+        Tell<Background3D>(ref told, world, transforms);
+        Tell<Exposure3D>(ref told, world, transforms);
+        Tell<GlobalIllumination3D>(ref told, world, transforms);
+        Tell<ProbeVolume3D>(ref told, world, transforms);
+        Tell<LightmapGI3D>(ref told, world, transforms);
+        Tell<ReflectionProbe3D>(ref told, world, transforms);
+        Tell<FogVolume3D>(ref told, world, transforms);
+        Tell<Decal3D>(ref told, world, transforms);
+        Tell<MeshDecal3D>(ref told, world, transforms);
+        Tell<Sprite3D>(ref told, world, transforms);
+        Tell<Text3D>(ref told, world, transforms);
+        return told.ToHashCode();
+    }
+
+    /// <summary>Every <typeparamref name="T"/> of the world and where it stands.</summary>
+    private static void Tell<T>(ref HashCode told, GameWorld world, Transforms3D transforms) where T : unmanaged
+    {
+        foreach (var chunk in world.Entities.Query<T>())
+        {
+            told.AddBytes(MemoryMarshal.AsBytes(chunk.Column<T>(0)));
+            var places = chunk.Optional<Transform3D>();
+            for (var row = 0; row < places.Length; row++)
+                if (transforms.TryResolve(chunk.Entities[row], places[row], world.Time.Alpha, out var placed))
+                    told.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Transform3D>(in placed)));
+        }
     }
 }
