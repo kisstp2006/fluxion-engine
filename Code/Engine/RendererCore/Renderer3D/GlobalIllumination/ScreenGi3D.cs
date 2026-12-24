@@ -51,12 +51,9 @@ internal sealed class ScreenGi3D : IDisposable
         _shade = shaders.CreateCompute(bindless ? "gi-reflect-shade" : "gi-reflect-shade-array");
         _glow = shaders.CreateCompute("gi-reflect-glow");
         _resolve = shaders.CreateCompute("gi-screen-resolve");
-        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
-        _linear = device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp,
-        });
-        _repeat = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat });
+        _point = device.CreateSampler(Samplers3D.Nearest);
+        _linear = device.CreateSampler(Samplers3D.Trilinear);
+        _repeat = device.CreateSampler(Samplers3D.Repeated);
         Resize(1, 1);
     }
 

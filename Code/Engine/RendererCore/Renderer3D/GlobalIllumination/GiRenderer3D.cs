@@ -123,8 +123,8 @@ internal sealed class GiRenderer3D : IDisposable
         _noEarlier = _lightmapPlanes = device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled }, new byte[8], "3D GI no atlas");
         _uniform = device.CreateBuffer(BufferKind.Uniform, GiBlock.Size, true, "3D global illumination");
         _elsewhere = device.CreateBuffer(BufferKind.Uniform, GiBlock.Size, true, "3D global illumination elsewhere");
-        _linear = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp });
-        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest });
+        _linear = device.CreateSampler(Samplers3D.LinearOfFirst);
+        _point = device.CreateSampler(Samplers3D.NearestOfFirst);
         AtlasWidth = ProbeGi3D.Width;
         AtlasHeight = ProbeGi3D.Height + Screen.AtlasHeight;
         Atlas = MakeAtlas();

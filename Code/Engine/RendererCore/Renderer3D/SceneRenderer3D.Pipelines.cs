@@ -159,7 +159,7 @@ public sealed partial class SceneRenderer3D
     {
         if (madeOf == _lit) return;
         madeOf = _lit;
-        Replace(ref viewed, Raster(ShadeName, LightFormat, depth, blend, Path == GeometryPath3D.Compute ? ShadeAttributes : [],
+        _device.Replace(ref viewed, Raster(ShadeName, LightFormat, depth, blend, Path == GeometryPath3D.Compute ? ShadeAttributes : [],
             (uint)(_lit.Features | MaterialFeatures.FrameExtras | MaterialFeatures.DebugViews), surfaces: _lit.Surfaces, optimization: _lit.Optimization,
             second: ScreenGi3D.SurfaceFormat));
     }
@@ -207,10 +207,4 @@ public sealed partial class SceneRenderer3D
     private static string ShadeNameOf(GeometryPath3D path, bool bindless) => path != GeometryPath3D.Compute ? "mesh-shade" : bindless ? "shade" : "shade-array";
 
     private const uint NoExtensions = (uint)MaterialFeatures.None, OpenBase = (uint)MaterialFeatures.OpenPbr;
-
-    private void Replace(ref Pipeline kept, Pipeline made)
-    {
-        if (!kept.IsNone) _device.Destroy(kept);
-        kept = made;
-    }
 }

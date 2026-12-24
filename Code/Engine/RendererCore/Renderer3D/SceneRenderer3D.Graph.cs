@@ -29,11 +29,11 @@ public sealed partial class SceneRenderer3D
         _clusterCapacity = Math.Min(Math.Max(clusterCapacity, _clusterCapacity * 2), ClusterLimit);
         _vertexCapacity = (uint)Math.Min((long)_clusterCapacity * GpuConstants.MeshletVertexLimit, VertexLimit);
         _indexCapacity = (uint)Math.Min((long)_clusterCapacity * GpuConstants.MeshletTriangleLimit * 3, IndexLimit);
-        Destroy(ref _items);
-        Destroy(ref _retests);
-        Destroy(ref _clusters);
-        Destroy(ref _clusterVertices);
-        Destroy(ref _clusterIndices);
+        _device.Release(ref _items);
+        _device.Release(ref _retests);
+        _device.Release(ref _clusters);
+        _device.Release(ref _clusterVertices);
+        _device.Release(ref _clusterIndices);
         _items = _device.CreateBuffer(BufferKind.Storage, (nuint)_itemCapacity * RegionCount * WorkItemBytes, false, "3D work items");
         _retests = _device.CreateBuffer(BufferKind.Storage, (nuint)_instanceCapacity * sizeof(uint), false, "3D retests");
         _clusters = _device.CreateBuffer(BufferKind.Storage, (nuint)_clusterCapacity * ClusterBytes, false, "3D clusters");
@@ -43,12 +43,6 @@ public sealed partial class SceneRenderer3D
             _clusterIndices = _device.CreateBuffer(BufferKind.Index, (nuint)_indexCapacity * KindCount * sizeof(uint), false, "3D cluster indices", BufferUsage.Storage);
         }
         return true;
-    }
-
-    private void Destroy(ref GpuBuffer buffer)
-    {
-        if (!buffer.IsNone) _device.Destroy(buffer);
-        buffer = default;
     }
 
     private void Resize(uint width, uint height, uint outWidth, uint outHeight)

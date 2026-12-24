@@ -143,7 +143,7 @@ internal sealed class DistanceFields3D : IDisposable
         _device = device;
         _compose = shaders.CreateCompute("gi-field-compose");
         _grow = shaders.CreateCompute("gi-mesh-field-grow");
-        _linear = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp });
+        _linear = device.CreateSampler(Samplers3D.LinearOfFirst);
         // Far and no one's until composed: a ray through a brick not yet composed goes on as through empty air.
         var far = new Half[Side * Side * Side];
         Array.Fill(far, Unbuilt);

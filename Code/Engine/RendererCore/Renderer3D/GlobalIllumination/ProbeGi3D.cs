@@ -82,8 +82,8 @@ internal sealed class ProbeGi3D : IDisposable
         _askGlows = shaders.CreateCompute("gi-probe-glow");
         _blend = shaders.CreateCompute("gi-probe-blend");
         _publish = shaders.CreateCompute("gi-probe-publish");
-        _repeat = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat });
-        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp });
+        _repeat = device.CreateSampler(Samplers3D.Repeated);
+        _point = device.CreateSampler(Samplers3D.NearestOfFirst);
         // Nought everywhere: no probe has been anywhere yet.
         _states = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * StateBytes], label: "3D probe states");
         _rays = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * AllRays * RayBytes), label: "3D probe rays");

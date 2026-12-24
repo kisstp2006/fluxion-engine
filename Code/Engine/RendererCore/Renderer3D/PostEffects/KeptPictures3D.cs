@@ -15,7 +15,7 @@ internal sealed class KeptPictures3D(GraphicsDevice graphics) : IDisposable
 
     private readonly CommandList _commands = new();
     private readonly Pipeline _pipeline = graphics.CreatePicturePipeline(typeof(KeptPictures3D).Assembly, ShaderResource, GraphicsDevice.ColorFormat, BlendState.Alpha);
-    private readonly Sampler _point = graphics.Device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest });
+    private readonly Sampler _point = graphics.Device.CreateSampler(Samplers3D.NearestOfFirst);
 
     /// <summary>The share of a view's last picture that stays, kept apart for each view: several are drawn a frame.</summary>
     public GpuBuffer MakeShare() => graphics.Device.CreateBuffer(BufferKind.Uniform, BlockBytes, true, "kept picture");

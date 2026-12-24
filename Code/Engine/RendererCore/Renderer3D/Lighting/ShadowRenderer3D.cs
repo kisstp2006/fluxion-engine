@@ -126,10 +126,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _path = path;
         _materials = materials;
         (_bindView, _bindLighting) = (bindView, bindLighting);
-        _point = device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
-        });
+        _point = device.CreateSampler(Samplers3D.Nearest);
         _compare = device.CreateSampler(new SamplerDesc
         {
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
@@ -209,19 +206,19 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     private void DestroyAtlas()
     {
-        Destroy(ref _still);
-        Destroy(ref _live);
-        Destroy(ref _hizTexture);
-        Destroy(ref _momentTexture);
+        _device.Release(ref _still);
+        _device.Release(ref _live);
+        _device.Release(ref _hizTexture);
+        _device.Release(ref _momentTexture);
     }
 
     private void DestroyLists()
     {
-        Destroy(ref _items);
-        Destroy(ref _sorted);
-        Destroy(ref _clusters);
-        Destroy(ref _vertices);
-        Destroy(ref _indices);
+        _device.Release(ref _items);
+        _device.Release(ref _sorted);
+        _device.Release(ref _clusters);
+        _device.Release(ref _vertices);
+        _device.Release(ref _indices);
     }
 
     /// <summary>The atlas's side in texels.</summary>
@@ -309,23 +306,11 @@ internal sealed class ShadowRenderer3D : IDisposable
         else _sorted = _device.CreateBuffer(BufferKind.Storage, (nuint)items * ItemBytes, false, "3D shadow sorted items");
     }
 
-    private void Destroy(ref GpuBuffer buffer)
-    {
-        if (!buffer.IsNone) _device.Destroy(buffer);
-        buffer = default;
-    }
-
-    private void Destroy(ref Texture texture)
-    {
-        if (!texture.IsNone) _device.Destroy(texture);
-        texture = default;
-    }
-
     /// <summary>The frame's depth copy as large as the frame.</summary>
     public void Resize(uint width, uint height)
     {
         (_width, _height) = (width, height);
-        Destroy(ref _frameDepth);
+        _device.Release(ref _frameDepth);
         _frameDepth = MakeFrameDepth(width, height);
         _graph?.Replace(_gFrameDepth, _frameDepth);
     }
@@ -385,7 +370,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _casters.Update(scene);
         if (_casters.UploadWords > _movingWords)
         {
-            Destroy(ref _moving);
+            _device.Release(ref _moving);
             _movingWords = (uint)Math.Max(_casters.UploadWords, (int)_movingWords * 2);
             _moving = _device.CreateBuffer(BufferKind.Storage, _movingWords * sizeof(uint), false, "3D moving casters");
             _graph?.Replace(_gMoving, _moving);

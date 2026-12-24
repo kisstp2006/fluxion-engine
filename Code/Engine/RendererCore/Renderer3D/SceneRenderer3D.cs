@@ -350,15 +350,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _shaders = owner?._shaders ?? new ShaderLibrary3D(_device);
         if (owner is null) PrepareShaders();
         WorkInTurns.MayPause();
-        _point = _device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
-        _linear = _device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
-        });
-        _trilinear = _device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
-        });
+        _point = _device.CreateSampler(Samplers3D.Nearest);
+        _linear = _device.CreateSampler(Samplers3D.Linear);
+        _trilinear = _device.CreateSampler(Samplers3D.Trilinear);
         _after = new TransparentDraws3D(_device);
         _toon = new ToonRenderer3D(_device, _shaders);
         if (owner is null) Scene.CharacterOf = _toon.CharacterOf;

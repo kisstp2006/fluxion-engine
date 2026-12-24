@@ -92,11 +92,8 @@ internal sealed class SkyRenderer3D : IDisposable
             ColorFormats = [Format.Rgba16Float], DepthFormat = Format.Depth32Float, Label = "sky",
         });
         device.Destroy(drawShader);
-        _linear = device.CreateSampler(new SamplerDesc
-        {
-            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
-        });
-        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
+        _linear = device.CreateSampler(Samplers3D.Linear);
+        _point = device.CreateSampler(Samplers3D.Nearest);
         _repeat = device.CreateSampler(new SamplerDesc
         {
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat,

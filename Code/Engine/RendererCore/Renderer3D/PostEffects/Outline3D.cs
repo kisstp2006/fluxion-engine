@@ -63,7 +63,7 @@ public sealed class Outline3D : IDisposable
         _edge = graphics.CreatePicturePipeline(typeof(Outline3D).Assembly, EdgeShader, GraphicsDevice.ColorFormat, BlendState.Alpha);
         _edgeBlock = _device.CreateBuffer(BufferKind.Uniform, (nuint)Marshal.SizeOf<EdgeBlock>(), true, Label);
         _places = _device.CreateBuffer(BufferKind.Uniform, (nuint)_placeBytes.Length, true, Label);
-        _sampler = _device.CreateSampler(new SamplerDesc());
+        _sampler = _device.CreateSampler(Samplers3D.LinearOfFirst);
     }
 
     /// <summary>The edge's colour, as the screen shows it.</summary>
