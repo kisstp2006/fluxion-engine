@@ -55,6 +55,9 @@ public sealed class WorkInTurns : IDisposable
         return true;
     }
 
+    /// <summary>Whether this is asked by such work: it may do more then, to have what comes after it be quick.</summary>
+    public static bool IsHere => _here is not null;
+
     /// <summary>Said by work that can be held here: returns at once while there is time left, and outside of such work.</summary>
     public static void MayPause()
     {
