@@ -19,16 +19,19 @@ try
         (2, ["new", "--unknown"]), (2, ["run", "--unknown"]), (2, ["api", "--unknown"]), (2, ["api", "--out"]),
         (2, ["api", "--out", "a.json", "--out", "b.json"]), (1, ["api", "missing"]), (1, ["run", "missing"]), (2, ["new", "Test", "--engine"]),
         (1, ["new", "Test", "--modules", "missing-module"]),
+        (2, ["scene"]), (2, ["scene", "list"]), (2, ["scene", "set", "a.json", "Lamp", "name"]), (1, ["scene", "list", "missing.json"]),
     ];
     var few = new ParallelOptions { MaxDegreeOfParallelism = CommandsAtOnce };
     Parallel.ForEach(wrong, few, each => Invoke(each.Expected, each.Command));
-    Parallel.ForEach(["new", "run", "api"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
+    Parallel.ForEach(["new", "run", "api", "scene"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
     Check(!work.EnumerateFileSystemInfos().Any(), "invalid commands wrote files");
 
     var list = Invoke(0, "new", "--list", "--engine", catalog.EngineFolder);
     Check(catalog.Modules.All(m => list.Contains(m.Id)), "missing modules in --list");
     using var engineApi = JsonDocument.Parse(Invoke(0, "api"));
     Check(engineApi.RootElement.GetProperty("functions").GetArrayLength() > 0, "empty engine API");
+
+    EditScene();
 
     var starters = catalog.Starters.ToArray();
     if (Environment.GetEnvironmentVariable("FLUXION_TEST_STARTERS") is { Length: > 0 } named)
@@ -66,6 +69,43 @@ finally
 {
     Dotnet(0, "build-server", "shutdown", "--msbuild");
     work.Delete(recursive: true);
+}
+
+// One value of a scene in a project is set: one line of the file is another, and the version before is kept.
+void EditScene()
+{
+    const string Lamp = "22222222-2222-4222-8222-222222222222";
+    var project = work.CreateSubdirectory("Égi út").FullName;
+    File.WriteAllText(Path.Combine(project, ProjectFile.FileName), "{}");
+    var scene = Path.Combine(Directory.CreateDirectory(Path.Combine(project, "Levels")).FullName, "room.json");
+    var before = $$"""
+        {
+          "fluxion_scene": 3,
+          "entities": [
+            { "uuid": "11111111-1111-4111-8111-111111111111", "name": "Room" },
+            {
+              "uuid": "{{Lamp}}", // over the door
+              "parent": "11111111-1111-4111-8111-111111111111",
+              "name": "Lamp",
+              "SpotLight3D": { "intensity": 500 }
+            },
+            { "uuid": "33333333-3333-4333-8333-333333333333", "name": "Lamp" }
+          ]
+        }
+        """;
+    File.WriteAllText(scene, before);
+    Check(Invoke(0, "scene", "list", scene).Contains($"{Lamp}  Room/Lamp  SpotLight3D"), "a scene's entities");
+    Invoke(1, "scene", "set", scene, "Lamp", "SpotLight3D/intensity", "900");
+    Invoke(1, "scene", "set", scene, "Door", "SpotLight3D/intensity", "900");
+    Invoke(1, "scene", "set", scene, Lamp, "name", "not JSON");
+    Check(File.ReadAllText(scene) == before && !Directory.Exists(Path.Combine(project, ".fluxion")), "a wrong command changed a scene");
+    Invoke(0, "scene", "set", scene, "Room/Lamp", "SpotLight3D/intensity", "900");
+    Check(File.ReadAllText(scene) == before.Replace("500", "900"), "one value is set");
+    Check(Invoke(0, "scene", "set", scene, Lamp, "SpotLight3D/intensity", "9e2").Contains("already"), "the same value");
+    var older = Directory.GetFiles(Path.Combine(project, ".fluxion", "older", "Levels", "room.json")).Single();
+    Check(File.ReadAllText(older) == before, "the version before is kept");
+    File.WriteAllText(scene, before[..^1]);
+    Invoke(1, "scene", "list", scene);
 }
 
 void Check(bool ok, string detail)

@@ -4,6 +4,8 @@
 // fluxion api [<folder>] [--out <file>]: the scripting API of the engine and of
 // the game in the folder, built and loaded, as the scripting core's JSON, which
 // the graph's node palette and the API reference read; its fingerprint after.
+// fluxion scene list|set <file> …: the entities of a scene file, and one value of
+// one of them changed: see SceneCommand.
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Fluxion.Core.Project;
@@ -12,7 +14,7 @@ using Fluxion.ProjectTool;
 
 const string RunUsage = "fluxion run [<folder>] [-- <the game's arguments>]";
 const string ApiUsage = "fluxion api [<folder>] [--out <file>]";
-const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       " + RunUsage + "\n       " + ApiUsage;
+const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       " + RunUsage + "\n       " + ApiUsage + "\n       " + SceneCommand.Usage;
 
 if (args is ["--help" or "-h" or "help"])
 {
@@ -24,6 +26,7 @@ try
     if (args.Length >= 1 && args[0] == "run") return Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "api") return Api(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "new") return NewProject.Run(args.AsSpan(1));
+    if (args.Length >= 1 && args[0] == "scene") return SceneCommand.Run(args.AsSpan(1));
     Console.Error.WriteLine("usage: " + Usage);
     return 2;
 }
