@@ -43,6 +43,9 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     public MessageBus Messages { get; } = new();
     public FrameTime Time { get; }
     public InputManager Input { get; }
+
+    /// <summary>The state whose world it is; null for a world a tool or a test made for itself.</summary>
+    internal Application.GameState? State { get; set; }
     /// <summary>Paused, only the systems that ask to run paused do; time still passes for them.</summary>
     public bool Paused { get; set; }
 

@@ -59,8 +59,9 @@ try
         Invoke(0, create);
         Invoke(1, create);
         var stats = Path.Combine(work.FullName, starter.Id + ".json");
-        Invoke(0, "run", folder, "--", "--headless", "--frames", "3", "--user", Path.Combine(work.FullName, "User " + starter.Id),
+        var said = Invoke(0, "run", folder, "--", "--headless", "--frames", "3", "--user", Path.Combine(work.FullName, "User " + starter.Id),
             "--console", "off", "--stats", stats);
+        Check(!said.Contains("error", StringComparison.OrdinalIgnoreCase) && !said.Contains("warning", StringComparison.OrdinalIgnoreCase), starter.Id + " plays without a fault: " + said);
         using var report = JsonDocument.Parse(File.ReadAllText(stats));
         Check(report.RootElement.GetProperty("frames").GetInt32() == 3, "game arguments");
         var described = Path.Combine(work.FullName, "output " + starter.Id, "code.json");
@@ -68,6 +69,9 @@ try
         var code = CodeDescription.Read(described);
         Check(code.Problems.Count == 0 && code.Parts.Where(part => part.Fault is null).SelectMany(part => part.Fields).All(field => field.Default is not null), "each part of " + starter.Id + " is described with its defaults");
         Check(code.Api.Contains("\"functions\""), "its scripting API");
+        var scene = Path.Combine(folder, ProjectTemplate.MainScenePath);
+        var faults = File.Exists(scene) ? SceneAndCode.Faults(scene, code) : [];
+        Check(faults.Count == 0, $"the scene of {starter.Id} fits its code: {string.Join("; ", faults)}");
         Said(starter.Id + " made, built, run and described");
     });
     Console.WriteLine($"Fluxion CLI: {checks} checks passed");

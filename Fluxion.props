@@ -52,6 +52,7 @@
     <Using Include="Fluxion.Core.Application" />
     <Using Include="Fluxion.Core.Assets" />
     <Using Include="Fluxion.Core.Input" />
+    <Using Include="Fluxion.Core.Messages" />
     <Using Include="Fluxion.Core.Plugins" />
     <Using Include="Fluxion.Core.Project" />
     <Using Include="Fluxion.Core.Resources" />

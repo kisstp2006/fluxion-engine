@@ -120,6 +120,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         _application = application;
         application.Input.Actions.Reset([.. application.InputActions, .. InputActions]);
         _world = CreateWorld();
+        _world.State = this;
         _world.AddSystem(new ProcessInputSystem(application));
         _world.AddSystem(new FixedTimers());
         _world.AddSystem(new FrameTimers());

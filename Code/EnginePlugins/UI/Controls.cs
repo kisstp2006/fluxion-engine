@@ -175,6 +175,7 @@ public struct Button
 }
 
 [Component(Name = "CheckBox", SnakeCaseFields = true)]
+[Sends(typeof(Button.Toggled))]
 public struct CheckBox { public bool Checked, Disabled; }
 
 [Component(Name = "LineEdit", SnakeCaseFields = true)]
