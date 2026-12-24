@@ -220,6 +220,12 @@ if (mode == "fieldbench")
     FieldComposing.Follow(gpu, files);
     return;
 }
+if (mode == "leftoutbench")
+{
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
+    LeftOutBench.Run(gpu, files);
+    return;
+}
 if (mode == "gatherbench")
 {
     // The processor's time over a hundred thousand instances a frame, on the first GPU.
@@ -950,6 +956,16 @@ static class Pictures
             check(Near(At(picture, graphics.Width, stage.PixelOf(new Vector3(0.5f, -0.9f, -9))), 255, 0, 0), $"{path}: a morph carries the top of another");
             var stats = stage.Renderer.ReadStats();
             check(stats.OutsideFrustum == 0 && stats.Hidden == 0, $"{path}: a bent mesh's meshlets are bounded where they went ({stats})");
+            bent.Get<MeshInstance3D>().Value.Visible = false;
+            bones = stage.Deformations.Bones(bent.Id, 2);
+            (bones[0], bones[1]) = (Matrix4x4.Identity, Matrix4x4.CreateTranslation(1.5f, 0, 0));
+            var without = stage.Draw(2);
+            check(stage.Renderer.Scene.SkinJobs.Count == 0, $"{path}: a hidden box is not bent");
+            check(IsBackground(At(without, graphics.Width, stage.PixelOf(new Vector3(-0.5f, 2.1f, -3)))), $"{path}: nor drawn");
+            bent.Get<MeshInstance3D>().Value.Visible = true;
+            var again = stage.Draw(2);
+            check(Near(At(again, graphics.Width, stage.PixelOf(new Vector3(-0.5f, 2.1f, -3))), 255, 0, 0)
+                  && IsBackground(At(again, graphics.Width, stage.PixelOf(new Vector3(1, 2.1f, -3)))), $"{path}: and shown again it is as its bones were moved meanwhile");
             stage.Deformations.MorphWeights(stretched.Id, 1)[0] = 0;
             var back = stage.Draw();
             check(IsBackground(At(back, graphics.Width, stage.PixelOf(new Vector3(0.5f, -0.9f, -9))))
