@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// A game played as an editor plays it. The game is a small program without the engine that speaks as one does, built
+// A game played as an editor plays it, or come in from an IDE. The game is a small program without the engine that speaks as one does, built
 // here; FLUXION_TEST_GAME names a folder with a real one, which is then built, played for a moment and stopped too.
 using System.Diagnostics;
 using System.Globalization;
@@ -38,6 +38,7 @@ const string Project = """
     </Project>
     """;
 
+if (await DoorTests.AsAnother(args) is { } done) return done;
 var watch = Stopwatch.StartNew();
 var checks = 0;
 var folder = Directory.CreateTempSubdirectory("Fluxion play Égi út ");
@@ -124,6 +125,8 @@ try
     await Task.Delay(300);
     Check(await givenUp.StopAsync() == new PlayEnd(PlayOutcome.Stopped, null), "a build is given up");
     Time("stopping");
+    await DoorTests.Run(folder.FullName, Check);
+    Time("games that come in by the door, and an editor that is gone");
     if (Environment.GetEnvironmentVariable("FLUXION_TEST_GAME") is { Length: > 0 } real) await PlayReal(real);
     Console.WriteLine($"Fluxion.Play: {checks} checks passed");
     return 0;

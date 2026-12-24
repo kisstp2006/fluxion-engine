@@ -6,10 +6,13 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);FLUXION_PLAY</DefineConstants>
     <RootNamespace>Fluxion.Play</RootNamespace>
-    <Description>Builds a project's game, starts it in its own window and tells what it says until it ends.</Description>
+    <Description>Builds a project's game, starts it in its own window or lets one in that an IDE started, and tells what it says until it ends.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../EnginePlugins/Scripting/EndsWithUs.cs" />
     <InternalsVisibleTo Include="Fluxion.Play.Tests" />
   </ItemGroup>
 </Project>
