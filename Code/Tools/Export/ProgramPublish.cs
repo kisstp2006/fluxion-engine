@@ -6,12 +6,13 @@ using Fluxion.Core.Project;
 
 namespace Fluxion.Export;
 
-/// <summary>Builds the game's program for players with <c>dotnet publish</c>: optimised, without symbols, and with .NET
-/// where this computer has the files of it. It is built apart from every other build of the game and of the engine, and
-/// nothing is fetched from the network for .NET's sake.</summary>
+/// <summary>Builds the game's program for players with <c>dotnet publish</c>: optimised, without symbols, and, where this
+/// computer has the files for it, with .NET and compiled ahead (ReadyToRun). It is built apart from every other build of
+/// the game and of the engine, and nothing is fetched from the network for .NET's sake.</summary>
 internal sealed class ProgramPublish(ExportOptions options, string projectRoot, string workFolder, string name, ProjectFile project, Action<string> said)
 {
     private const string Configuration = "Release", BaseFramework = "Microsoft.NETCore.App", RuntimePlace = "**RID**";
+    private const string CompiledAhead = "PublishReadyToRun", NativeAhead = "PublishAot";
     private const string ErrorMark = ": error ", WarningMark = ": warning ", BuiltMark = " -> ", IconName = "icon.ico";
 
     /// <summary>The kind of computer the game is for: this one's, as the engine's native libraries are.</summary>
@@ -22,7 +23,7 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         var game = Path.GetFullPath(Path.Combine(projectRoot, options.GameProject));
         if (!File.Exists(game)) throw new ExportException($"there is no {game} to build");
         said("asking the project what it is built with");
-        var (engine, hasRuntime) = Ask(game, stop);
+        var (engine, hasRuntime, compiler) = Ask(game, stop);
         var withRuntime = options.WithRuntime && hasRuntime;
 
         // Emptied, as a build leaves in it what the game no longer uses.
@@ -44,6 +45,13 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
             "-p:FluxionExport=true", "-p:FluxionExportName=" + Escaped(name), "-p:FluxionExportVersion=" + Escaped(settings.Version),
         ];
         if (MakeIcon(settings.Icon) is { } icon) arguments.Add("-p:FluxionExportIcon=" + Escaped(icon));
+        // What the game's project or the caller says about it stands.
+        if (compiler is { } ahead && !options.BuildArguments.Any(argument => argument.Contains(CompiledAhead) || argument.Contains(NativeAhead)))
+        {
+            if (ahead.IsHere) arguments.Add($"-p:{CompiledAhead}=true");
+            said(ahead.IsHere ? $"the game's code is compiled ahead with {ahead.Name}, so it starts sooner"
+                : $"the game's code is compiled as it runs: {ahead.Name} is not on this computer, which compiling it ahead takes, and nothing is fetched for it");
+        }
         arguments.AddRange(options.BuildArguments);
 
         var errors = new List<string>();
@@ -58,13 +66,14 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         return new GameProgram(program, engine);
     }
 
-    /// <summary>The engine a game is built with, and whether this computer has the .NET that would go with it: what
-    /// NuGet calls a runtime pack, of each framework the game uses.</summary>
-    private (string? Engine, bool HasRuntime) Ask(string game, CancellationToken stop)
+    /// <summary>The engine a game is built with; whether this computer has the .NET that would go with it, which is what
+    /// NuGet calls a runtime pack, of each framework the game uses; and the package that compiles the game ahead, or the
+    /// one that is not here for it: null where the game's project says itself how it is compiled.</summary>
+    private (string? Engine, bool HasRuntime, (string Name, bool IsHere)? Compiler) Ask(string game, CancellationToken stop)
     {
         var (answer, errors) = (new System.Text.StringBuilder(), new List<string>());
-        var code = DotNet(["msbuild", game, "-nologo", "-p:Configuration=" + Configuration, "-getProperty:FluxionEngine,TargetFramework,NuGetPackageRoot,NetCoreTargetingPackRoot",
-            "-getItem:KnownFrameworkReference,FrameworkReference"], line =>
+        var code = DotNet(["msbuild", game, "-nologo", "-p:Configuration=" + Configuration, $"-getProperty:FluxionEngine,TargetFramework,NuGetPackageRoot,NetCoreTargetingPackRoot,{CompiledAhead},{NativeAhead}",
+            "-getItem:KnownFrameworkReference,FrameworkReference,KnownCrossgen2Pack"], line =>
         {
             answer.AppendLine(line);
             if (line.Contains(ErrorMark, StringComparison.Ordinal)) errors.Add(line);
@@ -77,17 +86,24 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } moved ? moved
             : Property("NuGetPackageRoot") is { Length: > 0 } given ? given
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        // NuGet names its folders in small letters.
+        bool IsHere(string pack, string version) =>
+            Directory.Exists(Path.Combine(packages, pack.ToLowerInvariant(), version)) || Directory.Exists(Path.Combine(Property("NetCoreTargetingPackRoot"), pack, version));
         var used = items.GetProperty("FrameworkReference").EnumerateArray().Select(framework => framework.GetProperty("Identity").GetString()!).Append(BaseFramework).ToHashSet();
         var known = items.GetProperty("KnownFrameworkReference").EnumerateArray()
             .Where(framework => framework.GetProperty("TargetFramework").GetString() == Property("TargetFramework") && used.Contains(framework.GetProperty("Identity").GetString()!)).ToArray();
         var hasRuntime = known.Length > 0 && Array.TrueForAll(known, framework =>
-        {
-            var pack = framework.GetProperty("RuntimePackNamePatterns").GetString()!.Split(';')[0].Replace(RuntimePlace, Computer);
-            var version = framework.GetProperty("LatestRuntimeFrameworkVersion").GetString()!;
-            // NuGet names its folders in small letters.
-            return Directory.Exists(Path.Combine(packages, pack.ToLowerInvariant(), version)) || Directory.Exists(Path.Combine(Property("NetCoreTargetingPackRoot"), pack, version));
-        });
-        return (Property("FluxionEngine") is { Length: > 0 } engine && ProjectCatalog.IsEngine(engine) ? engine : null, hasRuntime);
+            IsHere(framework.GetProperty("RuntimePackNamePatterns").GetString()!.Split(';')[0].Replace(RuntimePlace, Computer), framework.GetProperty("LatestRuntimeFrameworkVersion").GetString()!));
+
+        (string, bool)? compiler = null;
+        if (Property(CompiledAhead).Length == 0 && !Property(NativeAhead).Equals("true", StringComparison.OrdinalIgnoreCase))
+            foreach (var pack in items.GetProperty("KnownCrossgen2Pack").EnumerateArray().Where(pack => pack.GetProperty("TargetFramework").GetString() == Property("TargetFramework")))
+            {
+                var (name, version) = (pack.GetProperty("Crossgen2PackNamePattern").GetString()!.Replace(RuntimePlace, Computer), pack.GetProperty("Crossgen2PackVersion").GetString()!);
+                // It compiles against the files of .NET itself, also for a game that goes without them.
+                compiler = hasRuntime ? ($"{name} {version}", IsHere(name, version)) : ($"the runtime pack of {BaseFramework}", false);
+            }
+        return (Property("FluxionEngine") is { Length: > 0 } engine && ProjectCatalog.IsEngine(engine) ? engine : null, hasRuntime, compiler);
     }
 
     /// <summary>The project's window icon as an icon file, for a program whose C# project names none; null where the

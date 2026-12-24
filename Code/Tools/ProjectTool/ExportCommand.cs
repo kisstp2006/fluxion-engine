@@ -14,7 +14,9 @@ internal static class ExportCommand
         folder of an earlier export, only what changed is copied. Without --project, the game is the one in this folder.
 
         .NET goes with the game where this computer has the files of it. Where not, or with --without-runtime, the
-        player installs it, and the export says which one.
+        player installs it, and the export says which one. The game's code is compiled ahead (ReadyToRun), so that it
+        starts sooner, where this computer has the package that does it; the export says whether it was.
+        -- -p:PublishReadyToRun=false leaves it out.
 
         The exit code is 1 when the copy could not be made, and when a scene names an asset it has not.
         """;
