@@ -15,8 +15,14 @@
     {
       "uuid": "968343fb-728b-47b9-afe5-098b10e767c7",
       "name": "Square",
+      "scripts": [ { "type": "{{Namespace}}.Mover", "Camera": "a3f92cfd-4280-4908-97c9-11852b4c3c5d" } ],
       "Sprite": { "width": 56, "height": 56 },
       "Transform2D": { "x": 480, "y": 270 }
+    },
+    {
+      "uuid": "4b8e2f0a-6c1d-4f3b-8a57-92d3c0e1b7a4",
+      "name": "Game",
+      "scripts": [ { "type": "{{Namespace}}.Quit" } ]
     }
   ]
 }

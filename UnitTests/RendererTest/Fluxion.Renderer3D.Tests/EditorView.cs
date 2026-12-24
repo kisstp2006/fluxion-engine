@@ -63,6 +63,7 @@ static class EditorView
 
                 Settle(graphics, renderer, watched, view, picture, path, check);
                 SeesLight(graphics, renderer, lamp, view, picture, path, check);
+                UnderASky(graphics, renderer, lamp, view, picture, path, check);
                 Outline(graphics, resources, renderer, watched, view, picture, path, check);
             }
             using (var made = Make(graphics, resources, path))
@@ -221,9 +222,35 @@ static class EditorView
         {
             foreach (var chunk in world.Entities.Query<Environment3D>()) chunk.Column<Environment3D>(0)[0].Contrast = 1.2f;
         });
+        var sky = world.Spawn(new Sky3D { CloudCoverage = 0.3f });
+        Noticed("the clouds of its sky changed", () =>
+        {
+            foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudScale *= 2;
+        });
+        sky.Despawn();
         Noticed("another way to show it", () => view.DebugView = DebugView3D.Unlit);
         Noticed("being lit again", () => view.DebugView = DebugView3D.None);
         Noticed("settings given to its renderer", () => new RenderingSettings3D().ApplyTo(renderer));
+    }
+
+    /// <summary>A sky with clouds comes to rest too where the world's time stands still, and not while the wind moves them.</summary>
+    private static void UnderASky(GraphicsDevice graphics, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int MostFrames = 2000;
+        world.Spawn(new Sky3D());
+        var frames = 0;
+        do Drawn(graphics, renderer, world, view, picture, 1);
+        while (!renderer.Settled && ++frames < MostFrames);
+        check(renderer.Settled, $"{path}: a picture under a sky with clouds settles, in {frames} frames");
+        for (var frame = 0; frame < renderer.FramesToSettle; frame++)
+        {
+            Drawn(graphics, renderer, world, view, picture, 1);
+            if (!renderer.Settled) break;
+        }
+        check(renderer.Settled, $"{path}: and stays so");
+        foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudCoverage = 0.8f;
+        Drawn(graphics, renderer, world, view, picture, 1);
+        check(!renderer.Settled, $"{path}: until its clouds are others");
     }
 
     /// <summary>More pictures than a renderer's table begins with, in a renderer and in one made after it: those

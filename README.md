@@ -130,6 +130,15 @@ by Corey Ginnivan. To add one, put its SVG under `Data/Base/Icons` and run the t
 dotnet run --project Code/Tools/IconFontMaker -c Release -- Data/Base/Icons --code Code/Engine/Core/Graphics/Icons.Names.cs
 ```
 
+### 🃏 The pictures and sounds of the samples
+
+The sample games come with pictures and sounds that a small tool of the engine draws and plays into files. To change one,
+change its code there and write them again:
+
+```bash
+dotnet run --project Code/Tools/SampleMaker -c Release -- Code/Tools/ProjectTool/Templates
+```
+
 ### 🎮 A game of your own
 
 ```bash
@@ -141,8 +150,9 @@ dotnet run --project Code/Tools/ProjectTool -c Release -- export ../MyGame-copy 
 
 The wizard makes a game from a window: pick a starter, a folder and the engine's modules. `new` does the same
 from the terminal, `new --list` naming the starters and modules. Both make the game's folder: its project file,
-main scene, solution, and Game and Plugins projects built against this engine. `run` builds and runs it,
-reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
+main scene, solution, and Game and Plugins projects built against this engine. A starter is a scene
+with short scripts on the things in it, whose values and connections are changed in the editor. `run` builds and
+runs it, reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
 compiled ahead where this computer has the package for it, the scenes and assets, and the licences, in a
 folder of its own.
 

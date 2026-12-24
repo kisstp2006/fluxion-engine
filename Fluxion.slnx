@@ -46,9 +46,11 @@
     <Project Path="Code/Tools/PlayJoin/Fluxion.PlayJoin.csproj" />
     <Project Path="Code/Tools/PluginKernel/Fluxion.Plugins.Kernel.csproj" />
     <Project Path="Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
+    <Project Path="Code/Tools/SampleMaker/Fluxion.SampleMaker.csproj" />
     <Project Path="Code/Tools/ProjectWizard/Fluxion.ProjectWizard.csproj" />
     <Project Path="Code/Tools/RunTests/Fluxion.RunTests.csproj" />
     <Project Path="Code/Tools/SceneText/Fluxion.SceneText.csproj" />
+    <Project Path="Code/Tools/SoundMaker/Fluxion.SoundMaker.csproj" />
   </Folder>
   <Folder Name="/UnitTests/">
     <Project Path="UnitTests/EnginePluginsTest/Audio/Fluxion.Sound.Tests/Fluxion.Sound.Tests.csproj" />
@@ -60,6 +62,7 @@
     <Project Path="UnitTests/ToolsTest/Fluxion.Play.Tests/Fluxion.Play.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.Plugins.Kernel.Tests/Fluxion.Plugins.Kernel.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.ProjectTool.Tests/Fluxion.ProjectTool.Tests.csproj" />
+    <Project Path="UnitTests/ToolsTest/Fluxion.Samples.Tests/Fluxion.Samples.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.SceneText.Tests/Fluxion.SceneText.Tests.csproj" />
     <Project Path="UnitTests/AnimationTest/Fluxion.Animation.Tests/Fluxion.Animation.Tests.csproj" />
     <Project Path="UnitTests/CoreTest/Fluxion.Core.Tests/Fluxion.Core.Tests.csproj" />

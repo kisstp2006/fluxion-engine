@@ -444,6 +444,7 @@ public class GameApplication : IDisposable
             if (reload.Remake(state) is GameState made) State = made;
             else reload.Lose($"{state.GetType().Name}, the game state, is not in the newer code: it runs on as it was");
         }
+        if (world is not null) world.State = State;
         world?.SwapCode(reload);
         if (world is not null) Plugins.AddMissingSystemsTo(world);
     }

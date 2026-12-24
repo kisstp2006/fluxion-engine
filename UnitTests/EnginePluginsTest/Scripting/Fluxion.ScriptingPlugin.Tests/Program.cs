@@ -577,16 +577,17 @@ void SaveBench()
     while (!File.Exists(Path.Combine(engine, "Fluxion.props"))) engine = Path.GetDirectoryName(engine.TrimEnd(Path.DirectorySeparatorChar))!;
     var folder = Path.Combine(Path.GetTempPath(), "fluxion-save-bench");
     if (!File.Exists(Path.Combine(folder, Fluxion.Core.Project.ProjectFile.FileName))) Fluxion.Core.Project.ProjectTemplate.Create(folder, "Meadow", engine);
+    const string Original = "namespace Meadow;\n";
+    var marked = Path.Combine(folder, "Game", "Marked.cs");
+    File.WriteAllText(marked, Original);
     using var run = DevelopmentRun.Start(folder);
     Check(run.Loaded, "a new game builds and loads in a development run");
     run.PrepareCompilers();
-    var state = Path.Combine(folder, "Game", "MainState.cs");
-    var original = File.ReadAllText(state);
     double Save(int number, WatcherChangeTypes change)
     {
         var began = System.Diagnostics.Stopwatch.GetTimestamp();
-        File.WriteAllText(state, original + $"public static class SaveMark {{ public const int Number = {number}; }}" + "\n");
-        run.FileChanged(state, change);
+        File.WriteAllText(marked, Original + $"public static class SaveMark {{ public const int Number = {number}; }}" + "\n");
+        run.FileChanged(marked, change);
         run.BuildPending();
         run.LoadBuilt();
         var took = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
@@ -614,8 +615,8 @@ void SaveBench()
         var built = Save(Saves + 1, WatcherChangeTypes.Created);
         Console.WriteLine($"a saved change loaded, compiled in the process: {compiled[0],6:F0} ms best, {compiled[Saves / 2],6:F0} ms median");
         Console.WriteLine($"a saved change loaded, built by MSBuild:        {built,6:F0} ms");
-        File.WriteAllText(state, original + "public static class UsesTune { public static int Read() => Meadow.Plugins.Tune.Value; }\n");
-        run.FileChanged(state, WatcherChangeTypes.Changed);
+        File.WriteAllText(marked, Original + "public static class UsesTune { public static int Read() => Meadow.Plugins.Tune.Value; }\n");
+        run.FileChanged(marked, WatcherChangeTypes.Changed);
         var pluginsBuilt = SaveTune(1, WatcherChangeTypes.Created);
         var pluginsCompiled = Enumerable.Range(2, Saves).Select(value => SaveTune(value, WatcherChangeTypes.Changed)).Order().ToArray();
         Console.WriteLine($"a saved change to the plugins loaded with the game, compiled in the process: {pluginsCompiled[0],6:F0} ms best, {pluginsCompiled[Saves / 2],6:F0} ms median");
@@ -623,7 +624,7 @@ void SaveBench()
     }
     finally
     {
-        File.WriteAllText(state, original);
+        File.WriteAllText(marked, Original);
         if (File.Exists(tune)) File.Delete(tune);
     }
 }
