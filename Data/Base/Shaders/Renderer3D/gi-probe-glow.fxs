@@ -20,8 +20,9 @@ readonly buffer vec4 glow_light : 2;
 buffer vec4 probe_glow : 3;
 readonly buffer uint probe_list : 4;
 
-// As many as Glows3D ever gives.
+// Each part's weight, and the sum of the weights up to it and with it. As many as Glows3D ever gives.
 shared float glow_weights[512];
+shared float glow_sums[512];
 
 // Where a turn's steps begin, and a probe's: each a share of a step after the last's.
 const float turn_step = 0.618034;
@@ -62,24 +63,31 @@ compute(64) {
         glow_weights[at] = glow_light[at].w * glow_seen(at, away / max(sqrt(distance_squared), least_length), distance_squared, nearest);
     }
     group_barrier();
-    if (local_index <= glow_rays) {
-        float total = 0.0;
+    // One lane adds the weights up, one after another, and the others only look the sums up.
+    if (local_index == 0u) {
+        float sum = 0.0;
         for (uint at = 0u; at < count; at = at + 1u) {
-            total = total + glow_weights[at];
+            sum = sum + glow_weights[at];
+            glow_sums[at] = sum;
         }
+    }
+    group_barrier();
+    if (local_index <= glow_rays) {
+        float total = count > 0u ? glow_sums[count - 1u] : 0.0;
         uint asked = local_index;
         float times = local_index < count ? 1.0 : 0.0;
         if (count > glow_rays) {
             float begun = fract(float(probe_turn(cascade) % 1024u) * turn_step + float(probe) * probe_step);
             float aim = total * (float(local_index) + begun) / float(glow_rays);
-            float passed = 0.0;
-            bool found = false;
-            asked = count - 1u;
-            for (uint at = 0u; at < count && !found; at = at + 1u) {
-                passed = passed + glow_weights[at];
-                if (passed > aim) {
-                    asked = at;
-                    found = true;
+            // The first part whose sum is past the aim, or the last part, found by halving the parts it may be among.
+            asked = 0u;
+            uint last = count - 1u;
+            while (asked < last) {
+                uint middle = (asked + last) / 2u;
+                if (glow_sums[middle] > aim) {
+                    last = middle;
+                } else {
+                    asked = middle + 1u;
                 }
             }
             times = glow_weights[asked] > 0.0 ? total / (float(glow_rays) * glow_weights[asked]) : 0.0;
