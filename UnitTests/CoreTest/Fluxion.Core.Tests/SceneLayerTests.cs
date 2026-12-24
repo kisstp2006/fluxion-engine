@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Resources;
@@ -163,6 +164,70 @@ internal static partial class Program
         var wasHidden = true;
         Check(RunsUntil(world, resources, () => { frames += layer.State == LayerState.Making ? 1 : 0; wasHidden &= layer.IsHere || !AnyActive(island.Children); return layer.IsHere; }) && frames > 2 && wasHidden,
             $"without time a layer is made step by step, {frames} frames, and is hidden until all of it is there");
+        LayersThatFailOrFall();
+        ManyLayersCostLittle();
+    }
+
+    private static void LayersThatFailOrFall()
+    {
+        var project = IslandProject();
+        using var files = new GameFiles(project, TestUserFolder);
+        using var resources = new ResourceManager(files);
+        using var world = new GameWorld();
+        // The outer one goes by code while a viewpoint stands in the one inside it.
+        Scene.Load(world, Encoding.UTF8.GetBytes($$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "{{Island}}", "name": "Island", "instance": "res://island.json", "SceneLayer": { "load": "by_code" }, "Transform3D": {} },
+              { "uuid": "{{Port}}", "name": "Late", "instance": "res://late.json", "SceneLayer": { "load": "by_code" } },
+              { "uuid": "{{Cellar}}", "name": "Edge", "instance": "res://hut.json", "Transform3D": { "position": { "x": -200 } }, "SceneLayer": { "within": 50 } } ] }
+            """), new SceneLoadOptions { Files = files, Resources = resources, LayersByDistance = true }, "level.json");
+        var layers = world.Module<SceneLayers>();
+        LoadedLayer Of(string uuid) => layers.Of(world.FindUuid(Uuid.Parse(uuid)))!;
+        var walker = world.Spawn(Transform3D.At(10, 0, 0));
+        layers.AddViewpoint(walker);
+        var island = Of(Island);
+        island.IsWanted = true;
+        var (hut, errors) = (InsideOf(Island, Hut), Log.ErrorCount);
+        Check(RunsUntil(world, resources, () => island.IsHere && Of(hut).IsHere), "a layer in a layer is there");
+        island.IsWanted = false;
+        Check(RunsUntil(world, resources, () => island.State == LayerState.Away), "the outer one goes, though someone stands in the inner one");
+        for (var frame = 0; frame < 10; frame++) world.Step();
+        Check(Log.ErrorCount == errors && layers.Layers.Count() == 3, "and the inner one goes with it and is not made again");
+
+        var late = Of(Port);
+        late.IsWanted = true;
+        Check(RunsUntil(world, resources, () => late.Error is not null) && late.State == LayerState.Away, "a layer whose file is missing says so");
+        File.Copy(Path.Combine(project, "hut.json"), Path.Combine(project, "late.json"), overwrite: true);
+        late.IsWanted = false;
+        world.Step();
+        late.IsWanted = true;
+        Check(RunsUntil(world, resources, () => late.IsHere) && late.Error is null, "and comes when it is wanted anew and its file is there");
+
+        var edge = Of(Cellar);
+        walker.Get<Transform3D>().Value.Position = new Vector3(-150, 0, 0);
+        Check(RunsUntil(world, resources, () => edge.IsHere), "a layer at the edge of its distance");
+        walker.Get<Transform3D>().Value.Position = new Vector3(-148, 0, 0);
+        for (var frame = 0; frame < 5; frame++) world.Step();
+        Check(edge.State == LayerState.Here, "is not let go at the first step back where nothing is said of it");
+    }
+
+    /// <summary>Layers that are far cost no memory each frame.</summary>
+    private static void ManyLayersCostLittle()
+    {
+        const int Count = 2000, Frames = 300, MostBytesAFrame = 4096;
+        using var files = new GameFiles(IslandProject(), TestUserFolder);
+        using var resources = new ResourceManager(files);
+        using var world = new GameWorld();
+        var entities = Enumerable.Range(1, Count).Select(at => $$"""{ "name": "Far", "instance": "res://hut.json", "Transform3D": { "position": { "x": {{at * 1000}} } }, "SceneLayer": {} }""");
+        Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{string.Join(", ", entities)}} ] }"""),
+            new SceneLoadOptions { Files = files, Resources = resources, LayersByDistance = true });
+        world.Module<SceneLayers>().AddViewpoint(world.Spawn(new Transform3D()));
+        for (var frame = 0; frame < Frames; frame++) world.Step();
+        var (before, started) = (GC.GetAllocatedBytesForCurrentThread(), Stopwatch.GetTimestamp());
+        for (var frame = 0; frame < Frames; frame++) world.Step();
+        var (bytes, time) = ((GC.GetAllocatedBytesForCurrentThread() - before) / Frames, Stopwatch.GetElapsedTime(started).TotalMilliseconds / Frames);
+        Console.WriteLine($"{Count} layers that are far: {time:0.000} ms and {bytes} bytes a frame");
+        Check(bytes < MostBytesAFrame, $"{Count} layers that are far take {bytes} bytes a frame");
     }
 
     private static bool AnyActive(EntityChildren entities)

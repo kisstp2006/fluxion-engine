@@ -32,7 +32,7 @@ public sealed partial class SceneWriter
         if (instances.Count == 0) return;
         if (_options.Resources is not { } resources)
         {
-            Log.Warning("the changes to the parts of the scene's instances are not saved: it is written without the resource manager that reads the instances' files");
+            Log.Warning("the changes to the parts of the scene's instances are saved as they were read, without what was changed since: it is written without the resource manager that reads the instances' files");
             return;
         }
         foreach (var (_, path) in instances)
@@ -45,7 +45,7 @@ public sealed partial class SceneWriter
             }
             catch (Exception wrong)
             {
-                Log.Warning($"the changes to the parts of the instances of \"{path}\" are not saved: {wrong.Message}");
+                Log.Warning($"the changes to the parts of the instances of \"{path}\" are saved as they were read, without what was changed since: {wrong.Message}");
                 _templates[path] = default;
             }
         }
@@ -70,7 +70,7 @@ public sealed partial class SceneWriter
         WriteNames(entity, writeParent);
         WriteFields(Differences(entity, template), path);
         var changes = new JsonArray();
-        AddChanges(changes, entity, template, "");
+        AddChanges(changes, entity, entity, template, "");
         foreach (var lost in _kept!.LostChangesOf(entity)) changes.Add(Parsed(lost));
         if (changes.Count > 0)
         {
@@ -105,8 +105,9 @@ public sealed partial class SceneWriter
         else value.WriteTo(Json);
     }
 
-    /// <summary>Adds what differs in the parts below a template's part <paramref name="above"/>, each under its path.</summary>
-    private void AddChanges(JsonArray changes, EntityId instance, EntityId above, string pathAbove)
+    /// <summary>Adds what differs in the parts below <paramref name="partAbove"/> from those below the template's part
+    /// <paramref name="above"/>, each under its path.</summary>
+    private void AddChanges(JsonArray changes, EntityId instance, EntityId partAbove, EntityId above, string pathAbove)
     {
         var tree = World.Tree;
         HashSet<string>? names = null;
@@ -122,11 +123,12 @@ public sealed partial class SceneWriter
                 changes.Add((JsonNode)change);
                 continue;
             }
+            if (tree.ParentOf(part) != partAbove) Log.Warning($"{path} hangs from another part of its instance now, which no scene can say: it is saved where the instance's own file has it");
             foreach (var (key, value) in Differences(part, child.Id).ToList()) change[key] = value?.DeepClone();
             const int NamesAlone = 2;
             if (change.Count > NamesAlone) changes.Add((JsonNode)change);
             // What is in a layer that is away is as it was.
-            if (_layers?.IsAway(part) != true) AddChanges(changes, instance, child.Id, path);
+            if (_layers?.IsAway(part) != true) AddChanges(changes, instance, part, child.Id, path);
         }
     }
 

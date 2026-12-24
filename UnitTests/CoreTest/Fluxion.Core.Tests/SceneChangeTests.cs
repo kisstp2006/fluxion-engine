@@ -140,6 +140,55 @@ internal static partial class Program
                 "a scene read twice changes the parts of its own instances");
         }
         LostChanges(files, options, saving);
+        ChangesOfWhatCannotBeRead();
+    }
+
+    /// <summary>A file that is missing or broken for a while costs nothing of what a scene says of its instances.</summary>
+    private static void ChangesOfWhatCannotBeRead()
+    {
+        var project = LampProject();
+        using var files = new GameFiles(project, TestUserFolder);
+        using var resources = new ResourceManager(files);
+        var lamp = Path.Combine(project, "lamp.json");
+        var bulbUuid = InsideOf(FirstDesk, Bulb);
+        var scene = $$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "{{FirstDesk}}", "instance": "res://lamp.json", "removed": ["Marked"], "changes": [ { "uuid": "{{bulbUuid}}", "path": "Bulb", "Placed": { "y": 9 } }, { "uuid": "{{InsideOf(FirstDesk, Shade)}}", "path": "Shade", "deleted": true } ] },
+              { "uuid": "{{Hand}}", "parent": "{{bulbUuid}}", "name": "Hand" } ] }
+            """;
+        var saving = new SceneSaveOptions { Resources = resources };
+        SceneLoadOptions Listing() => new() { Files = files, Resources = resources, Problems = [] };
+        string wanted, broken, missing;
+        var text = File.ReadAllText(lamp);
+        using (var world = new GameWorld())
+        {
+            Scene.Load(world, Encoding.UTF8.GetBytes(scene), Listing(), "level.json");
+            wanted = Encoding.UTF8.GetString(Scene.Save(world, saving));
+            File.WriteAllText(lamp, "{ half a file");
+            broken = Encoding.UTF8.GetString(Scene.Save(world, saving));
+        }
+        File.Delete(lamp);
+        using (var world = new GameWorld())
+        {
+            Scene.Load(world, Encoding.UTF8.GetBytes(scene), Listing(), "level.json");
+            missing = Encoding.UTF8.GetString(Scene.Save(world, saving));
+        }
+        File.WriteAllText(lamp, text);
+        foreach (var (saved, when) in ((string, string)[])[(missing, "is missing"), (broken, "was broken since")])
+        {
+            using var world = new GameWorld();
+            Scene.Load(world, Encoding.UTF8.GetBytes(saved), Listing(), "level.json");
+            Same(wanted, Encoding.UTF8.GetString(Scene.Save(world, saving)), $"a scene saved while an instance's file {when} loses none of its changes, nor what hangs in it: {saved}");
+        }
+
+        using var moved = new GameWorld();
+        Scene.Load(moved, Encoding.UTF8.GetBytes(scene), Listing(), "level.json");
+        var hung = moved.Spawn();
+        hung.SetParent(moved.FindUuid(Uuid.Parse(FirstDesk)));
+        moved.FindUuid(Uuid.Parse(bulbUuid)).SetParent(hung);
+        var warnings = Log.WarningCount;
+        Scene.Save(moved, saving);
+        Check(Log.WarningCount == warnings + 1, "a part hung elsewhere in its instance, which no scene can say, is said");
     }
 
     private static void LostChanges(GameFiles files, SceneLoadOptions options, SceneSaveOptions saving)

@@ -80,6 +80,8 @@ public sealed class LoadedLayer
     internal LayerStanding Stands;
     internal Dictionary<string, string> PlacesBefore = [];
 
+    /// <summary>What the entity's component said when the distances were last looked at.</summary>
+    internal SceneLayer Said;
     internal bool WasNear;
     internal float MadeShare;
     internal LayerFiles? Files;

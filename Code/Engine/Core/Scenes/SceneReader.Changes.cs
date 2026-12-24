@@ -62,6 +62,12 @@ public sealed partial class SceneReader
         foreach (var text in forgotten) kept!.DropScript(entity, text);
     }
 
+    /// <summary>Keeps the text of what the scene opened says of an instance in it; <paramref name="json"/> is left where it is.</summary>
+    private void KeepAsRead(Utf8JsonReader json, EntityId entity, string key)
+    {
+        if (_instance is null && _change < 0) World.ModuleOrAdd<SceneKept>().KeepAsRead(entity, key, RawText(ref json));
+    }
+
     /// <summary>The changes to the parts of the instance <paramref name="root"/>. One whose part is not there is kept as it is
     /// written, and said.</summary>
     private void ReadChanges(ref Utf8JsonReader json, EntityId root)
