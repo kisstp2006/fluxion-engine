@@ -138,6 +138,36 @@ static class FieldComposing
         foreach (var (pass, list) in times) Console.WriteLine($"  {pass}: {list.Average():F3} ms the times it was drawn ({list.Count})");
     }
 
+    /// <summary>Times the processor over following a large world's instances into the field, a frame at a time: all of them
+    /// still, a dark blade turning, and a bulb that glows moving.</summary>
+    public static void Follow(GraphicsDevice graphics, GameFiles files)
+    {
+        const int things = 21_000, bulbs = 40, frames = 400, warm = 100;
+        const float voxel = Spacing / 8, bulbNits = 5000;
+        using var stage = Scene(graphics, files, things, out var blade);
+        var glow = stage.Resources.Add("bulb", new Material { Name = "bulb", Color = new Vector4(0, 0, 0, 1), Emission = new Vector3(bulbNits), Roughness = 1 });
+        var bulb = stage.Mesh("bulb", Mesh3D.Box(new Vector3(0.1f), glow));
+        var hung = default(Entity);
+        for (var at = 0; at < bulbs; at++) hung = stage.Place(bulb, new Vector3(at - bulbs / 2, 3, 0));
+        Settle(stage);
+        var (renderer, fields) = (stage.Renderer, stage.Renderer.Gi!.Fields);
+        foreach (var happening in (string[])["still", "a dark blade turns", "a bulb moves"])
+        {
+            var times = new List<double>();
+            for (var frame = 0; frame < warm + frames; frame++)
+            {
+                if (happening == "a dark blade turns") blade.Get<Transform3D>().Value = blade.Get<Transform3D>().Value with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, frame * TurnPerFrame) };
+                if (happening == "a bulb moves") hung.Get<Transform3D>().Value.Position.Y = 3 + frame % 2;
+                renderer.Scene.Gather(stage.World, 1);
+                var from = System.Diagnostics.Stopwatch.GetTimestamp();
+                fields.Update(renderer.Scene, renderer.Pool, renderer.Materials, new Vector3(0, 2, 5), voxel);
+                if (frame >= warm) times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalMilliseconds);
+            }
+            times.Sort();
+            Console.WriteLine($"fieldbench, {happening}: fastest {times[0]:F3} ms, median {times[frames / 2]:F3} ms");
+        }
+    }
+
     /// <summary>A field's voxels: how far each is from the nearest surface, and whose that is.</summary>
     private static Vector2[] Read(Device device, Texture distances, Texture owners)
     {

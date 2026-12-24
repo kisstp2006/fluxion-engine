@@ -208,6 +208,13 @@ if (mode == "composebench")
     FieldComposing.Bench(gpu, files);
     return;
 }
+if (mode == "fieldbench")
+{
+    // The processor's time over the distance field of a large world a frame, on the first GPU.
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
+    FieldComposing.Follow(gpu, files);
+    return;
+}
 if (mode == "gatherbench")
 {
     // The processor's time over a hundred thousand instances a frame, on the first GPU.

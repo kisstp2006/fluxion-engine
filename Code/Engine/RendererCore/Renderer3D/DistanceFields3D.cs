@@ -113,6 +113,8 @@ internal sealed class DistanceFields3D : IDisposable
     private readonly List<GpuFieldJob> _jobs = [];
     private readonly int[] _cascadeJobs = new int[Cascades], _cascadeFirst = new int[Cascades];
     private readonly Int3[] _jobLow = new Int3[Cascades], _jobHigh = new Int3[Cascades];
+    /// <summary>Which instance is near which brick composed this frame, before each brick's are put together.</summary>
+    private readonly List<(int Job, int Slot)> _assigned = [];
     private int[] _jobInstances = new int[FirstJobInstances];
     private GpuBuffer _jobBuffer, _jobInstanceBuffer;
     private readonly GpuBuffer _passes;
@@ -706,58 +708,51 @@ internal sealed class DistanceFields3D : IDisposable
         _jobHigh[cascade] = new Int3(Math.Max(_jobHigh[cascade].X, brick.X), Math.Max(_jobHigh[cascade].Y, brick.Y), Math.Max(_jobHigh[cascade].Z, brick.Z));
     }
 
-    /// <summary>Each brick's instances, those whose box and band reach it, in runs: counted, then filled. An instance
+    /// <summary>Each brick's instances, those whose box and band reach it, in runs: found once, then placed. An instance
     /// covering fewer bricks than its cascade has jobs looks its bricks up; else it tests each job.</summary>
     private bool WriteJobs()
     {
         if (_jobs.Count == 0) return false;
         var jobs = CollectionsMarshal.AsSpan(_jobs);
-        for (var pass = 0; pass < 2; pass++)
+        _assigned.Clear();
+        for (var cascade = 0; cascade < Cascades; cascade++)
         {
-            if (pass == 1)
-            {
-                var total = 0;
-                for (var at = 0; at < jobs.Length; at++)
-                {
-                    jobs[at].First = (uint)total;
-                    total += (int)jobs[at].Count;
-                    jobs[at].Count = 0;
-                }
-                if (total > _jobInstances.Length) Array.Resize(ref _jobInstances, Math.Max(total, _jobInstances.Length * 2));
-            }
+            if (_cascadeJobs[cascade] == 0) continue;
+            var (reachLow, reachHigh) = JobsReach(cascade);
             for (var slot = 0; slot < _keptCount; slot++)
             {
-                if (!_keptIn[slot]) continue;
-                for (var cascade = 0; cascade < Cascades; cascade++)
+                // Nearly every instance is far from the bricks composed: that costs less to see than which bricks it is in.
+                if (!_keptIn[slot] || Vector3.GreaterThanAny(_keptLow[slot], reachHigh) || Vector3.LessThanAny(_keptHigh[slot], reachLow)) continue;
+                var (from, to) = BricksOver(cascade, _keptLow[slot], _keptHigh[slot]);
+                from = new Int3(Math.Max(from.X, _jobLow[cascade].X), Math.Max(from.Y, _jobLow[cascade].Y), Math.Max(from.Z, _jobLow[cascade].Z));
+                to = new Int3(Math.Min(to.X, _jobHigh[cascade].X), Math.Min(to.Y, _jobHigh[cascade].Y), Math.Min(to.Z, _jobHigh[cascade].Z));
+                if (from.X > to.X || from.Y > to.Y || from.Z > to.Z) continue;
+                var covered = (long)(to.X - from.X + 1) * (to.Y - from.Y + 1) * (to.Z - from.Z + 1);
+                if (covered <= _cascadeJobs[cascade])
                 {
-                    if (_cascadeJobs[cascade] == 0) continue;
-                    var (from, to) = BricksOver(cascade, _keptLow[slot], _keptHigh[slot]);
-                    from = new Int3(Math.Max(from.X, _jobLow[cascade].X), Math.Max(from.Y, _jobLow[cascade].Y), Math.Max(from.Z, _jobLow[cascade].Z));
-                    to = new Int3(Math.Min(to.X, _jobHigh[cascade].X), Math.Min(to.Y, _jobHigh[cascade].Y), Math.Min(to.Z, _jobHigh[cascade].Z));
-                    if (from.X > to.X || from.Y > to.Y || from.Z > to.Z) continue;
-                    var covered = (long)(to.X - from.X + 1) * (to.Y - from.Y + 1) * (to.Z - from.Z + 1);
-                    if (covered <= _cascadeJobs[cascade])
-                    {
-                        for (var z = from.Z; z <= to.Z; z++)
-                            for (var y = from.Y; y <= to.Y; y++)
-                                for (var x = from.X; x <= to.X; x++)
-                                {
-                                    var job = _jobOf[cascade][SlotOf(new Int3(x, y, z))];
-                                    if (job >= 0) Assign(jobs, job, slot, pass);
-                                }
-                        continue;
-                    }
-                    for (var job = _cascadeFirst[cascade]; job < _cascadeFirst[cascade] + _cascadeJobs[cascade]; job++)
-                    {
-                        ref var brick = ref jobs[job];
-                        if (brick.BrickX >= from.X && brick.BrickX <= to.X && brick.BrickY >= from.Y && brick.BrickY <= to.Y
-                            && brick.BrickZ >= from.Z && brick.BrickZ <= to.Z) Assign(jobs, job, slot, pass);
-                    }
+                    for (var z = from.Z; z <= to.Z; z++)
+                        for (var y = from.Y; y <= to.Y; y++)
+                            for (var x = from.X; x <= to.X; x++)
+                            {
+                                var job = _jobOf[cascade][SlotOf(new Int3(x, y, z))];
+                                if (job >= 0) Assign(jobs, job, slot);
+                            }
+                    continue;
+                }
+                for (var job = _cascadeFirst[cascade]; job < _cascadeFirst[cascade] + _cascadeJobs[cascade]; job++)
+                {
+                    ref var brick = ref jobs[job];
+                    if (brick.BrickX >= from.X && brick.BrickX <= to.X && brick.BrickY >= from.Y && brick.BrickY <= to.Y
+                        && brick.BrickZ >= from.Z && brick.BrickZ <= to.Z) Assign(jobs, job, slot);
                 }
             }
         }
+        if (_assigned.Count > _jobInstances.Length) Array.Resize(ref _jobInstances, Math.Max(_assigned.Count, _jobInstances.Length * 2));
+        var total = 0u;
+        foreach (ref var job in jobs) (job.First, total, job.Count) = (total, total + job.Count, 0);
+        foreach (var (job, slot) in _assigned) _jobInstances[jobs[job].First + jobs[job].Count++] = slot;
         var remade = false;
-        var instanceCount = (int)(jobs[^1].First + jobs[^1].Count);
+        var instanceCount = _assigned.Count;
         AssignedTotal += instanceCount;
         JobsTotal += jobs.Length;
         if ((uint)instanceCount > _jobInstanceCapacity)
@@ -778,10 +773,20 @@ internal sealed class DistanceFields3D : IDisposable
         return remade;
     }
 
-    private void Assign(Span<GpuFieldJob> jobs, int job, int slot, int pass)
+    private void Assign(Span<GpuFieldJob> jobs, int job, int slot)
     {
-        if (pass == 1) _jobInstances[jobs[job].First + jobs[job].Count] = slot;
         jobs[job].Count++;
+        _assigned.Add((job, slot));
+    }
+
+    /// <summary>The box of the world an instance's own must meet to be in or beside any brick composed of a cascade, a voxel
+    /// wider than it need be, for the rounding.</summary>
+    private (Vector3 Low, Vector3 High) JobsReach(int cascade)
+    {
+        var (low, high) = (_jobLow[cascade], _jobHigh[cascade]);
+        var voxel = VoxelOf(cascade);
+        var beside = new Vector3(voxel * (Band + 1));
+        return (new Vector3(low.X, low.Y, low.Z) * (voxel * Brick) - beside, new Vector3(high.X + 1, high.Y + 1, high.Z + 1) * (voxel * Brick) + beside);
     }
 
     public void Build(RenderGraph graph)
