@@ -84,12 +84,34 @@ public sealed class AssetDatabase
         foreach (var file in Directory.EnumerateFiles(folder, "*" + UidExtension))
         {
             var asset = file[..^UidExtension.Length];
-            if (File.Exists(asset) && AssetId.TryParse(File.ReadAllText(file), out var id)) Remember(id, Path.GetRelativePath(root, asset).Replace(Path.DirectorySeparatorChar, Separator));
+            if (File.Exists(asset) && ReadId(file) is { } id) Remember(id, Path.GetRelativePath(root, asset).Replace(Path.DirectorySeparatorChar, Separator));
         }
         foreach (var inner in Directory.EnumerateDirectories(folder))
         {
             var name = Path.GetFileName(inner);
-            if (!name.StartsWith('.') && !BuiltFolders.Contains(name)) Scan(root, inner);
+            if (name.StartsWith('.') || BuiltFolders.Contains(name)) continue;
+            try
+            {
+                Scan(root, inner);
+            }
+            catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
+            {
+                // Moved away meanwhile, or not ours to read: the rest of the project is still known.
+            }
+        }
+    }
+
+    /// <summary>The id in a <c>.uid</c> file; null for one another program is writing or took away as it was found: the next
+    /// <see cref="Rescan"/> has it.</summary>
+    private static AssetId? ReadId(string file)
+    {
+        try
+        {
+            return AssetId.TryParse(File.ReadAllText(file), out var id) ? id : null;
+        }
+        catch (Exception busy) when (busy is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 

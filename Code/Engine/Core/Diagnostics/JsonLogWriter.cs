@@ -9,10 +9,11 @@ namespace Fluxion.Core.Diagnostics;
 /// <code>
 /// {"log":"Warning","text":"no sound has the id uid://…","depth":0}
 /// </code></summary>
-public sealed class JsonLogWriter : LogWriter
+/// <param name="output">Where it is written; the console by default.</param>
+public sealed class JsonLogWriter(Stream? output = null) : LogWriter
 {
     private static readonly JsonWriterOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private readonly Stream _output = Console.OpenStandardOutput();
+    private readonly Stream _output = output ?? Console.OpenStandardOutput();
     private readonly MemoryStream _line = new();
 
     public override void Write(in LogEntry entry)
