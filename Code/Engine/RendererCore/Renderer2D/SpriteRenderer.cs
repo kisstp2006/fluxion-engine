@@ -128,6 +128,9 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     /// <summary>What the last frame drew.</summary>
     public SpriteRendererStats Stats { get; private set; }
 
+    /// <summary>The last frame's quads in the order they were drawn.</summary>
+    internal ReadOnlySpan<SpriteInstance> LastDrawn => _sortedInstances.AsSpan(0, _count);
+
     /// <summary>Finds the render texture named by a sprite's ViewTexture component.</summary>
     public Func<Entity, TextureId?>? ViewTextureOf { get; set; }
 
@@ -273,14 +276,13 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var set = resources.Get(map.TileSet);
                 var tileWidth = (float)(set?.TileWidth ?? TileSet.DefaultTileSize);
                 var tileHeight = (float)(set?.TileHeight ?? TileSet.DefaultTileSize);
-                var chunkWidth = tileWidth * TileChunk.Side;
-                var chunkHeight = tileHeight * TileChunk.Side;
-                var reach = MathF.Abs(chunkWidth * placed.ScaleX) + MathF.Abs(chunkHeight * placed.ScaleY);
                 var (sine, cosine) = placed.SineCosine;
                 // One cell to the right and one down, in the world: a tile's quad is these two, and a turned tile's is
                 // the same quad a quarter turn round, the second backwards and then the first.
                 var across = new Vector2(cosine, sine) * (tileWidth * placed.ScaleX);
                 var down = new Vector2(-sine, cosine) * (tileHeight * placed.ScaleY);
+                // How far a chunk reaches from its middle, however it is turned: a quad is one cell, so no tile leaves it.
+                var reach = (Vector2.Abs(across) + Vector2.Abs(down)) * (TileChunk.Side / 2f);
                 var origin = new Vector2(placed.X, placed.Y);
                 var tint = new Vector4(map.Tint.R, map.Tint.G, map.Tint.B, map.Tint.A);
                 var white = RankOf(map.SortLayer, map.SortOrder, SpriteBlend.Alpha, 0);
@@ -288,7 +290,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 foreach (var held in tiles)
                 {
                     var centre = origin + across * (held.X * TileChunk.Side + TileChunk.Side / 2f) + down * (held.Y * TileChunk.Side + TileChunk.Side / 2f);
-                    if (centre.X + reach < left || centre.X - reach > right || centre.Y + reach < top || centre.Y - reach > bottom)
+                    if (centre.X + reach.X < left || centre.X - reach.X > right || centre.Y + reach.Y < top || centre.Y - reach.Y > bottom)
                     {
                         _chunksCulled++;
                         continue;
