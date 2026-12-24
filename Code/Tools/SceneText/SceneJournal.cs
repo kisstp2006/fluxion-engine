@@ -56,16 +56,19 @@ public sealed class SceneJournal : IDisposable
             journal.Close(saved: true);
             throw;
         }
-        file.Changed += journal.Write;
+        file.Journaling += journal.Write;
         return journal;
     }
 
-    /// <summary>Ends the journal: what is saved needs it no more, and what is not can be found again.</summary>
+    /// <summary>Ends the journal: what is saved needs it no more, and what is not can be found again, unless
+    /// <see cref="Fault"/> says that the disk did not take it even now.</summary>
     public void Close(bool saved)
     {
         if (_isClosed) return;
         _isClosed = true;
-        _file.Changed -= Write;
+        _file.Journaling -= Write;
+        // The disk may have room again by now.
+        if (!saved && _waiting.Count > 0) WriteWaiting();
         _stream.Dispose();
         if (saved || !_hasSteps) Delete(_path);
     }
@@ -79,10 +82,10 @@ public sealed class SceneJournal : IDisposable
         var found = new List<LostWork>();
         foreach (var path in Directory.GetFiles(folder, "*" + Extension))
         {
-            if (Lines(path) is not { } lines) continue;
-            // One ended before its first step has nothing to give back.
-            if (lines.Count <= 1) Delete(path);
-            else found.Add(new(path, HeaderOf(lines[0]).Scene, lines.Count - 1, File.GetLastWriteTime(path)));
+            if (Lines(path) is not var (lines, isDamaged)) continue;
+            // One ended before its first step has nothing to give back. One that is damaged had more, and is not thrown away unasked.
+            if (lines.Count <= 1 && !isDamaged) Delete(path);
+            else found.Add(new(path, lines.Count == 0 ? "" : HeaderOf(lines[0]).Scene, Math.Max(lines.Count - 1, 0), File.GetLastWriteTime(path)) { IsDamaged = isDamaged });
         }
         return [.. found.OrderByDescending(work => work.Last)];
     }
@@ -90,14 +93,14 @@ public sealed class SceneJournal : IDisposable
     /// <summary>Makes the scene again as it was after the journal's last step, with the steps to undo.</summary>
     internal static SceneFile Restore(string path, bool withoutLast)
     {
-        var lines = Lines(path) ?? throw new IOException($"{path} is held by another program");
-        if (lines.Count == 0) throw new InvalidDataException($"{path} is no journal");
+        var (lines, _) = Lines(path) ?? throw new IOException($"{path} is held by another program");
+        if (lines.Count == 0) throw new InvalidDataException($"{path} is no journal, or its first line is damaged");
         var header = HeaderOf(lines[0]);
         var opened = File.ReadAllBytes(OpenedPath(path));
         if (!SHA256.HashData(opened).AsSpan().SequenceEqual(header.Opened)) throw new InvalidDataException($"{OpenedPath(path)} is not the text {path} began with");
         var file = SceneFile.Read(opened, header.Scene);
         file.DiskHash = header.OnDisk;
-        foreach (var line in withoutLast ? lines[1..^1] : lines[1..]) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
+        foreach (var line in lines.Skip(1).SkipLast(withoutLast ? 1 : 0)) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
         return file;
     }
 
@@ -121,10 +124,16 @@ public sealed class SceneJournal : IDisposable
         Write(JsonSerializer.SerializeToUtf8Bytes(line, JournalJson.Default.JournalStep));
     }
 
-    /// <summary>Writes a line behind its checksum. After a failure the half that was written is written over.</summary>
+    /// <summary>Writes a line behind its checksum.</summary>
     private void Write(byte[] json)
     {
         _waiting.Add([.. Encoding.ASCII.GetBytes(ChecksumOf(json)), (byte)' ', .. json, (byte)'\n']);
+        WriteWaiting();
+    }
+
+    /// <summary>Writes what is not on the disk yet. After a failure the half that was written is written over.</summary>
+    private void WriteWaiting()
+    {
         try
         {
             if (_stream.Position != _end)
@@ -144,8 +153,9 @@ public sealed class SceneJournal : IDisposable
     }
 
     /// <summary>The whole lines of a journal up to the first that is torn or damaged, without their checksums; null when a
-    /// program holds it or it is gone.</summary>
-    private static List<byte[]>? Lines(string path)
+    /// program holds it or it is gone. Only the last line can be torn, by the end of its program: it is damaged when
+    /// another line end follows.</summary>
+    private static (List<byte[]> Lines, bool IsDamaged)? Lines(string path)
     {
         byte[] bytes;
         try
@@ -160,13 +170,14 @@ public sealed class SceneJournal : IDisposable
         }
         const int BeforeJson = ChecksumBytes * 2 + 1;
         var lines = new List<byte[]>();
-        for (var rest = bytes.AsSpan(); rest.IndexOf((byte)'\n') is > BeforeJson and var length; rest = rest[(length + 1)..])
+        var rest = bytes.AsSpan();
+        for (; rest.IndexOf((byte)'\n') is > BeforeJson and var length; rest = rest[(length + 1)..])
         {
             var json = rest[BeforeJson..length].ToArray();
             if (!rest[..(BeforeJson - 1)].SequenceEqual(Encoding.ASCII.GetBytes(ChecksumOf(json)))) break;
             lines.Add(json);
         }
-        return lines;
+        return (lines, rest.Contains((byte)'\n'));
     }
 
     private static string ChecksumOf(byte[] json) => Convert.ToHexString(SHA256.HashData(json).AsSpan(..ChecksumBytes));
@@ -175,6 +186,8 @@ public sealed class SceneJournal : IDisposable
 
     private static void Replay(SceneFile file, JournalStep line)
     {
+        // As when the step was done, the UUID of one that goes is free for one that comes.
+        var taken = line.Lists.Length == 0 ? [] : file.Keys.Except(line.Lists.Where(cut => cut.From >= 0 && cut.To < 0).Select(cut => file.Entities[cut.From].Key)).ToHashSet();
         var lists = line.Lists.Select(cut => new SceneListCut(cut.From >= 0 ? file.Entities[cut.From] : Added(cut.Text!), cut.From, cut.To)).ToList();
         new SceneStep(line.Kind, line.Name, [], lists).ApplyLists(file);
         var texts = line.Texts.Select(cut =>
@@ -189,7 +202,7 @@ public sealed class SceneJournal : IDisposable
         SceneEntity Added(byte[] text)
         {
             var uuid = new SceneEntity(Guid.Empty, text).Uuid;
-            return new(uuid is { } own && file.Find(own) is null ? own : Guid.NewGuid(), text);
+            return new(uuid is { } own && taken.Add(own) ? own : Guid.NewGuid(), text);
         }
     }
 }
@@ -197,6 +210,10 @@ public sealed class SceneJournal : IDisposable
 /// <summary>Work that was not saved when its program ended.</summary>
 public sealed record LostWork(string Journal, string ScenePath, int Steps, DateTime Last)
 {
+    /// <summary>Whether the journal is damaged behind its last readable step, and what came after cannot be brought back.
+    /// Where even its first line cannot be read, the scene's path is empty and there is nothing to restore.</summary>
+    public bool IsDamaged { get; init; }
+
     /// <summary>The scene as it was after the last step, or before it, should that step be what ends the program. The
     /// scene's file is left alone, and so is the journal.</summary>
     public SceneFile Restore(bool withoutLast = false) => SceneJournal.Restore(Journal, withoutLast);

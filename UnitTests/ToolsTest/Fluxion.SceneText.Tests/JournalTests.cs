@@ -20,6 +20,10 @@ static class JournalTests
         LeavesOutATornLine(folder.Make("torn"));
         KeepsApart(folder.Make("apart"));
         GoesOnWithoutTheDisk(folder.Make("full"));
+        TriesOnceMoreAtTheEnd(folder.Make("end"));
+        WritesBeforeOthersHear(folder.Make("others"));
+        KeepsADamagedJournal(folder.Make("damaged"));
+        BringsBackKeys(folder.Make("keys"));
     }
 
     public static bool IsChild(string[] arguments) => arguments is [EditUntilKilledCommand, ..];
@@ -166,6 +170,106 @@ static class JournalTests
         var lost = SceneJournal.Find(folder).Single();
         Expect.True(lost.Steps == 3 && lost.Restore().Find(new(Ball))!.Name == "three", "nothing is missing");
         Expect.Equal(lost.Restore(withoutLast: true).Find(new(Ball))!.Name, "two", "and each step is there");
+    }
+
+    private static void TriesOnceMoreAtTheEnd(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(Plain), "end.json");
+        using (SceneJournal.Begin(folder, file))
+        {
+            var path = Directory.GetFiles(folder, "*.journal").Single();
+            using var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            const long Far = 1 << 20;
+            other.Lock(other.Length, Far);
+            Rename(file, "last");
+            other.Unlock(other.Length, Far);
+        }
+        Expect.Equal(SceneJournal.Find(folder).Single().Restore().Find(new(Ball))!.Name, "last", "the disk took nothing until the journal ended");
+    }
+
+    /// <summary>Whoever else hears of a step may fail, or go on editing: the journal has the step before, and in order.</summary>
+    private static void WritesBeforeOthersHear(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(Plain), "others.json");
+        file.Changed += Hear;
+        using (SceneJournal.Begin(folder, file))
+        {
+            Rename(file, "one");
+            Expect.Throws<NotSupportedException>(() => Rename(file, "fails"), "what another throws is not hidden");
+            Rename(file, "a much longer name");
+            Rename(file, "goes on");
+        }
+        var lost = SceneJournal.Find(folder).Single();
+        Expect.True(lost.Steps == 5 && file.Find(new(Ball))!.Json("enabled") == "true", "each step is written");
+        Expect.SameBytes(lost.Restore().ToBytes(), file.ToBytes(), "and in order");
+
+        void Hear(SceneStep step)
+        {
+            var ball = file.Find(new(Ball))!;
+            if (ball.Name == "fails") throw new NotSupportedException();
+            if (ball.Name != "goes on" || ball.Json("enabled") is not null) return;
+            using var edit = file.Edit("go on");
+            edit.Set(ball.Key, "enabled", "true");
+            edit.Commit();
+        }
+    }
+
+    private static void KeepsADamagedJournal(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(Plain), "damaged.json");
+        using (SceneJournal.Begin(folder, file))
+            foreach (var name in new[] { "one", "two", "three" }) Rename(file, name);
+        var whole = SceneJournal.Find(folder).Single();
+        Expect.True(!whole.IsDamaged, "a whole journal says so");
+        var bytes = File.ReadAllBytes(whole.Journal);
+        const int InTheFirstLine = 30, InTheSecondLine = 25;
+        Damage(InTheFirstLine);
+        var lost = SceneJournal.Find(folder).Single();
+        Expect.True(lost is { Steps: 0, IsDamaged: true, ScenePath: "" } && Directory.GetFiles(folder).Length == 2, "one whose first line is damaged is kept");
+        Expect.Throws<InvalidDataException>(() => lost.Restore(), "and gives nothing back");
+        Damage(bytes.AsSpan().IndexOf((byte)'\n') + InTheSecondLine);
+        lost = SceneJournal.Find(folder).Single();
+        Expect.True(lost is { Steps: 0, IsDamaged: true } && Path.GetFileName(lost.ScenePath) == "damaged.json", "so is one whose first step is");
+        Expect.SameBytes(lost.Restore(withoutLast: true).ToBytes(), Encoding.UTF8.GetBytes(Plain), "which gives back what it began with");
+        lost.Discard();
+
+        void Damage(int place)
+        {
+            var damaged = bytes.ToArray();
+            damaged[place] ^= 1;
+            File.WriteAllBytes(whole.Journal, damaged);
+        }
+    }
+
+    /// <summary>What is brought back is found by the UUIDs it was found by.</summary>
+    private static void BringsBackKeys(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(Plain), "keys.json");
+        using (SceneJournal.Begin(folder, file))
+        {
+            using var edit = file.Edit("another ball");
+            edit.Delete(new(Ball));
+            edit.Add($$"""{ "uuid": "{{Ball}}", "name": "Other" }""", null, null);
+            edit.Commit();
+        }
+        var lost = SceneJournal.Find(folder).Single();
+        Expect.True(lost.Restore() is var restored && restored.Find(new(Ball))?.Name == "Other" && restored.Entities.All(entity => restored.Find(entity.Key) == entity), "one in the place of another");
+        lost.Discard();
+
+        // Two with one UUID go and come back at once.
+        file = SceneFile.Read(Encoding.UTF8.GetBytes(ByHand), "keys.json");
+        using (SceneJournal.Begin(folder, file))
+        {
+            using (var edit = file.Edit("both"))
+            {
+                foreach (var twin in file.Entities.ToArray()[1..3]) edit.Delete(twin.Key);
+                edit.Commit();
+            }
+            file.History.Undo();
+        }
+        restored = SceneJournal.Find(folder).Single().Restore();
+        Expect.True(restored.Entities.All(entity => restored.Find(entity.Key) == entity) && restored.Find(new(Lamp)) == restored.Entities[1], "each has a key of its own");
+        Expect.SameBytes(restored.ToBytes(), Encoding.UTF8.GetBytes(ByHand), "both are back");
     }
 
     private static void Rename(SceneFile file, string name)
