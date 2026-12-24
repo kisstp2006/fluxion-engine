@@ -206,6 +206,14 @@ void RunsElsewhere()
     var game = Path.Combine(folder.FullName, "Smallest");
     ProjectTemplate.Plan(new ProjectCatalog(engine), game, "Smallest", "empty").Create();
     var copy = Path.Combine(folder.FullName, "Published");
+    // Stopped as the first project is built, it ends the build, and the next export goes on from there.
+    using var stop = new CancellationTokenSource();
+    var stopped = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] });
+    stopped.Progressed += progress =>
+    {
+        if (progress.About.StartsWith("Fluxion.", StringComparison.Ordinal)) stop.Cancel();
+    };
+    Check(stopped.Run(stop.Token).Outcome == ExportOutcome.Stopped && !Directory.Exists(copy), "a build under way is stopped");
     var result = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] }).Run();
     Check(result.Outcome == ExportOutcome.Done && result.Missing.Count == 0, "the smallest starter is exported: " + string.Join('\n', result.Faults));
     var again = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] }).Run();
