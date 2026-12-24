@@ -96,8 +96,9 @@ public static partial class ConsoleWindow
         else if (!OutputRedirected && AttachConsole(AttachParentProcess)) Rebind();
     }
 
-    /// <summary>The console's streams, after the game was given a console: those .NET made at the start went nowhere.</summary>
-    private static void Rebind()
+    /// <summary>The console's streams, after the game was given a console (those .NET made at the start went nowhere), or for a program that
+    /// reads them as UTF-8.</summary>
+    internal static void Rebind()
     {
         SetConsoleOutputCP(Utf8CodePage);
         var encoding = new UTF8Encoding(false);

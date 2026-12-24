@@ -382,6 +382,8 @@ internal static partial class Program
         ProjectObeyed();
         ProjectWrittenBack();
         MainSceneOpened();
+        StillWorldLooked();
+        PlayedAsAsked();
         StretchPlaced();
         StretchDrawn();
         WindowAsAsked();
