@@ -18,6 +18,7 @@ static class EditTests
         AddsEntities();
         DeletesEntities();
         MovesEntities();
+        ChangesInsideInstances();
         MovesNotesAlong();
         KeepsEachNote();
         LeavesNotesSetApart();
@@ -40,6 +41,60 @@ static class EditTests
             edit.Set(LampKey, "SpotLight3D/intensity", "501");
             edit.Set(LampKey, "SpotLight3D/intensity", "502");
         }, ("\"intensity\": 500", "\"intensity\": 502"));
+    }
+
+    private static void ChangesInsideInstances()
+    {
+        const string Desk = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", Bulb = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Shade = "cccccccc-cccc-4ccc-8ccc-cccccccccccc", Copied = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        const string Before = """
+            {
+              "fluxion_scene": 3,
+              "entities": [
+                {
+                  "uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  "instance": "uid://desk",
+                  "Transform3D": {}
+                }
+              ]
+            }
+            """;
+        var file = Read(Before.Replace("\r", ""));
+        var (desk, bulb, shade) = (new Guid(Desk), new Guid(Bulb), new Guid(Shade));
+        using (var edit = file.Edit("brighter"))
+        {
+            edit.SetInside(desk, bulb, "Lamp/Bulb", "SpotLight3D/intensity", "900");
+            edit.SetInside(desk, bulb, "Lamp/Bulb", "SpotLight3D/range", "4");
+            edit.TakeOffInside(desk, bulb, "Lamp/Bulb", "AudioPlayer3D");
+            edit.TakeOffInside(desk, bulb, "Lamp/Bulb", "Game.Hum#2");
+            edit.TakeOffInside(desk, bulb, "Lamp/Bulb", "Game.Hum#2");
+            edit.SetInside(desk, shade, "Lamp/Shade", "enabled", "false");
+            edit.DeleteInside(desk, shade, "Lamp/Shade");
+            edit.Commit();
+        }
+        var entity = file.Entities[0];
+        Expect.Equal(entity.Json("changes/0/SpotLight3D"), """{ "intensity": 900, "range": 4 }""", "the changed fields of a part");
+        Expect.Equal(entity.Json("changes/0/removed"), """["AudioPlayer3D","Game.Hum#2"]""", "what a part is without");
+        Expect.True(entity.Changes is [{ Path: "Lamp/Bulb", IsDeleted: false, Changed: ["SpotLight3D", "removed"] or ["removed", "SpotLight3D"] }, { IsDeleted: true, Changed.Count: 0 }] && entity.Changes[1].Part == shade,
+            "the changes are listed: " + entity.Json("changes"));
+        using (var edit = file.Edit("copy"))
+        {
+            var copy = edit.Add(Encoding.UTF8.GetString(entity.Body), null, desk, (_, _, part) => part == bulb ? new Guid(Copied) : null)[0];
+            Expect.Equal(file.Find(copy)!.Changes[0].Part, new Guid(Copied), "a copied instance's changes follow its new UUID");
+        }
+        using (var edit = file.Edit("back"))
+        {
+            edit.PutBack(desk, bulb, "SpotLight3D/range");
+            Expect.Equal(entity.Json("changes/0/SpotLight3D"), """{ "intensity": 900 }""", "a field is put back");
+            edit.PutBack(desk, bulb, "SpotLight3D/intensity");
+            Expect.True(entity.Json("changes/0/SpotLight3D") is null, "a component with no change left goes");
+            edit.PutBack(desk, bulb, "removed");
+            edit.PutBack(desk, shade);
+            Expect.Text(file, Before.Replace("\r", ""), "with every change put back the file is as it was");
+            Expect.Throws<ArgumentException>(() => edit.SetInside(desk, bulb, "Bulb", "SpotLight3D/range", "4 5"), "a wrong value");
+            Expect.Text(file, Before.Replace("\r", ""), "a wrong value writes nothing");
+        }
+        using var wrong = Read(Plain).Edit("wrong");
+        Expect.Throws<ArgumentException>(() => wrong.SetInside(LampKey, bulb, "Bulb", "enabled", "false"), "what is no instance has no parts to change");
     }
 
     private static void AddsAndRemoves()

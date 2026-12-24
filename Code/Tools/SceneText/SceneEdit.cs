@@ -6,7 +6,7 @@ namespace Fluxion.SceneText;
 
 /// <summary>An open edit of a scene. What it does is in the file at once, and is one step to undo when it is committed. An
 /// edit that is cancelled, or let go without a commit, leaves the file as it was.</summary>
-public sealed class SceneEdit : IDisposable
+public sealed partial class SceneEdit : IDisposable
 {
     private static ReadOnlySpan<byte> EmptyList => "[]"u8;
 
@@ -46,8 +46,10 @@ public sealed class SceneEdit : IDisposable
     /// <summary>Adds an entity from its JSON, or a list of them, such as a copied branch. Those that hang from nothing in
     /// the list hang from <paramref name="parent"/>, behind its child <paramref name="after"/>, or first when that is
     /// null. A UUID that is missing or taken is made anew, and what the added ones say of each other follows.</summary>
+    /// <param name="partOf">What a part of an instance is called in another instance of the same file: given the two instances'
+    /// UUIDs and the part's, as only that file knows it; null for a UUID that is none. A copied instance's changes follow by it.</param>
     /// <returns>The keys of the added entities, in the order they were given.</returns>
-    public IReadOnlyList<Guid> Add(string json, Guid? parent, Guid? after)
+    public IReadOnlyList<Guid> Add(string json, Guid? parent, Guid? after, Func<Guid, Guid, Guid, Guid?>? partOf = null)
     {
         ThrowIfOver();
         CheckPlace(parent, after);
@@ -67,15 +69,24 @@ public sealed class SceneEdit : IDisposable
             if (written is { } uuid) newUuids.TryAdd(uuid, key);
             added.Add(key, new(key, isFree ? body : _rewriter.Set(body, 0, SceneSyntax.Uuid, Quoted(key))));
         }
+        var copies = partOf is null ? [] : newUuids.Where(copy => copy.Key != copy.Value && added[copy.Value].Instance is not null).ToList();
         // They come one behind the other, which keeps their order below each parent.
         var place = PlaceBehind(parent, after);
         foreach (var entity in added.Values)
         {
-            entity.Text = WithReferences(entity, uuid => newUuids.TryGetValue(uuid, out var changed) && changed != uuid ? Quoted(changed) : null);
+            entity.Text = WithReferences(entity, uuid => NewOf(uuid) is { } changed && changed != uuid ? Quoted(changed) : null);
             if (entity.Parent is not { } above || above == entity.Key || !added.ContainsKey(above)) entity.Text = WithParent(entity, parent);
             PutIn(place++, entity);
         }
         return [.. added.Keys];
+
+        Guid? NewOf(Guid uuid)
+        {
+            if (newUuids.TryGetValue(uuid, out var changed)) return changed;
+            foreach (var (from, to) in copies)
+                if (partOf!(from, to, uuid) is { } part) return part;
+            return null;
+        }
     }
 
     /// <summary>Deletes an entity with all that hangs from it, and sets to <c>null</c> every value that is one of their
