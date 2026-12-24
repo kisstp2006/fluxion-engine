@@ -5,13 +5,15 @@
 // instead: a controller whose base layer's state is a blend tree of the two clips half way between them, and whose
 // second layer plays the third at half weight through the same mask. A frame is a step of the world, with nothing
 // drawn. The best of several runs.
-// dotnet publish -c Release, then run the exe pinned to one core.
+// dotnet publish -c Release, then run the exe pinned to one core. "jobs" after it, not pinned, says instead how long a
+// small piece of work shared out over the pool's threads takes, with the pool idle and with it busy.
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
 using Fluxion.Animation.Animators;
 using Fluxion.Animation.Clips;
+using Fluxion.Animation.Evaluation;
 using Fluxion.Animation.Players;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Application;
@@ -34,6 +36,22 @@ const string ControllerText = """
           { "name": "Move", "motion": { "tree": "1d", "parameter": "blend", "children": [ { "clip": "walk", "at": 0 }, { "clip": "run", "at": 1 } ] } } ] } },
         { "name": "Upper", "weight": 0.5, "mask": "upper", "machine": { "default": "Wave", "states": [ { "name": "Wave", "motion": "wave" } ] } } ] }
     """;
+if (args is ["jobs"])
+{
+    ShareOut("idle");
+    var stop = false;
+    void Hold()
+    {
+        // As long as a file or a shader is read; then the thread is free for whatever waits.
+        Thread.SpinWait(100_000);
+        if (!Volatile.Read(ref stop)) ThreadPool.QueueUserWorkItem(_ => Hold());
+    }
+    for (var one = 0; one < Environment.ProcessorCount * 2; one++) ThreadPool.QueueUserWorkItem(_ => Hold());
+    ShareOut("busy");
+    Volatile.Write(ref stop, true);
+    return;
+}
+
 var moveState = AnimatorState.Of("Base/Move");
 
 var folder = Path.Combine(Path.GetTempPath(), "fluxion-animation-bench");
@@ -110,6 +128,24 @@ double Measure(bool animated)
     return best;
 }
 
+// Five ranges, as of seventeen to twenty animators, begun a frame apart as a game does.
+static void ShareOut(string pool)
+{
+    const int Ranges = 5, Times = 400;
+    using var jobs = new AnimationJobs();
+    var (work, times) = (new Spinning(), new double[Times]);
+    for (var time = 0; time < Times; time++)
+    {
+        Thread.Sleep(1);
+        var began = Stopwatch.GetTimestamp();
+        jobs.Run(work, Ranges, 1);
+        times[time] = Stopwatch.GetElapsedTime(began).TotalMicroseconds;
+    }
+    Array.Sort(times);
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+        $"{Ranges} ranges shared out, the pool {pool}: {times[0],8:F1} us at best, {times[Times / 2],8:F1} in the middle, {times[Times * 95 / 100],8:F1} at the 95th, {times[^1],8:F1} at most"));
+}
+
 static string NameOf(int bone) => "B" + bone.ToString(CultureInfo.InvariantCulture);
 
 static int ParentOf(int bone) => bone == 0 ? -1 : (bone - 1) / 2;
@@ -162,3 +198,8 @@ static void Clip(StringBuilder text, string name, float length, Vector3 axis, fl
 }
 
 internal sealed class Empty : GameState;
+
+internal sealed class Spinning : IRangeWork
+{
+    public void Run(int start, int end) => Thread.SpinWait(500 * (end - start));
+}
