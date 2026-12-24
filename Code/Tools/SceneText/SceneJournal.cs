@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Fluxion.SceneText;
+
+/// <summary>Writes each finished step of a scene to the disk before the edit's commit returns, so that work not saved
+/// yet outlives a crash. The text the scene had when the journal began lies beside it: the work can be brought back
+/// even when the scene was changed meanwhile.</summary>
+/// <remarks>The journal's file is held open while it is written, and only its own program can: one that is held is
+/// somebody's work in progress, and is not found as lost.</remarks>
+public sealed class SceneJournal : IDisposable
+{
+    internal const string Extension = ".journal", OpenedExtension = ".opened";
+    /// <summary>What stands before and after the entities goes by these in place of a number in the list.</summary>
+    private const int HeadIndex = -1, EndIndex = -2;
+    private const int ChecksumBytes = 8;
+
+    private readonly SceneFile _file;
+    private readonly string _path;
+    private readonly FileStream _stream;
+    /// <summary>The lines the disk did not take, which are tried again with the next.</summary>
+    private readonly List<byte[]> _waiting = [];
+    /// <summary>Where the last whole line on the disk ends.</summary>
+    private long _end;
+    private bool _hasSteps, _isClosed;
+
+    private SceneJournal(SceneFile file, string path, FileStream stream) => (_file, _path, _stream) = (file, path, stream);
+
+    /// <summary>Why the last step could not be written, such as a full disk; null when all are. The work goes on without,
+    /// and the person should be told.</summary>
+    public IOException? Fault { get; private set; }
+
+    /// <summary>Begins to write down the steps of a scene. After a save the journal is closed and another begun.</summary>
+    public static SceneJournal Begin(string folder, SceneFile file)
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{Extension}");
+        // The journal's own file first, as holding it is what keeps others away. Nothing is kept back in a buffer.
+        var journal = new SceneJournal(file, path, new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, bufferSize: 0));
+        try
+        {
+            var opened = file.ToBytes();
+            using (var beside = File.Create(OpenedPath(path)))
+            {
+                beside.Write(opened);
+                beside.Flush(flushToDisk: true);
+            }
+            journal.Write(JsonSerializer.SerializeToUtf8Bytes(new(Path.GetFullPath(file.Name), SHA256.HashData(opened), file.DiskHash), JournalJson.Default.JournalHeader));
+            if (journal.Fault is { } fault) throw fault;
+        }
+        catch
+        {
+            journal.Close(saved: true);
+            throw;
+        }
+        file.Changed += journal.Write;
+        return journal;
+    }
+
+    /// <summary>Ends the journal: what is saved needs it no more, and what is not can be found again.</summary>
+    public void Close(bool saved)
+    {
+        if (_isClosed) return;
+        _isClosed = true;
+        _file.Changed -= Write;
+        _stream.Dispose();
+        if (saved || !_hasSteps) Delete(_path);
+    }
+
+    public void Dispose() => Close(saved: false);
+
+    /// <summary>The work in a folder of journals that was neither saved nor thrown away, the newest first.</summary>
+    public static IReadOnlyList<LostWork> Find(string folder)
+    {
+        if (!Directory.Exists(folder)) return [];
+        var found = new List<LostWork>();
+        foreach (var path in Directory.GetFiles(folder, "*" + Extension))
+        {
+            if (Lines(path) is not { } lines) continue;
+            // One ended before its first step has nothing to give back.
+            if (lines.Count <= 1) Delete(path);
+            else found.Add(new(path, HeaderOf(lines[0]).Scene, lines.Count - 1, File.GetLastWriteTime(path)));
+        }
+        return [.. found.OrderByDescending(work => work.Last)];
+    }
+
+    /// <summary>Makes the scene again as it was after the journal's last step, with the steps to undo.</summary>
+    internal static SceneFile Restore(string path, bool withoutLast)
+    {
+        var lines = Lines(path) ?? throw new IOException($"{path} is held by another program");
+        if (lines.Count == 0) throw new InvalidDataException($"{path} is no journal");
+        var header = HeaderOf(lines[0]);
+        var opened = File.ReadAllBytes(OpenedPath(path));
+        if (!SHA256.HashData(opened).AsSpan().SequenceEqual(header.Opened)) throw new InvalidDataException($"{OpenedPath(path)} is not the text {path} began with");
+        var file = SceneFile.Read(opened, header.Scene);
+        file.DiskHash = header.OnDisk;
+        foreach (var line in withoutLast ? lines[1..^1] : lines[1..]) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
+        return file;
+    }
+
+    internal static void Delete(string path)
+    {
+        File.Delete(path);
+        File.Delete(OpenedPath(path));
+    }
+
+    private static string OpenedPath(string path) => Path.ChangeExtension(path, OpenedExtension);
+
+    private void Write(SceneStep step)
+    {
+        _hasSteps = true;
+        // An entity goes by its place in the list as the step left it, which holds for one without a UUID too.
+        var places = _file.Entities.Index().ToDictionary(each => each.Item.Key, each => each.Index);
+        (places[SceneFile.HeadKey], places[SceneFile.EndKey]) = (HeadIndex, EndIndex);
+        var line = new JournalStep(step.Kind, step.Name,
+            [.. step.Lists.Select(cut => new JournalList(cut.From, cut.To, cut.From < 0 ? cut.Entity.Text.ToArray() : null))],
+            [.. step.Texts.Select(cut => new JournalText(places[cut.Entity], cut.Place, cut.Before.Length, cut.After.ToArray()))]);
+        Write(JsonSerializer.SerializeToUtf8Bytes(line, JournalJson.Default.JournalStep));
+    }
+
+    /// <summary>Writes a line behind its checksum. After a failure the half that was written is written over.</summary>
+    private void Write(byte[] json)
+    {
+        _waiting.Add([.. Encoding.ASCII.GetBytes(ChecksumOf(json)), (byte)' ', .. json, (byte)'\n']);
+        try
+        {
+            if (_stream.Position != _end)
+            {
+                _stream.Position = _end;
+                _stream.SetLength(_end);
+            }
+            foreach (var line in _waiting) _stream.Write(line);
+            _stream.Flush(flushToDisk: true);
+            (_end, Fault) = (_stream.Position, null);
+            _waiting.Clear();
+        }
+        catch (IOException fault)
+        {
+            Fault = fault;
+        }
+    }
+
+    /// <summary>The whole lines of a journal up to the first that is torn or damaged, without their checksums; null when a
+    /// program holds it or it is gone.</summary>
+    private static List<byte[]>? Lines(string path)
+    {
+        byte[] bytes;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+        }
+        catch (Exception held) when (held is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        const int BeforeJson = ChecksumBytes * 2 + 1;
+        var lines = new List<byte[]>();
+        for (var rest = bytes.AsSpan(); rest.IndexOf((byte)'\n') is > BeforeJson and var length; rest = rest[(length + 1)..])
+        {
+            var json = rest[BeforeJson..length].ToArray();
+            if (!rest[..(BeforeJson - 1)].SequenceEqual(Encoding.ASCII.GetBytes(ChecksumOf(json)))) break;
+            lines.Add(json);
+        }
+        return lines;
+    }
+
+    private static string ChecksumOf(byte[] json) => Convert.ToHexString(SHA256.HashData(json).AsSpan(..ChecksumBytes));
+
+    private static JournalHeader HeaderOf(byte[] line) => JsonSerializer.Deserialize(line, JournalJson.Default.JournalHeader)!;
+
+    private static void Replay(SceneFile file, JournalStep line)
+    {
+        var lists = line.Lists.Select(cut => new SceneListCut(cut.From >= 0 ? file.Entities[cut.From] : Added(cut.Text!), cut.From, cut.To)).ToList();
+        new SceneStep(line.Kind, line.Name, [], lists).ApplyLists(file);
+        var texts = line.Texts.Select(cut =>
+        {
+            var piece = cut.Entity switch { HeadIndex => file.Head, EndIndex => file.End, _ => file.Entities[cut.Entity] };
+            return new SceneTextCut(piece.Key, cut.Place, piece.Text.Slice(cut.Place, cut.Length).ToArray(), cut.Text);
+        }).ToList();
+        var step = new SceneStep(line.Kind, line.Name, texts, lists);
+        step.ApplyTexts(file);
+        file.History.Note(step);
+
+        SceneEntity Added(byte[] text)
+        {
+            var uuid = new SceneEntity(Guid.Empty, text).Uuid;
+            return new(uuid is { } own && file.Find(own) is null ? own : Guid.NewGuid(), text);
+        }
+    }
+}
+
+/// <summary>Work that was not saved when its program ended.</summary>
+public sealed record LostWork(string Journal, string ScenePath, int Steps, DateTime Last)
+{
+    /// <summary>The scene as it was after the last step, or before it, should that step be what ends the program. The
+    /// scene's file is left alone, and so is the journal.</summary>
+    public SceneFile Restore(bool withoutLast = false) => SceneJournal.Restore(Journal, withoutLast);
+
+    public void Discard() => SceneJournal.Delete(Journal);
+}
+
+/// <summary>A journal's first line: the scene's path, the hash of the text beside the journal, and that of the scene's
+/// file as it was last read or saved.</summary>
+internal sealed record JournalHeader(string Scene, byte[] Opened, byte[] OnDisk);
+
+internal sealed record JournalStep(SceneStepKind Kind, string Name, JournalList[] Lists, JournalText[] Texts);
+
+/// <summary>An entity that came, went or moved. Only one that came needs its text.</summary>
+internal sealed record JournalList(int From, int To, byte[]? Text);
+
+/// <summary>The bytes that stand in an entity's text now, in place of so many before.</summary>
+internal sealed record JournalText(int Entity, int Place, int Length, byte[] Text);
+
+/// <summary>The bytes of a cut may be half a letter, so they are written in base 64, as the serializer writes bytes.</summary>
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(JournalHeader)), JsonSerializable(typeof(JournalStep))]
+internal sealed partial class JournalJson : JsonSerializerContext;
