@@ -35,6 +35,8 @@ internal sealed partial class ControlTree
     private InterfaceAssets? _assets;
     private SceneThemes? _themes;
     private float _scale;
+    /// <summary>The smallest any letters are drawn.</summary>
+    internal ushort LeastFontSize;
     private Entity _worldRoot;
     internal Func<Entity, InterfaceAssets.Picture?>? ViewPicture;
     /// <summary>Whether a control's own shader can be drawn; none where nothing is drawn.</summary>
@@ -374,6 +376,7 @@ internal sealed partial class ControlTree
             ApplyTheme(theme.Value, ref declaration, ref style);
             if (theme.Value.OverrideFont && _assets is not null) style.Font = _assets.LoadFont(_text.Get(entity.Id, ControlTexts.Member.Font));
         }
+        style.FontSize = Math.Max(style.FontSize, LeastFontSize);
         var image = default(UiImage);
         var slice = default(NineSlice);
         var picture = ApplyPicture(entity, ref declaration, &image, &slice);
@@ -581,6 +584,7 @@ internal sealed partial class ControlTree
         var text = new TextStyle { FontSize = 16, Color = ui.LookText(Look.Tooltip, State.Normal) };
         if (_themes is not null && _themes.ActiveFor(""))
             ApplySceneTheme(_themes.Resolve("", "Tooltip", "", State.Normal, false), true, ref declaration, ref text);
+        text.FontSize = Math.Max(text.FontSize, LeastFontSize);
         ui.Open(declaration);
         ui.Text(_text.Bytes(_tooltip.Id, ControlTexts.Member.Tooltip), text);
         ui.Close();
