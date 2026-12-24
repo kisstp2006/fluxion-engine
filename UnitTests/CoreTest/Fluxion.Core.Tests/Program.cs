@@ -378,6 +378,7 @@ internal static partial class Program
         ScenesMadeReady();
         ResourcesLoaded();
         ResourcesInTheBackground();
+        ImportsRead();
         PluginsRegistered();
         PluginsStarted();
         TransformChanges();
@@ -422,6 +423,8 @@ internal static partial class Program
         FormerNamesClaimedTwice();
         FaultsListed();
         ReadWithoutCode();
+        MarkedMethods();
+        PartsPointedAt();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

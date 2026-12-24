@@ -54,7 +54,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
 
     /// <summary>What one attributed type or member gives the part: its entries (a kind, the class it is of, its name,
     /// its code, the code it needs beside it and the text the stamp hashes), and what is left out and why.</summary>
-    private sealed record Given(string Entries, string Problems, Location? Where);
+    internal sealed record Given(string Entries, string Problems, Location? Where);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -64,14 +64,16 @@ public sealed class ApiGenerator : IIncrementalGenerator
             static (attributed, _) => DescribeStruct(attributed, isComponent: false));
         var apis = context.SyntaxProvider.ForAttributeWithMetadataName(ScriptApiName, static (_, _) => true, static (attributed, _) => DescribeApi(attributed));
         var hooks = context.SyntaxProvider.ForAttributeWithMetadataName(HookName, static (_, _) => true, static (attributed, _) => DescribeHook(attributed));
+        // What a script's methods take that a scene may have called, for the values the scene gives them.
+        var called = context.SyntaxProvider.ForAttributeWithMetadataName(ConnectionGenerator.ConnectableName, static (_, _) => true, static (attributed, _) => DescribeTypes(attributed));
         var compiled = context.CompilationProvider.Select(static (compilation, token) => (compilation.AssemblyName ?? "", BuiltAgainst(compilation, token)));
-        context.RegisterSourceOutput(components.Collect().Combine(messages.Collect()).Combine(apis.Collect()).Combine(hooks.Collect()).Combine(compiled),
-            static (output, all) => Emit(output, [.. all.Left.Left.Left.Left, .. all.Left.Left.Left.Right, .. all.Left.Left.Right, .. all.Left.Right],
+        context.RegisterSourceOutput(components.Collect().Combine(messages.Collect()).Combine(apis.Collect()).Combine(hooks.Collect()).Combine(called.Collect()).Combine(compiled),
+            static (output, all) => Emit(output, [.. all.Left.Left.Left.Left.Left, .. all.Left.Left.Left.Left.Right, .. all.Left.Left.Left.Right, .. all.Left.Left.Right, .. all.Left.Right],
                                          all.Right.Item1, all.Right.Item2));
     }
 
     /// <summary>What writes one given: its entries, the types it has described, and what it leaves out.</summary>
-    private sealed class Describer
+    internal sealed class Describer
     {
         private readonly StringBuilder _entries = new(), _problems = new();
         private readonly Dictionary<string, int> _fieldCounts = [];
@@ -349,7 +351,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
     }
 
     /// <summary>The argument at <paramref name="index"/> of <c>args</c>.</summary>
-    private static string Argument(ITypeSymbol type, int index) =>
+    internal static string Argument(ITypeSymbol type, int index) =>
         type.SpecialType == SpecialType.System_String ? $"args.Text({index})"
         : IsCharSpan(type) ? $"args.Chars({index})"
         : Implements(type, HandleName) ? $"{Call}FromHandle<{TypeOf(type)}>(args.At<ulong>({index}))"
@@ -369,7 +371,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
 
     /// <summary>A parameter's default as a typed constant, when it is a bool or a finite number, or an enum's member as its
     /// integer: what the API describes a script may leave out.</summary>
-    private static string? DefaultOf(IParameterSymbol parameter)
+    internal static string? DefaultOf(IParameterSymbol parameter)
     {
         if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is not { } value) return null;
         var type = parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlying } ? underlying : parameter.Type;
@@ -398,7 +400,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
     private static string FullName(ITypeSymbol type) => type.ContainingType is { } outer ? $"{FullName(outer)}.{type.Name}" : type.Name;
 
     /// <summary>Whether code outside the assembly can name it.</summary>
-    private static bool Visible(INamedTypeSymbol type)
+    internal static bool Visible(INamedTypeSymbol type)
     {
         for (var outer = type; outer != null; outer = outer.ContainingType)
             if (outer.DeclaredAccessibility != Accessibility.Public) return false;
@@ -470,6 +472,15 @@ public sealed class ApiGenerator : IIncrementalGenerator
                           $"event {FullName(type)}:{payload}");
         }
         return describer.Given(where);
+    }
+
+    /// <summary>The enums and records a method takes. What no scene can give is said by <see cref="ConnectionGenerator"/>.</summary>
+    private static Given? DescribeTypes(GeneratorAttributeSyntaxContext attributed)
+    {
+        if (attributed.TargetSymbol is not IMethodSymbol method) return null;
+        var describer = new Describer();
+        foreach (var parameter in method.Parameters) describer.NameOf(parameter.Type, returned: false, out _);
+        return describer.Given(null);
     }
 
     private static Given? DescribeHook(GeneratorAttributeSyntaxContext attributed)
@@ -641,7 +652,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
     }
 
     /// <summary>The summary of a member's doc comment as one line of text, a literal, or null.</summary>
-    private static string DocLiteral(ISymbol symbol) => DocOf(symbol) is { Length: > 0 } doc ? Literal(doc) : "null";
+    internal static string DocLiteral(ISymbol symbol) => DocOf(symbol) is { Length: > 0 } doc ? Literal(doc) : "null";
 
     /// <summary>The summary of a member's doc comment as one line of plain text: a reference as its name, code left
     /// out. Read from the comment itself when the compiler was not asked for the documentation.</summary>
