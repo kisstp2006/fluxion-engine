@@ -150,6 +150,11 @@ public sealed class SceneKept : WorldModule
     private readonly Dictionary<EntityId, string> _instanceRoots = [];
     private readonly Dictionary<EntityId, InstancePart> _insideInstances = [];
     private readonly Dictionary<EntityId, List<string>> _lostChanges = [];
+    private readonly Dictionary<(EntityId Instance, string Key), string> _asRead = [];
+    private readonly Dictionary<EntityId, Fluxion.Id.Uuid> _lostParents = [];
+
+    /// <summary>The keys of an instance that say what differs from its file.</summary>
+    internal static readonly string[] InstanceKeys = [Scene.RemovedKey, Scene.RemovedGroupsKey, Scene.ChangesKey];
 
     protected override void Initialize() { }
 
@@ -233,6 +238,7 @@ public sealed class SceneKept : WorldModule
         _unknown.Remove(entity);
         _unknownScripts.Remove(entity);
         _lostChanges.Remove(entity);
+        foreach (var key in InstanceKeys) _asRead.Remove((entity, key));
     }
 
     /// <summary>Forgets what was kept of a script.</summary>
@@ -257,6 +263,18 @@ public sealed class SceneKept : WorldModule
     /// <summary>The changes a scene makes in an instance to parts the instance no longer has, each as its JSON.</summary>
     public IReadOnlyList<string> LostChangesOf(EntityId root) =>
         _lostChanges.TryGetValue(root, out var kept) && World.Entities.IsAlive(root) ? kept : [];
+
+    /// <summary>Keeps what a scene says an instance is without or has otherwise, as it is written, for a time when the instance's
+    /// file cannot be read and nothing can be compared with it.</summary>
+    internal void KeepAsRead(EntityId instance, string key, string json) => _asRead[(instance, key)] = json;
+
+    internal string? AsRead(EntityId instance, string key) => _asRead.GetValueOrDefault((instance, key));
+
+    /// <summary>Keeps what an entity hung from that is not there, such as a part of an instance whose file is missing.</summary>
+    internal void KeepParent(EntityId entity, Fluxion.Id.Uuid parent) => _lostParents[entity] = parent;
+
+    /// <summary>What an entity that hangs from nothing hung from in its scene; nil for nothing.</summary>
+    internal Fluxion.Id.Uuid LostParentOf(EntityId entity) => _lostParents.GetValueOrDefault(entity);
 
     /// <summary>The scene an entity is an instance of, or null.</summary>
     public string? InstanceOf(EntityId entity) =>
@@ -287,5 +305,7 @@ public sealed class SceneKept : WorldModule
         foreach (var dead in _instanceRoots.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _instanceRoots.Remove(dead);
         foreach (var dead in _insideInstances.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _insideInstances.Remove(dead);
         foreach (var dead in _lostChanges.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _lostChanges.Remove(dead);
+        foreach (var dead in _asRead.Keys.Where(held => !entities.IsAlive(held.Instance)).ToList()) _asRead.Remove(dead);
+        foreach (var dead in _lostParents.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _lostParents.Remove(dead);
     }
 }

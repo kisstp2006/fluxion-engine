@@ -575,6 +575,7 @@ public sealed partial class SceneReader
         }
         else if (_instance is not null && above.IsNone && !found.Parent.IsNil)
             Log.Warning($"{Where(Scene.ParentKey)}: no entity here has the UUID {found.Parent}, and what hung from it hangs from the root");
+        if (_instance is null && !found.Parent.IsNil && EntityOf(found.Parent).IsNone) World.ModuleOrAdd<SceneKept>().KeepParent(entity, found.Parent);
         if (!above.IsNone) tree.SetParent(entity, above);
         else if (!parent.IsNone) tree.SetParent(entity, parent);
         ReadKeys(ref json, entity, found.Instance is not null);
@@ -625,6 +626,7 @@ public sealed partial class SceneReader
             case Scene.PathKey or Scene.DeletedKey when _change >= 0:
                 return;
             case Scene.RemovedKey or Scene.RemovedGroupsKey when instance:
+                KeepAsRead(json, entity, name.ToString());
                 json.Skip();
                 return;
             case Scene.NameKey:
@@ -644,6 +646,7 @@ public sealed partial class SceneReader
                 if (!_options.WithoutCode && ReadMigratedScript(entity, ref json, instance)) return;
                 break;
             case Scene.ChangesKey when instance && _change < 0:
+                KeepAsRead(json, entity, Scene.ChangesKey);
                 ReadChanges(ref json, entity);
                 return;
         }

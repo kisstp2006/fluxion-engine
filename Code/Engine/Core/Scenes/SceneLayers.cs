@@ -32,6 +32,7 @@ public sealed class SceneLayers : WorldModule
     private readonly Dictionary<EntityId, LoadedLayer> _byEntity = [];
     private readonly Dictionary<(EntityId Owner, string? Component, Script? Script, string Key), SceneLink> _links = [];
     private readonly List<LateChange> _changes = [];
+    private readonly List<(LoadedLayer Layer, SceneLoadOptions Options)> _wanted = [];
     private readonly List<GameEntity> _viewpoints = [];
     private readonly List<LayerReadying> _readying = [];
     private readonly List<Vector3> _at3D = [];
@@ -99,6 +100,7 @@ public sealed class SceneLayers : WorldModule
         layer.Groups = isHere ? GroupsIn(layer.Text) : [.. World.Tree.GroupsOf(entity.Id)];
         layer.IsOn = layer.WasOn = entity.Enabled;
         layer.Places = PlacesOf(layer);
+        layer.Said = SaidOf(layer);
         _layers.Add((layer, options));
         _byEntity[entity.Id] = layer;
     }
@@ -269,15 +271,29 @@ public sealed class SceneLayers : WorldModule
         FindViewpoints();
         foreach (var (layer, _) in _layers)
         {
+            layer.Said = SaidOf(layer);
             layer.Distance = DistanceTo(layer);
-            layer.WasNear |= layer.Distance <= SaidOf(layer).Within;
+            layer.WasNear |= layer.Distance <= layer.Said.Within;
         }
 
-        foreach (var (layer, options) in _layers.ToList())
+        // From the last, as those inside a layer come behind it and go before it.
+        _wanted.Clear();
+        for (var at = _layers.Count - 1; at >= 0; at--)
+        {
+            var (layer, options) = _layers[at];
+            var isWanted = Wants(layer);
             if (layer.State == LayerState.Going) LetGo(layer, options);
-            else if (layer.State != LayerState.Away && !IsWanted(layer)) Leave(layer);
+            else if (layer.State != LayerState.Away && !isWanted) Leave(layer);
+            else if (layer.State != LayerState.Here && isWanted) _wanted.Add((layer, options));
+        }
+        if (_wanted.Count > 0) MakeWanted();
+        foreach (var readying in _readying) readying.See(Around(readying.Place));
+    }
 
-        var wanted = _layers.Where(held => held.Layer.State != LayerState.Here && held.Layer.State != LayerState.Going && IsWanted(held.Layer)).OrderBy(static held => held.Layer.Distance).ToList();
+    private void MakeWanted()
+    {
+        // One whose entity went with the layer around it is not made any more.
+        var wanted = _wanted.Where(static held => held.Layer.Entity.IsAlive).OrderBy(static held => held.Layer.Distance).ToList();
         var reading = wanted.Count(static held => held.Layer.State == LayerState.Reading);
         foreach (var (layer, options) in wanted)
             if (layer.State == LayerState.Away && layer.Error is null && reading < MostReading)
@@ -294,17 +310,17 @@ public sealed class SceneLayers : WorldModule
             if (layer.State is not (LayerState.Reading or LayerState.Making)) continue;
             if (!GoOnWith(layer, options, until) && Stopwatch.GetTimestamp() >= until) break;
         }
-        foreach (var readying in _readying) readying.See(Around(readying.Place));
     }
 
     /// <summary>The layers wanted at a place, by its distance alone.</summary>
     private IEnumerable<LoadedLayer> Around(Vector3 place) =>
-        _layers.Select(static held => held.Layer).Where(layer => SaidOf(layer) is { Load: LayerLoad.Near } said && DistanceFrom(layer, place, new(place.X, place.Y)) <= said.Within);
+        _layers.Select(static held => held.Layer).Where(layer => layer.Said.Load == LayerLoad.Near && DistanceFrom(layer, place, new(place.X, place.Y)) <= layer.Said.Within);
 
     private void Drop(int at)
     {
         var layer = _layers[at].Layer;
         Stop(layer);
+        _linksOf.Remove(layer);
         // Gone as it was made: what hangs from it went with it.
         layer.Held.LetGo();
         layer.State = LayerState.Away;
@@ -312,19 +328,24 @@ public sealed class SceneLayers : WorldModule
         _layers.RemoveAt(at);
     }
 
+    /// <summary>Whether the layer is to be there. One that could not be made is tried again once it was not wanted.</summary>
+    private bool Wants(LoadedLayer layer)
+    {
+        var isWanted = IsWanted(layer);
+        if (!isWanted) layer.Error = null;
+        return isWanted;
+    }
+
     private bool IsWanted(LoadedLayer layer)
     {
         if (layer.IsWanted) return true;
-        var said = SaidOf(layer);
+        var said = layer.Said;
         if (said.Load == LayerLoad.ByCode) return layer.State is LayerState.Here && said.FromStart && !layer.WasNear;
         if (said.Load == LayerLoad.Always) return true;
         if (layer.State is LayerState.Here && said.FromStart && !layer.WasNear) return true;
         // Nothing sees the world, as in a menu before the game: all stays as it is.
         if (_at2D.Count + _at3D.Count == 0) return layer.State != LayerState.Away;
-        var isWanted = layer.Distance <= (layer.State == LayerState.Away ? said.Within : MathF.Max(said.Within, said.Beyond));
-        // One that could not be made is tried again once it was left.
-        if (!isWanted) layer.Error = null;
-        return isWanted;
+        return layer.Distance <= (layer.State == LayerState.Away ? said.Within : said.LetGoDistance);
     }
 
     private void FindViewpoints()
@@ -358,7 +379,7 @@ public sealed class SceneLayers : WorldModule
     /// <summary>How far a place is from the layer's box, in 3D for a layer that stands in 3D, else in 2D.</summary>
     private float DistanceFrom(LoadedLayer layer, Vector3? at3D, Vector2? at2D)
     {
-        var (said, stands) = (SaidOf(layer), layer.State == LayerState.Making ? layer.Stands : StandingOf(layer.Entity.Id));
+        var (said, stands) = (layer.Said, layer.State == LayerState.Making ? layer.Stands : StandingOf(layer.Entity.Id));
         if (!stands.IsIn2D) return at3D is { } place ? said.DistanceTo(place, stands.Position, stands.Rotation, stands.Scale) : float.PositiveInfinity;
         return at2D is not { } flat ? float.PositiveInfinity
             : (said with { Middle = said.Middle with { Z = 0 } }).DistanceTo(new(flat, 0), stands.Position, stands.Rotation, stands.Scale);

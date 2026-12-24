@@ -30,6 +30,8 @@ public enum LayerLoad : byte
 public struct SceneLayer
 {
     private const float NearDistance = 100;
+    /// <summary>How much farther a layer is let go than it is made, where nothing is said of it.</summary>
+    private const float UsualMargin = 1.1f;
 
     /// <summary>The scene file of the layer; none where the entity is an instance.</summary>
     public AssetId Scene;
@@ -39,13 +41,15 @@ public struct SceneLayer
     /// <summary>Made when a viewpoint is this near to its box, in units of the world.</summary>
     public float Within = NearDistance;
     /// <summary>Let go when every viewpoint is farther than this from its box; at least <see cref="Within"/>. A little more, so
-    /// that a step to and fro does not make it anew.</summary>
+    /// that a step to and fro does not make it anew; nought for a tenth more.</summary>
     public float Beyond;
     /// <summary>The middle and the size of the box the distances count from, in the entity's own space; no size is a point.
     /// In 2D only the first two count.</summary>
     public Vector3 Middle, Size;
 
     public SceneLayer() { }
+
+    internal readonly float LetGoDistance => Beyond > 0 ? MathF.Max(Within, Beyond) : Within * UsualMargin;
 
     /// <summary>How far the point <paramref name="at"/> is from the box around an entity that stands at
     /// <paramref name="position"/>; nought inside.</summary>

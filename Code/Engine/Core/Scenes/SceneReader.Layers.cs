@@ -277,7 +277,7 @@ public sealed partial class SceneReader
         var text = Encoding.UTF8.GetBytes(change);
         fixed (byte* whole = text)
         {
-            var reader = new SceneReader(world, options, scope.Source, [], [], scope: scope) { _links = links };
+            var reader = new SceneReader(world, options, scope.Source, [], [], scope: scope) { _links = links, _change = 0 };
             reader.PointAt(whole, text.Length);
             var json = new Utf8JsonReader(text, Options);
             json.Read();

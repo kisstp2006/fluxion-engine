@@ -105,6 +105,7 @@ public sealed partial class SceneWriter
         Json.WriteString(Scene.UuidKey, UuidInFile(entity).ToString());
         var parent = World.Tree.ParentOf(entity);
         if (writeParent && !parent.IsNone) Json.WriteString(Scene.ParentKey, UuidInFile(parent).ToString());
+        else if (parent.IsNone && entity != _options.Root && _kept?.LostParentOf(entity) is { IsNil: false } lost) Json.WriteString(Scene.ParentKey, lost.ToString());
     }
 
     private void WriteEntity(EntityId entity, bool writeParent)
@@ -121,7 +122,11 @@ public sealed partial class SceneWriter
             foreach (var group in groups) Json.WriteStringValue(group);
             Json.WriteEndArray();
         }
-        if (_kept?.InstanceOf(entity) is { } instance) Json.WriteString(Scene.InstanceKey, instance);
+        if (_kept?.InstanceOf(entity) is { } instance)
+        {
+            Json.WriteString(Scene.InstanceKey, instance);
+            WriteAsRead(entity);
+        }
 
         ListComponents(entity);
         foreach (var (component, disabled) in _written)
@@ -139,6 +144,17 @@ public sealed partial class SceneWriter
                 Json.WriteRawValue(json, skipInputValidation: true);
             }
         Json.WriteEndObject();
+    }
+
+    /// <summary>Writes what the scene said of an instance over its file when it was read: that file is not there to compare with.</summary>
+    private void WriteAsRead(EntityId instance)
+    {
+        foreach (var key in SceneKept.InstanceKeys)
+        {
+            if (_kept!.AsRead(instance, key) is not { } json) continue;
+            Json.WritePropertyName(key);
+            Json.WriteRawValue(json, skipInputValidation: true);
+        }
     }
 
     /// <summary>Puts the components of the entity a scene can hold into <see cref="_written"/>, by their names.</summary>
