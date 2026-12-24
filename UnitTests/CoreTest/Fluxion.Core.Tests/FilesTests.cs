@@ -98,6 +98,11 @@ internal static partial class Program
         File.WriteAllText(Path.Combine(project, "levels", "map.txt"), "map");
         var map = assets.EnsureId("res://levels/map.txt");
         Check(File.ReadAllText(Path.Combine(project, "levels", "map.txt.uid")) == map + "\n", "a new id is written beside its file, one line");
+        // What a tool kept from the last time is gone by until something is asked for that is not in it.
+        var kept = new AssetDatabase(project);
+        kept.Take([(map, "levels/gone.txt")], isWhole: false);
+        Check(kept.PathOf(map) == "res://levels/gone.txt", "what was known the last time is found without a search");
+        Check(kept.TryFindId("res://levels/map.txt", out var searched) && searched == map && kept.PathOf(map) == "res://levels/map.txt", "and what is not among it is looked for in the project");
         Check(assets.EnsureId("res://levels/map.txt") == map && new AssetDatabase(project).PathOf(map) == "res://levels/map.txt", "and found again");
         Check(Throws<FileNotFoundException>(() => assets.EnsureId("res://levels/gone.txt")), "no id for a file that is not there");
 
