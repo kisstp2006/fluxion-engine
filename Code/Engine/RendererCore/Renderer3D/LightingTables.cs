@@ -28,6 +28,9 @@ internal sealed class LightingTables : IDisposable
 
     private static readonly Lazy<float[]> ReflectanceTexels = new(MakeReflectance);
 
+    /// <summary>Works out beside the frames what the first of these takes a while over.</summary>
+    internal static void MakeAhead() => _ = (ReflectanceTexels.Value, Noise.Blue.Length);
+
     private readonly Device _device;
 
     public LightingTables(Device device)

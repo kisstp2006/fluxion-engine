@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
@@ -344,10 +346,13 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _resources = resources;
         _owner = owner;
         Pool = owner?.Pool ?? new GeometryPool(_device);
+        WorkInTurns.MayPause();
         Materials = owner?.Materials ?? new MaterialTable(_device, resources);
         Scene = owner?.Scene ?? new GpuScene(_device, Pool, Materials, resources);
+        WorkInTurns.MayPause();
         _shaders = owner?._shaders ?? new ShaderLibrary3D(_device);
         if (owner is null) PrepareShaders();
+        WorkInTurns.MayPause();
         _point = _device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
         _linear = _device.CreateSampler(new SamplerDesc
         {
@@ -362,6 +367,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         if (owner is null) Scene.CharacterOf = _toon.CharacterOf;
         _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBufferBytes, true, "3D view");
         _tables = new LightingTables(_device);
+        WorkInTurns.MayPause();
         _lights = new LightList(_device, resources, Materials, _tables);
         _decals = new DecalList3D(_device, resources, Materials);
         _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
@@ -458,8 +464,11 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<float> starting = [Exposure(StartingEv100), Exposure(StartingEv100), Exposure(StartingEv100), StartingEv100];
         _exposureState = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = StateFormat, Usage = Usage.Storage | Usage.Sampled },
             MemoryMarshal.AsBytes(starting), "3D exposure");
+        WorkInTurns.MayPause();
         Resize(1, 1, 1, 1);
+        WorkInTurns.MayPause();
         Size(0, 0, 0);
+        WorkInTurns.MayPause();
         Build();
     }
 
@@ -642,12 +651,18 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _shaders.Prepare(PassShaders(_device, Path));
     }
 
-    private static ShaderLibrary3D.Variant[] PassShaders(Device device, GeometryPath3D path)
+    /// <summary>The shaders of every pass but the lit ones, for each kind of device: found once in the process, as it takes reading all
+    /// the shaders there are.</summary>
+    private static readonly ConcurrentDictionary<(bool Bindless, bool RayQueries, GeometryPath3D Path), ShaderLibrary3D.Variant[]> PassShadersOf = new();
+
+    private static ShaderLibrary3D.Variant[] PassShaders(Device device, GeometryPath3D path) =>
+        PassShadersOf.GetOrAdd(((device.Caps.Features & Features.Bindless) != 0, (device.Caps.Features & Features.RayQueries) != 0, path), FindPassShaders);
+
+    private static ShaderLibrary3D.Variant[] FindPassShaders((bool Bindless, bool RayQueries, GeometryPath3D Path) kind)
     {
-        var features = device.Caps.Features;
-        var bindless = (features & Features.Bindless) != 0;
+        var (bindless, rayQueries, path) = kind;
         string[] others = [ShadeNameOf(path, bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, null, bindless).Select(shader => shader.Name),
-            .. LightmapBaker3D.Shaders(bindless), .. (features & Features.RayQueries) != 0 ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
+            .. LightmapBaker3D.Shaders(bindless), .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
         return [.. ShaderLibrary3D.Whole(bindless, path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))];
     }
 
@@ -662,7 +677,16 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         const uint Extras = (uint)MaterialFeatures.FrameExtras;
         var shade = ShadeNameOf(path, (device.Caps.Features & Features.Bindless) != 0);
         var lit = library.Optimise(shade, [new(shade, NoExtensions), new(shade, Extras)]);
-        return Task.WhenAll(lit.Usable, Task.Factory.StartNew(() => library.Prepare(PassShaders(device, path)), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+        return Task.WhenAll(lit.Usable, Task.Factory.StartNew(() => library.Prepare(PassShaders(device, path)), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default), BackgroundWork.Run(LightingTables.MakeAhead));
+    }
+
+    /// <summary>A renderer on its way for a program whose window must not stand still: <see cref="RendererOpening3D.Continue"/> is asked each
+    /// frame and says when it is there.</summary>
+    public static RendererOpening3D Begin(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(graphics);
+        ArgumentNullException.ThrowIfNull(resources);
+        return new RendererOpening3D(graphics, resources, path);
     }
 
     /// <summary>For a program whose window must not stand still: the first frames too are drawn plain while the shaders their materials

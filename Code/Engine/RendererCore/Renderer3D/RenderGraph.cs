@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -173,6 +174,7 @@ public sealed class RenderGraph
     /// <summary>A pass that <paramref name="record"/>s its commands into the list it is given, each time it runs.</summary>
     public PassBuilder AddPass(string name, Action<CommandList> record, GraphQueue queue = GraphQueue.Graphics)
     {
+        WorkInTurns.MayPause();
         _passes.Add(new Pass { Name = name, Queue = queue, Record = record });
         _compiled = false;
         return new PassBuilder(this, _passes.Count - 1);
@@ -206,6 +208,7 @@ public sealed class RenderGraph
     /// <summary>Orders the passes, gives the short-lived textures theirs and splits the frame for the compute queue.</summary>
     public void Compile()
     {
+        WorkInTurns.MayPause();
         OrderPasses();
         PlaceOnQueues();
         AliasTransients();
@@ -326,6 +329,7 @@ public sealed class RenderGraph
                 if (_physical[physical].FreeAfter < entry.First && SameShape(_physical[physical].Desc, entry.Desc)) chosen = physical;
             if (chosen < 0)
             {
+                WorkInTurns.MayPause();
                 _physical.Add((_device.CreateTexture(entry.Desc, label: entry.Name), entry.Desc, -1));
                 chosen = _physical.Count - 1;
             }
@@ -366,6 +370,7 @@ public sealed class RenderGraph
                 list.Timestamp((uint)_profiledTo++);
             }
             PlaceBarriers(list, pass);
+            WorkInTurns.MayPause();
             pass.Record(list);
             if (pass.OnComputeQueue) HandOver(list, pass);
             else if (profiled && _profiledTo < _profiled.Length)
