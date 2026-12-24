@@ -238,7 +238,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                     _culled++;
                     continue;
                 }
-                var (sine, cosine) = MathF.SinCos(placed.Rotation);
+                var (sine, cosine) = placed.SineCosine;
                 var region = sprite.ShownRegion;
                 var source = texture.Live ? (int)shown.Index : 0;
                 Add(SpriteInstance.Quad(placed.X, placed.Y, width, height, sprite.PivotX, sprite.PivotY, cosine, sine, sprite.Tint,
@@ -276,7 +276,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var chunkWidth = tileWidth * TileChunk.Side;
                 var chunkHeight = tileHeight * TileChunk.Side;
                 var reach = MathF.Abs(chunkWidth * placed.ScaleX) + MathF.Abs(chunkHeight * placed.ScaleY);
-                var (sine, cosine) = MathF.SinCos(placed.Rotation);
+                var (sine, cosine) = placed.SineCosine;
                 // One cell to the right and one down, in the world: a tile's quad is these two, and a turned tile's is
                 // the same quad a quarter turn round, the second backwards and then the first.
                 var across = new Vector2(cosine, sine) * (tileWidth * placed.ScaleX);
@@ -365,13 +365,13 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                     _culled++;
                     continue;
                 }
-                var (sine, cosine) = MathF.SinCos(placed.Rotation);
+                var (sine, cosine) = placed.SineCosine;
                 var rank = RankOf(label.SortLayer, label.SortOrder, SpriteBlend.Alpha, fontIndex);
                 var source = -(int)fontIndex;
                 var texel = 1f / face.Side;
                 foreach (var glyph in laid.Glyphs)
                 {
-                    var at = placed.Apply(glyph.X, glyph.Y);
+                    var at = placed.Apply(glyph.X, glyph.Y, sine, cosine);
                     Add(SpriteInstance.Quad(at.X, at.Y, glyph.Width * placed.ScaleX, glyph.Height * placed.ScaleY, 0, 0, cosine, sine, label.Color,
                             new Vector4(glyph.U0 * texel, glyph.V0 * texel, glyph.U1 * texel, glyph.V1 * texel)),
                         rank, source, SpriteBlend.Alpha);

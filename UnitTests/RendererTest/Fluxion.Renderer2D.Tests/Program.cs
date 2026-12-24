@@ -69,6 +69,18 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     Check(new TileCell(0, 0, 0, TileFlags.Present | TileFlags.Transpose | TileFlags.FlipV).Place(0, 0) == new Vector2(0, 1), "and to the left, to the bottom left");
 }
 
+// ---- What is not turned -----------------------------------------------------------------------
+
+foreach (var rotation in (float[])[0f, -0f, 0.5f, -MathF.PI, float.Epsilon, float.NaN])
+{
+    var (sine, cosine) = MathF.SinCos(rotation);
+    var turned = new Transform2D { X = 3, Y = -4, ScaleX = -2, ScaleY = 0.5f, Rotation = rotation };
+    var plain = new Vector2(3 + 5 * -2 * cosine - 7 * 0.5f * sine, -4 + 5 * -2 * sine + 7 * 0.5f * cosine);
+    static (int, int) Bits(float first, float second) => (BitConverter.SingleToInt32Bits(first), BitConverter.SingleToInt32Bits(second));
+    Check(Bits(turned.SineCosine.Sine, turned.SineCosine.Cosine) == Bits(sine, cosine), $"the sine and cosine of {rotation} are as they are worked out, to the bit");
+    Check(turned.Apply(5, 7) is var placed && Bits(placed.X, placed.Y) == Bits(plain.X, plain.Y), $"and so is a point turned by it: {placed}, not {plain}");
+}
+
 // ---- Tile sets --------------------------------------------------------------------------------
 
 {
