@@ -414,11 +414,9 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         /// <summary>Waits for it and makes it, reading it on this thread where no other has begun to.</summary>
         public abstract void FinishNow();
 
-        /// <summary>Lets go of what was held of it while it was read, where another holds it by now.</summary>
-        public abstract void LetGoIfShared();
-
-        /// <summary>Lets go of what was held of it, whether another holds it or not.</summary>
-        public abstract void LetGo();
+        /// <summary>Lets go of what was held of it since it was asked for; with <paramref name="onlyIfShared"/>, only where
+        /// another holds it by now.</summary>
+        public abstract void LetGo(bool onlyIfShared);
     }
 
     private sealed class LoadingFile<T>(ResourceManager owner, Handle<T> handle, bool held) : LoadingFile where T : class
@@ -432,18 +430,12 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             if (store.SlotOf(handle) is var slot and >= 0) owner.FinishNow(store, slot);
         }
 
-        public override void LetGoIfShared()
+        public override void LetGo(bool onlyIfShared)
         {
             var store = owner.StoreOf<T>();
-            if (!held || store.SlotOf(handle) is not (var slot and >= 0) || store.At(slot).Holders < 2) return;
+            if (!held || store.SlotOf(handle) is not (var slot and >= 0) || onlyIfShared && store.At(slot).Holders < 2) return;
             held = false;
             owner.Release(handle);
-        }
-
-        public override void LetGo()
-        {
-            if (held) owner.Release(handle);
-            held = false;
         }
     }
 

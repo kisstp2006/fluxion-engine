@@ -356,6 +356,9 @@ internal static partial class Program
         Actions();
         FixedClock();
         InputMapFile();
+        PlayerInputs();
+        PlayerInputsKept();
+        WaitsForAKey();
         Fingers();
         Background();
         PointerEventsHeard();
@@ -369,6 +372,10 @@ internal static partial class Program
         AssetIds();
         GeneratedAssets();
         PlayerSettingsFile();
+        Saves();
+        PlacesInTheWorld();
+        ScriptsByType();
+        ScenesMadeReady();
         ResourcesLoaded();
         ResourcesInTheBackground();
         PluginsRegistered();

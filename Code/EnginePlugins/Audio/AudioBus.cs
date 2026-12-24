@@ -3,6 +3,7 @@ using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Fluxion.Audio;
+using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Project;
 
@@ -53,22 +54,73 @@ public sealed record AudioBusDefinition(string Name, float VolumeDb = 0, bool Mu
     }
 }
 
-/// <summary>A bus sounds are mixed on, and how loud all of it is.</summary>
+/// <summary>A bus sounds are mixed on, and how loud all of it is: what the game makes it, <see cref="VolumeDb"/> and
+/// <see cref="Muted"/>, times what the player chose, <see cref="PlayerVolume"/> and <see cref="PlayerMuted"/>. A game that fades
+/// its music never touches the player's choice, which is kept with the other settings as <c>audio.volume.music</c> and
+/// <c>audio.muted.music</c>.
+/// <code>
+/// slider.Value = sounds.Buses["Music"].PlayerVolume;   // 0 to 1, in the menu
+/// sounds.Buses["Music"].VolumeDb = -12;                // quieter while somebody speaks
+/// </code></summary>
 public sealed class AudioBus
 {
     private readonly Device _device;
     private float _volumeDb;
     private bool _muted;
+    private readonly FloatCVar _playerVolume;
+    private readonly BoolCVar _playerMuted;
+    /// <summary>The settings this bus made, rather than found there.</summary>
+    private readonly List<CVar> _made = [];
 
     internal AudioBus(Device device, AudioBusId id, string name, Submix submix, float volumeDb)
     {
         (_device, Id, Name, Submix, _volumeDb) = (device, id, name, submix, volumeDb);
+        var setting = name.ToLowerInvariant().Replace(' ', '_');
+        _playerVolume = Setting($"audio.volume.{setting}", named => new FloatCVar(named, 1, $"The player's volume of {name}.", CVarFlags.Save, 0, 1));
+        _playerMuted = Setting($"audio.muted.{setting}", named => new BoolCVar(named, false, $"Whether the player silenced {name}.", CVarFlags.Save));
+        _playerVolume.Changed += PlayerChose;
+        _playerMuted.Changed += PlayerChose;
+        Apply();
     }
 
     /// <summary>What a component holds it by.</summary>
     public AudioBusId Id { get; }
     public string Name { get; }
     internal Submix Submix { get; }
+
+    /// <summary>The setting of that name: made, or that of another device's bus.</summary>
+    private TSetting Setting<TSetting>(string name, Func<string, TSetting> make) where TSetting : CVar
+    {
+        if (CVars.Find(name) is TSetting there) return there;
+        var made = make(name);
+        _made.Add(made);
+        return made;
+    }
+
+    private void PlayerChose(CVar setting) => Apply();
+
+    /// <summary>The settings let go of; what the player chose stays for the next of their names.</summary>
+    internal void Release()
+    {
+        _playerVolume.Changed -= PlayerChose;
+        _playerMuted.Changed -= PlayerChose;
+        foreach (var setting in _made) CVars.Unregister(setting);
+    }
+
+    /// <summary>How loud the player wants it, from 0, silent, to 1, as the game has it: what a slider shows, even to the
+    /// ear.</summary>
+    public float PlayerVolume
+    {
+        get => _playerVolume.Value;
+        set => _playerVolume.Value = value;
+    }
+
+    /// <summary>Silenced by the player, with the volume kept.</summary>
+    public bool PlayerMuted
+    {
+        get => _playerMuted.Value;
+        set => _playerMuted.Value = value;
+    }
 
     /// <summary>0 is as loud as it is; -6 about half as loud.</summary>
     public float VolumeDb
@@ -92,7 +144,8 @@ public sealed class AudioBus
         }
     }
 
-    internal float Gain => Muted ? 0 : Sounds.Linear(VolumeDb);
+    // Hearing goes by the ratio of two sounds: squared, the middle of a slider sounds about half as loud.
+    internal float Gain => Muted || PlayerMuted ? 0 : Sounds.Linear(VolumeDb) * PlayerVolume * PlayerVolume;
 
     /// <summary>The master's own volume is every voice's: it is held as the voices' gain instead.</summary>
     private void Apply()
@@ -152,6 +205,11 @@ public sealed class AudioBuses : IReadOnlyCollection<AudioBus>
         var made = new AudioBus(_device, new AudioBusId((byte)_buses.Count), name, _device.CreateSubmix(Sounds.Linear(volumeDb), (output ?? Master).Submix), volumeDb);
         _buses.Add(made);
         return made;
+    }
+
+    internal void Release()
+    {
+        foreach (var bus in _buses) bus.Release();
     }
 
     public IEnumerator<AudioBus> GetEnumerator() => _buses.GetEnumerator();

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using Fluxion.Core.Application;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Plugins;
+using Fluxion.Core.Project;
+using Fluxion.Core.World;
+using Fluxion.Plugins.Audio;
+using Fluxion.Plugins.UI;
+
+namespace Fluxion.Plugins.Subtitles;
+
+/// <summary>The words of the sounds that are heard, on the screen. Turned on by <c>"Subtitles"</c> in <c>plugins.enabled</c>:
+/// every <see cref="AudioPlayer"/> whose sound has a <see cref="SoundWords"/> file beside it is shown from then on, and a world's
+/// <see cref="Subtitles"/> is what the game's menu sets.</summary>
+[Plugin("Subtitles", Version = "1.0.0", MinimumEngine = "0.5",
+        Description = "The words of the sounds that are heard, from a words file beside each sound, at the bottom of the screen.")]
+[DependsOn(typeof(AudioPlugin))]
+[DependsOn(typeof(UIPlugin))]
+public sealed class SubtitlesPlugin : GamePlugin;
+
+/// <summary>How much of what is heard is put in words.</summary>
+public enum SubtitleLevel
+{
+    Off,
+    /// <summary>What is said.</summary>
+    Speech,
+    /// <summary>What is said, and sounds that matter: <c>a door slams</c>.</summary>
+    SpeechAndSounds,
+}
+
+/// <summary>The project's settings for subtitles, in the project file's <c>subtitles</c> section. Sizes are in the
+/// interface's units.</summary>
+[ProjectSettings("subtitles", Label = "Subtitles")]
+public sealed class SubtitleSettings
+{
+    /// <summary>What a player who has chosen nothing is shown.</summary>
+    public SubtitleLevel Level = SubtitleLevel.Speech;
+    /// <summary>The most lines shown at once: those of the loudest sounds, as they are heard where the player is.</summary>
+    public int MostLines = 3;
+    /// <summary>A sound heard fainter than this has no words: one is as loud as the sound is.</summary>
+    public float LeastLoudness = 0.05f;
+    public ushort FontSize = 22;
+    /// <summary>The widest a line is before it goes on under itself.</summary>
+    public float LineWidth = 760;
+    /// <summary>How far above the bottom of the screen they stand.</summary>
+    public float FromBottom = 48;
+    /// <summary>How dark the back of a line is, nought to one.</summary>
+    public float BackDarkness = 0.7f;
+    /// <summary>The colours of those who speak. One who is not here has one of the engine's own, always the same.</summary>
+    public SpeakerColor[] Speakers = [];
+}
+
+/// <summary>The colour a speaker's name is shown in: <c>{ "name": "Guard", "color": "#ffcc66" }</c>.</summary>
+public sealed record SpeakerColor(string Name, Color Color) : ISettingValue<SpeakerColor>
+{
+    static bool ISettingValue<SpeakerColor>.TryReadSetting(JsonElement value, [NotNullWhen(true)] out SpeakerColor? read)
+    {
+        read = null;
+        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String
+            || !value.TryGetProperty("color", out var written) || written.ValueKind != JsonValueKind.String || !Color.TryParse(written.GetString(), out var color)) return false;
+        read = new SpeakerColor(name.GetString()!, color);
+        return true;
+    }
+
+    static void ISettingValue<SpeakerColor>.WriteSetting(Utf8JsonWriter writer, SpeakerColor value)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("name", value.Name);
+        writer.WriteString("color", value.Color.ToString());
+        writer.WriteEndObject();
+    }
+}
+
+/// <summary>Makes words files loadable, and gives each world its subtitles.</summary>
+public sealed class SubtitleService : GameService
+{
+    private readonly GameApplication _application;
+    private readonly SubtitleSettings _settings;
+
+    public SubtitleService(GameApplication application)
+        : this(application, application.Plugins.TryGetSettings<SubtitleSettings>(out var settings) ? settings : new SubtitleSettings()) { }
+
+    private SubtitleService(GameApplication application, SubtitleSettings settings)
+    {
+        (_application, _settings) = (application, settings);
+        application.Resources.AddLoader(new SoundWordsLoader());
+        application.Resources.AddKind<SoundWords>(SoundWords.Extension);
+    }
+
+    /// <summary>Subtitles as <paramref name="settings"/> have them, whatever the project says: for a test.</summary>
+    internal static SubtitleService With(GameApplication application, SubtitleSettings settings) => new(application, settings);
+
+    protected override void WorldMade(GameWorld world) => AddTo(world);
+
+    internal Subtitles AddTo(GameWorld world)
+    {
+        var subtitles = world.AddModule(new Subtitles(_application, _settings));
+        world.AddSystem(new ShowSubtitles());
+        return subtitles;
+    }
+}

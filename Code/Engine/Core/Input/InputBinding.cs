@@ -46,6 +46,8 @@ public readonly record struct InputBinding
     public static InputBinding OfPadAxis(GamepadAxis axis, AxisDirection direction = AxisDirection.Positive, int pad = AnyPad) =>
         new() { Kind = InputBindingKind.PadAxis, PadAxis = axis, Direction = direction, Pad = pad };
 
+    internal InputBinding WithPad(int pad) => this with { Pad = pad };
+
     public InputDevice Device => Kind is InputBindingKind.Key or InputBindingKind.MouseButton ? InputDevice.Keyboard : InputDevice.Pad;
 
     /// <summary>What a player reads it as: "Space", "Left Mouse", "Pad A", "Left Stick Left", and which controller

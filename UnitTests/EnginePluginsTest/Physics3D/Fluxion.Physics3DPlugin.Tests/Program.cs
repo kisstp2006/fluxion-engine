@@ -190,6 +190,101 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
           "moved down, it is stopped by the kerb at once");
 }
 
+// ---- Characters on floors that move --------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    Floor(world);
+    Entity Standing(Vector3 at)
+    {
+        var made = world.Spawn(Transform3D.At(at.X, at.Y + 0.91f, at.Z), new CharacterBody3D(), Collider3D.Capsule(0.3f, 1.8f));
+        return made;
+    }
+    // A lift moved by its transform's parent, a cart by its velocity, and a turning table.
+    var shaft = world.Spawn(Transform3D.At(-5, 0, 0));
+    var lift = world.Spawn(Transform3D.At(0, 0.25f, 0), Collider3D.Box(new Vector3(1, 0.25f, 1)));
+    lift.SetParent(shaft);
+    var cart = world.Spawn(Transform3D.At(0, 0.25f, 6), new RigidBody3D { Kind = BodyKind3D.Kinematic }, Collider3D.Box(new Vector3(1, 0.25f, 1)));
+    var table = world.Spawn(Transform3D.At(0, 0.25f, -6), Collider3D.Cylinder(3, 0.5f));
+    var (rider, passenger, dancer) = (Standing(new Vector3(-5, 0.5f, 0)), Standing(new Vector3(0, 0.5f, 6)), Standing(new Vector3(2, 0.5f, -6)));
+    Entity[] everyone = [rider, passenger, dancer];
+    void Move(int steps, Action? each = null, Action? after = null)
+    {
+        for (var step = 0; step < steps; step++)
+        {
+            each?.Invoke();
+            foreach (var one in everyone)
+            {
+                var body = one.Get<CharacterBody3D>();
+                body.Value.Velocity.Y -= 9.8f * FixedStep;
+                body.MoveAndSlide();
+            }
+            after?.Invoke();
+            world.Step();
+        }
+    }
+    Vector3 At(Entity one) => one.Get<Transform3D>().Value.Position;
+    Move(20);
+    Check(rider.Get<CharacterBody3D>().Value is { OnFloor: true } stands && stands.Floor == lift.Id && stands.FloorVelocity == Vector3.Zero, "a character says what it stands on");
+
+    // Up at three metres a second and down again, moved before the character and after it.
+    var worst = 0f;
+    void Above()
+    {
+        var body = rider.Get<CharacterBody3D>().Value;
+        worst = MathF.Max(worst, MathF.Abs(At(rider).Y - 0.9f - (shaft.Get<Transform3D>().Value.Position.Y + 0.5f)));
+        Check(body.OnFloor, "it stays on the lift");
+    }
+    void Lift(float speed) => shaft.Get<Transform3D>().Value.Position.Y += speed * FixedStep;
+    foreach (var before in (bool[])[true, false])
+        foreach (var speed in (float[])[3, -3])
+            for (var step = 0; step < 60; step++)
+            {
+                Move(1, before ? () => Lift(speed) : null, before ? null : () => Lift(speed));
+                Above();
+            }
+    Check(worst < 0.01f, $"a lift carries it up and down with no gap and no sinking in, whichever moves first: {worst}");
+    Check(MathF.Abs(rider.Get<CharacterBody3D>().Value.FloorVelocity.Y + 3) < 0.1f, $"and it knows how fast: {rider.Get<CharacterBody3D>().Value.FloorVelocity}");
+
+    cart.Get<RigidBody3D>().Value.LinearVelocity = new Vector3(2, 0, 0);
+    worst = 0;
+    for (var step = 0; step < 60; step++)
+    {
+        Move(1);
+        worst = MathF.Max(worst, MathF.Abs(At(passenger).X - cart.Get<Transform3D>().Value.Position.X));
+    }
+    Check(worst < 0.01f && At(passenger).X > 1.9f, $"a kinematic body's velocity carries one: {worst}, {At(passenger).X}");
+
+    // A quarter turn of the table, with one standing two metres from its middle, who looks where it did on the table.
+    Move(60, () => table.Get<Transform3D>().Value.RotateY(MathF.PI / 2 / 60));
+    var turned = At(dancer) - new Vector3(0, 0, -6);
+    var facing = Vector3.Transform(-Vector3.UnitZ, dancer.Get<Transform3D>().Value.Rotation);
+    Check(MathF.Abs(turned.X) < 0.02f && MathF.Abs(turned.Z + 2) < 0.02f && Vector3.Distance(facing, -Vector3.UnitX) < 0.02f,
+          $"a turning table takes one round and turns it: {turned}, {facing}");
+
+    // Off the cart with a jump: on with its speed, or not.
+    passenger.Get<CharacterBody3D>().Value.Velocity.Y = 3;
+    Move(10);
+    Check(!passenger.Get<CharacterBody3D>().Value.OnFloor && MathF.Abs(passenger.Get<CharacterBody3D>().Value.Velocity.X - 2) < 0.05f, $"a jump keeps the floor's speed: {passenger.Get<CharacterBody3D>().Value.Velocity}");
+    var stubborn = rider.Get<CharacterBody3D>();
+    stubborn.Value.KeepFloorVelocity = false;
+    Move(5, () => shaft.Get<Transform3D>().Value.Position.X += 2 * FixedStep);
+    stubborn.Value.Velocity = new Vector3(0, 3, 0);
+    Move(1, () => shaft.Get<Transform3D>().Value.Position.X += 2 * FixedStep);
+    Check(!stubborn.Value.OnFloor && stubborn.Value.Velocity.X == 0 && stubborn.Value.Floor.IsNone, "unless it is not to");
+    Move(60);
+    stubborn.Value.FollowFloor = false;
+    var left = At(rider).X;
+    Move(20, () => shaft.Get<Transform3D>().Value.Position.X += FixedStep);
+    Check(MathF.Abs(At(rider).X - left) < 0.001f, "and one that does not follow its floor has it slide away under it");
+    // The floor gone from under them.
+    lift.Despawn();
+    cart.Despawn();
+    Move(5);
+    Check(!stubborn.Value.OnFloor, "a floor that is gone carries nobody");
+}
+
 // ---- Joints and meshes ---------------------------------------------------------------------------
 
 {

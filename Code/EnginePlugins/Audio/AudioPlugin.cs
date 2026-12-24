@@ -160,7 +160,7 @@ public sealed class Sounds : GameService
     public const string MasterName = "Master";
 
     private readonly GameApplication _application;
-    private readonly List<(Clip Clip, AssetId Asset)> _clips = [default];
+    private readonly List<(Clip Clip, AssetId Asset, string? Path)> _clips = [default];
     private readonly Dictionary<string, AudioClipId> _byPath = [];
 
     public Sounds(GameApplication application)
@@ -214,7 +214,7 @@ public sealed class Sounds : GameService
         catch (Exception failed) when (failed is IOException or NotSupportedException or AudioException)
         {
             Log.Warning($"a scene's sound cannot be had ({failed.Message}): it plays nothing");
-            return _byPath[name] = Add(default, asset);
+            return _byPath[name] = Add(default, asset, null);
         }
     }
 
@@ -231,18 +231,18 @@ public sealed class Sounds : GameService
             var other => throw new NotSupportedException($"{path}: a {other} file is not a sound this reads; .wav, .ogg and .mp3 are"),
         };
         var clip = Device.LoadFile(format, _application.Files.ReadBytes(path));
-        var made = Add(clip, _application.Files.Assets.TryFindId(path, out var asset) ? asset : AssetId.None);
+        var made = Add(clip, _application.Files.Assets.TryFindId(path, out var asset) ? asset : AssetId.None, path);
         _byPath[path] = made;
         return made;
     }
 
     /// <summary>Samples the game made itself, interleaved by channel.</summary>
     public AudioClipId FromSamples(ReadOnlySpan<float> samples, uint channels, uint sampleRate) =>
-        Add(Device.LoadSamples(samples, channels, sampleRate), AssetId.None);
+        Add(Device.LoadSamples(samples, channels, sampleRate), AssetId.None, null);
 
-    private AudioClipId Add(Clip clip, AssetId asset)
+    private AudioClipId Add(Clip clip, AssetId asset, string? path)
     {
-        _clips.Add((clip, asset));
+        _clips.Add((clip, asset, path));
         return new AudioClipId((uint)(_clips.Count - 1));
     }
 
@@ -253,6 +253,9 @@ public sealed class Sounds : GameService
 
     /// <summary>The asset a clip was read from: none for one made in code.</summary>
     public AssetId AssetOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Asset : AssetId.None;
+
+    /// <summary>The file a clip was read from; null for one made in code and for none.</summary>
+    public string? PathOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Path : null;
 
     /// <summary>A bus that sends into <paramref name="output"/>, <paramref name="volumeDb"/> loud.</summary>
     public AudioBusId AddBus(string name, float volumeDb = 0, AudioBusId output = default) =>
@@ -279,7 +282,9 @@ public sealed class Sounds : GameService
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) Device.Dispose();
+        if (!disposing) return;
+        Buses.Release();
+        Device.Dispose();
     }
 }
 
@@ -292,6 +297,8 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
     {
         public EntityId Entity;
         public bool Held;
+        /// <summary>How loud it is where it is heard from, before its bus: nought to one, more for one turned up.</summary>
+        public float Loudness;
         public uint Pass;
     }
 
@@ -450,7 +457,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                 device.SetLooping(voice, player.Loop);
                 ref var voiced = ref _voices.Find(player.Voice, entity);
                 if (voiced.Held != held) device.SetPaused(voice, held);
-                voiced.Held = held;
+                (voiced.Held, voiced.Loudness) = (held, gain);
                 _voices.Keep(ref voiced);
                 player.Playing = true;
                 player.Position = (float)status.Position;

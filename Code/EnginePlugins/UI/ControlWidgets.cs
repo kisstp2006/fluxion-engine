@@ -252,6 +252,7 @@ internal sealed partial class ControlTree
         var text = new TextStyle { FontSize = 16, Color = ui.LookText(Look.Tab, state), Wrap = (byte)ControlWrap.None };
         var styled = PartStyle(entity, theme, selected ? "TabActive" : "Tab", state, focused);
         ApplySceneTheme(styled, true, ref declaration, ref text);
+        text.FontSize = Math.Max(text.FontSize, LeastFontSize);
         var image = default(Fluxion.RendererCore.UI.Image);
         var slice = default(NineSlice);
         ApplyThemePicture(styled, ref declaration, &image, &slice);

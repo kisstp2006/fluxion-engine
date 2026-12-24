@@ -74,6 +74,7 @@ sealed class Runs(string engine, string libraries)
         new("Physics3D", "Fluxion.Physics3DPlugin.Tests", 5),
         new("Ragdoll", "Fluxion.RagdollPlugin.Tests", 5),
         new("Sound", "Fluxion.Sound.Tests", 5),
+        new("Subtitles", "Fluxion.Subtitles.Tests", 5),
     ];
 
     /// <summary>The project file of a run.</summary>

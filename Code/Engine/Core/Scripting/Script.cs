@@ -162,7 +162,7 @@ public abstract class Script
     internal void HearUnhandledInput(InputEvent input) => OnUnhandledInput(input);
 }
 
-/// <summary>Scripts on an entity.</summary>
+/// <summary>Scripts on an entity, and those of a whole world.</summary>
 public static class EntityScripts
 {
     extension(Entity entity)
@@ -184,5 +184,24 @@ public static class EntityScripts
         /// <summary>Every script on the entity, in the order they were added.</summary>
         public IReadOnlyList<Script> Scripts =>
             !entity.IsNone && entity.World.TryGetModule<Scripts>(out var scripts) ? scripts.On(entity) : [];
+    }
+
+    extension(GameWorld world)
+    {
+        /// <summary>The world's first script of <typeparamref name="TScript"/>'s type, or null: the one door keeper, the one
+        /// clock. It looks at every script, so keep what it gives rather than asking each frame.
+        /// <code>
+        /// protected override void OnStart() => _clock = World.FindScript&lt;Clock&gt;();
+        /// </code></summary>
+        public TScript? FindScript<TScript>() where TScript : Script =>
+            world.TryGetModule<Scripts>(out var scripts) ? scripts.First<TScript>() : null;
+
+        /// <summary>Every script of <typeparamref name="TScript"/>'s type in the world as it is now, in the order they were
+        /// added, those of entities switched off among them.
+        /// <code>
+        /// foreach (var lamp in World.AllScripts&lt;Lamp&gt;()) lamp.GoOut();
+        /// </code></summary>
+        public IReadOnlyList<TScript> AllScripts<TScript>() where TScript : Script =>
+            world.TryGetModule<Scripts>(out var scripts) ? scripts.All<TScript>() : [];
     }
 }

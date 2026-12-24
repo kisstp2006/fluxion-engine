@@ -112,7 +112,8 @@ public struct Joint3D
 }
 
 /// <summary>A body the game moves: stopped by what it meets and sliding along it, never pushed. Its shapes are its
-/// <see cref="Collider3D"/>s; it is moved with <c>MoveAndSlide</c>, which says what it stands on.</summary>
+/// <see cref="Collider3D"/>s; it is moved with <c>MoveAndSlide</c>, which says what it stands on. A floor that
+/// moves, a lift or a turning platform, carries it along and turns it: <see cref="FollowFloor"/>.</summary>
 [Component(Name = "CharacterBody3D", SnakeCaseFields = true)]
 public struct CharacterBody3D
 {
@@ -132,7 +133,16 @@ public struct CharacterBody3D
     [Unit("m")] public float SafeMargin = 0.001f;
     /// <summary>How many pieces a move is cut into as it slides.</summary>
     public uint MaxSlides = 4;
+    /// <summary>Goes where the floor it stands on goes, and turns with it, whatever moves the floor: its own transform, one
+    /// above it, a clip or a kinematic body's velocity.</summary>
+    public bool FollowFloor = true;
+    /// <summary>Goes on with the floor's speed as it jumps or walks off one that moves; otherwise the floor's speed ends with
+    /// the floor.</summary>
+    public bool KeepFloorVelocity = true;
     public bool OnFloor, OnWall, OnCeiling;
+    /// <summary>The collider it stands on, or none, and how fast that carries it.</summary>
+    public EntityId Floor;
+    [Unit("m/s")] public Vector3 FloorVelocity;
     public Vector3 FloorNormal, WallNormal;
 
     public CharacterBody3D() { }

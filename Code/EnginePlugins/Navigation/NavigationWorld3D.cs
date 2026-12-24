@@ -17,8 +17,9 @@ namespace Fluxion.Plugins.Navigation;
 /// it is changes, or a link does.
 ///
 /// A <see cref="NavigationAgent3D"/>'s way is found when it is asked where to go next (<see cref="NextPathPosition"/>)
-/// and found again when its target moves, it strays further than its path max distance from it, or an obstacle that
-/// affects ways has moved. Corners nearer than its path desired distance are passed, a link's start with
+/// and found again when its target moves, it strays further than its path max distance from it, an obstacle that
+/// affects ways has moved, or the map has changed under it. One that ended short of its target is tried again whenever the
+/// map changes: a region come, a link opened. Corners nearer than its path desired distance are passed, a link's start with
 /// <see cref="NavigationAgent3D.LinkReached"/>; within its target desired distance of the end it has finished.
 /// Distances are on the ground: an agent's middle is above the floor its way is on.
 ///
@@ -50,6 +51,8 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         public bool Found, Partial, ReachedSaid, FinishedSaid;
         /// <summary>The obstacles' moves its way was found with, and when.</summary>
         public uint MovesSeen;
+        /// <summary>The map its way was found on, or found to be good on since.</summary>
+        public uint MapSeen;
         public double FoundAt;
         /// <summary>The link it was told it is at, until it is past its end: said once however often its way is found
         /// again on the way.</summary>
@@ -196,6 +199,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
             if (same || (_regionsNow.Count == 0 && _regions.Count == 0 && _map is null)) return _map;
             (_regions, _regionsNow) = (_regionsNow, _regions);
             (_links, _linksNow) = (_linksNow, _links);
+            NoteChanges(_regionsNow, _linksNow, everywhere: _map is not null && _madeWith != Settings);
             _madeWith = Settings;
             _map = null;
             if (_regions.Count == 0) return null;
@@ -314,10 +318,12 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         state.Marks.Clear();
         state.Path.AddRange(_scratch.Points);
         state.Marks.AddRange(_scratch.Marks);
-        state.Partial = !whole;
+        // A target off the floor is led to as near as the floor goes, which a floor come there may better.
+        state.Partial = !whole || state.Path.Count > 0 && Ground(state.Path[^1], agent.TargetPosition) > agent.TargetDesiredDistance;
         state.Target = agent.TargetPosition;
         state.Found = true;
         state.MovesSeen = _obstacleMoves;
+        state.MapSeen = _mapVersion;
         state.FoundAt = World.Time.Elapsed;
         state.Next = Math.Min(1, state.Path.Count);
         state.ReachedSaid = false;
@@ -333,6 +339,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
     {
         ref var agent = ref AgentOf(entity);
         if (!TryWorldPosition(entity, out var at)) throw new ArgumentException($"{entity} has no 3D transform", nameof(entity));
+        LookAtMap();
         var state = StateOf(entity);
         var stale = !state.Found || Vector3.Distance(state.Target, agent.TargetPosition) > TargetMoved;
         if (!stale && state.Next > 0 && state.Next < state.Path.Count && !agent.Finished)
@@ -341,6 +348,8 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         // and now and then otherwise, for a shorter way where one has gone.
         if (!stale && state.MovesSeen != _obstacleMoves)
             stale = World.Time.Elapsed - state.FoundAt > RefindSeconds || Blocks(state, at, agent.Radius);
+        // The floor under what is left of it has changed, or a way that ended short may go on now.
+        if (!stale && ChangedUnder(state, at, agent.Radius)) stale = TakeRefind();
         if (stale) Refind(entity, ref agent, state, at);
         var path = CollectionsMarshal.AsSpan(state.Path);
         if (path.IsEmpty) return Finish(entity, ref agent, state, at);
@@ -400,13 +409,15 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
     }
 
     /// <summary>Whether the agent has stopped: there, or as near as its way goes. One whose target has moved since it
-    /// was last asked has not.</summary>
+    /// was last asked has not, nor has one that ended short while the map has changed since: it may get on now.</summary>
     public bool IsFinished(EntityId entity)
     {
         ref var agent = ref _entities.Find<NavigationAgent3D>(entity, _agentId);
         if (Unsafe.IsNullRef(ref agent)) return true;
         if (!_agents.TryGetValue(entity, out var state)) return false;
         if (!state.Found || Vector3.Distance(state.Target, agent.TargetPosition) > TargetMoved) return false;
+        LookAtMap();
+        if (state.Partial && state.MapSeen != _mapVersion) return false;
         return agent.Finished;
     }
 
