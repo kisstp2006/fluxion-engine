@@ -33,9 +33,14 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Desktop builds compiled ahead of time are for x86-64-v3. -->
     <IlcInstructionSet Condition="'$(IlcInstructionSet)' == ''">x86-64-v3</IlcInstructionSet>
+    <!-- A game that is compiled ahead of time turns the hooks of .NET off, and could then not be started from its launch profiles. -->
+    <StartupHookSupport Condition="'$(FluxionExport)' != 'true'">true</StartupHookSupport>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="$(FluxionEngine)Code/Engine/Core/Fluxion.Core.csproj" />
+    <!-- Joins a game started from an IDE to the editor. In every build but an exported one, Release too: a launch profile that
+         names it ends a program that has it not. -->
+    <ProjectReference Include="$(FluxionEngine)Code/Tools/PlayJoin/Fluxion.PlayJoin.csproj" Condition="'$(FluxionExport)' != 'true'" />
     <ProjectReference Include="$(FluxionEngine)Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj"

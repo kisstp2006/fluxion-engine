@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../../Code/Tools/Play/Fluxion.Play.csproj" />
     <ProjectReference Include="../../../Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
   </ItemGroup>
 </Project>
