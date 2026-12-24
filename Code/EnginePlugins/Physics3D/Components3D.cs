@@ -49,15 +49,15 @@ public struct Collider3D
 {
     public ColliderShape3D Shape;
     /// <summary>Half a box's size each way.</summary>
-    [Unit("m")] public Vector3 Extents = new(0.5f);
+    [Handle(HandleShape.HalfSize), Unit("m")] public Vector3 Extents = new(0.5f);
     /// <summary>A sphere's, a capsule's and a cylinder's.</summary>
-    [Unit("m")] public float Radius = 0.5f;
+    [Handle(HandleShape.Radius), Unit("m")] public float Radius = 0.5f;
     /// <summary>A capsule's from end to end, and a cylinder's, along its entity's y.</summary>
-    [Unit("m")] public float Height = 2;
+    [Handle(HandleShape.Height), Unit("m")] public float Height = 2;
     /// <summary>The mesh a convex or mesh collider is made from, as <see cref="CollisionMeshes3D"/> holds it.</summary>
     public AssetId Mesh;
     /// <summary>From its entity's place, in the entity's space.</summary>
-    [Unit("m")] public Vector3 Offset;
+    [Handle(HandleShape.Offset), Unit("m")] public Vector3 Offset;
     public Quaternion Rotation = Quaternion.Identity;
     public float Friction = 0.6f;
     [Range(0, 1)] public float Bounce;
@@ -176,7 +176,7 @@ public struct Area3D
 [Component(Name = "RayCast3D", SnakeCaseFields = true)]
 public struct RayCast3D
 {
-    [Unit("m")] public Vector3 Target = -Vector3.UnitY;
+    [Handle(HandleShape.Offset), Unit("m")] public Vector3 Target = -Vector3.UnitY;
     public uint CollisionMask = uint.MaxValue;
     /// <summary>Areas and sensors stop it too.</summary>
     public bool HitAreas;

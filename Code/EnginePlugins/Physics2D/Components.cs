@@ -42,12 +42,12 @@ public struct Collider2D
 {
     public ColliderShape2D Shape;
     /// <summary>Half its width and height: a rectangle's, and a capsule's height.</summary>
-    public Vector2 Extents;
+    [Handle(HandleShape.HalfSize)] public Vector2 Extents;
     /// <summary>A circle's, and a capsule's.</summary>
-    public float Radius;
+    [Handle(HandleShape.Radius)] public float Radius;
     /// <summary>From its entity's place, in the entity's space.</summary>
-    public Vector2 Offset;
-    [Unit("°")] public float Rotation;
+    [Handle(HandleShape.Offset)] public Vector2 Offset;
+    [Handle(HandleShape.Angle), Unit("°")] public float Rotation;
     public float Friction = 1;
     [Range(0, 1)] public float Bounce;
     public float Density = 1;

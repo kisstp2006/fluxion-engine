@@ -41,6 +41,41 @@ public sealed class UnitAttribute(string unit) : FieldHintAttribute
     public string Unit { get; } = unit;
 }
 
+/// <summary>What a <see cref="HandleAttribute"/> field is, to whoever drags it in the scene rather than typing it.</summary>
+public enum HandleShape
+{
+    /// <summary>From the middle to each side, along x, y and z.</summary>
+    HalfSize,
+    /// <summary>From side to side, along x, y and z.</summary>
+    Size,
+    /// <summary>From side to side along x alone.</summary>
+    Width,
+    /// <summary>From end to end along y alone.</summary>
+    Height,
+    Radius,
+    /// <summary>A place in the entity's own space.</summary>
+    Offset,
+    /// <summary>A turn about the axis a 2D entity turns about, in radians.</summary>
+    Angle,
+    /// <summary>How far it reaches: a sphere's radius, a cone's or a camera's length along -z.</summary>
+    Range,
+    /// <summary>From the middle of a cone along -z to its edge, in radians.</summary>
+    Cone,
+    /// <summary>How high a camera sees along -z, from edge to edge, in radians.</summary>
+    FieldOfView,
+    Color,
+}
+
+/// <summary>A field dragged in the scene view: what the handle drawn for it does. Every handle is in the entity's own
+/// space, so it moves, turns and grows with it.
+/// <code>
+/// [Handle(HandleShape.Radius)] public float Radius = 0.5f;
+/// </code></summary>
+public sealed class HandleAttribute(HandleShape shape) : FieldHintAttribute
+{
+    public HandleShape Shape { get; } = shape;
+}
+
 /// <summary>
 /// The names a script, a component, a field of theirs or an enum's member had before it was renamed, so that scenes
 /// saved with one still open. A former name is read and never written.

@@ -16,11 +16,11 @@ public struct PrimitiveMesh3D
 
     public PrimitiveShape3D Shape;
     /// <summary>A box's width, height and depth; a plane's width and depth, along x and z.</summary>
-    [Unit("m")] public Vector3 Size = Vector3.One;
+    [Handle(HandleShape.Size), Unit("m")] public Vector3 Size = Vector3.One;
     /// <summary>A round shape's; a torus's from its middle to the middle of its tube.</summary>
-    [Unit("m"), Range(0, 1000)] public float Radius = 0.5f;
+    [Handle(HandleShape.Radius), Unit("m"), Range(0, 1000)] public float Radius = 0.5f;
     /// <summary>A cylinder's, a cone's and a capsule's from end to end.</summary>
-    [Unit("m"), Range(0, 1000)] public float Height = 2;
+    [Handle(HandleShape.Height), Unit("m"), Range(0, 1000)] public float Height = 2;
     /// <summary>How thick a torus's tube is, from its middle.</summary>
     [Unit("m"), Range(0, 1000)] public float TubeRadius = 0.2f;
     /// <summary>How many flat pieces go round a round shape.</summary>

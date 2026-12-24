@@ -53,6 +53,16 @@ public sealed class AssetDatabase
         }
     }
 
+    /// <summary>Every asset with its path from the project's root, in the order of the paths.</summary>
+    public IReadOnlyList<(AssetId Id, string Path)> List()
+    {
+        lock (_guard)
+        {
+            if (!_scanned) ScanAll();
+            return [.. _pathById.Select(asset => (asset.Key, asset.Value)).OrderBy(asset => asset.Value, StringComparer.OrdinalIgnoreCase)];
+        }
+    }
+
     /// <summary>Forgets what it knew and reads every <c>.uid</c> file again: after files were moved outside the
     /// engine.</summary>
     public void Rescan()
