@@ -69,6 +69,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     private readonly Func<SpriteBlend, DepthWay, Pipeline> _makePipeline;
     private readonly Pipeline[] _pipelines = new Pipeline[12];
     private readonly Dictionary<EntityId, LaidText> _laid = [];
+    private GameWorld? _world;
     private readonly Stack<LaidText> _spareLayouts = [];
     private readonly List<EntityId> _forgotten = [];
     private readonly List<GpuBuffer> _retired = [];
@@ -102,6 +103,9 @@ internal sealed class BillboardRenderer3D : IDisposable
         _retired.Clear();
         (_quadCount, _batchCount, _next, _solidCount) = (0, 0, 0, 0);
         _frame++;
+        // A label of another world is not the one of the same id laid out before.
+        if (!ReferenceEquals(world, _world)) _laid.Clear();
+        _world = world;
         GatherSprites(world, transforms, camera, alpha, layers, materials, depthRow, views);
         GatherLabels(world, transforms, camera, alpha, layers, depthRow);
         Forget();
@@ -131,7 +135,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                 int pictureWidth, pictureHeight;
                 if (!shows.IsEmpty && !shows[row].View.IsNone)
                 {
-                    if (!views.TryGet(shows[row].View, out var drawn)) continue;
+                    if (!views.TryGet(world.EntityOf(shows[row].View), out var drawn)) continue;
                     (pictureWidth, pictureHeight) = ((int)drawn.Width, (int)drawn.Height);
                     // Without a table a picture in it is a small layer of an array: the view's is read as it was drawn.
                     if (materials.Bindless) shown = materials.PictureOfView(shows[row].View);

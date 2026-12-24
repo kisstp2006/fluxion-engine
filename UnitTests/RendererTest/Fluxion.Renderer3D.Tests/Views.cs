@@ -42,7 +42,7 @@ static class Views
             new Camera3D(), RenderView3D.Of(Side, Side), Exposure3D.At(MathF.Log2(1 / 1.2f)));
         stage.World.Spawn(Transform3D.At(0, 0, 0), new Sprite3D { PixelSize = 1f / Side, Billboard = Billboard3D.Enabled }, new ViewTexture { View = camera.Id });
         var picture = Draw(stage, 3);
-        check(graphics.Views.TryGet(camera.Id, out var drawn) && drawn.Width == Side, $"{path}: a camera with a render view draws a picture of its own");
+        check(graphics.Views.TryGet(camera, out var drawn) && drawn.Width == Side, $"{path}: a camera with a render view draws a picture of its own");
         var shown = Middle(stage, picture, Vector3.Zero);
         check(Limit.Above(shown.X, 0.3) && Limit.Below(shown.Y, shown.X / 4) && Limit.Below(shown.Z, shown.X / 4),
               $"{path}: and a sprite showing it shows what it sees, the red box {Said(shown)}");
@@ -54,7 +54,7 @@ static class Views
         check(Limit.Above(shown.X, 0.3) && Limit.Below(shown.Y, shown.X / 4), $"{path}: a view that rests shows the last picture it drew {Said(shown)}");
         camera.Remove<RenderView3D>();
         Draw(stage, 1);
-        check(!graphics.Views.TryGet(camera.Id, out _), $"{path}: and lets it go with its component");
+        check(!graphics.Views.TryGet(camera, out _), $"{path}: and lets it go with its component");
     }
 
     /// <summary>A camera's view of a box that turns from red to green in one frame: at once where none of the last picture
@@ -73,7 +73,7 @@ static class Views
         (int Red, int Green) See(int frames)
         {
             Draw(stage, frames);
-            if (!graphics.Views.TryGet(camera.Id, out var view)) return default;
+            if (!graphics.Views.TryGet(camera, out var view)) return default;
             var seen = new byte[Side * Side * 4];
             graphics.Device.ReadTexture(view.Texture, seen);
             var middle = (int)(Side / 2 * Side + Side / 2) * 4;
@@ -124,7 +124,7 @@ static class Views
             var screen = Quad(stage, "screen", default, Vector3.Zero, ScreenSize);
             // A nit of the screen's white, which the stage's exposure shows as one.
             screen.Add(new RenderView2D { Width = Side, Height = Side, Intensity = 1 / Fluxion.Renderer3D.WorldScreens3D.WhiteNits });
-            graphics.Views.Publish(screen.Id, drawn, Side, Side);
+            graphics.Views.Publish(screen, drawn, Side, Side);
             var picture = Draw(stage, 3);
             var (left, right) = (Middle(stage, picture, new Vector3(-ScreenSize / 4, 0, 0)), Middle(stage, picture, new Vector3(ScreenSize / 4, 0, 0)));
             check(Limit.Above(left.Y, 0.5) && Limit.Below(left.Y, 1.5) && Limit.Below(left.X, 0.05) && Limit.Below(left.Z, 0.05),
@@ -141,7 +141,7 @@ static class Views
             (x, y) = stage.PixelOf(new Vector3(ScreenSize, 0, 0));
             stage.Renderer.PointScreens(stage.World, scene, new Vector2(x, y));
             check(!pointers.TryGet(screen.Id, out _), $"{path}: and off it meets nothing");
-            graphics.Views.Forget(screen.Id);
+            graphics.Views.Forget(screen);
         }
         finally
         {

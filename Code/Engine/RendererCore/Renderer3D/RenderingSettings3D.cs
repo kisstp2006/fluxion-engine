@@ -20,8 +20,12 @@ public sealed class RenderingSettings3D
     /// <summary>How many point, spot and area lights cast shadows at most.</summary>
     public int? MostShadowedLights;
     public bool? ContactShadows;
+    /// <summary>Whether the renderer is made only as something first asks for <see cref="Graphics3D.Renderer"/>, for a program that
+    /// seldom shows anything of 3D. A game's is made as it starts, before its first world is there to wait for it.</summary>
+    public bool MadeWhenAsked;
 
-    internal void ApplyTo(SceneRenderer3D renderer)
+    /// <summary>Sets what the file says on <paramref name="renderer"/>, and leaves the rest of it as it is.</summary>
+    public void ApplyTo(SceneRenderer3D renderer)
     {
         if (Quality is { } quality) renderer.Quality = quality;
         if (Antialiasing is { } antialiasing) renderer.Antialiasing = antialiasing;

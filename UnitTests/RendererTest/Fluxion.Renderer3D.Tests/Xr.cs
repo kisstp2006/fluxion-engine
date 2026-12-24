@@ -757,7 +757,7 @@ static class Xr
 
         behind.Get<RenderView3D>().Value.Enabled = false;
         Draw(stage, eyes, 1, out _, out _);
-        check(graphics.Views.TryGet(behind.Id, out _) && Redder(eyes.Left) != 0, $"{path}: a view that is not active keeps its last picture");
+        check(graphics.Views.TryGet(behind, out _) && Redder(eyes.Left) != 0, $"{path}: a view that is not active keeps its last picture");
     }
 
     /// <summary>The unlit red box before a camera at the origin.</summary>

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Collections;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
@@ -105,6 +106,8 @@ public sealed class Textures2D : IDisposable
         public TextureWrap Wrap;
         public AssetId Asset;
         public int MoreHolders;
+        /// <summary>A bit for each texel, set where it is not clear; none until it is asked for.</summary>
+        public BitArray? Solid;
     }
 
     /// <summary>How a picture that does not say is read: the project's choice (<see cref="RenderingSettings2D"/>).</summary>
@@ -249,9 +252,45 @@ public sealed class Textures2D : IDisposable
     /// <summary>Rewrites its pixels, as a texture painted at run time is.</summary>
     public void Write(TextureId texture, ReadOnlySpan<byte> rgba)
     {
-        ref readonly var entry = ref EntryOf(texture);
-        if (texture.IsNone || entry.Width * entry.Height * BytesPerPixel != rgba.Length) throw new ArgumentException("the pixels are not the texture's size", nameof(rgba));
+        if (texture.IsNone || texture.Index >= _count || EntryOf(texture) is var entry && entry.Width * entry.Height * BytesPerPixel != rgba.Length)
+            throw new ArgumentException("the pixels are not the texture's size", nameof(rgba));
         _device?.WriteTexture(entry.Gpu, rgba);
+        _entries[texture.Index].Solid = null;
+    }
+
+    /// <summary>Alphas of less, out of 255, are clear to who points at a picture: the faint edge a painting tool leaves
+    /// round one is not seen.</summary>
+    private const byte LeastSeenAlpha = 8;
+
+    /// <summary>Whether a picture shows nothing at <paramref name="at"/>, from nought to one across and down it. Its texels
+    /// are read back from the GPU the first time and kept as a bit each. One drawn by a view, or with no GPU, is taken to
+    /// show something everywhere.</summary>
+    internal bool IsClearAt(TextureId texture, Vector2 at)
+    {
+        if (_device is null || texture.IsNone || texture.Index >= _count) return false;
+        ref var entry = ref _entries[texture.Index];
+        if (!entry.Live || entry.External) return false;
+        if (entry.Solid is null)
+        {
+            var texels = new byte[entry.Width * entry.Height * BytesPerPixel];
+            _device.ReadTexture(entry.Gpu, texels);
+            entry.Solid = new BitArray((int)(entry.Width * entry.Height));
+            for (var texel = 0; texel < entry.Solid.Length; texel++) entry.Solid[texel] = texels[texel * BytesPerPixel + BytesPerPixel - 1] >= LeastSeenAlpha;
+        }
+        var column = TexelAt(at.X, entry.Width, entry.Wrap);
+        var line = TexelAt(at.Y, entry.Height, entry.Wrap);
+        return !entry.Solid[(int)(line * entry.Width + column)];
+    }
+
+    private static long TexelAt(float at, uint texels, TextureWrap wrap)
+    {
+        at = wrap switch
+        {
+            TextureWrap.Repeat => at - MathF.Floor(at),
+            TextureWrap.Mirror => 1 - MathF.Abs(at - 2 * MathF.Floor(at / 2) - 1),
+            _ => at,
+        };
+        return Math.Clamp((long)(at * texels), 0, texels - 1);
     }
 
     internal ref readonly Entry EntryOf(TextureId texture)

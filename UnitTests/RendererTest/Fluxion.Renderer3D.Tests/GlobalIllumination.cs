@@ -212,7 +212,7 @@ static class GlobalIllumination
             var measured = Measure(stage, ceiling, out var picture, folder, $"gi-lamp-{(on ? "on" : "off")}");
             var what = $"{graphics.Device.Backend} {path}, a lamp in a closed room, GI {(on ? "on" : "off")}";
             var seen = new byte[side * side * 4];
-            check(graphics.Views.TryGet(second.Id, out var view), $"{what}: a second camera draws");
+            check(graphics.Views.TryGet(second, out var view), $"{what}: a second camera draws");
             graphics.Device.ReadTexture(view.Texture, seen);
             var light = seen[(side / 2 * side + side / 2) * 4 + 1];
             check(on ? light > 100 : light < 40, $"{what}: a second camera sees the ceiling as {(on ? "bright" : "dark")} as it is ({light} of 255)");

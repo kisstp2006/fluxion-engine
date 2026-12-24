@@ -330,6 +330,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// probes and keeps none of its own. As the owner's <paramref name="secondEye"/> it also reads the owner's sky.</summary>
     internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner, bool secondEye = false)
     {
+        _graphics = graphics;
         _device = graphics.Device;
         var features = _device.Caps.Features;
         if ((features & (Features.Compute | Features.Indirect)) != (Features.Compute | Features.Indirect))
@@ -785,6 +786,42 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         get => _world ?? Source?.Invoke();
         set => _world = value;
     }
+
+    /// <summary>The camera the world is seen through in place of its own, from outside it; none, as it starts, is the
+    /// world's current camera.</summary>
+    public ViewCamera3D? Through { get; set; }
+
+    /// <summary>Draws <paramref name="world"/> as <paramref name="camera"/> sees it into <paramref name="target"/>, a picture
+    /// of <see cref="GraphicsDevice.ColorFormat"/>, for a tool's window to show; the world need not be the running state's.
+    /// What the renderer draws otherwise, and what is drawn over the game's own world, stay as they are. False where the world
+    /// has no 3D side.
+    /// <code>
+    /// using var renderer = new SceneRenderer3D(graphics, resources);
+    /// settings.ApplyTo(renderer);
+    /// if (!renderer.Settled) renderer.Render(world, camera, new RenderTarget(default, picture, width, height, Color4.Black));
+    /// </code></summary>
+    public bool Render(GameWorld world, ViewCamera3D camera, in RenderTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(camera);
+        var (drawn, through, into) = (_world, Through, _intoPicture);
+        (_world, Through, _intoPicture) = (world, camera, true);
+        try
+        {
+            return Draw(_graphics, target);
+        }
+        finally
+        {
+            (_world, Through, _intoPicture) = (drawn, through, into);
+        }
+    }
+
+    private readonly GraphicsDevice _graphics;
+    /// <summary>Whether the frame goes into a picture of <see cref="Render(GameWorld, ViewCamera3D, in RenderTarget)"/>, which
+    /// nothing else is drawn over.</summary>
+    private bool _intoPicture;
+    /// <summary>The world the last frame showed.</summary>
+    private GameWorld? _lastWorld;
 
     internal Func<GameWorld?>? Source { get; set; }
     internal GeometryPool Pool { get; }

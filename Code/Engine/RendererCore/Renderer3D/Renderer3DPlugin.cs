@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
@@ -18,21 +19,49 @@ public sealed class Renderer3DPlugin : GamePlugin;
 public sealed class Graphics3D : GameService
 {
     private readonly GameApplication _application;
+    private readonly RenderingSettings3D _settings;
+    private SceneRenderer3D? _renderer;
+    /// <summary>Whether the renderer was tried for, and whether the program runs its layers.</summary>
+    private bool _asked, _started;
 
     public Graphics3D(GameApplication application, RenderingSettings3D settings)
     {
-        _application = application;
+        (_application, _settings) = (application, settings);
         Resources3D.MakeKeepable(application.Resources);
         Pictures = new PictureFiles(application.Files);
         application.Resources.AddLoader(new PictureLoader(Pictures));
         application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
         if (application.Graphics is not { } graphics) return;
+        Pictures.ForArray = (graphics.Device.Caps.Features & Fluxion.Rhi.Features.Bindless) == 0;
+        if (!settings.MadeWhenAsked) Make(graphics);
+    }
+
+    /// <summary>The layer that draws the 3D world; null with no GPU that can. With <see cref="RenderingSettings3D.MadeWhenAsked"/>
+    /// it is made here, on the game's thread, the first time.</summary>
+    public SceneRenderer3D? Renderer
+    {
+        get
+        {
+            if (!_asked && _application.Graphics is { } graphics)
+            {
+                Make(graphics);
+                if (_started) Join();
+            }
+            return _renderer;
+        }
+    }
+
+    /// <summary>The renderer if it was made, for what only readies things for it.</summary>
+    public SceneRenderer3D? MadeRenderer => _renderer;
+
+    private void Make(GraphicsDevice graphics)
+    {
+        _asked = true;
         try
         {
-            Renderer = new SceneRenderer3D(graphics, application.Resources) { Source = () => _application.State?.World };
-            settings.ApplyTo(Renderer);
-            Pictures.ForArray = !Renderer.Materials.Bindless;
+            _renderer = new SceneRenderer3D(graphics, Resources) { Source = () => _application.State?.World };
+            _settings.ApplyTo(_renderer);
         }
         catch (NotSupportedException unsupported)
         {
@@ -40,8 +69,13 @@ public sealed class Graphics3D : GameService
         }
     }
 
-    /// <summary>The layer that draws the 3D world; null with no GPU that can.</summary>
-    public SceneRenderer3D? Renderer { get; }
+    /// <summary>The renderer draws the running state's world from the next frame on.</summary>
+    private void Join()
+    {
+        if (_renderer is null) return;
+        _application.Graphics!.AddLayer(_renderer);
+        _application.SceneReadiers.Add(_renderer);
+    }
 
     public ResourceManager Resources => _application.Resources;
 
@@ -57,9 +91,8 @@ public sealed class Graphics3D : GameService
 
     protected override void Start()
     {
-        if (Renderer is null) return;
-        _application.Graphics!.AddLayer(Renderer);
-        _application.SceneReadiers.Add(Renderer);
+        _started = true;
+        Join();
     }
 
     protected override void WorldMade(GameWorld world)
@@ -71,13 +104,14 @@ public sealed class Graphics3D : GameService
 
     protected override void Stop()
     {
-        if (Renderer is null) return;
-        _application.Graphics?.RemoveLayer(Renderer);
-        _application.SceneReadiers.Remove(Renderer);
+        _started = false;
+        if (_renderer is null) return;
+        _application.Graphics?.RemoveLayer(_renderer);
+        _application.SceneReadiers.Remove(_renderer);
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) Renderer?.Dispose();
+        if (disposing) _renderer?.Dispose();
     }
 }

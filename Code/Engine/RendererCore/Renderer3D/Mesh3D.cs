@@ -236,8 +236,8 @@ public sealed partial class Mesh3D
         (_meshlets, _meshletVertices, _meshletTriangles) = (meshlets, mesh.MeshletVertices.ToArray(), triangles);
     }
 
-    /// <summary>Where it is kept on the GPU; -1 until it is.</summary>
-    internal int GpuIndex { get; set; } = -1;
+    /// <summary>Where each renderer keeps it on the GPU.</summary>
+    internal GpuPlaces Places;
 
     /// <summary>Tells those who keep something for it that its last holder let it go.</summary>
     internal event Action<Mesh3D>? LetGo;

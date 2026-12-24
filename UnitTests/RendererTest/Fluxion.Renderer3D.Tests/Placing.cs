@@ -110,7 +110,7 @@ static class Placing
             var instance = thing.Get<MeshInstance3D>().Value;
             var right = slots.TryGetValue(thing.Id, out var slot) && scene.WorldAt(slot) == placed.Matrix
                 && scene.Instances[slot].Layers == (instance.Visible ? instance.RenderLayers : 0)
-                && scene.Instances[slot].Material == (thing.Has<Material3D>() ? (uint)stage.Resources.Get(thing.Get<Material3D>().Value.Material)!.GpuIndex : GpuConstants.NoMaterial);
+                && scene.Instances[slot].Material == (thing.Has<Material3D>() ? (uint)stage.Resources.Get(thing.Get<Material3D>().Value.Material)!.Places.In(stage.Renderer.Materials) : GpuConstants.NoMaterial);
             check(right, $"{when}: {thing} is placed as it stands");
         }
         check(slots.Count == drawn && scene.Taken == drawn, $"{when}: {drawn} are drawn, {slots.Count} have a slot");

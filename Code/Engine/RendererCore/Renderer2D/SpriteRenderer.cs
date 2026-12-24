@@ -103,8 +103,9 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private int _culled;
     private int _chunksDrawn, _chunksCulled;
 
-    private readonly Dictionary<EntityId, LaidText> _laid = [];
-    private readonly List<EntityId> _forgotten = [];
+    /// <summary>The labels laid out, of every world drawn: two worlds' labels may have one id.</summary>
+    private readonly Dictionary<Entity, LaidText> _laid = [];
+    private readonly List<Entity> _forgotten = [];
     private readonly Stack<LaidText> _spareLayouts = [];
     private ulong _frameNumber;
     private Entity _drawWorld;
@@ -134,18 +135,38 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     public SpriteRendererStats Stats { get; private set; }
 
     /// <summary>Finds the render texture named by a sprite's ViewTexture component.</summary>
-    public Func<EntityId, TextureId?>? ViewTextureOf { get; set; }
+    public Func<Entity, TextureId?>? ViewTextureOf { get; set; }
 
     public override void Render(GraphicsDevice graphics, in RenderTarget target)
     {
-        _frameNumber++;
         var world = _library.World;
-        _hasSeparateWorlds = false;
-        if (world is not null)
-            foreach (var chunk in world.Entities.Query<RenderView2D>())
-                if (!chunk.Entities.IsEmpty) { _hasSeparateWorlds = true; break; }
-        _drawWorld = Entity.None;
+        BeginMain(world);
         DrawWorld(world, target);
+    }
+
+    /// <summary>Draws <paramref name="world"/>, the running state's or any other the 2D renderer's plugin has readied, through
+    /// <paramref name="view"/> into <paramref name="target"/>, over the world's own background where it has one: a scene
+    /// looked at from elsewhere than its cameras.</summary>
+    public void Render(GameWorld world, in View2D view, in RenderTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        BeginMain(world);
+        DrawWorld(world, target, view);
+    }
+
+    /// <summary>The main world of <paramref name="world"/> is drawn next, without the separate ones in it.</summary>
+    private void BeginMain(GameWorld? world)
+    {
+        _frameNumber++;
+        _drawWorld = Entity.None;
+        _hasSeparateWorlds = world is not null && HasSeparateWorlds(world);
+    }
+
+    internal static bool HasSeparateWorlds(GameWorld world)
+    {
+        foreach (var chunk in world.Entities.Query<RenderView2D>())
+            if (!chunk.Entities.IsEmpty) return true;
+        return false;
     }
 
     /// <summary>Draws the contents belonging to a separate 2D world into a target.</summary>
@@ -161,16 +182,18 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     /// the walk up its parents is the cost of a sprite.</summary>
     private bool InDrawWorld(GameWorld world, EntityId entity) => World2DOwnership.Of(world.EntityOf(entity)) == _drawWorld;
 
-    private void DrawWorld(GameWorld? world, in RenderTarget target)
+    /// <summary>What <see cref="_drawWorld"/> holds of <paramref name="world"/>, through <paramref name="from"/> or its own
+    /// camera.</summary>
+    private void DrawWorld(GameWorld? world, in RenderTarget target, View2D? from = null)
     {
         var clear = target.Clear;
         _count = _culled = _chunksDrawn = _chunksCulled = 0;
         var time = 0f;
-        var view = View2D.Screen(target.Width, target.Height);
+        var view = from ?? View2D.Screen(target.Width, target.Height);
         if (world is not null && world.TryGetModule<Scene2D>(out var scene))
         {
             if (_drawWorld.IsNone && clear is not null && scene.ClearColor is { } own) clear = own;
-            view = scene.ViewOn(_drawWorld, target.Width, target.Height);
+            if (from is null) view = scene.ViewOn(_drawWorld, target.Width, target.Height);
             time = (float)world.Time.Elapsed;
             var transforms = world.ModuleOrAdd<Transforms2D>();
             var alpha = world.Time.Alpha;
@@ -210,7 +233,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 if (separate && !InDrawWorld(world, entities[row])) continue;
                 if (!sprite.Visible || sprite.Tint.A <= 0) continue;
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
-                var shown = views.IsEmpty ? sprite.Texture : ViewTextureOf?.Invoke(views[row].View) ?? sprite.Texture;
+                var shown = views.IsEmpty ? sprite.Texture : ViewTextureOf?.Invoke(world.EntityOf(views[row].View)) ?? sprite.Texture;
                 ref readonly var texture = ref textures.EntryOf(shown);
                 var size = sprite.SizeOn(texture.Width, texture.Height);
                 var width = size.X * placed.ScaleX;
@@ -327,11 +350,12 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 if (!transforms.TryResolve(entity, places[row], alpha, out var placed)) continue;
                 var fontIndex = label.Font.IsNone ? fonts.Default.Index : label.Font.Index;
                 if (fonts.FaceOf(label.Font) is not { } face) continue;
-                if (!_laid.TryGetValue(entity, out var laid))
+                var named = world.EntityOf(entity);
+                if (!_laid.TryGetValue(named, out var laid))
                 {
                     laid = _spareLayouts.Count > 0 ? _spareLayouts.Pop() : new LaidText();
                     laid.Hash = 0;
-                    _laid[entity] = laid;
+                    _laid[named] = laid;
                 }
                 laid.UsedAt = _frameNumber;
                 var hash = LaidText.HashOf(face, label, texts.VersionOf(entity));
@@ -400,7 +424,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
 
     /// <summary>Back to front: the layer, then the order, then the blend and the texture, each run of them kept in the
     /// order it was found.</summary>
-    private static UInt128 RankOf(short layer, float order, SpriteBlend blend, uint source)
+    internal static UInt128 RankOf(short layer, float order, SpriteBlend blend, uint source)
     {
         var biased = (uint)(ushort)layer ^ 0x8000u;
         var orderBits = BitConverter.SingleToUInt32Bits(order == 0 ? 0 : order);

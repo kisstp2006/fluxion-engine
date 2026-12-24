@@ -32,6 +32,8 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
     private readonly List<EntityId> _resting = [];
     private readonly List<EntityId> _gone = [];
     private GraphicsDevice? _graphics;
+    /// <summary>The world whose views these are.</summary>
+    private GameWorld? _world;
     private KeptPictures3D? _kept;
     private long _frame;
 
@@ -39,7 +41,9 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
 
     public void Render(GraphicsDevice graphics, GameWorld world)
     {
-        _graphics = graphics;
+        // The views of one world are not another's, though their entities have the same ids.
+        if (!ReferenceEquals(world, _world)) RemoveAll();
+        (_graphics, _world) = (graphics, world);
         _frame++;
         _asked.Clear();
         _resting.Clear();
@@ -65,7 +69,7 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             }
             if (view.Width != width || view.Height != height)
             {
-                graphics.Views.Forget(id);
+                graphics.Views.Forget(world.EntityOf(id));
                 DestroyPictures(graphics.Device, view);
                 (view.Shown, view.Drawn) = (MakePicture(graphics.Device, width, height), MakePicture(graphics.Device, width, height));
                 (view.Width, view.Height, view.HasPicture) = (width, height, false);
@@ -93,7 +97,7 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             if (view.DrawnFrame != _frame) continue;
             (view.Shown, view.Drawn) = (view.Drawn, view.Shown);
             view.HasPicture = true;
-            graphics.Views.Publish(id, view.Shown, view.Width, view.Height);
+            graphics.Views.Publish(_world!.EntityOf(id), view.Shown, view.Width, view.Height);
         }
     }
 
@@ -119,7 +123,7 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
     private void Remove(EntityId id)
     {
         var view = _views[id];
-        _graphics?.Views.Forget(id);
+        _graphics?.Views.Forget(_world!.EntityOf(id));
         if (_graphics is { } graphics)
         {
             DestroyPictures(graphics.Device, view);
@@ -129,11 +133,16 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         _views.Remove(id);
     }
 
-    public void Dispose()
+    private void RemoveAll()
     {
         _gone.Clear();
         _gone.AddRange(_views.Keys);
         foreach (var id in _gone) Remove(id);
+    }
+
+    public void Dispose()
+    {
+        RemoveAll();
         _kept?.Dispose();
     }
 }

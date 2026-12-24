@@ -12,7 +12,7 @@ namespace Fluxion.Plugins.UI;
 
 /// <summary>Renders the interfaces of separate 2D worlds before the main view.</summary>
 internal sealed class WorldInterfaces(
-    GameApplication application, GraphicsDevice graphics, InterfaceRenderer renderer, InterfaceAssets assets, SceneThemes themes) : IDisposable
+    GameApplication application, GraphicsDevice graphics, InterfaceRenderer renderer, InterfaceAssets assets, Func<SceneThemes> themes) : IDisposable
 {
     private sealed class Surface(Ui layout, ControlTree controls, Texture texture, uint width, uint height)
     {
@@ -29,30 +29,34 @@ internal sealed class WorldInterfaces(
 
     private readonly Dictionary<EntityId, Surface> _surfaces = [];
     /// <summary>The textures shown of views drawn elsewhere, by the entity that draws each.</summary>
-    private readonly Dictionary<EntityId, Texture> _views = [];
+    private readonly Dictionary<Entity, Texture> _views = [];
     /// <summary>The same, as sprites show them.</summary>
-    private readonly Dictionary<EntityId, (Texture Drawn, TextureId Sprite)> _spriteViews = [];
+    private readonly Dictionary<Entity, (Texture Drawn, TextureId Sprite)> _spriteViews = [];
     private readonly List<EntityId> _removed = [];
     private GameWorld? _world;
     private Graphics2D? _graphics2D;
     private EntityId _drawing;
 
-    /// <summary>The picture <paramref name="id"/> draws: a separate 2D world's, or that of anything else that publishes one,
-    /// such as a 3D camera with a picture of its own.</summary>
-    public InterfaceAssets.Picture? PictureOf(EntityId id)
+    /// <summary>The picture <paramref name="drawer"/> draws: a separate 2D world's, or that of anything else that publishes
+    /// one, such as a 3D camera with a picture of its own.</summary>
+    public InterfaceAssets.Picture? PictureOf(Entity drawer)
     {
-        if (_surfaces.TryGetValue(id, out var surface)) return assets.External(surface.Texture, surface.Width, surface.Height);
-        var drawn = graphics.Views.TryGet(id, out var view);
+        if (SurfaceOf(drawer) is { } surface) return assets.External(surface.Texture, surface.Width, surface.Height);
+        var drawn = graphics.Views.TryGet(drawer, out var view);
         // One drawn at a new size has a new texture.
-        if (_views.TryGetValue(id, out var before) && (!drawn || before != view.Texture))
+        if (_views.TryGetValue(drawer, out var before) && (!drawn || before != view.Texture))
         {
             assets.ForgetExternal(before);
-            _views.Remove(id);
+            _views.Remove(drawer);
         }
         if (!drawn) return null;
-        _views[id] = view.Texture;
+        _views[drawer] = view.Texture;
         return assets.External(view.Texture, view.Width, view.Height);
     }
+
+    /// <summary>The surface of a separate 2D world of the running state's; another world's entity of the same id has none.</summary>
+    private Surface? SurfaceOf(Entity drawer) =>
+        !drawer.IsNone && ReferenceEquals(drawer.World, _world) ? _surfaces.GetValueOrDefault(drawer.Id) : null;
 
     public Ui? LayoutOf(Entity entity)
     {
@@ -61,19 +65,19 @@ internal sealed class WorldInterfaces(
     }
 
     /// <summary>What a sprite shows of a separate 2D world, or of a 3D camera with a picture of its own.</summary>
-    private TextureId? SpritePicture(EntityId id)
+    private TextureId? SpritePicture(Entity drawer)
     {
-        if (_surfaces.TryGetValue(id, out var surface)) return id != _drawing && !surface.SpriteTexture.IsNone ? surface.SpriteTexture : null;
-        var drawn = graphics.Views.TryGet(id, out var view);
-        if (_spriteViews.TryGetValue(id, out var held))
+        if (SurfaceOf(drawer) is { } surface) return drawer.Id != _drawing && !surface.SpriteTexture.IsNone ? surface.SpriteTexture : null;
+        var drawn = graphics.Views.TryGet(drawer, out var view);
+        if (_spriteViews.TryGetValue(drawer, out var held))
         {
             if (drawn && held.Drawn == view.Texture) return held.Sprite;
             _graphics2D!.Textures.Release(held.Sprite);
-            _spriteViews.Remove(id);
+            _spriteViews.Remove(drawer);
         }
         if (!drawn) return null;
         var sprite = _graphics2D!.Textures.Attach(view.Texture, view.Width, view.Height);
-        _spriteViews[id] = (view.Texture, sprite);
+        _spriteViews[drawer] = (view.Texture, sprite);
         return sprite;
     }
 
@@ -131,7 +135,7 @@ internal sealed class WorldInterfaces(
                     var controls = new ControlTree(world) { ViewPicture = PictureOf, CanDraw = renderer.CanDraw };
                     surface = new Surface(layout, controls, MakeTexture(width, height), width, height);
                     _surfaces.Add(entity.Id, surface);
-                    graphics.Views.Publish(entity.Id, surface.Texture, width, height);
+                    graphics.Views.Publish(entity, surface.Texture, width, height);
                 }
                 else if (surface.Width != width || surface.Height != height)
                 {
@@ -142,7 +146,7 @@ internal sealed class WorldInterfaces(
                     graphics.Device.Destroy(surface.Texture);
                     surface.Texture = MakeTexture(width, height);
                     (surface.Width, surface.Height) = (width, height);
-                    graphics.Views.Publish(entity.Id, surface.Texture, width, height);
+                    graphics.Views.Publish(entity, surface.Texture, width, height);
                 }
                 if (_graphics2D is not null && (surface.SpriteTexture.IsNone || surface.Filter != component.Filter))
                 {
@@ -164,7 +168,7 @@ internal sealed class WorldInterfaces(
                     FeedPointer(world, entity, component, surface, screen);
                     surface.Layout.Begin(SurfaceSize(width, height));
                 }
-                surface.Controls.Draw(surface.Layout, new Vector2(width, height), 1, seconds, assets, themes, entity);
+                surface.Controls.Draw(surface.Layout, new Vector2(width, height), 1, seconds, assets, themes(), entity);
                 var commands = surface.Layout.End();
                 surface.Open = false;
                 assets.Upload();
@@ -230,25 +234,41 @@ internal sealed class WorldInterfaces(
         surface.Layout.Dispose();
         if (!surface.SpriteTexture.IsNone) _graphics2D?.Textures.Release(surface.SpriteTexture);
         assets.ForgetExternal(surface.Texture);
-        graphics.Views.Forget(id);
+        graphics.Views.Forget(_world!.EntityOf(id));
         graphics.Device.Destroy(surface.Texture);
         _surfaces.Remove(id);
     }
 
+    /// <summary>Lets go of what the running state's world drew; what is looked at beside it stays.</summary>
     private void Clear()
     {
         _removed.Clear();
         _removed.AddRange(_surfaces.Keys);
         foreach (var id in _removed) Remove(id);
-        foreach (var texture in _views.Values) assets.ForgetExternal(texture);
-        _views.Clear();
-        foreach (var (_, sprite) in _spriteViews.Values) _graphics2D?.Textures.Release(sprite);
-        _spriteViews.Clear();
+        if (_world is not null) Forget(_world);
+    }
+
+    /// <summary>The pictures of <paramref name="world"/>'s views are shown no more.</summary>
+    public void Forget(GameWorld world)
+    {
+        foreach (var (drawer, texture) in _views)
+        {
+            if (!ReferenceEquals(drawer.World, world)) continue;
+            assets.ForgetExternal(texture);
+            _views.Remove(drawer);
+        }
+        foreach (var (drawer, held) in _spriteViews)
+        {
+            if (!ReferenceEquals(drawer.World, world)) continue;
+            _graphics2D?.Textures.Release(held.Sprite);
+            _spriteViews.Remove(drawer);
+        }
     }
 
     public void Dispose()
     {
         Clear();
+        foreach (var (_, sprite) in _spriteViews.Values) _graphics2D?.Textures.Release(sprite);
         if (_graphics2D?.Renderer is { } sprites) sprites.ViewTextureOf = null;
     }
 }

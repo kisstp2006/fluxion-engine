@@ -31,12 +31,15 @@ public sealed class Graphics2D : GameService
         Fonts = new Fonts2D(device, application.Files);
         SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
+        Picker = new Picker2D(this);
         if (application.Graphics is { } graphics) Renderer = new SpriteRenderer(this, graphics);
     }
 
     public Textures2D Textures { get; }
     public Fonts2D Fonts { get; }
     public SpriteFramesLibrary SpriteFrames { get; }
+    /// <summary>What finds the things of any world under a point of its picture.</summary>
+    public Picker2D Picker { get; }
     /// <summary>What tile sets and the game's other assets are loaded through.</summary>
     public ResourceManager Resources => _application.Resources;
     /// <summary>The layer that draws the 2D world; null with no GPU.</summary>

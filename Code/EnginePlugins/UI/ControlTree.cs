@@ -36,7 +36,7 @@ internal sealed partial class ControlTree
     private SceneThemes? _themes;
     private float _scale;
     private Entity _worldRoot;
-    internal Func<EntityId, InterfaceAssets.Picture?>? ViewPicture;
+    internal Func<Entity, InterfaceAssets.Picture?>? ViewPicture;
     /// <summary>Whether a control's own shader can be drawn; none where nothing is drawn.</summary>
     internal Func<CanvasShader, bool>? CanDraw;
     private readonly List<ShadedControl> _shaded = [];
@@ -53,6 +53,9 @@ internal sealed partial class ControlTree
 
     /// <summary>The controls the last <see cref="Draw"/> left to their own shaders, which its custom commands name.</summary>
     public ReadOnlySpan<ShadedControl> Shaded => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_shaded);
+
+    /// <summary>The controls the last <see cref="Draw"/> drew, each before those that hang from it.</summary>
+    public IReadOnlyList<Entity> Shown => _last;
 
     /// <summary>Whether a control shown on the screen itself has a shader that reads what is under it.</summary>
     public bool ReadsScreen(ResourceManager resources)
@@ -486,7 +489,7 @@ internal sealed partial class ControlTree
     private unsafe InterfaceAssets.Picture? ApplyPicture(Entity entity, ref Declaration declaration, UiImage* image, NineSlice* slice)
     {
         if (_assets is null) return null;
-        var view = entity.TryGet<ViewTexture>(out var source) ? ViewPicture?.Invoke(source.Value.View) : null;
+        var view = entity.TryGet<ViewTexture>(out var source) ? ViewPicture?.Invoke(_world.EntityOf(source.Value.View)) : null;
         if (entity.TryGet<TextureRect>(out var rect) && (view ?? _assets.LoadPicture(_text.Get(entity.Id, ControlTexts.Member.Texture))) is { } picture)
         {
             *image = MakeImage(picture, rect.Value.Region, rect.Value.Tint);

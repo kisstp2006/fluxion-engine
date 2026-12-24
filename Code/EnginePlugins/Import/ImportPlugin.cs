@@ -98,7 +98,7 @@ public sealed class ModelImports : GameService
         _drawn = application.Plugins.IsEnabled(Renderer3DPluginId);
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
         _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn,
-            _drawn ? application.Plugins.Service<Graphics3D>().Renderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null));
+            _drawn ? application.Plugins.Service<Graphics3D>().MadeRenderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null));
         foreach (var extension in ModelImporter.Extensions)
         {
             _resources.AddWhole(extension, path => _resources.Load<ModelResource>(path));

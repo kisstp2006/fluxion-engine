@@ -238,6 +238,7 @@ internal sealed class ProbeRenderer3D : IDisposable
             }
             else _gathering = slot;
         }
+        CapturingOnce = worked && !AnyRealtime();
         _idleFrames = worked ? 0 : _idleFrames + 1;
         // With nothing left to capture the second renderer, with its buffers, is let go of; the next capture makes it again.
         if (_capture is not null && (_found.Count == 0 || _idleFrames > IdleFramesBeforeRelease && !AnyRealtime()))
@@ -266,6 +267,9 @@ internal sealed class ProbeRenderer3D : IDisposable
         }
         return null;
     }
+
+    /// <summary>Whether probes that are captured once are still being so; those of each frame never come to an end.</summary>
+    internal bool CapturingOnce { get; private set; }
 
     private void DrawFace(GraphicsDevice graphics, GameWorld world, in Found found, Slot slot)
     {
