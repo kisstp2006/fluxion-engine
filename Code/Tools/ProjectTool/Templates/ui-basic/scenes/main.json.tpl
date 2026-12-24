@@ -6,7 +6,17 @@
       "Control": {"theme": "{{Asset:Assets/Theme.json}}", "type_variation": "Backdrop"},
       "CanvasLayer": {},
       "CenterContainer": {},
-      "PanelContainer": {}
+      "PanelContainer": {},
+      "scripts": [
+        {
+          "type": "{{Namespace}}.ReadingPage",
+          "Size": "3bfd701a-e4be-47a2-ae0c-3a4716919b97",
+          "SizeLabel": "9ca44bcb-02d4-439a-a0a0-3d599e654844",
+          "Dark": "96d0fe3b-7e66-4878-adf3-d025bc6b94a5",
+          "Paper": "5c3c2808-1633-4c9b-a59d-ce66c6e79a76",
+          "Excerpt": "dd2b5ff2-17aa-40e4-a09a-06bbb32990cb"
+        }
+      ]
     },
     {
       "name": "Card", "uuid": "43cfe1cb-6f44-477e-abed-fbbe36345f09",
@@ -52,28 +62,31 @@
       "name": "SizeLabel", "uuid": "9ca44bcb-02d4-439a-a0a0-3d599e654844",
       "parent": "43cfe1cb-6f44-477e-abed-fbbe36345f09",
       "Control": {"type_variation": "Body"},
-      "Label": {"text": "Text size"}
+      "Label": {"text": "Text size    20 px"}
     },
     {
       "name": "Size", "uuid": "3bfd701a-e4be-47a2-ae0c-3a4716919b97",
       "parent": "43cfe1cb-6f44-477e-abed-fbbe36345f09",
       "Control": {"width": {"mode": "grow"}, "height": {"mode": "fixed", "value": 20}},
       "Slider": {"min": 14, "max": 26, "step": 1, "value": 20},
-      "Focus": {}
+      "Focus": {},
+      "connections": [ { "on": "Slider.ValueChanged", "to": "234fdf3a-e10e-4822-abdf-4a48e0605d47", "call": "{{Namespace}}.ReadingPage.ShowSize", "with": { "size": { "from": "Value" } } } ]
     },
     {
       "name": "Dark", "uuid": "96d0fe3b-7e66-4878-adf3-d025bc6b94a5",
       "parent": "43cfe1cb-6f44-477e-abed-fbbe36345f09",
       "Control": {"width": {"mode": "grow"}, "height": {"mode": "fixed", "value": 40}},
       "CheckBox": {"text": "Dark paper", "checked": false},
-      "Focus": {}
+      "Focus": {},
+      "connections": [ { "on": "Button.Toggled", "to": "234fdf3a-e10e-4822-abdf-4a48e0605d47", "call": "{{Namespace}}.ReadingPage.ShowDark", "with": { "dark": { "from": "Checked" } } } ]
     },
     {
       "name": "Reset", "uuid": "e9408104-9265-4fb7-afd0-88dbaa810743",
       "parent": "43cfe1cb-6f44-477e-abed-fbbe36345f09",
       "Control": {"width": {"mode": "grow"}, "height": {"mode": "fixed", "value": 44}, "type_variation": "Primary"},
       "Button": {"text": "Restore defaults"},
-      "Focus": {}
+      "Focus": {},
+      "connections": [ { "on": "Button.Pressed", "to": "234fdf3a-e10e-4822-abdf-4a48e0605d47", "call": "{{Namespace}}.ReadingPage.Reset" } ]
     }
   ]
 }
