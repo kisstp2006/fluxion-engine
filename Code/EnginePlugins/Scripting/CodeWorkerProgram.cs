@@ -93,12 +93,24 @@ public static partial class CodeWorkerProgram
                 var asked = Volatile.Read(ref _asked);
                 if (_code.Look() && _code.Id != start.Leave && !Follow()) return EngineChanged;
                 if (asked != _settled) Say(new(WorkerSays.Settled) { Settle = _settled = asked });
-                // Ready for the next save, which is then as quick as those after it.
-                if (_code.IsCold) _code.Compile();
+                if (_code.IsCold) WarmUp();
                 GC.Collect();
                 if (asked != Volatile.Read(ref _asked)) continue;
                 _look.WaitOne();
                 while (Volatile.Read(ref _asked) == asked && Stopwatch.GetElapsedTime(Volatile.Read(ref _changedAt)) < Quiet) Thread.Sleep(Quiet / 4);
+            }
+        }
+
+        /// <summary>Makes the next save as quick as those after it.</summary>
+        private void WarmUp()
+        {
+            try
+            {
+                _code.Compile();
+            }
+            catch (IOException)
+            {
+                // The files are being written: they are looked at again as that ends.
             }
         }
 
