@@ -32,6 +32,10 @@ static class UseTests
         Expect.True(Told(uses).SequenceEqual(["Room connections/0/to", "Room connections/0/with/a~1b", "Room changes/0/scripts/0/uuid", "Room changes/0/Follow/target", "Lamp scripts/0/Target"]),
             "a connection's, and what is changed in a part, but not which part that is: " + string.Join(", ", Told(uses)));
         foreach (var use in uses) Expect.Equal(file.Find(use.Entity)!.Json(use.Path), $"\"{use.Named}\"", "the path leads to it");
+        // Another thread is given the text as it was, while the scene goes on being changed.
+        var (room, text) = (file.Find(new(Room))!, file.Find(new(Room))!.Object);
+        using (var edit = file.Edit("on")) edit.Remove(new(Room), "connections");
+        Expect.True(SceneUse.In(room.Key, text).SequenceEqual(uses.Where(use => use.Entity == room.Key)), "from a text of before: " + string.Join(", ", Told(SceneUse.In(room.Key, text))));
         Expect.True(file.UsesOf(uuid => file.Find(uuid) is null).Count == 0, "nothing is missing");
         file.History.Undo();
         Expect.Equal(file.UsesOf(new HashSet<Guid> { new(Ball) }).Count, 1, "after an undo too");

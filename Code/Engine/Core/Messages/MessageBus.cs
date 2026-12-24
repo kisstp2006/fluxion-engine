@@ -10,7 +10,7 @@ public delegate void MessageHandler<TMessage>(Entity entity, in TMessage message
 /// <summary>Typed messages about entities: a hit taken, a trigger entered, a timer run out. Components tell each
 /// other what happened instead of calling each other, and a component's signals are such messages, declared inside it:
 /// <c>Timer.Timeout</c>, <c>Area2D.BodyEntered</c>. A message is held until the end of the system or engine pass that
-/// sent it, then handed to every handler of its type and then to the connections of the entity it is about; what a
+/// sent it, then handed to every handler of its type and then to the connections of the entity it is about, a scene's last; what a
 /// handler sends is delivered in the same round, so everything a system set off is heard before the next one runs.
 /// Nothing is allocated once a type's queue has grown to what a frame sends.</summary>
 public sealed class MessageBus
@@ -37,6 +37,8 @@ public sealed class MessageBus
         public MessageHandler<TMessage>[] Handlers = [];
         /// <summary>Each connected entity's own handlers, replaced the same way.</summary>
         public readonly Dictionary<EntityId, MessageHandler<TMessage>[]> Connections = [];
+        /// <summary>Those called after the others, however early they were connected: what a scene connects.</summary>
+        public readonly Dictionary<EntityId, MessageHandler<TMessage>[]> LastConnections = [];
         private readonly MessageBus _owner;
         private (EntityId Target, TMessage Message)[] _queued = new (EntityId, TMessage)[InitialCapacity];
         private (EntityId Target, TMessage Message)[] _delivering = new (EntityId, TMessage)[InitialCapacity];
@@ -61,21 +63,28 @@ public sealed class MessageBus
             foreach (var handler in Handlers)
                 for (var position = 0; position < count; position++)
                     handler(new Entity(world, _delivering[position].Target), in _delivering[position].Message);
-            if (Connections.Count != 0)
+            if (Connections.Count + LastConnections.Count != 0)
                 for (var position = 0; position < count; position++)
                 {
                     ref readonly var queued = ref _delivering[position];
-                    if (!Connections.TryGetValue(queued.Target, out var connected)) continue;
-                    foreach (var handler in connected) handler(new Entity(world, queued.Target), in queued.Message);
+                    // Both are asked first: a handler may let the entity go, and with it all its connections.
+                    var connected = Connections.GetValueOrDefault(queued.Target);
+                    var last = LastConnections.GetValueOrDefault(queued.Target);
+                    if (connected is not null) foreach (var handler in connected) handler(new Entity(world, queued.Target), in queued.Message);
+                    if (last is not null) foreach (var handler in last) handler(new Entity(world, queued.Target), in queued.Message);
                 }
             Array.Clear(_delivering, 0, count);
         }
 
         public override void Clear() => _queuedCount = 0;
 
-        public override void Forget(EntityId entity) => Connections.Remove(entity);
+        public override void Forget(EntityId entity)
+        {
+            Connections.Remove(entity);
+            LastConnections.Remove(entity);
+        }
 
-        /// <summary>The handlers of a reload's older code made the newer's; a channel of an older message type
+        /// <summary>The handlers of a reload's older code made the newer's, but for a scene's, which are connected anew; a channel of an older message type
         /// moves to the newer type's, its waiting messages let go.</summary>
         [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
         [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
@@ -148,20 +157,37 @@ public sealed class MessageBus
     /// the handlers of every message: until it is disconnected, or the entity dies through the world's tree.</summary>
     public void Connect<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
     {
-        ArgumentNullException.ThrowIfNull(handler);
         var channel = ChannelOf<TMessage>();
-        if (channel.Connections.Count == 0 && !_connected.Contains(channel)) _connected.Add(channel);
-        channel.Connections[entity] = channel.Connections.TryGetValue(entity, out var connected) ? [.. connected, handler] : [handler];
+        Add(channel, channel.Connections, entity, handler);
     }
 
-    public bool Disconnect<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
+    /// <summary>As <see cref="Connect"/>, called after all that is connected so.</summary>
+    internal void ConnectLast<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
     {
         var channel = ChannelOf<TMessage>();
-        if (!channel.Connections.TryGetValue(entity, out var connected)) return false;
+        Add(channel, channel.LastConnections, entity, handler);
+    }
+
+    public bool Disconnect<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct =>
+        Remove(ChannelOf<TMessage>().Connections, entity, handler);
+
+    internal bool DisconnectLast<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct =>
+        Remove(ChannelOf<TMessage>().LastConnections, entity, handler);
+
+    private void Add<TMessage>(Channel channel, Dictionary<EntityId, MessageHandler<TMessage>[]> connections, EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        if (connections.Count == 0 && !_connected.Contains(channel)) _connected.Add(channel);
+        connections[entity] = connections.TryGetValue(entity, out var connected) ? [.. connected, handler] : [handler];
+    }
+
+    private static bool Remove<TMessage>(Dictionary<EntityId, MessageHandler<TMessage>[]> connections, EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
+    {
+        if (!connections.TryGetValue(entity, out var connected)) return false;
         var at = Array.IndexOf(connected, handler);
         if (at < 0) return false;
-        if (connected.Length == 1) channel.Connections.Remove(entity);
-        else channel.Connections[entity] = [.. connected.AsSpan(0, at), .. connected.AsSpan(at + 1)];
+        if (connected.Length == 1) connections.Remove(entity);
+        else connections[entity] = [.. connected.AsSpan(0, at), .. connected.AsSpan(at + 1)];
         return true;
     }
 

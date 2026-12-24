@@ -302,6 +302,8 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
         var (count, start) = (items.All.Count, items.EndBefore(index));
         var gap = text[start..items.StartOf(index)];
         var separator = SeparatorAt(text, items, index);
+        // The comment at the end of a line stays with what it is about, and would go with a new item that came before it.
+        if (!SceneGaps.HasLineBreak(separator) && SceneGaps.NotesBehind(gap).Length > 0) separator = [.. _newLine, .. IndentAt(text, start)];
         var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, index < count);
         if (gap.IsEmpty && count == 0) after = [(byte)' '];
         var indent = SceneGaps.HasLineBreak(separator) ? SceneGaps.IndentOf(separator) : IndentAt(text, start);
@@ -324,6 +326,8 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
     private static byte[] SeparatorAt(ReadOnlySpan<byte> text, SceneItems items, int index)
     {
         if (items.All.Count == 0) return [(byte)' '];
+        // Between two that share a line it stands on that line too.
+        if (index > 0 && index < items.All.Count && text[items.EndBefore(index)..items.StartOf(index)] is var gap && !SceneGaps.HasLineBreak(gap)) return SceneGaps.SeparatorOf(gap);
         var neighbour = NeighbourOf(items, index);
         return SceneGaps.SeparatorOf(text[items.EndBefore(neighbour)..items.StartOf(neighbour)]);
     }

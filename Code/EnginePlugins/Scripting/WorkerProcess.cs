@@ -35,15 +35,8 @@ internal sealed class WorkerProcess : IDisposable
         };
         foreach (var argument in (string[])[tool, CodeWorkerProgram.Command, root]) start.ArgumentList.Add(argument);
         _program = Process.Start(start) ?? throw new IOException("dotnet did not start");
-        try
-        {
-            // The builds it starts take after it: none of them holds up the window of the tool that asked.
-            _program.PriorityClass = ProcessPriorityClass.BelowNormal;
-        }
-        catch (Exception ended) when (ended is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            // It has ended already, which is seen as it is heard.
-        }
+        // It ends as its input does too, but in the middle of a build a busy computer takes long to let it know.
+        EndsWithUs.Take(_program);
         _program.ErrorDataReceived += (_, said) => HearError(said.Data);
         _program.BeginErrorReadLine();
     }
@@ -72,7 +65,8 @@ internal sealed class WorkerProcess : IDisposable
     }
 
     /// <summary>Gives <paramref name="heard"/> each line until the program ends, or ends it when the game's code in it does
-    /// not go on: a script's constructor for <paramref name="patience"/>, the loading for longer.</summary>
+    /// not go on: a script's constructor for <paramref name="patience"/>, the loading for longer. Time in which a busy computer let
+    /// the program do nothing is no fault of the code, so only what it worked counts, or a time that is long for any computer.</summary>
     public Ending Hear(TimeSpan patience, Action<WorkerLine> heard)
     {
         // Loading takes the engine's modules and the game's initializers: longer than one script.
@@ -81,15 +75,16 @@ internal sealed class WorkerProcess : IDisposable
         while (true)
         {
             var line = _program.StandardOutput.ReadLineAsync();
+            var before = Worked();
             var wait = last switch
             {
                 { Says: WorkerSays.Making, Name: not null } => patience,
                 { Says: WorkerSays.Loading } => patience * LoadingPatience,
                 _ => Timeout.InfiniteTimeSpan,
             };
-            if (!line.Wait(wait))
+            if (!line.Wait(wait) && !GoesOnLater(line, before + wait, patience))
             {
-                _program.Kill();
+                Kill();
                 _program.WaitForExit();
                 return new(last, Hung: true, 0);
             }
@@ -100,6 +95,31 @@ internal sealed class WorkerProcess : IDisposable
         }
         _program.WaitForExit();
         return new(last, Hung: false, _program.ExitCode);
+    }
+
+    /// <summary>Waits on for a program that had no answer in time, while it has not worked for that long.</summary>
+    /// <returns>Whether it answered.</returns>
+    private bool GoesOnLater(Task<string?> line, TimeSpan mostWorked, TimeSpan patience)
+    {
+        const int Longer = 5, Looks = 4;
+        for (var waited = Stopwatch.StartNew(); waited.Elapsed < patience * Longer && Worked() < mostWorked;)
+            if (line.Wait(patience / Looks)) return true;
+        return line.IsCompleted;
+    }
+
+    /// <summary>The time processors have worked for it.</summary>
+    private TimeSpan Worked()
+    {
+        try
+        {
+            _program.Refresh();
+            return _program.TotalProcessorTime;
+        }
+        catch (InvalidOperationException)
+        {
+            // It ended, and its last line comes at once.
+            return TimeSpan.Zero;
+        }
     }
 
     /// <summary>A line of the program's, or null for what the game's code printed past it.</summary>
@@ -128,7 +148,18 @@ internal sealed class WorkerProcess : IDisposable
         }
     }
 
-    public void Kill() => _program.Kill();
+    /// <summary>Ends it with all that it started: a build of its own would else go on and hold the game's files.</summary>
+    public void Kill()
+    {
+        try
+        {
+            _program.Kill(entireProcessTree: true);
+        }
+        catch (AggregateException)
+        {
+            // One of them ended by itself meanwhile, or is ended with the build it belongs to.
+        }
+    }
 
     public void Dispose() => _program.Dispose();
 }

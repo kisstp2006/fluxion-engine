@@ -32,10 +32,10 @@ public sealed class WorkInTurns : IDisposable
     public bool Finished { get; private set; }
 
     /// <summary>Goes on with the work for about <paramref name="time"/>, or to its end for <see cref="Timeout.InfiniteTimeSpan"/>:
-    /// true once it is done. Throws what the work threw.</summary>
+    /// true once it is done. Throws what the work threw, each time it is asked.</summary>
     public bool Continue(TimeSpan time)
     {
-        if (Finished) return true;
+        if (Finished) return DoneOrThrown();
         _until = time == Timeout.InfiniteTimeSpan ? long.MaxValue : Environment.TickCount64 + (long)time.TotalMilliseconds;
         if (_thread is null)
         {
@@ -46,6 +46,11 @@ public sealed class WorkInTurns : IDisposable
         _paused.Wait();
         if (!Finished) return false;
         _thread.Join();
+        return DoneOrThrown();
+    }
+
+    private bool DoneOrThrown()
+    {
         _fault?.Throw();
         return true;
     }

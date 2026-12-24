@@ -69,11 +69,13 @@ public static partial class ProjectBuild
     /// without compiling them, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
     /// or writes. The engine's projects are built as in any build, in the configuration the game is
     /// played in: an engine that is built already is not built once more. It ends with this program, and its compiler serves
-    /// no other build, which would lose it then. Gives what it said.</summary>
+    /// no other build, which would lose it then. It builds one project after the other in one program: MSBuild else starts
+    /// one for each processor, which takes longer than so few projects do. It has the priority of any program: with a lower
+    /// one a busy computer never comes to it. Gives what it said.</summary>
     internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) WriteInputs(string project, string codeFolder)
     {
         var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
-        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, "-t:Compile", "-p:Configuration=Release", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
+        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, "-t:Compile", "-p:Configuration=Release", "-nodeReuse:false", "-m:1", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
         return (Read(project, output, succeeded).Diagnostics, succeeded);
     }
 

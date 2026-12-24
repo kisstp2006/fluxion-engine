@@ -6,7 +6,7 @@ namespace Fluxion.Assets;
 /// <summary>A file of the project.</summary>
 /// <param name="Path">From the project's folder, <c>art/hero.png</c>.</param>
 /// <param name="Id">None for one that has no <c>.uid</c> file, as code.</param>
-/// <param name="Content">A number made from all its bytes; zero for a file that is no text, which is not read.</param>
+/// <param name="Content">A number made from all its bytes; zero for a file that is no text, of which only pieces are read.</param>
 public sealed record IndexedFile(string Path, AssetId Id, long Size, DateTime Changed, UInt128 Content);
 
 /// <summary>A file that names an asset. What a <c>.import</c> file names, the asset beside it uses.</summary>

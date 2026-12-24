@@ -114,7 +114,12 @@ public sealed record CodePlace(string File, int Line);
 public sealed record MessageDescription(string Name, string? Doc, IReadOnlyList<FieldDescription> Fields);
 
 /// <summary>A method a connection calls. A parameter without a default has to be given.</summary>
-public sealed record MethodDescription(string Name, string? Doc, IReadOnlyList<FieldDescription> Parameters);
+public sealed record MethodDescription(string Name, string? Doc, IReadOnlyList<FieldDescription> Parameters)
+{
+    /// <summary>It is a method of the engine that gives something back, as <c>FindByName</c>: a connection may call it and has nothing
+    /// of it, so a tool does not offer it.</summary>
+    public bool GivesBack { get; init; }
+}
 
 /// <summary>The settings files of a kind are imported by.</summary>
 /// <param name="Kind">As <c>picture</c>.</param>
