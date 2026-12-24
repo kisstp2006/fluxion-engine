@@ -15,6 +15,7 @@
     {
       "uuid": "968343fb-728b-47b9-afe5-098b10e767c7",
       "name": "Square",
+      "groups": ["player"],
       "scripts": [ { "type": "{{Namespace}}.Mover", "Camera": "a3f92cfd-4280-4908-97c9-11852b4c3c5d" } ],
       "Sprite": { "width": 56, "height": 56 },
       "Transform2D": { "x": 480, "y": 270 }
