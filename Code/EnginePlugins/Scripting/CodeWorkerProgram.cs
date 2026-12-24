@@ -114,8 +114,13 @@ public static partial class CodeWorkerProgram
                 }
                 if (told.Program != _programAsked)
                 {
-                    if (WantsProgram() && !Follow()) return EngineChanged;
-                    Say(new(WorkerSays.Program) { Settle = _programAsked = told.Program, Name = ProgramNow() });
+                    var program = ProgramNow();
+                    if (program is null && WantsProgram())
+                    {
+                        if (!Follow()) return EngineChanged;
+                        program = ProgramNow();
+                    }
+                    Say(new(WorkerSays.Program) { Settle = _programAsked = told.Program, Name = program });
                 }
                 if (told.Settle != _settled) Say(new(WorkerSays.Settled) { Settle = _settled = told.Settle });
                 if (_code.IsCold) WarmUp();
@@ -126,7 +131,7 @@ public static partial class CodeWorkerProgram
             }
         }
 
-        /// <summary>Whether the code is good, and its program is to be built anew.</summary>
+        /// <summary>Whether the code is good, and its program, which is not whole, is to be built anew.</summary>
         private bool WantsProgram() => _isCompiled && !_isUnread && Asked(_code.WantsProgram);
 
         private string? ProgramNow() => _isCompiled && !_isUnread ? Asked(_code.Program) : null;
