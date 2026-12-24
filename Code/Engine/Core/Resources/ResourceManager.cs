@@ -27,7 +27,7 @@ public sealed record ProjectAsset(AssetId Id, string Path, IReadOnlyList<Type> K
 /// </code>
 /// A resource is let go when the last who loaded it calls <see cref="Release{T}"/>; its handles then find nothing.
 /// Only the game's thread calls it.</summary>
-public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManager>
+public sealed partial class ResourceManager : IDisposable, IScriptCurrent<ResourceManager>
 {
     private const double DefaultBudgetMilliseconds = 2;
     private const int InitialSlots = 16;
@@ -348,23 +348,24 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     /// the application.</summary>
     public void Update()
     {
-        if (_decoded.IsEmpty) return;
-        var started = Stopwatch.GetTimestamp();
-        var budget = (long)(FinishBudget.TotalSeconds * Stopwatch.Frequency);
+        if (_decoded.IsEmpty && _reloading == 0) return;
+        var until = Stopwatch.GetTimestamp() + (long)(FinishBudget.TotalSeconds * Stopwatch.Frequency);
         while (_decoded.TryDequeue(out var decoding))
         {
             decoding.Finish();
-            if (Stopwatch.GetTimestamp() - started >= budget) return;
+            if (Stopwatch.GetTimestamp() >= until) break;
         }
+        if (_reloading > 0) TakeReloads(until);
     }
 
-    /// <summary>Waits for every background load and makes it: for a loading screen with nothing else to do.</summary>
+    /// <summary>Waits for every background load, and for every file read again, and makes it: for a loading screen with nothing else to do.</summary>
     public void FinishAll()
     {
         var spin = new SpinWait();
-        while (_pending > 0)
+        while (_pending > 0 || _reloading > 0)
         {
             if (_decoded.TryDequeue(out var decoding)) decoding.Finish();
+            else if (_taking is not null || !_reread.IsEmpty || !_followers.IsEmpty) TakeReloads(long.MaxValue);
             else spin.SpinOnce();
         }
     }
@@ -439,7 +440,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         }
     }
 
-    private abstract class Store
+    private abstract partial class Store
     {
         internal abstract void ReleaseAll();
 
@@ -450,7 +451,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         internal abstract (int Slot, Store Made)? SwapCode(Scripting.CodeReload reload);
     }
 
-    private sealed class Store<T>(ResourceLoader<T> loader) : Store where T : class
+    private sealed partial class Store<T>(ResourceLoader<T> loader) : Store where T : class
     {
         internal struct Entry
         {
@@ -461,6 +462,10 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             /// <summary>Moves on each time the slot is let go, never to 0.</summary>
             public uint Generation;
             public int Holders;
+            /// <summary>How many times its file was asked to be read again.</summary>
+            public int Reloads;
+            /// <summary>Which of those readings it is of now.</summary>
+            public int Reload;
             public ResourceState State;
             /// <summary>What reads it in the background, until it is made.</summary>
             public Decoding? Decoding;
