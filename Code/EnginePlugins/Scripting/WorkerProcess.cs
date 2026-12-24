@@ -35,6 +35,15 @@ internal sealed class WorkerProcess : IDisposable
         };
         foreach (var argument in (string[])[tool, CodeWorkerProgram.Command, root]) start.ArgumentList.Add(argument);
         _program = Process.Start(start) ?? throw new IOException("dotnet did not start");
+        try
+        {
+            // The builds it starts take after it: none of them holds up the window of the tool that asked.
+            _program.PriorityClass = ProcessPriorityClass.BelowNormal;
+        }
+        catch (Exception ended) when (ended is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It has ended already, which is seen as it is heard.
+        }
         _program.ErrorDataReceived += (_, said) => HearError(said.Data);
         _program.BeginErrorReadLine();
     }
