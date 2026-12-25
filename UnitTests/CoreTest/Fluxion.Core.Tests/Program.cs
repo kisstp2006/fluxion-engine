@@ -395,6 +395,7 @@ internal static partial class Program
         NewProjects();
         OlderProjectsForIdes();
         PluginsForProjects();
+        StarterOfAnother();
         GraphicsCaptured();
         FlatLayersApart();
         ProjectObeyed();
