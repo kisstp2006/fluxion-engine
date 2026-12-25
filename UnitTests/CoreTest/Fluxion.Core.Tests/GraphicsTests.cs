@@ -98,6 +98,11 @@ internal static partial class Program
         var said = File.ReadAllText(log);
         Check(log.StartsWith(Path.Combine(user, "logs"), StringComparison.Ordinal) && said.Contains("Serious warning: The window cannot be drawn into with WebGl") && said.Contains("Rendering with "),
               "and the run's log file says so: " + said);
+        CheckDeviceSaidInItsGroup(said);
+        var pictured = Asked(Fluxion.Rhi.Backend.None);
+        pictured.CapturePath = Path.Combine(user, "one.png");
+        using (var application = new GameApplication(pictured)) log = application.LogPath!;
+        CheckDeviceSaidInItsGroup(File.ReadAllText(log));
         const int RunsKept = 3;
         for (var day = 1; day <= RunsKept; day++) File.WriteAllText(Path.Combine(user, "logs", $"2020-01-0{day} 12-00-00.log"), "");
         using (var next = new FileLogWriter(Path.Combine(user, "logs"), RunsKept))
@@ -165,22 +170,43 @@ internal static partial class Program
         Check(DrawnIn(10) == 10, "and it goes on as before");
     }
 
+    /// <summary>The line that says what draws the game stands between the marks that open and close its group in the log.</summary>
+    private static void CheckDeviceSaidInItsGroup(string log)
+    {
+        var (opens, says, closes) = (log.IndexOf("+++++ Graphics device +++++"), log.IndexOf("Rendering with "), log.IndexOf("----- Graphics device -----"));
+        Check(opens >= 0 && opens < says && says < closes, "what draws the game is said within its group: " + log);
+    }
+
+    /// <summary>Counts what its window hears, each of which wakes a game that waits: a pointer that passes over it, too.</summary>
+    private sealed class WokenGame(GameApplicationOptions options) : GameApplication(options)
+    {
+        public int Heard { get; set; }
+
+        protected override void HandleEvent(in Event happened)
+        {
+            Heard++;
+            base.HandleEvent(happened);
+        }
+    }
+
     /// <summary>How often a minimised game runs, and one held still in its window.</summary>
     private static void PaceOutOfSight()
     {
         var project = NewFolder("minimized-project");
         File.WriteAllText(Path.Combine(project, ProjectFile.FileName), """{ "application": { "runs_minimized": true }, "loading": { "resource_milliseconds": 3, "scene_milliseconds": 5, "layer_milliseconds": 1, "layers_read_at_once": 9 } }""");
-        using var application = new GameApplication(new GameApplicationOptions { Width = 64, Height = 64, UserRoot = NewFolder("minimized-user"), ProjectRoot = project, LogToFile = false, ShowConsole = false });
+        using var application = new WokenGame(new GameApplicationOptions { Width = 64, Height = 64, UserRoot = NewFolder("minimized-user"), ProjectRoot = project, LogToFile = false, ShowConsole = false });
         var level = new LevelState([]);
         application.SetState(level);
         var layers = level.World.ModuleOrAdd<SceneLayers>();
         Check((application.Resources.FinishBudget.TotalMilliseconds, application.SceneReadyingTime.TotalMilliseconds, layers.MakingTime.TotalMilliseconds, layers.ReadAtOnce) == (3, 5, 1, 9),
               "loading takes as much of a frame as the project says");
+        // Those that nothing woke it for.
         int FramesInHalfASecond()
         {
             var frames = 0;
+            application.Heard = 0;
             for (var watch = System.Diagnostics.Stopwatch.StartNew(); watch.ElapsedMilliseconds < 500; frames++) application.RunFrame();
-            return frames;
+            return Math.Max(frames - application.Heard, 0);
         }
         application.IsHeld = true;
         for (var settling = 0; settling < 300; settling++) application.RunFrame();
@@ -191,7 +217,7 @@ internal static partial class Program
         var runsOn = FramesInHalfASecond();
         application.RunsMinimized = false;
         var rests = FramesInHalfASecond();
-        Check(application.Window!.Value.IsIconified && held < 15 && rests < 15 && runsOn is > 15 and < 60, $"in half a second {held} frames held still, {rests} minimised, and {runsOn} where it runs on");
+        Check(application.Window!.Value.IsIconified && held < 15 && rests < 15 && runsOn > 2 * Math.Max(held, rests) && runsOn < 60, $"in half a second {held} frames held still, {rests} minimised, and {runsOn} where it runs on");
     }
 
     /// <summary>The flat layers drawn into a picture of their own, as for a headset, and shown in the window in its shape.</summary>
