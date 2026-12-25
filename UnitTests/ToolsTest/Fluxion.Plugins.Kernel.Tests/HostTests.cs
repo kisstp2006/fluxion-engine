@@ -332,6 +332,13 @@ static class HostTests
         check.Same($"{Ids<PanelAttribute>(host)} {Draw(host, "acme.busy.running")}", "acme.busy.lines acme.busy.running quick", "a row added while running");
         var lines = host.Context.Make<Panel>(host.Context.FindRow("acme.busy.lines")!)!;
         check.Same(lines.Draw(), "lines1", "a panel of it");
+        var words = host.Words;
+        host.Together(() =>
+        {
+            for (var count = 0; count < 3; count++) host.Context.Add("panel", $"program-{count}", new object()).Dispose();
+        });
+        check.That(changes == 1 && host.Words == words, "several rows added together are told of once, and bring no other words");
+        changes = 0;
 
         host.SwitchOff("acme.busy");
         check.Same(Editor.Take(), "stopped lines counter third first unheard plugin", "all of it goes, the work first and then the newest before the older");
@@ -413,6 +420,10 @@ static class HostTests
         PluginHostOptions options = new() { Folders = [new(installed, FromSource: false, Ours: false)], Choices = new() { EditorApi = new(1, 4, 0) } };
         using (var host = PluginHost.Start(options))
         {
+            static bool IsLoaded() => System.Runtime.Loader.AssemblyLoadContext.All.Any(code => code.Name == "acme.named" && code.Assemblies.Any());
+            check.That(!IsLoaded(), "a DLL is loaded when it is asked for");
+            host.LoadAhead().GetAwaiter().GetResult();
+            check.That(IsLoaded(), "or ahead of that, beside the window");
             check.Same(Draw(host, "acme.named.name"), "1.10.0", "the newest version that this program can serve");
             check.Same(CodeFile(host), Path.Combine(installed, "1.10.0", "Named", "Named.dll"), "it is loaded from its file, so that Windows' own checks hold and code compiled ahead of time is used");
             host.Reload("acme.named");

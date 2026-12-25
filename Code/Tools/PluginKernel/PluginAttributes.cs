@@ -76,12 +76,21 @@ public abstract class RowAttribute(string id) : Attribute
     public string Id { get; } = id;
     public string? Title { get; set; }
     public string? Icon { get; set; }
-    /// <summary>Rows of a kind are listed by this, lowest first, then as their plugins are ordered.</summary>
+    /// <summary>Rows of a kind are listed by this, lowest first, then as their plugins are ordered. One that says none stands first
+    /// where it comes with the program, and after all others where it does not.</summary>
     public int Order { get; set; }
 
     /// <summary>What a kind is called on the cards: its class's name without "Attribute", begun small.</summary>
     internal static string KindOf(string className) => Names.StartSmall(className.EndsWith(nameof(Attribute), StringComparison.Ordinal)
         ? className[..^nameof(Attribute).Length] : className);
+
+    internal static string KindOf<TKind>() where TKind : RowAttribute => Known<TKind>.Kind;
+
+    /// <summary>The kind of an attribute's class, worked out once.</summary>
+    private static class Known<TKind> where TKind : RowAttribute
+    {
+        public static readonly string Kind = KindOf(typeof(TKind).Name);
+    }
 }
 
 /// <summary>Marks an object that a plugin shares with all others. It is made when it is first asked for, and asked for by
@@ -92,4 +101,16 @@ public sealed class ServiceAttribute(Type? gives = null) : RowAttribute("")
     internal const string Kind = "service", GivesValue = "gives";
 
     public Type? Gives { get; } = gives;
+}
+
+/// <summary>On any class of a plugin: a language that it brings words in, for its own texts or those of any other plugin.
+/// <code>[Words("german", "de", Title = "Deutsch")]</code> The title is the language's own name for itself, by which it is chosen.</summary>
+/// <param name="language">Its short name, as "de".</param>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class WordsAttribute(string id, string language) : RowAttribute(id)
+{
+    public string Language { get; } = language;
+    /// <summary>The folder beside the card with a file for each plugin, called after its id: <c>fluxion.tree.json</c>. It is called after the
+    /// language where this is left out.</summary>
+    public string? Folder { get; set; }
 }

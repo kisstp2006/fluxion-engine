@@ -59,7 +59,7 @@ compute(8, 8) {
     float alpha = texel.b * texel.b;
     bool reflects = texel.a < screen_far * 0.5 && texel.b <= gi_screen_settings.w && alpha > reflect_mirror;
     vec3 p = screen_place(screen_uv(vec2(at)), min(texel.a, screen_far));
-    vec3 n = screen_normal(texel.xy);
+    vec3 n = normal_of_flat(texel.xy);
     texel_place[local_index] = vec4(p, reflects ? alpha : -1.0);
     texel_normal[local_index] = vec4(n, 0.0);
     group_barrier();

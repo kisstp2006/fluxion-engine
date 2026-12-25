@@ -403,6 +403,14 @@ internal sealed class LightList : IDisposable
         Array.Resize(ref _order, capacity);
     }
 
+    /// <summary>One number of all that was uploaded of the lights: another once any of them changed, came or went.</summary>
+    internal int Told()
+    {
+        var told = new HashCode();
+        told.AddBytes(MemoryMarshal.AsBytes(_texels.AsSpan(0, (DirectionalCount + BinnedCount) * FloatsPerLight)));
+        return told.ToHashCode();
+    }
+
     /// <summary>The suns, then the binned lights nearest first, into the texture; their spheres into the buffer: once
     /// the frame's shadows are written into their records.</summary>
     internal void Upload()

@@ -124,6 +124,8 @@ public sealed partial class SceneRenderer3D
         Materials.DrawLive(list, _viewPictures!, World!, _pictureLayer, _linear);
     }
 
+    private bool HasDepthElsewhere => _intoPicture && !DepthInto.IsNone;
+
     /// <summary>A depth at the picture's size for the layers over the world, made again when the picture's size
     /// changes.</summary>
     private void MakeOverlayDepth()
@@ -134,10 +136,7 @@ public sealed partial class SceneRenderer3D
             if (info.Width == _outWidth && info.Height == _outHeight) return;
             _device.Destroy(_overlayDepth);
         }
-        _overlayDepth = _device.CreateTexture(new TextureDesc
-        {
-            Width = _outWidth, Height = _outHeight, Format = DepthFormat, Usage = Usage.RenderTarget | Usage.Sampled,
-        }, label: "3D depth for overlays");
+        _overlayDepth = CreatePictureDepth(_outWidth, _outHeight);
     }
 
     /// <summary>The "depth for overlays" pass: the world's depth drawn at the picture's size (overlay-depth.fxs).</summary>
@@ -153,7 +152,7 @@ public sealed partial class SceneRenderer3D
             _device.Destroy(shader);
         }
         var pass = new PassDesc();
-        pass.Depth = new DepthAttachment { Texture = _stereo ? _eye.Depth : _overlayDepth, Load = LoadOp.DontCare };
+        pass.Depth = new DepthAttachment { Texture = _stereo ? _eye.Depth : HasDepthElsewhere ? DepthInto : _overlayDepth, Load = LoadOp.DontCare };
         list.BeginPass(pass);
         list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
         list.SetPipeline(_overlayDepthCopy);

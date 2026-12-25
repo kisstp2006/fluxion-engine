@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Platform;
 
@@ -88,7 +89,7 @@ public sealed class GameApplicationOptions
     public GraphicsDevice? Host { get; set; }
     /// <summary>Takes in words what is wrong with the plugins the project turns on, which are then left out while the rest
     /// start. Null, as a game has it: nothing starts, and all of it is thrown.</summary>
-    public ICollection<string>? PluginProblems { get; set; }
+    public ICollection<UnfitPlugin>? PluginProblems { get; set; }
 
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the

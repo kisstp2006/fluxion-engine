@@ -13,6 +13,8 @@ internal sealed class RowTable
     private readonly Dictionary<string, List<PluginRow>> _roundIt = [];
     private readonly HashSet<string> _hidden;
     private readonly PluginRow[] _shown;
+    private readonly Dictionary<string, IReadOnlyList<PluginRow>> _byKind;
+    private readonly Dictionary<string, PluginRow> _shownById;
 
     /// <param name="given">In the order of their plugins: of two that want the same, the first has it.</param>
     /// <param name="hidden">The ids of rows that are not to be shown.</param>
@@ -31,6 +33,8 @@ internal sealed class RowTable
             if (row.Card.Wraps is { } wrapped) Wrap(row, wrapped);
         _shown = [.. rows.Where(row => !_replacedBy.ContainsKey(row.Card.Id) && !_wraps.ContainsKey(row.Card.Id) && !_hidden.Contains(row.Card.Id))
             .OrderBy(row => int.TryParse(row.Card.Values.GetValueOrDefault("order"), CultureInfo.InvariantCulture, out var place) ? place : 0)];
+        _byKind = _shown.GroupBy(row => row.Card.Kind).ToDictionary(group => group.Key, group => (IReadOnlyList<PluginRow>)Array.AsReadOnly(group.ToArray()));
+        _shownById = _shown.ToDictionary(row => row.Card.Id);
         foreach (var giving in _shown.Where(row => row.Card.Kind == ServiceAttribute.Kind).GroupBy(row => row.Card.Gives).Where(group => group.Key is not null))
             foreach (var second in giving.Skip(1)) Refuse(second, $"{giving.First().PluginId} gives {giving.Key} already, and that one is used");
     }
@@ -38,14 +42,16 @@ internal sealed class RowTable
     /// <summary>What could not be granted: whose row, what it wanted, and why not.</summary>
     public List<(PluginRow Row, string Why)> Refused { get; } = [];
 
-    public IEnumerable<PluginRow> OfKind(string kind) => _shown.Where(row => row.Card.Kind == kind);
+    /// <summary>Those of a kind in their order: always the same list for as long as the rows are the same.</summary>
+    public IReadOnlyList<PluginRow> OfKind(string kind) => _byKind.GetValueOrDefault(kind) ?? [];
 
     /// <summary>The row an id leads to, or null where it is not shown.</summary>
     public PluginRow? Find(string id)
     {
+        // Nearly every one that is asked for stands there itself.
+        if (_shownById.GetValueOrDefault(id) is { } shown) return shown;
         if (_hidden.Contains(Standing(id))) return null;
-        var last = Inside(id);
-        return Array.Find(_shown, row => row.Card.Id == last);
+        return Inside(id) is { } last ? _shownById.GetValueOrDefault(last) : null;
     }
 
     /// <summary>The rows that wrap one, from the inside out.</summary>

@@ -9,7 +9,7 @@
     <Description>The engine's tool interface, a plugin on Fluxion GUI: windows drawn over the game for its console of commands and settings, its frame's numbers and each system's time, and the game's own immediate-mode windows.</Description>
     <!-- Offers the plugin to new projects. -->
     <FluxionModule>ImmediateUI</FluxionModule>
-    <FluxionModuleName>ImmediateUI</FluxionModuleName>
+    <FluxionModuleName>Immediate UI</FluxionModuleName>
     <FluxionModuleGroup>Interface</FluxionModuleGroup>
     <FluxionModuleSummary>Tool windows drawn from code, with the developer console.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>

@@ -71,8 +71,10 @@ public sealed partial class SceneRenderer3D
             ClearOnly(target);
             return false;
         }
+        WorkInTurns.MayPause();
         ChooseSizes(ref frame);
         var remade = GatherScene(frame);
+        WorkInTurns.MayPause();
         RemakeShading();
         WorkInTurns.MayPause();
         PlaceCamera(ref frame, remade);
@@ -80,16 +82,20 @@ public sealed partial class SceneRenderer3D
         GatherLights(ref frame);
         WorkInTurns.MayPause();
         PlanShadows(frame);
+        WorkInTurns.MayPause();
         GatherDecals(frame);
         WorkInTurns.MayPause();
         UploadLights(frame);
         WorkInTurns.MayPause();
         PreparePicture(ref frame);
+        WorkInTurns.MayPause();
         EnableScenePasses(ref frame);
         EnableTransparentPasses(ref frame);
         EnableToonPasses(ref frame);
         EnablePicturePasses(frame);
+        WorkInTurns.MayPause();
         Submit(frame);
+        WorkInTurns.MayPause();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         FinishFrame(frame);
         return true;
@@ -173,15 +179,20 @@ public sealed partial class SceneRenderer3D
         }
         var (world, scene, alpha) = (frame.World, frame.Scene, frame.World.Time.Alpha);
         _screens!.Update(world, Scene);
+        WorkInTurns.MayPause();
         if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
         Scene.SpreadsNewMeshes = Mirroring;
         Scene.Gather(world, alpha);
+        WorkInTurns.MayPause();
         _meshDecals.Gather(world, scene.Transforms, alpha);
         _characterDecals.Gather(world, scene.Transforms, alpha, Scene, Pool);
         Pool.Streaming.Update(Scene, ViewFrom(frame), scene.LodErrorPixels, _outHeight);
+        WorkInTurns.MayPause();
         var remade = Pool.Upload() | _remadeBetween;
         _remadeBetween = false;
+        WorkInTurns.MayPause();
         remade |= Scene.Upload();
+        WorkInTurns.MayPause();
         Materials.PlaceLive(frame.Graphics.Views, world);
         Materials.Upload(ClockOf(world));
         return remade;
@@ -225,7 +236,9 @@ public sealed partial class SceneRenderer3D
         ref readonly var lens = ref frame.Lens;
         WriteView(frame.Scene);
         _sky.Update(world, transforms, _camera, alpha, _frame, world.Time.Elapsed, _width, _height);
+        WorkInTurns.MayPause();
         _probes?.Update(world, transforms, _camera.Eye, alpha);
+        WorkInTurns.MayPause();
         // A second eye shows its owner's probes, whose light is in the atlas both read. Their faces are drawn between the two eyes, but only
         // the owner's next frame puts them there.
         // What a mirror shows is lit as what is before it is.
@@ -234,6 +247,7 @@ public sealed partial class SceneRenderer3D
         if (frame.BorrowsLights) _lights.CopyFrom(_owner!._lights);
         else _lights.Gather(world, transforms, _camera, alpha, _sky, probes, frame.Capturing?.Shadows ?? true,
             frame.Through is { Headlamp: true } && !_sky.Active ? HeadlampLux(frame.Camera, lens) : 0);
+        WorkInTurns.MayPause();
         if (frame.Capturing is null) _toon.Gather(world, transforms, alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
         frame.BothEyes = _pairedEye is { } paired ? FogView.Between(lens, frame.Head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
@@ -270,6 +284,7 @@ public sealed partial class SceneRenderer3D
             && _gi.Update(frame.World, Scene, Pool, Materials, _lights, _camera.Eye, noScreen: _camera.Orthographic, _stereo, Repeatable, (uint)_frame))
             _gi.Reimport(_graph);
         _eyeGi?.Update(_graph, _lights, _camera.Eye);
+        WorkInTurns.MayPause();
         _decals.Upload(_lights);
         _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
         if (frame.Capturing is null) Materials.WritePictures();
@@ -309,6 +324,7 @@ public sealed partial class SceneRenderer3D
         if (!_temporalOn) _temporalFrames = 0;
         if (_temporalOn) _parity ^= 1;
         _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
+        CountUnchangedFrames();
         var environment = EnvironmentOf(world);
         var smooths = isPicture && Antialiasing == Antialiasing3D.Smaa;
         if (smooths) _post.TonedFor(ToneFormat());
@@ -426,13 +442,15 @@ public sealed partial class SceneRenderer3D
         _gi?.Enable(_graph);
         _eyeGi?.Enable(_graph);
         _paths?.Enable(_graph);
+        WorkInTurns.MayPause();
         _sky.Upload();
         _fog.Upload();
         _particles.Upload();
         _billboards.Upload();
+        WorkInTurns.MayPause();
         // An eye's depth goes to its own image, for the headset.
         var overlaid = _stereo ? !_eye.Depth.IsNone : frame.IsMain && (_intoPicture ? DepthWanted : frame.Graphics.WorldDepthWanted);
-        if (overlaid && !_stereo) MakeOverlayDepth();
+        if (overlaid && !_stereo && !HasDepthElsewhere) MakeOverlayDepth();
         _graph.SetEnabled(_overlayDepthPass, overlaid);
         // A frame of two eyes is timed from the first eye's first pass to the second eye's last.
         _graph.Execute(FirstEye ? (int)MarkFrameStart : -1, _stereo && _owner is not null ? (int)MarkFrameEnd : -1);
@@ -454,6 +472,7 @@ public sealed partial class SceneRenderer3D
         _fsrBefore = _fsrOn;
         _meteredBefore |= _meteredOn;
         if ((_gi?.Screen ?? _eyeGi?.Screen) is { } screenGi) screenGi.ColourHeld = frame.KeepsColour;
+        WorkInTurns.MayPause();
         _probes?.FrameDone();
         _probes?.Capture(frame.Graphics, frame.World);
         _views?.Render(frame.Graphics, frame.World);
@@ -465,7 +484,7 @@ public sealed partial class SceneRenderer3D
     private void ForgetFrames()
     {
         (_hasPrevious, _pyramidHolds, _meteredBefore, _fsrBefore) = (false, false, false, false);
-        (_temporalFrames, _stillFrames, _quietFrames) = (0, 0, 0);
+        (_temporalFrames, _stillFrames, _unchangedFrames, _quietFrames) = (0, 0, 0, 0);
     }
 
     /// <summary>The lux a white wall facing the camera needs to be as bright as the exposure of <paramref name="looksLike"/> is
@@ -574,6 +593,7 @@ public sealed partial class SceneRenderer3D
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
             Clock = new Vector4(ClockOf(world), darkest, 1 - brightest, SubsurfaceSamples),
+            Rest = new Vector4(_unchangedFrames, 0, 0, 0),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };

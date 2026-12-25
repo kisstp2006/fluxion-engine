@@ -9,7 +9,7 @@ internal static class NewProject
         fluxion new <title> [<folder>] [options]
         fluxion new --list [--engine <folder>]
 
-          --template <id>       Starter to use (see --list for the default)
+          --template <id>       Starter to use (see --list for the default), or the whole path of the folder of another one
           --modules <id,...>    Extra modules, including their required dependencies
           --namespace <name>    C# namespace and solution name (derived from the title by default)
           --engine <folder>     Engine containing Fluxion.props (overrides FLUXION_ENGINE)

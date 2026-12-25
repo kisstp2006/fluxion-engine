@@ -188,6 +188,12 @@ internal static partial class Program
             Check(wrong.Message.Contains("Nowhere is turned on but is not built into the game") && wrong.Message.Contains("Scoreboard needs the plugin Net"),
                   "what is wrong is said, all of it: " + wrong.Message);
         }
+        var unfit = new List<UnfitPlugin>();
+        options.PluginProblems = unfit;
+        using (new GameApplication(options)) { }
+        options.PluginProblems = null;
+        Check(unfit.Any(problem => problem is { Lacking: "Scoreboard", Needed: "Net" }) && unfit.Any(problem => problem.Needed is null && problem.Message.Contains("Nowhere")),
+              "one that lacks another says which, for an editor to turn it on: " + string.Join("; ", unfit));
         File.WriteAllText(Path.Combine(project, ProjectFile.FileName), """{ "fluxion_project": 1 }""");
         Check(Throws<FormatException>(() => new GameApplication(options).Dispose()), "a project file of another version is refused");
         Check(PluginCatalog.AtLeast("1.10", "1.9") && !PluginCatalog.AtLeast("1.2", "1.2.1") && PluginCatalog.AtLeast("2", ""), "versions held number by number");

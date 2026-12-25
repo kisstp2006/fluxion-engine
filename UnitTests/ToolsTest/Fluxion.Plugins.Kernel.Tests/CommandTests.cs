@@ -47,6 +47,8 @@ static class CommandTests
         check.That(Invoke(check, 0, fluxion, "plugin", "why", card.Folder, "acme.dialogue").Contains("Waiting"), "the same for one");
         check.That(Invoke(check, 1, fluxion, "plugin", "why", card.Folder, "acme.gone").Contains("acme.gone"), "a plugin that is not there");
         check.That(Invoke(check, 1, fluxion, "plugin", "card", typeof(CommandTests).Assembly.Location).Contains("[EditorPlugin]"), "a DLL that is no plugin");
+        Invoke(check, 0, fluxion, "plugin", "look", card.Folder);
+        Invoke(check, 1, fluxion, "plugin", "look", Path.Combine(card.Folder, "gone"));
         Invoke(check, 2, fluxion, "plugin", "wrong");
     }
 

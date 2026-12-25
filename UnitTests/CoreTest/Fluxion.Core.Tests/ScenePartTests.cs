@@ -95,6 +95,21 @@ internal static partial class Program
         }
     }
 
+    private static void WhatAWorldHas()
+    {
+        using var world = TestWorld();
+        string On() => string.Join(' ', SceneComponents.OnIn(world.Entities).Select(component => component.Name).Where(name => name is GatewayName or "Lantern").Order());
+        var first = world.Spawn();
+        Check(On() == "", "nothing of what no entity has: " + On());
+        first.Add(new Gateway());
+        world.Spawn().Add(new Lantern());
+        Check(On() == "Gateway Lantern", "what two entities have: " + On());
+        world.Entities.SetEnabled<Gateway>(first.Id, false);
+        Check(On() == "Lantern", "one that is switched off is not on: " + On());
+        world.Spawn().Add(new Gateway());
+        Check(On() == "Gateway Lantern", "until another entity has it switched on: " + On());
+    }
+
     private static void OneSwitch()
     {
         using var world = TestWorld();

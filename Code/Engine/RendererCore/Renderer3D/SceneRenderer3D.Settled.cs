@@ -29,12 +29,29 @@ public sealed partial class SceneRenderer3D
     /// <summary>Something of the picture changed: it is not <see cref="Settled"/> until it has come to rest again.</summary>
     public void Disturb() => _quietFrames = 0;
 
+    private (int Meshes, int Materials, int Pictures, int Lights) _mirroredBefore;
+
+    /// <summary>Counts the frames in which neither the view nor anything a reflection shows changed: a reflection keeps light that its rays do
+    /// not meet now only as long as nothing went that they could have met.</summary>
+    private void CountUnchangedFrames()
+    {
+        if (_gi is not { ScreenReflections: true })
+        {
+            _unchangedFrames = 0;
+            return;
+        }
+        var mirrored = (Pool.Revision, Materials.WrittenRevision, Materials.PicturesMoved, _lights.Told());
+        var changed = _stillFrames == 0 || Scene.ChangedThisFrame || mirrored != _mirroredBefore;
+        _mirroredBefore = mirrored;
+        _unchangedFrames = changed ? 0 : Math.Min(_unchangedFrames + 1, MostTemporalFrames);
+    }
+
     private void CountQuietFrames(GameWorld world, Transforms3D transforms, ViewCamera3D? through)
     {
         var light = through is null ? 0 : LightOf(world, transforms, through);
         var revisions = (Pool.Revision, Materials.WrittenRevision, Materials.PicturesMoved, light);
         // The first frame at a place has none before it to have stood still since.
-        var moved = _stillFrames == 0 || Scene.Written > 0 || revisions != _lastRevisions;
+        var moved = _stillFrames == 0 || Scene.ChangedThisFrame || revisions != _lastRevisions;
         var coming = _litNext is not null || !ShadesAsAsked || !Repeatable && _lit.Outdone || _resources.Loading.Pending > 0 || _resources.IsReloading || _sky.Settling
             || Pool.Streaming.Stats.Missing > 0 || Materials.Streaming.Stats is { Missing: > 0 } or { Finer: > 0 }
             || _gi is { Active: true } && _gi.Fields.Pending > 0 || _probes is { CapturingOnce: true };

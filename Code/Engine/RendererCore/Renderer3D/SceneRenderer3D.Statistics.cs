@@ -24,6 +24,17 @@ public sealed partial class SceneRenderer3D
         }
     }
 
+    /// <summary>How wide a texel of each of the last frame's shadow views is, in metres, in the order the lights stand in, for the tests.</summary>
+    internal float[] ShadowViewTexels
+    {
+        get
+        {
+            var texels = new float[_shadows.Planner.ViewCount];
+            for (var view = 0; view < texels.Length; view++) texels[view] = _shadows.Planner.Views[view].Texel;
+            return texels;
+        }
+    }
+
     /// <summary>The sprites and labels drawn last frame, for the tests.</summary>
     internal int FlatDrawn => _billboards.Drawn;
     /// <summary>How many pipelines sprites and labels have been given, for the tests.</summary>

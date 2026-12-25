@@ -106,6 +106,25 @@ internal static partial class Program
         var other = new AssetDatabase(project);
         other.TakeFrom(kept);
         Check(other.PathOf(map) == "res://levels/map.txt" && other.Count == kept.Count, "what one database knows another takes over");
+        // Taken over and not yet looked through, it follows what is done here all the same.
+        var early = new AssetDatabase(project);
+        early.Take([(map, "levels/map.txt")], isWhole: false);
+        early.Moved("levels", "stages");
+        Check(early.PathOf(map) == "res://stages/map.txt", "a move is followed before the project was looked through: " + early.PathOf(map));
+        early.Take([(map, "levels/gone.txt")], isWhole: false);
+        AssetFiles.Copy(early, "levels/map.txt", "levels/copied.txt");
+        var copied = AssetId.Parse(File.ReadAllText(Path.Combine(project, "levels", "copied.txt.uid")).Trim());
+        Check(early.PathOf(map) == "res://levels/gone.txt" && early.PathOf(copied) == "res://levels/copied.txt" && early.PathOf(map) == "res://levels/gone.txt", "and so is a copy, without a look through all of it");
+        // One that came with its id since, as from Git, is named by it elsewhere already.
+        const string Theirs = "uid://77777777-0000-4000-8000-000000000007";
+        File.WriteAllText(Path.Combine(project, "levels", "came.txt"), "came");
+        File.WriteAllText(Path.Combine(project, "levels", "came.txt.uid"), Theirs + "\n");
+        Check(assets.EnsureId("res://levels/came.txt").ToString() == Theirs && File.ReadAllText(Path.Combine(project, "levels", "came.txt.uid")) == Theirs + "\n" && assets.PathOf(AssetId.Parse(Theirs)) == "res://levels/came.txt",
+              "a file that came with its id keeps it");
+        Check(assets.EnsureId("res://Levels/Came.txt").ToString() == Theirs, "however its path is written");
+        File.Copy(Path.Combine(project, "levels", "came.txt"), Path.Combine(project, "levels", "twin.txt"));
+        File.Copy(Path.Combine(project, "levels", "came.txt.uid"), Path.Combine(project, "levels", "twin.txt.uid"));
+        Check(assets.EnsureId("res://levels/twin.txt").ToString() != Theirs && assets.PathOf(AssetId.Parse(Theirs)) == "res://levels/came.txt", "but not one that is another file's");
         Check(assets.EnsureId("res://levels/map.txt") == map && new AssetDatabase(project).PathOf(map) == "res://levels/map.txt", "and found again");
         Check(Throws<FileNotFoundException>(() => assets.EnsureId("res://levels/gone.txt")), "no id for a file that is not there");
 

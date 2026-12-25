@@ -398,6 +398,7 @@ internal static partial class Program
         NewProjects();
         OlderProjectsForIdes();
         PluginsForProjects();
+        StarterOfAnother();
         GraphicsCaptured();
         FlatLayersApart();
         HeldStill();
@@ -416,6 +417,7 @@ internal static partial class Program
         StretchDrawn();
         WindowAsAsked();
         OtherBackendsTried();
+        PointerLocked();
         ShadersKeptOnDisk();
         PipelinesKeptOnDisk();
         UnusedShadersTrimmed();
@@ -437,6 +439,7 @@ internal static partial class Program
         ScriptsMadeOtherwise();
         ScriptsOnInstances();
         EveryComponentByName();
+        WhatAWorldHas();
         OneFieldGiven();
         OneSwitch();
         FormerNamesRead();

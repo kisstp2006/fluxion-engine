@@ -136,9 +136,13 @@ compute(8, 8) {
             }
         }
         vec4 now = vec4(light, seen);
-        // Last frame's picture where this way was then.
+        // Last frame's picture where the texel's middle was then: read along the jittered ray, the whole picture would move
+        // with the jitter every frame.
         if (sky_cloud_march.w > 0.0) {
-            vec4 then = previous_view_projection * vec4(eye + dir * far_away, 1.0);
+            vec2 middle = (vec2(at) + vec2(0.5)) / size;
+            vec4 middle_ahead = inverse_view_projection * vec4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, 0.5, 1.0);
+            vec3 middle_dir = normalize(middle_ahead.xyz / middle_ahead.w - eye);
+            vec4 then = previous_view_projection * vec4(eye + middle_dir * far_away, 1.0);
             if (then.w > least_length) {
                 vec2 before = vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5);
                 if (before.x > 0.0 && before.y > 0.0 && before.x < 1.0 && before.y < 1.0) {

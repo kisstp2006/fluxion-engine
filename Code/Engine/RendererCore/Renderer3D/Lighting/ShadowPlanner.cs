@@ -76,7 +76,8 @@ internal sealed class ShadowPlanner
     private const float HalfTileShare = 1, QuarterTileShare = 0.4f, EighthTileShare = 0.15f;
     /// <summary>A range or a distance is never taken to be less, in metres.</summary>
     private const float LeastDistance = 1e-3f;
-    /// <summary>A sun's cascades reach this far behind their window toward the light at least, as many times its radius.</summary>
+    /// <summary>A sun's cascades reach this far behind their window toward the light at least, as many times its radius; and
+    /// no less than the sun shadows, for a small window near the eye to hold the roof over it.</summary>
     private const float ReachBehind = 2;
     /// <summary>How far a lamp's view begins, as a share of its range, and the least and most of it.</summary>
     private const float NearShare = 1f / 500, LeastNear = 0.02f, MostNear = 0.5f;
@@ -116,8 +117,10 @@ internal sealed class ShadowPlanner
     private sealed class SunState
     {
         public float Near, Far;
+        /// <summary>They were fitted to what the camera saw, and are not as far as the sun shadows because nobody knew that yet.</summary>
+        public bool IsFitted;
         public long Used;
-        public readonly float[] Radii = new float[4], Lows = new float[4], Highs = new float[4];
+        public readonly float[] Radii = new float[MostSunCascades + 1], Lows = new float[MostSunCascades + 1], Highs = new float[MostSunCascades + 1];
     }
 
     private readonly ShadowTiles _tiles;
@@ -239,22 +242,24 @@ internal sealed class ShadowPlanner
         var settings = request.Settings;
         var count = Math.Clamp(settings.Cascades, 1, _mostSunCascades);
         var finer = Math.Clamp(settings.CascadeSplit, 0, 1);
-        if (ViewCount + count > MostViews) return;
+        if (ViewCount + count + 1 > MostViews) return;
         var side = count == 1 ? _tiles.Side / 2 : _tiles.Side / 4;
         var reach = MathF.Max(settings.MaxDistance, cameraNear * 2);
         var near = cameraNear;
         var far = reach;
-        if (seenFar > seenNear && seenFar > 0)
+        var isFitted = seenFar > seenNear && seenFar > 0;
+        if (isFitted)
         {
             near = Math.Clamp(seenNear, cameraNear, reach * 0.5f);
             far = Math.Clamp(seenFar, near * 2, reach);
         }
-        // Quarter octaves, the far only shrinking once well inside, so the cascades keep still as the camera does.
+        // Quarter octaves, both ends only coming closer once well inside, so the cascades keep still as the camera does.
         near = MathF.Pow(2, MathF.Floor(MathF.Log2(near) * 4) / 4);
-        far = MathF.Pow(2, MathF.Ceiling(MathF.Log2(far) * 4) / 4);
+        far = MathF.Min(MathF.Pow(2, MathF.Ceiling(MathF.Log2(far) * 4) / 4), reach);
         if (!_suns.TryGetValue(request.Light, out var state)) _suns[request.Light] = state = new SunState();
-        if (state.Far > 0 && far <= state.Far && far >= state.Far * ShrinkBelow && near >= state.Near) (near, far) = (state.Near, state.Far);
-        (state.Near, state.Far, state.Used) = (near, far, _frame);
+        var isAsBefore = state.IsFitted == isFitted && state.Far > 0;
+        if (isAsBefore && far <= state.Far && far >= state.Far * ShrinkBelow && near >= state.Near && near * ShrinkBelow <= state.Near) (near, far) = (state.Near, state.Far);
+        (state.Near, state.Far, state.IsFitted, state.Used) = (near, far, isFitted, _frame);
         var way = Vector3.Normalize(request.Forward);
         var up0 = Axes.Beside(way);
         var right = Vector3.Normalize(Vector3.Cross(up0, -way));
@@ -264,10 +269,15 @@ internal sealed class ShadowPlanner
         var projection = camera.Projection;
         var (tanX, tanY) = ((1 + MathF.Abs(projection.M31)) / projection.M11, (1 + MathF.Abs(projection.M32)) / projection.M22);
         var first = ViewCount;
-        for (var cascade = 0; cascade < count; cascade++)
+        // The depth seen is of some frames past: what has come into view since, past a door that opens or right before the
+        // eye, may be out of every cascade fitted to it, and is looked up in one more view over all the sun shadows,
+        // where the last of them does not hold all that.
+        var holdsAll = false;
+        for (var cascade = 0; cascade <= count && !(cascade == count && holdsAll); cascade++)
         {
-            var low = Split(near, far, cascade, count, finer);
-            var high = Split(near, far, cascade + 1, count, finer);
+            var whole = cascade == count;
+            var low = whole ? cameraNear : Split(near, far, cascade, count, finer);
+            var high = whole ? reach : Split(near, far, cascade + 1, count, finer);
             // The slice's sphere: on the camera's axis, as small as holds its corners, a sixteenth of a unit more.
             float middle, radius;
             if (camera.Orthographic)
@@ -286,11 +296,12 @@ internal sealed class ShadowPlanner
             var kept = state.Radii[cascade];
             if (kept >= radius && kept <= radius * KeptWider) radius = kept;
             state.Radii[cascade] = radius;
+            holdsAll = far >= reach && middle <= radius;
             var centre = camera.Eye + camera.Forward * middle;
             // Its depth: from far enough toward the light to hold what casts into it, in steps of its radius, kept while
             // what it must hold is inside.
             var along = Vector3.Dot(centre, way);
-            var wantedLow = along - radius - MathF.Max(ReachBehind * radius, radius);
+            var wantedLow = along - radius - MathF.Max(ReachBehind * radius, reach);
             var wantedHigh = along + radius;
             var (depthLow, depthHigh) = (state.Lows[cascade], state.Highs[cascade]);
             if (!(depthHigh > depthLow && wantedLow >= depthLow && wantedHigh <= depthHigh && depthHigh - depthLow <= wantedHigh - wantedLow + 2 * radius))
@@ -301,7 +312,11 @@ internal sealed class ShadowPlanner
             state.Lows[cascade] = depthLow;
             state.Highs[cascade] = depthHigh;
             var entry = Take(request.Light, cascade, _tiles.LevelOf(side), new Vector4(way, radius), new Vector4(depthLow, depthHigh, side, 0));
-            if (entry < 0) return;
+            if (entry < 0)
+            {
+                if (whole) break;
+                return;
+            }
             ref var kept2 = ref _entryList[entry];
             var tileSide = _tiles.SideOf(kept2.Level);
             var texel = 2 * radius / tileSide;

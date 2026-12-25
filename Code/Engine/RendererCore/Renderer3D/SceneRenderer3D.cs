@@ -254,7 +254,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private int _meshDecalPass, _stampPass;
     /// <summary>Whether the frame draws mesh decals into the decal buffer for the opaque passes to read.</summary>
     private bool _meshDecalsOn;
-    private int _parity, _temporalFrames, _stillFrames;
+    private int _parity, _temporalFrames, _stillFrames, _unchangedFrames;
     private Vector4 _previousViewRow;
     private bool _temporalOn, _meteredOn, _meteredBefore;
     /// <summary>Whether the frame's exposure is set by hand, not metered; and whether each place of the picture has one of its own.</summary>
@@ -376,15 +376,18 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _linear = _device.CreateSampler(Samplers3D.Linear);
         _trilinear = _device.CreateSampler(Samplers3D.Trilinear);
         _after = new TransparentDraws3D(_device);
+        WorkInTurns.MayPause();
         _toon = new ToonRenderer3D(_device, _shaders);
         if (owner is null) Scene.CharacterOf = _toon.CharacterOf;
         _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBufferBytes, true, "3D view");
         _tables = new LightingTables(_device);
         WorkInTurns.MayPause();
         _lights = new LightList(_device, resources, Materials, _tables);
+        WorkInTurns.MayPause();
         _decals = new DecalList3D(_device, resources, Materials);
         _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
+        WorkInTurns.MayPause();
         _bindPictures = BindPictures;
         _bindView = BindView;
         _sky = new SkyRenderer3D(_device, _shaders, resources, secondEye || mirrors ? owner!._sky : null, mirrors ? SkyRenderer3D.MirroredAerial : SkyRenderer3D.SecondEyeAerial) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
@@ -393,14 +396,17 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,
             DepthOf = () => _graph!.TextureOf(_gDepth), PyramidOf = () => _graph!.TextureOf(_gPyramid), LightOf = () => _graph!.TextureOf(_gLight),
         };
+        WorkInTurns.MayPause();
         _particles = new ParticleRenderer3D(_device, _shaders, MakeBillboardDraw);
         _billboards = new BillboardRenderer3D(_device, resources, MakeBillboardDraw);
+        WorkInTurns.MayPause();
         _drawFlatFartherThan = DrawFlatFartherThan;
         _rebindTransparent = list => BindTransparent(list, _lit.Transparent);
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
         _views = owner is null ? new RenderViews3D(this, resources) : null;
         _mirrorViews = owner is null ? new MirrorViews3D(this, resources) : null;
         _screens = owner is null ? new WorldScreens3D(resources, Materials) : null;
+        WorkInTurns.MayPause();
         if (owner is not null) _toon.ShareCharacters(owner._toon);
         if (owner is null)
         {
@@ -475,10 +481,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         };
         _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, QualityPreset3D.Default.ShadowAtlasSize, secondEye ? owner!._shadows : null);
         Use(QualityPreset3D.Default);
+        WorkInTurns.MayPause();
         _lens = new LensMask3D(_device, _shaders);
+        WorkInTurns.MayPause();
         _lensEffects = new LensRenderer3D(_device);
+        WorkInTurns.MayPause();
         // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.
         _graph = new RenderGraph(_device) { RestsImports = true };
+        WorkInTurns.MayPause();
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
         _histogramCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[HistogramBins], false, HistogramBins * sizeof(uint), "3D exposure histogram");
@@ -548,6 +558,15 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>That depth, as large as the last picture and with near things at the greater numbers; none until one was drawn
     /// with it wanted. The renderer makes another one for another size.</summary>
     public Texture PictureDepth => _overlayDepth;
+
+    /// <summary>Where that depth goes instead, for who draws several views and needs the depth of each: one that <see cref="CreatePictureDepth"/>
+    /// gave for the size of the picture. None has the renderer keep its own.</summary>
+    public Texture DepthInto { get; set; }
+
+    public Texture CreatePictureDepth(uint width, uint height) => _device.CreateTexture(new TextureDesc
+    {
+        Width = width, Height = height, Format = DepthFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+    }, label: "3D depth for overlays");
 
     private readonly GraphicsDevice _graphics;
     /// <summary>Whether the frame goes into a picture of <see cref="Render(GameWorld, ViewCamera3D, in RenderTarget)"/>, which

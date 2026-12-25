@@ -435,14 +435,15 @@ public sealed class ShowAnimatedSprites2D : GameSystem
                 ref readonly var sprite = ref animated[row];
                 ref var shown = ref drawn[row];
                 var animation = library.SpriteFrames.Get(sprite.SpriteFrames)?.At(sprite.Animation);
-                if (animation is null || (uint)sprite.Frame >= (uint)animation.Frames.Count)
+                if (animation is not { Frames.Count: > 0 })
                 {
                     shown.Texture = TextureId.None;
                     shown.Region = new Region(0, 0, 0, 0);
                     shown.Width = shown.Height = 0;
                     continue;
                 }
-                var frame = animation.Frames[sprite.Frame];
+                // Another animation may have been given it since, which has fewer.
+                var frame = animation.Frames[Math.Clamp(sprite.Frame, 0, animation.Frames.Count - 1)];
                 var (textureWidth, textureHeight) = library.Textures.SizeOf(frame.Texture);
                 var width = frame.Width > 0 ? frame.Width : textureWidth;
                 var height = frame.Height > 0 ? frame.Height : textureHeight;

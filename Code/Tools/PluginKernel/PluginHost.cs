@@ -36,11 +36,15 @@ public sealed partial class PluginHost : IDisposable
     private readonly HashSet<string> _beingMade = [];
     private readonly HashSet<string> _again = [];
     private readonly Lock _turn = new();
+    /// <summary>For the problems alone: what is of a plugin may throw on any thread, whoever has the turn.</summary>
+    private readonly Lock _noting = new();
     private PluginChoices _choices;
-    private RowTable? _rows;
-    private Words? _words;
+    /// <summary>Neither is ever changed, only put in place of another: whoever finds one there reads it without a turn.</summary>
+    private volatile RowTable? _rows;
+    private volatile Words? _words;
     private int _depth;
     private bool _unsettled = true, _changed, _handedOn;
+    [ThreadStatic] private static bool _isTelling;
 
     private PluginHost(PluginHostOptions options)
     {
@@ -61,27 +65,39 @@ public sealed partial class PluginHost : IDisposable
     /// <summary>Says which plugins would be on and why the others not, and runs nothing of them.</summary>
     public static PluginOrder Look(PluginHostOptions options) => new PluginHost(options).Order;
 
+    /// <summary>Loads the DLLs of the plugins that are on beside the window, before anything in them is asked for: a DLL that is new on the computer is first
+    /// looked over by the system, which takes long enough to be seen. Code that is being written is left out, as it may go again.</summary>
+    public Task LoadAhead()
+    {
+        var staying = InTurn(() => (PluginCode[])[.. _running.Select(scope => scope.Code).OfType<PluginCode>().Where(code => !code.IsCollectible)]);
+        return Task.Run(() =>
+        {
+            foreach (var dll in staying.Select(code => code.Dll).Concat(PluginCode.FilesOfProgram)) FirstLook.At(dll);
+            foreach (var code in staying) code.LoadAhead();
+        });
+    }
+
     public PluginOrder Order { get; private set; }
 
     /// <summary>The cards of all plugins there are, on or off, as they can be read: a state may be of one that cannot.</summary>
     public IReadOnlyList<PluginCard> All => InTurn(() => (PluginCard[])[.. Cards.DistinctBy(card => card.Id)]);
 
-    /// <summary>What went wrong, the first first.</summary>
+    /// <summary>What went wrong, the first first, but for what went wrong in a plugin before it was switched off.</summary>
     public IReadOnlyList<PluginProblem> Problems
     {
         get
         {
-            lock (_turn) return [.. _problems];
+            lock (_noting) return [.. _problems];
         }
     }
 
     /// <summary>The words of the plugins that are on, in the language asked for.</summary>
-    public Words Words => InTurn(() =>
+    public Words Words => _words ?? InTurn(() =>
     {
-        if (_words is not null) return _words;
-        _words = Words.Of(Order, _options.Language, _options.UsersWords);
-        foreach (var problem in _words.Problems) NoteOnce(problem.PluginId, problem.Doing, problem.Fault);
-        return _words;
+        if (_words is { } known) return known;
+        var words = _words = Words.Of(Order, _options.Language, _options.UsersWords);
+        foreach (var problem in words.Problems) NoteOnce(problem.PluginId, problem.Doing, problem.Fault);
+        return words;
     });
 
     /// <summary>The program's own way to what the plugins give.</summary>
@@ -103,8 +119,14 @@ public sealed partial class PluginHost : IDisposable
     /// <summary>After plugins came, went or failed, and rows with them: what was made of rows is to be made again.</summary>
     public event Action? Changed;
 
+    /// <summary>Something that a plugin gave threw while it was used (<see cref="PluginCalls"/>). The plugin stays on. It is raised where it
+    /// happened, on any thread, and each time.</summary>
+    public event Action<PluginProblem>? Failed;
+
+    /// <summary>Switches a plugin off. What went wrong in it before is over then.</summary>
     public void SwitchOff(string id) => InTurn(() =>
     {
+        lock (_noting) _problems.RemoveAll(problem => problem.PluginId == id);
         _choices = _choices with { Off = new HashSet<string>(_choices.Off) { id } };
         return _unsettled = true;
     });
@@ -147,22 +169,26 @@ public sealed partial class PluginHost : IDisposable
 
     // What the scopes hand on.
 
-    internal IEnumerable<PluginRow> Rows(PluginScope asking, string kind) => InTurn(() => (PluginRow[])[.. Table.OfKind(kind)], asking);
+    // Windows ask for both many times in each frame.
+    internal IEnumerable<PluginRow> Rows(PluginScope asking, string kind) => _rows is { } rows ? rows.OfKind(kind) : InTurn(() => Table.OfKind(kind), asking);
 
-    internal PluginRow? FindRow(PluginScope asking, string id) => InTurn(() => Table.Find(id), asking);
+    internal PluginRow? FindRow(PluginScope asking, string id) => _rows is { } rows ? rows.Find(id) : InTurn(() => Table.Find(id), asking);
 
     internal object? Make(PluginScope asking, PluginRow row, Type wanted) =>
         InTurn(() => Table.Find(row.Card.Id) is { } found ? Built(asking, found, wanted) : null, asking);
 
     internal object? Service(PluginScope asking, Type wanted, bool needed) => InTurn<object?>(() =>
     {
+        // A plugin that asks for the class of a service of its own gets the one it made itself, whatever others put round it or in its place.
+        if (!wanted.IsInterface && asking.Card?.Rows.FirstOrDefault(row => row.Kind == ServiceAttribute.Kind && row.Type == wanted.ToString()) is { } own)
+            return Shared(new(asking.PluginId, own)) ?? (needed ? throw new ServiceMissingException(wanted.ToString()) : null);
         while (Giving(wanted) is { } row)
         {
             if (Outermost([row, .. Table.RoundIt(row)]) is { } made)
             {
                 if (wanted.IsInstanceOfType(made))
                 {
-                    if (asking != _program) Uses(asking, wanted, null);
+                    if (asking != _program && (needed || asking.IsMaking)) Uses(asking, wanted, null);
                     return made;
                 }
                 var unfit = new InvalidCastException($"{row.PluginId} gives {wanted}, but that of another copy of its DLL");
@@ -173,7 +199,10 @@ public sealed partial class PluginHost : IDisposable
             // One that failed gives nothing from now on. What it had replaced may.
             if (Giving(wanted) == row) break;
         }
-        return needed ? throw new ServiceMissingException(wanted.ToString()) : null;
+        if (needed) throw new ServiceMissingException(wanted.ToString());
+        // Its answer is kept where it is asked for while something is made, so it is to be asked again once somebody gives that.
+        if (asking.IsMaking) Uses(asking, wanted, null);
+        return null;
     }, asking);
 
     internal void Add(PluginScope asking, PluginRow row, object made) => InTurn(() =>
@@ -181,7 +210,8 @@ public sealed partial class PluginHost : IDisposable
         if (_added.Any(added => added.Row.Card.Id == row.Card.Id) || Order.Started.Any(card => card.Rows.Any(other => other.Id == row.Card.Id)))
             throw new ArgumentException($"there is a row called {row.Card.Id} already");
         _added.Add((row, made));
-        _unsettled |= _lacking.Count > 0;
+        // Somebody may do without it, or wait for it.
+        _unsettled |= row.Card.Kind == ServiceAttribute.Kind;
         return RowsChanged();
     }, asking);
 
@@ -192,6 +222,16 @@ public sealed partial class PluginHost : IDisposable
         _unsettled |= row.Card.Kind == ServiceAttribute.Kind;
         return RowsChanged();
     }, asking);
+
+    /// <summary>Does something of a plugin once all are started and the window is there, unless the plugin has gone by then. Where nobody
+    /// gives what it asks for, the plugin waits, which its state says, and that is no fault.</summary>
+    internal void DoLater(PluginScope scope, Action act) => Later(() =>
+    {
+        if (scope.IsGoing) return;
+        try { act(); }
+        catch (ServiceMissingException) { }
+        catch (Exception fault) { Blame(scope.PluginId, "what it does after the start", fault); }
+    });
 
     internal void JobFailed(PluginScope scope, string title, Exception fault)
     {
@@ -249,7 +289,7 @@ public sealed partial class PluginHost : IDisposable
             }
             _depth--;
             _turn.Exit();
-            if (tell) Changed?.Invoke();
+            if (tell) Changed.Tell();
         }
     }
 
@@ -260,7 +300,10 @@ public sealed partial class PluginHost : IDisposable
         while (_unsettled)
         {
             _unsettled = false;
+            var before = Order.Started;
             Order = Solve();
+            // Words stand in the folders of plugins: a row that is only added while running brings none.
+            if (_again.Count > 0 || !before.SequenceEqual(Order.Started, ReferenceEqualityComparer.Instance)) _words = null;
             RowsChanged();
             foreach (var (id, _) in _lacking.Where(lack => IsGiven(lack.Value)).ToArray())
                 _unsettled = _lacking.Remove(id);
@@ -270,6 +313,13 @@ public sealed partial class PluginHost : IDisposable
             foreach (var card in Order.Started) Running(card.Id);
         }
     }
+
+    /// <summary>Does several things, as adding some rows, and sees once to all that they change.</summary>
+    public void Together(Action act) => InTurn(() =>
+    {
+        act();
+        return 0;
+    });
 
     private PluginOrder Solve()
     {
@@ -295,7 +345,7 @@ public sealed partial class PluginHost : IDisposable
 
     private bool RowsChanged()
     {
-        (_rows, _words) = (null, null);
+        _rows = null;
         return _changed = true;
     }
 
@@ -342,15 +392,16 @@ public sealed partial class PluginHost : IDisposable
         PluginScope[] builtOn = [.. under.Select(Running).OfType<PluginScope>()];
         if (builtOn.Length < under.Count) return null;
 
+        using var timed = _options.Timed?.Invoke(id);
         var card = Order.Started.First(card => card.Id == id);
         var scope = new PluginScope(this, card, builtOn, CodeOf(card, builtOn));
         _running.Add(scope);
-        return card.Start is not { } start || Guard(scope, "starting", () =>
+        return card.Start is not { } start || Guard(scope, "starting", () => scope.Making(() =>
         {
             var plugin = (EditorPlugin)New(scope, ClassOf(scope, start), null, null);
             scope.DisposeWithIt(plugin, madeForOthers: false);
             plugin.Start(scope);
-        }) ? scope : null;
+        })) ? scope : null;
     }
 
     private PluginCode? CodeOf(PluginCard card, PluginScope[] builtOn)
@@ -359,7 +410,7 @@ public sealed partial class PluginHost : IDisposable
         PluginCode[] under = [.. builtOn.Select(scope => scope.Code).OfType<PluginCode>()];
         // Code that stays cannot use code that goes, so what is built on a plugin being written can go too.
         var reloadable = card.Place is { FromSource: true } || under.Any(code => code.IsCollectible);
-        var code = !reloadable && _staying.TryGetValue(card.Id, out var staying) ? staying : new(card, reloadable);
+        var code = !reloadable && _staying.TryGetValue(card.Id, out var staying) ? staying : new(card, reloadable) { Host = this };
         if (!reloadable) _staying[card.Id] = code;
         code.BuildOn(under);
         return code;
@@ -435,11 +486,33 @@ public sealed partial class PluginHost : IDisposable
 
     private void Note(string id, string doing, Exception fault, bool again)
     {
+        if (Noted(id, doing, fault, again) is not null) _changed = true;
+    }
+
+    /// <returns>Null where it was noted before and is not counted again.</returns>
+    private PluginProblem? Noted(string id, string doing, Exception fault, bool again)
+    {
         var told = new PluginFaultException(fault);
-        var at = _problems.FindIndex(problem => problem.PluginId == id && problem.Doing == doing && problem.Fault.Message == told.Message);
-        if (at >= 0 && !again) return;
-        if (at < 0) _problems.Add(new(id, doing, told, 1));
-        else _problems[at] = _problems[at] with { Times = _problems[at].Times + 1 };
-        _changed = true;
+        lock (_noting)
+        {
+            var at = _problems.FindIndex(problem => problem.PluginId == id && problem.Doing == doing && problem.Fault.Message == told.Message);
+            if (at < 0)
+            {
+                _problems.Add(new(id, doing, told, 1));
+                return _problems[^1];
+            }
+            return again ? _problems[at] = _problems[at] with { Times = _problems[at].Times + 1 } : null;
+        }
+    }
+
+    /// <summary>Notes what threw while it was used, and tells of it. Its plugin stays on: what else it gives may be well.</summary>
+    internal void Blame(string id, string doing, Exception fault)
+    {
+        if (Noted(id, doing, fault, again: true) is not { } problem || _isTelling) return;
+        // Who is told of it may throw too.
+        _isTelling = true;
+        try { Failed.Tell(problem); }
+        catch (Exception own) { Noted("", "telling of a fault", own, again: true); }
+        finally { _isTelling = false; }
     }
 }

@@ -112,14 +112,22 @@ public sealed class ProjectFile : IDisposable
         TryGetSection(ApplicationSection, out var application) && application.TryGetProperty(MainSceneKey, out var scene)
         && scene.ValueKind == JsonValueKind.String && scene.GetString() is { Length: > 0 } path ? path : null;
 
+    /// <summary>Whether the file says which plugins the game has. One that does not is from before they were named, when a game had all of them.</summary>
+    public bool NamesPlugins => TryGetEnabled(out _);
+
+    private bool TryGetEnabled(out JsonElement enabled)
+    {
+        enabled = default;
+        return TryGetSection(PluginsSection, out var plugins) && plugins.TryGetProperty(EnabledKey, out enabled) && enabled.ValueKind == JsonValueKind.Array;
+    }
+
     /// <summary>The plugins turned on, by their folders, in the file's order. A list given is what
     /// <see cref="Save"/> writes.</summary>
     public IReadOnlyList<string> EnabledPlugins
     {
         get
         {
-            if (!TryGetSection(PluginsSection, out var plugins) || !plugins.TryGetProperty(EnabledKey, out var enabled) || enabled.ValueKind != JsonValueKind.Array)
-                return [];
+            if (!TryGetEnabled(out var enabled)) return [];
             var names = new List<string>(enabled.GetArrayLength());
             foreach (var plugin in enabled.EnumerateArray())
                 if (plugin.ValueKind == JsonValueKind.String && plugin.GetString() is { Length: > 0 } name) names.Add(name);

@@ -166,7 +166,8 @@ static class IndexTests
         using var project = new TestProject();
         var gone = new AssetId(Fluxion.Id.Uuid.Random());
         project.Write("art/hero.png", "1");
-        project.Write("data.json", $$"""{ "a": "{{gone}}", "b": "res://art/no.png", "c": "res://art", "d": "res://art/hero.png", "e": "uid://00000000-0000-0000-0000-000000000000" }""");
+        project.Write("data.json", $$"""{ "a": "{{gone}}", "b": "res://art/no.png", "c": "res://art", "d": "res://art/hero.png", "f": "res://art/hero.png.import", "e": "uid://00000000-0000-0000-0000-000000000000" }""");
+        project.Write("art/hero.png.import", "{ }");
         project.Write("README.md", "Put it at res://art/anything.png");
         project.Write("Game/A.cs", "// res://no.png");
         project.Write("art/lost.png.uid", gone.ToString());

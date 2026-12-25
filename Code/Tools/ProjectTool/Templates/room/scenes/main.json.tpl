@@ -13,7 +13,7 @@
       "name": "Sun",
       "Transform3D": { "position": { "x": -6, "y": 8, "z": -12 }, "rotation": { "x": 0.05648, "y": 0.94349, "z": 0.22651, "w": -0.23524 } },
       "DirectionalLight3D": { "color": { "r": 1, "g": 0.9, "b": 0.76, "a": 1 }, "illuminance": 3000, "body": "sun" },
-      "Shadow3D": { "cascades": 3, "max_distance": 14, "blur": 1.5, "contact_length": 0 }
+      "Shadow3D": { "cascades": 4, "max_distance": 14, "blur": 1.5, "contact_length": 0 }
     },
     {
       "uuid": "605b297b-0d55-4c7a-a9fe-cb625f579dc2",
@@ -30,7 +30,7 @@
       "parent": "605b297b-0d55-4c7a-a9fe-cb625f579dc2",
       "name": "Eyes",
       "Transform3D": { "position": { "x": 0, "y": 1.62, "z": 0 } },
-      "Camera3D": { "field_of_view": 1.18682, "far": 300 },
+      "Camera3D": { "field_of_view": 1.18682, "far": 300, "jitter": true },
       "Exposure3D": { "mode": "fixed", "ev100": 6.4, "local": false },
       "AudioListener3D": {},
       "RayCast3D": { "target": { "x": 0, "y": 0, "z": -2.1 } },
@@ -614,55 +614,55 @@
       "uuid": "44ceca90-05e5-457d-a0cb-1dfda958f95c",
       "parent": "63770a43-123c-42fb-a665-0cbe4291a4d5",
       "name": "East, left",
-      "Transform3D": { "position": { "x": 3.985, "y": 0.47, "z": -1.79 } },
+      "Transform3D": { "position": { "x": 3.985, "y": 0.47, "z": -1.78 } },
       "Material3D": { "material": "{{Asset:Assets/Panel.mat3d}}" },
       "MeshInstance3D": {},
-      "PrimitiveMesh3D": { "size": { "x": 0.03, "y": 0.94, "z": 2.42 } }
+      "PrimitiveMesh3D": { "size": { "x": 0.03, "y": 0.94, "z": 2.44 } }
     },
     {
       "uuid": "8feb7f11-1fab-4ea3-a6aa-a6746e3a6d05",
       "parent": "63770a43-123c-42fb-a665-0cbe4291a4d5",
       "name": "East, left rail",
-      "Transform3D": { "position": { "x": 3.985, "y": 0.96, "z": -1.79 } },
+      "Transform3D": { "position": { "x": 3.985, "y": 0.96, "z": -1.78 } },
       "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
       "MeshInstance3D": {},
-      "PrimitiveMesh3D": { "size": { "x": 0.06, "y": 0.04, "z": 2.42 } }
+      "PrimitiveMesh3D": { "size": { "x": 0.06, "y": 0.04, "z": 2.44 } }
     },
     {
       "uuid": "f581b2ce-8e02-4c4d-aca9-b73640e3cde8",
       "parent": "63770a43-123c-42fb-a665-0cbe4291a4d5",
       "name": "East, left skirting",
-      "Transform3D": { "position": { "x": 3.985, "y": 0.06, "z": -1.79 } },
+      "Transform3D": { "position": { "x": 3.985, "y": 0.06, "z": -1.78 } },
       "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
       "MeshInstance3D": {},
-      "PrimitiveMesh3D": { "size": { "x": 0.05, "y": 0.12, "z": 2.42 } }
+      "PrimitiveMesh3D": { "size": { "x": 0.05, "y": 0.12, "z": 2.44 } }
     },
     {
       "uuid": "f42675b2-3007-4d1b-ac7b-b586043150d4",
       "parent": "63770a43-123c-42fb-a665-0cbe4291a4d5",
       "name": "East, right",
-      "Transform3D": { "position": { "x": 3.985, "y": 0.47, "z": 1.79 } },
+      "Transform3D": { "position": { "x": 3.985, "y": 0.47, "z": 1.78 } },
       "Material3D": { "material": "{{Asset:Assets/Panel.mat3d}}" },
       "MeshInstance3D": {},
-      "PrimitiveMesh3D": { "size": { "x": 0.03, "y": 0.94, "z": 2.42 } }
+      "PrimitiveMesh3D": { "size": { "x": 0.03, "y": 0.94, "z": 2.44 } }
     },
     {
       "uuid": "ea289b6d-b785-4f4a-a081-609b71f96b02",
       "parent": "63770a43-123c-42fb-a665-0cbe4291a4d5",
       "name": "East, right rail",
-      "Transform3D": { "position": { "x": 3.985, "y": 0.96, "z": 1.79 } },
+      "Transform3D": { "position": { "x": 3.985, "y": 0.96, "z": 1.78 } },
       "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
       "MeshInstance3D": {},
-      "PrimitiveMesh3D": { "size": { "x": 0.06, "y": 0.04, "z": 2.42 } }
+      "PrimitiveMesh3D": { "size": { "x": 0.06, "y": 0.04, "z": 2.44 } }
     },
     {
       "uuid": "0e775e3d-b3c8-4de4-a221-cd3bdaa1c473",
       "parent": "63770a43-123c-42fb-a665-0cbe4291a4d5",
       "name": "East, right skirting",
-      "Transform3D": { "position": { "x": 3.985, "y": 0.06, "z": 1.79 } },
+      "Transform3D": { "position": { "x": 3.985, "y": 0.06, "z": 1.78 } },
       "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
       "MeshInstance3D": {},
-      "PrimitiveMesh3D": { "size": { "x": 0.05, "y": 0.12, "z": 2.42 } }
+      "PrimitiveMesh3D": { "size": { "x": 0.05, "y": 0.12, "z": 2.44 } }
     },
     {
       "uuid": "a843d284-434b-48cf-ae1a-e608e8394abd",
@@ -1008,6 +1008,33 @@
       "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
       "MeshInstance3D": {},
       "PrimitiveMesh3D": { "size": { "x": 0.27, "y": 0.02, "z": 1.12 } }
+    },
+    {
+      "uuid": "3a4c0f0e-52cc-4d0f-9a5e-0a1b86c2f7d1",
+      "parent": "7d58a20a-6284-4314-a3bf-b30018d8e7a3",
+      "name": "Left stop",
+      "Transform3D": { "position": { "x": 0.07, "y": 1.035, "z": -0.49 } },
+      "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
+      "MeshInstance3D": {},
+      "PrimitiveMesh3D": { "size": { "x": 0.03, "y": 2.07, "z": 0.04 } }
+    },
+    {
+      "uuid": "c81b7a35-6e0b-4be2-8f43-5d9de1a07b62",
+      "parent": "7d58a20a-6284-4314-a3bf-b30018d8e7a3",
+      "name": "Right stop",
+      "Transform3D": { "position": { "x": 0.07, "y": 1.035, "z": 0.49 } },
+      "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
+      "MeshInstance3D": {},
+      "PrimitiveMesh3D": { "size": { "x": 0.03, "y": 2.07, "z": 0.04 } }
+    },
+    {
+      "uuid": "e5f2d964-1b7d-4a96-b0c8-72f43c1e98a3",
+      "parent": "7d58a20a-6284-4314-a3bf-b30018d8e7a3",
+      "name": "Upper stop",
+      "Transform3D": { "position": { "x": 0.07, "y": 2.09, "z": 0 } },
+      "Material3D": { "material": "{{Asset:Assets/Walnut.mat3d}}" },
+      "MeshInstance3D": {},
+      "PrimitiveMesh3D": { "size": { "x": 0.03, "y": 0.04, "z": 1 } }
     },
     {
       "uuid": "13609c75-3e56-4fb7-ae36-a94e2a60de37",

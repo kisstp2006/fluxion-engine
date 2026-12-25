@@ -32,7 +32,7 @@ public sealed class SceneFile
     }
 
     /// <summary>The path it was opened from, or the name it was given.</summary>
-    public string Name { get; }
+    public string Name { get; private set; }
     public IReadOnlyList<SceneEntity> Entities => _entities;
     public SceneHistory History { get; }
     /// <summary>Raised when a step is done, undone or redone, with what was done to the text.</summary>
@@ -41,6 +41,14 @@ public sealed class SceneFile
     /// <summary>Raised before <see cref="Changed"/>, for the journal: a step is on the disk before anybody who hears of it
     /// may throw, or edit on.</summary>
     internal event Action<SceneStep>? Journaling;
+    internal event Action<string>? Moving;
+
+    /// <summary>Its file is at another path now, or is called otherwise: it goes on there, with its history, and work that is lost is found there.</summary>
+    public void MovedTo(string path)
+    {
+        Name = path;
+        Moving?.Invoke(path);
+    }
 
     internal SceneEntity Head { get; }
     internal SceneEntity End { get; }
@@ -149,10 +157,18 @@ public sealed class SceneFile
 
     /// <summary>The keys of all entities, and of what stands before and after them.</summary>
     internal IEnumerable<Guid> Keys => _byKey.Keys;
+    internal bool HasKey(Guid key) => _byKey.ContainsKey(key);
 
     internal SceneEntity? ParentOf(SceneEntity entity) => entity.Parent is { } parent ? Find(parent) : null;
 
-    internal int IndexOf(SceneEntity entity) => _entities.IndexOf(entity);
+    internal int IndexOf(SceneEntity entity)
+    {
+        // Asked for each of many, and far quicker than by whether they are equal.
+        var entities = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_entities);
+        for (var place = 0; place < entities.Length; place++)
+            if (ReferenceEquals(entities[place], entity)) return place;
+        return -1;
+    }
 
     /// <summary>An entity, or what stands before or after them.</summary>
     internal SceneEntity Piece(Guid key) => _byKey[key];
@@ -163,6 +179,14 @@ public sealed class SceneFile
     {
         _entities.Insert(index, entity);
         _byKey[entity.Key] = entity;
+    }
+
+    /// <summary>Has it hold these, in this order: all that it holds already, and more.</summary>
+    internal void PutAll(List<SceneEntity> entities)
+    {
+        _entities.Clear();
+        _entities.AddRange(entities);
+        foreach (var entity in entities) _byKey[entity.Key] = entity;
     }
 
     internal void TakeOut(int index)

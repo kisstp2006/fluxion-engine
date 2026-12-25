@@ -6,6 +6,19 @@ using Fluxion.Core.Project;
 
 internal static partial class Program
 {
+    /// <summary>A starter that is none of the engine's, as a plugin of the editor has it beside its card.</summary>
+    private static void StarterOfAnother()
+    {
+        var starter = NewFolder("racing");
+        Directory.CreateDirectory(Path.Combine(starter, "tracks"));
+        File.WriteAllText(Path.Combine(starter, "template.xml"), """<Template Name="Racing" Description="A car on a track" Group="Games" Order="1" Title="My Race" Controls="Arrows: drive" />""");
+        File.WriteAllText(Path.Combine(starter, "tracks", "one.txt.tpl"), "{{Namespace}}");
+        var folder = NewFolder("race");
+        ProjectTemplate.Plan(new ProjectCatalog(EngineFolder()), folder, "Fast Cars", starter).Create();
+        Check(File.ReadAllText(Path.Combine(folder, "tracks", "one.txt")).Trim() == "FastCars" && File.Exists(Path.Combine(folder, ProjectTemplate.GameProject)) && !File.Exists(Path.Combine(folder, "template.xml")),
+            "a project begins from the files of another starter, with those that all have");
+    }
+
     private static void PluginsForProjects()
     {
         var catalog = new ProjectCatalog(EngineFolder());
@@ -35,6 +48,12 @@ internal static partial class Program
             var now = File.ReadAllBytes(project);
             Check(Encoding.UTF8.GetString(now).StartsWith(mark + "<Project") && Encoding.UTF8.GetString(now).Split("<!-- ő > -->" + end).Length == Encoding.UTF8.GetString(before).Split("<!-- ő > -->" + end).Length, "comments and ends of lines stay");
             Check(ProjectModules.For(from, ["UI", "Navigation"]).Files.Count == 0, "a second time there is nothing to do");
+            var less = ProjectModules.Without(from, "Navigation", ["Physics3D", "Navigation", "UI"]);
+            Check(less.Plugins.SequenceEqual(["Navigation"]) && less.Files is [{ Path: var changed }] && changed == project, "one plugin less is one line less: " + string.Join(' ', less.Plugins));
+            File.WriteAllBytes(project, less.Files[0].After);
+            Check(!File.ReadAllText(project).Contains("Navigation") && ProjectModules.For(from, ["Physics3D", "UI"]).Files.Count == 0 && ProjectModules.For(from, ["Navigation"]).Files[0].After.Length == now.Length, "only its own line goes");
+            Check(ProjectModules.Without(from, "Physics3D", ["Physics3D", "Navigation", "UI"]).Plugins.SequenceEqual(["Physics3D", "Navigation"]), "what needs it goes too");
+            File.WriteAllBytes(project, now);
             Check(ProjectModules.For(from, ["Audio"]) is { Files: [{ Path: var one }, ..] } && one == project, "one more");
             Check(ProjectModules.For(from, ["Audio"]).Plugins is ["Audio"] && ProjectModules.For(from, ["Physics2D"]).Plugins is ["Physics2D"], "sound and 2D physics need nothing that draws");
         }
@@ -44,6 +63,22 @@ internal static partial class Program
         var plugins = Path.Combine(own, ProjectTemplate.PluginsProject);
         File.WriteAllText(plugins, "<Project>\n  <ItemGroup Condition=\"false\" />\n</Project>\n");
         Check(Encoding.UTF8.GetString(ProjectModules.For(own, ["UI"]).Files[0].After) is var text && XElement.Parse(text).Elements("ItemGroup").ToArray() is [{ HasAttributes: false } first, _] && first.Elements().Count() == 1, "a group of its own: " + text);
+        // An element of several lines goes whole, and one that shares its line leaves the others.
+        foreach (var (written, left) in ((string, string)[])[
+            ("<Project>\n  <ItemGroup>\n    <ProjectReference Include=\"$(FluxionEngine)Code/EnginePlugins/UI/Fluxion.Interface.csproj\">\n      <!-- </ProjectReference> -->\n      <Private>true</Private>\n    </ProjectReference >\n    <None Include=\"a\" />\n  </ItemGroup>\n</Project>", "<Project>\n  <ItemGroup>\n    <None Include=\"a\" />\n  </ItemGroup>\n</Project>"),
+            ("<Project><ItemGroup><ProjectReference Include=\"$(FluxionEngine)Code\\EnginePlugins\\UI\\Fluxion.Interface.csproj\" /><None Include=\"a\" /></ItemGroup></Project>", "<Project><ItemGroup><None Include=\"a\" /></ItemGroup></Project>")])
+        {
+            File.WriteAllText(plugins, written);
+            Check(Encoding.UTF8.GetString(ProjectModules.Without(own, "UI", ["UI"]).Files[0].After) is var rest && rest == left, "without it: " + rest);
+        }
+        // One of scenes and scripts alone has no C# projects to change.
+        var plain = NewFolder("no-projects");
+        File.WriteAllText(Path.Combine(plain, "project.fluxion"), "{ \"fluxion_project\": 2 }");
+        Check(ProjectModules.For(plain, ["Navigation"], EngineFolder()) is { Files.Count: 0 } alone && alone.Plugins.SequenceEqual(["Physics3D", "Navigation"]), "a project without C# projects gets the plugins alone");
+        using (var before = ProjectFile.FromText("{ \"fluxion_project\": 2 }"))
+        using (var none = ProjectFile.FromText("{ \"fluxion_project\": 2, \"plugins\": { \"enabled\": [] } }"))
+            Check(!before.NamesPlugins && none.NamesPlugins && before.EnabledPlugins.Count + none.EnabledPlugins.Count == 0, "to name no plugins is not to say that there are none");
+
         File.WriteAllText(plugins, "<Project");
         Check(Throws<InvalidDataException>(() => ProjectModules.For(own, ["UI"])), "a project that cannot be read");
         Check(Throws<ArgumentException>(() => ProjectModules.For(own, ["Nowhere"])), "a plugin that the engine has not");

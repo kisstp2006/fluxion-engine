@@ -1,25 +1,49 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The screen's light from nearby and its reflections, gathered over space and frames into the atlas the lit passes
-// read: each texel's unfiltered finds evened over the three by three round it that lie on its surface (as near along
-// the view and facing as it does), a reflection as much as its lobe is wide, then laid over the frame before's, read where the texel's surface was
-// then, moved with it, from the texels there that held the same surface. A reflection's history is kept within what its neighbours found now, so
+// read. Each texel's unfiltered light from nearby is evened over the three by three round it that lie on its surface: as
+// near its plane as it is, and facing as it does. A reflection is evened over a few texels of a disc turned anew each frame, as
+// wide as its lobe has spread where it met something, so that one near what it mirrors keeps its shape and a rough one far
+// off loses its grain. Then each is laid over the frame before's, read where the texel's surface was
+// then, moved with it, from the texels there that held the same surface. A reflection's history is drawn into what its neighbours found now, so
 // that what moved does not trail. Where no texel held it the frame before, the frame's own is all there is.
 #include "view.fxs"
 #include "lighting.fxs"
 #include "gi-block.fxs"
 #include "gi-screen.fxs"
+#include "noise.fxs"
 
 texture2d raw_light : 0;
 texture2d raw_reflections : 1;
 texture2d moved_before : 2;
 image2d rgba16f gi_atlas_out : 0;
+readonly buffer vec4 reflection_rays : 0;
 
+// A rough surface forgets the frames before so many times as fast as a mirror, once neither the view nor what is lit in it changed for
+// so many frames.
+const float rough_forgets = 1.0 / 3.0;
+const float still_frames = 16.0;
+// How much of what a settled rough surface kept beyond all its neighbours found now it keeps still: its few rays seldom meet
+// a small bright thing, and cut to a frame that missed it the light of the frames that met it would be lost, pixel by pixel.
+const float rough_beyond = 0.95;
 // The lobe's alpha past which the reflections' trace samples it (gi-screen-reflect.fxs), and how much wider it must be
 // for the neighbours to count fully: below it a reflection has no noise to even, and they would only blur a mirror.
 const float lobe_sampled = 0.002;
 const float lobe_evened = 0.02;
+// The texels of the disc a reflection is evened over, the widest it is, in texels, and its width against the lobe's.
+const int disc_texels = 8;
+const float disc_widest = 4.0;
+const float disc_of_lobe = 0.25;
+// How far two normals may lean apart for their reflections to be of one lobe, against its alpha.
+const float lobe_lean = 0.35;
+// How far apart the roughness of two texels may be for the same.
+const float rough_alike = 0.1;
 
-// How much a neighbour on a surface `along` and `normal` away counts toward a texel's own, `slack` metres more let
+// How near `delta`, from a texel's surface facing n to another's, keeps to the first one's plane: nought half a texel off it.
+float on_plane(vec3 delta, vec3 n, float texel_metres) {
+    return 1.0 - clamp(abs(dot(delta, n)) / (texel_metres * 0.5 + 0.001), 0.0, 1.0);
+}
+
+// How much a texel the frame before counts toward one now, on a surface `along` and `normal` away, `slack` metres more let
 // between them.
 float alike(float along, vec3 normal, float other_along, vec3 other_normal, float slack) {
     float nearness = 1.0 - clamp(abs(other_along - along) / (0.03 * along + 0.02 + slack), 0.0, 1.0);
@@ -39,26 +63,30 @@ compute(8, 8) {
         vec4 reflection = vec4(0.0);
         if (here_texel.a < screen_far * 0.5) {
             screen_rays();
-            vec3 n = screen_normal(here_texel.xy);
+            vec3 n = normal_of_flat(here_texel.xy);
+            vec3 p = screen_place(screen_uv(vec2(at)), here_texel.a);
+            float texel_metres = length(screen_across_ray) * here_texel.a / gi_screen_size.z;
             vec4 light_sum = vec4(0.0);
-            vec4 reflection_sum = vec4(0.0);
-            vec4 least = vec4(65000.0);
-            vec4 most = vec4(-65000.0);
             float weights = 0.0;
-            float reflection_weights = 0.0;
-            float spread = clamp((here_texel.b * here_texel.b - lobe_sampled) / lobe_evened, 0.0, 1.0);
+            float went = beyond_all;
+            // Only what is as smooth as this found a reflection (gi-screen-reflect.fxs).
+            bool reflects = (gi_flags & gi_has_reflections) != 0u && here_texel.b <= gi_screen_settings.w;
+            vec4 own_reflection = reflects ? texel_fetch(raw_reflections, at, 0) : vec4(0.0);
+            vec4 least = own_reflection;
+            vec4 most = own_reflection;
             for (int neighbour = 0; neighbour < 9; neighbour = neighbour + 1) {
                 ivec2 there = at + ivec2(neighbour % 3 - 1, neighbour / 3 - 1);
                 if (there.x >= 0 && there.y >= 0 && there.x < size.x && there.y < size.y) {
                     vec4 there_texel = gi_atlas_out[depths + there];
-                    float weight = neighbour == 4 ? 1.0 : alike(here_texel.a, n, there_texel.a, screen_normal(there_texel.xy), 0.0) * 0.5;
-                    vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
-                    float reflection_weight = neighbour == 4 ? 1.0 : weight * spread;
+                    vec3 delta = screen_place(screen_uv(vec2(there)), there_texel.a) - p;
+                    float facing = clamp(dot(n, normal_of_flat(there_texel.xy)), 0.0, 1.0);
+                    facing = facing * facing;
+                    float weight = neighbour == 4 ? 1.0 : on_plane(delta, n, texel_metres) * facing * facing * 0.5;
                     light_sum = light_sum + texel_fetch(raw_light, there, 0) * weight;
-                    reflection_sum = reflection_sum + there_reflection * reflection_weight;
                     weights = weights + weight;
-                    reflection_weights = reflection_weights + reflection_weight;
-                    if (weight > 0.25) {
+                    if (reflects && weight > 0.25) {
+                        vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
+                        went = min(went, reflection_rays[uint(there.y * size.x + there.x) * 2u + 1u].x);
                         least = min(least, there_reflection);
                         most = max(most, there_reflection);
                     }
@@ -66,9 +94,39 @@ compute(8, 8) {
             }
             // What is off found nothing, whatever its picture holds.
             light = (gi_flags & gi_has_screen) != 0u ? light_sum / weights : light;
-            reflection = (gi_flags & gi_has_reflections) != 0u ? reflection_sum / reflection_weights : reflection;
+            float alpha = here_texel.b * here_texel.b;
+            float spread = clamp((alpha - lobe_sampled) / lobe_evened, 0.0, 1.0);
+            reflection = own_reflection;
+            if (reflects && spread > 0.0) {
+                float radius = clamp(went * alpha * disc_of_lobe / texel_metres, 1.0, disc_widest);
+                float turn = interleaved_noise(vec2(at), frame_index) * two_pi;
+                vec2 way = vec2(cos(turn), sin(turn));
+                float lean_most = lobe_lean * alpha;
+                float reflection_weights = 1.0;
+                for (int other = 0; other < disc_texels; other = other + 1) {
+                    // Vogel's spiral: each place the last turned by the golden angle.
+                    way = vec2(way.x * -0.7373689 - way.y * 0.6754903, way.x * 0.6754903 + way.y * -0.7373689);
+                    float out_share = (float(other) + 0.5) / float(disc_texels);
+                    ivec2 there = ivec2(floor(vec2(at) + vec2(0.5) + way * (sqrt(out_share) * radius + 0.5)));
+                    if (there.x >= 0 && there.y >= 0 && there.x < size.x && there.y < size.y) {
+                        vec4 there_texel = gi_atlas_out[depths + there];
+                        vec3 delta = screen_place(screen_uv(vec2(there)), there_texel.a) - p;
+                        // Twice one less the cosine is the angle squared, near enough.
+                        float lean = 2.0 * (1.0 - min(dot(n, normal_of_flat(there_texel.xy)), 1.0)) / (lean_most * lean_most);
+                        float weight = spread * on_plane(delta, n, texel_metres) * exp(-lean - out_share)
+                            * (abs(there_texel.b - here_texel.b) < rough_alike ? 1.0 : 0.0);
+                        vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
+                        reflection = reflection + there_reflection * weight;
+                        reflection_weights = reflection_weights + weight;
+                        if (weight > 0.1) {
+                            least = min(least, there_reflection);
+                            most = max(most, there_reflection);
+                        }
+                    }
+                }
+                reflection = reflection / reflection_weights;
+            }
             // The frame before, where this texel's point was then, from the texels that held the same surface.
-            vec3 p = screen_place(screen_uv(vec2(at)), here_texel.a);
             vec2 moved = texel_fetch(moved_before, at, 0).xy;
             float slack = screen_moved_metres(moved, here_texel.a);
             vec2 then = screen_before_of(p) + moved;
@@ -89,7 +147,7 @@ compute(8, 8) {
                     if (there.x >= 0 && there.y >= 0 && there.x < size.x && there.y < size.y) {
                         vec2 share = mix(vec2(1.0) - fraction, fraction, offset);
                         vec4 there_texel = gi_atlas_out[depths_before + there];
-                        float weight = share.x * share.y * alike(then_along, n, there_texel.a, screen_normal(there_texel.xy), slack);
+                        float weight = share.x * share.y * alike(then_along, n, there_texel.a, normal_of_flat(there_texel.xy), slack);
                         light_then = light_then + gi_atlas_out[lights_before + there] * weight;
                         reflection_then = reflection_then + gi_atlas_out[reflections_before + there] * weight;
                         held = held + weight;
@@ -98,9 +156,12 @@ compute(8, 8) {
                 if (held > 0.05) {
                     float kept = min(held * 1.5, 1.0);
                     light_then = light_then / held;
-                    reflection_then = clamp(reflection_then / held, least - vec4(0.02), most + vec4(0.02));
+                    float settled = spread * clamp(rest.x / still_frames, 0.0, 1.0);
+                    reflection_then = reflection_then / held;
+                    vec4 kept_within = clamp(reflection_then, least - vec4(0.02), most + vec4(0.02));
+                    reflection_then = mix(kept_within, reflection_then, settled * rough_beyond);
                     light = mix(light, light_then, gi_screen_gather.z * kept);
-                    reflection = mix(reflection, reflection_then, gi_screen_gather.w * kept);
+                    reflection = mix(reflection, reflection_then, pow(gi_screen_gather.w, mix(1.0, rough_forgets, settled)) * kept);
                 }
             }
             if (!(light.r + light.g + light.b + light.a >= 0.0)) {

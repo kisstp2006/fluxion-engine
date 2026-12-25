@@ -255,6 +255,26 @@ public static class SceneComponents
         lock (Guard) return ByName.GetValueOrDefault(name);
     }
 
+    /// <summary>What a world holds under an id of its own, and whether it is held switched off there; no component where a scene cannot hold it.</summary>
+    internal static (SceneComponent? Component, bool IsDisabled) Of(Ecs.World world, ushort id)
+    {
+        var info = world.InfoOf(id);
+        return (Named(info.Disabled ? world.InfoOf(info.Other).Name : info.Name), info.Disabled);
+    }
+
+    /// <summary>Those that some entity of the world has, switched on. The world is asked what it has, not after each component there is.</summary>
+    public static IReadOnlyCollection<SceneComponent> OnIn(Ecs.World world)
+    {
+        var ids = new HashSet<ushort>();
+        for (var table = 0; table < world.ArchetypeCount; table++)
+            if (!world.EntitiesIn(table).IsEmpty)
+                foreach (var id in world.ComponentsOf(table)) ids.Add(id);
+        var on = new HashSet<SceneComponent>();
+        foreach (var id in ids)
+            if (Of(world, id) is { Component: { } component, IsDisabled: false }) on.Add(component);
+        return on;
+    }
+
     /// <summary>All of them, by name.</summary>
     public static ReadOnlySpan<SceneComponent> All => Volatile.Read(ref _all);
 }
