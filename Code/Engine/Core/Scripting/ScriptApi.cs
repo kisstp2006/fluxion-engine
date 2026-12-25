@@ -265,16 +265,20 @@ public sealed class ApiHook(string name, string? doc, ApiParameter[] parameters,
 /// <param name="assembly">The assembly's name.</param>
 /// <param name="stamp">A hash of the description, which a module built against the assembly carries and is checked
 /// by when it loads.</param>
-public sealed class ScriptApiPart(string assembly, ulong stamp)
+/// <param name="described">Gives the same part with all that is in it, once somebody looks into it: that has .NET make each of
+/// its hundreds of calls ready to be called by machine code, which a program without another language's scripts needs none of.</param>
+public sealed class ScriptApiPart(string assembly, ulong stamp, Func<ScriptApiPart>? described = null)
 {
+    private readonly Lazy<ScriptApiPart>? _described = described is null ? null : new(described);
+
     public string Assembly { get; } = assembly;
     public ulong Stamp { get; } = stamp;
-    public ApiType[] Types { get; init; } = [];
-    public ApiFunction[] Functions { get; init; } = [];
-    public ApiClass[] Classes { get; init; } = [];
-    public ApiComponent[] Components { get; init; } = [];
-    public ApiEvent[] Events { get; init; } = [];
-    public ApiHook[] Hooks { get; init; } = [];
+    public ApiType[] Types { get => _described?.Value.Types ?? field; init; } = [];
+    public ApiFunction[] Functions { get => _described?.Value.Functions ?? field; init; } = [];
+    public ApiClass[] Classes { get => _described?.Value.Classes ?? field; init; } = [];
+    public ApiComponent[] Components { get => _described?.Value.Components ?? field; init; } = [];
+    public ApiEvent[] Events { get => _described?.Value.Events ?? field; init; } = [];
+    public ApiHook[] Hooks { get => _described?.Value.Hooks ?? field; init; } = [];
 }
 
 /// <summary>

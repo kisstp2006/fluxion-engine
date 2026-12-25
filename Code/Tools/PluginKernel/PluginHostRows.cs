@@ -10,11 +10,11 @@ public sealed partial class PluginHost
     {
         get
         {
-            if (_rows is not null) return _rows;
+            if (_rows is { } known) return known;
             var on = Order.Started.Where(card => !IsPutOff(card.Id)).ToArray();
-            _rows = new([.. on.SelectMany(card => card.Rows.Select(row => new PluginRow(card.Id, row))), .. _added.Select(added => added.Row)], on.SelectMany(card => card.Hides));
-            foreach (var (row, why) in _rows.Refused) NoteOnce(row.PluginId, "adding " + row.Card.Id, new InvalidOperationException(why));
-            return _rows;
+            var rows = _rows = new([.. on.SelectMany(card => card.Rows.Select(row => new PluginRow(card.Id, row))), .. _added.Select(added => added.Row)], on.SelectMany(card => card.Hides));
+            foreach (var (row, why) in rows.Refused) NoteOnce(row.PluginId, "adding " + row.Card.Id, new InvalidOperationException(why));
+            return rows;
         }
     }
 
@@ -111,6 +111,7 @@ public sealed partial class PluginHost
     {
         if (!_beingMade.Add(row.Card.Id)) throw new InvalidOperationException($"making {row.Card.Id} asks for {row.Card.Id} itself: {string.Join(", ", _beingMade)}");
         object? made = null;
+        using var timed = _options.Timed?.Invoke(row.Card.Id);
         Guard(scope, "making " + row.Card.Id, () =>
         {
             var part = make();
