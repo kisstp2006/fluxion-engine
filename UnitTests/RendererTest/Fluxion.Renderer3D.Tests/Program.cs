@@ -224,6 +224,7 @@ if (mode == "growbench")
     if (part == "stores") GrowingBench.Stores(gpu, files);
     if (part == "beside") GrowingBench.Beside(gpu, files);
     if (part == "world") GrowingBench.World(gpu, files);
+    if (part == "filling") GrowingBench.Filling(gpu);
     if (part == "fields") GrowingBench.Fields(gpu, files);
     return;
 }

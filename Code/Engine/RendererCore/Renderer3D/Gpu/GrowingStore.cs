@@ -25,6 +25,9 @@ internal abstract class GrowingStore
     /// <summary>The room of the larger on its way, or nought where there is none.</summary>
     public uint Coming { get; private set; }
 
+    /// <summary>Whether the larger is there and being filled.</summary>
+    internal bool IsFilling => _isMade;
+
     protected abstract uint PartsAFrame { get; }
     /// <summary>Has a larger one begun, with room for so many parts.</summary>
     protected abstract void Begin(uint room);
