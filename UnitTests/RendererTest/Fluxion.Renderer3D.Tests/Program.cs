@@ -139,6 +139,15 @@ if (mode == "fog")
         Fog.Run(gpu, files, path, run.Say, part);
     return;
 }
+if (mode == "effectmemory")
+{
+    // The graphics cards' memory a frame of 1080p takes with no effect on, and with each that has textures of its own, on the first GPU
+    // through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
+    OnlyWhileOn.Memory(gpu, files, GeometryPath3D.Compute);
+    return;
+}
 if (mode == "mirrors")
 {
     // Flat mirrors alone, on the first GPU through Direct3D 12 or the backend named.
