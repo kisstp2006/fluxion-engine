@@ -197,8 +197,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly DecalList3D _decals;
     private readonly MeshDecalRenderer3D _meshDecals;
     private readonly CharacterDecals3D _characterDecals;
-    // BindPictures made a delegate once, for the stamps' draws.
-    private readonly Action<CommandList> _bindPictures;
+    // BindPictures and BindView made delegates once, for the stamps and the mirrors that draw with them.
+    private readonly Action<CommandList> _bindPictures, _bindView;
     private readonly LightingTables _tables;
     private readonly ShadowRenderer3D _shadows;
     private readonly SkyRenderer3D _sky;
@@ -335,8 +335,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>A renderer that draws the faces of reflection probes for <paramref name="owner"/>'s <see cref="ProbeRenderer3D"/>: it draws
     /// the owner's meshes, materials and pictures where they stand (the owner has gathered and uploaded them this frame), reads no
-    /// probes and keeps none of its own. As the owner's <paramref name="secondEye"/> it also reads the owner's sky.</summary>
-    internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner, bool secondEye = false)
+    /// probes and keeps none of its own. As the owner's <paramref name="secondEye"/>, or where it draws what
+    /// one of the owner's <paramref name="mirrors"/> shows, it also reads the owner's sky, probes and exposure.</summary>
+    internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner, bool secondEye = false, bool mirrors = false)
     {
         _graphics = graphics;
         _device = graphics.Device;
@@ -378,7 +379,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
         _bindPictures = BindPictures;
-        _sky = new SkyRenderer3D(_device, _shaders, secondEye ? owner!._sky : null) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
+        _bindView = BindView;
+        _sky = new SkyRenderer3D(_device, _shaders, secondEye || mirrors ? owner!._sky : null, mirrors ? SkyRenderer3D.MirroredAerial : SkyRenderer3D.SecondEyeAerial) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
         _fog = new FogRenderer3D(_device, _shaders, LightFormat, secondEye && owner!.ShareFogGrid ? owner._fog : null)
         {
             BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,
@@ -390,6 +392,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _rebindTransparent = list => BindTransparent(list, _lit.Transparent);
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
         _views = owner is null ? new RenderViews3D(this, resources) : null;
+        _mirrorViews = owner is null ? new MirrorViews3D(this, resources) : null;
         _screens = owner is null ? new WorldScreens3D(resources, Materials) : null;
         if (owner is not null) _toon.ShareCharacters(owner._toon);
         if (owner is null)
@@ -445,8 +448,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             _meshPrepass = Raster("mesh-prepass", PrepassFormat, Prepass, default, []);
             _meshPrepassMasked = Raster("mesh-prepass-masked", PrepassFormat, Prepass, default, []);
         }
-        _litByOwner = secondEye;
-        if (secondEye) UseLit(owner!._lit);
+        _litByOwner = secondEye || mirrors;
+        if (_litByOwner) UseLit(owner!._lit);
         else FinishShading(BeginShading(Materials.Features & MaterialFeatures.Compiled));
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
@@ -470,6 +473,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<float> starting = [Exposure(StartingEv100), Exposure(StartingEv100), Exposure(StartingEv100), StartingEv100];
         _exposureState = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = StateFormat, Usage = Usage.Storage | Usage.Sampled },
             MemoryMarshal.AsBytes(starting), "3D exposure");
+        if (secondEye || mirrors) ReadExposureOf(owner!);
         WorkInTurns.MayPause();
         Resize(1, 1, 1, 1);
         WorkInTurns.MayPause();
@@ -575,8 +579,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     public void Dispose()
     {
         SecondEye?.Dispose();
-        // A second eye's exposure is its owner's, let go of there.
-        if (_owner?.SecondEye == this) _exposureState = default;
+        _mirrorViews?.Dispose();
+        if (_exposedByOwner) _exposureState = default;
         _graph.Dispose();
         ReadOnlySpan<Pipeline> pipelines =
         [

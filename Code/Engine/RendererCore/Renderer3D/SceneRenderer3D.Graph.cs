@@ -289,6 +289,8 @@ public sealed partial class SceneRenderer3D
             if (!first)
                 _outlinePrepassPass = graph.AddPass("toon outlines' prepass", list => Outlines(list, true))
                     .Reads(_gPool).Reads(_gAfterIndices).Draws(_gDepth).Draws(_gPrepass).Index;
+            if (!first && MirrorsSeen is not null)
+                _mirrorDepthPass = graph.AddPass("mirrors' glass prepass", list => DrawMirrorGlass(list, true)).Draws(_gDepth).Draws(_gPrepass).Index;
             graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
         }
         _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
@@ -351,6 +353,15 @@ public sealed partial class SceneRenderer3D
         _subsurfaceBackPass = graph.AddPass("subsurface back", SubsurfaceBack).Reads(_gScattered).Reads(_gSubsurfaceDraws).Reads(_gSubsurfaceTiles)
             .Draws(_gLight).Index;
         _fog.BuildApply(graph, _gLight, _gDepth, pass => pass.Reads(_gExposure).Reads(_sky.AtlasResource));
+        if (MirrorsSeen is { } mirrors)
+        {
+            // What a mirror shows is drawn once all it reads of this frame's is there, the shadows of the characters' own among it.
+            var views = graph.AddWorkBetween("mirrors", () => mirrors.Render(_graphics, World!)).Reads(_sky.AtlasResource).Reads(_gExposure).Reads(_gToonAtlas).Reads(_gSheets);
+            _shadows.ReadBy(views);
+            if ((_gi?.AtlasResource ?? _eyeGi?.AtlasResource) is { } lightEverywhere) views.Reads(lightEverywhere);
+            _mirrorViewsPass = views.Reads(_gLight).Index;
+            _mirrorLightPass = graph.AddPass("mirrors' glass", list => DrawMirrorGlass(list, false)).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+        }
         _colourPyramidPass = graph.AddPass("colour pyramid", list => ColourPyramid(list, _colourPyramidFirst)).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
         _colourLevelsPass = graph.AddPass("colour pyramid levels", ColourLevels).Reads(_gColourPyramid).Index;
         // The weighted surfaces first, then the sorted ones over them.
@@ -404,6 +415,8 @@ public sealed partial class SceneRenderer3D
         _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
             .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Index;
         _post.BuildSmaa(graph, () => _target, MarkShadedIn);
+        // Nothing more is done to what a mirror shows: its light is left to be read by whom it is drawn for.
+        _mirroredPass = graph.AddPass("mirrored", _ => { }).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Index;
         _overlayDepthPass = graph.AddPass("depth for overlays", OverlayDepth).Reads(_gDepth).Index;
         graph.Compile();
         _built = true;

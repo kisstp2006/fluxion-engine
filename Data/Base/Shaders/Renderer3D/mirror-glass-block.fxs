@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A flat mirror's glass (MirrorGlass3D): where it stands, now and in the frame before, and which part of it its picture shows.
+
+uniform MirrorGlass : 1 {
+    // Its middle, and from there to its right and its upper edge.
+    vec4 glass_middle;
+    vec4 glass_across;
+    vec4 glass_up;
+    vec4 previous_glass_middle;
+    vec4 previous_glass_across;
+    vec4 previous_glass_up;
+    // The left, bottom, right and top edge of the part its picture shows, from nought to one across the glass and up.
+    vec4 glass_seen;
+    vec4 glass_tint;
+}
+
+// The corner a vertex of the glass's two triangles is at, from nought to one across it and up.
+vec2 glass_corner(uint vertex_number) {
+    uint corner = vertex_number < 3u ? vertex_number : vertex_number - 2u;
+    return vec2(float(corner & 1u), float(corner >> 1u));
+}
+
+vec3 glass_place(vec2 corner) {
+    return glass_middle.xyz + glass_across.xyz * (corner.x * 2.0 - 1.0) + glass_up.xyz * (corner.y * 2.0 - 1.0);
+}

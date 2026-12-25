@@ -361,7 +361,7 @@ public sealed partial class SceneRenderer3D
             _eyeGi.Bind(list);
             return;
         }
-        var viewing = !ViewOf.IsNone;
+        var viewing = !ViewOf.IsNone || _mirrored is not null;
         if ((viewing ? _owner!._gi : _gi) is { } gi)
         {
             gi.Bind(list, elsewhere: viewing);

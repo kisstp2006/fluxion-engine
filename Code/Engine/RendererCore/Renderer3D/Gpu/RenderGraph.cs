@@ -54,6 +54,8 @@ public sealed class RenderGraph
         public required string Name;
         public required GraphQueue Queue;
         public required Action<CommandList> Record;
+        /// <summary>The work of its own it hands to the GPU in place of commands it records (<see cref="AddWorkBetween"/>).</summary>
+        public Action? Between;
         public readonly List<UseOf> Uses = [];
         public bool Enabled = true;
         public bool OnComputeQueue;
@@ -69,6 +71,8 @@ public sealed class RenderGraph
     private int _split;
     private bool _compiled;
     private Fence _lastFrame;
+    /// <summary>Whether the frame being run has had work on the compute queue.</summary>
+    private bool _computed;
     private readonly string[] _profiled = new string[Fluxion.Rhi.Rhi.MaxTimestamps];
     private int _profiledFrom, _profiledTo, _passesSkipped;
 
@@ -178,6 +182,15 @@ public sealed class RenderGraph
         _passes.Add(new Pass { Name = name, Queue = queue, Record = record });
         _compiled = false;
         return new PassBuilder(this, _passes.Count - 1);
+    }
+
+    /// <summary>A pass that hands work of its own to the GPU, as another renderer's frame is: what the passes before it recorded is
+    /// submitted before <paramref name="work"/> runs, with all it imports left being read, and what those after it record later.</summary>
+    public PassBuilder AddWorkBetween(string name, Action work)
+    {
+        var pass = AddPass(name, _ => { });
+        _passes[pass.Index].Between = work;
+        return pass;
     }
 
     /// <summary>What a pass is said to read and write.</summary>
@@ -356,6 +369,7 @@ public sealed class RenderGraph
         if (firstMark >= 0) _early.Timestamp((uint)firstMark);
         _profiledTo = _profiledFrom;
         var (anyCompute, toSkip) = (false, _passesSkipped);
+        _computed = false;
         for (var at = 0; at < _ordered.Count; at++)
         {
             var pass = _ordered[at];
@@ -371,6 +385,14 @@ public sealed class RenderGraph
             }
             PlaceBarriers(list, pass);
             WorkInTurns.MayPause();
+            if (pass.Between is { } work)
+            {
+                Rest(list);
+                SubmitRecorded(anyCompute);
+                anyCompute = false;
+                work();
+                continue;
+            }
             pass.Record(list);
             if (pass.OnComputeQueue) HandOver(list, pass);
             else if (profiled && _profiledTo < _profiled.Length)
@@ -381,6 +403,14 @@ public sealed class RenderGraph
         }
         if (RestsImports) Rest(_late);
         if (lastMark >= 0) _late.Timestamp((uint)lastMark);
+        SubmitRecorded(anyCompute);
+    }
+
+    /// <summary>What was recorded since the last time submitted, some of it for the compute queue where <paramref name="anyCompute"/>,
+    /// and the lists emptied for what comes after.</summary>
+    private void SubmitRecorded(bool anyCompute)
+    {
+        _computed |= anyCompute;
         if (anyCompute)
         {
             // The compute queue waits for the frame before to be drawn, so what it writes is read by no frame still
@@ -392,8 +422,13 @@ public sealed class RenderGraph
         else
         {
             _device.Submit(_early);
-            _device.Submit(_late);
+            // Where the compute queue had work earlier in the frame, the next frame's waits for the last of this one.
+            if (_computed) _lastFrame = _device.SubmitTo(Queue.Graphics, _late);
+            else _device.Submit(_late);
         }
+        _early.Clear();
+        _late.Clear();
+        _compute.Clear();
     }
 
     /// <summary>Every resource a pass writes moved to storage, from storage too so the writes and reads before it are
