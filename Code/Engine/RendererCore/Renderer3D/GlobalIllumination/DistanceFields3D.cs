@@ -69,12 +69,21 @@ internal sealed class DistanceFields3D : IDisposable
     /// behind. What a frame does not use is saved up to so many, so that what moves once is followed at once.</summary>
     private const int FirstFollowing = 2, MostFollowedAtOnce = 256;
     private static readonly int[] FollowedAFrame = [0, 0, 8, 4];
-    private const uint AtlasSide = 256, FirstAtlasDepth = 64, MostAtlasDepth = 2048;
+    /// <summary>The slices the atlases begin with and have at most. They grow to twice as many until those are so many that they
+    /// grow by as many again: the least memory for what a world of many meshes needs.</summary>
+    private const uint FirstAtlasDepth = 64, MostAtlasDepth = 2048, MostAtlasGrowth = 256;
+    /// <summary>What is written of a field before the time is looked at again.</summary>
+    private const int SlabBytes = 1 << 20;
+    /// <summary>The most written in a millisecond of the time there is. The processor could write several times as much, but the graphics
+    /// card would not have read it when the next comes, and the frame would wait for it.</summary>
+    private const int MostBytesAMillisecond = 2 << 20;
     private const int FirstInstances = 1024, FirstJobInstances = 4096;
     private const uint JobBytes = 32, PassBytes = 256;
 
     private readonly Device _device;
-    private readonly Pipeline _compose, _grow;
+    private readonly Pipeline _compose;
+    private readonly FieldAtlases3D _atlases;
+    private readonly BufferCopy3D _bufferCopy;
     private readonly Sampler _linear;
     private readonly ConcurrentQueue<(GeometryPool.Entry Of, MeshDistanceField3D? Field)> _made = new();
     /// <summary>By their places in the pool, the meshes a field was started for, the fields made, and the box of the
@@ -84,11 +93,16 @@ internal sealed class DistanceFields3D : IDisposable
     private readonly List<AtlasBox?> _boxes = [];
     /// <summary>Where each mesh's surfaces' materials are in <see cref="Materials"/>, and how many.</summary>
     private readonly List<(int At, int Count)> _materials = [];
-    private readonly SkylinePacker3D _packer = new(AtlasSide, AtlasSide);
+    private readonly SkylinePacker3D _packer = new(FieldAtlases3D.Side, FieldAtlases3D.Side);
     private int _considered = -1, _pending;
     /// <summary>Whether the atlases were made again since the last <see cref="Update"/>.</summary>
     private bool _remadeBetween;
-    private uint _atlasDepth = FirstAtlasDepth;
+    /// <summary>The fields made that the atlases have no room for yet: they wait for the deeper ones, as others do for their turn.</summary>
+    private readonly Queue<(GeometryPool.Entry Of, MeshDistanceField3D Field)> _withoutRoom = new();
+    /// <summary>How many of those are to be tried again, as the atlases were made deeper since.</summary>
+    private int _triedAgain;
+    /// <summary>The field being written, its box and how many of its slices are in; the mesh has it once all are.</summary>
+    private (GeometryPool.Entry Of, MeshDistanceField3D Field, AtlasBox Box, int Slices)? _writing;
     private bool _warnedFull;
 
     // What each slot was composed as: its rows, mesh and material, whether it took part, and its box in the world.
@@ -142,7 +156,7 @@ internal sealed class DistanceFields3D : IDisposable
     {
         _device = device;
         _compose = shaders.CreateCompute("gi-field-compose");
-        _grow = shaders.CreateCompute("gi-mesh-field-grow");
+        _bufferCopy = new BufferCopy3D(device, shaders);
         _linear = device.CreateSampler(Samplers3D.LinearOfFirst);
         // Far and no one's until composed: a ray through a brick not yet composed goes on as through empty air.
         var far = new Half[Side * Side * Side];
@@ -167,10 +181,10 @@ internal sealed class DistanceFields3D : IDisposable
             Array.Fill(_jobOf[cascade], -1);
         }
         WorkInTurns.MayPause();
-        (MeshDistances, MeshSurfaces) = MakeAtlases(_atlasDepth);
-        Instances = new GpuList<GpuFieldInstance>(device, "3D field instances", FirstInstances);
-        MeshFields = new GpuList<GpuMeshField>(device, "3D mesh fields", 256);
-        Materials = new GpuList<uint>(device, "3D mesh fields' materials", 256);
+        _atlases = new FieldAtlases3D(device, shaders, _linear, FirstAtlasDepth);
+        Instances = new GpuList<GpuFieldInstance>(device, "3D field instances", FirstInstances, copy: _bufferCopy);
+        MeshFields = new GpuList<GpuMeshField>(device, "3D mesh fields", 256, copy: _bufferCopy);
+        Materials = new GpuList<uint>(device, "3D mesh fields' materials", 256, copy: _bufferCopy);
         Glows = new Glows3D(device);
         _jobBuffer = device.CreateBuffer(BufferKind.Storage, _jobCapacity * JobBytes, false, "3D field jobs");
         _jobInstanceBuffer = device.CreateBuffer(BufferKind.Storage, _jobInstanceCapacity * sizeof(uint), false, "3D field job instances");
@@ -179,8 +193,8 @@ internal sealed class DistanceFields3D : IDisposable
 
     public Texture[] Distances { get; } = new Texture[Cascades];
     public Texture[] Owners { get; } = new Texture[Cascades];
-    public Texture MeshDistances { get; private set; }
-    public Texture MeshSurfaces { get; private set; }
+    public Texture MeshDistances => _atlases.Distances;
+    public Texture MeshSurfaces => _atlases.Surfaces;
     public Sampler Linear => _linear;
     public GpuList<GpuFieldInstance> Instances { get; }
     public GpuList<GpuMeshField> MeshFields { get; }
@@ -191,7 +205,7 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>Mesh fields still being made on the CPU.</summary>
     public int Pending => _pending;
     /// <summary>How many meshes' fields are not made yet: the rest of the pending ones only wait for the next frame.</summary>
-    internal int BeingMade => _pending - _made.Count;
+    internal int BeingMade => _pending - _made.Count - _withoutRoom.Count - (_writing is null ? 0 : 1);
     /// <summary>Bricks composed this frame, and those still waiting.</summary>
     public int Composed => _jobs.Count;
     public int Waiting => _dirtyCount.Sum();
@@ -221,7 +235,7 @@ internal sealed class DistanceFields3D : IDisposable
     internal int LeftOutCount { get; private set; }
     internal long AskedVoxels { get; private set; }
     internal long PlacedVoxels { get; private set; }
-    internal long AtlasVoxels => (long)AtlasSide * AtlasSide * _atlasDepth;
+    internal long AtlasVoxels => (long)FieldAtlases3D.Side * FieldAtlases3D.Side * _atlases.Depth;
     internal long PackedVoxels => _packer.Voxels;
     internal int TakenCount => _keptIn.Take(_keptCount).Count(taken => taken);
     internal long AssignedTotal, JobsTotal;
@@ -233,7 +247,7 @@ internal sealed class DistanceFields3D : IDisposable
     internal int MaterialOf(int mesh, int surface) => _fields[mesh]!.SurfaceMaterials[surface];
     internal (Vector3 Low, Vector3 High) KeptBox(int slot) => (_keptLow[slot], _keptHigh[slot]);
     /// <summary>One over the mesh atlases' width, height and depth.</summary>
-    public Vector4 AtlasScale => new(1f / AtlasSide, 1f / AtlasSide, 1f / _atlasDepth, 0);
+    public Vector4 AtlasScale => new(1f / FieldAtlases3D.Side, 1f / FieldAtlases3D.Side, 1f / _atlases.Depth, 0);
     public GraphResource DistancesResource(int cascade) => _gDistances[cascade];
     public GraphResource OwnersResource(int cascade) => _gOwners[cascade];
     public GraphResource InstancesResource => _gInstances;
@@ -253,38 +267,6 @@ internal sealed class DistanceFields3D : IDisposable
         var voxel = VoxelOf(cascade);
         var origin = _origins[cascade];
         return new Vector4(new Vector3(origin.X, origin.Y, origin.Z) * (voxel * Brick), voxel);
-    }
-
-    private (Texture Distances, Texture Surfaces) MakeAtlases(uint depth) =>
-        (_device.CreateTexture(new TextureDesc
-        {
-            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.R16Float,
-            Usage = Usage.Sampled | Usage.Storage,
-        }, label: "3D mesh distance fields"),
-        _device.CreateTexture(new TextureDesc
-        {
-            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.Rgba8Unorm,
-            Usage = Usage.Sampled | Usage.Storage,
-        }, label: "3D mesh field surfaces"));
-
-    /// <summary>The atlases as they were, copied on the GPU into the deeper ones made in their place, then let go.</summary>
-    private void Deepen(Texture earlierDistances, Texture earlierSurfaces, uint earlierDepth)
-    {
-        const uint Group = 4;
-        var list = new CommandList(capacity: 12);
-        list.Barrier(MeshDistances, Access.Storage);
-        list.Barrier(MeshSurfaces, Access.Storage);
-        list.SetPipeline(_grow);
-        list.SetTexture(0, earlierDistances, _linear);
-        list.SetTexture(1, earlierSurfaces, _linear);
-        list.SetStorageTexture(0, MeshDistances);
-        list.SetStorageTexture(1, MeshSurfaces);
-        list.Dispatch(AtlasSide / Group, AtlasSide / Group, earlierDepth / Group);
-        list.Barrier(MeshDistances, Access.Read);
-        list.Barrier(MeshSurfaces, Access.Read);
-        _device.Submit(list);
-        _device.Destroy(earlierDistances);
-        _device.Destroy(earlierSurfaces);
     }
 
     /// <summary>Starts the fields of meshes new to the pool, puts in those made since, follows the instances that moved
@@ -378,75 +360,119 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>How long a frame puts fields made since into the atlases: one at least, and the rest in the next.</summary>
     private static readonly long PuttingTicks = Stopwatch.Frequency / 500;
 
+    /// <summary>Puts made fields in the atlases until the time <paramref name="until"/>, and has the atlases grow a frame's part when
+    /// one found no room. True when the atlases were made again.</summary>
     private bool PutMadeFields(GeometryPool pool, long until)
     {
-        var remade = false;
-        if (HoldMade) return remade;
+        if (HoldMade) return false;
         if (SceneRenderer3D.Repeatable && !_made.IsEmpty)
         {
             // Threads end in any order, and a field's place in the atlas is the order it came in: all together, by their meshes.
-            if (_made.Count < _pending) return remade;
+            if (_made.Count < _pending) return false;
             var inOrder = _made.OrderBy(made => made.Of.Index).ToArray();
             _made.Clear();
             foreach (var made in inOrder) _made.Enqueue(made);
         }
-        while (_made.TryDequeue(out var made))
+        var remade = _atlases.Step(_atlases.Depth, now: false);
+        if (remade) _triedAgain = _withoutRoom.Count;
+        var milliseconds = (until - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
+        var left = Math.Max(milliseconds, 1) * MostBytesAMillisecond;
+        while (true)
         {
-            _pending--;
-            // The mesh may have left while its field was made.
-            var mesh = made.Of.Index;
-            if (made.Field is not { } field || _fieldOf[mesh] != made.Of || pool.Entries[mesh] != made.Of) continue;
-            _fields[mesh] = field;
-            _fieldsRevision++;
-            AskedVoxels += (long)field.Width * field.Height * field.Depth;
-            remade |= Allot(mesh);
-            if (Stopwatch.GetTimestamp() >= until && !SceneRenderer3D.Repeatable) break;
-        }
-        return remade;
-    }
-
-    /// <summary>A place in the atlases for mesh <paramref name="mesh"/>'s field, and its texels written there, after
-    /// which the atlas alone holds them; the atlases made deeper when it does not fit, what they hold copied on the GPU
-    /// with every field where it was, and the field made coarser when they are as deep as they go.</summary>
-    private bool Allot(int mesh)
-    {
-        MeshDistanceField3D? field = _fields[mesh]!;
-        var remade = false;
-        AtlasBox box;
-        while (!_packer.TryPlace((uint)field.Width, (uint)field.Height, (uint)field.Depth, _atlasDepth, out box))
-        {
-            if (_atlasDepth >= MostAtlasDepth)
+            if (_writing is null)
             {
-                // Full as deep as it goes: the field is made coarser until it fits, and left out only where it cannot be.
-                if (!_warnedFull) Log.Warning("the 3D renderer's mesh distance field atlas is full: later meshes' fields are made coarser to fit");
-                _warnedFull = true;
-                _fields[mesh] = field = field.Halved();
-                if (field is null)
+                (GeometryPool.Entry Of, MeshDistanceField3D? Field) made;
+                if (_triedAgain > 0)
                 {
-                    LeftOutCount++;
-                    return remade;
+                    _triedAgain--;
+                    made = _withoutRoom.Dequeue();
                 }
-                HalvedCount++;
-                continue;
+                else if (!_made.TryDequeue(out made)) break;
+                // The mesh may have left while its field was made.
+                if (made.Field is not { } field || _fieldOf[made.Of.Index] != made.Of || pool.Entries[made.Of.Index] != made.Of)
+                {
+                    _pending--;
+                    continue;
+                }
+                if (Allot(made.Of, field)) continue;
+                if (!SceneRenderer3D.Repeatable || !_atlases.Step(_atlases.Depth, now: true)) continue;
+                remade = true;
+                _triedAgain = _withoutRoom.Count;
             }
-            var (earlierDistances, earlierSurfaces, earlierDepth) = (MeshDistances, MeshSurfaces, _atlasDepth);
-            _atlasDepth *= 2;
-            (MeshDistances, MeshSurfaces) = MakeAtlases(_atlasDepth);
-            Deepen(earlierDistances, earlierSurfaces, earlierDepth);
-            remade = true;
+            else if (WriteSlab(ref left)) _pending--;
+            if ((left <= 0 || Stopwatch.GetTimestamp() >= until) && !SceneRenderer3D.Repeatable) break;
         }
-        _boxes[mesh] = box;
-        Write(mesh, box);
         return remade;
     }
 
-    private void Write(int mesh, in AtlasBox place)
+    /// <summary>A place in the atlases for the field of mesh <paramref name="of"/>, to be written there, after which the atlases alone
+    /// hold it. Where it does not fit the atlases are to be made deeper and it waits for them; when they are as deep as they go it is
+    /// made coarser until it fits, and left out only where it cannot be. True when it is to be written.</summary>
+    private bool Allot(GeometryPool.Entry of, MeshDistanceField3D field)
     {
-        var field = _fields[mesh]!;
-        PlacedVoxels += (long)field.Width * field.Height * field.Depth;
-        var region = new TextureRegion(0, place.X, place.Y, place.Z, (uint)field.Width, (uint)field.Height, (uint)field.Depth);
-        _device.WriteTexture(MeshDistances, MemoryMarshal.AsBytes(field.Distances.AsSpan()), region);
-        _device.WriteTexture(MeshSurfaces, MemoryMarshal.AsBytes(field.Surfaces.AsSpan()), region);
+        AskedVoxels += Voxels(field);
+        AtlasBox box;
+        while (!_packer.TryPlace((uint)field.Width, (uint)field.Height, (uint)field.Depth, _atlases.Depth, out box))
+        {
+            if (_atlases.Depth < MostAtlasDepth)
+            {
+                var deeper = _atlases.Depth + Math.Min(_atlases.Depth, MostAtlasGrowth);
+                // One field alone may be deeper than that.
+                while (deeper < MostAtlasDepth && deeper < _atlases.Depth + field.Depth) deeper += Math.Min(deeper, MostAtlasGrowth);
+                _atlases.Grow(deeper);
+                _withoutRoom.Enqueue((of, field));
+                AskedVoxels -= Voxels(field);
+                return false;
+            }
+            if (!_warnedFull) Log.Warning("the 3D renderer's mesh distance field atlas is full: later meshes' fields are made coarser to fit");
+            _warnedFull = true;
+            if (field.Halved() is not { } coarser)
+            {
+                LeftOutCount++;
+                _pending--;
+                return false;
+            }
+            HalvedCount++;
+            field = coarser;
+        }
+        _boxes[of.Index] = box;
+        _writing = (of, field, box, 0);
+        return true;
+    }
+
+    private static long Voxels(MeshDistanceField3D field) => (long)field.Width * field.Height * field.Depth;
+
+    /// <summary>Writes the next slices of the field being written, their bytes taken from what is <paramref name="left"/>; true when there
+    /// are no more, and the mesh has its field.</summary>
+    private bool WriteSlab(ref double left)
+    {
+        var (of, field, box, written) = _writing!.Value;
+        var mesh = of.Index;
+        if (_fieldOf[mesh] != of)
+        {
+            _writing = null;
+            return true;
+        }
+        var slice = field.Width * field.Height;
+        var slices = Math.Min(Math.Max(SlabBytes / (slice * FieldAtlases3D.VoxelBytes), 1), field.Depth - written);
+        _atlases.Write(MemoryMarshal.AsBytes(field.Distances.AsSpan(written * slice, slices * slice)), MemoryMarshal.AsBytes(field.Surfaces.AsSpan(written * slice, slices * slice)),
+                       new TextureRegion(0, box.X, box.Y, box.Z + (uint)written, (uint)field.Width, (uint)field.Height, (uint)slices));
+        written += slices;
+        left -= (double)slices * slice * FieldAtlases3D.VoxelBytes;
+        _writing = (of, field, box, written);
+        if (written < field.Depth) return false;
+        _writing = null;
+        _fields[mesh] = field;
+        _fieldsRevision++;
+        Describe(mesh, field, box);
+        field.LetGo();
+        return true;
+    }
+
+    /// <summary>A field whole in the atlases, for the shaders to find.</summary>
+    private void Describe(int mesh, MeshDistanceField3D field, in AtlasBox place)
+    {
+        PlacedVoxels += Voxels(field);
         var count = Math.Min(field.SurfaceMaterials.Length, MeshDistanceField3D.MostSurfaces);
         var first = Materials.Reserve(count);
         for (var surface = 0; surface < count; surface++) Materials[first + surface] = (uint)field.SurfaceMaterials[surface];
@@ -457,7 +483,6 @@ internal sealed class DistanceFields3D : IDisposable
             AtlasAcross = place.X | place.Y << 8, AtlasZ = place.Z, FirstMaterial = (uint)first,
             Size = (uint)field.Width | (uint)field.Height << 8 | (uint)field.Depth << 16, Voxel = new Vector4(field.Voxel, field.Deepest),
         });
-        field.LetGo();
     }
 
     /// <summary>Each cascade's window of bricks round the eye; the bricks that came into a window since last frame are
@@ -880,15 +905,13 @@ internal sealed class DistanceFields3D : IDisposable
     public void Dispose()
     {
         _device.Destroy(_compose);
-        _device.Destroy(_grow);
         _device.Destroy(_linear);
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
             _device.Destroy(Distances[cascade]);
             _device.Destroy(Owners[cascade]);
         }
-        _device.Destroy(MeshDistances);
-        _device.Destroy(MeshSurfaces);
+        _atlases.Dispose();
         _device.Destroy(_jobBuffer);
         _device.Destroy(_jobInstanceBuffer);
         _device.Destroy(_passes);
@@ -896,5 +919,6 @@ internal sealed class DistanceFields3D : IDisposable
         MeshFields.Dispose();
         Materials.Dispose();
         Glows.Dispose();
+        _bufferCopy.Dispose();
     }
 }

@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The mesh field atlases copied into the deeper ones made in their place when a field no longer fits: every field
-// stays where it was, so none is kept on the CPU to be written again.
+// Some slices of the mesh field atlases copied into the deeper ones that will take their place: every field stays where it was,
+// so none is kept on the CPU to be written again.
 
 texture3d earlier_distances : 0;
 texture3d earlier_surfaces : 1;
 image3d r16f distances : 0;
 image3d rgba8 surfaces : 1;
 
+uniform Slices : 0 {
+    // The first and the one after the last.
+    uvec4 slices;
+}
+
 compute(4, 4, 4) {
-    ivec3 at = ivec3(global_id);
-    ivec3 size = texture_size(earlier_distances, 0);
-    if (at.x < size.x && at.y < size.y && at.z < size.z) {
+    ivec3 at = ivec3(global_id) + ivec3(0, 0, int(slices.x));
+    if (at.z < int(slices.y)) {
         distances[at] = texel_fetch(earlier_distances, at, 0).r;
         surfaces[at] = texel_fetch(earlier_surfaces, at, 0);
     }
