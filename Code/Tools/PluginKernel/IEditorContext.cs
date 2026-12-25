@@ -24,7 +24,9 @@ public interface IEditorContext
     /// <summary>The shared object that a plugin gives as <typeparamref name="T"/>. Throws where none does.</summary>
     T Service<T>() where T : class;
 
-    /// <summary>As <see cref="Service{T}"/>, but null where no plugin gives it.</summary>
+    /// <summary>As <see cref="Service{T}"/>, but null where no plugin gives it. Asked for while the plugin is started or something of it
+    /// is made, the answer is taken to be kept, and the plugin is started anew once it would be another. At any other time ask each time, and
+    /// keep nothing.</summary>
     T? FindService<T>() where T : class;
 
     /// <summary>Has a thing let go of with the plugin; disposing what is returned does it before.</summary>
@@ -36,6 +38,11 @@ public interface IEditorContext
     /// <summary>Adds a row that is only known while running; disposing what is returned takes it away before the plugin
     /// goes. With the kind "service" it is given as every class and interface it is.</summary>
     IDisposable Add(string kind, string id, object made);
+
+    /// <summary>Does something on the window's thread once all plugins are started and the window is there, as making a service that is to
+    /// watch from the start on. It is not done where the plugin has gone by then, and where nobody gives what is asked for in it the plugin
+    /// waits, as it would at its start.</summary>
+    void WhenReady(Action act) => throw new NotSupportedException();
 
     /// <summary>Runs long work beside the window. It is cancelled when the plugin goes, and is to stop soon then.</summary>
     Task Run(string title, Func<CancellationToken, Task> work);

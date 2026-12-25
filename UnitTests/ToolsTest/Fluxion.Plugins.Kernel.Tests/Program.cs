@@ -11,6 +11,7 @@ using Fluxion.Plugins.Kernel.Tests.Shared;
     ("order", OrderTests.Run),
     ("rows", HostTests.Run),
     ("faults", FaultTests.Run),
+    ("calls", CallTests.Run),
     ("words", WordsTests.Run),
     ("speed", SpeedTests.Run),
 ];
