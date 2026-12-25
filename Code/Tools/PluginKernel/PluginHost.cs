@@ -342,6 +342,7 @@ public sealed partial class PluginHost : IDisposable
         PluginScope[] builtOn = [.. under.Select(Running).OfType<PluginScope>()];
         if (builtOn.Length < under.Count) return null;
 
+        using var timed = _options.Timed?.Invoke(id);
         var card = Order.Started.First(card => card.Id == id);
         var scope = new PluginScope(this, card, builtOn, CodeOf(card, builtOn));
         _running.Add(scope);
