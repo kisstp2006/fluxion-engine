@@ -124,28 +124,25 @@ struct Cluster {
     uint instance;
     uint meshlet;
     uint material;
-    // kind | phase << 1.
+    // kind | phase << 1 | shading << 2, the last on the compute path alone.
     uint flags;
 }
 
-// A kept meshlet's vertex, placed in the world by the compute path: read as attributes, which every backend has.
-struct ClusterVertex {
+// A corner of a kept meshlet, placed in the world by the compute path: read as attributes, which every backend has.
+// The first full_corners of a frame (pass.fxs) also have a second one of these each, all of which stand before the
+// corners: where the corner was last frame, and in the normal's place where it is on the lightmap, as lightmap_word
+// packs it, or no_lightmap. A corner past them stood still, and is on no lightmap.
+struct ClusterCorner {
     float x;
     float y;
     float z;
-    float previous_x;
-    float previous_y;
-    float previous_z;
     uint normal;
     float u;
     float v;
-    uint material;
-    // The cluster's number | phase << 31.
-    uint cluster;
     // The folded tangent with the low bit reserved for mirrored instances.
     uint tangent_facing;
-    // Its place on the lightmap, as lightmap_word packs it, or no_lightmap.
-    uint lightmap;
+    // The drawn material's word and what is carried in the bits past it (corner_word).
+    uint material;
 }
 
 // One instance's vertices to bend this frame: its morphs first, then its bones.
@@ -236,6 +233,10 @@ const uint instance_masked = 8u;
 const uint instance_double_sided = 16u;
 // Its light from everywhere is the lightmap's, at Instance.lightmap.
 const uint instance_lightmapped = 64u;
+// It is not where it was last frame.
+const uint instance_moves = 256u;
+// What a corner is a full one for: what moves, bends or is lightmapped.
+const uint instance_full_corners = 321u;
 const uint no_lightmap = 4294967295u;
 // Bits 24 to 30: the toon character the instance belongs to, plus one (GpuInstance.Flags), which the shading passes
 // carry in the cluster's number.
@@ -247,6 +248,19 @@ const uint cluster_asked = 8388608u;
 
 uint cluster_asked_of(uint flags) {
     return (flags & (instance_bent | instance_no_gi)) == 0u ? cluster_asked : 0u;
+}
+
+// A corner's material word: the material's own, then the toon character of the instance, and cluster_asked as its last bit.
+const uint corner_material_mask = 16777215u;
+const uint corner_asked = 2147483648u;
+
+uint corner_word(uint material, uint flags) {
+    return (material & corner_material_mask) | (flags & instance_character) | (cluster_asked_of(flags) != 0u ? corner_asked : 0u);
+}
+
+// What the shading takes from it as it does from a cluster's number.
+uint corner_number(uint word) {
+    return (word & instance_character) | ((word & corner_asked) != 0u ? cluster_asked : 0u);
 }
 
 const uint material_masked = 1u;
@@ -276,10 +290,11 @@ const uint masked_kind = 1u;
 const uint count_retest = 4u;
 const uint count_clusters = 5u;
 const uint count_clusters_first_phase = 6u;
-const uint count_cluster_vertices = 7u;
-// Indices of each kind (8 and 9), and where the first phase's ended (10 and 11).
+// Corners, and among them the full ones, which are counted apart (9).
+const uint count_corners = 7u;
+// Room handed out for indices, over both phases.
 const uint count_indices = 8u;
-const uint count_indices_first_phase = 10u;
+const uint count_full_corners = 9u;
 // What culling did, for the stats and the debug views.
 const uint count_instances_tested = 12u;
 const uint count_instances_seen = 13u;
@@ -291,7 +306,12 @@ const uint count_meshlets_dropped = 16u;
 const uint count_triangles = 21u;
 const uint count_overflow = 22u;
 const uint count_retested_meshlets = 23u;
-const uint counter_count = 32u;
+// Of this phase's clusters, by the region of indices they are drawn from (index_region): the indices written, the indices
+// they may ask for, and where the region starts.
+const uint count_region_indices = 32u;
+const uint count_region_asked = 38u;
+const uint count_region_start = 44u;
+const uint counter_count = 64u;
 // After the counters, a word for each of the first material_rates materials: how finely the frame saw its pictures,
 // the most of any meshlet seen, as rate_steps times rate_bias less the log2 of the UV a radian of the eye's view spans
 // at the meshlet (a unit of the view, for an orthographic camera); nought where none was seen.
@@ -306,12 +326,20 @@ const uint arguments_retest = 0u;
 const uint arguments_items = 1u;
 // The cluster emission of each phase, 5 and 6.
 const uint arguments_emit = 5u;
-// The indexed draws of each phase and kind, 7 to 10; of each kind for both phases, 11 and 12.
+// The indexed draws of each phase and region of indices, 7 to 18.
 const uint arguments_draw = 7u;
-const uint arguments_draw_all = 11u;
 // The mesh stage's draw over every kept meshlet, for the shading pass.
-const uint arguments_drawn = 13u;
-const uint arguments_count = 14u;
+const uint arguments_drawn = 19u;
+const uint arguments_count = 20u;
+
+// How the compute path's indices lie: a region for each kind of meshlet and, in it, each shading a material asks for
+// (shaded-kind.fxs, from nought), so that a pass draws those it is for and no others.
+const uint shadings = 3u;
+const uint index_regions = 6u;
+
+uint index_region(uint kind, uint shading) {
+    return kind * shadings + shading;
+}
 
 // How wide a grid of work groups an indirect dispatch is: a group's number is its y times this, plus its x.
 const uint dispatch_width = 1024u;

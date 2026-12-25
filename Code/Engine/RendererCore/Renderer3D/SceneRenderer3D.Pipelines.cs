@@ -14,7 +14,7 @@ public sealed partial class SceneRenderer3D
         (device.Caps.Features & Features.MeshShaders) != 0 && device.Backend != Backend.D3D11 ? GeometryPath3D.MeshShaders : GeometryPath3D.Compute;
 
     private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
-                            bool depthTarget = true, string? surfaces = null, uint stride = ClusterVertexStride, VertexStep step = VertexStep.PerVertex,
+                            bool depthTarget = true, string? surfaces = null, uint stride = CornerBytes, VertexStep step = VertexStep.PerVertex,
                             Format second = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
     {
         var setup = RasterSetup(name, color, depth, blend, attributes, features, depthTarget, surfaces, stride, step, second, topology, optimization);
@@ -23,8 +23,15 @@ public sealed partial class SceneRenderer3D
         return pipeline;
     }
 
+    private static VertexBufferLayout[] StreamsOf(VertexAttribute[] attributes, uint stride, VertexStep step)
+    {
+        if (attributes.Length == 0) return [];
+        var layout = new VertexBufferLayout(stride, step);
+        return attributes.Any(attribute => attribute.Buffer == 1) ? [layout, layout] : [layout];
+    }
+
     private PipelineSetup RasterSetup(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features,
-                                      bool depthTarget = true, string? surfaces = null, uint stride = ClusterVertexStride, VertexStep step = VertexStep.PerVertex,
+                                      bool depthTarget = true, string? surfaces = null, uint stride = CornerBytes, VertexStep step = VertexStep.PerVertex,
                                       Format second = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
     {
         var (shader, _) = _shaders.Create(name, features, surfaces, optimization: optimization);
@@ -32,7 +39,7 @@ public sealed partial class SceneRenderer3D
         {
             Shader = shader,
             Attributes = attributes,
-            Buffers = attributes.Length > 0 ? [new VertexBufferLayout(stride, step)] : [],
+            Buffers = StreamsOf(attributes, stride, step),
             Topology = topology,
             Depth = depth,
             Blend = blend,

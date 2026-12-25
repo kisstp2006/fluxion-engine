@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The compute path's emission: a group of 64 for each cluster this phase kept. Its vertices are placed in the world,
-// now and last frame, into the vertex buffer the draws read as attributes; the triangles that face the eye (all of a
-// two-sided material's) are written as indices into the region of its kind, so a draw of each kind draws them all.
+// The compute path's emission: a group of 64 for each cluster this phase kept. Its corners are placed in the world, now
+// and, of what moves, last frame, into the vertex buffer the draws read as attributes; the triangles that face the eye
+// (all of a two-sided material's) are written as indices into the region of its kind and shading, for the draws of it.
 #include "types.fxs"
 #include "view.fxs"
 #include "pass.fxs"
@@ -14,11 +14,15 @@ readonly buffer uint meshlet_data : 2;
 readonly buffer Vertex pool : 3;
 readonly buffer Cluster clusters : 4;
 buffer uint counters : 5;
-buffer ClusterVertex cluster_vertices : 6;
+// The second halves of the full corners, then the corners.
+buffer ClusterCorner corners_written : 6;
 buffer uint cluster_indices : 7;
 
 const uint group_size = 64u;
 const uint last_bit = 2147483648u;
+const uint no_room = 4294967295u;
+// A pass's stage, in a debug view: every corner is a full one, with its cluster's number in place of its lightmap's.
+const uint numbered = 1u;
 
 shared uint vertex_base;
 shared uint index_count;
@@ -40,41 +44,62 @@ compute(64) {
     uint vertex_count = counts & 255u;
     uint triangle_count = (counts >> 8u) & 255u;
     uint flags = instances[instance].flags;
-    uint cluster_kind = clusters[cluster].flags & 1u;
+    uint region = index_region(clusters[cluster].flags & 1u, clusters[cluster].flags >> 2u);
+    bool full = stage == numbered || (flags & instance_full_corners) != 0u;
     bool both_faces = (counts & meshlet_double_sided) != 0u || (flags & instance_double_sided) != 0u;
     if (lane == 0u) {
         index_count = 0u;
-        vertex_base = atomic_add(counters[count_cluster_vertices], vertex_count);
+        vertex_base = no_room;
+        // Where its own corners have no room left the other ones may have: what moves is then drawn as if it stood still.
+        for (uint attempt = 0u; attempt < 2u; attempt += 1u) {
+            bool among_full = full == (attempt == 0u);
+            if (vertex_base == no_room) {
+                uint counter = among_full ? count_full_corners : count_corners;
+                uint limit = among_full ? full_corners : corner_capacity - full_corners;
+                uint taken = atomic_add(counters[counter], vertex_count);
+                if (taken + vertex_count <= limit) {
+                    vertex_base = among_full ? taken : full_corners + taken;
+                } else {
+                    atomic_add(counters[counter], 0u - vertex_count);
+                }
+            }
+        }
+        if (vertex_base == no_room) {
+            atomic_add(counters[count_corners], vertex_count);
+        }
     }
     group_barrier();
-    bool room = vertex_base + vertex_count <= vertex_capacity;
+    bool room = vertex_base != no_room;
     if (room && lane < vertex_count) {
         uint mesh_vertex = meshlet_data[meshlets[meshlet].vertex_offset + lane];
         uint now = instances[instance].vertex_base + mesh_vertex;
-        uint before = instances[instance].previous_vertex_base + mesh_vertex;
         vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
             vec3(pool[now].x, pool[now].y, pool[now].z));
-        vec3 previous = placed(instances[instance].previous_x, instances[instance].previous_y, instances[instance].previous_z,
-            vec3(pool[before].x, pool[before].y, pool[before].z));
         vec3 normal = normalize(turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(pool[now].normal)));
-        uint at = vertex_base + lane;
-        cluster_vertices[at].x = place.x;
-        cluster_vertices[at].y = place.y;
-        cluster_vertices[at].z = place.z;
-        cluster_vertices[at].previous_x = previous.x;
-        cluster_vertices[at].previous_y = previous.y;
-        cluster_vertices[at].previous_z = previous.z;
-        cluster_vertices[at].normal = packed_normal(normal);
-        cluster_vertices[at].u = pool[now].u;
-        cluster_vertices[at].v = pool[now].v;
-        cluster_vertices[at].material = clusters[cluster].material;
-        cluster_vertices[at].cluster = cluster | (phase == second_phase ? last_bit : 0u) | (flags & instance_character) | cluster_asked_of(flags);
+        uint at = full_corners + vertex_base + lane;
+        corners_written[at].x = place.x;
+        corners_written[at].y = place.y;
+        corners_written[at].z = place.z;
+        corners_written[at].normal = packed_normal(normal);
+        corners_written[at].u = pool[now].u;
+        corners_written[at].v = pool[now].v;
+        corners_written[at].material = corner_word(clusters[cluster].material, flags);
         uint grain = pool[now].tangent;
         if (grain != 0u) {
             grain = tangent_word(turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(grain)));
         }
-        cluster_vertices[at].tangent_facing = grain | ((flags & instance_mirrored) != 0u ? 1u : 0u);
-        cluster_vertices[at].lightmap = (flags & instance_lightmapped) != 0u ? lightmap_word(pool[now].lightmap, instances[instance].lightmap) : no_lightmap;
+        corners_written[at].tangent_facing = grain | ((flags & instance_mirrored) != 0u ? 1u : 0u);
+        uint second = vertex_base + lane;
+        if (second < full_corners) {
+            uint before = instances[instance].previous_vertex_base + mesh_vertex;
+            vec3 previous = placed(instances[instance].previous_x, instances[instance].previous_y, instances[instance].previous_z,
+                vec3(pool[before].x, pool[before].y, pool[before].z));
+            corners_written[second].x = previous.x;
+            corners_written[second].y = previous.y;
+            corners_written[second].z = previous.z;
+            uint word = (flags & instance_lightmapped) != 0u ? lightmap_word(pool[now].lightmap, instances[instance].lightmap) : no_lightmap;
+            corners_written[second].normal = stage == numbered ? cluster | (phase == second_phase ? last_bit : 0u) : word;
+        }
         screen_places[lane] = view_projection * vec4(place, 1.0);
     }
     group_barrier();
@@ -118,22 +143,22 @@ compute(64) {
     }
     group_barrier();
     if (lane == 0u) {
-        index_base = atomic_add(counters[count_indices + cluster_kind], index_count);
+        uint before = atomic_add(counters[count_region_indices + region], index_count);
+        index_base = counters[count_region_start + region] + before;
         atomic_add(counters[count_triangles], index_count / 3u);
         if (!room) {
             atomic_add(counters[count_overflow], 1u);
         }
     }
     group_barrier();
-    uint region = cluster_kind * index_capacity;
     if (drawn_first && index_base + slot_first + 3u <= index_capacity) {
-        uint at = region + index_base + slot_first;
+        uint at = index_base + slot_first;
         cluster_indices[at] = vertex_base + (corners_first & 255u);
         cluster_indices[at + 1u] = vertex_base + ((corners_first >> 8u) & 255u);
         cluster_indices[at + 2u] = vertex_base + ((corners_first >> 16u) & 255u);
     }
     if (drawn_second && index_base + slot_second + 3u <= index_capacity) {
-        uint at = region + index_base + slot_second;
+        uint at = index_base + slot_second;
         cluster_indices[at] = vertex_base + (corners_second & 255u);
         cluster_indices[at + 1u] = vertex_base + ((corners_second >> 8u) & 255u);
         cluster_indices[at + 2u] = vertex_base + ((corners_second >> 16u) & 255u);

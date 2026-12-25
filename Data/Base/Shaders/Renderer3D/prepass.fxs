@@ -5,8 +5,10 @@
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
+#include "pass.fxs"
 
 attribute vec3 place : 0;
+// Of the full corners alone.
 attribute vec3 previous_place : 1;
 attribute uint normal_word : 2;
 attribute uint facing_word : 6;
@@ -20,7 +22,7 @@ varying int mirrored;
 vertex {
     position = view_projection * vec4(place, 1.0);
     now_place = motion_view_projection * vec4(place, 1.0);
-    before_place = previous_view_projection * vec4(previous_place, 1.0);
+    before_place = previous_view_projection * vec4(uint(vertex_index) < full_corners ? previous_place : place, 1.0);
     normal = unfolded(normal_word);
     mirrored = int(facing_word & 1u);
 }

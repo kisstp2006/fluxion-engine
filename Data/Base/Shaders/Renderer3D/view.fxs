@@ -29,9 +29,9 @@ uniform View : 0 {
     uint view_layers;
     uint debug_view;
     uint frame_index;
-    // How many of each the frame's lists hold: work items in each region, clusters, cluster vertices, indices of a kind.
+    // How many of each the frame's lists hold: work items in each region, clusters, their corners, indices.
     uint item_capacity;
     uint cluster_capacity;
-    uint vertex_capacity;
+    uint corner_capacity;
     uint index_capacity;
 }

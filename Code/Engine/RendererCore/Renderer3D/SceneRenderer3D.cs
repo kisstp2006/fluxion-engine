@@ -49,9 +49,11 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const uint GroupSize = 64, PyramidGroup = 8, VolumeGroup = 4;
     private const uint AfterInstances = 0, AfterMeshlets = 1, AfterEmission = 2;
     private const uint MostItems = int.MaxValue / (WorkItemBytes * RegionCount);
-    private const uint ItemsAtLeast = 4096, InstancesAtLeast = 1024, ClustersAtLeast = 1 << 14;
+    private const uint ItemsAtLeast = 4096, InstancesAtLeast = 1024, ClustersAtLeast = 1 << 14, CornersAtLeast = 1 << 15, IndicesAtLeast = 1 << 17;
+    /// <summary>What the lists have room for without a guess, where the instances could draw so much: a crowd that comes at once is whole.</summary>
+    private const uint AmpleClusters = 1 << 15, AmpleCorners = 3 << 19, AmpleIndices = 3 << 21;
     private const uint RegionCount = 4, KindCount = 2;
-    private const uint WorkItemBytes = 16, ClusterBytes = 16, ClusterVertexStride = 52;
+    private const uint WorkItemBytes = 16, ClusterBytes = 16, CornerBytes = 32;
     /// <summary>The GPU timing marks a frame puts down, which <see cref="ReadStats"/> reads: a second eye puts down the same
     /// ones after the first eye's, so a frame of two eyes keeps the second eye's. For <see cref="TryReadStereoMilliseconds"/>
     /// the first eye of two also puts down its start and its picture's end as its own, and before its graph's first pass
@@ -123,13 +125,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private static readonly BlendState Summed = new(true, BlendFactor.One, BlendFactor.One, BlendOp.Add, BlendFactor.One, BlendFactor.One, BlendOp.Add);
     private static readonly BlendState Revealing = new(true, BlendFactor.Zero, BlendFactor.OneMinusSrcColor, BlendOp.Add, BlendFactor.Zero, BlendFactor.OneMinusSrcAlpha, BlendOp.Add);
 
-    private static readonly VertexAttribute Place = new(0, VertexFormat.Float3, 0), PreviousPlace = new(1, VertexFormat.Float3, 12);
-    private static readonly VertexAttribute Normal = new(2, VertexFormat.UInt, 24), PicturePlace = new(3, VertexFormat.Float2, 28);
-    private static readonly VertexAttribute MaterialNumber = new(4, VertexFormat.UInt, 36), ClusterNumber = new(5, VertexFormat.UInt, 40);
-    private static readonly VertexAttribute Facing = new(6, VertexFormat.UInt, 44), LightmapPlace = new(7, VertexFormat.UInt, 48);
+    // A corner as types.fxs's ClusterCorner lays it out, and from a second stream what the full ones have besides.
+    private static readonly VertexAttribute Place = new(0, VertexFormat.Float3, 0), PreviousPlace = new(1, VertexFormat.Float3, 0, Buffer: 1);
+    private static readonly VertexAttribute Normal = new(2, VertexFormat.UInt, 12), PicturePlace = new(3, VertexFormat.Float2, 16);
+    private static readonly VertexAttribute Facing = new(6, VertexFormat.UInt, 24), MaterialNumber = new(4, VertexFormat.UInt, 28);
+    private static readonly VertexAttribute LightmapPlace = new(7, VertexFormat.UInt, 12, Buffer: 1);
     private static readonly VertexAttribute[] PrepassAttributes = [Place, PreviousPlace, Normal, Facing];
     private static readonly VertexAttribute[] MaskedAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, Facing];
-    private static readonly VertexAttribute[] ShadeAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, ClusterNumber, Facing, LightmapPlace];
+    private static readonly VertexAttribute[] ShadeAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, Facing, LightmapPlace];
     /// <summary>The pool's vertices as the surfaces drawn after the opaque ones read them: a place, a folded normal and a
     /// place on the pictures (GpuVertex).</summary>
     private static readonly VertexAttribute[] PoolAttributes =
@@ -266,7 +269,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private DebugView3D _debugView;
     /// <summary>What the frame draws, worked out anew in each: with as many of an item as there are regions, and of an index as there are
     /// kinds. The last two are used where the meshlets are drawn by compute shaders alone.</summary>
-    private readonly GrowingBuffer _items, _retests, _clusters, _clusterVertices, _clusterIndices;
+    private readonly GrowingBuffer _items, _retests, _clusters, _corners, _clusterIndices;
     private Texture _pyramid;
     private uint _pyramidWidth, _pyramidHeight, _pyramidLevels;
     private bool _pyramidHolds, _built;
@@ -275,7 +278,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gInstances, _gMeshes, _gMeshlets, _gMeshletData, _gPool, _gSkinVertices, _gMorphRanges, _gMorphDeltas;
     private GraphResource _gMeshletSkins, _gMeshletBones, _gBones, _gWeights, _gSkinJobs, _gBoundsJobs, _gBounds;
     private GraphResource _gLevels, _gAfterIndices, _gSubsurfaceDraws, _gSubsurfaceTiles;
-    private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gClusterVertices, _gClusterIndices;
+    private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gCorners, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
     private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed, _gSurfaces;
     private GraphResource _gDecalBounds, _gDecalGroups;
@@ -360,8 +363,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _items = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D work items", (int)(RegionCount * WorkItemBytes));
         _retests = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D retests", sizeof(uint));
         _clusters = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D clusters", (int)ClusterBytes);
-        _clusterVertices = new GrowingBuffer(_device, null, BufferKind.Vertex, BufferUsage.None, "3D cluster vertices", (int)ClusterVertexStride);
-        _clusterIndices = new GrowingBuffer(_device, null, BufferKind.Index, BufferUsage.None, "3D cluster indices", (int)KindCount * sizeof(uint));
+        _corners = new GrowingBuffer(_device, null, BufferKind.Vertex, BufferUsage.None, "3D cluster corners", (int)CornerBytes);
+        _clusterIndices = new GrowingBuffer(_device, null, BufferKind.Index, BufferUsage.None, "3D cluster indices", sizeof(uint));
         Pool = owner?.Pool ?? new GeometryPool(_device, _bufferCopy);
         WorkInTurns.MayPause();
         Materials = owner?.Materials ?? new MaterialTable(_device, resources);
@@ -643,7 +646,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _toon.Dispose();
         _lens.Dispose();
         _lensEffects.Dispose();
-        foreach (var buffer in (ReadOnlySpan<GrowingBuffer>)[_items, _retests, _clusters, _clusterVertices, _clusterIndices]) buffer.Dispose();
+        foreach (var buffer in (ReadOnlySpan<GrowingBuffer>)[_items, _retests, _clusters, _corners, _clusterIndices]) buffer.Dispose();
         if (_owner is not null) return;
         Scene.Dispose();
         Materials.Dispose();

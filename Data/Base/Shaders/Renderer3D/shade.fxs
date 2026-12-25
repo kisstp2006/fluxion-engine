@@ -4,6 +4,7 @@
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
+#include "pass.fxs"
 #include "look.fxs"
 #include "features.fxs"
 #include "brdf.fxs"
@@ -11,16 +12,15 @@
 #include "lights.fxs"
 
 attribute vec3 place : 0;
+// Of the full corners alone.
 attribute vec3 previous_place : 1;
 attribute uint normal_word : 2;
 attribute vec2 picture_place : 3;
 attribute uint material_number : 4;
-attribute uint cluster_number : 5;
 attribute uint facing_word : 6;
 attribute uint lightmap_packed : 7;
 
 #include "pictures-table.fxs"
-#include "shaded-kind.fxs"
 
 varying vec3 normal;
 varying vec3 smooth_grain;
@@ -41,19 +41,21 @@ varying float along_normal;
 #include "shade-pixel.fxs"
 
 vertex {
-    position = shaded_here(material_number) ? view_projection * vec4(place, 1.0) : outside_screen;
+    position = view_projection * vec4(place, 1.0);
     surface_place = place;
     now_place = compiled(debug_views) ? motion_view_projection * vec4(place, 1.0) : vec4(0.0);
-    before_place = compiled(debug_views) ? previous_view_projection * vec4(previous_place, 1.0) : vec4(0.0);
+    before_place = compiled(debug_views) ? previous_view_projection * vec4(uint(vertex_index) < full_corners ? previous_place : place, 1.0) : vec4(0.0);
     normal = unfolded(normal_word);
     along_normal = dot(place - eye_place.xyz, normal);
     smooth_grain = vertex_tangent(facing_word);
     uv = picture_place;
-    material = int(material_number);
-    cluster = int(cluster_number);
+    material = int(material_number & corner_material_mask);
+    uint word = uint(vertex_index) < full_corners ? lightmap_packed : no_lightmap;
+    bool numbered = compiled(debug_views) && debug_view != view_none && debug_view != view_exposure;
+    cluster = int(numbered ? word : corner_number(material_number));
     mirrored = int(facing_word & 1u);
-    lightmapped = lightmap_packed != no_lightmap ? 1 : 0;
-    lightmap_uv = lightmap_place_of(lightmap_packed);
+    lightmapped = word != no_lightmap ? 1 : 0;
+    lightmap_uv = lightmap_place_of(word);
 }
 
 fragment {

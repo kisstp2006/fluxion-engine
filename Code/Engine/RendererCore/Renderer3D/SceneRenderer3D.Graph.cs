@@ -19,16 +19,24 @@ public sealed partial class SceneRenderer3D
 {
     /// <summary>What a frame's lists may hold at most: the clusters it draws and, where it draws them without mesh shaders, their vertices and
     /// indices. What is past them is not drawn. Set apart from these by the tests alone.</summary>
-    internal (uint Clusters, uint Vertices, uint Indices) MostListed { get; set; } = (1 << 21, 1 << 22, 1 << 23);
+    internal (uint Clusters, uint Vertices, uint Indices) MostListed { get; set; } = (1 << 21, 1 << 22, 1 << 24);
 
     /// <summary>The words of the counters the lists' lengths are among, and every how many frames they are read back.</summary>
-    private const int ListWords = Counter.Indices + (int)KindCount, ListsReadEvery = 8;
+    private const int ListWords = Counter.FullCorners + 1, ListsReadEvery = 8;
     private readonly uint[] _listLengths = new uint[ListWords];
     private Readback _listsRead;
     private bool _readingLists, _toldOfLists;
     private long _listsAskedAt = -ListsReadEvery;
-    /// <summary>The most clusters a frame was seen to have: more than its meshes' meshlets, where many instances are near.</summary>
-    private uint _clustersSeen;
+    /// <summary>The most a frame was seen to have of each: more than its meshes' meshlets, where many instances are near.</summary>
+    private uint _clustersSeen, _cornersSeen, _indicesSeen;
+    /// <summary>How many of the frame's corners there is room for as full ones: with where they were and where they are on the lightmap.</summary>
+    private uint _fullCorners;
+
+    /// <summary>The corners there is room for, the full ones among them, beside the second halves of those.</summary>
+    private uint CornerCapacity => Math.Min((uint)_corners.Room - _fullCorners, MostListed.Vertices);
+
+    /// <summary>Whether what is drawn is a debug view, whose corners carry their cluster's number: not of the exposure, which is lit.</summary>
+    private bool NumbersClusters => _debugView is not (DebugView3D.None or DebugView3D.Exposure);
 
     /// <summary>After a frame, how long its lists would have to be, a few frames behind it: the next ones are, and what is past the most they
     /// may hold is said once.</summary>
@@ -39,9 +47,9 @@ public sealed partial class SceneRenderer3D
             if (!TryTake(_device, _listsRead, _listLengths)) return;
             _readingLists = false;
             var clusters = _listLengths[Counter.Clusters];
-            _clustersSeen = Math.Max(_clustersSeen, clusters);
             var most = MostListed;
-            var (vertices, indices) = (_listLengths[Counter.ClusterVertices], Math.Max(_listLengths[Counter.Indices], _listLengths[Counter.Indices + 1]));
+            var (vertices, indices) = (_listLengths[Counter.Corners] + _listLengths[Counter.FullCorners], _listLengths[Counter.Indices]);
+            (_clustersSeen, _cornersSeen, _indicesSeen) = (Math.Max(_clustersSeen, clusters), Math.Max(_cornersSeen, vertices), Math.Max(_indicesSeen, indices));
             if (!_toldOfLists && (clusters > most.Clusters || Path == GeometryPath3D.Compute && (vertices > most.Vertices || indices > most.Indices)))
             {
                 _toldOfLists = true;
@@ -62,14 +70,22 @@ public sealed partial class SceneRenderer3D
         var most = MostListed;
         var instanceCapacity = Math.Max((uint)instances, InstancesAtLeast);
         var itemCapacity = Math.Max(items, ItemsAtLeast);
-        var clusterCapacity = (uint)Math.Clamp(Math.Max(Math.Max((long)meshlets * 2, instances), _clustersSeen), Math.Min(ClustersAtLeast, most.Clusters), most.Clusters);
+        // What all the instances would draw at their finest is enough. Where that is much, what a frame sees of them is guessed until one is read back.
+        var drawable = Scene.Drawable;
+        var guessed = Math.Max((long)meshlets * 2, instances);
+        var clusterCapacity = Room(drawable.Meshlets, Math.Max(guessed, AmpleClusters), _clustersSeen, ClustersAtLeast, most.Clusters);
         var remade = _items.Hold(itemCapacity, MostItems) | _retests.Hold(instanceCapacity, int.MaxValue) | _clusters.Hold(clusterCapacity, most.Clusters);
         if (Path == GeometryPath3D.Compute)
         {
-            remade |= _clusterVertices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletVertexLimit, most.Vertices), most.Vertices);
-            remade |= _clusterIndices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletTriangleLimit * 3, most.Indices), most.Indices);
+            var corners = Room(drawable.Vertices, Math.Max(guessed * GpuConstants.MeshletVertexLimit, AmpleCorners), _cornersSeen, CornersAtLeast, most.Vertices);
+            _fullCorners = NumbersClusters ? corners : (uint)Math.Min(Scene.FullCorners, corners);
+            remade |= _corners.Hold(corners + _fullCorners, most.Vertices * 2);
+            remade |= _clusterIndices.Hold(Room(drawable.Indices, Math.Max(guessed * GpuConstants.MeshletTriangleLimit * 3, AmpleIndices), _indicesSeen, IndicesAtLeast, most.Indices), most.Indices);
         }
         return remade;
+
+        static uint Room(long drawable, long guessed, uint seen, uint least, uint most) =>
+            (uint)Math.Clamp(Math.Max(Math.Min(drawable, guessed), seen), Math.Min(least, most), most);
     }
 
     private void Resize(uint width, uint height, uint outWidth, uint outHeight)
@@ -287,7 +303,7 @@ public sealed partial class SceneRenderer3D
         _graph.Replace(_gRetests, _retests.Buffer);
         _graph.Replace(_gClusters, _clusters.Buffer);
         if (Path != GeometryPath3D.Compute) return;
-        _graph.Replace(_gClusterVertices, _clusterVertices.Buffer);
+        _graph.Replace(_gCorners, _corners.Buffer);
         _graph.Replace(_gClusterIndices, _clusterIndices.Buffer);
     }
 
@@ -319,8 +335,8 @@ public sealed partial class SceneRenderer3D
         _gItems = graph.Import(_items.Buffer, "work items");
         _gRetests = graph.Import(_retests.Buffer, "retests");
         _gClusters = graph.Import(_clusters.Buffer, "clusters");
-        (_gClusterVertices, _gClusterIndices) = Path == GeometryPath3D.Compute
-            ? (graph.Import(_clusterVertices.Buffer, "cluster vertices"), graph.Import(_clusterIndices.Buffer, "cluster indices"))
+        (_gCorners, _gClusterIndices) = Path == GeometryPath3D.Compute
+            ? (graph.Import(_corners.Buffer, "cluster corners"), graph.Import(_clusterIndices.Buffer, "cluster indices"))
             : (GraphResource.None, GraphResource.None);
         _gChanged = graph.Import(Scene.Instances.Packed, "changed instances");
         _gTargets = graph.Import(Scene.Instances.Targets, "changed instances' slots");
@@ -386,11 +402,11 @@ public sealed partial class SceneRenderer3D
                     .Writes(_gCounters).Writes(_gArguments);
                 graph.AddPass(first ? "emit clusters" : "emit the hidden clusters", list => Emit(list, at))
                     .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gClusters).Reads(_gArguments)
-                    .Writes(_gCounters).Writes(_gClusterVertices).Writes(_gClusterIndices);
+                    .Writes(_gCounters).Writes(_gCorners).Writes(_gClusterIndices);
                 graph.AddPass(first ? "arguments for the draws" : "arguments for the hidden's draws", list => Arguments(list, at, AfterEmission))
                     .Writes(_gCounters).Writes(_gArguments);
                 graph.AddPass(first ? "prepass" : "prepass of the hidden", list => PrepassCompute(list, at))
-                    .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Draws(_gDepth).Draws(_gPrepass);
+                    .Reads(_gCorners).Reads(_gClusterIndices).Reads(_gArguments).Draws(_gDepth).Draws(_gPrepass);
             }
             else
             {
@@ -438,10 +454,10 @@ public sealed partial class SceneRenderer3D
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => Shade(list, false))
-                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
+                .Reads(_gCorners).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
             _overdrawPass = graph.AddPass("overdraw", list => Shade(list, true))
-                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
+                .Reads(_gCorners).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
         }
         else

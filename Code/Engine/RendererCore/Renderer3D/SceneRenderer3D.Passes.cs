@@ -35,13 +35,15 @@ public sealed partial class SceneRenderer3D
             Screen = new Vector4(_width, _height, 1f / _width, 1f / _height),
             Pyramid = new Vector4(_pyramidWidth, _pyramidHeight, _pyramidLevels, _pyramidHolds ? 1 : 0),
             InstanceCount = (uint)Scene.Count, ViewLayers = _viewLayers, DebugView = (uint)_debugView, FrameIndex = (uint)_frame,
-            ItemCapacity = (uint)_items.Room, ClusterCapacity = (uint)_clusters.Room, VertexCapacity = (uint)_clusterVertices.Room, IndexCapacity = (uint)_clusterIndices.Room,
+            ItemCapacity = (uint)_items.Room, ClusterCapacity = (uint)_clusters.Room, CornerCapacity = CornerCapacity, IndexCapacity = (uint)_clusterIndices.Room,
         };
         CameraView3D.Planes(_cullingPlain, view.Frustum);
         MemoryMarshal.Write(_uniformBytes, in view);
         for (var slot = 0; slot < PassSlotCount; slot++)
         {
             var pass = PassOf(slot);
+            pass.FullCorners = _fullCorners;
+            if (slot < ArgumentsSlot && NumbersClusters) pass.Stage = GpuConstants.EmitsNumbers;
             MemoryMarshal.Write(_uniformBytes.AsSpan(ViewBlock.Size + slot * UniformSlot), in pass);
         }
     }
@@ -151,6 +153,7 @@ public sealed partial class SceneRenderer3D
         list.SetStorageBuffer(4, _clusters.Buffer);
         list.SetStorageBuffer(5, Scene.Bounds.Buffer);
         list.SetTexture(0, _pyramid, _point);
+        list.SetTexture(1, Materials.MaterialTexture, _point);
         for (var kind = GpuConstants.SolidKind; kind <= GpuConstants.MaskedKind; kind++)
         {
             BindPass(list, MeshletsSlot + (int)(phase * KindCount + kind));
@@ -169,7 +172,7 @@ public sealed partial class SceneRenderer3D
         list.SetStorageBuffer(3, Pool.Vertices.Buffer);
         list.SetStorageBuffer(4, _clusters.Buffer);
         list.SetStorageBuffer(5, _counters);
-        list.SetStorageBuffer(6, _clusterVertices.Buffer);
+        list.SetStorageBuffer(6, _corners.Buffer);
         list.SetStorageBuffer(7, _clusterIndices.Buffer);
         list.DispatchIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Emit + phase));
     }
@@ -228,18 +231,45 @@ public sealed partial class SceneRenderer3D
     {
         list.BeginPass(PrepassTargets(phase));
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(_prepass);
-        BindView(list);
-        list.SetVertexBuffer(0, _clusterVertices.Buffer);
-        list.SetIndexBuffer(_clusterIndices.Buffer, IndexFormat.U32);
-        list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Draw + phase * KindCount + GpuConstants.SolidKind));
-        list.SetPipeline(_prepassMasked);
-        BindView(list);
-        BindPictures(list);
-        list.SetVertexBuffer(0, _clusterVertices.Buffer);
-        list.SetIndexBuffer(_clusterIndices.Buffer, IndexFormat.U32);
-        list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Draw + phase * KindCount + GpuConstants.MaskedKind));
+        for (var kind = GpuConstants.SolidKind; kind <= GpuConstants.MaskedKind; kind++)
+        {
+            list.SetPipeline(kind == GpuConstants.SolidKind ? _prepass : _prepassMasked);
+            BindView(list);
+            BindPass(list, (int)phase);
+            if (kind == GpuConstants.MaskedKind) BindPictures(list);
+            BindCorners(list);
+            for (var shading = GpuConstants.ShadesPlain; shading <= GpuConstants.ShadesExtended; shading++) DrawRegion(list, phase, kind, shading);
+        }
         list.EndPass();
+    }
+
+    /// <summary>The corners of the frame's clusters, the second halves of the full ones as a stream of their own: past those it runs on
+    /// into the corners, which the shaders leave be.</summary>
+    private void BindCorners(CommandList list)
+    {
+        list.SetVertexBuffer(0, _corners.Buffer, _fullCorners * CornerBytes);
+        list.SetVertexBuffer(1, _corners.Buffer);
+        list.SetIndexBuffer(_clusterIndices.Buffer, IndexFormat.U32);
+    }
+
+    /// <summary>Draws the triangles a phase found of one kind of meshlet whose materials ask for one shading, where any material does.</summary>
+    private void DrawRegion(CommandList list, uint phase, uint kind, uint shading)
+    {
+        if (!AsksFor(shading)) return;
+        var region = kind * GpuConstants.Shadings + shading - GpuConstants.ShadesPlain;
+        list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Draw + phase * GpuConstants.IndexRegions + region));
+    }
+
+    /// <summary>Whether a material asks for this shading.</summary>
+    private bool AsksFor(uint shading)
+    {
+        var asked = Materials.Features & MaterialFeatures.Compiled;
+        return shading switch
+        {
+            GpuConstants.ShadesOpenBase => (asked & MaterialFeatures.OpenPbr) != 0,
+            GpuConstants.ShadesExtended => (asked & ~MaterialFeatures.OpenPbr) != 0,
+            _ => true,
+        };
     }
 
     private void BindMeshBuffers(CommandList list)
@@ -398,10 +428,9 @@ public sealed partial class SceneRenderer3D
             if (!onlyPlain)
             {
                 // A kind new to the materials is drawn plain until its shading is made.
-                var asked = Materials.Features & MaterialFeatures.Compiled;
-                if ((asked & MaterialFeatures.OpenPbr) != 0)
+                if (AsksFor(GpuConstants.ShadesOpenBase))
                     DrawSurfaces(list, _lit.OpenBase.IsNone ? plain : _lit.OpenBase.For(_frameHasExtras), GpuConstants.ShadesOpenBase);
-                if ((asked & ~MaterialFeatures.OpenPbr) != 0)
+                if (AsksFor(GpuConstants.ShadesExtended))
                     DrawSurfaces(list, _lit.Extended.IsNone ? plain : _lit.Extended.For(_frameHasExtras), GpuConstants.ShadesExtended);
             }
         }
@@ -426,10 +455,14 @@ public sealed partial class SceneRenderer3D
             list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Drawn));
             return;
         }
-        list.SetVertexBuffer(0, _clusterVertices.Buffer);
-        list.SetIndexBuffer(_clusterIndices.Buffer, IndexFormat.U32);
-        list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.SolidKind));
-        list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.MaskedKind));
+        BindCorners(list);
+        for (var region = 0u; region < GpuConstants.IndexRegions; region++)
+        {
+            var shading = GpuConstants.ShadesPlain + region % GpuConstants.Shadings;
+            if (kind != GpuConstants.ShadesAll && kind != shading) continue;
+            DrawRegion(list, GpuConstants.FirstPhase, region / GpuConstants.Shadings, shading);
+            DrawRegion(list, GpuConstants.SecondPhase, region / GpuConstants.Shadings, shading);
+        }
     }
 
     /// <summary>The toon outlines' hulls: into the prepass's depth, normals and motion, or shaded over the frame's light

@@ -8,6 +8,8 @@
 #include "pass.fxs"
 #include "placing.fxs"
 #include "culling.fxs"
+#include "look.fxs"
+#include "shaded-kind.fxs"
 
 readonly buffer Instance instances : 0;
 readonly buffer Meshlet meshlets : 1;
@@ -24,6 +26,8 @@ shared uint kept_base;
 shared uint hidden_lanes;
 // Tested, seen, then left out for each reason: added to the counters once a group.
 shared uint tallies[6];
+// The indices the kept may ask for, by the shading their material asks for: added to the counters once a group.
+shared uint asked[3];
 
 compute(32) {
     uint item = group_id.y * dispatch_width + group_id.x;
@@ -36,6 +40,9 @@ compute(32) {
     if (lane < tally_count) {
         tallies[lane] = 0u;
     }
+    if (lane < shadings) {
+        asked[lane] = 0u;
+    }
     group_barrier();
     bool kept = false;
     uint kept_slot = 0u;
@@ -43,6 +50,7 @@ compute(32) {
     uint meshlet = 0u;
     uint first = 0u;
     uint material = 0u;
+    uint shading = 0u;
     uint item_count = counters[region] < item_capacity ? counters[region] : item_capacity;
     if (item < item_count) {
         uint at = region * item_capacity + item;
@@ -69,6 +77,8 @@ compute(32) {
                     atomic_max(counters[counter_count + material], rate);
                 }
                 atomic_add(tallies[1], 1u);
+                shading = shading_of(material) - shades_plain;
+                atomic_add(asked[shading], ((meshlets[meshlet].counts >> 8u) & 255u) * 3u);
             } else {
                 if (result == hidden && phase == first_phase) {
                     atomic_or(hidden_lanes, 1u << lane);
@@ -95,12 +105,15 @@ compute(32) {
     if (lane < tally_count && tallies[lane] != 0u) {
         atomic_add(counters[count_meshlets_tested + lane], tallies[lane]);
     }
+    if (lane < shadings && asked[lane] != 0u) {
+        atomic_add(counters[count_region_asked + index_region(kind, lane)], asked[lane]);
+    }
     group_barrier();
     if (kept && kept_base + kept_slot < cluster_capacity) {
         uint at = kept_base + kept_slot;
         clusters[at].instance = instance;
         clusters[at].meshlet = meshlet;
         clusters[at].material = material | (instances[instance].flags & instance_material_bits);
-        clusters[at].flags = kind | (phase << 1u);
+        clusters[at].flags = kind | (phase << 1u) | (shading << 2u);
     }
 }

@@ -6,5 +6,6 @@ uniform PassInfo : 1 {
     uint phase;
     uint kind;
     uint stage;
-    uint pass_flags;
+    // On the compute path, how many of the frame's corners are full ones (ClusterCorner): the first so many.
+    uint full_corners;
 }
