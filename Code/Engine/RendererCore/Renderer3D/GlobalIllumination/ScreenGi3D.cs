@@ -141,7 +141,7 @@ internal sealed class ScreenGi3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) glow.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
         _glowPass = glow.Index;
         _resolvePass = graph.AddPass("GI screen resolve", list => Resolve(list, graph, inputs, atlas))
-            .Reads(_gRawLight).Reads(_gRawReflections).Reads(_gMoved).Reads(frame.Exposure).Writes(atlas).Index;
+            .Reads(_gRawLight).Reads(_gRawReflections).Reads(_gMoved).Binds(_gRays).Reads(frame.Exposure).Writes(atlas).Index;
     }
 
     /// <summary>The textures and buffers made again since the graph was built, put in it in place of the old.</summary>
@@ -282,6 +282,7 @@ internal sealed class ScreenGi3D : IDisposable
         list.SetTexture(1, _rawReflections, _point);
         list.SetTexture(2, _moved, _point);
         list.SetStorageTexture(0, graph.TextureOf(atlas));
+        list.SetStorageBuffer(0, _rays);
         var (across, down) = Groups;
         list.Dispatch(across, down);
     }

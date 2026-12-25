@@ -28,7 +28,7 @@ compute(8, 8) {
             screen_rays();
             vec4 texel = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy) + at, 0);
             vec3 p = screen_place(screen_uv(vec2(at)), texel.a);
-            vec3 origin = field_origin(p, screen_normal(texel.xy), ray.xyz);
+            vec3 origin = field_origin(p, normal_of_flat(texel.xy), ray.xyz);
             vec2 ended = field_march(origin, ray.xyz, gi_screen_settings.z);
             float owner = -1.0;
             if (ended.y > 0.5 && ended.y < 2.5) {
