@@ -200,9 +200,16 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>A device drawing into <paramref name="nativeWindow"/>, <paramref name="width"/> by
     /// <paramref name="height"/> pixels; with <paramref name="capture"/> it draws into a texture instead, for a picture
     /// to save.</summary>
-    public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false)
+    public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false) =>
+        ForWindow(OpenDevice(backend), nativeWindow, width, height, capture);
+
+    /// <summary>What <see cref="ForWindow(Device, nint, uint, uint, bool)"/> draws with. It takes a second, and any thread may do it while that of
+    /// the window does something else.</summary>
+    public static Device OpenDevice(RhiBackend backend = RhiBackend.Auto) => Device.Open(new DeviceDesc { Backend = backend, ShaderCache = ShaderCache.Hooks });
+
+    /// <summary>One drawing with a device that is open already, which is its own from now on.</summary>
+    public static GraphicsDevice ForWindow(Device device, nint nativeWindow, uint width, uint height, bool capture = false)
     {
-        var device = Device.Open(new DeviceDesc { Backend = backend, ShaderCache = ShaderCache.Hooks });
         var graphics = new GraphicsDevice(device, width, height);
         try
         {
@@ -257,10 +264,7 @@ public sealed class GraphicsDevice : IDisposable
                                            Adapter adapter = Adapter.HighPerformance)
     {
         if (GlContext.IsGlBackend(backend)) return OpenGl(GlContext.Hidden(backend, width, height), backend, width, height, capture: true);
-        var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks }),
-                                          width, height);
-        graphics.MakeOffscreen();
-        return graphics;
+        return ForWindow(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks }), 0, width, height, capture: true);
     }
 
     /// <summary>One that draws with the GPU of <paramref name="host"/> beside it, with layers and pictures of its own and without

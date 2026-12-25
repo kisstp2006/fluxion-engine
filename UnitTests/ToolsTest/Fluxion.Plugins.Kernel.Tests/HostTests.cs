@@ -332,6 +332,13 @@ static class HostTests
         check.Same($"{Ids<PanelAttribute>(host)} {Draw(host, "acme.busy.running")}", "acme.busy.lines acme.busy.running quick", "a row added while running");
         var lines = host.Context.Make<Panel>(host.Context.FindRow("acme.busy.lines")!)!;
         check.Same(lines.Draw(), "lines1", "a panel of it");
+        var words = host.Words;
+        host.Together(() =>
+        {
+            for (var count = 0; count < 3; count++) host.Context.Add("panel", $"program-{count}", new object()).Dispose();
+        });
+        check.That(changes == 1 && host.Words == words, "several rows added together are told of once, and bring no other words");
+        changes = 0;
 
         host.SwitchOff("acme.busy");
         check.Same(Editor.Take(), "stopped lines counter third first unheard plugin", "all of it goes, the work first and then the newest before the older");
