@@ -112,6 +112,8 @@ public sealed partial class ResourceManager
         BackgroundWork.Run(() =>
         {
             var found = new List<string>();
+            // One with a mistake in it is passed over by all that go on from it, which would then have been the same for no reason told.
+            foreach (var preset in presets) ImportFile.Check(_files, preset);
             foreach (var file in held)
                 try
                 {
