@@ -340,7 +340,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                         var corner = middle - 0.5f * edge - 0.5f * side;
                         Add(new SpriteInstance
                             {
-                                Place = new(corner.X, corner.Y, edge.X, edge.Y), Shape = new(side.X, side.Y, 0, 0), Tint = tint,
+                                Place = new(corner.X, corner.Y, edge.X, edge.Y), Shape = new(side.X, side.Y, sheet.Texture.IsNone ? 0 : -0.5f / sheet.Height, sheet.Texture.IsNone ? 0 : 0.5f / sheet.Width), Tint = tint,
                                 Region = new(region.U0, region.V0, region.U1, region.V1),
                             },
                             rank, (int)sheet.Texture.Index, SpriteBlend.Alpha, settling);
