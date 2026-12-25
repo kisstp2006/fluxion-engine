@@ -26,6 +26,7 @@ public static class SpriteFramesFile
     public const int Version = 2;
 
     private const string VersionKey = "fluxion_frames";
+    internal const string TextureKey = "texture";
     private const int RegionNumbers = 4, FootNumbers = 2;
     private static readonly JsonWriterOptions Writing = new() { Indented = true, IndentSize = 2, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -73,7 +74,7 @@ public static class SpriteFramesFile
     private static SpriteFrame FrameOf(JsonElement given, string source, Textures2D textures)
     {
         var texture = TextureId.None;
-        if (TextOf(given, "texture") is { } picture)
+        if (TextOf(given, TextureKey) is { } picture)
         {
             var filter = SaidOf<TextureFilter>(given, "filter", source);
             var wrap = SaidOf<TextureWrap>(given, "wrap", source);

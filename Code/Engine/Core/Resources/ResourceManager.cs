@@ -46,6 +46,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     private readonly Dictionary<string, Action<string>> _wholes = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>What starts reading a file in the background knowing its extension alone.</summary>
     private readonly Dictionary<string, Func<string, LoadingFile?>> _kinds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Type, Func<string, LoadingFile?>> _sceneKinds = [];
     /// <summary>Decoded on loading threads, waiting for the game's thread to make them.</summary>
     private readonly ConcurrentQueue<Decoding> _decoded = new();
     /// <summary>The endings each kind is read from.</summary>
@@ -131,6 +132,13 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         };
     }
 
+    /// <summary>Says that a file which a component's field of type <paramref name="field"/> names in a scene, with one of that type's
+    /// endings (<see cref="AddEndings"/>), is read ahead as a <typeparamref name="T"/> on the loading threads while the scene is on its
+    /// way. It is let go once the scene is open: what the component made of it is held elsewhere.</summary>
+    /// <param name="isWanted">Whether a file at a path is still to be read, asked on the game's thread; every one is without it.</param>
+    public void AddSceneKind<T>(Type field, Func<string, bool>? isWanted = null) where T : class =>
+        _sceneKinds[field] = key => isWanted?.Invoke(key) == false || StoreOf<T>().TryFind(key, out _) ? null : new LoadingFile<T>(this, LoadAsync<T>(key), held: true, onlyForScene: true);
+
     /// <summary>Says that a <paramref name="kind"/> is read from files with <paramref name="endings"/>, for a kind that has no
     /// loader here: a texture's or a sound's id.</summary>
     public void AddEndings(Type kind, IReadOnlyList<string> endings)
@@ -164,10 +172,14 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         [.. Assets.List().Select(asset => new ProjectAsset(asset.Id, asset.Path, KindsOf(asset.Path))).Where(asset => kind is null || asset.Kinds.Contains(kind))];
 
     /// <summary>The file at <paramref name="path"/> on its way in the background, asked for now or before; null for one
-    /// that is here already, and for one <see cref="AddKind{T}"/> was not told of.</summary>
-    internal LoadingFile? LoadFile(string path)
+    /// that is here already, and for one neither <see cref="AddKind{T}"/> nor <see cref="AddSceneKind{T}"/> was told of.</summary>
+    /// <param name="component">The component that names it in a scene, by its name there.</param>
+    internal LoadingFile? LoadFile(string path, string component)
     {
         var key = KeyOf(path);
+        if (_sceneKinds.Count > 0 && Scenes.SceneComponents.Find(component) is { } known)
+            foreach (var field in known.Fields)
+                if (_sceneKinds.TryGetValue(field.Type, out var ahead) && EndingsOf(field.Type).Contains(Path.GetExtension(key), StringComparer.OrdinalIgnoreCase)) return ahead(key);
         return _kinds.TryGetValue(Path.GetExtension(key), out var load) ? load(key) : null;
     }
 
@@ -428,7 +440,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         public abstract void LetGo(bool onlyIfShared);
     }
 
-    private sealed class LoadingFile<T>(ResourceManager owner, Handle<T> handle, bool held) : LoadingFile where T : class
+    private sealed class LoadingFile<T>(ResourceManager owner, Handle<T> handle, bool held, bool onlyForScene = false) : LoadingFile where T : class
     {
         public override bool Finished => owner.StateOf(handle) != ResourceState.Loading;
         public override string Path => owner.PathOf(handle) ?? "";
@@ -442,7 +454,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         public override void LetGo(bool onlyIfShared)
         {
             var store = owner.StoreOf<T>();
-            if (!held || store.SlotOf(handle) is not (var slot and >= 0) || onlyIfShared && store.At(slot).Holders < 2) return;
+            if (!held || store.SlotOf(handle) is not (var slot and >= 0) || onlyIfShared && !onlyForScene && store.At(slot).Holders < 2) return;
             held = false;
             owner.Release(handle);
         }
@@ -646,6 +658,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             // Let go meanwhile, or something made in code took its name.
             if (slot < 0 || store.At(slot).State != ResourceState.Loading)
             {
+                (_decoded as IDisposable)?.Dispose();
                 owner._done++;
                 return;
             }

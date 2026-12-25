@@ -38,6 +38,9 @@ public sealed class Graphics2D : GameService
         application.Resources.AddEndings(typeof(TextureId), PictureEndings.All);
         application.Resources.AddEndings(typeof(FontId), [".ttf", ".otf"]);
         application.Resources.AddEndings(typeof(SpriteFramesId), [SpriteFramesFile.Extension]);
+        application.Resources.AddLoader(new PicturesAheadLoader(Textures, application.Files));
+        application.Resources.AddSceneKind<PicturesAhead>(typeof(TextureId), Textures.IsWantedAhead);
+        application.Resources.AddSceneKind<PicturesAhead>(typeof(SpriteFramesId), SpriteFrames.IsWantedAhead);
         if (application.Graphics is { } graphics) Renderer = new SpriteRenderer(this, graphics);
     }
 
