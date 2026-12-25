@@ -8,6 +8,8 @@ uniform Vignette : 0 {
     // The tangents of the angles where the dark begins and where it is full, how dark it is there, and how
     // dark all of the picture is at the least.
     vec4 opening;
+    // The dark's colour at the edges, linear (rgb): what covers all of the picture is black.
+    vec4 edge_colour;
 }
 
 varying vec2 place;
@@ -20,5 +22,8 @@ vertex {
 
 fragment {
     vec2 way = vec2(mix(lens.x, lens.y, place.x), mix(lens.w, lens.z, place.y));
-    target = vec4(0.0, 0.0, 0.0, max(smoothstep(opening.x, opening.y, length(way)) * opening.z, opening.w));
+    float edge = smoothstep(opening.x, opening.y, length(way)) * opening.z;
+    // The edge's colour goes to black as the dark over all of it comes up to it.
+    float coloured = clamp(1.0 - opening.w / max(edge, 0.0001), 0.0, 1.0);
+    target = vec4(edge_colour.rgb * coloured, max(edge, opening.w));
 }

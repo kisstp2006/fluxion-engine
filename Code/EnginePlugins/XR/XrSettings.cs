@@ -35,7 +35,19 @@ public sealed class XrSettings
 
     /// <summary>Whether the hand controllers are a controller and a mouse to the game.</summary>
     public bool ControllersAsGamepad = true, ControllersAsMouse = true;
+    /// <summary>How far a trigger, a grip or a pinching hand is squeezed when it counts as pressed, and how far it must open again to let go.</summary>
+    [Range(0, 1)] public float PressedAt = 0.6f, ReleasedAt = 0.4f;
+    /// <summary>How soon after the first a second pull of the trigger, and how near it on the screen, is a double click.</summary>
+    [Usual(0.1, 1), Unit("s"), UsedWhen(nameof(ControllersAsMouse), "true")] public float DoubleClickTime = 0.4f;
+    [Usual(1, 64), Unit("px"), UsedWhen(nameof(ControllersAsMouse), "true")] public float DoubleClickReach = 16;
+    /// <summary>Kinds of controllers beside the Touch and Touch Plus the engine knows, and which of their inputs each of the rig's is. One of
+    /// the same path as the engine's takes its place.</summary>
+    public XrControllerProfile[] Controllers = [];
 
     /// <summary>Whether the player's bare hands are followed, where the headset can, and stand in for controllers.</summary>
     public bool HandTracking = true;
+
+    /// <summary>Whether what is squeezed so far counts as pressed, given whether it did before: it lets go later than it takes hold, so that a
+    /// hand resting on the edge does not flicker.</summary>
+    internal bool IsPressed(float squeezed, bool before) => squeezed >= (before ? Math.Min(ReleasedAt, PressedAt) : PressedAt);
 }

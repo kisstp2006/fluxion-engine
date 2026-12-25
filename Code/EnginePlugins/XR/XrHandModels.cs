@@ -31,6 +31,7 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
     private readonly List<(Entity Controller, uint Layers)> _without = [];
     private XrTracking3D _tracking = null!;
     private Handle<Mesh3D> _ball, _limb;
+    private Handle<Material> _skin;
 
     protected override void OnAdded() => _tracking = World.ModuleOrAdd<XrTracking3D>();
 
@@ -46,18 +47,21 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
         foreach (var (controller, layers) in _without) AddParts(controller, layers);
         _without.Clear();
 
-        foreach (var chunk in World.Entities.Query<XrHandPart3D, Transform3D, MeshInstance3D>())
+        foreach (var chunk in World.Entities.Query<XrHandPart3D, Transform3D, MeshInstance3D, Material3D>())
         {
             var parts = chunk.Column<XrHandPart3D>(0);
             var places = chunk.Column<Transform3D>(1);
             var meshes = chunk.Column<MeshInstance3D>(2);
+            var materials = chunk.Column<Material3D>(3);
             for (var row = 0; row < parts.Length; row++)
             {
                 var controller = World.EntityOf(chunk.Entities[row]).Parent;
                 if (!controller.TryGet<XrController3D>(out var held)) continue;
                 var joints = _tracking.Joints(held.Value.Hand);
                 meshes[row].Visible = _tracking.Hand(held.Value.Hand).Bare && !_tracking.HandsDrawn && !joints.IsEmpty;
-                if (meshes[row].Visible) places[row] = Within(controller.Get<Transform3D>().Value, PlaceOf(parts[row], joints));
+                if (!meshes[row].Visible) continue;
+                places[row] = Within(controller.Get<Transform3D>().Value, PlaceOf(parts[row], joints));
+                materials[row].Material = controller.TryGet<XrControllerModel3D>(out var model) && !model.Value.HandMaterial.IsNone ? model.Value.HandMaterial : _skin;
             }
         }
     }
@@ -104,9 +108,9 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
         if (_ball.IsNone)
         {
             const string name = "xr hand";
-            var skin = resources.Add(name, new Material { Name = name, Color = new Vector4(SkinGrey, SkinGrey, SkinGrey, 1), Roughness = SkinRoughness });
-            _ball = resources.Add($"{name} ball", Mesh3D.Sphere(1, Segments, Rings, skin));
-            _limb = resources.Add($"{name} limb", Mesh3D.Cylinder(1, 1, Segments, skin));
+            _skin = resources.Add(name, new Material { Name = name, Color = new Vector4(SkinGrey, SkinGrey, SkinGrey, 1), Roughness = SkinRoughness });
+            _ball = resources.Add($"{name} ball", Mesh3D.Sphere(1, Segments, Rings, _skin));
+            _limb = resources.Add($"{name} limb", Mesh3D.Cylinder(1, 1, Segments, _skin));
         }
         for (var joint = HandJoint.Palm; joint <= HandJoint.LittleTip; joint++)
         {
@@ -116,7 +120,7 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
         }
 
         void Add(HandJoint from, HandJoint to, Handle<Mesh3D> mesh) =>
-            World.Spawn(new Transform3D(), new XrHandPart3D { From = from, To = to }, MeshInstance3D.Of(mesh) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false })
+            World.Spawn(new Transform3D(), new XrHandPart3D { From = from, To = to }, MeshInstance3D.Of(mesh) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false }, Material3D.Of(_skin))
                  .SetParent(controller);
     }
 

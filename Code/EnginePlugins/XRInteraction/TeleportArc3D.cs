@@ -15,22 +15,24 @@ internal sealed class DrawTeleport3D(ResourceManager resources) : GameSystem
     private const float BeadRadius = 0.012f, RingRadius = 0.28f, RingTube = 0.014f, RingLift = 0.02f;
     /// <summary>Few triangles are enough for a bead this small.</summary>
     private const int BeadSegments = 10, BeadRings = 6;
-    private static readonly Vector4 CanLand = new(0.15f, 0.85f, 1, 1), CannotLand = new(1, 0.25f, 0.12f, 1);
 
     private readonly Entity[] _beads = new Entity[Beads];
     private Entity _ring;
     private TeleportAim3D _aim = null!;
-    private Handle<Material> _can, _cannot;
+    private Material _can = null!, _cannot = null!;
+    private Material3D _landing, _blocked;
     private bool _shown;
 
     protected override void OnAdded() => _aim = World.ModuleOrAdd<TeleportAim3D>();
 
     protected override void Update()
     {
-        if (!_aim.Aiming && !_shown) return;
+        var shown = _aim.Aiming && _aim.IsShown;
+        if (!shown && !_shown) return;
         if (!_ring.IsAlive) Make();
-        _shown = _aim.Aiming;
-        var material = Material3D.Of(_aim.CanLand ? _can : _cannot);
+        _shown = shown;
+        (_can.Color, _cannot.Color) = (_aim.ArcColor.Linear, _aim.BlockedColor.Linear);
+        var material = _aim.CanLand ? _landing : _blocked;
         for (var bead = 0; bead < Beads; bead++) Show(_beads[bead], _shown, material, Transform3D.At(_shown ? Along((bead + 1f) / (Beads + 1)) : default));
         Show(_ring, _shown && _aim.CanLand, material, new Transform3D
         {
@@ -66,12 +68,13 @@ internal sealed class DrawTeleport3D(ResourceManager resources) : GameSystem
 
     private void Make()
     {
-        Handle<Material> Glow(string name, Vector4 color) => resources.Add(name, new Material { Name = name, Color = color, Unlit = true });
-        (_can, _cannot) = (Glow("teleport can land", CanLand), Glow("teleport cannot land", CannotLand));
-        var bead = resources.Add("teleport bead", Mesh3D.Sphere(BeadRadius, BeadSegments, BeadRings, _can));
-        var ring = resources.Add("teleport ring", Mesh3D.Torus(RingRadius, RingTube, material: _can));
+        Handle<Material> Glow(string name, out Material made) => resources.Add(name, made = new Material { Name = name, Unlit = true });
+        var (can, cannot) = (Glow("teleport can land", out _can), Glow("teleport cannot land", out _cannot));
+        (_landing, _blocked) = (Material3D.Of(can), Material3D.Of(cannot));
+        var bead = resources.Add("teleport bead", Mesh3D.Sphere(BeadRadius, BeadSegments, BeadRings, can));
+        var ring = resources.Add("teleport ring", Mesh3D.Torus(RingRadius, RingTube, material: can));
         Entity Hidden(Handle<Mesh3D> mesh) =>
-            World.Spawn(new Transform3D(), MeshInstance3D.Of(mesh) with { Visible = false, CastShadow = false, GiMode = GiMode3D.Off }, Material3D.Of(_can));
+            World.Spawn(new Transform3D(), MeshInstance3D.Of(mesh) with { Visible = false, CastShadow = false, GiMode = GiMode3D.Off }, _landing);
         for (var at = 0; at < Beads; at++) _beads[at] = Hidden(bead);
         _ring = Hidden(ring);
     }

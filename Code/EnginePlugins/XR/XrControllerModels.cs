@@ -16,6 +16,11 @@ public struct XrControllerModel3D
 {
     /// <summary>The layers it is drawn on, for cameras to leave out.</summary>
     [SavedAs("layers")] public uint RenderLayers = 1;
+    /// <summary>A mesh of the game's own held in the hand in place of the engine's controller, in the same space: its handle along z, the
+    /// thumb's end at -z, the back of the hand's side at +y. Nothing on it moves with the fingers.</summary>
+    public Handle<Mesh3D> Mesh;
+    /// <summary>What a bare hand is made of; none for the engine's grey.</summary>
+    public Handle<Material> HandMaterial;
 
     public XrControllerModel3D() { }
 }
@@ -143,9 +148,13 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
             var meshes = chunk.Column<MeshInstance3D>(2);
             for (var row = 0; row < parts.Length; row++)
             {
-                if (!World.EntityOf(chunk.Entities[row]).Parent.TryGet<XrController3D>(out var controller)) continue;
+                var held = World.EntityOf(chunk.Entities[row]).Parent;
+                if (!held.TryGet<XrController3D>(out var controller)) continue;
+                var own = held.TryGet<XrControllerModel3D>(out var model) ? model.Value.Mesh : default;
+                var isBody = parts[row].Part == XrControllerPart.Body;
+                if (isBody) meshes[row].Mesh = own.IsNone ? _meshes![XrControllerPart.Body] : own;
                 var hand = controller.Value.Hand;
-                meshes[row].Visible = controller.Value.Tracked && !_tracking.Hand(hand).Bare;
+                meshes[row].Visible = controller.Value.Tracked && !_tracking.Hand(hand).Bare && (isBody || own.IsNone);
                 places[row] = XrControllerMeshes.PlaceOf(parts[row].Part, hand, _tracking.Hand(hand));
             }
         }

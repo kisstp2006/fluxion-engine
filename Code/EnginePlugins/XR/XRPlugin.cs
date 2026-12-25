@@ -70,6 +70,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
 
     protected override void Start()
     {
+        XrComfort.Declare();
         application.FrameStarting += FrameStarting;
         application.FrameDrawn += FrameDrawn;
     }
@@ -89,6 +90,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
             Open();
         }
         else if (Headset is { } headset) TakeFrame(headset, tracking);
+        if (tracking is not null) tracking.Settings = settings;
         tracking?.Fill(Headset);
         if (tracking is not null) tracking.PointingHand = _flat.Pointer.Hand;
         if (settings.ControllersAsGamepad) application.Input.Gamepads.ReadHeadset(Headset?.AsPad() ?? default);
@@ -153,7 +155,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         if (headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics)
         {
             world = _surrounded && renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
-            if (world && application.State!.World.ModuleOrAdd<XrTracking3D>() is var tracking) _vignette.Draw(graphics, headset, tracking.Vignette, tracking.Fade);
+            if (world && application.State!.World.ModuleOrAdd<XrTracking3D>() is var tracking) _vignette.Draw(graphics, headset, tracking);
             if (!_surrounded) _flat.DrawRoom(headset, headset.Floor);
             _flat.DrawScreen(headset);
         }

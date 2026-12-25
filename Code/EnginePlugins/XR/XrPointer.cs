@@ -14,9 +14,6 @@ internal sealed class XrPointer(GameApplication application, XrSettings settings
 {
     /// <summary>The pointer's place while the hand points past the screen.</summary>
     private static readonly Vector2 Outside = new(-1, -1);
-    /// <summary>A second press this soon after the first, this near it in pixels, is a double click.</summary>
-    private const double DoubleClickSeconds = 0.4;
-    private const float DoubleClickReach = 16;
 
     private readonly bool[] _pulled = new bool[XrControllers.HandCount];
     private bool _left, _right;
@@ -39,7 +36,7 @@ internal sealed class XrPointer(GameApplication application, XrSettings settings
         {
             ref var pulled = ref _pulled[(int)hand];
             var before = pulled;
-            pulled = XrControllers.IsPressed(headset.Hand(hand).Trigger, before);
+            pulled = settings.IsPressed(headset.Hand(hand).Trigger, before);
             if (!pulled || before || _left || _right || screen.IsHeld) continue;
             (Hand, pulledNow) = (hand, true);
         }
@@ -73,7 +70,7 @@ internal sealed class XrPointer(GameApplication application, XrSettings settings
         MoveTo(follows ? Vector2.Clamp(share, Vector2.Zero, Vector2.One) * size : Outside);
         var heard = OnScreen || !screen.IsBig;
         Press(MouseButton.Left, ref _left, _pulled[(int)Hand] && (_left || heard));
-        Press(MouseButton.Right, ref _right, XrControllers.IsPressed(held.Squeeze, _right) && (_right || heard));
+        Press(MouseButton.Right, ref _right, settings.IsPressed(held.Squeeze, _right) && (_right || heard));
     }
 
     private void MoveTo(Vector2 at)
@@ -91,7 +88,7 @@ internal sealed class XrPointer(GameApplication application, XrSettings settings
         var doubled = false;
         if (now && button == MouseButton.Left)
         {
-            doubled = System.Diagnostics.Stopwatch.GetElapsedTime(_clickedWhen).TotalSeconds < DoubleClickSeconds && Vector2.Distance(_at, _clickedAt) < DoubleClickReach;
+            doubled = System.Diagnostics.Stopwatch.GetElapsedTime(_clickedWhen).TotalSeconds < settings.DoubleClickTime && Vector2.Distance(_at, _clickedAt) < settings.DoubleClickReach;
             (_clickedWhen, _clickedAt) = (doubled ? 0 : System.Diagnostics.Stopwatch.GetTimestamp(), _at);
         }
         application.Send(new Event
