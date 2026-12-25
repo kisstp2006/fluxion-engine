@@ -154,7 +154,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     /// <summary>Goes on with the scenes on their way, and forgets those that are open.</summary>
     private void GoOnLoading()
     {
-        var each = SceneLoading.ReadyingTime / _loading.Count;
+        var each = Application.SceneReadyingTime / _loading.Count;
         // One is gone where what another brought to life as it opened left the state.
         foreach (var scene in _loading.ToArray())
             if (_loading.Contains(scene) && scene.Continue(each)) _loading.Remove(scene);

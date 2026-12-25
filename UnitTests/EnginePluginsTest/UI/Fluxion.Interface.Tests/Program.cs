@@ -318,6 +318,7 @@ LetterWeightTests.Run(application);
 ViewTests.Run(application, Path.GetDirectoryName(picture)!);
 StretchTests.Run(folder);
 ControlShaderTests.Run(Path.GetDirectoryName(picture)!);
+OwnControlTests.Run(Path.GetDirectoryName(picture)!);
 Console.WriteLine($"Passed {Check.Count} checks. Capture {picture}");
 
 sealed class TestApp(GameApplicationOptions options) : GameApplication(options)

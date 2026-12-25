@@ -13,8 +13,6 @@ namespace Fluxion.Core.Scenes;
 /// frame. The state has it whole or not at all: until the last of it is made, none of it runs, is drawn or is found.</summary>
 public sealed class SceneLoading
 {
-    private const double DefaultReadyingMilliseconds = 8;
-
     private readonly SceneOpening? _opening;
 
     internal SceneLoading(GameWorld world, GameFiles files, ResourceManager resources, string path, EntityId parent, IReadOnlyList<ISceneReadier> readiers)
@@ -33,10 +31,6 @@ public sealed class SceneLoading
     }
 
     public string Path { get; }
-
-    /// <summary>How long each frame may take in what has been read and make entities, for all the scenes on their way: longer opens a scene
-    /// sooner, and shorter draws the loading screen more often.</summary>
-    public static TimeSpan ReadyingTime { get; set; } = TimeSpan.FromMilliseconds(DefaultReadyingMilliseconds);
 
     /// <summary>How much of the scene is done, its files and its entities, nought to one.</summary>
     public float Progress => Finished ? 1 : _opening!.Progress;
