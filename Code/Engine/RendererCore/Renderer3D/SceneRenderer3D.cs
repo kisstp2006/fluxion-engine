@@ -175,14 +175,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly ToonRenderer3D _toon;
     /// <summary>Whether the frame's light is written in place by a compute pass too (line art), once a material is toon.</summary>
     private bool _lightStorage;
-    /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
-    /// is drawn after to read what is behind it from.</summary>
     /// <summary>What the effects work in, each there while its effect is on: the frames temporal antialiasing gathers, FSR's motion and
     /// light, the light scattered under surfaces, the weighted transparent surfaces' light and what shows through them, and the levels of the
     /// light that refraction and the screen's light read.</summary>
     private readonly WorkTextures _gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures;
     /// <summary>The frame's light as line art and depth of field write it in place, made beside the frames before it takes the other's place.</summary>
     private readonly WorkTextures _writableLight;
+    /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
+    /// is drawn after to read what is behind it from.</summary>
     private Texture _colourPyramid;
     /// <summary>The surfaces the shading pass hands the next frame's screen reflections: their roughness.</summary>
     private Texture _surfaces;
