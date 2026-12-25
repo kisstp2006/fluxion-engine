@@ -48,13 +48,14 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
             given = drawn && pictures is not null && settings.Textures.Length > 0 ? PicturesFor(read, settings, pictures, path) : new (string, Picture)?[read.Images.Count];
             return Array.ConvertAll(given, picture => picture is not null);
         }
+        ModelPictures? kept = null;
         var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path, forRenderer: drawn, pictures?.Limits ?? default, GiveTo,
-            ClipsOf(settings, path));
+            drawn ? (read, asked) => kept = new ModelPictures(read, asked) : null, ClipsOf(settings, path));
         if (!drawn) return model;
         if (pictures is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
         if (settings.Shading == ModelShading.Toon && model.Model.Materials.Count(IsMoreThanToonShows) is > 0 and var count)
             Log.Warning($"{path}: drawn as toon, the metal, the coat and what goes through {count} of its materials do not show");
-        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given);
+        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept);
         renderer?.Ready(model.Drawing);
         model.Renderer = renderer;
         // The renderer keeps its own of every picture: the importer's are given back.
