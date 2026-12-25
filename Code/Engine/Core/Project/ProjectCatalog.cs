@@ -117,7 +117,9 @@ public sealed class ProjectCatalog
         return here.Length > 0 ? here : Directory.EnumerateDirectories(folder).SelectMany(EngineProjects);
     }
 
+    /// <param name="id">Of one of the engine's, or the folder of another one, as a plugin of the editor brings it: with a <c>template.xml</c> like theirs.</param>
     public ProjectStarter Starter(string id) =>
+        File.Exists(Path.Combine(id, DescriptionFile)) && Path.IsPathFullyQualified(id) ? ReadStarter(Path.Combine(id, DescriptionFile)).Starter :
         Starters.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
         ?? throw new ArgumentException($"Unknown template '{id}'. Choose {string.Join(", ", Starters.Select(s => s.Id))}.");
 
