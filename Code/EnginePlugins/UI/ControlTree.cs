@@ -27,7 +27,7 @@ internal sealed partial class ControlTree
     private readonly ControlTexts _text;
     private readonly GameWorld _world;
     /// <summary>The kinds that plugins and the game added; the service's own list, which grows while the tree stands.</summary>
-    internal IReadOnlyList<ControlKind> Kinds = [];
+    internal List<ControlKind> Kinds = [];
     private Entity _tooltip;
     private float _rested;
     private int _frames;

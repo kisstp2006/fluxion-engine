@@ -85,7 +85,10 @@ static class OwnControlTests
             "Dial": { "value": 0.5 } },
           { "name": "Second", "uuid": "00000000-0000-4000-8000-000000000003", "parent": "00000000-0000-4000-8000-000000000001",
             "Control": { "position": "anchored", "offset_left": 20, "offset_top": 50, "width": { "mode": "fixed", "value": 100 }, "height": { "mode": "fixed", "value": 20 } },
-            "Dial": { "value": 1 } }
+            "Dial": { "value": 1 } },
+          { "name": "Shaded", "uuid": "00000000-0000-4000-8000-000000000004", "parent": "00000000-0000-4000-8000-000000000001",
+            "Control": { "position": "anchored", "offset_left": 20, "offset_top": 90, "width": { "mode": "fixed", "value": 100 }, "height": { "mode": "fixed", "value": 20 } },
+            "Dial": { "value": 0.5 }, "Focus": { "mode": "none" }, "ControlShader": { "shader": "uid://00000000-0000-4000-8000-000000000009" } }
         ] }
         """;
 
@@ -113,6 +116,8 @@ static class OwnControlTests
               "DialNeedle": { "styles": { "normal": { "background": "#ffc000" } } } } }
             """);
         File.WriteAllText(Path.Combine(folder, "dials.json"), Screen);
+        File.WriteAllText(Path.Combine(folder, "blue.shader"), "fragment {\n    target = vec4(0.0, 0.0, 1.0, 1.0) * COLOR;\n}\n");
+        File.WriteAllText(Path.Combine(folder, "blue.shader.uid"), "uid://00000000-0000-4000-8000-000000000009\n");
         using var application = new TestApp(new GameApplicationOptions
         {
             Backend = Backend.None, Width = Width, Height = Height, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
@@ -128,6 +133,8 @@ static class OwnControlTests
 
         Pixel(Left + 40, Between, 255, 192, 0, "a plugin's control draws itself, in the colour the theme gives its part");
         Pixel(Left + 70, Between, 32, 64, 96, "over the background the theme gives it by its own name");
+        Pixel(Left + 70, 100, 0, 0, 255, "a shader paints one freely, in place of its background");
+        Pixel(Left + 40, 100, 255, 192, 0, "under what it draws itself");
         Check.That(Dials.DialKind.Seen > 0, "it is told how long a frame took");
         application.Graphics!.SaveCapture(Path.Combine(pictures, "own-controls.png"));
 
@@ -172,9 +179,9 @@ static class OwnControlTests
         Check.That(First().Value == 0, "and takes neither clicks nor keys");
 
         First() = new Dials.Dial { Value = 0.25f, Locked = true };
-        var saved = Scene.Save(stage.World);
+        var saved = Scene.Save(stage.World, new SceneSaveOptions { Resources = application.Resources });
         var other = new GameWorld(new Fluxion.Core.Time.FrameTime(1f / 60));
-        var read = Scene.Load(other, saved)[0].FindPath("First").Get<Dials.Dial>().Value;
+        var read = Scene.Load(other, saved, new SceneLoadOptions { Resources = application.Resources })[0].FindPath("First").Get<Dials.Dial>().Value;
         Check.That(read is { Value: 0.25f, Step: 0.25f, Locked: true }, "it is saved with the scene: " + Encoding.UTF8.GetString(saved));
         var described = SceneComponents.Find("Dial");
         Check.That(described is { Doc: "A bar that is turned by a click in it and by the keys." } && described.Fields.Select(field => field.Name).SequenceEqual(["value", "step", "locked"])
