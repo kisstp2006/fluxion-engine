@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Application;
 using Fluxion.Core.Files;
+using Fluxion.Core.Project;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Threading;
 
@@ -29,7 +30,6 @@ public sealed record ProjectAsset(AssetId Id, string Path, IReadOnlyList<Type> K
 /// Only the game's thread calls it.</summary>
 public sealed partial class ResourceManager : IDisposable, IScriptCurrent<ResourceManager>
 {
-    private const double DefaultBudgetMilliseconds = 2;
     private const int InitialSlots = 16;
     private static int _nextStoreSlot;
 
@@ -68,11 +68,14 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     }
 
     /// <summary>How long <see cref="Update"/> may make decoded resources in a frame; one is always made.</summary>
-    public TimeSpan FinishBudget { get; set; } = TimeSpan.FromMilliseconds(DefaultBudgetMilliseconds);
+    public TimeSpan FinishBudget { get; set; } = new LoadingSettings().ResourceTime;
 
     /// <summary>The background loads since the last time none were left.</summary>
     [ScriptApi]
     public LoadingReport Loading => new(_pending, _done, _failed);
+
+    /// <summary>Something is on its way in the background, for the first time or read again, and so what is drawn may change.</summary>
+    internal bool IsChanging => _pending > 0 || _reloading > 0;
 
     static ResourceManager IScriptCurrent<ResourceManager>.Current => ApiCall.Current<GameState>().Application.Resources;
 

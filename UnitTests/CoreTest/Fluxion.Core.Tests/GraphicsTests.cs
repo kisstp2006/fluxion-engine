@@ -8,6 +8,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Project;
 using Fluxion.Core.Scenes;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
@@ -70,9 +71,10 @@ internal static partial class Program
         var said = File.ReadAllText(log);
         Check(log.StartsWith(Path.Combine(user, "logs"), StringComparison.Ordinal) && said.Contains("Serious warning: The window cannot be drawn into with WebGl") && said.Contains("Rendering with "),
               "and the run's log file says so: " + said);
-        for (var day = 1; day <= FileLogWriter.RunsKept; day++) File.WriteAllText(Path.Combine(user, "logs", $"2020-01-0{day} 12-00-00.log"), "");
-        using (var next = new FileLogWriter(Path.Combine(user, "logs")))
-            Check(next.FilePath != log && File.Exists(log) && Directory.GetFiles(Path.Combine(user, "logs")).Length == FileLogWriter.RunsKept
+        const int RunsKept = 3;
+        for (var day = 1; day <= RunsKept; day++) File.WriteAllText(Path.Combine(user, "logs", $"2020-01-0{day} 12-00-00.log"), "");
+        using (var next = new FileLogWriter(Path.Combine(user, "logs"), RunsKept))
+            Check(next.FilePath != log && File.Exists(log) && Directory.GetFiles(Path.Combine(user, "logs")).Length == RunsKept
                   && !File.Exists(Path.Combine(user, "logs", "2020-01-02 12-00-00.log")), "the last few runs' are kept, the oldest gone");
         var refused = false;
         try
@@ -87,6 +89,82 @@ internal static partial class Program
             refused = true;
         }
         Check(refused, "a capture is made with the one asked for or not at all");
+    }
+
+    private sealed class ToolWindow(List<string> drawn) : RenderLayer
+    {
+        public bool Open;
+        public override bool WritesTarget => false;
+        public override bool MovesOnItsOwn => Open;
+        public override void Render(GraphicsDevice graphics, in RenderTarget target) => drawn.Add("tool");
+    }
+
+    /// <summary>A game held still is drawn until its picture has come to rest, and again once something may have changed it.</summary>
+    private static void HeldStill()
+    {
+        using var application = new GameApplication(new GameApplicationOptions
+        {
+            Backend = Fluxion.Platform.Backend.None, CapturePath = Path.Combine(NewFolder("held"), "frame.png"), FrameLimit = 0, Width = 64, Height = 64,
+            UserRoot = TestUserFolder, ProjectRoot = NewFolder("held-project"),
+        });
+        application.SetState(new LevelState([]));
+        var graphics = application.Graphics!;
+        var drawn = new List<string>();
+        var tool = new ToolWindow(drawn);
+        graphics.AddLayer(tool);
+        int DrawnIn(int frames)
+        {
+            drawn.Clear();
+            for (var frame = 0; frame < frames; frame++) application.RunFrame();
+            return drawn.Count;
+        }
+        Check(DrawnIn(200) == 200, "a game that runs is drawn each frame");
+        application.IsHeld = true;
+        var untilRest = DrawnIn(1000);
+        Check(untilRest is > 60 and < 300 && DrawnIn(100) == 0, $"one held still until it has come to rest: {untilRest} frames");
+        application.Console.Execute("game.frame");
+        Check(DrawnIn(1000) >= untilRest && DrawnIn(100) == 0, "again after a step");
+        application.Send(new Event { Kind = EventKind.Cursor, Cursor = new CursorData { X = 10, Y = 10 } });
+        Check(DrawnIn(100) == 0, "not for a pointer that passes over it");
+        application.Send(new Event { Kind = EventKind.FramebufferResize, Size = new SizeData { Width = 32, Height = 48 } });
+        Check(DrawnIn(1000) >= untilRest && graphics.Width == 32 && DrawnIn(100) == 0, "but for another size");
+        tool.Open = true;
+        Check(DrawnIn(100) == 100, "with a tool's window open all the while");
+        tool.Open = false;
+        graphics.PacedElsewhere = true;
+        Check(DrawnIn(100) == 100, "and in a headset, as the head moves");
+        graphics.PacedElsewhere = false;
+        application.IsHeld = false;
+        Check(DrawnIn(10) == 10, "and it goes on as before");
+    }
+
+    /// <summary>How often a minimised game runs, and one held still in its window.</summary>
+    private static void PaceOutOfSight()
+    {
+        var project = NewFolder("minimized-project");
+        File.WriteAllText(Path.Combine(project, ProjectFile.FileName), """{ "application": { "runs_minimized": true }, "loading": { "resource_milliseconds": 3, "scene_milliseconds": 5, "layer_milliseconds": 1, "layers_read_at_once": 9 } }""");
+        using var application = new GameApplication(new GameApplicationOptions { Width = 64, Height = 64, UserRoot = NewFolder("minimized-user"), ProjectRoot = project, LogToFile = false, ShowConsole = false });
+        var level = new LevelState([]);
+        application.SetState(level);
+        var layers = level.World.ModuleOrAdd<SceneLayers>();
+        Check((application.Resources.FinishBudget.TotalMilliseconds, application.SceneReadyingTime.TotalMilliseconds, layers.MakingTime.TotalMilliseconds, layers.ReadAtOnce) == (3, 5, 1, 9),
+              "loading takes as much of a frame as the project says");
+        int FramesInHalfASecond()
+        {
+            var frames = 0;
+            for (var watch = System.Diagnostics.Stopwatch.StartNew(); watch.ElapsedMilliseconds < 500; frames++) application.RunFrame();
+            return frames;
+        }
+        application.IsHeld = true;
+        for (var settling = 0; settling < 300; settling++) application.RunFrame();
+        var held = FramesInHalfASecond();
+        application.IsHeld = false;
+        application.Window!.Value.Iconify();
+        for (var frame = 0; frame < 5; frame++) application.RunFrame();
+        var runsOn = FramesInHalfASecond();
+        application.RunsMinimized = false;
+        var rests = FramesInHalfASecond();
+        Check(application.Window!.Value.IsIconified && held < 15 && rests < 15 && runsOn is > 15 and < 60, $"in half a second {held} frames held still, {rests} minimised, and {runsOn} where it runs on");
     }
 
     /// <summary>The flat layers drawn into a picture of their own, as for a headset, and shown in the window in its shape.</summary>

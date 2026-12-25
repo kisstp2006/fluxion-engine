@@ -8,8 +8,6 @@ namespace Fluxion.Core.Diagnostics;
 /// it is said, so a game that crashes leaves its last words.</summary>
 public sealed class FileLogWriter : LogWriter, IDisposable
 {
-    /// <summary>How many runs' files are kept, this one's among them.</summary>
-    public const int RunsKept = 5;
     private const string Extension = ".log";
     private const string NameFormat = "yyyy-MM-dd HH-mm-ss";
     private const string TimeFormat = "HH:mm:ss.fff ";
@@ -18,9 +16,9 @@ public sealed class FileLogWriter : LogWriter, IDisposable
     private readonly StreamWriter _file;
     private bool _closed;
 
-    /// <summary>Starts this run's file in <paramref name="folder"/>, made where it is not there, and lets go of the oldest
-    /// past <see cref="RunsKept"/>.</summary>
-    public FileLogWriter(string folder)
+    /// <summary>Starts this run's file in <paramref name="folder"/>, made where it is not there, and lets go of the oldest,
+    /// so that <paramref name="runsKept"/> runs' files are kept, this one's among them.</summary>
+    public FileLogWriter(string folder, int runsKept)
     {
         Directory.CreateDirectory(folder);
         var name = Path.Combine(folder, DateTime.Now.ToString(NameFormat, CultureInfo.InvariantCulture));
@@ -28,7 +26,7 @@ public sealed class FileLogWriter : LogWriter, IDisposable
         // Two started in the same second each have their own.
         for (var again = 2; File.Exists(FilePath); again++) FilePath = $"{name}_{again}{Extension}";
         _file = new StreamWriter(new FileStream(FilePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = true };
-        foreach (var old in Directory.GetFiles(folder, "*" + Extension).OrderDescending(StringComparer.Ordinal).Skip(RunsKept))
+        foreach (var old in Directory.GetFiles(folder, "*" + Extension).OrderDescending(StringComparer.Ordinal).Skip(Math.Max(runsKept, 1)))
             try
             {
                 File.Delete(old);

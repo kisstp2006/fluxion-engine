@@ -185,6 +185,22 @@ public sealed class UserInterface : GameService
     internal InterfaceAssets.Picture? PictureOf(Entity drawer) => _worldInterfaces?.PictureOf(drawer);
     internal void Forget(GameWorld world) => _worldInterfaces?.Forget(world);
 
+    private readonly List<ControlKind> _kinds = [];
+    internal List<ControlKind> Kinds => _kinds;
+
+    /// <summary>Adds a kind of control for every world's interface, for as long as the program runs: called once, by the constructor of the
+    /// service that has it. One whose component has the name of another's takes that one's place, as when its code was read again.</summary>
+    public void AddControl(ControlKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(kind);
+        var place = _kinds.FindIndex(other => other.Component.FullName == kind.Component.FullName);
+        if (place < 0) _kinds.Add(kind);
+        else _kinds[place] = kind;
+    }
+
+    /// <summary>Takes a kind of control away again: what is of it is then an empty control.</summary>
+    public void RemoveControl(ControlKind kind) => _kinds.Remove(kind);
+
     public Ui Ui { get; }
 
     internal Ui? LayoutOf(Entity entity) => World2DOwnership.Of(entity).IsNone ? Ui : _worldInterfaces?.LayoutOf(entity);
@@ -219,7 +235,7 @@ public sealed class UserInterface : GameService
             {
                 _renderer = new InterfaceRenderer(graphics, primary);
                 _assets.Attach(graphics.Device, _renderer.Batcher);
-                _worldInterfaces = new WorldInterfaces(application: _application, graphics, _renderer, _assets, () => ActiveThemes);
+                _worldInterfaces = new WorldInterfaces(application: _application, graphics, _renderer, _assets, () => ActiveThemes, _kinds);
                 _viewPicture = _worldInterfaces.PictureOf;
                 _canDraw = _renderer.CanDraw;
                 graphics.AddLayer(_worldLayer);
@@ -265,7 +281,7 @@ public sealed class UserInterface : GameService
     {
         var layer = world.ModuleOrAdd<Interface>();
         layer.Service = this;
-        layer.Controls!.Settings = _settings;
+        (layer.Controls!.Settings, layer.Controls.Kinds) = (_settings, _kinds);
     }
 
     protected override void Update()
