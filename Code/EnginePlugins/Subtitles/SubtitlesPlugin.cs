@@ -5,6 +5,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Plugins.Audio;
 using Fluxion.Plugins.UI;
@@ -38,16 +39,16 @@ public sealed class SubtitleSettings
     /// <summary>What a player who has chosen nothing is shown.</summary>
     public SubtitleLevel Level = SubtitleLevel.Speech;
     /// <summary>The most lines shown at once: those of the loudest sounds, as they are heard where the player is.</summary>
-    public int MostLines = 3;
+    [Usual(1, 10)] public int MostLines = 3;
     /// <summary>A sound heard fainter than this has no words: one is as loud as the sound is.</summary>
-    public float LeastLoudness = 0.05f;
-    public ushort FontSize = 22;
+    [Range(0, 1)] public float LeastLoudness = 0.05f;
+    [Usual(8, 72)] public ushort FontSize = 22;
     /// <summary>The widest a line is before it goes on under itself.</summary>
-    public float LineWidth = 760;
+    [Usual(100, 2000)] public float LineWidth = 760;
     /// <summary>How far above the bottom of the screen they stand.</summary>
-    public float FromBottom = 48;
+    [Usual(0, 400)] public float FromBottom = 48;
     /// <summary>How dark the back of a line is, nought to one.</summary>
-    public float BackDarkness = 0.7f;
+    [Range(0, 1)] public float BackDarkness = 0.7f;
     /// <summary>The colours of those who speak. One who is not here has one of the engine's own, always the same.</summary>
     public SpeakerColor[] Speakers = [];
 }

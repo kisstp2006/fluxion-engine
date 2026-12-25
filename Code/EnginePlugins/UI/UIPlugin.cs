@@ -10,6 +10,7 @@ using Fluxion.Core.Input;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Platform;
 using Fluxion.Renderer2D;
@@ -32,12 +33,12 @@ public sealed class UISettings
     /// <summary>A path of the game's, or empty for the system's own.</summary>
     public string Font = "";
     /// <summary>How big everything is drawn, on top of the screen's own scale.</summary>
-    public float Scale = 1;
+    [Usual(0.5, 3)] public float Scale = 1;
     /// <summary>How big everything is drawn, on top of <see cref="Scale"/>, while a headset shows the game.</summary>
-    public float HeadsetScale = 1;
+    [Usual(0.5, 3)] public float HeadsetScale = 1;
     /// <summary>The smallest a control's letters are while a headset shows the game, as font sizes are given; nought for as
     /// they are.</summary>
-    public ushort LeastHeadsetFontSize;
+    [Usual(0, 72)] public ushort LeastHeadsetFontSize;
     /// <summary>A theme file of the game's, or empty for the kit's own.</summary>
     public string Theme = "";
 }

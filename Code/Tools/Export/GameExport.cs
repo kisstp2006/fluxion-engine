@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Project;
@@ -52,6 +53,7 @@ public sealed class GameExport(ExportOptions options)
         Tell(ExportStep.Reading, root);
         if (!File.Exists(Path.Combine(root, ProjectFile.FileName))) throw new ExportException($"{root} has no {ProjectFile.FileName}: it is not a game's folder");
         using var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(root, ProjectFile.FileName)));
+        var settings = SettingsOf(project);
         var name = project.Name.Length > 0 ? project.Name : Path.GetFileName(root);
         // Before the build, which takes the longest: a folder that is refused is refused at once.
         var folder = ExportFolder.Open(options.Folder, name, root);
@@ -65,7 +67,7 @@ public sealed class GameExport(ExportOptions options)
         }
 
         var files = new List<ExportFile>();
-        var all = ProjectFiles.Of(root, project);
+        var all = ProjectFiles.Of(root, settings);
         // The ids are in one list, which a game reads at once.
         var game = all.Where(path => !path.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToList();
         files.Add(new ExportFile(AssetDatabase.ListFile, null, AssetDatabase.ListOf(root, all)));
@@ -73,7 +75,7 @@ public sealed class GameExport(ExportOptions options)
         var programs = program.Files(name, out var start);
         files.AddRange(programs);
         var ahead = new MadeAhead(root, Path.Combine(root, WorkFolder), said => Tell(ExportStep.MakingAhead, said));
-        if (options.WithMadeAhead) files.AddRange(ahead.Files(programs.First(file => file.Path == start).Source!, project, stop));
+        if (options.WithMadeAhead) files.AddRange(ahead.Files(programs.First(file => file.Path == start).Source!, project, settings, stop));
         files.AddRange(LicenceFiles.For(files));
         var (copied, removed) = folder.Write(files, (done, path) => Progressed?.Invoke(new(ExportStep.Copying, done, files.Count, path)), stop);
 
@@ -94,6 +96,20 @@ public sealed class GameExport(ExportOptions options)
             Copied = copied, Removed = removed,
             Missing = check.Missing, OnlyHere = check.OnlyHere, UnusedPlugins = program.PluginsLeftOff(project.EnabledPlugins), HasSecrets = game.Contains(ProjectFiles.Secrets),
         };
+    }
+
+    /// <summary>What the project says of its export. A value it cannot have ends the export, where a game would only warn: the copy
+    /// would have what its author wants left out.</summary>
+    private static ExportSettings SettingsOf(ProjectFile project)
+    {
+        var descriptor = SettingsCatalog.Find(typeof(ExportSettings))!;
+        var settings = project.ReadSettings(descriptor);
+        if (!project.TryGetSection(descriptor.Section, out var said)) return (ExportSettings)settings;
+        using var read = JsonDocument.Parse(ProjectFile.SectionText(descriptor, settings, secrets: false));
+        var wrong = descriptor.Fields.Where(field => said.TryGetProperty(field.Key, out var value) && value.ValueKind != JsonValueKind.Null
+            && !(read.RootElement.TryGetProperty(field.Key, out var held) && JsonElement.DeepEquals(value, held)));
+        string[] faults = [.. wrong.Select(field => $"{ProjectFile.FileName}: {descriptor.Section}.{field.Key} cannot be {said.GetProperty(field.Key).GetRawText()}")];
+        return faults.Length == 0 ? (ExportSettings)settings : throw new ExportException(faults);
     }
 
     private void Tell(ExportStep step, string about) => Progressed?.Invoke(new(step, 0, 0, about));
