@@ -215,6 +215,18 @@ if (mode == "windowbench")
     WindowBench.Run(files, folder, args.Length > 1 ? args[1] : null);
     return;
 }
+if (mode == "growbench")
+{
+    // What making and filling the renderer's growing stores costs, on the first GPU through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var part = args.Length > 2 ? args[2] : "stores";
+    if (part == "stores") GrowingBench.Stores(gpu, files);
+    if (part == "beside") GrowingBench.Beside(gpu, files);
+    if (part == "world") GrowingBench.World(gpu, files);
+    if (part == "fields") GrowingBench.Fields(gpu, files);
+    return;
+}
 if (mode == "composebench")
 {
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
@@ -557,7 +569,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "placing", "editor-view", "letting-go", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -652,6 +664,7 @@ foreach (var (name, _, open) in setups)
             run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
             run.Run("placing", place, "instances placed only where something changed, as if all of them were", () => Placing.Run(graphics, files, path, Check));
             run.Run("letting-go", place, "meshes and pictures let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
+            run.Run("growing", place, "stores that grow beside the frames", () => GrowingStores.Run(graphics, files, path, Check));
             run.Run("read-again", place, "a picture whose file changes while it is drawn", () => PicturesReadAgain.Run(graphics, files, path, Check));
             run.Run("readying", place, "a scene's meshes, materials and shaders taken in before it opens", () => Readying.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
