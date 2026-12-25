@@ -95,6 +95,8 @@ namespace TestGame.Plugins.Unused
         public override void Start(PluginContext context) => Happened.Log.Add("unused started");
     }
 
+    public sealed class UnusedService : GameService;
+
     [ProjectSettings("unused")]
     public sealed class UnusedSettings
     {
@@ -163,6 +165,8 @@ internal static partial class Program
             Check(game.Title == "Plugged" && game.FirstLevel == Fluxion.Core.Assets.AssetId.Parse(HeroUid), "the game's own section, an asset by its id");
             Check(!plugins.TryGetSettings<TestGame.Plugins.Unused.UnusedSettings>(out _) && !plugins.IsEnabled("Unused"), "a plugin off has no settings and does not start");
             var board = plugins.Service<TestGame.Plugins.Scores.ScoreBoard>();
+            Check(plugins.TryGetService<TestGame.Plugins.Scores.ScoreBoard>(out var same) && same == board && !plugins.TryGetService<TestGame.Plugins.Unused.UnusedService>(out _),
+                  "a service is asked for by its type, and one of a plugin that is off is not there");
             Check(board.Net == plugins.Service<TestGame.Plugins.Net.NetClient>() && board.Board == plugins.Service<TestGame.Plugins.Scores.Board>(), "services made with the services they ask for");
 
             application.SetState(new Playing());
