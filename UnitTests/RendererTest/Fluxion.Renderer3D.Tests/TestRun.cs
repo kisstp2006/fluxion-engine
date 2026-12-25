@@ -17,7 +17,7 @@ sealed class TestRun
     public static readonly string[] Groups =
     [
         "cameras", "primitives", "shader-names", "triangle-tree", "shaders", "meshlets", "simplifying", "materialx-import", "surface-reading", "graph", "starting",
-        "lighting", "picture-effects", "only-while-on", "settings", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows", "gi",
+        "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows", "gi",
         "gi-scenarios", "path-tracing", "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "readying", "streamed-levels", "streamed-pictures", "kept-on-disk", "pictures", "models", "avatar", "skin", "opengl",
     ];
 
@@ -25,7 +25,7 @@ sealed class TestRun
     /// draws with it; "levels", the levels of detail.</summary>
     public static readonly Dictionary<string, string[]> Sets = new()
     {
-        ["light"] = ["cameras", "graph", "lighting", "picture-effects", "only-while-on", "settings", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr",
+        ["light"] = ["cameras", "graph", "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr",
             "sky", "shadows", "opengl"],
         ["levels"] = ["cameras", "shader-names", "shaders", "meshlets", "simplifying", "materialx-import", "surface-reading", "graph", "starting", "cluster-levels", "placing", "letting-go", "streamed-levels", "streamed-pictures", "opengl"],
     };

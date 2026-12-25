@@ -20,7 +20,8 @@ namespace Fluxion.Renderer3D;
 /// had.</summary>
 internal sealed class CharacterDecals3D : IDisposable
 {
-    public const int Side = 512, LayersPerSheet = 3;
+    public const int UsualSide = 512, LeastSide = 64, MostSide = 4096;
+    private const int LayersPerSheet = 3;
     public const Format SheetFormat = Format.Rgba8Unorm;
     /// <summary>Where a bent instance's flags, and so its material words, say it takes no decals laid over the frame,
     /// and name its sheets' slot plus one (types.fxs).</summary>
@@ -61,7 +62,7 @@ internal sealed class CharacterDecals3D : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct StampBlock
     {
-        public Vector4 WorldX, WorldY, WorldZ, BoxX, BoxY, BoxZ, Colour, Pictures, Numbers, Blends;
+        public Vector4 WorldX, WorldY, WorldZ, BoxX, BoxY, BoxZ, Colour, Pictures, Numbers, Blends, Fades;
     }
 
     /// <summary>A stamp drawn this frame: the sheet, one surface of a bent instance, and where its blocks are.</summary>
@@ -160,6 +161,9 @@ internal sealed class CharacterDecals3D : IDisposable
     public Texture Untouched1x1 { get; }
     /// <summary>The sheets once a stamp was made; until then <see cref="Untouched1x1"/>.</summary>
     public Texture Sheets => _sheets.IsNone ? Untouched1x1 : _sheets;
+    /// <summary>The texels across a sheet, from when the first is made.</summary>
+    public int SheetSide { get; set; } = UsualSide;
+    private int _side = UsualSide;
     /// <summary>Whether a stamp was ever made: the lights texture keeps rows for the sheets from then on.</summary>
     public bool Used { get; private set; }
     /// <summary>The rows of the lights texture the sheets take: their slots', then their stamps' fades.</summary>
@@ -257,17 +261,19 @@ internal sealed class CharacterDecals3D : IDisposable
         }
         var layers = _sheetCapacity * LayersPerSheet;
         if (!Used || layers == _sheetsLayers) return false;
+        // Those there are keep their size: what is on them cannot be stamped again.
+        if (_sheets.IsNone) _side = SheetSide;
         if (!_sheets.IsNone)
         {
             (_previous, _previousLayers) = (_sheets, _sheetsLayers);
             var blocks = new byte[_previousLayers * DrawBytes];
             for (var layer = 0; layer < _previousLayers; layer++)
-                MemoryMarshal.Write(blocks.AsSpan(layer * (int)DrawBytes), new Vector4(layer, Side, 0, 0));
+                MemoryMarshal.Write(blocks.AsSpan(layer * (int)DrawBytes), new Vector4(layer, _side, 0, 0));
             _copyUniforms = _device.CreateBuffer<byte>(BufferKind.Uniform, blocks, label: "3D decal sheets copied");
         }
         _sheets = _device.CreateTexture(new TextureDesc
         {
-            Dimension = Dimension.D2Array, Width = Side, Height = Side, DepthOrLayers = (uint)layers, Format = SheetFormat,
+            Dimension = Dimension.D2Array, Width = (uint)_side, Height = (uint)_side, DepthOrLayers = (uint)layers, Format = SheetFormat,
             Usage = Usage.RenderTarget | Usage.Sampled,
         }, label: "3D decal sheets");
         _sheetsLayers = layers;
@@ -294,7 +300,7 @@ internal sealed class CharacterDecals3D : IDisposable
                     ClearColor = Untouched[layer],
                 };
                 list.BeginPass(pass);
-                list.SetViewport(new Viewport(0, 0, Side, Side));
+                list.SetViewport(new Viewport(0, 0, _side, _side));
                 for (var stamp = at; stamp < end; stamp++)
                 {
                     if (layer == 0) DrawStamp(list, _stamps[stamp], Kind.LaysColour, bindPictures, vertices);
@@ -325,7 +331,7 @@ internal sealed class CharacterDecals3D : IDisposable
             var pass = new PassDesc { ColorCount = 1 };
             pass.Colors[0] = new ColorAttachment { Texture = _sheets, Layer = (uint)layer, Load = LoadOp.Keep };
             list.BeginPass(pass);
-            list.SetViewport(new Viewport(0, 0, Side, Side));
+            list.SetViewport(new Viewport(0, 0, _side, _side));
             list.SetPipeline(_copy);
             list.SetTexture(CopySlot, _previous, _point);
             list.SetUniformBuffer(CopySlot, _copyUniforms, (uint)(layer * DrawBytes), (uint)Unsafe.SizeOf<Vector4>());
@@ -348,6 +354,7 @@ internal sealed class CharacterDecals3D : IDisposable
         block.Colour = new Vector4(colour, Math.Clamp(decal.Tint.A, 0, 1));
         block.Pictures = new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.SurfaceTexture), NoPicture, NoPicture);
         block.Blends = new Vector4(Math.Clamp(decal.RoughnessBlend, 0, 1), Math.Clamp(decal.MetallicBlend, 0, 1), Math.Clamp(decal.OcclusionBlend, 0, 1), 0);
+        block.Fades = new Vector4(Math.Clamp(decal.AngleFade, 0, 1), Math.Clamp(decal.DepthFade, 0, 1), 0, 0);
         foreach (var slot in scene.BentSlots)
         {
             ref readonly var gpu = ref scene.Instances[slot];

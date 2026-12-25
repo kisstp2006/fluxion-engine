@@ -67,9 +67,7 @@ internal sealed class ShadowPlanner
     private const int CubeFaces = 6;
     /// <summary>The texels round a lamp's face its view is widened by, so that a filter at its edge reads its own.</summary>
     private const int MostBorder = 8;
-    /// <summary>The part of the atlas the lamps' tiles are made larger to fill, the rest being the suns', and how many
-    /// times a tile's side is doubled for that at most.</summary>
-    private const float LampsShare = 0.5f;
+    /// <summary>How many times a lamp's tile's side is doubled at most, to fill the lamps' part of the atlas.</summary>
     private const int MostDoublings = 2;
     /// <summary>A lamp's tile when many share the atlas, as a part of its side: a cube's face and a spot's one view.</summary>
     private const int FacePart = 16, SpotPart = 8;
@@ -78,7 +76,6 @@ internal sealed class ShadowPlanner
     private const float HalfTileShare = 1, QuarterTileShare = 0.4f, EighthTileShare = 0.15f;
     /// <summary>A range or a distance is never taken to be less, in metres.</summary>
     private const float LeastDistance = 1e-3f;
-    private const float LogShare = 0.75f;
     /// <summary>A sun's cascades reach this far behind their window toward the light at least, as many times its radius.</summary>
     private const float ReachBehind = 2;
     /// <summary>How far a lamp's view begins, as a share of its range, and the least and most of it.</summary>
@@ -140,6 +137,9 @@ internal sealed class ShadowPlanner
     public int ViewCount { get; private set; }
     /// <summary>The lamps the camera sees that ask for a shadow and got none: past the most, or past what the views hold.</summary>
     public int LampsWithout { get; private set; }
+    /// <summary>The part of the atlas the lamps' tiles are made larger to fill, the rest being the suns'.</summary>
+    public float LampsShare { get; set; } = UsualLampsShare;
+    public const float UsualLampsShare = 0.5f;
     public ReadOnlySpan<ShadowView> Views => _views.AsSpan(0, ViewCount);
     /// <summary>What to clear and draw again in the still atlas, and what to copy from it into the one the lit passes read.</summary>
     public List<ShadowPiece> StillPieces { get; } = new(64);
@@ -238,6 +238,7 @@ internal sealed class ShadowPlanner
     {
         var settings = request.Settings;
         var count = Math.Clamp(settings.Cascades, 1, _mostSunCascades);
+        var finer = Math.Clamp(settings.CascadeSplit, 0, 1);
         if (ViewCount + count > MostViews) return;
         var side = count == 1 ? _tiles.Side / 2 : _tiles.Side / 4;
         var reach = MathF.Max(settings.MaxDistance, cameraNear * 2);
@@ -265,8 +266,8 @@ internal sealed class ShadowPlanner
         var first = ViewCount;
         for (var cascade = 0; cascade < count; cascade++)
         {
-            var low = Split(near, far, cascade, count);
-            var high = Split(near, far, cascade + 1, count);
+            var low = Split(near, far, cascade, count, finer);
+            var high = Split(near, far, cascade + 1, count, finer);
             // The slice's sphere: on the camera's axis, as small as holds its corners, a sixteenth of a unit more.
             float middle, radius;
             if (camera.Orthographic)
@@ -336,14 +337,14 @@ internal sealed class ShadowPlanner
         record.Put(LightTexel.Shadow, new Vector4(first, ViewCount - first, settings.Bias, settings.NormalBias));
     }
 
-    /// <summary>Where the split between cascades <paramref name="at"/> - 1 and <paramref name="at"/> is: mostly as far
-    /// again each time, a quarter evenly.</summary>
-    private static float Split(float near, float far, int at, int count)
+    /// <summary>Where the split between cascades <paramref name="at"/> - 1 and <paramref name="at"/> is: as far
+    /// again each time by <paramref name="finer"/> (<see cref="Shadow3D.CascadeSplit"/>), and evenly for the rest.</summary>
+    private static float Split(float near, float far, int at, int count, float finer)
     {
         var share = (float)at / count;
         var even = near + (far - near) * share;
         var spread = near * MathF.Pow(far / near, share);
-        return even + (spread - even) * LogShare;
+        return even + (spread - even) * finer;
     }
 
     /// <summary>A sun's window moved by whole texels: what comes into it is drawn; moved too far, all of it.</summary>

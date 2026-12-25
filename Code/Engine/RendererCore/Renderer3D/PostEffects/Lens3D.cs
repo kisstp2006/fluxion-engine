@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>What a camera's lens and film do to its picture, on a camera's entity: each nought until it is set, and then
+/// <summary>What a camera's lens and film do to its picture, on a camera's entity: nothing until a strength is set, and then it is
 /// done to the finished light as it becomes the picture. A headset's eyes and reflection probes are left without.</summary>
 [Component(Name = "Lens3D", SnakeCaseFields = true)]
 public struct Lens3D
@@ -16,6 +17,11 @@ public struct Lens3D
 
     /// <summary>How much darker the picture is toward its corners, from nought to one.</summary>
     [Range(0, MostVignette)] public float Vignette;
+    /// <summary>What the corners turn to: black as with a lens, another for a game's own reason, as red where the player is hurt.</summary>
+    public Color VignetteColor = Color.Black;
+    /// <summary>How far in from the corners it reaches, as a multiple of a lens's: at one and full strength the middles of the picture's sides
+    /// keep less than half their light.</summary>
+    [Usual(0, 4)] public float VignetteReach = 1;
     /// <summary>How strong a film's grain is, another each frame: at one, up to a fifteenth of white either way in the
     /// middle tones.</summary>
     [Range(0, MostStrength)] public float FilmGrain;
@@ -31,16 +37,28 @@ public struct Lens3D
     /// ghosts across the picture's middle from it. It takes a lamp that is seen, a sky's sun or a surface that glows where
     /// the light is.</summary>
     [Range(0, MostStrength)] public float Flare;
+    /// <summary>Multiplied into the whole flare, over the lamp's own colour.</summary>
+    public Color FlareColor = Color.White;
+    /// <summary>How strong each part of the flare is against the others: the ghosts across the picture, the halo round the lamp, the streak
+    /// across it, whose colour and length are its own, and the thin ring.</summary>
+    [Usual(0, 4)] public float FlareGhosts = 1, FlareHalo = 1, FlareStreak = 1, FlareRing = 1;
+    public Color FlareStreakColor = Color.White;
+    /// <summary>How long the streak is, as a multiple of a usual lens's.</summary>
+    [Usual(0.1, 10)] public float FlareStreakLength = 1;
+
+    public Lens3D() { }
 
     /// <summary>Whether any of it changes the picture.</summary>
     internal readonly bool Any => Vignette > 0 || FilmGrain > 0 || ChromaticAberration > 0 || Distortion != 0 || Sharpen > 0 || Flare > 0;
 
     /// <summary>Each within what it may be.</summary>
-    internal readonly Lens3D Clamped => new()
+    internal readonly Lens3D Clamped => this with
     {
         Vignette = Math.Clamp(Vignette, 0, MostVignette), FilmGrain = Math.Clamp(FilmGrain, 0, MostStrength),
         ChromaticAberration = Math.Clamp(ChromaticAberration, 0, MostAberration), Distortion = Math.Clamp(Distortion, LeastDistortion, MostStrength),
         Sharpen = Math.Clamp(Sharpen, 0, MostStrength), Flare = Math.Clamp(Flare, 0, MostStrength),
+        VignetteReach = MathF.Max(VignetteReach, 0), FlareGhosts = MathF.Max(FlareGhosts, 0), FlareHalo = MathF.Max(FlareHalo, 0), FlareStreak = MathF.Max(FlareStreak, 0),
+        FlareRing = MathF.Max(FlareRing, 0), FlareStreakLength = MathF.Max(FlareStreakLength, Least.Size),
     };
 
     /// <summary>How a colour bent by <paramref name="apart"/> more than the middle one is read (lens.fxs, <c>bent</c>): its

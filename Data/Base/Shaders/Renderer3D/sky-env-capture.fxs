@@ -41,7 +41,7 @@ vec3 with_clouds(vec3 dir, vec3 behind) {
         float layer_radius = sky_planet.z + (middle - eye_place.y) * 0.001;
         vec3 top = body_on_cloud(sky_sun_toward.xyz, sky_sun_lux.rgb, layer_radius) + body_on_cloud(sky_moon_toward.xyz, sky_moon_lux.rgb, layer_radius)
             + clear_sky_ambient();
-        result = mix(behind, top * (0.9 * cloud_diffuse_through(optical_depth)), opacity);
+        result = mix(behind, top * (0.9 * cloud_diffuse_through(optical_depth)) * sky_cloud_colour.rgb, opacity);
     }
     return result;
 }

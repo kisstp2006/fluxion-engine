@@ -240,6 +240,10 @@ public struct Exposure3D
     /// <summary>The darkest and the brightest scene automatic exposure follows, in EV100.</summary>
     [Unit("EV")] [SavedAs("minimum_ev100")] public float MinEv100 = -6;
     [Unit("EV")] [SavedAs("maximum_ev100")] public float MaxEv100 = 18;
+    /// <summary>The shares of the picture the meter leaves out, its darkest and its brightest: more of the brightest for dark halls with
+    /// small bright windows.</summary>
+    [Range(0, 0.9)] public float DarkestIgnored = 0.1f;
+    [Range(0, 0.9)] public float BrightestIgnored = 0.1f;
     /// <summary>How fast it follows the light as the scene brightens, and as it darkens: an eye's are quicker to the
     /// bright than to the dark.</summary>
     public float AdaptToBright = 3;

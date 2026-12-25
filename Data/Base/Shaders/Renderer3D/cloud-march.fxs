@@ -99,10 +99,10 @@ compute(8, 8) {
             float dt = (t1 - t0) / steps;
             float noise = interleaved_noise(vec2(at), sky_frame);
             float t = t0 + dt * noise;
-            vec3 above = clear_sky_ambient() * cloud_albedo;
+            vec3 above = clear_sky_ambient() * cloud_albedo * sky_cloud_colour.rgb;
             // The phase is constant along the entire ray.
-            vec3 sun = sky_sun_lux.rgb * (cloud_phase(dot(dir, sky_sun_toward.xyz)) * cloud_albedo / sky_pi);
-            vec3 moon = sky_moon_lux.rgb * (cloud_phase(dot(dir, sky_moon_toward.xyz)) * cloud_albedo / sky_pi);
+            vec3 sun = sky_sun_lux.rgb * (cloud_phase(dot(dir, sky_sun_toward.xyz)) * cloud_albedo / sky_pi) * sky_cloud_colour.rgb;
+            vec3 moon = sky_moon_lux.rgb * (cloud_phase(dot(dir, sky_moon_toward.xyz)) * cloud_albedo / sky_pi) * sky_cloud_colour.rgb;
             float opacity_sum = 0.0;
             [[dont_unroll]] for (float step_number = 0.0; step_number < steps; step_number = step_number + 1.0) {
                 if (seen > least_seen) {

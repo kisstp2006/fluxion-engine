@@ -26,7 +26,7 @@ internal sealed class LensRenderer3D(Device device) : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct Block
     {
-        public Vector4 Curve, Scale, Strengths;
+        public Vector4 Curve, Scale, Strengths, Vignette, Flare, Streak, Parts;
         public Lamps Places, Lights;
     }
 
@@ -47,6 +47,8 @@ internal sealed class LensRenderer3D(Device device) : IDisposable
         {
             Curve = new Vector4(red.Curve, green.Curve, blue.Curve, 0), Scale = new Vector4(red.Scale, green.Scale, blue.Scale, 0),
             Strengths = new Vector4(asked.Vignette, asked.FilmGrain, asked.Sharpen, asked.ChromaticAberration > 0 ? 1 : 0),
+            Vignette = new Vector4(asked.VignetteColor.LinearRgb, asked.VignetteReach), Flare = new Vector4(asked.FlareColor.LinearRgb, asked.FlareGhosts),
+            Streak = new Vector4(asked.FlareStreakColor.LinearRgb * asked.FlareStreak, 1 / asked.FlareStreakLength), Parts = new Vector4(asked.FlareHalo, asked.FlareRing, 0, 0),
         };
         if (asked.Flare > 0) FindLamps(lights, camera, asked.Flare);
         if (_uniform.IsNone) _uniform = device.CreateBuffer(BufferKind.Uniform, (nuint)Unsafe.SizeOf<Block>(), true, "3D lens");

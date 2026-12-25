@@ -29,6 +29,8 @@ internal sealed class DecalList3D : IDisposable
     public const int DecalsPerGroup = DecalsPerTileTexel;
     private const int OrderPerTexel = 4, OrderRows = 1;
     private const int FloatsPerTexel = TexelRecords.FloatsPerTexel, FloatsPerDecal = TexelsPerDecal * FloatsPerTexel;
+    /// <summary>What a picture's code is multiplied by for a share beside it: a power of two over a hundred.</summary>
+    private const int SharesPerCode = 128;
     private const int FloatsPerRow = DecalsPerRow * FloatsPerDecal;
     private const int FirstCapacity = 64;
     private const float NoPicture = -1;
@@ -294,8 +296,8 @@ internal sealed class DecalList3D : IDisposable
         record.Put(DecalTexel.Z, z);
         var colour = decal.Tint.LinearRgb;
         record.Put(DecalTexel.Color, new Vector4(colour, Math.Clamp(decal.Tint.A, 0, 1) * fade));
-        record.Put(DecalTexel.Maps, new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.NormalTexture), _materials.CodeOf(decal.SurfaceTexture),
-            _materials.CodeOf(decal.EmissionTexture)));
+        record.Put(DecalTexel.Maps, new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.NormalTexture), Beside(_materials.CodeOf(decal.SurfaceTexture), decal.AngleFade),
+            Beside(_materials.CodeOf(decal.EmissionTexture), decal.DepthFade)));
         var order = Math.Clamp(decal.SortOrder - LeastOrder, 0, OrderLevels - 1);
         record.Put(DecalTexel.Surface, new Vector4(Math.Clamp(decal.Roughness, 0, 1), Math.Clamp(decal.Metallic, 0, 1), Math.Clamp(decal.NormalBlend, 0, 1) * fade,
             (float)order * Numbers + _number[slot]));
@@ -305,6 +307,14 @@ internal sealed class DecalList3D : IDisposable
             Math.Clamp(decal.OcclusionBlend, 0, 1) * fade, SideOf(decal)));
         _sphereOf[slot] = new Vector4(box.Translation, Reach(box));
         Dirty(slot);
+    }
+
+    /// <summary>A picture's code and a share in hundredths in one number, as decals.fxs takes them apart: the code times a power of two, which
+    /// leaves a float room for the last picture's; below nought where there is no picture.</summary>
+    private static float Beside(float code, float share)
+    {
+        var hundredths = MathF.Round(Math.Clamp(share, 0, 1) * 100);
+        return code < 0 ? -1 - hundredths : code * SharesPerCode + hundredths;
     }
 
     private void Dirty(int slot)
