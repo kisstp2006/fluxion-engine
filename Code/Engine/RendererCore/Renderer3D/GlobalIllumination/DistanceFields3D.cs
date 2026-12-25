@@ -351,6 +351,9 @@ internal sealed class DistanceFields3D : IDisposable
         }
     }
 
+    internal FieldAtlases3D Atlases => _atlases;
+    /// <summary>For the tests: waits for atlases begun beside the frames.</summary>
+    internal void TakeDeeperNow() => _remadeBetween |= _atlases.Step(_atlases.Depth, now: true);
     /// <summary>For the tests: while set, the fields made are kept out of the atlas, as if making them were
     /// slow.</summary>
     internal bool HoldMade { get; set; }
