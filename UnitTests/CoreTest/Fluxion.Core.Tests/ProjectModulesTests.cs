@@ -70,6 +70,14 @@ internal static partial class Program
             File.WriteAllText(plugins, written);
             Check(Encoding.UTF8.GetString(ProjectModules.Without(own, "UI", ["UI"]).Files[0].After) is var rest && rest == left, "without it: " + rest);
         }
+        // One of scenes and scripts alone has no C# projects to change.
+        var plain = NewFolder("no-projects");
+        File.WriteAllText(Path.Combine(plain, "project.fluxion"), "{ \"fluxion_project\": 2 }");
+        Check(ProjectModules.For(plain, ["Physics2D"], EngineFolder()) is { Files.Count: 0 } alone && alone.Plugins.SequenceEqual(["Renderer2D", "Physics2D"]), "a project without C# projects gets the plugins alone");
+        using (var before = ProjectFile.FromText("{ \"fluxion_project\": 2 }"))
+        using (var none = ProjectFile.FromText("{ \"fluxion_project\": 2, \"plugins\": { \"enabled\": [] } }"))
+            Check(!before.NamesPlugins && none.NamesPlugins && before.EnabledPlugins.Count + none.EnabledPlugins.Count == 0, "to name no plugins is not to say that there are none");
+
         File.WriteAllText(plugins, "<Project");
         Check(Throws<InvalidDataException>(() => ProjectModules.For(own, ["UI"])), "a project that cannot be read");
         Check(Throws<ArgumentException>(() => ProjectModules.For(own, ["Nowhere"])), "a plugin that the engine has not");

@@ -39,6 +39,9 @@ public static class SceneSaver
     /// <summary>Has what another program made of the file be known here, so that only a further change of it counts as one.</summary>
     public static void Accept(SceneFile file, string path) => file.DiskHash = HashOf(path) ?? file.DiskHash;
 
+    /// <summary>All that was read from the file is in the scene by now: only what another program makes of it from then on is seen as a change.</summary>
+    public static void Accept(SceneFile file, SceneFile read) => file.DiskHash = read.DiskHash;
+
     /// <summary>Puts the bytes in the file's place, and gives the folder its version before was kept in; null for none.</summary>
     private static string? Replace(ReadOnlyMemory<byte> bytes, string path, string? olderFolder, bool isNew = false)
     {
