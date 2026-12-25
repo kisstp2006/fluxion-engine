@@ -129,6 +129,9 @@ public sealed class RenderingSettings
     /// <summary>Whether surfaces in 3D keep their pictures compressed, in a quarter of the memory, where a picture's
     /// <c>.import</c> does not say.</summary>
     public bool TextureCompression = true;
+    /// <summary>Whether surfaces' pictures stay in the computer's memory once the graphics card has them. Without it they are read from the
+    /// disk again where they are wanted once more: by a second view of the world on another renderer, or as finer levels are streamed in.</summary>
+    public bool KeepPicturesInMemory;
 }
 
 /// <summary>The fixed steps physics and the fixed systems run at.</summary>

@@ -124,6 +124,12 @@ static class ImportSettingsTests
             resources.Reload([Name + ImportFile.Extension]);
             resources.FinishAll();
         });
+        // The picture that is shown still holds the file it was read from.
+        void Exchange(string file, byte[] bytes)
+        {
+            File.Move(file, Path.Combine(folder, Guid.NewGuid() + ".aside"));
+            File.WriteAllBytes(file, bytes);
+        }
         check(Picture() is { Format: Fluxion.Rhi.Format.Bc7RgbaUnormSrgb, Width: PictureSide } && Material() is { Toon: null, OpenPbr: null, Metallic: 0 }, "at first it is as its file has it");
         var usualLevels = Picture().Levels.Select(level => level.Length).ToArray();
         var usualTexels = Picture().Levels[0];
@@ -131,12 +137,12 @@ static class ImportSettingsTests
         // Other blocks in the kept file show that it is read, and the picture not compressed again.
         var marked = File.ReadAllBytes(KeptPictures()[0]);
         marked[^1] ^= 1;
-        File.WriteAllBytes(KeptPictures()[0], marked);
+        Exchange(KeptPictures()[0], marked);
         Bring("{}");
         check(Picture() is { Format: Fluxion.Rhi.Format.Bc7RgbaUnormSrgb, Width: PictureSide, Name: "Paint" } && Picture().Levels[0].AsSpan().SequenceEqual(usualTexels) && Picture().Levels[^1][^1] == marked[^1],
               "and read again the model has the kept one");
         check(resources.Get(handle)!.Model.Images[0].Width == 0 && KeptPictures().Length == 1, "with nothing decoded, and nothing kept twice");
-        File.WriteAllBytes(KeptPictures()[0], marked[..^1]);
+        Exchange(KeptPictures()[0], marked[..^1]);
         Bring(null);
         check(Picture().Levels.Select(level => level.Length).SequenceEqual(usualLevels) && Picture().Levels[0].AsSpan().SequenceEqual(usualTexels), "a kept one cut short is made again");
 

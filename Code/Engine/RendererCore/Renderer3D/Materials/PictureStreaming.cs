@@ -112,9 +112,10 @@ internal sealed class PictureStreaming : IDisposable
     /// <summary>A texture of a picture's levels from <paramref name="first"/>.</summary>
     public static Texture Texture(Device device, Picture picture, int first)
     {
-        var texture = device.CreateTexture(DescOf(picture, first), picture.Levels[first], CardLabel + picture.Name);
-        for (var level = first + 1; level < picture.Levels.Length; level++)
-            device.WriteTexture(texture, picture.Levels[level], new TextureRegion((uint)(level - first), 0, 0, 0, 0, 0, 1));
+        var texture = device.CreateTexture(DescOf(picture, first), picture.Kept[first], CardLabel + picture.Name);
+        for (var level = first + 1; level < picture.Kept.Count; level++)
+            device.WriteTexture(texture, picture.Kept[level], new TextureRegion((uint)(level - first), 0, 0, 0, 0, 0, 1));
+        GC.KeepAlive(picture);
         return texture;
     }
 
@@ -122,7 +123,7 @@ internal sealed class PictureStreaming : IDisposable
     internal static TextureDesc DescOf(Picture picture, int first) => new()
     {
         Width = (uint)Math.Max(picture.Width >> first, 1), Height = (uint)Math.Max(picture.Height >> first, 1),
-        MipLevels = (uint)(picture.Levels.Length - first), Format = picture.Format, Usage = Usage.Sampled,
+        MipLevels = (uint)(picture.Kept.Count - first), Format = picture.Format, Usage = Usage.Sampled,
     };
 
     /// <summary>The materials' rates the culling wrote this frame asked for, behind it, and those asked for before taken
@@ -241,7 +242,7 @@ internal sealed class PictureStreaming : IDisposable
     {
         var block = picture.Format is >= Format.Bc1RgbaUnorm and <= Format.Bc7RgbaUnormSrgb ? BlockSide : 1;
         var tail = 0;
-        while (tail + 1 < picture.Levels.Length && Math.Max(picture.Width >> tail, picture.Height >> tail) > TailSide
+        while (tail + 1 < picture.Kept.Count && Math.Max(picture.Width >> tail, picture.Height >> tail) > TailSide
                && (picture.Width >> (tail + 1)) % block == 0 && (picture.Height >> (tail + 1)) % block == 0)
             tail++;
         return tail;
@@ -250,7 +251,7 @@ internal sealed class PictureStreaming : IDisposable
     private static long BytesFrom(Picture picture, int first)
     {
         long bytes = 0;
-        for (var level = first; level < picture.Levels.Length; level++) bytes += picture.Levels[level].Length;
+        for (var level = first; level < picture.Kept.Count; level++) bytes += picture.Kept.LengthOf(level);
         return bytes;
     }
 

@@ -518,21 +518,22 @@ internal sealed class MaterialTable : IDisposable
         // Compressed texels stand in blocks, four rows of them in one.
         var left = BytesAFrame;
         var texelRows = picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? 1 : CompressedBlockSide;
-        while (readied.Level < picture.Levels.Length)
+        while (readied.Level < picture.Kept.Count)
         {
-            var bytes = picture.Levels[readied.Level];
+            var bytes = picture.Kept[readied.Level];
             var (width, height) = (Math.Max(picture.Width >> readied.Level, 1), Math.Max(picture.Height >> readied.Level, 1));
             var rows = (height + texelRows - 1) / texelRows;
             var rowBytes = bytes.Length / rows;
             var count = Math.Min(Math.Max(left / rowBytes, 1), rows - readied.Row);
             var firstTexel = readied.Row * texelRows;
-            _device.WriteTexture(readied.Texture, bytes.AsSpan(readied.Row * rowBytes, count * rowBytes),
+            _device.WriteTexture(readied.Texture, bytes.Slice(readied.Row * rowBytes, count * rowBytes),
                 new TextureRegion((uint)readied.Level, 0, (uint)firstTexel, 0, (uint)width, (uint)Math.Min(count * texelRows, height - firstTexel), 1));
             readied.Row += count;
             left -= count * rowBytes;
             if (readied.Row == rows) (readied.Level, readied.Row) = (readied.Level + 1, 0);
-            if (readied.Level < picture.Levels.Length && (left <= 0 || System.Diagnostics.Stopwatch.GetTimestamp() >= until)) return false;
+            if (readied.Level < picture.Kept.Count && (left <= 0 || System.Diagnostics.Stopwatch.GetTimestamp() >= until)) return false;
         }
+        GC.KeepAlive(picture);
         return readied.IsWhole = true;
     }
 
@@ -561,7 +562,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>A picture as a layer of the array: its texels made 256 across, and their levels.</summary>
     internal static byte[][] LayerOf(Picture picture) =>
         picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height)
-        : picture.Source is { } source ? PictureCache.Of(source, LayerName, () => LayerOf(source, picture.Name)).Levels : LayerOf(null, 0, 0);
+        : picture.Source is { } source ? PictureCache.Of(source, LayerName, inMemory: true, () => LayerOf(source, picture.Name)).Levels : LayerOf(null, 0, 0);
 
     /// <summary>The layer made of a picture's file.</summary>
     internal static Picture LayerOf(byte[] file, string name)
