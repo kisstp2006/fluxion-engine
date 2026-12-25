@@ -356,8 +356,13 @@ public sealed partial class SceneRenderer3D
     /// their owner, or an empty block for a probe's faces.</summary>
     private void BindGi(CommandList list)
     {
+        if (_eyeGi is not null)
+        {
+            _eyeGi.Bind(list);
+            return;
+        }
         var viewing = !ViewOf.IsNone;
-        if ((_stereo || viewing ? _gi ?? _owner?._gi : _gi) is { } gi)
+        if ((viewing ? _owner!._gi : _gi) is { } gi)
         {
             gi.Bind(list, elsewhere: viewing);
             return;
@@ -651,11 +656,7 @@ public sealed partial class SceneRenderer3D
         BindLighting(list);
         list.SetTexture(0, _graph.TextureOf(_gLight), _point);
         list.SetTexture(1, _graph.TextureOf(_gDepth), _point);
-        if (first == _giColourFirst)
-        {
-            list.SetTexture(2, _surfaces, _point);
-
-        }
+        if (first == _giColourFirst) list.SetTexture(2, _surfaces, _point);
         list.SetTexture(SlotExposure, _exposureState, _point);
         list.SetStorageTexture(0, _colourPyramid, 0);
         var (width, height) = ((_width + 1) / 2, (_height + 1) / 2);

@@ -208,6 +208,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The light from everywhere, for a renderer that draws a camera's frames; a probe's faces are drawn with
     /// an empty block and atlas in its place.</summary>
     private readonly GiRenderer3D? _gi;
+    /// <summary>That light as a second eye sees it, for the renderer of one.</summary>
+    private readonly EyeGi3D? _eyeGi;
     private readonly PathTracer3D? _paths;
     /// <summary>The light from everywhere, for the tests to look into.</summary>
     internal GiRenderer3D? Gi => _gi;
@@ -401,6 +403,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
                 LightOf = () => _graph!.TextureOf(_gLight),
             };
         }
+        if (secondEye) _eyeGi = owner!._gi!.MakeSecondEye(BindHitShading);
         _noGiBlock = _device.CreateBuffer<byte>(BufferKind.Uniform, new byte[GiBlock.Size], label: "3D no global illumination");
         _noGiAtlas = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
             new byte[8], "3D no GI atlas");
@@ -603,6 +606,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _shadows.Dispose();
         _tables.Dispose();
         _probes?.Dispose();
+        if (_eyeGi is not null) _owner!._gi!.ReleaseSecondEye();
         _gi?.Dispose();
         _paths?.Dispose();
         _device.Destroy(_noGiBlock);

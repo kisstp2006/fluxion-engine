@@ -195,7 +195,7 @@ static class Xr
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string? only = null)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, TheEyesShareTheShadows, TheEyesShowTheProbes, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
+            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, TheEyesShareTheShadows, TheEyesShowTheProbes, XrScreenLight.ScreenLight, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts.Where(part => only is null || part.Method.Name.Equals(only, StringComparison.OrdinalIgnoreCase)))
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
