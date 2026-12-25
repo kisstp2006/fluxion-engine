@@ -21,7 +21,6 @@ namespace Fluxion.Plugins.Audio;
 /// the clips and holds the buses, an <see cref="AudioPlayer"/> plays one.</summary>
 [Plugin("Audio", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "Clips from .wav, .ogg and .mp3 files, played by entities, placed in the 2D or the 3D world and mixed on buses.")]
-[DependsOn(typeof(Renderer2DPlugin))]
 public sealed class AudioPlugin : GamePlugin;
 
 /// <summary>A clip <see cref="Sounds"/> loaded. Default: none. A scene names it by its file's <c>uid://</c>, in a
@@ -370,7 +369,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
     private Transforms2D _transforms = null!;
     private Transforms3D _transforms3D = null!;
     private Viewpoint3D _viewpoint = null!;
-    private Scene2D _scene = null!;
+    private Viewpoint2D _viewpoint2D = null!;
     private ushort _transformId, _spatialId, _transform3DId, _spatial3DId;
     /// <summary>Where the 3D world is heard from this frame; none for nowhere.</summary>
     private Transform3D? _listener3D;
@@ -381,7 +380,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         _transforms = World.ModuleOrAdd<Transforms2D>();
         _transforms3D = World.ModuleOrAdd<Transforms3D>();
         _viewpoint = World.ModuleOrAdd<Viewpoint3D>();
-        _scene = World.ModuleOrAdd<Scene2D>();
+        _viewpoint2D = World.ModuleOrAdd<Viewpoint2D>();
         _transformId = World.Entities.Id<Transform2D>();
         _spatialId = World.Entities.Id<AudioSpatial2D>();
         _transform3DId = World.Entities.Id<Transform3D>();
@@ -476,8 +475,9 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         _voices.EndPass();
     }
 
-    /// <summary>Where the sounds are heard from: the first current listener, or the middle of the camera's view.</summary>
-    private Vector2 Listener()
+    /// <summary>Where the 2D world is heard from: the first current listener, or the middle of what is shown; none where nothing draws
+    /// it.</summary>
+    private Vector2? Listener()
     {
         foreach (var chunk in World.Entities.Query<Transform2D, AudioListener2D>())
         {
@@ -487,8 +487,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
             for (var row = 0; row < listeners.Length; row++)
                 if (listeners[row].Current && _transforms.TryResolve(entities[row], places[row], 1, out var at)) return new Vector2(at.X, at.Y);
         }
-        var view = _scene.View;
-        return new Vector2(view.X, view.Y);
+        return _viewpoint2D.MiddleShown;
     }
 
     /// <summary>Where the 3D world is heard from: the first current listener, or the current camera.</summary>
@@ -505,7 +504,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         return _viewpoint.TryFind(out var viewer) ? viewer : null;
     }
 
-    private (float Gain, float Pan) Heard(EntityId entity, in AudioPlayer player, Vector2 listener)
+    private (float Gain, float Pan) Heard(EntityId entity, in AudioPlayer player, Vector2? listener)
     {
         var gain = Sounds.Linear(player.VolumeDb);
         ref var spatial3D = ref World.Entities.Find<AudioSpatial3D>(entity, _spatial3DId);
@@ -517,11 +516,11 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
             return (gain * heard.Gain, heard.Pan);
         }
         ref var spatial = ref World.Entities.Find<AudioSpatial2D>(entity, _spatialId);
-        if (Unsafe.IsNullRef(ref spatial)) return (gain, 0);
+        if (listener is not { } ear2D || Unsafe.IsNullRef(ref spatial)) return (gain, 0);
         ref var local = ref World.Entities.Find<Transform2D>(entity, _transformId);
         if (Unsafe.IsNullRef(ref local) || !_transforms.TryResolve(entity, local, 1, out var at)) return (gain, 0);
         var reach = MathF.Max(spatial.MaxDistance, 1);
-        float dx = at.X - listener.X, dy = at.Y - listener.Y;
+        float dx = at.X - ear2D.X, dy = at.Y - ear2D.Y;
         var near = Math.Clamp(1 - MathF.Sqrt(dx * dx + dy * dy) / reach, 0, 1);
         gain *= MathF.Pow(near, MathF.Max(spatial.Attenuation, 0.01f));
         var pan = Math.Clamp(dx / (reach * MathF.Max(spatial.SideReach, AudioSpatial2D.LeastSideReach)), -1, 1) * Math.Clamp(spatial.Panning, 0, 1);
