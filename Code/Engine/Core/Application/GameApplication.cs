@@ -94,24 +94,23 @@ public class GameApplication : IDisposable
             var rendering = project.Settings<RenderingSettings>();
             var backend = options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? rendering.Backend : options.GraphicsBackend;
             var (width, height) = (options.Width ?? display.WindowSize.Width, options.Height ?? display.WindowSize.Height);
-            if (Context.Backend != Backend.None)
-            {
-                var asked = new WindowOptions
-                {
-                    Title = title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
-                    Decorated = !display.Borderless, Maximized = display.Mode == WindowMode.Maximized, Visible = false,
-                };
-                using (Log.Group("Graphics device")) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, options.CapturePath is not null);
-                ShowWindow(Window.Value, Graphics, settings, display);
-            }
-            else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
+            var hasWindow = Context.Backend != Backend.None;
             // With no window, the null interface runs every layer and draws nothing.
-            else if (backend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(width, height, backend: Fluxion.Rhi.Backend.None);
-            else if (options.CapturePath is not null || _makesAhead)
-                Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture,
-                    backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
-            if (Graphics is not null)
+            if (hasWindow || options.Host is not null || backend == Fluxion.Rhi.Backend.None || options.CapturePath is not null || _makesAhead)
             {
+                using (Log.Group("Graphics device"))
+                {
+                    var asked = new WindowOptions
+                    {
+                        Title = title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
+                        Decorated = !display.Borderless, Maximized = display.Mode == WindowMode.Maximized, Visible = false,
+                    };
+                    if (hasWindow) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, options.CapturePath is not null);
+                    else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
+                    else Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture, backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
+                    Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");
+                }
+                if (Window is { } window) ShowWindow(window, Graphics, settings, display);
                 Graphics.Stretch = display.Stretch;
                 Graphics.ClearColor = rendering.ClearColor;
                 Graphics.BarColor = display.BarColor;
@@ -119,7 +118,6 @@ public class GameApplication : IDisposable
                 {
                     VsyncMode.Adaptive => Fluxion.Rhi.PresentMode.Adaptive, VsyncMode.Mailbox => Fluxion.Rhi.PresentMode.Mailbox, _ => Fluxion.Rhi.PresentMode.Enabled,
                 };
-                Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");
                 _diagnostics = new DiagnosticsLayer(Graphics, Errors, () => Console.Shown);
                 Graphics.AddLayer(_diagnostics);
             }
