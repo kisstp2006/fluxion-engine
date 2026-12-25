@@ -568,7 +568,7 @@ setups.Add((RaysInSoftware, Fluxion.Rhi.Backend.D3D12, () => GraphicsDevice.Offs
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "only-while-on", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
     "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -627,6 +627,7 @@ foreach (var (name, _, open) in setups)
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>
                     PictureEffects.Run(graphics, files, path, Check));
+            run.Run("only-while-on", place, "an effect takes its passes and its textures only while it is on", () => OnlyWhileOn.Run(graphics, files, path, Check));
             run.Run("lens", place, "a lens's vignette, grain, aberration, distortion, sharpening and flare as they reckon, and nothing where all are nought",
                     () => LensEffects.Run(graphics, files, path, folder, Check));
             run.Run("toon", place, "toon surfaces stepped, outlined, lined and shadowed as MToon and their extras say", () =>

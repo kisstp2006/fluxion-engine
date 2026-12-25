@@ -250,6 +250,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private int _parity, _temporalFrames, _stillFrames;
     private Vector4 _previousViewRow;
     private bool _temporalOn, _meteredOn, _meteredBefore;
+    /// <summary>Whether the frame's exposure is set by hand, not metered; and whether each place of the picture has one of its own.</summary>
+    private bool _exposedByHand, _exposesLocally;
     /// <summary>Whether the device has AMD's upscaler, whether this frame's light is gathered by it, and whether the
     /// last frame's was, so that its frames before are dropped when it starts again.</summary>
     private readonly bool _upscaler;

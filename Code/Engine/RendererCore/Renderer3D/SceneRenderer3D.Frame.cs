@@ -385,7 +385,11 @@ public sealed partial class SceneRenderer3D
         _graph.SetEnabled(_temporalPasses[0], _temporalOn && _parity == 0);
         _graph.SetEnabled(_temporalPasses[1], _temporalOn && _parity == 1);
         foreach (var pass in (ReadOnlySpan<int>)[_fsrMotionPass, _fsrPass, _fsrCoveragePass]) _graph.SetEnabled(pass, _fsrOn);
-        foreach (var pass in (ReadOnlySpan<int>)[_histogramPass, _localSplatPass, _localBlurPass, _adaptPass]) _graph.SetEnabled(pass, _meteredOn);
+        // Set by hand, the exposure asks no meter; without local exposure nothing reads its grid.
+        _graph.SetEnabled(_histogramPass, _meteredOn && !_exposedByHand);
+        _graph.SetEnabled(_localSplatPass, _meteredOn && _exposesLocally);
+        _graph.SetEnabled(_localBlurPass, _meteredOn && _exposesLocally);
+        _graph.SetEnabled(_adaptPass, _meteredOn);
         if (_lens.On)
             _lens.Reach(LensReads(frame.DrawsLineArt, frame.Scatters), _camera.PlainViewProjection, _hasPrevious ? _previousPlain : null, _camera.Eye, _camera.Forward,
                 MathF.Max(_shadows.NearestSeen, _camera.Near));
@@ -521,7 +525,8 @@ public sealed partial class SceneRenderer3D
         var near = MathF.Max(lens.Near, Least.Near);
         var far = Math.Clamp(MathF.Max(_lights.Farthest, _decals.Farthest), near * 2, MathF.Max(lens.Far, near * 2));
         // The eyes leave local exposure out: the second meters none, and each eye's would differ from the other's.
-        var flags = _lights.Flags | (exposure.Local && !_stereo ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
+        (_exposedByHand, _exposesLocally) = (manual > 0, exposure.Local && !_stereo);
+        var flags = _lights.Flags | (_exposesLocally ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0)
             | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0);
         _frameHasExtras = (flags & (LightList.Extras | MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0;
