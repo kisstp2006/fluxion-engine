@@ -36,6 +36,8 @@ uniform Picture : 1 {
     // SMAA: the step in luma an edge must have, how many pixels a search goes at most, and the share of the largest
     // step round a pixel its own must be, so that a soft edge beside a sharp one is left alone.
     vec4 smaa;
+    // The colour lookup picture: the side of its volume, how much of it there is, and whether its picture is read as light.
+    vec4 color_lookup;
     uint picture_flags;
     uint picture_frame;
     // The size of the window's mirror of the picture, which its copy of the block tones at.
@@ -44,7 +46,8 @@ uniform Picture : 1 {
 }
 
 // picture_flags: the frame is upscaled by temporal antialiasing; depth of field, glow, motion blur and the grading are
-// on; the picture SMAA reads holds linear light rather than encoded values; and the tone pass draws the window's mirror.
+// on; the picture SMAA reads holds linear light rather than encoded values; the tone pass draws the window's mirror; and there is
+// a colour lookup picture.
 const uint picture_upscaled = 1u;
 const uint picture_focus = 2u;
 const uint picture_glow = 4u;
@@ -52,6 +55,7 @@ const uint picture_blur = 8u;
 const uint picture_graded = 16u;
 const uint picture_linear_target = 32u;
 const uint picture_mirror = 64u;
+const uint picture_color_lookup = 128u;
 const float picture_middle_grey = 0.18;
 const float picture_pi = 3.14159265;
 

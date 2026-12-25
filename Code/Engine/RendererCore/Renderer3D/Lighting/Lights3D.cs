@@ -198,6 +198,12 @@ public struct Environment3D
     [Range(-1, 1)] public float Temperature;
     public Color ShadowTint = Color.White;
     public Color HighlightTint = Color.White;
+    /// <summary>A picture the finished colours are looked up in, after the tone curve: a strip of squares, as many as each is texels high (32 of
+    /// 32 by 32, 1024 by 32 in all), red to the right in a square, green down it and blue from square to square. Any painting program grades it:
+    /// what is done to a strip that changes nothing is done to the game's picture. Best imported uncompressed.</summary>
+    public Handle<Picture> ColorLookup;
+    /// <summary>How much of it there is: nought leaves the colours as they are.</summary>
+    [Range(0, 1)] public float ColorLookupStrength = 1;
 
     public Environment3D() { }
 

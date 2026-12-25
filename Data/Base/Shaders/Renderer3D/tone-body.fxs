@@ -3,7 +3,7 @@
 // keeps its sum), local exposure's grid sliced where each pixel's light falls (Unreal's bilateral local exposure), the
 // grading's lookup, a tone curve (AgX, AgX as Blender shows it, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon surfaces'
 // own where the toon settings give one, as far as a pixel is toon surfaces, which temporal antialiasing keeps apart so
-// that the jitter does not switch the curve of a pixel on a toon surface's edge), the background where little was
+// that the jitter does not switch the curve of a pixel on a toon surface's edge), the world's colour lookup picture, the background where little was
 // drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white in nits, each with
 // triangular blue noise added before it is quantised. An eight-bit target that encodes sRGB itself, as a headset's eye
 // does, takes linear values dithered in sRGB; an eye's linear eight-bit image takes linear values dithered as they
@@ -15,6 +15,7 @@ texture3d local_blurred : 3;
 texture2d toon_shares : 4;
 texture2d glow_light : 5;
 texture3d grading_lookup : 6;
+texture3d color_lookup_volume : 8;
 
 const uint curve_agx = 0u;
 const uint curve_neutral = 1u;
@@ -149,6 +150,15 @@ vec3 graded(vec3 colour) {
     return middle_grey * exp2(sample_level(grading_lookup, inset, 0.0).rgb);
 }
 
+// The picture through the world's colour lookup, whose places and colours are kept as an eight-bit picture's are. What
+// is brighter than white, on a screen that shows it, takes the look of the same colour at white and stays as bright.
+vec3 looked_up(vec3 colour) {
+    float over = max(max(colour.r, max(colour.g, colour.b)), 1.0);
+    vec3 within = max(colour / over, vec3(0.0));
+    vec3 place = (encoded(within) * (color_lookup.x - 1.0) + vec3(0.5)) / color_lookup.x;
+    return mix(within, decoded(sample_level(color_lookup_volume, place, 0.0).rgb), color_lookup.y) * over;
+}
+
 // Local exposure: the light's stops split into the grid's blurred base and the detail over it; the base pulled toward
 // middle grey, by more in the highlights than in the shadows as set, and the detail kept.
 vec3 locally_exposed(vec3 colour, vec2 pixel) {
@@ -183,7 +193,8 @@ vec3 pictured(vec3 colour, float toon, float headroom, vec2 pixel) {
     if (toon > 0.0) {
         result = mix(result, toned(exposed, uint(toon_settings.z + 0.5)), toon);
     }
-    return result * headroom;
+    result = result * headroom;
+    return (picture_flags & picture_color_lookup) != 0u ? looked_up(result) : result;
 }
 
 // What the target is given at a pixel of it, with the light the lens's flare adds there.
