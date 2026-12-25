@@ -17,5 +17,6 @@ AnimatorPersonTests.Run();
 AnimatorCharacterTests.Run();
 ModelTests.Run();
 AvatarFileTests.Run();
+AnimationSettingsTests.Run();
 Console.WriteLine($"animation: {Checks.Count} checks passed");
 Apps.CleanUp();

@@ -10,6 +10,9 @@ public sealed partial class AnimatorInstance
     /// <summary>Whether a layer of its controller has its IK pass on, so its goals are reached.</summary>
     public bool HasIkPass => _ik != null;
 
+    /// <summary>The animator's own, as it is stepped.</summary>
+    internal float MaxHeadTurn { set { if (_ik != null) _ik.MaxHeadTurn = value; } }
+
     /// <summary>The hand or foot pulled toward <paramref name="position"/> in the world, as far as
     /// <paramref name="weight"/>: nought lets it go.</summary>
     public void SetIKPosition(AvatarGoal goal, Vector3 position, float weight)
@@ -30,7 +33,8 @@ public sealed partial class AnimatorInstance
         held.RotationWeight = Math.Clamp(weight, 0, 1);
     }
 
-    /// <summary>The head turned toward <paramref name="target"/> in the world, as far as <paramref name="weight"/>.</summary>
+    /// <summary>The head turned toward <paramref name="target"/> in the world, as far as <paramref name="weight"/>, no
+    /// farther than <see cref="Animator.MaxHeadTurn"/>.</summary>
     public void SetLookAt(Vector3 target, float weight)
     {
         if (_ik == null) return;

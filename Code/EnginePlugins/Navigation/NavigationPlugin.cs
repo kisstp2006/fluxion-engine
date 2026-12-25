@@ -27,14 +27,17 @@ public sealed class NavigationMeshLoader : ResourceLoader<NavigationMesh, Naviga
     protected override NavigationMesh Create(NavigationMesh decoded, string path) => decoded;
 }
 
-/// <summary>Makes navigation meshes loadable and gives each world's navigation the resources and files it bakes into.</summary>
+/// <summary>Makes navigation meshes loadable and gives each world's navigation the resources and files it bakes into, and the
+/// project's <see cref="NavigationSettings"/>.</summary>
 public sealed class NavigationMeshes : GameService
 {
     private readonly GameApplication _application;
+    private readonly NavigationSettings _settings;
 
-    public NavigationMeshes(GameApplication application)
+    public NavigationMeshes(GameApplication application, NavigationSettings settings)
     {
         _application = application;
+        _settings = settings;
         application.Resources.AddLoader(new NavigationMeshLoader());
     }
 
@@ -43,6 +46,10 @@ public sealed class NavigationMeshes : GameService
         var navigation = world.ModuleOrAdd<NavigationWorld3D>();
         navigation.Resources = _application.Resources;
         navigation.Files = _application.Files;
+        navigation.Settings = new NavigationMapSettings { EdgeMargin = _settings.EdgeMargin, EdgeHeightMargin = _settings.EdgeHeightMargin, JumpSearch = _settings.JumpSearch };
+        navigation.RefindSeconds = _settings.RefindSeconds;
+        navigation.ObstacleMoveDistance = _settings.ObstacleMoveDistance;
+        navigation.RoundSides = _settings.RoundSides;
         navigation.AddGeometrySource(new NavigationMeshSource3D(_application.Resources));
     }
 }

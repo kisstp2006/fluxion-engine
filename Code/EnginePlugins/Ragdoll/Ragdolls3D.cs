@@ -31,8 +31,9 @@ public sealed class Ragdolls3D : WorldModule
 
     private readonly Dictionary<EntityId, Limp> _limp = [];
     private readonly List<EntityId> _gone = [], _starting = [];
-    /// <summary>A skeleton's bodies are worked out once for all the characters that share it.</summary>
-    private readonly Dictionary<(Skeleton, HumanoidRig?), RagdollShape> _shapes = [];
+    /// <summary>A skeleton's bodies are worked out once for all the characters that share it and how its bones become
+    /// bodies.</summary>
+    private readonly Dictionary<(Skeleton, HumanoidRig?, PlainBones), RagdollShape> _shapes = [];
     private SkeletonPoses _poses = null!;
     private Transforms3D _transforms = null!;
     private PhysicsWorld3D _physics = null!;
@@ -93,10 +94,11 @@ public sealed class Ragdolls3D : WorldModule
         var entity = World.EntityOf(character);
         var (skeleton, rig) = SkeletonOf(entity);
         if (_poses.Of(skeleton.Id) is not { } pose || !_transforms.TryWorldTransform(skeleton.Id, out var placed)) return;
-        var shape = ShapeOf(pose.Skeleton, rig, skeleton);
+        ref var ragdoll = ref entity.Get<Ragdoll3D>().Value;
+        var shape = ShapeOf(pose.Skeleton, rig, skeleton, new PlainBones(ragdoll.Swing, ragdoll.Twist, ragdoll.Thickness, ragdoll.ShortestBone));
         if (shape.Parts.Count == 0)
         {
-            entity.Get<Ragdoll3D>().Value.Active = false;
+            ragdoll.Active = false;
             Log.Warning($"{entity} cannot go limp: its skeleton has no bone long enough for a body");
             return;
         }
@@ -119,14 +121,14 @@ public sealed class Ragdolls3D : WorldModule
         return (character, null);
     }
 
-    private RagdollShape ShapeOf(Skeleton skeleton, HumanoidRig? rig, Entity on)
+    private RagdollShape ShapeOf(Skeleton skeleton, HumanoidRig? rig, Entity on, in PlainBones plain)
     {
-        if (_shapes.TryGetValue((skeleton, rig), out var made)) return made;
+        if (_shapes.TryGetValue((skeleton, rig, plain), out var made)) return made;
         // The rig's facing is in its model's space, and the skeleton may be turned in that.
         var inModel = Quaternion.Identity;
         for (var above = on; rig is not null && !above.IsNone && !above.Has<Avatar3D>(); above = above.Parent)
             if (above.TryGet<Transform3D>(out var local)) inModel = Quaternion.Normalize(local.Value.Rotation * inModel);
-        return _shapes[(skeleton, rig)] = new RagdollShape(skeleton, rig, inModel);
+        return _shapes[(skeleton, rig, plain)] = new RagdollShape(skeleton, rig, inModel, plain);
     }
 
     private Entity[] MakeBodies(EntityId character, in Ragdoll3D ragdoll, Limp limp, in Transform3D placed)

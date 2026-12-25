@@ -22,6 +22,7 @@ public sealed class AnimatorWorld : WorldModule
     private const int AnimatorsAtOnce = 4;
     private const int HalfRate = 2;
     private const int QuarterRate = 4;
+    internal const float UsualFullRateDistance = 20, UsualHalfRateDistance = 40;
     private const string VelocityProperty = "CharacterBody3D.velocity";
     private const string FlatPlaceProperty = "Transform2D.x,y";
 
@@ -54,8 +55,8 @@ public sealed class AnimatorWorld : WorldModule
     /// fourth. None updates every one every frame.</summary>
     public Vector3? Viewer { get; set; }
 
-    public float FullRateDistance { get; set; } = 20;
-    public float HalfRateDistance { get; set; } = 40;
+    public float FullRateDistance { get; set; } = UsualFullRateDistance;
+    public float HalfRateDistance { get; set; } = UsualHalfRateDistance;
 
     /// <summary>How many places for runtimes there are: what <see cref="At"/> takes.</summary>
     public int Count => _instances.Count;
@@ -111,6 +112,7 @@ public sealed class AnimatorWorld : WorldModule
                 instance.RootMode = animator.RootMotion;
                 instance.RootTurns = animator.RootRotation;
                 instance.RootBone = animator.RootBone;
+                instance.MaxHeadTurn = animator.MaxHeadTurn;
                 instance.Prepare(_frame, _bones);
                 _due.Add(instance);
             }
