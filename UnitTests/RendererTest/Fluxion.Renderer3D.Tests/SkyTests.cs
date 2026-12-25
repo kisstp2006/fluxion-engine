@@ -25,6 +25,7 @@ static class SkyTests
     {
         Lookups(graphics, files, path, check);
         Environment(graphics, files, path, check);
+        StandingStill(graphics, files, path, check);
         Pictures(graphics, files, path, folder, check);
         Night(graphics, files, path, folder, check);
         Clouds(graphics, files, path, folder, check);
@@ -190,9 +191,9 @@ static class SkyTests
 
     /// <summary>What the sky costs the GPU at 1080p: the median run by total time spent in the sky passes, for a clear sky and for the clouds
     /// at each quality, with a ground in view so that the picture is lit as a game's is.</summary>
-    public static void Bench(GameFiles files, Backend backend)
+    public static void Bench(GameFiles files, Backend backend, Adapter adapter, string? only)
     {
-        using var graphics = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
+        using var graphics = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend, adapter: adapter);
         var (medium, high) = (Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.Medium }, Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.High });
         foreach (var (name, sky, fog) in (ReadOnlySpan<(string, Sky3D, bool)>)[
             ("clear sky", Sky3D.Clear, false),
@@ -204,6 +205,7 @@ static class SkyTests
             ("medium clouds, fog", medium, true),
             ("high clouds, fog", high, true)])
         {
+            if (only is not null && name != only) continue;
             var runs = new List<(double Total, string Line)>();
             for (var run = 0; run < BenchRuns; run++)
             {
@@ -644,6 +646,65 @@ static class SkyTests
             check(Limit.Above(kept, 0.85f) && Limit.Below(kept, 1.15f), $"{what}: the environment's {(level == 5 ? "irradiance map" : $"roughness level {level}")} keeps the sky's light ({kept:0.000} of it)");
         }
         check(atlas.All(float.IsFinite), $"{what}: the atlas is finite");
+    }
+
+    /// <summary>Under a sky where nothing changes its passes stop, and what they left is what they would make again to the last bit; whatever
+    /// changes has them make it again.</summary>
+    private static void StandingStill(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int UntilStill = 48;
+        var what = $"{path} on {graphics.Device.Backend}";
+        using var stage = Sky(graphics, files, path, 25);
+        bool Makes(string pass, int frames)
+        {
+            var made = false;
+            for (var frame = 0; frame < frames; frame++)
+            {
+                stage.Draw();
+                made |= stage.Renderer.PassesOn.Contains(pass);
+            }
+            return made;
+        }
+        bool MakesBoth(int frames)
+        {
+            var made = (View: false, Environment: false);
+            for (var frame = 0; frame < frames; frame++)
+            {
+                stage.Draw();
+                made = (made.View | stage.Renderer.PassesOn.Contains("sky view"), made.Environment | stage.Renderer.PassesOn.Contains("sky environment"));
+            }
+            return made is { View: true, Environment: true };
+        }
+        stage.Draw(UntilStill);
+        check(!Makes("sky view", UntilStill) && !Makes("sky environment", UntilStill) && Makes("aerial perspective", 1), $"{what}: a sky that stands still is not made again");
+        var (atlas, view) = (Read(stage, stage.Renderer.Sky.Atlas), Read(stage, stage.Renderer.Sky.SkyViewLut));
+        stage.Renderer.Sky.MakeEnvironmentAgain();
+        check(Makes("sky environment", UntilStill) && SkyBlockOf(Read(stage, stage.Renderer.Sky.Atlas)).SequenceEqual(SkyBlockOf(atlas)), $"{what}: and its environment made on is the same");
+
+        var moon = Body(stage, CelestialBody3D.Moon, 0.2f, 40, 0.009f);
+        check(MakesBoth(1), $"{what}: a moon that comes has it made again");
+        stage.Draw(UntilStill);
+        moon.Get<Transform3D>().Value.Rotation *= Quaternion.CreateFromAxisAngle(Vector3.UnitX, 1e-4f);
+        check(MakesBoth(1), $"{what}: and so does one that goes on by a hair");
+        stage.Draw(UntilStill);
+        stage.Camera.Get<Transform3D>().Value.Position.Y += 1;
+        check(MakesBoth(16), $"{what}: and an eye a metre higher");
+        stage.Draw(UntilStill);
+        foreach (var chunk in stage.World.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].GroundAlbedo = 0.6f;
+        check(MakesBoth(1), $"{what}: and another ground");
+        stage.Draw(UntilStill);
+        check(!Read(stage, stage.Renderer.Sky.SkyViewLut).SequenceEqual(view), $"{what}: which shows");
+        foreach (var chunk in stage.World.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudCoverage = 0.5f;
+        stage.Draw(UntilStill);
+        check(Makes("sky environment", 16), $"{what}: clouds go on being followed");
+    }
+
+    /// <summary>The sky's own block of its atlas: the aerial perspective beside it is made each frame.</summary>
+    private static IEnumerable<float> SkyBlockOf(float[] atlas)
+    {
+        const int side = (int)SkyRenderer3D.SkyBlockSide;
+        for (var row = 0; row < side; row++)
+            for (var at = 0; at < side * 3 / 2 * 4; at++) yield return atlas[row * (int)SkyRenderer3D.AtlasWidth * 4 + at];
     }
 
     private static void Lookups(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)

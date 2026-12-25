@@ -8,8 +8,8 @@ using Fluxion.Rhi;
 namespace Fluxion.Renderer3D;
 
 /// <summary>The sky of the world's <see cref="Sky3D"/>, kept for the frames of a <see cref="SceneRenderer3D"/>: the
-/// atmosphere's lookups (made when the air changes), the sky-view lookup and aerial perspective (made each frame the
-/// sun or the camera moves), the sun and the moon as the lights that say they are, and the atlas that lights the lit
+/// atmosphere's lookups (made when the air changes), the sky-view lookup (made when the sun, the moon or the eye's height
+/// change), aerial perspective (made each frame), the sun and the moon as the lights that say they are, and the atlas that lights the lit
 /// passes. The renderer calls <see cref="Update"/> once a frame, then <see cref="Build"/>'s passes run, and the lit
 /// passes <see cref="Bind"/> what they read. A headset's second eye reads its first eye's lookups, environment and atlas,
 /// and makes only its own aerial perspective, in the atlas's row under the first eye's, and its own clouds; so does what draws
@@ -38,6 +38,9 @@ internal sealed class SkyRenderer3D : IDisposable
     /// change, and how far the eye's height (in kilometres) may move before that counts as a change.</summary>
     private const int EnvironmentEveryFrames = 8, EnvironmentSettleFrames = 4;
     private const float EnvironmentHeightStep = 0.005f;
+    /// <summary>After so many frames it was made on, an environment without clouds is as it will stay: the ground gives back the light of the
+    /// sky as the frame before left it, which the second already does.</summary>
+    private const int EnvironmentRounds = 12;
     private const double CoverageCells = 8, WindPeriodInTiles = 64;
     /// <summary>How many of the cloud picture's texels round a pixel its clouds read the depth over: the one its filter
     /// reads past its own, and the ring round that one.</summary>
@@ -78,7 +81,10 @@ internal sealed class SkyRenderer3D : IDisposable
     /// stands still, as in a tool, the wind has moved nothing since.</summary>
     private bool _settles;
     private float _environmentClock = float.NaN;
-    private SkyBlock _lastEnvironment;
+    private SkyBlock _lastEnvironment, _lastView;
+    /// <summary>The frames the environment was made on since anything it depends on changed, and the eye's height at the last of them.</summary>
+    private int _environmentRounds;
+    private float _environmentHeight;
     private readonly GraphResource[] _gClouds = new GraphResource[2];
     private readonly int[] _cloudPasses = new int[2];
     private int _noisePass;
@@ -174,6 +180,7 @@ internal sealed class SkyRenderer3D : IDisposable
             _device.UpdateBuffer<Vector4>(_jobs, (nuint)((1 + slot) * JobStride), job);
         }
         (_noiseMade, _environmentAge, _lastEnvironment) = (false, int.MaxValue, default);
+        MakeEnvironmentAgain();
     }
 
     /// <summary>What the lit passes read the sky, the aerial perspective and the probes from: sky.fxs lays it out.</summary>
@@ -220,6 +227,7 @@ internal sealed class SkyRenderer3D : IDisposable
         if (!_active)
         {
             _environmentAge = int.MaxValue;
+            MakeEnvironmentAgain();
             return;
         }
         _model = new AtmosphereModel(sky);
@@ -393,8 +401,8 @@ internal sealed class SkyRenderer3D : IDisposable
         }
     }
 
-    /// <summary>Turns the passes on for a frame: the air's lookups only when the air changed, the environment's when it did or when
-    /// it is time to follow the clouds; for a second eye only its aerial perspective and its clouds.</summary>
+    /// <summary>Turns the passes on for a frame: the air's lookups only when the air changed, the sky view's when what it shows did, the
+    /// environment's when that did or when it is time to follow the clouds; for a second eye only its aerial perspective and its clouds.</summary>
     public void Enable(RenderGraph graph)
     {
         var leads = _leader is null;
@@ -406,7 +414,9 @@ internal sealed class SkyRenderer3D : IDisposable
         }
         graph.SetEnabled(_transmittancePass, leads && _active && _airChanged);
         graph.SetEnabled(_multiscatterPass, leads && _active && _airChanged);
-        graph.SetEnabled(_skyViewPass, leads && _active);
+        var viewChanged = leads && _active && (_airChanged || !ViewIs(_block));
+        if (viewChanged) _lastView = _block;
+        graph.SetEnabled(_skyViewPass, viewChanged);
         graph.SetEnabled(_aerialPass, _active);
         if (_cloudsResized)
         {
@@ -425,7 +435,8 @@ internal sealed class SkyRenderer3D : IDisposable
     }
 
     /// <summary>Whether the environment map is made again this frame: when the air, the bodies, the eye's height or the clouds changed
-    /// (and for a few frames after, as the ground's bounce of the sky settles), and every so often to follow the wind.</summary>
+    /// (and for a few frames after, as the ground's bounce of the sky settles), and every so often to follow the wind and the eye's
+    /// smaller steps up and down: under a clear sky no more once it is as it will stay.</summary>
     private bool RefreshEnvironment()
     {
         var changed = _airChanged || !EnvironmentIs(_block);
@@ -435,14 +446,25 @@ internal sealed class SkyRenderer3D : IDisposable
             (_settleFrames, _environmentClock) = (EnvironmentSettleFrames, _block.Clock.X);
         }
         if (changed) _lastEnvironment = _block;
+        if (changed || _block.Planet.Z != _environmentHeight) MakeEnvironmentAgain();
+        else if (!_cloudsOn && _environmentRounds >= EnvironmentRounds) _settleFrames = 0;
         if (_settleFrames <= 0)
         {
             _environmentAge++;
             return false;
         }
         (_settleFrames, _environmentAge) = (_settleFrames - 1, 0);
+        (_environmentRounds, _environmentHeight) = (_environmentRounds + 1, _block.Planet.Z);
         return true;
     }
+
+    /// <summary>The environment is made as often again as it takes to settle, though nothing it depends on changed.</summary>
+    internal void MakeEnvironmentAgain() => _environmentRounds = 0;
+
+    /// <summary>Whether all the sky-view lookup is made from, but the air, is as it was when it was made.</summary>
+    private bool ViewIs(in SkyBlock other) =>
+        other.Planet.Z == _lastView.Planet.Z && other.SunToward == _lastView.SunToward && other.SunLux == _lastView.SunLux
+        && other.MoonToward == _lastView.MoonToward && other.MoonLux == _lastView.MoonLux && other.Galaxy.Z == _lastView.Galaxy.Z;
 
     private bool EnvironmentIs(in SkyBlock other) =>
         other.SunToward == _lastEnvironment.SunToward && other.SunLux == _lastEnvironment.SunLux && other.MoonToward == _lastEnvironment.MoonToward
