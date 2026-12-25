@@ -2,59 +2,78 @@
 using System.Text.Json;
 using Fluxion.Plugins.Scripting;
 
-/// <summary>Holds a starter's scene against the description of its code, which is all an editor knows of it: what the scene names has to be
+/// <summary>Holds a starter's scenes against the description of its code, which is all an editor knows of it: what they name has to be
 /// there under that name, and to be explained to who changes it.</summary>
 static class SceneAndCode
 {
-    private const string Scripts = "scripts", Connections = "connections", TypeKey = "type";
+    private const string Scripts = "scripts", Connections = "connections", Instance = "instance", TypeKey = "type", IdEnding = ".uid";
     private static readonly string[] OwnKeys = [TypeKey, "enabled", "pause"];
 
     /// <summary>What does not fit, each in a sentence; none for a good starter.</summary>
-    public static List<string> Faults(string sceneFile, CodeDescription code)
+    /// <param name="sceneFolder">All its scenes: one stands in another as an instance.</param>
+    public static List<string> Faults(string sceneFolder, CodeDescription code)
     {
         var faults = new List<string>();
-        using var scene = JsonDocument.Parse(File.ReadAllText(sceneFile));
-        var entities = scene.RootElement.GetProperty("entities").EnumerateArray().ToDictionary(entity => entity.GetProperty("uuid").GetString()!);
         var used = new HashSet<string>();
-        foreach (var entity in entities.Values)
+        var scenes = Directory.GetFiles(sceneFolder, "*.json").ToDictionary(file => file, EntitiesOf);
+        var byId = scenes.Where(scene => File.Exists(scene.Key + IdEnding)).ToDictionary(scene => File.ReadAllText(scene.Key + IdEnding).Trim(), scene => scene.Value);
+        foreach (var (file, entities) in scenes)
         {
-            foreach (var script in ScriptsOf(entity))
-            {
-                var name = script.GetProperty(TypeKey).GetString()!;
-                used.Add(name);
-                if (PartOf(name) is not { IsScript: true, CanCreate: true } part)
-                {
-                    faults.Add($"no script is called {name}");
-                    continue;
-                }
-                foreach (var field in script.EnumerateObject().Where(field => !OwnKeys.Contains(field.Name)))
-                {
-                    if (part.Fields.FirstOrDefault(known => known.Key == field.Name) is not { } known) faults.Add($"{name} has no field {field.Name}");
-                    else if (known.Shape == FieldShape.Entity) CheckLink(name, known, field.Value.GetString()!);
-                }
-                // A link that is left empty in the scene is one the person would have to find out about.
-                foreach (var link in part.Fields.Where(field => field.Shape == FieldShape.Entity && !script.TryGetProperty(field.Key, out _)))
-                    faults.Add($"{name}.{link.Key} points at nothing");
-            }
-            if (entity.TryGetProperty(Connections, out var connections))
-                foreach (var connection in connections.EnumerateArray()) CheckConnection(entity, connection);
+            var before = faults.Count;
+            CheckScene(entities);
+            for (var index = before; index < faults.Count; index++) faults[index] = $"{Path.GetFileName(file)}: {faults[index]}";
         }
         foreach (var part in code.Parts.Where(part => part is { IsScript: true, OfTheGame: true }))
         {
-            if (!used.Contains(part.Name)) faults.Add($"{part.Name} is on nothing in the scene");
+            if (!used.Contains(part.Name)) faults.Add($"{part.Name} is on nothing in a scene");
             if (string.IsNullOrEmpty(part.Doc)) faults.Add($"{part.Name} does not say what it does");
         }
         return faults;
 
+        void CheckScene(Dictionary<string, JsonElement> entities)
+        {
+            foreach (var entity in entities.Values)
+            {
+                foreach (var script in ScriptsOf(entity))
+                {
+                    var name = script.GetProperty(TypeKey).GetString()!;
+                    used.Add(name);
+                    if (PartOf(name) is not { IsScript: true, CanCreate: true } part)
+                    {
+                        faults.Add($"no script is called {name}");
+                        continue;
+                    }
+                    foreach (var field in script.EnumerateObject().Where(field => !OwnKeys.Contains(field.Name)))
+                    {
+                        if (part.Fields.FirstOrDefault(known => known.Key == field.Name) is not { } known) faults.Add($"{name} has no field {field.Name}");
+                        else if (known.Shape == FieldShape.Entity) CheckLink(entities, name, known, field.Value.GetString()!);
+                    }
+                    // A link that is left empty in the scene is one the person would have to find out about.
+                    foreach (var link in part.Fields.Where(field => field.Shape == FieldShape.Entity && !script.TryGetProperty(field.Key, out _)))
+                        faults.Add($"{name}.{link.Key} points at nothing");
+                }
+                if (entity.TryGetProperty(Instance, out var source) && !byId.ContainsKey(source.GetString()!)) faults.Add($"no scene has the id {source}");
+                if (entity.TryGetProperty(Connections, out var connections))
+                    foreach (var connection in connections.EnumerateArray()) CheckConnection(entities, entity, connection);
+            }
+        }
+
         PartDescription? PartOf(string name) => code.Parts.FirstOrDefault(part => part.Name == name);
 
-        void CheckLink(string script, FieldDescription field, string uuid)
+        // The components and scripts on it, by the names a scene gives them. An instance has those of the scene it is of too.
+        HashSet<string> PartsOn(JsonElement entity) =>
+        [
+            .. entity.EnumerateObject().Select(key => key.Name), .. ScriptsOf(entity).Select(script => script.GetProperty(TypeKey).GetString()!),
+            .. entity.TryGetProperty(Instance, out var source) && byId.TryGetValue(source.GetString()!, out var inside) ? PartsOn(inside.Values.First(each => !each.TryGetProperty("parent", out _))) : [],
+        ];
+
+        void CheckLink(Dictionary<string, JsonElement> entities, string script, FieldDescription field, string uuid)
         {
             if (!entities.TryGetValue(uuid, out var target)) faults.Add($"{script}.{field.Key} points at what is not in the scene");
             else if (field.Hints.TryGetValue("pointsAt", out var part) && !PartsOn(target).Contains(part)) faults.Add($"{script}.{field.Key} points at a thing without a {part}");
         }
 
-        void CheckConnection(JsonElement sender, JsonElement connection)
+        void CheckConnection(Dictionary<string, JsonElement> entities, JsonElement sender, JsonElement connection)
         {
             var (on, call) = (connection.GetProperty("on").GetString()!, connection.GetProperty("call").GetString()!);
             var message = PartsOn(sender).Select(PartOf).SelectMany(part => part?.Sends ?? []).FirstOrDefault(sent => sent.Name == on);
@@ -71,9 +90,11 @@ static class SceneAndCode
         }
     }
 
-    private static IEnumerable<JsonElement> ScriptsOf(JsonElement entity) => entity.TryGetProperty(Scripts, out var scripts) ? scripts.EnumerateArray() : [];
+    private static Dictionary<string, JsonElement> EntitiesOf(string sceneFile)
+    {
+        using var scene = JsonDocument.Parse(File.ReadAllText(sceneFile));
+        return scene.RootElement.GetProperty("entities").EnumerateArray().ToDictionary(entity => entity.GetProperty("uuid").GetString()!, entity => entity.Clone());
+    }
 
-    /// <summary>The components and scripts on it, by the names a scene gives them.</summary>
-    private static HashSet<string> PartsOn(JsonElement entity) =>
-        [.. entity.EnumerateObject().Select(key => key.Name), .. ScriptsOf(entity).Select(script => script.GetProperty(TypeKey).GetString()!)];
+    private static IEnumerable<JsonElement> ScriptsOf(JsonElement entity) => entity.TryGetProperty(Scripts, out var scripts) ? scripts.EnumerateArray() : [];
 }
