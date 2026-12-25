@@ -79,9 +79,9 @@ public sealed partial class SceneWriter
         if (_options.Root.IsNone)
             foreach (var root in World.Tree.ChildrenOf(default))
             {
-                if (!_holders.Contains(root.Id)) WriteBranch(root.Id, writeParent: false);
+                if (!_holders.Contains(root.Id)) WriteBranch(root.Id);
             }
-        else WriteBranch(_options.Root, writeParent: false);
+        else WriteBranch(_options.Root);
         WriteHungAway();
         Json.WriteEndArray();
         if (_options.Root.IsNone && _kept is { OldConnections: { Count: > 0 } old })
@@ -94,16 +94,26 @@ public sealed partial class SceneWriter
         Json.Flush();
     }
 
-    private void WriteBranch(EntityId entity, bool writeParent)
+    /// <summary>Writes an entity with no parent, and then all that hangs from it.</summary>
+    private void WriteBranch(EntityId top)
     {
-        if (_layers?.IsHalfMade(entity) == true || World.Tree.IsHiddenItself(entity)) return;
-        if (_kept?.IsInsideInstance(entity) != true)
+        var ahead = new List<EntityId> { top };
+        while (ahead.Count > 0)
         {
-            if (_layers?.AwayAt(entity) is { SceneFile: null, Scope.Instance: null } away) WriteAway(entity, writeParent, away);
-            else if (_kept?.InstanceOf(entity) is { } path && _templates.TryGetValue(path, out var template) && !template.IsNone) WriteInstance(entity, writeParent, path, template);
-            else WriteEntity(entity, writeParent);
+            var entity = ahead[^1];
+            ahead.RemoveAt(ahead.Count - 1);
+            if (_layers?.IsHalfMade(entity) == true || World.Tree.IsHiddenItself(entity)) continue;
+            WriteOne(entity, writeParent: entity != top);
+            World.Tree.AddChildrenAhead(entity, ahead);
         }
-        foreach (var child in World.Tree.ChildrenOf(entity)) WriteBranch(child.Id, writeParent: true);
+    }
+
+    private void WriteOne(EntityId entity, bool writeParent)
+    {
+        if (_kept?.IsInsideInstance(entity) == true) return;
+        if (_layers?.AwayAt(entity) is { SceneFile: null, Scope.Instance: null } away) WriteAway(entity, writeParent, away);
+        else if (_kept?.InstanceOf(entity) is { } path && _templates.TryGetValue(path, out var template) && !template.IsNone) WriteInstance(entity, writeParent, path, template);
+        else WriteEntity(entity, writeParent);
     }
 
     private void WriteNames(EntityId entity, bool writeParent)

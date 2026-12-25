@@ -159,12 +159,15 @@ public sealed partial class SceneReader
         var above = parent.IsNil ? default : EntityOf(parent);
         if (above.IsNone && !parent.IsNil)
             AddOrThrow(Scene.ParentKey, $"no entity here has the UUID {parent}", SceneProblemKind.MissingEntity);
-        else if (!above.IsNone && (above == entity || World.Tree.IsDescendantOf(above, entity)))
-        {
-            AddOrThrow(Scene.ParentKey, "an entity cannot hang from itself or from what hangs from it", SceneProblemKind.WrongValue);
-            above = default;
-        }
-        World.Tree.SetParent(entity, above);
+        World.Tree.SetParent(entity, WithoutCircle(entity, above));
+    }
+
+    /// <summary>What an entity is to hang from, or nothing where that is itself or hangs from it, which is a problem of the scene.</summary>
+    private EntityId WithoutCircle(EntityId entity, EntityId above)
+    {
+        if (above.IsNone || above != entity && !World.Tree.IsDescendantOf(above, entity)) return above;
+        AddOrThrow(Scene.ParentKey, "an entity cannot hang from itself or from what hangs from it", SceneProblemKind.WrongValue);
+        return default;
     }
 
     private void AddOrThrow(string key, string message, SceneProblemKind kind)

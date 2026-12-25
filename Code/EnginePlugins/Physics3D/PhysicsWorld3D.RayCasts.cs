@@ -37,8 +37,7 @@ public sealed partial class PhysicsWorld3D
         var own = default(Body);
         if (ray.ExcludeParent)
         {
-            var at = entity;
-            for (var depth = 0; !at.IsNone && depth < Transform3D.MaxDepth; depth++, at = _tree.ParentOf(at))
+            for (var at = entity; !at.IsNone; at = _tree.ParentOf(at))
             {
                 own = BodyOf(at);
                 if (!own.IsNone) break;

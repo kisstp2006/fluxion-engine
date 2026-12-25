@@ -227,6 +227,30 @@ internal static partial class Program
         }
         Check(world.Entities.Count == count, "and the world is left as it was");
         Check(Throws<SceneException>(() => Scene.Load(world, "{ \"fluxion_scene\": 2 }"u8)), "a scene of another version is refused");
+        const string circle = """
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "11111111-1111-4111-8111-111111111111", "parent": "22222222-2222-4222-8222-222222222222" },
+              { "uuid": "22222222-2222-4222-8222-222222222222", "parent": "11111111-1111-4111-8111-111111111111" } ] }
+            """;
+        var round = Catch<SceneException>(() => Scene.Load(world, Encoding.UTF8.GetBytes(circle), new SceneLoadOptions { Files = files, Resources = resources }, "round.json"));
+        Check(round?.Message == "round.json: /entities/1/parent: an entity cannot hang from itself or from what hangs from it" && world.Entities.Count == count, "parents that go round in a circle are refused, and where: " + round?.Message);
+        var (upper, lower) = (world.Spawn(), world.Spawn());
+        lower.SetParent(upper);
+        Check(Throws<InvalidOperationException>(() => upper.SetParent(lower)) && Throws<InvalidOperationException>(() => upper.SetParent(upper)) && upper.Parent.IsNone && lower.Parent == upper, "and so are those of a running game");
+        for (var link = 0; link < 10_000; link++)
+        {
+            var next = world.Spawn();
+            next.SetParent(lower);
+            lower = next;
+        }
+        lower.Name = "end of the rope";
+        var rope = Scene.Save(world, new SceneSaveOptions { Root = upper.Id });
+        using (var other = new GameWorld())
+        {
+            var read = Scene.Load(other, rope).Single();
+            Check(other.Entities.Count == 10_002 && other.Tree.FindIn(read.Id, "end of the rope") is { IsNone: false } end && end == other.FindByName("end of the rope").Id, "a chain of ten thousand is saved, read and gone through");
+        }
+        upper.Despawn();
         File.WriteAllText(Path.Combine(project, "parts", "lamp.json"), """{ "fluxion_scene": 3, "entities": [{ "instance": "res://parts/lamp.json" }] }""");
         Check(Throws<SceneException>(() => Scene.Load(world, files, "res://parts/lamp.json")) && world.Entities.Count == count, "a scene that is an instance of itself");
     }

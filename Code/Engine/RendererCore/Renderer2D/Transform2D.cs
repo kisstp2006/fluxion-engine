@@ -13,8 +13,6 @@ namespace Fluxion.Renderer2D;
 [Component(Name = "Transform2D", SnakeCaseFields = true)]
 public struct Transform2D
 {
-    /// <summary>The most links a chain of parents may have before it is taken for a cycle.</summary>
-    public const int MaxDepth = 16;
     private const float LeastScale = 1e-12f;
 
     public float X, Y;
@@ -103,6 +101,10 @@ public sealed class Transforms2D : WorldModule
     }
 
     private const int InitialRoom = 256;
+    /// <summary>How many links of a chain of parents are kept on the stack: more than most chains have.</summary>
+    private const int UsualLinks = 16;
+    /// <summary>The links of a longer one, kept for the next by each thread that asks.</summary>
+    [ThreadStatic] private static Transform2D[]? _longChain;
     private Kept[] _kept = new Kept[InitialRoom];
     /// <summary>Which fixed step the kept places are from: one kept at another is stale.</summary>
     private uint _step;
@@ -157,7 +159,7 @@ public sealed class Transforms2D : WorldModule
     }
 
     /// <summary>Where <paramref name="entity"/>, whose own transform is <paramref name="local"/>, is in the world,
-    /// each link interpolated <paramref name="alpha"/> of the way; false when its chain has a dead link or is a cycle.</summary>
+    /// each link interpolated <paramref name="alpha"/> of the way; false when its chain has a dead link.</summary>
     [SkipLocalsInit] // Only the links written are read, and clearing room for all of them takes longer than the walk.
     public bool TryResolve(EntityId entity, in Transform2D local, float alpha, out Transform2D placed)
     {
@@ -167,7 +169,7 @@ public sealed class Transforms2D : WorldModule
             placed = Stepped(entity, local, alpha);
             return true;
         }
-        Span<Transform2D> chain = stackalloc Transform2D[Transform2D.MaxDepth];
+        Span<Transform2D> chain = stackalloc Transform2D[UsualLinks];
         chain[0] = Stepped(entity, local, alpha);
         var depth = 1;
         while (!above.IsNone)
@@ -183,13 +185,38 @@ public sealed class Transforms2D : WorldModule
                 }
                 break;
             }
-            if (depth == chain.Length)
+            if (depth == chain.Length) return TryResolveLong(chain, above, alpha, out placed);
+            chain[depth++] = Stepped(above, parentLocal, alpha);
+            above = _tree.ParentOf(above);
+        }
+        placed = chain[depth - 1];
+        for (var at = depth - 2; at >= 0; at--) placed = Transform2D.Compose(placed, chain[at]);
+        return true;
+    }
+
+    /// <summary>The rest of <see cref="TryResolve"/> for a chain of any length, on from its <paramref name="first"/> links, the last
+    /// of which hangs from <paramref name="above"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryResolveLong(ReadOnlySpan<Transform2D> first, EntityId above, float alpha, out Transform2D placed)
+    {
+        var chain = _longChain ??= new Transform2D[4 * UsualLinks];
+        first.CopyTo(chain);
+        var depth = first.Length;
+        for (; !above.IsNone; above = _tree.ParentOf(above))
+        {
+            ref var parentLocal = ref _entities.Find<Transform2D>(above, _transform);
+            if (Unsafe.IsNullRef(ref parentLocal))
             {
+                if (_entities.IsAlive(above)) break;
                 placed = default;
                 return false;
             }
+            if (depth == chain.Length)
+            {
+                Array.Resize(ref chain, 2 * depth);
+                _longChain = chain;
+            }
             chain[depth++] = Stepped(above, parentLocal, alpha);
-            above = _tree.ParentOf(above);
         }
         placed = chain[depth - 1];
         for (var at = depth - 2; at >= 0; at--) placed = Transform2D.Compose(placed, chain[at]);
