@@ -19,6 +19,8 @@ public sealed partial class SceneEdit : IDisposable
     private readonly HashSet<SceneEntity> _moved = [];
     /// <summary>The entities as they stood; null while none came, went or moved.</summary>
     private SceneEntity[]? _listBefore;
+    /// <summary>The UUIDs that are written in more than one entity, or that none may have: they are no keys, and still taken.</summary>
+    private HashSet<Guid>? _writtenTwice;
     private bool _isOver;
 
     internal SceneEdit(SceneFile file, string name)
@@ -98,14 +100,15 @@ public sealed partial class SceneEdit : IDisposable
         var bodies = text[0] == '[' ? SceneSyntax.ItemsAt(text, 0)!.All.Select(item => text[item.ValueStart..item.ValueEnd]).ToArray() : [text];
         if (bodies.Any(body => body[0] != '{')) throw new ArgumentException("an entity is an object, and what is added is not");
 
-        // Also the made-up keys, as people write UUIDs that look like them.
-        var taken = _file.Entities.Select(entity => entity.Uuid).OfType<Guid>().Concat(_file.Keys).ToHashSet();
+        // Also the made-up keys, as people write UUIDs that look like them. What is added in this edit goes by its own UUID.
+        _writtenTwice ??= [.. _file.Entities.Where(entity => entity.Uuid != entity.Key).Select(entity => entity.Uuid).OfType<Guid>()];
+        var taken = new HashSet<Guid>();
         var newUuids = new Dictionary<Guid, Guid>();
         var added = new Dictionary<Guid, SceneEntity>();
         foreach (var body in bodies)
         {
             var written = new SceneEntity(Guid.Empty, body).Uuid;
-            var isFree = written is { } own && taken.Add(own);
+            var isFree = written is { } own && !_file.HasKey(own) && !_writtenTwice.Contains(own) && taken.Add(own);
             var key = isFree ? written!.Value : Guid.NewGuid();
             if (written is { } uuid) newUuids.TryAdd(uuid, key);
             added.Add(key, new(key, isFree ? body : _rewriter.Set(body, 0, SceneSyntax.Uuid, Quoted(key))));
@@ -132,14 +135,17 @@ public sealed partial class SceneEdit : IDisposable
 
     /// <summary>Deletes an entity with all that hangs from it, and sets to <c>null</c> every value that is one of their
     /// UUIDs. What hangs from an entity inside a deleted instance is not found, as only the instance's own file knows it.</summary>
-    public void Delete(Guid entity)
+    public void Delete(Guid entity) => Delete([entity]);
+
+    /// <summary>The same for many, which goes over the scene once and not for each of them. One may hang from another.</summary>
+    public void Delete(IReadOnlyCollection<Guid> entities)
     {
-        var first = Target(entity);
+        SceneEntity[] first = [.. entities.Select(Target)];
         // A UUID two entities have still names the one that stays.
         var owners = _file.Entities.Where(each => each.Uuid is not null).GroupBy(each => each.Uuid!.Value).ToDictionary(group => group.Key, group => group.Count());
         var children = _file.Entities.ToLookup(each => each.Parent);
-        var (deleted, gone) = (new HashSet<SceneEntity> { first }, new HashSet<Guid>());
-        var waiting = new Queue<SceneEntity>([first]);
+        var (deleted, gone) = (first.ToHashSet(), new HashSet<Guid>());
+        var waiting = new Queue<SceneEntity>(deleted);
         while (waiting.TryDequeue(out var next))
         {
             if (next.Uuid is not { } uuid || --owners[uuid] > 0) continue;
@@ -165,7 +171,7 @@ public sealed partial class SceneEdit : IDisposable
             if (holder == target) throw new ArgumentException($"{_file.PathOf(target)} cannot hang from itself or from what hangs from it");
         Rewrite(target, WithParent(target, parent));
         // Its place in the list only says which child comes before which, so it moves only when that is wrong.
-        if (SiblingBefore(target)?.Key == after) return;
+        if (IsBehind(target, after)) return;
         var (above, behind) = TakeOut(_file.IndexOf(target));
         _moved.Add(target);
         PutIn(PlaceBehind(parent, after), target, above, behind);
@@ -176,6 +182,7 @@ public sealed partial class SceneEdit : IDisposable
     public void TakeOver(SceneFile version)
     {
         ThrowIfOver();
+        _writtenTwice = null;
         _listBefore ??= [.. _file.Entities];
         var here = _file.Entities.ToDictionary(entity => entity.Key);
         for (var index = _file.Entities.Count - 1; index >= 0; index--) _file.TakeOut(index);
@@ -333,15 +340,12 @@ public sealed partial class SceneEdit : IDisposable
 
     private static byte[] Quoted(Guid uuid) => Encoding.UTF8.GetBytes($"\"{uuid}\"");
 
-    private SceneEntity? SiblingBefore(SceneEntity entity)
+    /// <summary>Whether an entity is the next child behind a sibling, or the first where that is null.</summary>
+    private bool IsBehind(SceneEntity entity, Guid? after)
     {
-        SceneEntity? before = null;
-        foreach (var each in _file.Entities)
-        {
-            if (each == entity) break;
-            if (each.Parent == entity.Parent) before = each;
-        }
-        return before;
+        for (var place = after is { } sibling ? _file.IndexOf(_file.Find(sibling)!) + 1 : 0; place < _file.Entities.Count; place++)
+            if (_file.Entities[place].Parent == entity.Parent) return _file.Entities[place] == entity;
+        return false;
     }
 
     /// <summary>The place in the list behind a sibling and what hangs from it, or before the first sibling when
