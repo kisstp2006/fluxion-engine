@@ -39,6 +39,24 @@ static class StreamedPictures
             $"{path}: a picture near is made finer within the budget ({near})");
         var differing = Pictures.Differing(picture, whole);
         check(Limit.AtMost(differing, SameDrawing), $"{path}: a streamed picture near is drawn as the whole one ({differing} pixels differ)");
+        Slanted(graphics, files, path, check);
+    }
+
+    /// <summary>A road to the horizon, whose lines the highest anisotropy keeps apart far off: no level it reads there is left out.</summary>
+    private static void Slanted(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int MostAnisotropy = 16;
+        byte[] Road(long budget)
+        {
+            using var stage = Staged(graphics, files, path, budget);
+            stage.Renderer.Anisotropy = MostAnisotropy;
+            foreach (var chunk in stage.World.Entities.Query<Transform3D, MeshInstance3D>()) chunk.Column<Transform3D>(0)[0].Scale = new Vector3(5, 0.5f, 100);
+            stage.Camera.Get<Transform3D>().Value.Position = new Vector3(0, 1.5f, 95);
+            return stage.Draw(Settling);
+        }
+        var (streamed, whole) = (Road(Budget * 2), Road(0));
+        var differing = Pictures.Differing(streamed, whole);
+        check(Limit.AtMost(differing, SameDrawing), $"{path}: a streamed picture on a road is as sharp as the whole one ({differing} pixels differ)");
     }
 
     /// <summary>A board with a checked picture of 1024 texels a side, its levels streamed within
