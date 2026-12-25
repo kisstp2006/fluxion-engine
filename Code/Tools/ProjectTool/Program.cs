@@ -18,7 +18,7 @@ using Fluxion.ProjectTool;
 
 const string RunUsage = "fluxion run [<folder>] [-- <the game's arguments>]";
 const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       " + RunUsage + "\n       " + DescribeCommand.Usage + "\n       " + SceneCommand.Usage + "\n       " + ExportCommand.Usage + "\n       " + IdeCommand.Usage
-    + "\n       fluxion plugin card <dll> [--out <file>] | fluxion plugin why <folder>";
+    + "\n       fluxion plugin card <dll> [--out <file>] | fluxion plugin why <folder> | fluxion plugin look <folder>";
 
 if (args is ["--help" or "-h" or "help"])
 {
