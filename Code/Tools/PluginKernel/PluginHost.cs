@@ -262,7 +262,10 @@ public sealed partial class PluginHost : IDisposable
         while (_unsettled)
         {
             _unsettled = false;
+            var before = Order.Started;
             Order = Solve();
+            // Words stand in the folders of plugins: a row that is only added while running brings none.
+            if (_again.Count > 0 || !before.SequenceEqual(Order.Started, ReferenceEqualityComparer.Instance)) _words = null;
             RowsChanged();
             foreach (var (id, _) in _lacking.Where(lack => IsGiven(lack.Value)).ToArray())
                 _unsettled = _lacking.Remove(id);
@@ -272,6 +275,13 @@ public sealed partial class PluginHost : IDisposable
             foreach (var card in Order.Started) Running(card.Id);
         }
     }
+
+    /// <summary>Does several things, as adding some rows, and sees once to all that they change.</summary>
+    public void Together(Action act) => InTurn(() =>
+    {
+        act();
+        return 0;
+    });
 
     private PluginOrder Solve()
     {
@@ -297,7 +307,7 @@ public sealed partial class PluginHost : IDisposable
 
     private bool RowsChanged()
     {
-        (_rows, _words) = (null, null);
+        _rows = null;
         return _changed = true;
     }
 
