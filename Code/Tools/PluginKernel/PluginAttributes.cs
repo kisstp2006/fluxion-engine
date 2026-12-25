@@ -82,6 +82,14 @@ public abstract class RowAttribute(string id) : Attribute
     /// <summary>What a kind is called on the cards: its class's name without "Attribute", begun small.</summary>
     internal static string KindOf(string className) => Names.StartSmall(className.EndsWith(nameof(Attribute), StringComparison.Ordinal)
         ? className[..^nameof(Attribute).Length] : className);
+
+    internal static string KindOf<TKind>() where TKind : RowAttribute => Known<TKind>.Kind;
+
+    /// <summary>The kind of an attribute's class, worked out once.</summary>
+    private static class Known<TKind> where TKind : RowAttribute
+    {
+        public static readonly string Kind = KindOf(typeof(TKind).Name);
+    }
 }
 
 /// <summary>Marks an object that a plugin shares with all others. It is made when it is first asked for, and asked for by

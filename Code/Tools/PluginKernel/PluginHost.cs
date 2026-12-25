@@ -37,8 +37,9 @@ public sealed partial class PluginHost : IDisposable
     private readonly HashSet<string> _again = [];
     private readonly Lock _turn = new();
     private PluginChoices _choices;
-    private RowTable? _rows;
-    private Words? _words;
+    /// <summary>Neither is ever changed, only put in place of another: whoever finds one there reads it without a turn.</summary>
+    private volatile RowTable? _rows;
+    private volatile Words? _words;
     private int _depth;
     private bool _unsettled = true, _changed, _handedOn;
 
@@ -76,12 +77,12 @@ public sealed partial class PluginHost : IDisposable
     }
 
     /// <summary>The words of the plugins that are on, in the language asked for.</summary>
-    public Words Words => InTurn(() =>
+    public Words Words => _words ?? InTurn(() =>
     {
-        if (_words is not null) return _words;
-        _words = Words.Of(Order, _options.Language, _options.UsersWords);
-        foreach (var problem in _words.Problems) NoteOnce(problem.PluginId, problem.Doing, problem.Fault);
-        return _words;
+        if (_words is { } known) return known;
+        var words = _words = Words.Of(Order, _options.Language, _options.UsersWords);
+        foreach (var problem in words.Problems) NoteOnce(problem.PluginId, problem.Doing, problem.Fault);
+        return words;
     });
 
     /// <summary>The program's own way to what the plugins give.</summary>
@@ -147,9 +148,10 @@ public sealed partial class PluginHost : IDisposable
 
     // What the scopes hand on.
 
-    internal IEnumerable<PluginRow> Rows(PluginScope asking, string kind) => InTurn(() => (PluginRow[])[.. Table.OfKind(kind)], asking);
+    // Windows ask for both many times in each frame.
+    internal IEnumerable<PluginRow> Rows(PluginScope asking, string kind) => _rows is { } rows ? rows.OfKind(kind) : InTurn(() => Table.OfKind(kind), asking);
 
-    internal PluginRow? FindRow(PluginScope asking, string id) => InTurn(() => Table.Find(id), asking);
+    internal PluginRow? FindRow(PluginScope asking, string id) => _rows is { } rows ? rows.Find(id) : InTurn(() => Table.Find(id), asking);
 
     internal object? Make(PluginScope asking, PluginRow row, Type wanted) =>
         InTurn(() => Table.Find(row.Card.Id) is { } found ? Built(asking, found, wanted) : null, asking);
