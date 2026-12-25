@@ -50,6 +50,13 @@ static class FramesOnTheirFeet
                 check(Vector2.Distance(stands, new(100, 50)) < Near, $"frame {frame} stands where the figure is{(flipped ? ", mirrored too" : "")}: {stands}");
             }
 
+        using (var still = application.MakeStillWorld())
+        {
+            var resting = still.Spawn(Transform2D.At(0, 0), new Sprite2D(), new AnimatedSprite2D { SpriteFrames = id, Frame = 7 });
+            still.Look();
+            check(resting.Get<Sprite2D>().Value.Width == 20 && resting.Get<AnimatedSprite2D>().Value.Frame == 7, "a frame past the last shows the last where nothing runs, and is kept");
+        }
+
         // Read again: what plays it goes on with what is in the file by now, and a broken one leaves what was there.
         var held = graphics.Textures.Count;
         File.WriteAllText(file, TextOf("\"region\": [10, 4, 22, 12]"));

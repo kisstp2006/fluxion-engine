@@ -69,9 +69,9 @@ try
         var code = CodeDescription.Read(described);
         Check(code.Problems.Count == 0 && code.Parts.Where(part => part.Fault is null).SelectMany(part => part.Fields).All(field => field.Default is not null), "each part of " + starter.Id + " is described with its defaults");
         Check(code.Api.Contains("\"functions\""), "its scripting API");
-        var scene = Path.Combine(folder, ProjectTemplate.MainScenePath);
-        var faults = File.Exists(scene) ? SceneAndCode.Faults(scene, code) : [];
-        Check(faults.Count == 0, $"the scene of {starter.Id} fits its code: {string.Join("; ", faults)}");
+        var scenes = Path.GetDirectoryName(Path.Combine(folder, ProjectTemplate.MainScenePath))!;
+        var faults = Directory.Exists(scenes) ? SceneAndCode.Faults(scenes, code) : [];
+        Check(faults.Count == 0, $"the scenes of {starter.Id} fit its code: {string.Join("; ", faults)}");
         Said(starter.Id + " made, built, run and described");
     });
     Console.WriteLine($"Fluxion CLI: {checks} checks passed");

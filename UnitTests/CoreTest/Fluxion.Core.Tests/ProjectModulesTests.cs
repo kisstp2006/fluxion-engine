@@ -35,6 +35,12 @@ internal static partial class Program
             var now = File.ReadAllBytes(project);
             Check(Encoding.UTF8.GetString(now).StartsWith(mark + "<Project") && Encoding.UTF8.GetString(now).Split("<!-- ő > -->" + end).Length == Encoding.UTF8.GetString(before).Split("<!-- ő > -->" + end).Length, "comments and ends of lines stay");
             Check(ProjectModules.For(from, ["UI", "Physics2D"]).Files.Count == 0, "a second time there is nothing to do");
+            var less = ProjectModules.Without(from, "Physics2D", ["Renderer2D", "Physics2D", "UI"]);
+            Check(less.Plugins.SequenceEqual(["Physics2D"]) && less.Files is [{ Path: var changed }] && changed == project, "one plugin less is one line less: " + string.Join(' ', less.Plugins));
+            File.WriteAllBytes(project, less.Files[0].After);
+            Check(!File.ReadAllText(project).Contains("Physics2D") && ProjectModules.For(from, ["Renderer2D", "UI"]).Files.Count == 0 && ProjectModules.For(from, ["Physics2D"]).Files[0].After.Length == now.Length, "only its own line goes: " + File.ReadAllText(project));
+            Check(ProjectModules.Without(from, "Renderer2D", ["Renderer2D", "Physics2D", "UI"]).Plugins.SequenceEqual(["Renderer2D", "Physics2D"]), "what needs it goes too");
+            File.WriteAllBytes(project, now);
             Check(ProjectModules.For(from, ["Audio"]) is { Files: [{ Path: var one }, ..] } && one == project, "one more");
         }
 
@@ -43,6 +49,14 @@ internal static partial class Program
         var plugins = Path.Combine(own, ProjectTemplate.PluginsProject);
         File.WriteAllText(plugins, "<Project>\n  <ItemGroup Condition=\"false\" />\n</Project>\n");
         Check(Encoding.UTF8.GetString(ProjectModules.For(own, ["UI"]).Files[0].After) is var text && XElement.Parse(text).Elements("ItemGroup").ToArray() is [{ HasAttributes: false } first, _] && first.Elements().Count() == 1, "a group of its own: " + text);
+        // An element of several lines goes whole, and one that shares its line leaves the others.
+        foreach (var (written, left) in ((string, string)[])[
+            ("<Project>\n  <ItemGroup>\n    <ProjectReference Include=\"$(FluxionEngine)Code/EnginePlugins/UI/Fluxion.Interface.csproj\">\n      <!-- </ProjectReference> -->\n      <Private>true</Private>\n    </ProjectReference >\n    <None Include=\"a\" />\n  </ItemGroup>\n</Project>", "<Project>\n  <ItemGroup>\n    <None Include=\"a\" />\n  </ItemGroup>\n</Project>"),
+            ("<Project><ItemGroup><ProjectReference Include=\"$(FluxionEngine)Code\\EnginePlugins\\UI\\Fluxion.Interface.csproj\" /><None Include=\"a\" /></ItemGroup></Project>", "<Project><ItemGroup><None Include=\"a\" /></ItemGroup></Project>")])
+        {
+            File.WriteAllText(plugins, written);
+            Check(Encoding.UTF8.GetString(ProjectModules.Without(own, "UI", ["UI"]).Files[0].After) is var rest && rest == left, "without it: " + rest);
+        }
         File.WriteAllText(plugins, "<Project");
         Check(Throws<InvalidDataException>(() => ProjectModules.For(own, ["UI"])), "a project that cannot be read");
         Check(Throws<ArgumentException>(() => ProjectModules.For(own, ["Nowhere"])), "a plugin that the engine has not");
