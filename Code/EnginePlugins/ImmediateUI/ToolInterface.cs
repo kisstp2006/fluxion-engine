@@ -445,6 +445,7 @@ public sealed class ToolInterface : GameService
     {
         public override int Order => RenderOrder.Tools;
         public override bool CoversWindow => true;
+        public override bool MovesOnItsOwn => tools.Showing;
         public override void Render(GraphicsDevice graphics, in RenderTarget target) => tools.Render(target);
     }
 }

@@ -25,6 +25,7 @@ internal sealed class DiagnosticsLayer(GraphicsDevice graphics, ErrorDisplay err
 
     public override int Order => RenderOrder.Diagnostics;
     public override bool CoversWindow => true;
+    public override bool MovesOnItsOwn => ErrorDisplay.ShowErrors.Value && errors.MessageCount > 0;
 
     public override void Render(GraphicsDevice device, in RenderTarget target)
     {

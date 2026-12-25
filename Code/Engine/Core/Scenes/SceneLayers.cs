@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
+using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
@@ -25,10 +26,6 @@ namespace Fluxion.Core.Scenes;
 /// </code></summary>
 public sealed class SceneLayers : WorldModule
 {
-    private const double DefaultMakingMilliseconds = 2;
-    /// <summary>So many layers are read at a time: more would only wait for the same disk.</summary>
-    private const int MostReading = 4;
-
     private readonly List<(LoadedLayer Layer, SceneLoadOptions Options)> _layers = [];
     private readonly Dictionary<EntityId, LoadedLayer> _byEntity = [];
     private readonly Dictionary<(EntityId Owner, string? Component, Script? Script, string Key), SceneLink> _links = [];
@@ -43,8 +40,11 @@ public sealed class SceneLayers : WorldModule
     private Viewpoint2D _seen2D = null!;
 
     /// <summary>For how long each frame may take in what was read and make entities. At least one step is made, however short
-    /// it is.</summary>
-    public TimeSpan MakingTime { get; set; } = TimeSpan.FromMilliseconds(DefaultMakingMilliseconds);
+    /// it is. As the project says, until it is set.</summary>
+    public TimeSpan MakingTime { get; set; }
+
+    /// <summary>How many layers are read at a time: as the project says, until it is set.</summary>
+    public int ReadAtOnce { get; set; }
 
     /// <summary>Whether the cameras the world is seen through count as viewpoints.</summary>
     public bool FollowsCameras { get; set; } = true;
@@ -76,6 +76,8 @@ public sealed class SceneLayers : WorldModule
 
     protected override void Initialize()
     {
+        var settings = World.State?.Application.Settings<LoadingSettings>() ?? new LoadingSettings();
+        (MakingTime, ReadAtOnce) = (settings.LayerTime, settings.LayersReadAtOnce);
         _transforms = World.ModuleOrAdd<Transforms3D>();
         _seen3D = World.ModuleOrAdd<Viewpoint3D>();
         _seen2D = World.ModuleOrAdd<Viewpoint2D>();
@@ -299,7 +301,7 @@ public sealed class SceneLayers : WorldModule
         var wanted = _wanted.Where(static held => held.Layer.Entity.IsAlive).OrderBy(static held => held.Layer.Distance).ToList();
         var reading = wanted.Count(static held => held.Layer.State == LayerState.Reading);
         foreach (var (layer, options) in wanted)
-            if (layer.State == LayerState.Away && layer.Error is null && reading < MostReading)
+            if (layer.State == LayerState.Away && layer.Error is null && reading < Math.Max(ReadAtOnce, 1))
             {
                 layer.Files = options.Files is { } files ? new FilesOnTheirWay(SceneReader.LayerDocument(layer), files, options.Resources, options.Readiers, isLayer: true, leavesLayers: true) : null;
                 layer.State = LayerState.Reading;

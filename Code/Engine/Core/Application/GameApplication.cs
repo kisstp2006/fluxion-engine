@@ -50,8 +50,10 @@ public class GameApplication : IDisposable
         using var project = ReadProject(root, out var unreadable);
         var settings = project.Settings<ApplicationSettings>();
         var display = project.Settings<DisplaySettings>();
+        var loading = project.Settings<LoadingSettings>();
         var title = options.Title ?? (settings.Name.Length > 0 ? settings.Name : UntitledGame);
-        QuitOnClose = settings.QuitOnClose;
+        (QuitOnClose, RunsMinimized) = (settings.QuitOnClose, settings.RunsMinimized);
+        SceneReadyingTime = loading.SceneTime;
         MainScene = options.MainScene ?? project.MainScene;
         StartPlace = options.StartPlace;
         var input = project.Settings<InputSettings>();
@@ -64,7 +66,7 @@ public class GameApplication : IDisposable
             GraphicsDevice.VerticalSync.SetDefault(display.VsyncMode != VsyncMode.Disabled);
         }
         Files = new GameFiles(root, options.UserRoot ?? GameFiles.DefaultUserRoot(settings.UserFolder.Length > 0 ? settings.UserFolder : title), options.ProgramRoot, overlayRoot: options.OverlayRoot);
-        Resources = new ResourceManager(Files);
+        Resources = new ResourceManager(Files) { FinishBudget = loading.ResourceTime };
         _capturePath = options.CapturePath;
         if (options.StatsPath is not null) _stats = new FrameStats(options.StatsPath, _frameLimit ?? StatsFramesExpected);
         _supervised = options.Supervised || options.Supervisor is not null;
@@ -73,7 +75,7 @@ public class GameApplication : IDisposable
         {
             WorkInTurns.MayPause();
             if (options.Supervised) Supervise();
-            if (options.Supervisor is { } supervisor) Log.AddWriter(_supervisor = new SupervisorLink(supervisor, _commands.Enqueue, SupervisorGone));
+            if (options.Supervisor is { } supervisor) Log.AddWriter(_supervisor = new SupervisorLink(supervisor, Hear, SupervisorGone));
             SettingsProblems = IsGuest ? [] : [.. CVars.LoadFrom(Files), .. Input.Actions.Player.LoadFrom(Files)];
             // Before the settings are noted as loaded, so this run's choice is not saved as the player's.
             if (options.VerticalSync is { } waits) GraphicsDevice.VerticalSync.Value = waits;
@@ -81,7 +83,7 @@ public class GameApplication : IDisposable
             _bindingsAsLoaded = Input.Actions.Player.Write();
             if (!IsGuest) ConsoleWindow.Start(options.ShowConsole);
             if (_supervisor is { } joined) ConsoleWindow.Echo((level, line) => joined.Write(new LogEntry(level, line, 0)));
-            if (options.LogToFile ?? (options.Backend != Backend.None && !IsGuest && _frameLimit is null && _capturePath is null)) StartLogFile();
+            if (options.LogToFile ?? (options.Backend != Backend.None && !IsGuest && _frameLimit is null && _capturePath is null)) StartLogFile(settings.LogsKept);
             Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
             Log.AddWriter(Errors);
             Log.Info($"Fluxion {EngineVersion} on {RuntimeInformation.OSDescription}, {RuntimeInformation.FrameworkDescription}");
@@ -99,7 +101,7 @@ public class GameApplication : IDisposable
                     Title = title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
                     Decorated = !display.Borderless, Maximized = display.Mode == WindowMode.Maximized, Visible = false,
                 };
-                using (Log.Group("Graphics device")) (Window, Graphics) = OpenWindow(asked, backend, options.CapturePath is not null);
+                using (Log.Group("Graphics device")) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, options.CapturePath is not null);
                 ShowWindow(Window.Value, Graphics, settings, display);
             }
             else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
@@ -112,6 +114,7 @@ public class GameApplication : IDisposable
             {
                 Graphics.Stretch = display.Stretch;
                 Graphics.ClearColor = rendering.ClearColor;
+                Graphics.BarColor = display.BarColor;
                 Graphics.WaitingMode = display.VsyncMode switch
                 {
                     VsyncMode.Adaptive => Fluxion.Rhi.PresentMode.Adaptive, VsyncMode.Mailbox => Fluxion.Rhi.PresentMode.Mailbox, _ => Fluxion.Rhi.PresentMode.Enabled,
@@ -246,7 +249,7 @@ public class GameApplication : IDisposable
 
     /// <summary>The window, still hidden, and what draws into it: with the backend asked for, or the first of the others that
     /// opens. Each has a window of its own, as an OpenGL one is made with its context.</summary>
-    private (Window, GraphicsDevice) OpenWindow(WindowOptions options, Fluxion.Rhi.Backend asked, bool capture)
+    private (Window, GraphicsDevice) OpenWindow(WindowOptions options, Fluxion.Rhi.Backend asked, Fluxion.Rhi.Adapter adapter, bool capture)
     {
         var onlyAsked = capture || asked == Fluxion.Rhi.Backend.None;
         Exception? first = null;
@@ -262,7 +265,7 @@ public class GameApplication : IDisposable
                 var (width, height) = made.FramebufferSize;
                 return (made, drawsThroughGl
                     ? GraphicsDevice.ForGlWindow(made, width, height, backend, capture)
-                    : GraphicsDevice.ForWindow((nint)made.NativeHandle, width, height, backend, capture));
+                    : GraphicsDevice.ForWindow((nint)made.NativeHandle, width, height, backend, capture, adapter));
             }
             catch (Exception failure)
             {
@@ -275,11 +278,11 @@ public class GameApplication : IDisposable
         throw new InvalidOperationException("Nothing this computer has can draw into the game's window: the log says why of each.", first);
     }
 
-    private void StartLogFile()
+    private void StartLogFile(int runsKept)
     {
         try
         {
-            Log.AddWriter(_logFile = new FileLogWriter(Path.Combine(Files.UserRoot, LogFolder)));
+            Log.AddWriter(_logFile = new FileLogWriter(Path.Combine(Files.UserRoot, LogFolder), runsKept));
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
@@ -379,6 +382,10 @@ public class GameApplication : IDisposable
     /// renderers add themselves.</summary>
     public List<Scenes.ISceneReadier> SceneReadiers { get; } = [];
 
+    /// <summary>How long each frame may take in what has been read of scenes on their way and make their entities, for all of them: longer
+    /// opens a scene sooner, and shorter draws the loading screen more often. As the project says, until it is set.</summary>
+    public TimeSpan SceneReadyingTime { get; set; }
+
     /// <summary>What says how much memory it holds: the renderers and other plugins' services add themselves.</summary>
     public List<IMemoryHolder> MemoryHolders { get; } = [];
 
@@ -405,7 +412,7 @@ public class GameApplication : IDisposable
     private void UpdatePreloads()
     {
         if (_preloads.Count == 0) return;
-        var each = Scenes.SceneLoading.ReadyingTime / _preloads.Count;
+        var each = SceneReadyingTime / _preloads.Count;
         foreach (var preload in _preloads) preload.Update(SceneReadiers, each);
         _preloads.RemoveAll(static preload => preload.Finished);
     }
@@ -523,15 +530,36 @@ public class GameApplication : IDisposable
         new Thread(() =>
         {
             using var input = new StreamReader(System.Console.OpenStandardInput());
-            while (input.ReadLine() is { } line) _commands.Enqueue(line);
+            while (input.ReadLine() is { } line) Hear(line);
         }) { IsBackground = true, Name = "commands from the input" }.Start();
     }
 
     /// <summary>The game plays on, and not held still by a program that can no longer let it go.</summary>
     private void SupervisorGone()
     {
-        _commands.Enqueue("game.pause off");
+        Hear("game.pause off");
         Log.Info("The program that joined the game is gone: the game plays on alone.");
+    }
+
+    /// <summary>Takes a command of another program's, from a thread of its own, for the next frame, which it wakes the game for.</summary>
+    private void Hear(string command)
+    {
+        _commands.Enqueue(command);
+        lock (_waking)
+            if (_waits) Context.Post();
+    }
+
+    /// <summary>Guards <see cref="_waits"/>: only a game that waits is woken, never one whose window system is gone.</summary>
+    private readonly Lock _waking = new();
+    private bool _waits;
+
+    /// <summary>Waits for the window's events or a command of another program's, at most <paramref name="milliseconds"/>.</summary>
+    private void WaitForEvents(int milliseconds)
+    {
+        lock (_waking) _waits = true;
+        if (_commands.IsEmpty) Context.PumpWait(milliseconds);
+        else Context.Pump();
+        lock (_waking) _waits = false;
     }
 
     private readonly bool _makesAhead;
@@ -564,7 +592,25 @@ public class GameApplication : IDisposable
     private long _frameStarted;
     private readonly FramePacer _pacer = new();
     private long _frameDue;
-    private const int MinimizedWaitMilliseconds = 100;
+    /// <summary>The longest a game that is minimised or held still waits for an event before it looks after itself.</summary>
+    private const int LongestWaitMilliseconds = 100;
+
+    /// <summary>Whether a minimised game goes on at its pace: as the project says, until it is set. Without it, it runs a few times a
+    /// second.</summary>
+    public bool RunsMinimized { get; set; }
+
+    /// <summary>For how many frames a game held still is drawn on after the last thing that could change its picture: what is smoothed over
+    /// frames comes to rest in them.</summary>
+    private const int FramesToRest = 120;
+    private int _framesHeld;
+
+    /// <summary>Draws a game held still again until its picture has come to rest: for what changes the picture from outside, as events and
+    /// commands do by themselves.</summary>
+    public void DrawAgain() => _framesHeld = 0;
+
+    /// <summary>Whether the picture of a game held still has come to rest and stays as it is. One in a headset is drawn on, as the head
+    /// moves, and one in another program's window, which may change it at any time.</summary>
+    private bool PictureRests => IsHeld && _framesHeld >= FramesToRest && !IsGuest && Graphics is not { PacedElsewhere: true } and not { Flat: not null };
 
     /// <summary>The state does not run, whatever it is, and the last picture stays: how the program that plays the game pauses
     /// it. A game that pauses itself uses <see cref="GameWorld.Paused"/>.</summary>
@@ -576,6 +622,7 @@ public class GameApplication : IDisposable
             // The time it was held is not a frame.
             if (field && !value) State?.WorldIfActive?.Time.Restart();
             field = value;
+            DrawAgain();
         }
     }
 
@@ -597,11 +644,16 @@ public class GameApplication : IDisposable
         _frameStarted = now;
         FrameCount++;
         FrameStarting?.Invoke();
-        while (_commands.TryDequeue(out var command)) Console.Execute(command);
+        while (_commands.TryDequeue(out var command))
+        {
+            Console.Execute(command);
+            DrawAgain();
+        }
         Input.BeginFrame();
-        // A minimised game wakes for the window's events, or a few times a second to carry on; one paced elsewhere
-        // keeps that pace.
-        if (Window?.IsIconified == true && Graphics?.PacedElsewhere != true) Context.PumpWait(MinimizedWaitMilliseconds);
+        // A minimised game wakes for the window's events, or a few times a second to carry on, and so does one held still whose
+        // picture stays; one paced elsewhere keeps that pace.
+        var minimized = Window?.IsIconified == true && Graphics?.PacedElsewhere != true;
+        if (Window is not null && RunsFreely && (minimized && !RunsMinimized || PictureRests)) WaitForEvents(LongestWaitMilliseconds);
         else Context.Pump();
         FitPointer();
         while (Context.Poll(out var happened))
@@ -612,6 +664,7 @@ public class GameApplication : IDisposable
         while (_sent.TryDequeue(out var sent)) HandleEvent(sent);
         Input.Gamepads.Read(Context.Gamepads);
         if (QuitRequested) return false;
+        if (Resources.IsChanging) DrawAgain();
         Resources.Update();
         UpdatePreloads();
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -620,13 +673,15 @@ public class GameApplication : IDisposable
         else if (_runsOne)
         {
             _runsOne = false;
+            DrawAgain();
             State?.WorldIfActive?.Time.StepOnce();
             State?.Update();
         }
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         // A minimised window is not drawn into, though a headset still shows the flat layers.
         var windowShown = Window?.IsIconified != true;
-        if (Graphics is not null && (windowShown || Graphics.Flat is not null)) Graphics.DrawFrame(windowShown);
+        if (Graphics is not null && (windowShown || Graphics.Flat is not null) && (!PictureRests || Graphics.MovesOnItsOwn)) Graphics.DrawFrame(windowShown);
+        if (IsHeld) _framesHeld++;
         FrameDrawn?.Invoke();
         // Once nothing draws the world that is left.
         if (_moves) SetState(_next);
@@ -639,13 +694,21 @@ public class GameApplication : IDisposable
         // A run of a set number of frames, or a capture, goes as fast as it can, and one paced elsewhere at that pace.
         // Each frame is due a frame after the last was due, not after it ended, so the timer's lateness does not add
         // up; one that fell behind starts the count again.
-        if (FramePacer.FrameTicks is > 0 and var least && _frameLimit is null && _capturePath is null && Graphics?.PacedElsewhere != true)
+        // A minimised game that runs on has no screen to wait for.
+        var least = FramePacer.FrameTicks > 0 || !minimized || !RunsMinimized ? FramePacer.FrameTicks : MinimizedFrameTicks;
+        if (least > 0 && RunsFreely && Graphics?.PacedElsewhere != true)
         {
             _frameDue = Math.Max(_frameDue + least, now);
             _pacer.WaitUntil(_frameDue);
         }
         return !QuitRequested;
     }
+
+    /// <summary>Whether it runs for a player: not for a set number of frames or for a picture, which go as fast as they can.</summary>
+    private bool RunsFreely => _frameLimit is null && _capturePath is null;
+
+    /// <summary>A minimised game that runs on takes a frame for each fixed step.</summary>
+    private long MinimizedFrameTicks => (long)((State?.WorldIfActive?.Time.FixedDelta ?? FrameTime.DefaultFixedDelta) * System.Diagnostics.Stopwatch.Frequency);
 
     private static float Milliseconds(long from, long to) =>
         (float)System.Diagnostics.Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;
@@ -702,6 +765,8 @@ public class GameApplication : IDisposable
     {
         const uint ProcessWide = 0;
         if (happened.Window != ProcessWide && happened.Window != Window?.Id) return;
+        // A pointer that only passes over a game held still changes nothing in it.
+        if (happened.Kind is not (EventKind.Cursor or EventKind.CursorEnter)) DrawAgain();
         if (happened.Kind == EventKind.FramebufferResize)
         {
             Graphics?.Resize(happened.Size.Width, happened.Size.Height);
