@@ -158,12 +158,19 @@ public sealed partial class EntityTree
     /// down: a family's members before their children, in the tree's order. The whole world for none.</summary>
     public EntityId FindIn(EntityId root, string name)
     {
-        foreach (var child in ChildrenOf(root))
-            if (NameOf(child.Id) == name) return child.Id;
-        foreach (var child in ChildrenOf(root))
+        _lookingIn.Clear();
+        _lookingIn.Add(root);
+        while (_lookingIn.Count > 0)
         {
-            var found = FindIn(child.Id, name);
-            if (!found.IsNone) return found;
+            var parent = _lookingIn[^1];
+            _lookingIn.RemoveAt(_lookingIn.Count - 1);
+            var first = _lookingIn.Count;
+            foreach (var child in ChildrenOf(parent))
+            {
+                if (NameOf(child.Id) == name) return child.Id;
+                _lookingIn.Add(child.Id);
+            }
+            _lookingIn.Reverse(first, _lookingIn.Count - first);
         }
         return default;
     }

@@ -113,13 +113,10 @@ public sealed partial class PhysicsWorld3D
     private EntityId OwnerOf(EntityId entity)
     {
         if (Owns(entity)) return entity;
-        var above = _tree.ParentOf(entity);
-        for (var depth = 0; !above.IsNone; depth++)
+        for (var above = _tree.ParentOf(entity); !above.IsNone; above = _tree.ParentOf(above))
         {
-            if (depth == Transform3D.MaxDepth) return EntityId.None;
             if (!_entities.Has<Transform3D>(above)) return _entities.IsAlive(above) ? entity : EntityId.None;
             if (Owns(above)) return above;
-            above = _tree.ParentOf(above);
         }
         return entity;
     }
@@ -144,13 +141,18 @@ public sealed partial class PhysicsWorld3D
         {
             // The links between the body's entity and the collider's, composed from the body down: the same numbers
             // every time the body moves.
-            Span<Transform3D> chain = stackalloc Transform3D[Transform3D.MaxDepth];
+            Span<Transform3D> chain = stackalloc Transform3D[UsualLinks];
             var depth = 0;
             var at = entity;
             var link = place;
             while (true)
             {
-                if (depth == chain.Length) return false;
+                if (depth == chain.Length)
+                {
+                    if (!TryFrameLong(frame, chain, at, owner, out frame)) return false;
+                    depth = 0;
+                    break;
+                }
                 chain[depth++] = link;
                 var above = _tree.ParentOf(at);
                 if (above == owner) break;
@@ -166,6 +168,26 @@ public sealed partial class PhysicsWorld3D
         var stamp = 0UL;
         if (collider.Shape is ColliderShape3D.Convex or ColliderShape3D.Mesh && _collisionMeshes.TryGet(collider.Mesh, out var mesh)) stamp = mesh.Stamp;
         inputs = new Inputs { Collider = shaped, Place = frame, Stamp = stamp };
+        return true;
+    }
+
+    /// <summary>What the links up to <paramref name="owner"/> come to in its <paramref name="frame"/>, for a chain of any length:
+    /// on from its <paramref name="first"/> links, which end below <paramref name="at"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryFrameLong(in Transform3D frame, ReadOnlySpan<Transform3D> first, EntityId at, EntityId owner, out Transform3D composed)
+    {
+        composed = frame;
+        if (_longChain.Length <= first.Length) _longChain = new Transform3D[2 * first.Length];
+        first.CopyTo(_longChain);
+        var depth = first.Length;
+        for (; at != owner; at = _tree.ParentOf(at))
+        {
+            ref var link = ref _entities.Find<Transform3D>(at, _transformId);
+            if (Unsafe.IsNullRef(ref link)) return false;
+            if (depth == _longChain.Length) Array.Resize(ref _longChain, 2 * depth);
+            _longChain[depth++] = link;
+        }
+        while (depth > 0) composed = Transform3D.Compose(composed, _longChain[--depth]);
         return true;
     }
 

@@ -355,6 +355,23 @@ Entity Level(GameWorld world)
     return region;
 }
 
+// What hangs from a region, or from what moves, however deep.
+{
+    using var application = Make();
+    var world = Fresh(application);
+    var region = world.Spawn(new Transform3D(), new NavigationRegion3D());
+    var cart = world.Spawn(new Transform3D(), new RigidBody3D());
+    var (inRegion, onCart) = (region, cart);
+    for (var link = 0; link < 100; link++)
+    {
+        inRegion = Under(inRegion, world.Spawn(new Transform3D()));
+        onCart = Under(onCart, world.Spawn(new Transform3D()));
+    }
+    Check(NavigationGeometry3D.InScope(world.Tree, inRegion.Id, region.Id, NavigationScope3D.Children) && !NavigationGeometry3D.InScope(world.Tree, onCart.Id, region.Id, NavigationScope3D.Children),
+          "a floor a hundred links under a region is baked with it");
+    Check(NavigationGeometry3D.Moves(world, onCart.Id) && !NavigationGeometry3D.Moves(world, inRegion.Id), "and what is so deep on a cart moves with it");
+}
+
 Entity Walker(GameWorld world, Vector3 at, NavigationAgent3D agent) =>
     world.Spawn(Transform3D.At(at.X, at.Y + 0.9f, at.Z), new CharacterBody3D(), Collider3D.Capsule(0.4f, 1.8f), agent);
 
