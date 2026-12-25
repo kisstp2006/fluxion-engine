@@ -430,6 +430,7 @@ internal static partial class Program
         ScriptsMadeOtherwise();
         ScriptsOnInstances();
         EveryComponentByName();
+        WhatAWorldHas();
         OneFieldGiven();
         OneSwitch();
         FormerNamesRead();

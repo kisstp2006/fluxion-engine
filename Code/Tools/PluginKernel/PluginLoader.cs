@@ -10,9 +10,10 @@ namespace Fluxion.Plugins.Kernel;
 /// plugins stay until the program ends.</param>
 internal sealed class PluginCode(PluginCard card, bool reloadable) : AssemblyLoadContext(card.Id, reloadable)
 {
+    private static string[] ProgramFiles => ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+
     /// <summary>What the program brings: never loaded again from a plugin's folder, or its classes would be there twice.</summary>
-    private static readonly HashSet<string> OfProgram = [.. ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
-        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Select(Path.GetFileNameWithoutExtension).OfType<string>()];
+    private static readonly HashSet<string> OfProgram = [.. ProgramFiles.Select(Path.GetFileNameWithoutExtension).OfType<string>()];
 
     private readonly Lock _loading = new();
     private readonly bool _fromMemory = card.Place is { FromSource: true };
@@ -29,8 +30,22 @@ internal sealed class PluginCode(PluginCard card, bool reloadable) : AssemblyLoa
     /// <summary>Names the code of the plugins this one is built on, whose classes it uses, as it is started.</summary>
     public void BuildOn(IReadOnlyList<PluginCode> others) => (_builtOn, LoadFault) = (others, null);
 
+    /// <summary>The DLLs that lie in the program's own folder, without those of .NET.</summary>
+    public static IEnumerable<string> FilesOfProgram => ProgramFiles.Where(file => file.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>A class of the plugin by its full name, or null.</summary>
     public Type? Find(string name) => Assembly.GetType(name);
+
+    /// <summary>Loads the DLL and those it uses, on any thread: whoever asks for the plugin meanwhile waits for no more than what is left of it.</summary>
+    public void LoadAhead()
+    {
+        try
+        {
+            foreach (var used in Assembly.GetReferencedAssemblies()) LoadFromAssemblyName(used);
+        }
+        // Who needs it meets the same fault, and it is told of then.
+        catch (Exception fault) when (fault is IOException or BadImageFormatException) { }
+    }
 
     /// <summary>Has the code go from memory once nothing holds it. .NET holds this object until then, so it may hold none of
     /// the code itself.</summary>
@@ -40,7 +55,7 @@ internal sealed class PluginCode(PluginCard card, bool reloadable) : AssemblyLoa
         Unload();
     }
 
-    private string Dll => Path.Combine(card.Folder, card.Dll!);
+    public string Dll => Path.Combine(card.Folder, card.Dll!);
 
     private Assembly Assembly
     {

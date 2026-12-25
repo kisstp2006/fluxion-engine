@@ -420,6 +420,10 @@ static class HostTests
         PluginHostOptions options = new() { Folders = [new(installed, FromSource: false, Ours: false)], Choices = new() { EditorApi = new(1, 4, 0) } };
         using (var host = PluginHost.Start(options))
         {
+            static bool IsLoaded() => System.Runtime.Loader.AssemblyLoadContext.All.Any(code => code.Name == "acme.named" && code.Assemblies.Any());
+            check.That(!IsLoaded(), "a DLL is loaded when it is asked for");
+            host.LoadAhead().GetAwaiter().GetResult();
+            check.That(IsLoaded(), "or ahead of that, beside the window");
             check.Same(Draw(host, "acme.named.name"), "1.10.0", "the newest version that this program can serve");
             check.Same(CodeFile(host), Path.Combine(installed, "1.10.0", "Named", "Named.dll"), "it is loaded from its file, so that Windows' own checks hold and code compiled ahead of time is used");
             host.Reload("acme.named");
