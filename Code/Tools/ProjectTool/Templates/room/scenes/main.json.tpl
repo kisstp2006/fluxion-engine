@@ -13,7 +13,7 @@
       "name": "Sun",
       "Transform3D": { "position": { "x": -6, "y": 8, "z": -12 }, "rotation": { "x": 0.05648, "y": 0.94349, "z": 0.22651, "w": -0.23524 } },
       "DirectionalLight3D": { "color": { "r": 1, "g": 0.9, "b": 0.76, "a": 1 }, "illuminance": 3000, "body": "sun" },
-      "Shadow3D": { "cascades": 3, "max_distance": 14, "blur": 1.5, "contact_length": 0 }
+      "Shadow3D": { "cascades": 4, "max_distance": 14, "blur": 1.5, "contact_length": 0 }
     },
     {
       "uuid": "605b297b-0d55-4c7a-a9fe-cb625f579dc2",
