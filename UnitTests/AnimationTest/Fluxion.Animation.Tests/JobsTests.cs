@@ -71,7 +71,8 @@ internal static class JobsTests
         ThreadPool.GetMinThreads(out var leastWorkers, out var leastPorts);
         ThreadPool.GetMaxThreads(out var mostWorkers, out var mostPorts);
         var processors = Environment.ProcessorCount;
-        using var release = new ManualResetEventSlim(false);
+        // Not disposed of here: a thread of a busy computer may look at it only after this test is over.
+        var release = new ManualResetEventSlim(false);
         using var taken = new CountdownEvent(processors);
         // No more threads than there are, and all of them held.
         Check(ThreadPool.SetMinThreads(processors, leastPorts) && ThreadPool.SetMaxThreads(processors, mostPorts), "the pool is made as small as the processor");
