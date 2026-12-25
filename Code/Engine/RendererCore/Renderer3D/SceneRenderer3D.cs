@@ -83,8 +83,6 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const uint SubsurfaceTileSide = 8, SubsurfaceDrawWords = 4;
     private const uint DepthBins = 512, TilePixels = 16, LightsPerTileTexel = 64, LocalCellPixels = 32, LocalDepth = 16, HistogramBins = 256;
     private const uint ImageGroup = 8, HistogramGroup = 16, LocalBlurGroup = 4;
-    /// <summary>How much FSR sharpens what it gathers, from 0 to 1.</summary>
-    private const float FsrSharpness = 0.2f;
     /// <summary>The pixels across and down each thread of the histogram counts.</summary>
     private const uint HistogramPixels = 2;
     /// <summary>The stops local exposure's grid spans, from 2^-12 of the exposed light up.</summary>
@@ -175,14 +173,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly ToonRenderer3D _toon;
     /// <summary>Whether the frame's light is written in place by a compute pass too (line art), once a material is toon.</summary>
     private bool _lightStorage;
-    /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
-    /// is drawn after to read what is behind it from.</summary>
     /// <summary>What the effects work in, each there while its effect is on: the frames temporal antialiasing gathers, FSR's motion and
     /// light, the light scattered under surfaces, the weighted transparent surfaces' light and what shows through them, and the levels of the
     /// light that refraction and the screen's light read.</summary>
     private readonly WorkTextures _gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures;
     /// <summary>The frame's light as line art and depth of field write it in place, made beside the frames before it takes the other's place.</summary>
     private readonly WorkTextures _writableLight;
+    /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
+    /// is drawn after to read what is behind it from.</summary>
     private Texture _colourPyramid;
     /// <summary>The surfaces the shading pass hands the next frame's screen reflections: their roughness.</summary>
     private Texture _surfaces;
@@ -473,7 +471,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
             GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
         };
-        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas, secondEye ? owner!._shadows : null);
+        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, QualityPreset3D.Default.ShadowAtlasSize, secondEye ? owner!._shadows : null);
+        Use(QualityPreset3D.Default);
         _lens = new LensMask3D(_device, _shaders);
         _lensEffects = new LensRenderer3D(_device);
         // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.

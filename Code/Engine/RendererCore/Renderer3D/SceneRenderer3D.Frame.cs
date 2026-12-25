@@ -153,7 +153,7 @@ public sealed partial class SceneRenderer3D
         // Frames are gathered once there is what to gather them in. The world is drawn smaller and upscaled where they are and the scale asks.
         var gathers = lens.Jitter && TemporalAntialiasing && ShowsLight;
         lens.Jitter &= HoldHistory(gathers, MakesNow) || !gathers;
-        SizeTo(_target.Width, _target.Height, frame.Capturing is null && gathers && lens.Jitter && _renderScale < 1);
+        SizeTo(_target.Width, _target.Height, frame.Capturing is null && gathers && lens.Jitter && RenderScale < 1);
         if (_owner is null) Materials.MipBias = _upscaled ? MathF.Log2((float)_width / _outWidth) : 0;
         // Only gathering needs the jitter; the longer the cycle, the more of each picture pixel's places the drawn
         // world's samples fall on (FSR's eight times the square of the upscale).

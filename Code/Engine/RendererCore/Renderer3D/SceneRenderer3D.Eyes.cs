@@ -168,7 +168,7 @@ public sealed partial class SceneRenderer3D
         var scene = World is { } world && world.TryGetModule<Scene3D>(out var found) ? found : null;
         // An eye's frames are always jittered, so they are upscaled wherever the antialiasing gathers them.
         var gathers = HoldHistory(TemporalAntialiasing && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None, now);
-        SizeTo(eye.Width, eye.Height, gathers && _renderScale < 1);
+        SizeTo(eye.Width, eye.Height, gathers && RenderScale < 1);
     }
 
     /// <summary>Sizes the frame for a picture <paramref name="outWidth"/> by <paramref name="outHeight"/>, the world drawn
@@ -177,7 +177,7 @@ public sealed partial class SceneRenderer3D
     {
         _upscaled = upscaled;
         var (width, height) = upscaled
-            ? ((uint)Math.Max(MathF.Round(outWidth * _renderScale), 1), (uint)Math.Max(MathF.Round(outHeight * _renderScale), 1))
+            ? ((uint)Math.Max(MathF.Round(outWidth * RenderScale), 1), (uint)Math.Max(MathF.Round(outHeight * RenderScale), 1))
             : (outWidth, outHeight);
         if (width != _width || height != _height || outWidth != _outWidth || outHeight != _outHeight)
             Resize(width, height, outWidth, outHeight);
@@ -219,23 +219,13 @@ public sealed partial class SceneRenderer3D
         (_exposureState, _exposedByOwner) = (owner._exposureState, true);
     }
 
-    /// <summary>Gives <paramref name="other"/>, a second eye or a render view, what <see cref="Use"/> sets, but for the
-    /// light from everywhere's, which it reads from this renderer: a setter that makes something again does so only on a
+    /// <summary>Gives <paramref name="other"/>, a second eye, a mirror or a render view, what <see cref="Use(in QualityPreset3D)"/> sets,
+    /// but for the light from everywhere's, which it reads from this renderer: what makes something again does so only on a
     /// change.</summary>
     internal void CopySettingsTo(SceneRenderer3D other)
     {
-        other.RenderScale = RenderScale;
-        other.ShadowAtlasSize = ShadowAtlasSize;
-        other.ShadowFilter = ShadowFilter;
+        other.Use(Preset);
         other.ShadowMomentsWanted = ShadowMomentsWanted;
-        other.MostShadowedLights = MostShadowedLights;
-        other.MostSunCascades = MostSunCascades;
-        other.ContactShadows = ContactShadows;
-        other._fog.CellPixels = _fog.CellPixels;
-        other._post.FocusSamples = _post.FocusSamples;
-        other._post.BlurSamples = _post.BlurSamples;
-        other._post.GlowLevels = _post.GlowLevels;
-        other._post.GlowStart = _post.GlowStart;
-        other._post.SmaaSearch = _post.SmaaSearch;
+        other.FsrSharpness = FsrSharpness;
     }
 }
