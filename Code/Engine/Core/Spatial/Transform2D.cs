@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
+// The name games and their scenes have always written: only the assembly it is in is another.
 namespace Fluxion.Renderer2D;
 
 /// <summary>Where a 2D thing is, in its parent's space: y down, the rotation in radians clockwise on screen. One
@@ -45,7 +47,7 @@ public struct Transform2D
 
     /// <summary>The rotation's sine and cosine, not worked out for what is not turned, as most things are; the sine of a
     /// nought is that nought, its sign too.</summary>
-    internal readonly (float Sine, float Cosine) SineCosine
+    public readonly (float Sine, float Cosine) SineCosine
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => Rotation == 0 ? (Rotation, 1) : MathF.SinCos(Rotation);

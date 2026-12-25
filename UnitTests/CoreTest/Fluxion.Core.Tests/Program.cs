@@ -376,6 +376,7 @@ internal static partial class Program
         PlayerSettingsFile();
         Saves();
         PlacesInTheWorld();
+        PlacesInAFlatWorld();
         ScriptsByType();
         ScenesMadeReady();
         ResourcesLoaded();
