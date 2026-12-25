@@ -97,6 +97,14 @@ static class KeptOnDisk
             check(Alike(expected, MeshFieldCache.FieldOf(Ball(true), oneSided)) && Kept() == 1, "that of a file's mesh is kept on disk");
             check(Alike(expected, MeshFieldCache.FieldOf(Ball(true), oneSided)) && Kept() == 1, "and is the same read back");
             check(!Alike(expected, MeshFieldCache.FieldOf(Ball(true), twoSided)) && Kept() == 2, "with both faces shown it is another field");
+            var finer = Ball(true);
+            finer.DistanceFieldDetail = 2;
+            var fine = MeshFieldCache.FieldOf(finer, oneSided)!;
+            check(fine.Voxel.X < expected.Voxel.X * 0.6f && Kept() == 3 && Alike(fine, MeshFieldCache.FieldOf(finer, oneSided)) && Kept() == 3,
+                $"asked twice as fine it is another field, kept beside the usual ({fine.Voxel.X:F3} against {expected.Voxel.X:F3} a voxel)");
+            finer.DistanceFieldDetail = 1000;
+            var finest = MeshDistanceField3D.Make(finer, oneSided)!;
+            check(Math.Max(finest.Width, Math.Max(finest.Height, finest.Depth)) <= MeshDistanceField3D.MostVoxels, $"and never finer than the shaders read ({finest.Width} across)");
             foreach (var file in Directory.GetFiles(folder)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
             var again = MeshFieldCache.FieldOf(Ball(true), oneSided)!;
             check(Alike(expected, again), "one cut short on disk is made again");

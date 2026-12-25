@@ -16,8 +16,9 @@ internal sealed class MeshDistanceField3D
 {
     /// <summary>How much larger a voxel is made each time a side has too many.</summary>
     private const float VoxelGrowth = 1.25f;
-    /// <summary>Voxels across the mesh's largest side, the most along any side, and the voxels of margin round it.</summary>
-    public const int VoxelsAcross = 48, MostVoxels = 128, Margin = 2;
+    /// <summary>Voxels across the mesh's largest side and the most along any side, both times its <see cref="Mesh3D.DistanceFieldDetail"/>;
+    /// the voxels of margin round it; and the most a side may have however fine it is asked: a side is a byte where the shaders read it.</summary>
+    public const int VoxelsAcross = 48, UsualMostVoxels = 128, Margin = 2, MostVoxels = byte.MaxValue;
     /// <summary>The smallest voxel, in the mesh's units: finer only wastes memory on small things.</summary>
     public const float LeastVoxel = 0.02f;
     /// <summary>Voxels across a thin side of a mesh (a floor's, a wall's): its voxels are that much finer across it, so
@@ -26,6 +27,8 @@ internal sealed class MeshDistanceField3D
     /// <summary>How far from a surface a voxel still holds it, in voxels: the flood does not pass through such a voxel.</summary>
     private const float SurfaceBand = 0.75f;
     private const int TrianglesPerLeaf = 4;
+    /// <summary>The most voxels a side of the coarsest field has at least: its margins, and some between them.</summary>
+    private const int LeastMostVoxels = 16;
     /// <summary>Steps of a picture place's fraction, twelve bits a coordinate, in a voxel's word under its surface's
     /// number; the surfaces past the most a word tells apart share the last number.</summary>
     public const int PictureSteps = 4095, PictureShift = 4096;
@@ -72,13 +75,15 @@ internal sealed class MeshDistanceField3D
         var size = high - low;
         var largest = MathF.Max(size.X, MathF.Max(size.Y, size.Z));
         var smallest = MathF.Min(size.X, MathF.Min(size.Y, size.Z));
-        var cube = MathF.Max(largest / VoxelsAcross, LeastVoxel);
-        if (smallest < cube * ThinVoxels) cube = MathF.Max(largest / (MostVoxels - 1 - 2 * Margin), LeastVoxel);
+        var detail = DetailOf(mesh);
+        var most = (int)Math.Clamp(UsualMostVoxels * detail, LeastMostVoxels, MostVoxels);
+        var cube = MathF.Max(largest / (VoxelsAcross * detail), LeastVoxel);
+        if (smallest < cube * ThinVoxels) cube = MathF.Max(largest / (most - 1 - 2 * Margin), LeastVoxel);
         var voxel = new Vector3(Side(size.X, cube), Side(size.Y, cube), Side(size.Z, cube));
         // The grid's voxels along each side, margin and all, kept under the most by larger voxels along it.
-        while (Voxels(size.X, voxel.X) > MostVoxels) voxel.X *= VoxelGrowth;
-        while (Voxels(size.Y, voxel.Y) > MostVoxels) voxel.Y *= VoxelGrowth;
-        while (Voxels(size.Z, voxel.Z) > MostVoxels) voxel.Z *= VoxelGrowth;
+        while (Voxels(size.X, voxel.X) > most) voxel.X *= VoxelGrowth;
+        while (Voxels(size.Y, voxel.Y) > most) voxel.Y *= VoxelGrowth;
+        while (Voxels(size.Z, voxel.Z) > most) voxel.Z *= VoxelGrowth;
         var least = MathF.Min(voxel.X, MathF.Min(voxel.Y, voxel.Z));
         var (width, height, depth) = (Voxels(size.X, voxel.X), Voxels(size.Y, voxel.Y), Voxels(size.Z, voxel.Z));
         var middle = (low + high) / 2;
@@ -130,6 +135,9 @@ internal sealed class MeshDistanceField3D
         }
         return new MeshDistanceField3D(width, height, depth, corner, voxel, deepest, distances, surfaces);
     }
+
+    /// <summary>How fine <paramref name="mesh"/>'s field is made, within what a field can be.</summary>
+    public static float DetailOf(Mesh3D mesh) => Math.Clamp(mesh.DistanceFieldDetail, Mesh3D.LeastFieldDetail, Mesh3D.MostFieldDetail);
 
     private static int Voxels(float side, float voxel) => Math.Max((int)MathF.Ceiling(side / voxel), 1) + 1 + 2 * Margin;
 

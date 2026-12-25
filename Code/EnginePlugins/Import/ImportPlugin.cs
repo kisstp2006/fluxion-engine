@@ -56,7 +56,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         if (pictures is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
         if (settings.Shading == ModelShading.Toon && model.Model.Materials.Count(IsMoreThanToonShows) is > 0 and var count)
             Log.Warning($"{path}: drawn as toon, the metal, the coat and what goes through {count} of its materials do not show");
-        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept, meshletsInMemory);
+        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept, meshletsInMemory, settings.DistanceFieldDetail);
         renderer?.Ready(model.Drawing);
         model.Renderer = renderer;
         // The renderer keeps its own of every picture: the importer's are given back.

@@ -7,7 +7,7 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>The distance fields of meshes that came from files, kept on disk between runs: measuring a mesh takes a
 /// hundred times as long as reading its field back. Each is kept under all it is made from: the mesh's triangles, its
-/// surfaces and which of them show both faces. Any thread uses it.</summary>
+/// surfaces, which of them show both faces, and how fine it is asked where that is not as usual. Any thread uses it.</summary>
 internal static class MeshFieldCache
 {
     /// <summary>Raised when a field is made or kept otherwise.</summary>
@@ -45,6 +45,7 @@ internal static class MeshFieldCache
         MeshletCache.Add<uint>(hash, mesh.Indices);
         MeshletCache.Add<bool>(hash, surfaceTwoSided);
         foreach (var surface in mesh.Surfaces) MeshletCache.Add<int>(hash, [surface.FirstIndex, surface.IndexCount]);
+        if (MeshDistanceField3D.DetailOf(mesh) is not 1 and var detail) MeshletCache.Add<float>(hash, [detail]);
         return hash.GetHashAndReset();
     }
 

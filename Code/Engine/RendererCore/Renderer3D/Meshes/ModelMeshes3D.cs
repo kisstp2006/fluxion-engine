@@ -39,9 +39,11 @@ public static class ModelMeshes3D
     /// of <see cref="Add"/>, which <see cref="ModelDrawing3D.Keep"/> finishes on the game's. <paramref name="given"/> has
     /// the material files drawn in the places of the model's own materials, if any, and <paramref name="givenPictures"/> the
     /// picture files in the places of its own pictures, by their names in a resource manager. <paramref name="kept"/> has those
-    /// an earlier run made, and keeps the others for the next; with none every picture is what the importer made of it.</summary>
+    /// an earlier run made, and keeps the others for the next; with none every picture is what the importer made of it.
+    /// <paramref name="fieldDetail"/> is each mesh's <see cref="Mesh3D.DistanceFieldDetail"/>.</summary>
     public static ModelDrawing3D Prepare(ImportedModel model, IReadOnlyList<MaterialFile?>? given = null, ModelShading shading = ModelShading.Project,
-                                         IReadOnlyList<(string Name, Picture Picture)?>? givenPictures = null, ModelPictures? kept = null, bool inMemory = false)
+                                         IReadOnlyList<(string Name, Picture Picture)?>? givenPictures = null, ModelPictures? kept = null, bool inMemory = false,
+                                         float fieldDetail = 1)
     {
         var pictures = new Picture?[model.Images.Count];
         var names = new string?[pictures.Length];
@@ -55,7 +57,7 @@ public static class ModelMeshes3D
         Parallel.For(0, meshes.Length, BackgroundWork.SharedAlike, mesh =>
         {
             meshes[mesh] = MeshOf(model.Meshes[mesh], []);
-            meshes[mesh].FromFile = true;
+            (meshes[mesh].FromFile, meshes[mesh].DistanceFieldDetail) = (true, fieldDetail);
             if (model.Meshes[mesh].Meshlets.IsEmpty) MeshletCache.Cut(model, mesh, meshes[mesh], inMemory);
             // What its materials need of it besides, which the first frame would wait for.
             var toon = IsToon(model, model.Meshes[mesh]);

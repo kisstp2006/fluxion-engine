@@ -93,6 +93,13 @@ public sealed partial class Mesh3D
     /// their light apart: as many as it was made for.</summary>
     public int LightmapTexels { get; init; }
 
+    /// <summary>The least and the most <see cref="DistanceFieldDetail"/> asks for.</summary>
+    public const float LeastFieldDetail = 0.25f, MostFieldDetail = 5;
+    /// <summary>How fine the distance field is that the light from everywhere is found with (<see cref="GlobalIllumination3D"/>), as a factor: for
+    /// a whole building in one mesh, whose walls are thinner than a voxel of the usual field and let light through. Twice as fine
+    /// takes eight times the memory and the time it is made in. Set before the mesh is first drawn.</summary>
+    public float DistanceFieldDetail { get; set; } = 1;
+
     /// <summary>This mesh with lightmap UVs of its own, its vertices split where its charts meet, made for a lightmap of
     /// <paramref name="texelsPerUnit"/> texels a unit of it (<see cref="LightmapGI3D.TexelsPerUnit"/>); itself where it has
     /// them already.</summary>
