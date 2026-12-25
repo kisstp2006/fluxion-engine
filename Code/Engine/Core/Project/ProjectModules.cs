@@ -29,14 +29,13 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
         var modules = catalog.Resolve(plugins);
         var files = new List<FileChange>();
 
-        var project = new XmlFileText(Path.Combine(folder, ProjectTemplate.PluginsProject));
-        // A game may name some of them itself.
-        var game = Path.Combine(folder, ProjectTemplate.GameProject);
-        var named = new[] { project.Root }.Concat(File.Exists(game) ? [new XmlFileText(game).Root] : []).Descendants(Reference)
-            .ToArray();
+        // A game of scenes and scripts alone has no C# projects. One that has them may name some of the plugins itself.
+        XmlFileText? Read(string name) => Path.Combine(folder, name) is var path && File.Exists(path) ? new(path) : null;
+        var project = Read(ProjectTemplate.PluginsProject);
+        var named = new[] { project, Read(ProjectTemplate.GameProject) }.OfType<XmlFileText>().SelectMany(file => file.Root.Descendants(Reference)).ToArray();
         var lines = modules.Where(module => !named.Any(reference => IsOf(reference, module)))
             .Select(module => $"<{Reference} Include=\"$(FluxionEngine){SecurityElement.Escape(module.Project)}\" />").ToArray();
-        if (lines.Length > 0)
+        if (project is not null && lines.Length > 0)
         {
             var groups = project.Root.Elements("ItemGroup").Where(group => group.Attribute("Condition") is null).ToArray();
             var group = groups.FirstOrDefault(group => group.Elements(Reference).Any()) ?? groups.FirstOrDefault(group => !group.HasElements);
