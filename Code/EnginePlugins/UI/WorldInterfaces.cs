@@ -107,9 +107,9 @@ internal sealed class WorldInterfaces(
             _world = world;
         }
         if (world is null) return;
-        if (_graphics2D is null && application.Plugins.IsEnabled("Renderer2D"))
+        if (_graphics2D is null && application.Plugins.TryGetService<Graphics2D>(out var graphics2D))
         {
-            _graphics2D = application.Plugins.Service<Graphics2D>();
+            _graphics2D = graphics2D;
             if (_graphics2D.Renderer is { } spriteRenderer) spriteRenderer.ViewTextureOf = SpritePicture;
         }
         _removed.Clear();

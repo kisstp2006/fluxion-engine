@@ -136,8 +136,6 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
 /// <summary>Makes models loadable, and with the 3D renderer on, gives each world what hands their poses to it.</summary>
 public sealed class ModelImports : GameService, IMemoryHolder
 {
-    private const string AnimationPluginId = "Animation";
-    private const string Renderer3DPluginId = "Renderer3D";
     private readonly ResourceManager _resources;
     private readonly bool _drawn;
     private readonly AssetDatabase _assets;
@@ -147,10 +145,10 @@ public sealed class ModelImports : GameService, IMemoryHolder
     {
         ArgumentNullException.ThrowIfNull(application);
         _resources = application.Resources;
-        _drawn = application.Plugins.IsEnabled(Renderer3DPluginId);
+        _drawn = application.Plugins.TryGetService<Graphics3D>(out var graphics);
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
-        _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn,
-            _drawn ? application.Plugins.Service<Graphics3D>().MadeRenderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null,
+        _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.TryGetService<Fluxion.Animation.AnimationResources>(out _), _drawn,
+            _drawn ? graphics.MadeRenderer : null, _drawn ? graphics.Pictures : null,
             application.Settings<RenderingSettings>().KeepMeshletsInMemory));
         foreach (var extension in ModelImporter.Extensions)
         {

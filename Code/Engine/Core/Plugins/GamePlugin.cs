@@ -80,6 +80,9 @@ public sealed class PluginContext
 
     /// <summary>A service of a plugin that is on and started before the one asking.</summary>
     public T Service<T>() where T : GameService => _plugins.Service<T>();
+
+    /// <summary>The same for a plugin this one only uses where it is on (<see cref="UsesIfPresentAttribute"/>): false where it is not.</summary>
+    public bool TryGetService<T>(out T service) where T : GameService => _plugins.TryGetService(out service);
 }
 
 /// <summary>Names the plugin, its version and the oldest engine it runs on. <see cref="LeaveOut"/> are globs of its

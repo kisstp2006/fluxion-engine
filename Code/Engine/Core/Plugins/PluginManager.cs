@@ -126,6 +126,15 @@ public sealed class PluginManager : IDisposable
         _serviceByType.TryGetValue(typeof(T), out var service) ? (T)service
             : throw new InvalidOperationException($"{typeof(T).Name} is not a service of a plugin that is on, or not started yet");
 
+    /// <summary>The same where there may be none: false while no plugin with such a service is on, or it has not started yet. One that uses
+    /// another's service where it is there says so with <see cref="UsesIfPresentAttribute"/>, and starts after it.</summary>
+    public bool TryGetService<T>(out T service) where T : GameService
+    {
+        var found = _serviceByType.TryGetValue(typeof(T), out var held);
+        service = found ? (T)held! : null!;
+        return found;
+    }
+
     /// <summary>Each service's frame, before the game's state.</summary>
     public void Update()
     {
