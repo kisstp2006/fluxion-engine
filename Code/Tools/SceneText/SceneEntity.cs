@@ -16,6 +16,8 @@ public sealed class SceneEntity
     private Facts? _facts;
     private Guid[]? _named;
     private string[]? _parts;
+    /// <summary>What the object of a short text holds, one beside the other: found in one going over, as each is asked for again and again.</summary>
+    private SceneItem[]? _fields;
     private SceneIndex? _index;
     /// <summary>What the last change did, and to which text.</summary>
     private (WeakReference<byte[]> Text, int Length, SceneEntityChange What)? _lastChange;
@@ -37,11 +39,15 @@ public sealed class SceneEntity
 
     /// <summary>The names of what it is made of, in the file's order: its components, <c>scripts</c>, <c>groups</c> and
     /// whatever else is written beside its UUID, parent, name and instance.</summary>
-    public IEnumerable<string> Parts => _parts ??=
-    [
-        .. FieldsNow.All.Select(item => item.Name).Distinct()
-            .Where(name => name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance)),
-    ];
+    public IReadOnlyList<string> Parts => _parts ??= PartsIn(FieldsNow);
+
+    private static string[] PartsIn(ReadOnlySpan<SceneItem> fields)
+    {
+        var parts = new List<string>(fields.Length);
+        foreach (var (name, _, _, _, _) in fields)
+            if (name is not (SceneSyntax.Uuid or SceneSyntax.Parent or SceneSyntax.Name or SceneSyntax.Instance) && !parts.Contains(name)) parts.Add(name);
+        return [.. parts];
+    }
 
     /// <summary>What the scene changes in the parts of the instance this is, in the file's order.</summary>
     public IReadOnlyList<SceneChange> Changes
@@ -59,15 +65,32 @@ public sealed class SceneEntity
     /// null when it is not written there.</summary>
     public string? Json(string path)
     {
-        var names = SceneSyntax.Split(path);
-        SceneItem found;
-        if (Index?.Fields is { } fields)
+        // Most paths are the name of a part alone, or that of a field in it.
+        if (path.Contains('~') || path.Length == 0)
         {
-            if (fields.IndexOf(names[0]) is not (>= 0 and var index)) return null;
-            found = fields.All[index];
+            var names = SceneSyntax.Split(path);
+            return Field(names[0]) is { } own ? TextAt(own, names.AsSpan(1..)) : null;
         }
-        else if (!SceneSyntax.TryFind(_text.Span, Start, names.AsSpan(..1), out found)) return null;
-        return names.Length == 1 || SceneSyntax.TryFind(_text.Span, found.ValueStart, names.AsSpan(1..), out found) ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
+        var end = path.IndexOf('/');
+        if (end < 0) return Field(path) is { } whole ? TextAt(whole, []) : null;
+        return Field(path.AsSpan(0, end)) is { } part ? TextAt(part, SceneSyntax.Split(path[(end + 1)..])) : null;
+    }
+
+    private string? TextAt(SceneItem found, ReadOnlySpan<string> below) =>
+        below.Length == 0 || SceneSyntax.TryFind(_text.Span, found.ValueStart, below, out found) ? Encoding.UTF8.GetString(_text.Span[found.ValueStart..found.ValueEnd]) : null;
+
+    /// <summary>Whether it has a part or another key of this name, without its value being read.</summary>
+    public bool Has(string name) => Field(name) is not null;
+
+    /// <summary>Of a key written twice the last one counts, as it does for the engine.</summary>
+    private SceneItem? Field(ReadOnlySpan<char> name)
+    {
+        // What stands before and after the entities has no object.
+        if (Start >= _text.Length || _text.Span[Start] is not ((byte)'{' or (byte)'[')) return null;
+        var fields = FieldsNow;
+        for (var at = fields.Length - 1; at >= 0; at--)
+            if (name.SequenceEqual(fields[at].Name)) return fields[at];
+        return null;
     }
 
     /// <summary>Its object as the file has it, <c>{ … }</c>. The same piece of memory is given until it is changed.</summary>
@@ -102,13 +125,21 @@ public sealed class SceneEntity
     internal ReadOnlyMemory<byte> Text
     {
         get => _text;
-        set => (_text, _facts, _named, _parts, _index, _lastChange) = (value, null, null, null, null, null);
+        set => (_text, _facts, _named, _parts, _fields, _index, _lastChange) = (value, null, null, null, null, null, null);
     }
 
     /// <summary>Where the keys of a long text stand; null for a short one, and for what stands before and after the entities.</summary>
     internal SceneIndex? Index => Key == SceneFile.HeadKey || Key == SceneFile.EndKey || _text.Length < SceneIndex.LongText || Start >= _text.Length || _text.Span[Start] != (byte)'{' ? null : _index ??= SceneIndex.Of(_text.Span, Start);
 
-    private SceneItems FieldsNow => Index?.Fields ?? SceneSyntax.ItemsAt(_text.Span, Start)!;
+    private ReadOnlySpan<SceneItem> FieldsNow => Index is { } index ? CollectionsMarshal.AsSpan(index.Fields.All) : _fields ??= FieldsOf(_text.Span, Start);
+
+    /// <summary>The names are the same few in all entities, and each is held once.</summary>
+    private static SceneItem[] FieldsOf(ReadOnlySpan<byte> text, int start)
+    {
+        SceneItem[] fields = [.. SceneSyntax.ItemsAt(text, start)!.All];
+        foreach (ref var field in fields.AsSpan()) field = field with { Name = string.Intern(field.Name) };
+        return fields;
+    }
 
     /// <summary>What became another since it had that text, as the <see cref="Object"/> it was then; null when that is not known, as
     /// for every entity whose text is short, and the two have to be compared.</summary>

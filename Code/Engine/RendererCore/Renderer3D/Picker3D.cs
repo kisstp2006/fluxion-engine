@@ -17,8 +17,6 @@ public readonly record struct Picked3D(Entity Entity, float Distance, Vector3 Po
 /// world.</summary>
 public readonly record struct Box3D(Vector3 Low, Vector3 High, Transform3D Placed)
 {
-    private const int CornerCount = 8;
-
     /// <summary>A corner in the world: of <paramref name="which"/>'s three lowest bits, each set for the high side of an
     /// axis.</summary>
     public Vector3 Corner(int which) => Placed.Apply(new Vector3((which & 1) != 0 ? High.X : Low.X, (which & 2) != 0 ? High.Y : Low.Y, (which & 4) != 0 ? High.Z : Low.Z));
@@ -28,9 +26,10 @@ public readonly record struct Box3D(Vector3 Low, Vector3 High, Transform3D Place
     {
         get
         {
-            var (low, high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
-            for (var corner = 0; corner < CornerCount; corner++) (low, high) = (Vector3.Min(low, Corner(corner)), Vector3.Max(high, Corner(corner)));
-            return (low, high);
+            // From its middle each of its three sides reaches as far along an axis of the world as it leans that way.
+            var (middle, half) = (Placed.Apply((Low + High) / 2), (High - Low) / 2 * Placed.Scale);
+            var reach = Vector3.Abs(Placed.Turn(new(half.X, 0, 0))) + Vector3.Abs(Placed.Turn(new(0, half.Y, 0))) + Vector3.Abs(Placed.Turn(new(0, 0, half.Z)));
+            return (middle - reach, middle + reach);
         }
     }
 }

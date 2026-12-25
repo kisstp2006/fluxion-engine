@@ -65,8 +65,10 @@ public sealed partial class SceneRenderer3D
             ClearOnly(target);
             return false;
         }
+        WorkInTurns.MayPause();
         ChooseSizes(ref frame);
         var remade = GatherScene(frame);
+        WorkInTurns.MayPause();
         RemakeShading();
         WorkInTurns.MayPause();
         PlaceCamera(ref frame, remade);
@@ -74,16 +76,20 @@ public sealed partial class SceneRenderer3D
         GatherLights(ref frame);
         WorkInTurns.MayPause();
         PlanShadows(frame);
+        WorkInTurns.MayPause();
         GatherDecals(frame);
         WorkInTurns.MayPause();
         UploadLights(frame);
         WorkInTurns.MayPause();
         PreparePicture(ref frame);
+        WorkInTurns.MayPause();
         EnableScenePasses(ref frame);
         EnableTransparentPasses(frame);
         EnableToonPasses(ref frame);
         EnablePicturePasses(frame);
+        WorkInTurns.MayPause();
         Submit(frame);
+        WorkInTurns.MayPause();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         FinishFrame(frame);
         return true;
@@ -162,15 +168,20 @@ public sealed partial class SceneRenderer3D
         }
         var (world, scene, alpha) = (frame.World, frame.Scene, frame.World.Time.Alpha);
         _screens!.Update(world, Scene);
+        WorkInTurns.MayPause();
         if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
         Scene.SpreadsNewMeshes = Mirroring;
         Scene.Gather(world, alpha);
+        WorkInTurns.MayPause();
         _meshDecals.Gather(world, scene.Transforms, alpha);
         _characterDecals.Gather(world, scene.Transforms, alpha, Scene, Pool);
         Pool.Streaming.Update(Scene, ViewFrom(frame), scene.LodErrorPixels, _outHeight);
+        WorkInTurns.MayPause();
         var remade = Pool.Upload() | _remadeBetween;
         _remadeBetween = false;
+        WorkInTurns.MayPause();
         remade |= Scene.Upload();
+        WorkInTurns.MayPause();
         Materials.PlaceLive(frame.Graphics.Views, world);
         Materials.Upload(ClockOf(world));
         return remade;
@@ -215,12 +226,15 @@ public sealed partial class SceneRenderer3D
         ref readonly var lens = ref frame.Lens;
         WriteView(frame.Scene);
         _sky.Update(world, transforms, _camera, alpha, _frame, world.Time.Elapsed, _width, _height);
+        WorkInTurns.MayPause();
         _probes?.Update(world, transforms, alpha);
+        WorkInTurns.MayPause();
         // In stereo the reflection probes are left out: the second eye has none.
         frame.BorrowsLights = _stereo && _owner is { _sharesShadows: true };
         if (frame.BorrowsLights) _lights.CopyFrom(_owner!._lights);
         else _lights.Gather(world, transforms, _camera, alpha, _sky, _stereo ? null : _probes, frame.Capturing?.Shadows ?? true,
             frame.Through is { Headlamp: true } && !_sky.Active ? HeadlampLux(frame.Camera, lens) : 0);
+        WorkInTurns.MayPause();
         if (frame.Capturing is null) _toon.Gather(world, transforms, alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
         frame.BothEyes = _pairedEye is { } paired ? FogView.Between(lens, frame.Head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
@@ -256,6 +270,7 @@ public sealed partial class SceneRenderer3D
         // In stereo the screen's light is left out too: the second eye would see the left eye's.
         if (_gi is not null && frame.Capturing is null && _gi.Update(frame.World, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic || _stereo, (uint)_frame))
             _gi.Reimport(_graph);
+        WorkInTurns.MayPause();
         _decals.Upload(_lights);
         _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
         if (frame.Capturing is null) Materials.WritePictures();
@@ -399,10 +414,12 @@ public sealed partial class SceneRenderer3D
         _probes?.Enable(_graph);
         _gi?.Enable(_graph);
         _paths?.Enable(_graph);
+        WorkInTurns.MayPause();
         _sky.Upload();
         _fog.Upload();
         _particles.Upload();
         _billboards.Upload();
+        WorkInTurns.MayPause();
         // An eye's depth goes to its own image, for the headset.
         var overlaid = _stereo ? !_eye.Depth.IsNone : frame.IsMain && (_intoPicture ? DepthWanted : frame.Graphics.WorldDepthWanted);
         if (overlaid && !_stereo && !HasDepthElsewhere) MakeOverlayDepth();
@@ -425,6 +442,7 @@ public sealed partial class SceneRenderer3D
         if (_temporalOn) _temporalFrames = Math.Min(_temporalFrames + 1, MostTemporalFrames);
         _fsrBefore = _fsrOn;
         _meteredBefore |= _meteredOn;
+        WorkInTurns.MayPause();
         _probes?.FrameDone();
         _probes?.Capture(frame.Graphics, frame.World);
         _views?.Render(frame.Graphics, frame.World);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
+using Fluxion.Core.Threading;
 using Fluxion.Ecs;
 
 namespace Fluxion.Core.World;
@@ -141,6 +142,7 @@ public sealed class ComponentChanges<T>(bool switchedOffToo = false) where T : u
                 CompareBlock(table, now, from, rows);
                 continue;
             }
+            WorkInTurns.MayPause();
             for (var row = from; row < from + rows; row++)
             {
                 if (row < table.Count && table.Entities[row] == entities[row]) CompareRow(table, now, row);
