@@ -65,6 +65,18 @@ public sealed partial class PluginHost : IDisposable
     /// <summary>Says which plugins would be on and why the others not, and runs nothing of them.</summary>
     public static PluginOrder Look(PluginHostOptions options) => new PluginHost(options).Order;
 
+    /// <summary>Loads the DLLs of the plugins that are on beside the window, before anything in them is asked for: a DLL that is new on the computer is first
+    /// looked over by the system, which takes long enough to be seen. Code that is being written is left out, as it may go again.</summary>
+    public Task LoadAhead()
+    {
+        var staying = InTurn(() => (PluginCode[])[.. _running.Select(scope => scope.Code).OfType<PluginCode>().Where(code => !code.IsCollectible)]);
+        return Task.Run(() =>
+        {
+            foreach (var dll in staying.Select(code => code.Dll).Concat(PluginCode.FilesOfProgram)) FirstLook.At(dll);
+            foreach (var code in staying) code.LoadAhead();
+        });
+    }
+
     public PluginOrder Order { get; private set; }
 
     /// <summary>The cards of all plugins there are, on or off, as they can be read: a state may be of one that cannot.</summary>

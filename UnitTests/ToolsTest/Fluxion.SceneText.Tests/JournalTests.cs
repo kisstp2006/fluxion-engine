@@ -20,6 +20,7 @@ static class JournalTests
         LeavesOutATornLine(folder.Make("torn"));
         KeepsApart(folder.Make("apart"));
         GoesOnWithoutTheDisk(folder.Make("full"));
+        NobodyWaitsForTheDisk(folder.Make("beside"));
         TellsOfALongTextNotKept(folder.Make("too long"));
         TriesOnceMoreAtTheEnd(folder.Make("end"));
         WritesBeforeOthersHear(folder.Make("others"));
@@ -194,6 +195,25 @@ static class JournalTests
             for (var waited = 0; journal.Fault is null && waited < Longest; waited += Again) Thread.Sleep(Again);
         }
         Expect.True(journal.Fault is not null && !journal.IsWhole && journal.IsOfNoUse, "the journal says that it does not have the text");
+    }
+
+    /// <summary>What was written is there for who reads it at once, also of a program that is killed; and once the disk has it, the journal says so.</summary>
+    private static void NobodyWaitsForTheDisk(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(Plain), "beside.json");
+        using var journal = SceneJournal.Begin(folder, file);
+        var path = Directory.GetFiles(folder, "*.journal").Single();
+        const int Steps = 50;
+        for (var step = 1; step <= Steps; step++)
+        {
+            Rename(file, $"name {step}");
+            using var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var bytes = new byte[other.Length];
+            other.ReadExactly(bytes);
+            Expect.Equal(bytes.Count(letter => letter == '\n'), step + 1, "the step is in the file as soon as it is done");
+        }
+        journal.WaitForDisk();
+        Expect.True(journal.IsWhole, "and on the disk a moment later");
     }
 
     private static void GoesOnWithoutTheDisk(string folder)
