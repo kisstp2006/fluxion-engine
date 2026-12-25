@@ -45,7 +45,7 @@ public struct Transform2D
 
     /// <summary>The rotation's sine and cosine, not worked out for what is not turned, as most things are; the sine of a
     /// nought is that nought, its sign too.</summary>
-    internal readonly (float Sine, float Cosine) SineCosine
+    public readonly (float Sine, float Cosine) SineCosine
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => Rotation == 0 ? (Rotation, 1) : MathF.SinCos(Rotation);
