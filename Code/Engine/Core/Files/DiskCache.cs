@@ -202,7 +202,8 @@ public sealed unsafe class MappedFile : IDisposable
     private readonly MemoryMappedFile _file;
     private readonly MemoryMappedViewAccessor _view;
 
-    internal MappedFile(FileStream file)
+    /// <summary>The whole of an open file, which may be closed after.</summary>
+    public MappedFile(FileStream file)
     {
         Length = file.Length;
         _file = MemoryMappedFile.CreateFromFile(file, mapName: null, capacity: 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);

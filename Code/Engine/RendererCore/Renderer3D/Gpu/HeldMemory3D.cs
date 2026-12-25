@@ -14,11 +14,12 @@ internal static class HeldMemory3D
         var counted = new HashSet<Array>(ReferenceEqualityComparer.Instance);
         long BytesOf<T>(T[]? array) where T : unmanaged => array is not null && counted.Add(array) ? (long)array.Length * Unsafe.SizeOf<T>() : 0;
 
+        var levels = new HashSet<PictureLevels>(ReferenceEqualityComparer.Instance);
         var (pictures, texels, files, layers) = (0, 0L, 0L, 0L);
         foreach (var picture in resources.Held<Picture>())
         {
             pictures++;
-            foreach (var level in picture.Levels) texels += BytesOf(level);
+            if (levels.Add(picture.Kept)) texels += picture.Kept.OwnBytes;
             files += BytesOf(picture.Source);
             foreach (var level in picture.Layer ?? []) layers += BytesOf(level);
         }

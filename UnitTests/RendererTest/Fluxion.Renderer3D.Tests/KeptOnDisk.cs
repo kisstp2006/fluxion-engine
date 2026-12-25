@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.CompilerServices;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Import;
@@ -102,7 +103,7 @@ static class KeptOnDisk
             for (var at = 0; at < texels.Length; at++) texels[at] = (byte)(at * 7 % 256);
             File.WriteAllBytes(Path.Combine(folder, "picture.png"), Fluxion.Image.Image.EncodePng(texels, Side, Side));
             using var files = new GameFiles(folder, Path.Combine(folder, "user"));
-            Picture Read(PictureUse use, bool forArray = false) => new PictureFiles(files) { ForArray = forArray }.Read("res://picture.png", use);
+            Picture Read(PictureUse use, bool forArray = false) => new PictureFiles(files, new PictureLimits(InMemory: true)) { ForArray = forArray }.Read("res://picture.png", use);
             int Kept() => Directory.GetFiles(cache).Length;
 
             var first = Read(PictureUse.Colour);
@@ -124,7 +125,7 @@ static class KeptOnDisk
             Picture As(string import, PictureLimits limits = default, PictureFilter filter = PictureFilter.Project)
             {
                 files.Lay("res://picture.png.import", System.Text.Encoding.UTF8.GetBytes(import));
-                return new PictureFiles(files, limits).Read("res://picture.png", PictureUse.Colour, filter);
+                return new PictureFiles(files, limits with { InMemory = true }).Read("res://picture.png", PictureUse.Colour, filter);
             }
             check(Same(first, As("""{ "filter": "nearest", "wrap": "clamp", "max_size": 4096 }""", new PictureLimits(MaxSize: Side))) && Kept() == 2, "what changes no texel compresses nothing again");
             check(As("""{ "filter": "nearest", "wrap": "clamp" }""").Sampling == (PictureSampling.Nearest | PictureSampling.ClampU | PictureSampling.ClampV)
@@ -138,6 +139,11 @@ static class KeptOnDisk
             check(Same(small, As("{}", new PictureLimits(MaxSize: 8))) && As("""{ "max_size": 4 }""", new PictureLimits(MaxSize: 8)).Width == 4 && Kept() == 5, "or the project");
             files.Lay("res://picture.png.import", null);
 
+            LeftToTheSystem(new PictureFiles(files), first, check);
+            // The files are given back with the pictures.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+
             var before = Kept();
             var layered = Read(PictureUse.Colour, forArray: true);
             check(layered is { Layer: [{ Length: MaterialTable.LayerSide * MaterialTable.LayerSide * 4 }, ..], Source: not null } && Kept() == before + 1,
@@ -150,6 +156,15 @@ static class KeptOnDisk
         {
             PictureCache.Disk.Folder = shared;
             Directory.Delete(folder, recursive: true);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void LeftToTheSystem(PictureFiles files, Picture first, Action<bool, string> check)
+        {
+            var left = files.Read("res://picture.png", PictureUse.Colour);
+            check(first.Kept.OwnBytes == first.Levels.Sum(level => (long)level.Length) && left.Kept.OwnBytes == 0, "unless the project keeps them in memory, its levels are the system's to bring in and let go");
+            check(Same(first, left) && Enumerable.Range(0, left.Kept.Count).All(level => left.Kept[level].SequenceEqual(first.Levels[level])), "and are the same");
+            GC.KeepAlive(left);
         }
 
         static bool Same(Picture one, Picture other) =>

@@ -17,8 +17,8 @@ public sealed class ModelPictures(ImportedModel model, PictureLimits limits)
     public bool Find(int image)
     {
         var read = model.Images[image];
-        if (!IsKept(read) || PictureCache.Find(read.Encoded, MadeAs(image)) is not { } kept) return false;
-        _found[image] = new Picture(kept.Width, kept.Height, kept.Format, kept.Levels) { Name = read.Name, Source = read.Encoded.ToArray() };
+        if (!IsKept(read) || PictureCache.Find(read.Encoded, MadeAs(image), limits.InMemory) is not { } kept) return false;
+        _found[image] = new Picture(kept.Width, kept.Height, kept.Format, kept.Kept) { Name = read.Name, Source = read.Encoded.ToArray() };
         return true;
     }
 
@@ -29,8 +29,9 @@ public sealed class ModelPictures(ImportedModel model, PictureLimits limits)
         var read = model.Images[image];
         var made = ModelMeshes3D.PictureOf(read, default, _numbers[image]);
         // Only what took long to make: texels that were not compressed are as soon decoded again.
-        if (made is not null && ModelMeshes3D.IsCompressed(read.Format) && IsKept(read)) PictureCache.Keep(read.Encoded, MadeAs(image), made);
-        return made;
+        if (made is null || !(ModelMeshes3D.IsCompressed(read.Format) && IsKept(read))) return made;
+        var kept = PictureCache.Keep(read.Encoded, MadeAs(image), limits.InMemory, made);
+        return new Picture(kept.Width, kept.Height, kept.Format, kept.Kept) { Name = made.Name, Sampling = made.Sampling, Source = made.Source };
     }
 
     /// <summary>Whether it is compressed here: a DDS holds its blocks already.</summary>

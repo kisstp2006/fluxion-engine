@@ -274,7 +274,7 @@ public static class ModelMeshes3D
         // A picture file says itself how it is read.
         if (resources.Get(picture) is { } kept && !kept.IsOfFile && kept.Sampling != sampling)
             picture = resources.Add($"{pictureName}/{texture.Image}/{(int)sampling}",
-                new Picture(kept.Width, kept.Height, kept.Format, kept.Levels) { Name = kept.Name, Sampling = sampling, Source = kept.Source });
+                new Picture(kept.Width, kept.Height, kept.Format, kept.Kept) { Name = kept.Name, Sampling = sampling, Source = kept.Source });
         return picture;
     }
 
@@ -338,7 +338,7 @@ public static class ModelMeshes3D
                 if (image.Pixels.IsEmpty) return null;
                 // Its texels are what the picture array reads of it, so the file is not kept.
                 var made = Picture.FromRgba(image.Width, image.Height, image.Pixels.ToArray(), sampling, numbers);
-                return new Picture(made.Width, made.Height, made.Format, made.Levels) { Name = image.Name, Sampling = sampling };
+                return new Picture(made.Width, made.Height, made.Format, made.Kept) { Name = image.Name, Sampling = sampling };
         }
     }
 }
