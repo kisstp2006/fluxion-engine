@@ -28,15 +28,19 @@ internal static class MeshletCache
 
     /// <summary>Gives <paramref name="made"/>, which is <paramref name="model"/>'s mesh <paramref name="index"/>, its
     /// meshlets of every level: an earlier run's, or cut now by the importer.</summary>
-    public static void Cut(ImportedModel model, int index, Mesh3D made)
+    /// <param name="inMemory">Whether they are read into the program's own memory rather than left to the system
+    /// (<see cref="MeshletsOnDisk"/>).</param>
+    public static void Cut(ImportedModel model, int index, Mesh3D made, bool inMemory = false)
     {
         var mesh = model.Meshes[index];
         if (mesh.Indices.Length < TriangleCorners) return;
         var key = mesh.Meshlets.IsEmpty && mesh.Indices.Length >= LeastTriangles * TriangleCorners ? KeyOf(mesh) : null;
-        if (key is not null && TryRead(key, made)) return;
+        if (key is not null && TryRead(key, made, inMemory)) return;
         if (mesh.Meshlets.IsEmpty) model.ProcessMesh(index, ImportFlags.Meshlets | ImportFlags.ClusterLod);
         made.SetMeshlets(model.Meshes[index]);
-        if (key is not null) Write(key, made);
+        if (key is null) return;
+        Write(key, made);
+        if (!inMemory) TryRead(key, made, inMemory);
     }
 
     private static byte[] KeyOf(in ModelMesh mesh)
@@ -62,13 +66,19 @@ internal static class MeshletCache
         hash.AppendData(MemoryMarshal.AsBytes(list));
     }
 
-    private static unsafe bool TryRead(byte[] key, Mesh3D made) => Disk.Read(key, file =>
+    private static unsafe bool TryRead(byte[] key, Mesh3D made, bool inMemory) => Disk.Read(key, file =>
     {
         var header = default(Header);
         file.ReadExactly(MemoryMarshal.AsBytes(new Span<Header>(ref header)));
         if (header.Meshlets <= 0 || header.Vertices <= 0 || header.Triangles <= 0
             || (long)header.Meshlets * sizeof(Meshlet3D) + ((long)header.Vertices + header.Triangles) * sizeof(uint) != file.Length - file.Position) return null;
-        made.SetMeshlets(ReadList<Meshlet3D>(file, header.Meshlets), ReadList<uint>(file, header.Vertices), ReadList<uint>(file, header.Triangles));
+        if (inMemory) made.SetMeshlets(ReadList<Meshlet3D>(file, header.Meshlets), ReadList<uint>(file, header.Vertices), ReadList<uint>(file, header.Triangles));
+        else
+        {
+            var kept = new MeshletsOnDisk(new MappedFile(file), header.Meshlets, header.Vertices, header.Triangles);
+            kept.BringIn();
+            made.SetMeshlets(kept);
+        }
         return made;
     }) is not null;
 

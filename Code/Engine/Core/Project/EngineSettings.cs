@@ -132,6 +132,9 @@ public sealed class RenderingSettings
     /// <summary>Whether surfaces' pictures stay in the computer's memory once the graphics card has them. Without it they are read from the
     /// disk again where they are wanted once more: by a second view of the world on another renderer, or as finer levels are streamed in.</summary>
     public bool KeepPicturesInMemory;
+    /// <summary>Whether the parts models' meshes are cut into for drawing stay in the computer's memory once the graphics card has them.
+    /// Without it they are read from the disk again where they are wanted once more, as finer levels are streamed in.</summary>
+    public bool KeepMeshletsInMemory;
 }
 
 /// <summary>The fixed steps physics and the fixed systems run at.</summary>
