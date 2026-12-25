@@ -212,7 +212,7 @@ public class GameApplication : IDisposable
         }
     }
 
-    private Fluxion.Image.DecodedImage ReadPicture(string path) => Fluxion.Image.Image.Decode(Files.ReadBytes(path));
+    private Fluxion.Image.DecodedImage ReadPicture(string path) => PictureFormats.Read(Files, path);
 
     /// <summary>Gives the window a picture, of any size and shape; none is the program's own again.</summary>
     public void SetIcon(AssetId picture)

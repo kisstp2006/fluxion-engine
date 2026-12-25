@@ -36,7 +36,7 @@ public sealed class Graphics2D : GameService
         application.Resources.AddReloader(SpriteFrames);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
         Picker = new Picker2D(this);
-        application.Resources.AddEndings(typeof(TextureId), PictureEndings.All);
+        application.Resources.AddEndings(typeof(TextureId), PictureFormats.Endings);
         application.Resources.AddEndings(typeof(FontId), [".ttf", ".otf"]);
         application.Resources.AddEndings(typeof(SpriteFramesId), [SpriteFramesFile.Extension]);
         application.Resources.AddLoader(new PicturesAheadLoader(Textures, application.Files));

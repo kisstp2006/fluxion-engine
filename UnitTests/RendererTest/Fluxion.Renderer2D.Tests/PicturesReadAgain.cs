@@ -11,6 +11,21 @@ using Fluxion.Core.World;
 using Fluxion.Renderer2D;
 using Fluxion.Rhi;
 
+/// <summary>Pictures of one colour, written as a side's length and the three parts of it.</summary>
+public sealed class PlainPictures : PictureFormat
+{
+    public override IReadOnlyList<string> Endings => [".plain"];
+
+    public override Fluxion.Image.DecodedImage Decode(ReadOnlySpan<byte> file)
+    {
+        var words = Encoding.UTF8.GetString(file).Split(' ');
+        var side = int.Parse(words[0], System.Globalization.CultureInfo.InvariantCulture);
+        var pixels = new byte[side * side * 4];
+        for (var at = 0; at < pixels.Length; at++) pixels[at] = at % 4 == 3 ? byte.MaxValue : byte.Parse(words[1 + at % 4], System.Globalization.CultureInfo.InvariantCulture);
+        return new(side, side, pixels);
+    }
+}
+
 /// <summary>How a picture's own file says it is brought in, and pictures that change while they are drawn.</summary>
 static class PicturesReadAgain
 {
@@ -52,7 +67,7 @@ static class PicturesReadAgain
         // Changed on the disk: the same id shows it.
         var world = new GameWorld(new Fluxion.Core.Time.FrameTime(1f / 60));
         world.ModuleOrAdd<Scene2D>().ClearColor = Color.Blue;
-        world.Spawn(Transform2D.At(32, 32), new Sprite2D { Texture = usual, Width = 32, Height = 32 });
+        world.Spawn(Transform2D.At(32, 32), new Sprite2D { Texture = usual, Width = 32, Height = 32 }).Name = "shown";
         var picture = graphics.CreatePicture(Width, Height, "read again");
         var pixels = new byte[Width * Height * 4];
         (byte, byte, byte) Shown()
@@ -106,6 +121,20 @@ static class PicturesReadAgain
             Paint("late.png", Side, Color.Red);
             Reload("late.png");
             check(white == (1, 1) && textures.SizeOf(late) == (Side, Side), "white until then, and the same id after");
+
+            // A kind of files that only the game reads.
+            File.WriteAllText(PathOf("grass.plain"), "8 0 255 0");
+            var grass = textures.Load(files.Assets.EnsureId("res://grass.plain"));
+            world.FindByName("shown").Get<Sprite2D>().Value.Texture = grass;
+            check(Shown() is (0, 255, 0) && textures.SizeOf(grass) == (Side, Side), $"a picture of the game's own kind is drawn {Shown()}");
+            using (var ahead = textures.DecodeAhead("4 0 0 255"u8.ToArray(), "res://sky.plain"))
+                check(ahead is { Width: 4, Height: 4 } && ahead.Rgba[..4].SequenceEqual((ReadOnlySpan<byte>)[0, 0, 255, 255]) && ahead.Rgba.Length == 4 * 4 * 4, "and decoded before a scene opens");
+            check(textures.DecodeAhead("no size"u8.ToArray(), "res://sky.plain") is null && textures.WaitingAhead == (0, 0), "or left where it cannot be");
+            check(resources.EndingsOf(typeof(TextureId)).Contains(".plain"), "and offered as a texture");
+            File.WriteAllText(PathOf("grass.plain"), "8 255 0 0");
+            Reload("grass.plain");
+            check(Shown() is (255, 0, 0), $"and read again as any {Shown()}");
+            world.FindByName("shown").Get<Sprite2D>().Value.Texture = usual;
 
             // Many times, and the graphics card holds what it held.
             Paint("changing.png", 512, Color.Red);

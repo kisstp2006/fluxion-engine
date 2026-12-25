@@ -23,7 +23,7 @@ namespace Fluxion.Core.Assets;
 /// var level = ImportFile.Read&lt;LevelImport&gt;(files, "res://levels/one.level");
 /// </code></summary>
 /// <param name="kind">What the files are, as a preset says it: <c>"for": "level"</c>.</param>
-/// <param name="endings">The files it is for: <c>.png</c>.</param>
+/// <param name="endings">The files it is for: <c>.png</c>. None where formats of their own are read (<see cref="FileFormat.Import"/>).</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class ImportSettingsAttribute(string kind, params string[] endings) : Attribute
 {
@@ -43,7 +43,8 @@ public sealed class ImportSettingsDescriptor(Type type, string kind, string[] en
 {
     public Type Type { get; } = type;
     public string Kind { get; } = kind;
-    public IReadOnlyList<string> Endings { get; } = endings;
+    /// <summary>The files it is for: those its attribute names, and those of the formats that say it (<see cref="FileFormat.Import"/>).</summary>
+    public IReadOnlyList<string> Endings => [.. endings.Union(FileFormats.EndingsBroughtInBy(Type), StringComparer.OrdinalIgnoreCase)];
     /// <summary>The plugin it is part of, by its folder; null for the engine's and the game's own.</summary>
     public string? Plugin { get; } = plugin;
     public FieldHints Hints { get; } = hints;
