@@ -37,6 +37,11 @@ if (options.ContainsKey("--near") && (options.ContainsKey("all") || options.Cont
     Console.WriteLine("--near chooses among what changed: not with all, --only or --failed");
     return 2;
 }
+if (options.ContainsKey("all") && (options.ContainsKey("--only") || options.ContainsKey("--failed")))
+{
+    Console.WriteLine("all is every run: --only and --failed choose among them without it");
+    return 2;
+}
 
 var engine = Projects.Slashed(AppContext.BaseDirectory);
 while (!File.Exists(engine + "/Fluxion.props")) engine = Path.GetDirectoryName(engine)?.Replace('\\', '/') ?? throw new InvalidOperationException("run-tests is not in the engine's folder");
