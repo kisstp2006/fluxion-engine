@@ -16,6 +16,7 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     private readonly List<Owned> _things = [];
     private readonly List<(string Title, Task Work)> _jobs = [];
     private readonly CancellationTokenSource _stop = new();
+    private readonly PluginLife _life = new();
     /// <summary>It takes no more work once it is going, but may still ask others for what it needs to let go of its things.</summary>
     private volatile bool _going;
     private bool _closed;
@@ -98,6 +99,7 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     public void Close(Action<string, Exception> failed)
     {
         Task[] jobs;
+        _life.IsOver = true;
         lock (_guard)
         {
             _going = true;
@@ -124,6 +126,7 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     /// for that: they may have let go of it long before.</summary>
     public void DisposeWithIt(object made, bool madeForOthers)
     {
+        PluginCalls.LivesWith(made, _life);
         if (made is not IDisposable thing) return;
         if (!madeForOthers) Own(thing);
         else
@@ -190,3 +193,9 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
 /// <param name="Service">What the plugin asked for; null where it was handed what one of its rows wraps.</param>
 /// <param name="Wrapping">That row, where it was.</param>
 internal sealed record ServiceUse(Type? Service, PluginRow? Wrapping, IReadOnlyList<PluginRow> Rows, IReadOnlyList<PluginScope> Givers);
+
+/// <summary>One run of a plugin, from its start until it is switched off or started anew.</summary>
+internal sealed class PluginLife
+{
+    public volatile bool IsOver;
+}

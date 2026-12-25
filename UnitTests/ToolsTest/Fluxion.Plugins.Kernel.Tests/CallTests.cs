@@ -19,6 +19,7 @@ static class CallTests
         KnownAgain(check);
         AskedEachTime(check);
         OwnClass(check);
+        Gone(check);
         Places(check);
         Thrown(check);
         Told(check);
@@ -55,6 +56,21 @@ static class CallTests
         using (host.Context.Add("service", "other", new Other())) check.Same(Draw(host, "acme.user.shown"), "other", "one that the program adds while running");
         Editor.Take();
         check.That(host.Order.States["acme.user"].Status == PluginStatus.On && host.Problems.Count == 0, "nobody failed: " + string.Join("; ", host.Problems));
+    }
+
+    /// <summary>Whoever keeps what a plugin made can tell that it is of a run that is over.</summary>
+    private static void Gone(Checks check)
+    {
+        var folder = Folder();
+        Toys.Plugin("Giver", Giver, folder);
+        using var host = Start(folder);
+        var row = host.Context.FindRow("acme.giver.own")!;
+        var made = host.Context.Make<Panel>(row)!;
+        check.That(!PluginCalls.IsGone(made), "it stands while its plugin is on");
+        host.SwitchOff("acme.giver");
+        check.That(PluginCalls.IsGone(made), "and is gone with it");
+        host.SwitchOn("acme.giver");
+        check.That(PluginCalls.IsGone(made) && !PluginCalls.IsGone(host.Context.Make<Panel>(row)!), "also once the plugin is on again, which makes a new one");
     }
 
     private sealed class Other : ISelection { public string Name => "other"; }

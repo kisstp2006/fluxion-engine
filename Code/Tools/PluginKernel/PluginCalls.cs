@@ -16,6 +16,8 @@ public static class PluginCalls
 {
     /// <summary>What threw while it was used again and again. It holds nothing in memory.</summary>
     private static readonly ConditionalWeakTable<object, object> LeftOut = [];
+    /// <summary>How long the plugin runs that made something.</summary>
+    private static readonly ConditionalWeakTable<object, PluginLife> Lives = [];
 
     /// <summary>Calls something that is done once, as a repair that a person asked for.</summary>
     /// <param name="thing">The object or delegate that is called, by whose code its plugin is known.</param>
@@ -56,6 +58,11 @@ public static class PluginCalls
 
     /// <summary>Whether it threw before, and is not used any more.</summary>
     public static bool IsLeftOut(object thing) => LeftOut.TryGetValue(thing, out _);
+
+    /// <summary>Whether the plugin that made it was switched off or started anew since: whoever keeps what plugins give asks for another one then.</summary>
+    public static bool IsGone(object thing) => Lives.TryGetValue(thing, out var life) && life.IsOver;
+
+    internal static void LivesWith(object thing, PluginLife life) => Lives.AddOrUpdate(thing, life);
 
     /// <summary>Tells all who listen to an event, each by itself, so that one that throws does not keep the others from it.</summary>
     public static void Tell(this Action? listeners)
