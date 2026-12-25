@@ -72,6 +72,11 @@ static class Xr
     private static readonly Vector3 ShadowLampPlace = new(-0.6f, 0.6f, -0.6f);
     private const int SharedShadowsMost = 24;
     private const double SharedShadowsMean = 0.5;
+    /// <summary>A red light behind the head, in nits, at an exposure that shows it near white; the box of the probe that sees it on
+    /// its far wall; and how near, in pixels, its mirror image must be to where the box puts it: a texel of a face of the
+    /// probe is a pixel and a half of an eye.</summary>
+    private const float PatchNits = 200, PatchEv100 = 7, PatchSide = 1, MirrorRoughness = 0.02f, ProbePixelTolerance = 2;
+    private static readonly Vector3 PatchPlace = new(0.4f, 0.3f, 2.5f), ProbeHalf = new(3, 3, 2.5f);
     /// <summary>The passes that make the sky a second eye reads from its owner.</summary>
     private static readonly string[] OwnersSkyPasses =
         ["sky transmittance", "sky multiple scattering", "sky view", "cloud noise", "sky environment", "sky environment mips", "sky environment filter"];
@@ -186,11 +191,12 @@ static class Xr
               $"the VR preset draws at {vr.RenderScale} of the headset's size, its shadows {vr.ShadowFilter}, the screen's light {vr.ScreenLight} and reflections {vr.ScreenReflections}");
     }
 
-    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    /// <param name="only">The one part to run, by its name; all of them where none is given.</param>
+    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string? only = null)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, TheEyesShareTheShadows, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
-        foreach (var part in parts)
+            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, TheEyesShareTheShadows, TheEyesShowTheProbes, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
+        foreach (var part in parts.Where(part => only is null || part.Method.Name.Equals(only, StringComparison.OrdinalIgnoreCase)))
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             part(graphics, files, path, check);
@@ -401,6 +407,42 @@ static class Xr
             new DirectionalLight3D { Illuminance = SunLux, Body = sky ? CelestialBody3D.Sun : CelestialBody3D.None });
         if (sky) stage.World.Spawn(Sky3D.Clear);
         return stage;
+    }
+
+    /// <summary>TheEyesShowTheProbes: a mirror wall ahead shows each eye the red light behind the head where a reflection
+    /// probe\x27s box puts it for that eye\x27s own place, as bright in both; with the shadows shared, when the second eye lights
+    /// with its owner\x27s lamps and probes, and not, when it gathers them itself; from a probe captured once and from one drawn
+    /// again each frame. Without a probe the wall shows none of it.</summary>
+    private static void TheEyesShowTheProbes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        foreach (var (update, shared) in (ReadOnlySpan<(ProbeUpdate3D?, bool)>)[(null, true), (ProbeUpdate3D.Once, true), (ProbeUpdate3D.Once, false), (ProbeUpdate3D.Realtime, true)])
+        {
+            using var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
+            stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
+            stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(PatchEv100);
+            stage.Renderer.ShareShadows = shared;
+            var metal = stage.Resources.Add("mirror", new Material { Name = "mirror", Color = Vector4.One, Metallic = 1, Roughness = MirrorRoughness });
+            var glow = stage.Resources.Add("glow", new Material { Name = "glow", Color = new Vector4(0, 0, 0, 1), Emission = new Vector3(PatchNits, 0, 0), Specular = 0, Roughness = 1 });
+            stage.Place(stage.Mesh("mirror wall", Mesh3D.Box(new Vector3(WallSide, WallSide, BoxThickness), metal)), WallPlace);
+            stage.Place(stage.Mesh("patch", Mesh3D.Box(new Vector3(PatchSide, PatchSide, BoxThickness), glow)), PatchPlace);
+            if (update is { } given) stage.World.Spawn(Transform3D.At(Vector3.Zero), new ReflectionProbe3D { Extents = ProbeHalf, Update = given, BlendDistance = 0 });
+            using var eyes = new Eyes(graphics.Device);
+            Draw(stage, eyes, AgreeingFrames, out _, out _);
+            var (left, right) = (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
+            var (leftAt, rightAt) = (RedMiddle(left, EyeSide), RedMiddle(right, EyeSide));
+            var what = $"{path}, a probe captured {update?.ToString() ?? "never"}, shadows {(shared ? "shared" : "of each eye")}";
+            if (update is null)
+            {
+                check(float.IsNaN(leftAt.X) && float.IsNaN(rightAt.X), $"{what}: the mirror shows no patch: {leftAt} and {rightAt}");
+                continue;
+            }
+            var mirrored = PatchPlace with { Z = 2 * WallPlace.Z - PatchPlace.Z };
+            var (leftWanted, rightWanted) = (Expected(mirrored, LeftPlace, LeftLens), Expected(mirrored, RightPlace, RightLens));
+            check(Limit.AtMost(Vector2.Distance(leftAt, leftWanted), ProbePixelTolerance), $"{what}: the mirror shows the left eye the patch at {leftAt}, not {leftWanted}");
+            check(Limit.AtMost(Vector2.Distance(rightAt, rightWanted), ProbePixelTolerance), $"{what}: and the right eye at {rightAt}, not {rightWanted}");
+            var (inLeft, inRight) = (Pictures.At(left, EyeSide, ((int)leftWanted.X, (int)leftWanted.Y)), Pictures.At(right, EyeSide, ((int)rightWanted.X, (int)rightWanted.Y)));
+            check(Limit.AtMost(Math.Abs(inLeft.R - inRight.R), ColourTolerance), $"{what}: as bright in both: {inLeft} and {inRight}");
+        }
     }
 
     /// <summary>StereoLeavesOutFocusAndBlur: the lit box seen by a camera stepping sideways shows in each eye as it does

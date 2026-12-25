@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A piece of a buffer copied into the same piece of the larger one that will take its place, a word a thread.
+buffer uint larger : 0;
+readonly buffer uint smaller : 1;
+
+compute(64) {
+    uint word = global_id.x;
+    if (word < buffer_length(smaller)) {
+        larger[word] = smaller[word];
+    }
+}

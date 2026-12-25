@@ -62,7 +62,7 @@ internal sealed class MaterialTable : IDisposable
     private const int ChannelsPerCode = 4;
     /// <summary>The first micrometre of a thin film, in the nanometres the shaders take.</summary>
     private const float NanometresPerMicrometre = 1000;
-    private const int FirstRows = 1, FirstLayers = 8;
+    private const int FirstRows = 1;
     /// <summary>The places the picture table begins with, and the most it grows to, twice as large each time it is full:
     /// a device has room for only so many in all, which the tables of several renderers share.</summary>
     private const int FirstPictures = 2048, MostPictures = 16384;
@@ -90,8 +90,8 @@ internal sealed class MaterialTable : IDisposable
     private float[] _texels = new float[MaterialsPerRow * TexelsPerMaterial * FloatsPerTexel * FirstRows];
     private int _rows = FirstRows;
     private int _changedFrom = int.MaxValue, _changedTo;
+    private readonly PictureLayers3D _pictureLayers;
     private bool _layersChanged;
-    private int _layersWritten;
     /// <summary>The layers of pictures let go of, for those that come, and those that another picture has now.</summary>
     private readonly Stack<int> _freeLayers = new();
     private readonly List<int> _layersToWrite = [];
@@ -131,6 +131,7 @@ internal sealed class MaterialTable : IDisposable
     {
         _device = device;
         _resources = resources;
+        _pictureLayers = new PictureLayers3D(device, _layers, LayerSide, LayerFormat);
         Streaming = new PictureStreaming(device, this);
         _bindless = (device.Caps.Features & Fluxion.Rhi.Features.Bindless) != 0;
         MaterialTexture = MakeMaterialTexture();
@@ -184,7 +185,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The pictures, where the device has a table.</summary>
     public Bindless Table { get; private set; }
     /// <summary>The pictures as layers, where it has none.</summary>
-    public Texture PictureArray { get; private set; }
+    public Texture PictureArray => _pictureLayers.Array;
     /// <summary>What reads the array's layers.</summary>
     public Sampler ArraySampler => _samplers[0];
     public bool Bindless => _bindless;
@@ -472,7 +473,7 @@ internal sealed class MaterialTable : IDisposable
             if (_freeLayers.TryPop(out place))
             {
                 (_pictures[place], _layers[place]) = (picture, layer);
-                if (place < _layersWritten) _layersToWrite.Add(place);
+                _layersToWrite.Add(place);
             }
             else
             {
@@ -685,7 +686,7 @@ internal sealed class MaterialTable : IDisposable
                 new TextureRegion(0, 0, (uint)firstRow, 0, MaterialsPerRow * TexelsPerMaterial, (uint)(lastRow - firstRow + 1), 1));
             (_changedFrom, _changedTo) = (int.MaxValue, 0);
         }
-        if (_layersChanged) WriteLayers();
+        if (_layersChanged || _pictureLayers.Grows) WriteLayers();
     }
 
     /// <summary>A picture as the lit passes find it, added to the table the first time: its place times eight plus its
@@ -950,29 +951,7 @@ internal sealed class MaterialTable : IDisposable
     private void WriteLayers()
     {
         _layersChanged = false;
-        var count = _layers.Count;
-        var capacity = PictureArray.IsNone ? 0 : (int)_device.InfoOf(PictureArray).DepthOrLayers;
-        if (count > capacity)
-        {
-            if (!PictureArray.IsNone) _device.Destroy(PictureArray);
-            PictureArray = _device.CreateTexture(new TextureDesc
-            {
-                Dimension = Dimension.D2Array, Width = LayerSide, Height = LayerSide, DepthOrLayers = (uint)Math.Min(Math.Max(count * 2, FirstLayers), MostLayers),
-                MipLevels = Rhi.Rhi.FullMips, Format = LayerFormat, Usage = Usage.Sampled | Usage.RenderTarget,
-            }, label: "3D picture layers");
-            _layersWritten = 0;
-        }
-        foreach (var layer in _layersToWrite)
-            if (layer < _layersWritten) WriteLayer(layer);
-        _layersToWrite.Clear();
-        for (var layer = _layersWritten; layer < count; layer++) WriteLayer(layer);
-        _layersWritten = count;
-    }
-
-    private void WriteLayer(int layer)
-    {
-        for (var level = 0; level < _layers[layer].Length; level++)
-            _device.WriteTexture(PictureArray, _layers[layer][level], new TextureRegion((uint)level, 0, 0, (uint)layer, 0, 0, 1));
+        _pictureLayers.Write(_layersToWrite);
     }
 
     public void Dispose()
@@ -995,7 +974,7 @@ internal sealed class MaterialTable : IDisposable
             picture.LetGo -= _gone.Add;
             _device.Destroy(readied.Texture);
         }
-        if (!PictureArray.IsNone) _device.Destroy(PictureArray);
+        _pictureLayers.Dispose();
         if (!_white.IsNone) _device.Destroy(_white);
         foreach (var live in _live)
             if (!live.Copy.IsNone) _device.Destroy(live.Copy);

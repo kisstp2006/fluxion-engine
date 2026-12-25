@@ -63,19 +63,19 @@ internal sealed class GeometryPool : IDisposable
     internal readonly record struct AfterSurface(int FirstIndex, int IndexCount, uint Material, Vector3 Middle, bool Weighted, bool Refracts,
                                                  bool DoubleSided);
 
-    public GeometryPool(Device device)
+    public GeometryPool(Device device, BufferCopy3D copy)
     {
-        Vertices = new(device, "3D vertices", FirstVertices, BufferKind.Vertex);
-        Meshlets = new(device, "3D meshlets", FirstMeshlets);
-        MeshletData = new(device, "3D meshlet words", FirstMeshlets * 64);
-        Meshes = new(device, "3D meshes", FirstMeshes);
-        Levels = new(device, "3D mesh levels", FirstMeshes);
-        SkinVertices = new(device, "3D joints and weights", 1);
-        MorphRanges = new(device, "3D morph ranges", 1);
-        MorphDeltas = new(device, "3D morph deltas", 1);
-        MeshletSkins = new(device, "3D meshlet bones", 1);
-        MeshletBones = new(device, "3D meshlet bone list", 1);
-        AfterIndices = new(device, "3D corners drawn after", 1, BufferKind.Index);
+        Vertices = new(device, "3D vertices", FirstVertices, BufferKind.Vertex, copy: copy);
+        Meshlets = new(device, "3D meshlets", FirstMeshlets, copy: copy);
+        MeshletData = new(device, "3D meshlet words", FirstMeshlets * 64, copy: copy);
+        Meshes = new(device, "3D meshes", FirstMeshes, copy: copy);
+        Levels = new(device, "3D mesh levels", FirstMeshes, copy: copy);
+        SkinVertices = new(device, "3D joints and weights", 1, copy: copy);
+        MorphRanges = new(device, "3D morph ranges", 1, copy: copy);
+        MorphDeltas = new(device, "3D morph deltas", 1, copy: copy);
+        MeshletSkins = new(device, "3D meshlet bones", 1, copy: copy);
+        MeshletBones = new(device, "3D meshlet bone list", 1, copy: copy);
+        AfterIndices = new(device, "3D corners drawn after", 1, BufferKind.Index, copy: copy);
         Streaming = new ClusterStreaming(this);
     }
 
@@ -141,6 +141,9 @@ internal sealed class GeometryPool : IDisposable
         Meshlets.MakeRoom(meshlets);
         MeshletData.MakeRoom(words);
     }
+
+    /// <summary>Whether that room is still on its way.</summary>
+    public bool MakesRoom => Vertices.MakesRoom || Meshlets.MakesRoom || MeshletData.MakesRoom;
 
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
     /// each kind finest level first, each with its material's place; the surfaces drawn after the opaque ones as lists of

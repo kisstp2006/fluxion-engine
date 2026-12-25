@@ -35,7 +35,7 @@ public sealed partial class SceneRenderer3D
             Screen = new Vector4(_width, _height, 1f / _width, 1f / _height),
             Pyramid = new Vector4(_pyramidWidth, _pyramidHeight, _pyramidLevels, _pyramidHolds ? 1 : 0),
             InstanceCount = (uint)Scene.Count, ViewLayers = _viewLayers, DebugView = (uint)_debugView, FrameIndex = (uint)_frame,
-            ItemCapacity = _itemCapacity, ClusterCapacity = _clusterCapacity, VertexCapacity = _vertexCapacity, IndexCapacity = _indexCapacity,
+            ItemCapacity = (uint)_items.Room, ClusterCapacity = (uint)_clusters.Room, VertexCapacity = (uint)_clusterVertices.Room, IndexCapacity = (uint)_clusterIndices.Room,
         };
         CameraView3D.Planes(_cullingPlain, view.Frustum);
         MemoryMarshal.Write(_uniformBytes, in view);
@@ -118,8 +118,8 @@ public sealed partial class SceneRenderer3D
         list.SetStorageBuffer(0, Scene.Instances.Buffer);
         list.SetStorageBuffer(1, Pool.Meshes.Buffer);
         list.SetStorageBuffer(2, _counters);
-        list.SetStorageBuffer(3, _items);
-        list.SetStorageBuffer(4, _retests);
+        list.SetStorageBuffer(3, _items.Buffer);
+        list.SetStorageBuffer(4, _retests.Buffer);
         list.SetStorageBuffer(5, Pool.Levels.Buffer);
         list.SetTexture(0, _pyramid, _point);
         if (phase == GpuConstants.FirstPhase)
@@ -146,9 +146,9 @@ public sealed partial class SceneRenderer3D
         BindView(list);
         list.SetStorageBuffer(0, Scene.Instances.Buffer);
         list.SetStorageBuffer(1, Pool.Meshlets.Buffer);
-        list.SetStorageBuffer(2, _items);
+        list.SetStorageBuffer(2, _items.Buffer);
         list.SetStorageBuffer(3, _counters);
-        list.SetStorageBuffer(4, _clusters);
+        list.SetStorageBuffer(4, _clusters.Buffer);
         list.SetStorageBuffer(5, Scene.Bounds.Buffer);
         list.SetTexture(0, _pyramid, _point);
         for (var kind = GpuConstants.SolidKind; kind <= GpuConstants.MaskedKind; kind++)
@@ -167,10 +167,10 @@ public sealed partial class SceneRenderer3D
         list.SetStorageBuffer(1, Pool.Meshlets.Buffer);
         list.SetStorageBuffer(2, Pool.MeshletData.Buffer);
         list.SetStorageBuffer(3, Pool.Vertices.Buffer);
-        list.SetStorageBuffer(4, _clusters);
+        list.SetStorageBuffer(4, _clusters.Buffer);
         list.SetStorageBuffer(5, _counters);
-        list.SetStorageBuffer(6, _clusterVertices);
-        list.SetStorageBuffer(7, _clusterIndices);
+        list.SetStorageBuffer(6, _clusterVertices.Buffer);
+        list.SetStorageBuffer(7, _clusterIndices.Buffer);
         list.DispatchIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Emit + phase));
     }
 
@@ -230,14 +230,14 @@ public sealed partial class SceneRenderer3D
         list.SetViewport(new Viewport(0, 0, _width, _height));
         list.SetPipeline(_prepass);
         BindView(list);
-        list.SetVertexBuffer(0, _clusterVertices);
-        list.SetIndexBuffer(_clusterIndices, IndexFormat.U32);
+        list.SetVertexBuffer(0, _clusterVertices.Buffer);
+        list.SetIndexBuffer(_clusterIndices.Buffer, IndexFormat.U32);
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Draw + phase * KindCount + GpuConstants.SolidKind));
         list.SetPipeline(_prepassMasked);
         BindView(list);
         BindPictures(list);
-        list.SetVertexBuffer(0, _clusterVertices);
-        list.SetIndexBuffer(_clusterIndices, IndexFormat.U32);
+        list.SetVertexBuffer(0, _clusterVertices.Buffer);
+        list.SetIndexBuffer(_clusterIndices.Buffer, IndexFormat.U32);
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Draw + phase * KindCount + GpuConstants.MaskedKind));
         list.EndPass();
     }
@@ -260,10 +260,10 @@ public sealed partial class SceneRenderer3D
             BindView(list);
             BindPass(list, MeshletsSlot + (int)(phase * KindCount + kind));
             BindMeshBuffers(list);
-            list.SetStorageBuffer(4, _items);
+            list.SetStorageBuffer(4, _items.Buffer);
             list.SetStorageBuffer(5, _counters);
             list.SetStorageBuffer(6, Scene.Bounds.Buffer);
-            list.SetStorageBuffer(7, _clusters);
+            list.SetStorageBuffer(7, _clusters.Buffer);
             list.SetTexture(0, _pyramid, _point);
             if (kind == GpuConstants.MaskedKind) BindPictures(list);
             list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Items + phase * KindCount + kind));
@@ -412,7 +412,7 @@ public sealed partial class SceneRenderer3D
         {
             BindMeshBuffers(list);
             list.SetStorageBuffer(5, _counters);
-            list.SetStorageBuffer(7, _clusters);
+            list.SetStorageBuffer(7, _clusters.Buffer);
         }
         BindPictures(list);
         BindLights(list);
@@ -421,8 +421,8 @@ public sealed partial class SceneRenderer3D
             list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Drawn));
             return;
         }
-        list.SetVertexBuffer(0, _clusterVertices);
-        list.SetIndexBuffer(_clusterIndices, IndexFormat.U32);
+        list.SetVertexBuffer(0, _clusterVertices.Buffer);
+        list.SetIndexBuffer(_clusterIndices.Buffer, IndexFormat.U32);
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.SolidKind));
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.MaskedKind));
     }
