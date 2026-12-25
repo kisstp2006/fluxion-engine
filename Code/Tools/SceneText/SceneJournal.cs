@@ -45,6 +45,12 @@ public sealed class SceneJournal : IDisposable
         get { lock (_gate) return _isOpen && _waiting.Count == 0 && Fault is null; }
     }
 
+    /// <summary>The text it began with could not be written, so that nothing can be given back by it whatever comes: another one is to be begun.</summary>
+    public bool IsOfNoUse
+    {
+        get { lock (_gate) return !_isOpen && Fault is not null; }
+    }
+
     /// <summary>Begins to write down the steps of a scene. After a save the journal is closed and another begun.</summary>
     public static SceneJournal Begin(string folder, SceneFile file)
     {
@@ -56,7 +62,7 @@ public sealed class SceneJournal : IDisposable
         var pieces = file.Pieces;
         var header = new JournalHeader(Path.GetFullPath(file.Name), [], file.DiskHash);
         const long Much = 1 << 20;
-        if (pieces.Sum(piece => (long)piece.Length) >= Much) journal._opening = Task.Run(() => journal.WriteOpened(pieces, header));
+        if (pieces.Sum(piece => (long)piece.Length) >= Much) journal._opening = Task.Run(() => journal.TryWriteOpened(pieces, header));
         else
             try { journal.WriteOpened(pieces, header); }
             catch
@@ -67,6 +73,13 @@ public sealed class SceneJournal : IDisposable
         file.Journaling += journal.Write;
         file.Moving += journal.Note;
         return journal;
+    }
+
+    /// <summary>Nobody waits for it: that it could not be is told with the next step.</summary>
+    private void TryWriteOpened(IReadOnlyList<ReadOnlyMemory<byte>> pieces, JournalHeader header)
+    {
+        try { WriteOpened(pieces, header); }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException) { Fault = refused as IOException ?? new IOException(refused.Message, refused); }
     }
 
     private void WriteOpened(IReadOnlyList<ReadOnlyMemory<byte>> pieces, JournalHeader header)
@@ -95,13 +108,8 @@ public sealed class SceneJournal : IDisposable
     /// <returns>Whether it is there; where it is not, <see cref="Fault"/> says why.</returns>
     private bool HasOpened()
     {
-        try { _opening.GetAwaiter().GetResult(); }
-        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
-        {
-            Fault = refused as IOException ?? new IOException(refused.Message, refused);
-            return false;
-        }
-        return true;
+        _opening.GetAwaiter().GetResult();
+        return _isOpen;
     }
 
     /// <summary>Ends the journal: what is saved needs it no more, and what is not can be found again, unless
