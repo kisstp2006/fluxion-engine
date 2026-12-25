@@ -808,13 +808,16 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (gi_on_screen != 0u) {
             gi_surface_roughness = roughness;
             gi_surface_glows = luminance_of(emitted) > luminance_of(light) ? 1u : 0u;
+            if ((gi_flags & (gi_has_screen | gi_has_reflections)) != 0u) {
+                gi_screen_weigh(pixel, here, vertex_normal);
+            }
             // The lightmap has the light from nearby in it already.
             if ((gi_flags & gi_has_screen) != 0u && !lightmapped) {
-                vec4 nearby = gi_screen_light(pixel, here);
+                vec4 nearby = gi_screen_light();
                 around_diffuse = around_diffuse * nearby.a + nearby.rgb;
             }
             if ((gi_flags & gi_has_reflections) != 0u && roughness <= gi_screen_settings.w) {
-                vec4 mirrored = gi_screen_reflection(pixel, here);
+                vec4 mirrored = gi_screen_reflection();
                 // Toward the roughest the screen reflects, the probes take over: gently where the fade begins, as the
                 // lobe already dims fastest there.
                 float kept = mirrored.a * smoothstep(0.0, 1.0, (gi_screen_settings.w - roughness) / (0.25 * gi_screen_settings.w));

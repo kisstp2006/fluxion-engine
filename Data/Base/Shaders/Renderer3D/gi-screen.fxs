@@ -5,6 +5,7 @@
 // and how far along the view it is (a). Beside them is how far each texel's surface moved on the screen of itself, what
 // the camera did left out: a thing's place the frame before is where it would have been at rest, and that. A half-sized texel stands for the two by two pixels under it. The includer
 // includes view.fxs, lighting.fxs and gi-block.fxs first.
+#include "flat-normal.fxs"
 #include "noise.fxs"
 #include "numbers.fxs"
 
@@ -82,18 +83,16 @@ vec2 screen_before_corner(vec2 corner) {
     return vec2(gi_screen_size.z - corner.x, corner.y);
 }
 
-// A normal folded flat, each half in [-1, 1], unfolded.
-vec3 screen_normal(vec2 flat_place) {
-    vec3 normal = vec3(flat_place, 1.0 - abs(flat_place.x) - abs(flat_place.y));
-    if (normal.z < 0.0) {
-        normal = vec3((vec2(1.0) - abs(normal.yx)) * vec2(normal.x >= 0.0 ? 1.0 : -1.0, normal.y >= 0.0 ? 1.0 : -1.0), normal.z);
-    }
-    return normalize(normal);
-}
-
 // A number in [0, 1) for a texel, a salt and the frame, the same each run.
 float screen_hash(ivec2 at, uint salt) {
     return share_of(stirred_bits(uint(at.x) * 1597334677u + uint(at.y) * 3812015801u + frame_index * 2654435769u + salt * 2246822519u));
+}
+
+// Two numbers in [0, 1) for a texel and a salt, begun by chance and moved on each frame so that those of any few frames in turn fill
+// the square evenly (Roberts' R2): what is gathered over frames comes to rest sooner than by chance.
+vec2 screen_spread(ivec2 at, uint salt) {
+    uint begun = stirred_bits(uint(at.x) * 1597334677u + uint(at.y) * 3812015801u + salt * 2246822519u);
+    return fract(vec2(share_of(begun), share_of(stirred_bits(begun))) + vec2(0.7548777, 0.5698403) * float(frame_index & 1023u));
 }
 
 // How much a nit was worth in the frame before's light, which the colour pyramid holds.

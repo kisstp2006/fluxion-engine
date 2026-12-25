@@ -80,18 +80,19 @@ compute(8, 8) {
         uint index = uint(at.y * size.x + at.x);
         vec4 result = vec4(0.0);
         vec4 ray_kept = vec4(0.0);
+        float went = 0.0;
         float roughness = here_texel.b;
         if (here_texel.a < screen_far * 0.5 && roughness <= gi_screen_settings.w) {
             screen_rays();
             vec2 uv = screen_uv(vec2(at));
             vec3 p = screen_place(uv, here_texel.a);
-            vec3 n = screen_normal(here_texel.xy);
+            vec3 n = normal_of_flat(here_texel.xy);
             vec3 v = normalize(eye_place.xyz - p);
             float alpha = roughness * roughness;
             vec3 dir = reflect(-v, n);
             if (alpha > 0.002) {
                 // The lobe's tail is left out: rays far from the mirror's way are the noisiest and bring the least.
-                vec2 chance = vec2(screen_hash(at, 2u) * 0.8, screen_hash(at, 3u));
+                vec2 chance = screen_spread(at, 2u) * vec2(0.8, 1.0);
                 vec3 turned = reflect(-v, lobe_normal(n, v, alpha, chance));
                 dir = dot(turned, n) > 0.0 ? turned : dir;
             }
@@ -106,6 +107,7 @@ compute(8, 8) {
             vec3 start = screen_of(origin);
             vec3 end = screen_of(origin + dir * max(most, 0.0));
             float share = 0.0;
+            float far = max(most, 0.0);
             vec3 seen = vec3(0.0);
             if (most > 0.0 && start.x >= 0.0 && end.x > -0.5) {
                 vec2 from = start.xy * gi_screen_size.zw;
@@ -160,12 +162,13 @@ compute(8, 8) {
                         // The pixel met: the half depth texel's nearest, whose depth the pyramid holds. The others may
                         // show what lies behind it, at the edge of a surface or beside a thin bar.
                         ivec2 pixel = met_pixel(ivec2(clamp(hit_place, vec2(0.0), gi_screen_size.zw - vec2(1.0))));
+                        far = far * met * end.z / max(mix(start.z, end.z, met), least_light);
                         vec4 surface_met = texel_fetch(normals, pixel, 0);
                         vec2 seen_at = clamp(hit_uv * screen.xy, vec2(pixel), vec2(pixel) + vec2(1.0)) * screen.zw;
                         // Where that surface was drawn the frame before, moved with it.
                         vec2 then = seen_at - surface_met.zw;
                         // A back met is what the screen cannot show the front of.
-                        float facing = smoothstep(0.2, -0.1, dot(screen_normal(surface_met.xy), dir));
+                        float facing = smoothstep(0.2, -0.1, dot(normal_of_flat(surface_met.xy), dir));
                         if (screen_inside(then) && facing > 0.0) {
                             float wide = length(hit_place - from) * alpha * 0.5;
                             float level_read = clamp(log2(1.0 + wide), 0.0, widest_level);
@@ -186,8 +189,11 @@ compute(8, 8) {
             if (result.a < 0.999 && (gi_flags & gi_has_field) != 0u) {
                 ray_kept = vec4(dir, 1.0);
             }
+            went = far;
         }
         found[at] = result;
         reflection_rays[index * 2u] = ray_kept;
+        // How far it went, until the field says more.
+        reflection_rays[index * 2u + 1u] = vec4(went, -1.0, 0.0, 0.0);
     }
 }
