@@ -251,7 +251,7 @@ internal sealed class ShadowPlanner
         }
         // Quarter octaves, the far only shrinking once well inside, so the cascades keep still as the camera does.
         near = MathF.Pow(2, MathF.Floor(MathF.Log2(near) * 4) / 4);
-        far = MathF.Pow(2, MathF.Ceiling(MathF.Log2(far) * 4) / 4);
+        far = MathF.Min(MathF.Pow(2, MathF.Ceiling(MathF.Log2(far) * 4) / 4), reach);
         if (!_suns.TryGetValue(request.Light, out var state)) _suns[request.Light] = state = new SunState();
         if (state.Far > 0 && far <= state.Far && far >= state.Far * ShrinkBelow && near >= state.Near) (near, far) = (state.Near, state.Far);
         (state.Near, state.Far, state.Used) = (near, far, _frame);
@@ -264,10 +264,11 @@ internal sealed class ShadowPlanner
         var projection = camera.Projection;
         var (tanX, tanY) = ((1 + MathF.Abs(projection.M31)) / projection.M11, (1 + MathF.Abs(projection.M32)) / projection.M22);
         var first = ViewCount;
-        // The depth seen is of some frames past: what has come into view since, past a door that opens, may be out of every
-        // cascade fitted to it, and is looked up in one more view over all the sun shadows.
-        var views = near > cameraNear || far < reach ? count + 1 : count;
-        for (var cascade = 0; cascade < views; cascade++)
+        // The depth seen is of some frames past: what has come into view since, past a door that opens or right before the
+        // eye, may be out of every cascade fitted to it, and is looked up in one more view over all the sun shadows,
+        // where the last of them does not hold all that.
+        var holdsAll = false;
+        for (var cascade = 0; cascade <= count && !(cascade == count && holdsAll); cascade++)
         {
             var whole = cascade == count;
             var low = whole ? cameraNear : Split(near, far, cascade, count);
@@ -290,6 +291,7 @@ internal sealed class ShadowPlanner
             var kept = state.Radii[cascade];
             if (kept >= radius && kept <= radius * KeptWider) radius = kept;
             state.Radii[cascade] = radius;
+            holdsAll = far >= reach && middle <= radius;
             var centre = camera.Eye + camera.Forward * middle;
             // Its depth: from far enough toward the light to hold what casts into it, in steps of its radius, kept while
             // what it must hold is inside.

@@ -21,8 +21,12 @@ static class Reflections
     private const float ScreenTolerance = 0.25f, FieldTolerance = 0.35f;
     /// <summary>The most a still picture's reflection may change from one frame to the next, as a share of its light.</summary>
     private const float Flicker = 0.03f;
-    private const float Mirror = 0.02f, Rough = 0.8f;
+    private const float Mirror = 0.02f, Rough = 0.8f, HalfRough = 0.42f;
     private const int Settling = 120;
+    /// <summary>How far a pixel of a half rough floor may be from its neighbours' mean, and of a board's edge from the next, as a
+    /// share of their light; and the pixels across the part of the picture each is looked for in.</summary>
+    private const float MostGrain = 0.01f, MostDots = 0.01f;
+    private const int GrainSide = 40, StepsSide = 60;
     private static readonly Vector3 Box = new(0, 1, -4);
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
@@ -43,7 +47,64 @@ static class Reflections
         Floor(graphics, files, path, folder, Rough, new Vector3(0, 1, 3), new Vector3(0, 0.5f, -3), "rough-floor", out var rough, out _, out _, out var brightest);
         check(Limit.Above(rough, 0) && Limit.Below(rough, GlowNits) && Limit.AtMost(brightest, GlowNits * 1.05f),
             $"{what}: a rough floor takes the probes' light, with no sparks ({rough:0.00} nits under the box, the brightest {brightest:0.0})");
+
+        var grain = Bars(graphics, files, path, folder);
+        check(Limit.AtMost(grain, MostGrain), $"{what}: a half rough floor under bright bars shows no grain ({grain:0.000} of its light between neighbours)");
+
+        var dots = Steps(graphics, files, path, folder);
+        check(Limit.AtMost(dots, MostDots), $"{what}: the edges of boards standing a little before each other are even along their length ({dots:0.000} of their light from pixel to pixel)");
     }
+
+    /// <summary>A half rough floor that reflects bars in the sun before a wall in the dark: how far its pixels are from
+    /// their neighbours' mean, as a share of their light.</summary>
+    private static float Bars(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder)
+    {
+        using var stage = Scene(graphics, files, path);
+        Sun(stage);
+        stage.Place(stage.Mesh("floor", Mesh3D.Plane(40, Smooth(stage, HalfRough))), Vector3.Zero);
+        var bar = stage.Mesh("bar", Mesh3D.Box(new Vector3(0.3f, 2, 0.3f), Lighting.Matte(stage, "white", Vector4.One)));
+        for (var at = -3; at <= 3; at++) stage.Place(bar, new Vector3(at, 1.2f, -3));
+        Vector3 eye = new(0, 1.2f, 2), seen = new(0, 0, -1);
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(eye) with { Rotation = DarkAndBright.Facing(seen - eye) };
+        var picture = Draw(stage, folder, "half-rough-floor").First;
+        var (width, middle) = ((int)stage.Graphics.Width, stage.PixelOf(seen));
+        var (apart, light) = (0f, 0f);
+        for (var y = middle.Y - GrainSide / 2; y < middle.Y + GrainSide / 2; y++)
+            for (var x = middle.X - GrainSide / 2; x < middle.X + GrainSide / 2; x++)
+            {
+                float Lit(int across, int down) => GlobalIllumination.Luminance(picture, ((y + down) * width + x + across) * 4);
+                (apart, light) = (apart + MathF.Abs(Lit(0, 0) - (Lit(-1, 0) + Lit(1, 0) + Lit(0, -1) + Lit(0, 1)) / 4), light + Lit(0, 0));
+            }
+        return apart / light;
+    }
+
+    /// <summary>Boards side by side, each second one a finger's breadth before the rest, as books stand on a shelf: the most
+    /// a column of pixels along them changes from one to the next, as a share of its light.</summary>
+    private static float Steps(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder)
+    {
+        const float across = 0.2f, before = 0.015f;
+        using var stage = Scene(graphics, files, path, GlowNits);
+        var boards = new[] { 0.8f, 0.2f }.Select((grey, at) => stage.Mesh($"board {at}", Mesh3D.Box(new Vector3(across, 2, 0.2f), Lighting.Matte(stage, $"grey {at}", new Vector4(grey, grey, grey, 1))))).ToArray();
+        for (var at = -6; at <= 6; at++) stage.Place(boards[at & 1], new Vector3(at * across, 1, (at & 1) * before));
+        Vector3 eye = new(0.3f, 1, 2.2f), seen = new(0, 1, 0.1f);
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(eye) with { Rotation = DarkAndBright.Facing(new Vector3(0, 0, -1)) };
+        var picture = Draw(stage, folder, "steps").First;
+        var (width, middle, most) = ((int)stage.Graphics.Width, stage.PixelOf(seen), 0f);
+        for (var x = middle.X - StepsSide; x < middle.X + StepsSide; x++)
+        {
+            var (apart, light) = (0f, 0f);
+            for (var y = middle.Y - StepsSide / 2; y < middle.Y + StepsSide / 2; y++)
+            {
+                var here = GlobalIllumination.Luminance(picture, (y * width + x) * 4);
+                (apart, light) = (apart + MathF.Abs(here - GlobalIllumination.Luminance(picture, ((y + 1) * width + x) * 4)), light + here);
+            }
+            most = MathF.Max(most, apart / light);
+        }
+        return most;
+    }
+
+    private static void Sun(Stage stage) =>
+        stage.World.Spawn(Transform3D.At(0, 5, 0) with { Rotation = DarkAndBright.Facing(new Vector3(-0.5f, -1, -1)) }, new DirectionalLight3D { Illuminance = GlowNits * MathF.PI });
 
     /// <summary>The box over a floor as rough as given, seen from <paramref name="from"/> toward <paramref name="at"/>:
     /// the box's nits (or nought where it is off screen), those of its reflection's middle, how much that changes over
@@ -83,9 +144,10 @@ static class Reflections
         return Around(stage, first, stage.PixelOf(box with { Z = 2 * WallAt - box.Z }));
     }
 
-    private static Stage Scene(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    private static Stage Scene(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, float ambient = 0)
     {
-        var stage = Lighting.Lit(graphics, files, path, out _);
+        var stage = Lighting.Lit(graphics, files, path, out var environment);
+        environment.Get<Environment3D>().Value.AmbientIntensity = ambient;
         stage.World.Spawn(new GlobalIllumination3D());
         stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
         stage.Renderer.Output = Output3D.ScRgb;

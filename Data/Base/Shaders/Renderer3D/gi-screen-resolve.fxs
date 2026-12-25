@@ -4,7 +4,7 @@
 // near its plane as it is, and facing as it does. A reflection is evened over a few texels of a disc turned anew each frame, as
 // wide as its lobe has spread where it met something, so that one near what it mirrors keeps its shape and a rough one far
 // off loses its grain. Then each is laid over the frame before's, read where the texel's surface was
-// then, moved with it, from the texels there that held the same surface. A reflection's history is kept within what its neighbours found now, so
+// then, moved with it, from the texels there that held the same surface. A reflection's history is drawn into what its neighbours found now, so
 // that what moved does not trail. Where no texel held it the frame before, the frame's own is all there is.
 #include "view.fxs"
 #include "lighting.fxs"
@@ -24,14 +24,17 @@ const float light_kept = 0.9;
 const float reflections_kept = 0.85;
 const float rough_kept = 0.95;
 const float still_frames = 16.0;
+// How much of what a settled rough surface kept beyond all its neighbours found now it keeps still: its few rays seldom meet
+// a small bright thing, and cut to a frame that missed it the light of the frames that met it would be lost, pixel by pixel.
+const float rough_beyond = 0.95;
 // The lobe's alpha past which the reflections' trace samples it (gi-screen-reflect.fxs), and how much wider it must be
 // for the neighbours to count fully: below it a reflection has no noise to even, and they would only blur a mirror.
 const float lobe_sampled = 0.002;
 const float lobe_evened = 0.02;
 // The texels of the disc a reflection is evened over, the widest it is, in texels, and its width against the lobe's.
 const int disc_texels = 8;
-const float disc_widest = 12.0;
-const float disc_of_lobe = 0.5;
+const float disc_widest = 4.0;
+const float disc_of_lobe = 0.25;
 // How far two normals may lean apart for their reflections to be of one lobe, against its alpha.
 const float lobe_lean = 0.35;
 
@@ -65,7 +68,7 @@ compute(8, 8) {
             float texel_metres = length(screen_across_ray) * here_texel.a / gi_screen_size.z;
             vec4 light_sum = vec4(0.0);
             float weights = 0.0;
-            float went = 0.0;
+            float went = beyond_all;
             vec4 own_reflection = texel_fetch(raw_reflections, at, 0);
             vec4 least = own_reflection;
             vec4 most = own_reflection;
@@ -78,7 +81,7 @@ compute(8, 8) {
                     facing = facing * facing;
                     float weight = neighbour == 4 ? 1.0 : on_plane(delta, n, texel_metres) * facing * facing * 0.5;
                     light_sum = light_sum + texel_fetch(raw_light, there, 0) * weight;
-                    went = went + reflection_rays[uint(there.y * size.x + there.x) * 2u + 1u].x * weight;
+                    went = weight > 0.0 ? min(went, reflection_rays[uint(there.y * size.x + there.x) * 2u + 1u].x) : went;
                     weights = weights + weight;
                     if (weight > 0.25) {
                         vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
@@ -92,7 +95,7 @@ compute(8, 8) {
             float spread = clamp((alpha - lobe_sampled) / lobe_evened, 0.0, 1.0);
             reflection = own_reflection;
             if (spread > 0.0) {
-                float radius = clamp(went / weights * alpha * disc_of_lobe / texel_metres, 1.0, disc_widest);
+                float radius = clamp(went * alpha * disc_of_lobe / texel_metres, 1.0, disc_widest);
                 float turn = interleaved_noise(vec2(at), frame_index) * two_pi;
                 vec2 way = vec2(cos(turn), sin(turn));
                 float lean_most = lobe_lean * alpha;
@@ -149,9 +152,12 @@ compute(8, 8) {
                 if (held > 0.05) {
                     float kept = min(held * 1.5, 1.0);
                     light_then = light_then / held;
-                    reflection_then = clamp(reflection_then / held, least - vec4(0.02), most + vec4(0.02));
+                    float settled = spread * clamp(temporal.x / still_frames, 0.0, 1.0);
+                    reflection_then = reflection_then / held;
+                    vec4 kept_within = clamp(reflection_then, least - vec4(0.02), most + vec4(0.02));
+                    reflection_then = mix(kept_within, reflection_then, settled * rough_beyond);
                     light = mix(light, light_then, light_kept * kept);
-                    reflection = mix(reflection, reflection_then, mix(reflections_kept, rough_kept, spread * clamp(temporal.x / still_frames, 0.0, 1.0)) * kept);
+                    reflection = mix(reflection, reflection_then, mix(reflections_kept, rough_kept, settled) * kept);
                 }
             }
             if (!(light.r + light.g + light.b + light.a >= 0.0)) {
