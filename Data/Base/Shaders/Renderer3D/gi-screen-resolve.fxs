@@ -37,6 +37,8 @@ const float disc_widest = 4.0;
 const float disc_of_lobe = 0.25;
 // How far two normals may lean apart for their reflections to be of one lobe, against its alpha.
 const float lobe_lean = 0.35;
+// How far apart the roughness of two texels may be for the same.
+const float rough_alike = 0.1;
 
 // How near `delta`, from a texel's surface facing n to another's, keeps to the first one's plane: nought half a texel off it.
 float on_plane(vec3 delta, vec3 n, float texel_metres) {
@@ -69,7 +71,9 @@ compute(8, 8) {
             vec4 light_sum = vec4(0.0);
             float weights = 0.0;
             float went = beyond_all;
-            vec4 own_reflection = texel_fetch(raw_reflections, at, 0);
+            // Only what is as smooth as this found a reflection (gi-screen-reflect.fxs).
+            bool reflects = here_texel.b <= gi_screen_settings.w;
+            vec4 own_reflection = reflects ? texel_fetch(raw_reflections, at, 0) : vec4(0.0);
             vec4 least = own_reflection;
             vec4 most = own_reflection;
             for (int neighbour = 0; neighbour < 9; neighbour = neighbour + 1) {
@@ -81,10 +85,10 @@ compute(8, 8) {
                     facing = facing * facing;
                     float weight = neighbour == 4 ? 1.0 : on_plane(delta, n, texel_metres) * facing * facing * 0.5;
                     light_sum = light_sum + texel_fetch(raw_light, there, 0) * weight;
-                    went = weight > 0.0 ? min(went, reflection_rays[uint(there.y * size.x + there.x) * 2u + 1u].x) : went;
                     weights = weights + weight;
-                    if (weight > 0.25) {
+                    if (reflects && weight > 0.25) {
                         vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
+                        went = min(went, reflection_rays[uint(there.y * size.x + there.x) * 2u + 1u].x);
                         least = min(least, there_reflection);
                         most = max(most, there_reflection);
                     }
@@ -94,7 +98,7 @@ compute(8, 8) {
             float alpha = here_texel.b * here_texel.b;
             float spread = clamp((alpha - lobe_sampled) / lobe_evened, 0.0, 1.0);
             reflection = own_reflection;
-            if (spread > 0.0) {
+            if (reflects && spread > 0.0) {
                 float radius = clamp(went * alpha * disc_of_lobe / texel_metres, 1.0, disc_widest);
                 float turn = interleaved_noise(vec2(at), frame_index) * two_pi;
                 vec2 way = vec2(cos(turn), sin(turn));
@@ -110,7 +114,8 @@ compute(8, 8) {
                         vec3 delta = screen_place(screen_uv(vec2(there)), there_texel.a) - p;
                         // Twice one less the cosine is the angle squared, near enough.
                         float lean = 2.0 * (1.0 - min(dot(n, normal_of_flat(there_texel.xy)), 1.0)) / (lean_most * lean_most);
-                        float weight = spread * on_plane(delta, n, texel_metres) * exp(-lean - out_share);
+                        float weight = spread * on_plane(delta, n, texel_metres) * exp(-lean - out_share)
+                            * (abs(there_texel.b - here_texel.b) < rough_alike ? 1.0 : 0.0);
                         vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
                         reflection = reflection + there_reflection * weight;
                         reflection_weights = reflection_weights + weight;
