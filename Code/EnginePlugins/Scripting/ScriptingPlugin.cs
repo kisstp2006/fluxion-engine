@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Plugins;
 using Fluxion.Core.World;
-using Fluxion.Reflect;
 using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
@@ -24,50 +23,53 @@ public sealed class ScriptingPlugin : GamePlugin;
 /// </summary>
 public sealed class ScriptingHost : IDisposable
 {
-    private readonly Registry _types = new();
+    private readonly GraphHost _graphs;
+    private readonly bool _isOwn;
 
-    public ScriptingHost()
+    public ScriptingHost() : this(new GraphHost(), isOwn: true) { }
+
+    /// <summary>The C# runtime in the host <paramref name="graphs"/> run on, which stays its maker's to dispose.</summary>
+    public ScriptingHost(GraphHost graphs) : this(graphs, isOwn: false) { }
+
+    private ScriptingHost(GraphHost graphs, bool isOwn)
     {
-        _types.AddClrTypes();
-        Api = new ScriptApi(_types);
-        Engine = new EngineApi(Api);
-        Events = new ScriptEvents(Api);
-        Host = new ScriptHost(Api, Events);
+        (_graphs, _isOwn) = (graphs, isOwn);
         CSharp = new CSharpRuntime();
         Host.AddRuntime(CSharp);
-        Graphs = new Graphs(this);
     }
 
     /// <summary>The host <c>fluxion run</c> made for the game it runs, with the project's code as its modules; null in a
     /// game run on its own, whose code is built in.</summary>
-    public static ScriptingHost? Development { get; internal set; }
+    public static ScriptingHost? Development
+    {
+        get;
+        internal set
+        {
+            field = value;
+            GraphHost.Development = value?._graphs;
+        }
+    }
 
-    /// <summary>What the engine gives the scripts of every language.</summary>
-    public ScriptApi Api { get; }
+    /// <inheritdoc cref="GraphHost.Api"/>
+    public ScriptApi Api => _graphs.Api;
 
-    /// <summary>The engine's own part of <see cref="Api"/>, as its assemblies describe it.</summary>
-    public EngineApi Engine { get; }
+    /// <inheritdoc cref="GraphHost.Engine"/>
+    public EngineApi Engine => _graphs.Engine;
 
-    public ScriptEvents Events { get; }
+    public ScriptEvents Events => _graphs.Events;
 
-    /// <summary>The runtimes, their modules, hot reload and diagnostics.</summary>
-    public ScriptHost Host { get; }
+    /// <inheritdoc cref="GraphHost.Host"/>
+    public ScriptHost Host => _graphs.Host;
 
     public CSharpRuntime CSharp { get; }
 
-    /// <summary>The graph VM, and the graphs loaded.</summary>
-    public Graphs Graphs { get; }
+    /// <inheritdoc cref="GraphHost.Graphs"/>
+    public Graphs Graphs => _graphs.Graphs;
 
     public void Dispose()
     {
         if (Development == this) Development = null;
-        Graphs.Dispose();
-        Host.Dispose();
-        Graphs.Runtime.Dispose();
-        Events.Dispose();
-        Engine.Dispose();
-        Api.Dispose();
-        _types.Dispose();
+        if (_isOwn) _graphs.Dispose();
     }
 }
 

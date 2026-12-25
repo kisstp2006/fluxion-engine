@@ -144,7 +144,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         {
             if (!variable.Exported) continue;
             var at = memory + variable.Offset;
-            if (variable.Type == _graph.Graphs.Api.Handle)
+            if (variable.Type == _graph.Graphs.HandleType)
             {
                 // An entity of this world by its UUID. Another object's handle means nothing in another run, and is not
                 // kept; it is never an entity's, whose generation is never nought.
@@ -171,7 +171,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
                 Log.Warning($"{graph.Path} has no variable \"{name}\", and the value a scene gave it is passed over");
                 continue;
             }
-            if (variable.Type == graph.Graphs.Api.Handle && _givenEntities is not null && _givenEntities.TryGetValue(name, out var entity))
+            if (variable.Type == graph.Graphs.HandleType && _givenEntities is not null && _givenEntities.TryGetValue(name, out var entity))
             {
                 *(ulong*)((byte*)_instance!.Memory + variable.Offset) = entity.Value;
                 continue;

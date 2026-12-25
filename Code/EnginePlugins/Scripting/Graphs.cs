@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Graph;
-using Fluxion.Graph.Compiler;
 using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
@@ -23,6 +23,9 @@ namespace Fluxion.Plugins.Scripting;
 /// </summary>
 public sealed class Graphs : IDisposable
 {
+    /// <summary>What a graph's file ends in, whether it holds its text or, in a copy for players, what that was compiled to.</summary>
+    public const string Extension = ".fxgraph";
+
     /// <summary>The runtime's name in the host.</summary>
     public const string RuntimeName = "graph";
 
@@ -30,18 +33,20 @@ public sealed class Graphs : IDisposable
     public const string StartHook = "OnStart", FixedUpdateHook = "OnFixedUpdate", UpdateHook = "OnUpdate", StopHook = "OnStop";
     public const string InputHook = "OnInput", UnhandledInputHook = "OnUnhandledInput";
 
-    private readonly ScriptingHost _scripting;
+    private const string NoCompiler = "it is not compiled, and a copy of a game for players compiles none: export the game again";
+    private readonly GraphHost _scripting;
     private readonly Dictionary<string, Graph> _byPath = [];
     private readonly Dictionary<ulong, Graph> _byModule = [];
     private readonly Dictionary<AssetId, Graph> _byAsset = [];
-    private ApiDescription? _api;
+    private string? _api;
     private GameFiles? _files;
     private bool _relink;
 
-    internal Graphs(ScriptingHost scripting)
+    internal Graphs(GraphHost scripting)
     {
         _scripting = scripting;
-        Runtime = new GraphRuntime(scripting.Host, RuntimeName, [GraphFile.Extension]);
+        Runtime = new GraphRuntime(scripting.Host, RuntimeName, [Extension]);
+        HandleType = scripting.Api.HandleType.Name;
         Start = scripting.Api.Hook(StartHook);
         FixedUpdate = scripting.Api.Hook(FixedUpdateHook);
         Update = scripting.Api.Hook(UpdateHook);
@@ -58,9 +63,15 @@ public sealed class Graphs : IDisposable
 
     public ScriptHost Host => _scripting.Host;
 
-    /// <summary>What the graphs are compiled against: the core's API as it is now, described again when an assembly
-    /// adds its part.</summary>
-    public ApiDescription Api => _api ??= ApiDescription.Parse(_scripting.Api.Describe());
+    /// <summary>What the graphs are compiled against: the core's API as it is now, as JSON, described again when an assembly adds
+    /// its part.</summary>
+    public string Api => _api ??= _scripting.Api.Describe();
+
+    /// <summary>What compiles a graph's text; null in a copy for players, which loads graphs that are compiled already.</summary>
+    public IGraphCompiler? Compiler { get; set; } = new TextGraphCompiler();
+
+    /// <summary>What a variable is of that holds an entity or another object of the engine's.</summary>
+    internal string HandleType { get; }
 
     // The hooks a graph's script calls, by their ids in the core.
     internal uint Start { get; }
@@ -87,39 +98,46 @@ public sealed class Graphs : IDisposable
         if (_byAsset.TryGetValue(asset, out var known)) return known;
         var files = _files ?? throw new InvalidOperationException("graphs are read from a game's files, and none are attached");
         var path = files.Assets.PathOf(asset) ?? throw new InvalidOperationException($"no asset has the id {asset}");
-        return _byPath.TryGetValue(path, out var held) ? _byAsset[asset] = held : Load(path, files.ReadText(path), asset);
+        return _byPath.TryGetValue(path, out var held) ? _byAsset[asset] = held : Load(path, files.ReadBytes(path), asset);
     }
 
     /// <summary>The graph whose file at <paramref name="path"/> holds <paramref name="text"/>; one loaded from that
     /// path before is given again. A graph that does not compile is loaded with no code, saying why, so that a
     /// reload can mend it.</summary>
-    public Graph Load(string path, string text, AssetId asset = default)
+    public Graph Load(string path, string text, AssetId asset = default) => Load(path, Encoding.UTF8.GetBytes(text), asset);
+
+    /// <summary>The same for what the file holds as it is: its text, or what that was compiled to.</summary>
+    public Graph Load(string path, byte[] file, AssetId asset = default)
     {
         if (_byPath.TryGetValue(path, out var held)) return held;
-        var image = Compile(path, text, out var model, out var problems);
-        Host.Load(path, image ?? [], out var module);
-        var graph = new Graph(this, path, asset, module) { Text = text };
+        var compiled = Compile(file);
+        var loaded = Host.Load(path, compiled.Image ?? [], out var module) == ScriptingStatus.Ok;
+        var graph = new Graph(this, path, asset, module) { File = file };
         _byPath[path] = graph;
         _byModule[module] = graph;
         if (asset != AssetId.None) _byAsset[asset] = graph;
-        Report(module, path, problems);
-        if (image is not null) graph.Found(model!, image);
+        Report(module, path, compiled.Problems);
+        if (loaded) graph.Found(compiled.Image!);
         return graph;
     }
 
     /// <summary>The graph's file holds <paramref name="text"/> now: compiled and loaded in place of its code, the
     /// variables of its instances kept by name. Whether it loaded; if not, the older code runs on.</summary>
-    public bool Reload(Graph graph, string text)
+    public bool Reload(Graph graph, string text) => Reload(graph, Encoding.UTF8.GetBytes(text));
+
+    /// <summary>The same for what the file holds as it is.</summary>
+    public bool Reload(Graph graph, byte[] file)
     {
-        graph.Text = text;
-        var image = Compile(graph.Path, text, out var model, out var problems);
-        if (image is null)
+        graph.File = file;
+        var compiled = Compile(file);
+        var loaded = false;
+        if (compiled.Image is { } image)
         {
-            Report(graph.Module, graph.Path, problems);
-            return false;
+            graph.Pending = image;
+            loaded = Host.Reload(graph.Module, image) == ScriptingStatus.Ok;
         }
-        graph.Pending = (model!, image);
-        return Host.Reload(graph.Module, image) == ScriptingStatus.Ok;
+        Report(graph.Module, graph.Path, compiled.Problems);
+        return loaded;
     }
 
     /// <summary>The graph loaded from <paramref name="path"/>, or null.</summary>
@@ -133,7 +151,7 @@ public sealed class Graphs : IDisposable
         _relink = false;
         var reloaded = 0;
         foreach (var graph in _byPath.Values.ToArray())
-            if (Reload(graph, graph.Text)) reloaded++;
+            if (Reload(graph, graph.File)) reloaded++;
         return reloaded;
     }
 
@@ -145,31 +163,23 @@ public sealed class Graphs : IDisposable
         file = System.IO.Path.GetFullPath(file);
         foreach (var graph in _byAsset.Values)
             if (_files.Assets.FileSystemPathOf(graph.Asset) is { } path && string.Equals(System.IO.Path.GetFullPath(path), file, StringComparison.OrdinalIgnoreCase))
-                return Reload(graph, File.ReadAllText(file));
+                return Reload(graph, File.ReadAllBytes(file));
         return false;
     }
 
-    private byte[]? Compile(string path, string text, out GraphFile? model, out IReadOnlyList<Problem> problems)
+    private CompiledGraph Compile(byte[] file)
     {
-        try
-        {
-            model = GraphFile.Parse(text);
-        }
-        catch (Exception unreadable) when (unreadable is System.Text.Json.JsonException or FormatException or InvalidOperationException)
-        {
-            model = null;
-            problems = [new Problem("", 0, $"not a graph's file: {unreadable.Message}")];
-            return null;
-        }
-        var compiled = GraphCompiler.Compile(model, Api);
-        problems = compiled.Problems;
-        return compiled.Image;
+        if (GraphImage.Is(file)) return new CompiledGraph(file, []);
+        if (Compiler is null) return new CompiledGraph(null, [new GraphProblem("", 0, NoCompiler, IsError: true)]);
+        ReadOnlySpan<byte> text = file;
+        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api);
     }
 
-    private void Report(ulong module, string path, IReadOnlyList<Problem> problems)
+    private void Report(ulong module, string path, IReadOnlyList<GraphProblem> problems)
     {
         foreach (var problem in problems)
-            Host.Report(module, Severity.Error, problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", path, problem.Node);
+            Host.Report(module, problem.IsError ? Severity.Error : Severity.Warning,
+                        problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", path, problem.Node);
     }
 
     private void Reloaded(ulong module, bool loaded)
@@ -179,7 +189,7 @@ public sealed class Graphs : IDisposable
             if (_relink) Relink();
             return;
         }
-        if (loaded && graph.Pending is { } pending) graph.Found(pending.Model, pending.Image);
+        if (loaded && graph.Pending is { } pending) graph.Found(pending);
         graph.Pending = null;
     }
 
@@ -228,7 +238,7 @@ public sealed class Graph
     public string Path { get; }
 
     /// <summary>What its file held when it was last loaded: what it is compiled from again when the API changes.</summary>
-    internal string Text { get; set; } = "";
+    internal byte[] File { get; set; } = [];
 
     /// <summary>The asset it is, or none for a graph given as text.</summary>
     public AssetId Asset { get; }
@@ -244,19 +254,19 @@ public sealed class Graph
     /// <summary>Its variables as its code lays them out, with what a new instance holds.</summary>
     public IReadOnlyList<GraphVariable> Variables { get; private set; } = [];
 
-    /// <summary>What a reload is loading: its model and image, found when the host says it loaded.</summary>
-    internal (GraphFile Model, byte[] Image)? Pending { get; set; }
+    /// <summary>The image a reload is loading, taken when the host says it loaded.</summary>
+    internal byte[]? Pending { get; set; }
     internal bool Starts, FixedUpdates, Updates, Stops, Inputs, UnhandledInputs;
     internal Handler[] Handlers = NoHandlers;
 
     /// <summary>A handler of a message an entity hears: the message, and the graph's function that hears it.</summary>
     internal readonly record struct Handler(ApiEvent Message, ScriptEntry Entry);
 
-    internal void Found(GraphFile model, byte[] image)
+    internal void Found(byte[] image)
     {
         Pending = null;
-        Variables = GraphVariable.Read(image, Graphs.Api);
         var host = Graphs.Host;
+        Variables = GraphImage.Variables(image, host.Api.Types);
         Starts = host.HasHook(Module, Graphs.Start);
         FixedUpdates = host.HasHook(Module, Graphs.FixedUpdate);
         Updates = host.HasHook(Module, Graphs.Update);
@@ -264,11 +274,8 @@ public sealed class Graph
         Inputs = host.HasHook(Module, Graphs.Input);
         UnhandledInputs = host.HasHook(Module, Graphs.UnhandledInput);
         var handlers = new List<Handler>();
-        foreach (var function in model.Functions)
-        {
-            if (function.Kind != FunctionKind.Handler || MessageNamed(function.Event) is not { } message) continue;
-            if (host.Entry(Module, function.Name) is { IsNull: false } entry) handlers.Add(new Handler(message, entry));
-        }
+        foreach (var (function, heard) in GraphImage.Handlers(image))
+            if (MessageNamed(heard) is { } message && host.Entry(Module, function) is { IsNull: false } entry) handlers.Add(new Handler(message, entry));
         Handlers = handlers.Count == 0 ? NoHandlers : [.. handlers];
         Version++;
     }
@@ -298,34 +305,6 @@ public sealed class GraphVariable(string name, string type, int offset, byte[] i
     /// <summary>Whether it is or has text, which the instance owns: written only through <see cref="GraphInstance.Set"/>,
     /// and compared with its initial value by <see cref="GraphInstance.AtInitial"/>.</summary>
     public bool HoldsText { get; } = holdsText;
-
-    private static bool TextIn(ApiDescription api, string type) =>
-        api.Type(type) is { } info && (info.Kind == TypeKind.String || info.Kind == TypeKind.Record && info.Fields.Any(field => TextIn(api, field.Type)));
-
-    /// <summary>The variables of a compiled image, from its header.</summary>
-    internal static unsafe GraphVariable[] Read(byte[] image, ApiDescription api)
-    {
-        fixed (byte* at = image)
-        {
-            var header = (ImageHeader*)at;
-            var variables = (ImageVariable*)(at + header->Variables.Offset);
-            var read = new GraphVariable[header->Variables.Count];
-            for (var index = 0; index < read.Length; index++)
-            {
-                var variable = variables[index];
-                var initial = new byte[variable.Size];
-                if (variable.Initial != ImageFormat.None)
-                    new ReadOnlySpan<byte>(at + header->Constants.Offset + variable.Initial, initial.Length).CopyTo(initial);
-                var type = Text(at, header, variable.Type);
-                read[index] = new GraphVariable(Text(at, header, variable.Name), type, (int)variable.Offset, initial,
-                                                (variable.Flags & ImageFormat.VariableExported) != 0, TextIn(api, type));
-            }
-            return read;
-        }
-    }
-
-    private static unsafe string Text(byte* image, ImageHeader* header, ImageName name) =>
-        System.Text.Encoding.UTF8.GetString(image + header->Strings.Offset + name.Offset, (int)name.Length);
 
     public override string ToString() => $"{Name}: {Type}";
 }
