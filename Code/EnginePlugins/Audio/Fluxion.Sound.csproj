@@ -12,12 +12,11 @@
     <FluxionModuleName>Audio</FluxionModuleName>
     <FluxionModuleGroup>Motion and sound</FluxionModuleGroup>
     <FluxionModuleSummary>Plays .wav, .ogg and .mp3 files from entities, mixed on buses.</FluxionModuleSummary>
-    <FluxionModuleRequires>Renderer2D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="System.Numerics" />
-    <ProjectReference Include="../../Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+    <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-audio/Code/EnginePlugins/Audio/Managed/Fluxion.Audio/Fluxion.Audio.csproj" />
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
