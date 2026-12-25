@@ -124,6 +124,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         _world.AddSystem(new ProcessInputSystem(application));
         _world.AddSystem(new FixedTimers());
         _world.AddSystem(new FrameTimers());
+        _world.AddSystem(new Fluxion.Renderer2D.SnapshotTransforms2D());
         _world.AddSystem(new Spatial.SnapshotTransforms3D());
         application.Plugins.AddSystemsTo(_world);
         OnActivated();
