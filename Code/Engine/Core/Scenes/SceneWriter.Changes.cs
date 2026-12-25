@@ -288,8 +288,6 @@ public sealed partial class SceneWriter
         Json.WriteEndObject();
     }
 
-    /// <summary>What <paramref name="write"/> writes, apart from the scene; with <paramref name="all"/> fields that hold their
-    /// defaults too.</summary>
     /// <summary>Writes the object that <paramref name="write"/> writes, where two of its values are under the word for a switch, with one of them: on where both are.</summary>
     internal void WriteOneSwitch(string key, Action write)
     {
@@ -313,6 +311,8 @@ public sealed partial class SceneWriter
         json.WriteEndObject();
     }
 
+    /// <summary>What <paramref name="write"/> writes, apart from the scene; with <paramref name="all"/> fields that hold their
+    /// defaults too.</summary>
     private JsonNode Captured(Action write, bool all)
     {
         var (json, writesAll) = (Json, WritesAll);
