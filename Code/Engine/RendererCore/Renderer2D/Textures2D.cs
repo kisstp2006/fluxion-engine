@@ -94,12 +94,24 @@ public sealed partial class Textures2D : IDisposable
     private const int FilterCount = 2;
     private const int WrapCount = 3;
 
+    /// <summary>A picture on the graphics card, once for all textures that show it: the same one read another way, or loaded with
+    /// another word for the same way, is an entry of its own and no second picture.</summary>
+    internal sealed class Held
+    {
+        public Texture Gpu;
+        public int Entries = 1;
+        /// <summary>Its texels are not the file's: white in place of one that could not be read, or painted by the game.</summary>
+        public bool IsOther;
+    }
+
     /// <summary>What a texture is: its GPU texture and sampler, its size, how it is read, the asset it came from, and
     /// how many more than one hold it.</summary>
     internal struct Entry
     {
-        public Texture Gpu;
+        public Held Held;
         public Sampler Sampler;
+        /// <summary>The first texture that shows the same picture read the same way: what is drawn with either is one draw.</summary>
+        public uint DrawnAs;
         public uint Width, Height;
         public bool Live, External;
         public TextureFilter Filter;
@@ -117,6 +129,8 @@ public sealed partial class Textures2D : IDisposable
         public int MoreHolders;
         /// <summary>A bit for each texel, set where it is not clear; none until it is asked for.</summary>
         public BitArray? Solid;
+
+        public readonly Texture Gpu => Held.Gpu;
     }
 
     /// <summary>How a picture that does not say is read: the project's choice (<see cref="RenderingSettings2D"/>).</summary>
@@ -165,8 +179,38 @@ public sealed partial class Textures2D : IDisposable
             _entries[held.Index].MoreHolders++;
             return held;
         }
+        foreach (var otherFilter in EveryFilter)
+            foreach (var otherWrap in EveryWrap)
+                if (_byAsset.TryGetValue((asset, otherFilter, otherWrap), out var other) && _entries[other.Index] is { Held.IsOther: false } there) return Share(ReadAnew(there, filter, wrap), asset);
         var path = _files.Assets.PathOf(asset) ?? throw new FileNotFoundException($"no picture has the id {asset}");
         return Share(Load(_files, path, filter, wrap), asset);
+    }
+
+    /// <summary>All that can be said of how a picture is read, and that nothing is.</summary>
+    private static readonly TextureFilter?[] EveryFilter = [null, .. Enum.GetValues<TextureFilter>()];
+    private static readonly TextureWrap?[] EveryWrap = [null, .. Enum.GetValues<TextureWrap>()];
+
+    /// <summary>Another texture of a picture that is held, read as its own loader says.</summary>
+    private TextureId ReadAnew(Entry of, TextureFilter? filter, TextureWrap? wrap)
+    {
+        of.Held.Entries++;
+        (of.AskedFilter, of.AskedWrap, of.MoreHolders) = (filter, wrap, 0);
+        (of.Filter, of.Wrap) = (filter ?? of.UsualFilter, wrap ?? of.UsualWrap);
+        of.Sampler = _device is null ? default : SamplerFor(of.Filter, of.Wrap);
+        return new(Put(of));
+    }
+
+    /// <summary>Finds anew which of the textures that show one picture are drawn as one.</summary>
+    private void Join(Held held)
+    {
+        for (var index = 0; index < _count; index++)
+        {
+            ref var entry = ref _entries[index];
+            if (!entry.Live || entry.Held != held) continue;
+            var first = 0;
+            while (_entries[first] is var other && !(other.Live && other.Held == held && other.Filter == entry.Filter && other.Wrap == entry.Wrap)) first++;
+            entry.DrawnAs = (uint)first;
+        }
     }
 
     /// <summary>A PNG, JPEG or other picture from the game's files, a texture of its own each time.</summary>
@@ -202,7 +246,7 @@ public sealed partial class Textures2D : IDisposable
             Log.Warning($"a scene's picture cannot be had ({failed.Message}): it is drawn white");
             var white = FromPixels(WhiteTexelSize, WhiteTexelSize, WhiteTexel, filter, wrap ?? TextureWrap.Clamp);
             ref var entry = ref _entries[white.Index];
-            (entry.File, entry.AskedFilter, entry.AskedWrap, entry.UsualFilter) = (_files.Assets.PathOf(asset), filter, wrap, DefaultFilter);
+            (entry.File, entry.AskedFilter, entry.AskedWrap, entry.UsualFilter, entry.Held.IsOther) = (_files.Assets.PathOf(asset), filter, wrap, DefaultFilter, true);
             return Share(white, asset);
         }
     }
@@ -212,6 +256,7 @@ public sealed partial class Textures2D : IDisposable
         ref var entry = ref _entries[texture.Index];
         entry.Asset = asset;
         _byAsset[(asset, entry.AskedFilter, entry.AskedWrap)] = texture;
+        if (entry.Held.Entries > 1) Join(entry.Held);
         return texture;
     }
 
@@ -240,19 +285,11 @@ public sealed partial class Textures2D : IDisposable
     public TextureId Attach(Texture texture, uint width, uint height, TextureFilter filter = TextureFilter.Linear)
     {
         if (_device is null || texture.IsNone || width == 0 || height == 0) throw new ArgumentException("a live texture and size are required");
-        uint index;
-        if (_free.Count > 0) index = _free.Pop();
-        else
+        return new(Put(new Entry
         {
-            if (_count == _entries.Length) Array.Resize(ref _entries, _count * 2);
-            index = (uint)_count++;
-        }
-        _entries[index] = new Entry
-        {
-            Gpu = texture, Width = width, Height = height, Live = true, External = true,
+            Held = new() { Gpu = texture }, Width = width, Height = height, Live = true, External = true,
             Sampler = SamplerFor(filter, TextureWrap.Clamp),
-        };
-        return new(index);
+        }));
     }
 
     /// <summary>Lets the texture go, for good once all who loaded it have; its id draws as the white texel until it is
@@ -268,9 +305,11 @@ public sealed partial class Textures2D : IDisposable
         }
         var name = (entry.Asset, entry.AskedFilter, entry.AskedWrap);
         if (_byAsset.TryGetValue(name, out var shared) && shared == texture) _byAsset.Remove(name);
-        if (_device is not null && !entry.External) _device.Destroy(entry.Gpu);
+        var held = entry.Held;
+        if (--held.Entries == 0 && !entry.External) _device?.Destroy(held.Gpu);
         entry = default;
         _free.Push(texture.Index);
+        if (held.Entries > 0) Join(held);
     }
 
     /// <summary>Its size in texels, or the white texel's for one not held.</summary>
@@ -288,8 +327,16 @@ public sealed partial class Textures2D : IDisposable
     {
         if (texture.IsNone || texture.Index >= _count || EntryOf(texture) is var entry && entry.Width * entry.Height * BytesPerPixel != rgba.Length)
             throw new ArgumentException("the pixels are not the texture's size", nameof(rgba));
-        _device?.WriteTexture(entry.Gpu, rgba);
-        _entries[texture.Index].Solid = null;
+        if (entry.Held.Entries > 1)
+        {
+            // Who loaded it another way goes on with the picture as it was.
+            entry.Held.Entries--;
+            _entries[texture.Index].Held = new() { Gpu = _device?.CreateTexture(DescOf(entry.Width, entry.Height), rgba, entry.File) ?? default };
+            Join(entry.Held);
+            Join(_entries[texture.Index].Held);
+        }
+        else _device?.WriteTexture(entry.Gpu, rgba);
+        (_entries[texture.Index].Solid, _entries[texture.Index].Held.IsOther) = (null, true);
     }
 
     /// <summary>Alphas of less, out of 255, are clear to who points at a picture: the faint edge a painting tool leaves
@@ -338,12 +385,18 @@ public sealed partial class Textures2D : IDisposable
 
     private uint Add(uint width, uint height, ReadOnlySpan<byte> rgba, TextureFilter filter, TextureWrap wrap, string? label)
     {
-        var entry = new Entry { Width = width, Height = height, Live = true, Filter = filter, Wrap = wrap };
+        var entry = new Entry { Held = new(), Width = width, Height = height, Live = true, Filter = filter, Wrap = wrap };
         if (_device is not null)
         {
-            entry.Gpu = _device.CreateTexture(DescOf(width, height), rgba, label);
+            entry.Held.Gpu = _device.CreateTexture(DescOf(width, height), rgba, label);
             entry.Sampler = SamplerFor(filter, wrap);
         }
+        return Put(entry);
+    }
+
+    /// <summary>Gives an entry a place, drawn as itself.</summary>
+    private uint Put(Entry entry)
+    {
         uint index;
         if (_free.Count > 0) index = _free.Pop();
         else
@@ -351,6 +404,7 @@ public sealed partial class Textures2D : IDisposable
             if (_count == _entries.Length) Array.Resize(ref _entries, _count * 2);
             index = (uint)_count++;
         }
+        entry.DrawnAs = index;
         _entries[index] = entry;
         return index;
     }
@@ -372,7 +426,7 @@ public sealed partial class Textures2D : IDisposable
     {
         if (_device is null) return;
         for (var index = 0; index < _count; index++)
-            if (_entries[index].Live && !_entries[index].External) _device.Destroy(_entries[index].Gpu);
+            if (_entries[index] is { Live: true, External: false } entry && --entry.Held.Entries == 0) _device.Destroy(entry.Gpu);
         foreach (var sampler in _samplers) _device.Destroy(sampler);
         _count = 0;
     }
