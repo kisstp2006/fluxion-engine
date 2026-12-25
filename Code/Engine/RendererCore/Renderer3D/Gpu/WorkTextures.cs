@@ -34,6 +34,14 @@ internal sealed class WorkTextures(Device device, Func<(TextureDesc Desc, string
         return true;
     }
 
+    /// <summary>Hands the made ones over, to be let go of by whoever takes them.</summary>
+    public Texture[] TakeAway()
+    {
+        var taken = _made!.Made;
+        _made = null;
+        return taken;
+    }
+
     private bool LetGoUnless(bool wanted)
     {
         if (wanted || _made is null) return false;

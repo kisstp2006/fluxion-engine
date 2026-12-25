@@ -368,7 +368,7 @@ public sealed partial class SceneRenderer3D
             return;
         }
         list.SetUniformBuffer(GiRenderer3D.UniformSlot, _noGiBlock, 0, GiBlock.Size);
-        list.SetTexture(GiRenderer3D.AtlasSlot, _noGiAtlas, _linear);
+        list.SetTexture(GiRenderer3D.AtlasSlot, _nothing, _linear);
     }
 
     /// <summary>What the probes' rays are shaded with: what the lit passes bind for the lights, the materials and the sky.</summary>
@@ -713,7 +713,7 @@ public sealed partial class SceneRenderer3D
         BindLights(list, opaque: false);
         list.SetVertexBuffer(0, Pool.Vertices.Buffer);
         list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
-        list.SetTexture(SlotColourPyramid, _colourPyramid, _trilinear);
+        list.SetTexture(SlotColourPyramid, _colourPyramid.IsNone ? _nothing : _colourPyramid, _trilinear);
     }
 
     /// <summary>The sprites, labels and emitters farther along the view than <paramref name="along"/> not drawn yet, the

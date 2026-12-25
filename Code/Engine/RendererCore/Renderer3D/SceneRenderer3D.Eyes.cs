@@ -80,8 +80,8 @@ public sealed partial class SceneRenderer3D
     {
         // The second eye first: the left eye works out what both read, once it is known how large both are.
         var second = MakeSecondEye(graphics);
-        SizeToEye(left);
-        second.SizeToEye(right);
+        SizeToEye(left, MakesNow);
+        second.SizeToEye(right, second.MakesNow);
         var drawn = DrawEye(graphics, left, right);
         (near, far) = (_camera.Near / _worldPerMetre, _camera.Far / _worldPerMetre);
         drawn &= second.DrawEye(graphics, right);
@@ -99,6 +99,7 @@ public sealed partial class SceneRenderer3D
         var second = MakeSecondEye(graphics);
         SizeForEye(left, format);
         second.SizeForEye(right, format);
+        second.HoldAs(this);
         // The fog's grid, where the world drew one last: each eye's integrated grid and the cells both read, or each eye's
         // own grid whole.
         if (_fog.GridOn && second._fog.HasPartner && SharedFogCells(left, right) is { } cells)
@@ -153,19 +154,21 @@ public sealed partial class SceneRenderer3D
     /// where that changed them, and the tone pass's pipeline for images of <paramref name="format"/>.</summary>
     private void SizeForEye(in StereoEye3D eye, Format format)
     {
-        SizeToEye(eye);
+        SizeToEye(eye, now: true);
         if (!_graph.Compiled) _graph.Compile();
         MakeTone(format);
         // The lens's hidden area placed on the eye's picture, and its pipelines.
         _lens.Ready(eye, _width, _height, DepthFormat, format);
     }
 
-    /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>.</summary>
-    private void SizeToEye(in StereoEye3D eye)
+    /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>, what its frames are gathered in made at once
+    /// if <paramref name="now"/>.</summary>
+    private void SizeToEye(in StereoEye3D eye, bool now)
     {
         var scene = World is { } world && world.TryGetModule<Scene3D>(out var found) ? found : null;
         // An eye's frames are always jittered, so they are upscaled wherever the antialiasing gathers them.
-        SizeTo(eye.Width, eye.Height, TemporalAntialiasing && _renderScale < 1 && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None);
+        var gathers = HoldHistory(TemporalAntialiasing && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None, now);
+        SizeTo(eye.Width, eye.Height, gathers && _renderScale < 1);
     }
 
     /// <summary>Sizes the frame for a picture <paramref name="outWidth"/> by <paramref name="outHeight"/>, the world drawn
