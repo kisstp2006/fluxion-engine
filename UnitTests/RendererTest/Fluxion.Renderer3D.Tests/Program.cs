@@ -226,13 +226,15 @@ if (mode == "gibench")
         GiBench.Run(gpu, files, path, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
     return;
 }
-if (mode == "cornersbench")
+if (mode is "cornersbench" or "shadowsteps")
 {
-    // A crowd of small triangles drawn without mesh shaders at 1080p, on the first GPU (the low-power one, "low") through Direct3D 12 or the
+    // A crowd of small triangles, or the shadows of still things drawn anew, without mesh shaders at 1080p, on the first GPU (the low-power one, "low") through Direct3D 12 or the
     // backend named.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
-    CornersBench.Run(gpu, files, GeometryPath3D.Compute, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer})");
+    var label = $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer})";
+    if (mode == "cornersbench") CornersBench.Run(gpu, files, GeometryPath3D.Compute, label);
+    else ShadowSteps.Run(gpu, files, GeometryPath3D.Compute, label);
     return;
 }
 if (mode == "windowbench")
