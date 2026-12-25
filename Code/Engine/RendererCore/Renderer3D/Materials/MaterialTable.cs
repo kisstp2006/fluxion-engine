@@ -561,7 +561,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>A picture as a layer of the array: its texels made 256 across, and their levels.</summary>
     internal static byte[][] LayerOf(Picture picture) =>
         picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height)
-        : picture.Source is { } source ? LayerOf(source, picture.Name).Levels : LayerOf(null, 0, 0);
+        : picture.Source is { } source ? PictureCache.Of(source, LayerName, () => LayerOf(source, picture.Name)).Levels : LayerOf(null, 0, 0);
 
     /// <summary>The layer made of a picture's file.</summary>
     internal static Picture LayerOf(byte[] file, string name)

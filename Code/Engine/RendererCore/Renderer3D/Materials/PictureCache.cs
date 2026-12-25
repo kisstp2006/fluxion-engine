@@ -37,6 +37,12 @@ internal static class PictureCache
         return made;
     }
 
+    /// <summary>What an earlier run made of a file's bytes as <paramref name="madeAs"/> says; null where none did.</summary>
+    public static Picture? Find(ReadOnlySpan<byte> file, string madeAs) => Read(KeyOf(file, madeAs));
+
+    /// <summary>Keeps <paramref name="made"/> as what is made of a file's bytes so.</summary>
+    public static void Keep(ReadOnlySpan<byte> file, string madeAs, Picture made) => Write(KeyOf(file, madeAs), made);
+
     private static byte[] KeyOf(ReadOnlySpan<byte> file, string madeAs)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
