@@ -17,9 +17,6 @@ texture2d moved_before : 1;
 texture2d gi_atlas : 8;
 image2d rgba16f found : 0;
 
-// Slices of the half circle a texel takes, and the steps along each way of each.
-const int slices = 2;
-const int steps = 8;
 const float pi = 3.14159265;
 
 vec4 depth_texel(ivec2 at) {
@@ -70,6 +67,8 @@ compute(8, 8) {
             // How many half-sized texels the radius spans here.
             float texels_a_metre = gi_screen_size.z / max(length(screen_across_ray) * here_texel.a, least_squared);
             float reach = radius * texels_a_metre;
+            int slices = int(gi_screen_gather.x);
+            int steps = int(gi_screen_gather.y);
             float unexposed = 1.0 / (screen_exposure_before() * gi_settings.y);
             vec3 light = vec3(0.0);
             float open = 0.0;

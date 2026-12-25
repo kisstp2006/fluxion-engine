@@ -45,12 +45,25 @@ public sealed class RenderingSettings3D
     [Range(1, 4)] public int? MostSunCascades;
     /// <summary>Whether short rays through what the screen shows add the shadows too fine for the others.</summary>
     public bool? ContactShadows;
+    /// <summary>The most steps such a ray takes, half as many where frames are gathered.</summary>
+    [Usual(4, 64)] public int? ContactShadowSteps;
+    /// <summary>The most readings a soft shadow's widest edge takes, an eighth as many where frames are gathered: fewer show grain.</summary>
+    [Usual(16, 256)] public int? SoftShadowSamples;
 
     /// <summary>Over how many frames each probe of the light from everywhere is lit anew, 1, 2, 4 or 8: more take less time, and light
     /// that changes is seen later.</summary>
     [Range(1, 8)] public int? ProbeSpread;
     /// <summary>Whether the screen adds its light from nearby, and its reflections, where the world's light from everywhere asks for them.</summary>
     public bool? ScreenLight, ScreenReflections;
+    /// <summary>In how many directions round a place that light from nearby is looked for, and in how many steps each way.</summary>
+    [Usual(1, 8)] public int? ScreenLightSlices;
+    [Usual(4, 32)] public int? ScreenLightSteps;
+    /// <summary>The most steps a reflection takes through what the screen shows: fewer lose what is far off.</summary>
+    [Usual(16, 256)] public int? ReflectionSteps;
+    /// <summary>How many samples a pixel gathers the light under skin and the like by.</summary>
+    [Usual(4, 64)] public int? SubsurfaceSamples;
+    /// <summary>In how many steps along a way the light the air scatters is gathered, for the sky.</summary>
+    [Usual(8, 128)] public int? SkySteps;
     /// <summary>How many pixels a cell of the fog's grid spans, a power of two: fewer show finer beams of light and take longer.</summary>
     [Range(4, 32), Unit("px")] public uint? FogCellPixels;
 
@@ -116,7 +129,12 @@ public sealed class RenderingSettings3D
         RenderScale ?? preset.RenderScale, ShadowAtlasSize ?? preset.ShadowAtlasSize, ShadowFilter ?? preset.ShadowFilter, MostShadowedLights ?? preset.MostShadowedLights,
         MostSunCascades ?? preset.MostSunCascades, ContactShadows ?? preset.ContactShadows, ProbeSpread ?? preset.ProbeSpread, ScreenLight ?? preset.ScreenLight,
         ScreenReflections ?? preset.ScreenReflections, FogCellPixels ?? preset.FogCellPixels, FocusSamples ?? preset.FocusSamples, BlurSamples ?? preset.BlurSamples,
-        GlowLevels ?? preset.GlowLevels, GlowStart ?? preset.GlowStart, SmaaSearch ?? preset.SmaaSearch, Anisotropy ?? preset.Anisotropy);
+        GlowLevels ?? preset.GlowLevels, GlowStart ?? preset.GlowStart, SmaaSearch ?? preset.SmaaSearch, Anisotropy ?? preset.Anisotropy)
+    {
+        ContactShadowSteps = ContactShadowSteps ?? preset.ContactShadowSteps, SoftShadowSamples = SoftShadowSamples ?? preset.SoftShadowSamples,
+        ScreenLightSlices = ScreenLightSlices ?? preset.ScreenLightSlices, ScreenLightSteps = ScreenLightSteps ?? preset.ScreenLightSteps,
+        ReflectionSteps = ReflectionSteps ?? preset.ReflectionSteps, SubsurfaceSamples = SubsurfaceSamples ?? preset.SubsurfaceSamples, SkySteps = SkySteps ?? preset.SkySteps,
+    };
 
     /// <summary>Whether every preset named here is in <paramref name="presets"/> or here: one may be a plugin's, which has yet to add it.</summary>
     internal bool FindsItsPresets(QualityPresets3D presets)
@@ -144,6 +162,9 @@ public sealed record QualityPresetSettings3D(string Name, string From, Rendering
         nameof(RenderingSettings3D.ProbeSpread), nameof(RenderingSettings3D.ScreenLight), nameof(RenderingSettings3D.ScreenReflections),
         nameof(RenderingSettings3D.FogCellPixels), nameof(RenderingSettings3D.FocusSamples), nameof(RenderingSettings3D.BlurSamples),
         nameof(RenderingSettings3D.GlowLevels), nameof(RenderingSettings3D.GlowStart), nameof(RenderingSettings3D.SmaaSearch), nameof(RenderingSettings3D.Anisotropy),
+        nameof(RenderingSettings3D.ContactShadowSteps), nameof(RenderingSettings3D.SoftShadowSamples), nameof(RenderingSettings3D.ScreenLightSlices),
+        nameof(RenderingSettings3D.ScreenLightSteps), nameof(RenderingSettings3D.ReflectionSteps), nameof(RenderingSettings3D.SubsurfaceSamples),
+        nameof(RenderingSettings3D.SkySteps),
     ];
 
     private static SettingsDescriptor Described => SettingsCatalog.Find(typeof(RenderingSettings3D))!;

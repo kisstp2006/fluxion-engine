@@ -26,10 +26,9 @@ buffer uint tile_draws : 0;
 buffer uint tiles : 1;
 
 const float subsurface_alpha = 16.0;
-const uint samples = 12u;
 // The first quarter of the samples are drawn from the profile's near exponential, the rest from its far one, three
 // times as long, as much of the profile as each holds.
-const uint near_samples = 3u;
+const uint samples_a_near_one = 4u;
 const uint corners_a_tile = 6u;
 const uint tile_side = 8u;
 const uint words_a_draw = 4u;
@@ -115,6 +114,8 @@ compute(8, 8) {
                 rest = count > 0.0 ? sum / count : vec3(0.0);
             }
             // The light under the surface, gathered.
+            uint samples = uint(clock.w);
+            uint near_samples = samples / samples_a_near_one;
             float turn = interleaved_noise(middle, frame_index) * two_pi;
             vec3 gathered = vec3(0.0);
             vec3 weights = vec3(0.0);

@@ -24,11 +24,8 @@ internal sealed class ScreenGi3D
     /// <summary>The format of the surfaces the shading pass hands the next frame: their roughness, and how far along
     /// the view each is.</summary>
     public const Format SurfaceFormat = Format.Rg16Float;
-    /// <summary>How thick a surface the screen shows is taken to be, in metres: for the light from nearby, and for the
-    /// reflections.</summary>
-    public const float LightThickness = 0.5f, ReflectionThickness = 0.3f;
-    /// <summary>The most steps a reflection takes through the pyramid.</summary>
-    public const int MostReflectionSteps = 64;
+    /// <summary>The least thickness a surface the screen shows is taken to have, in metres.</summary>
+    private const float LeastThickness = 0.001f;
     private const uint Group = 8;
 
     private readonly ScreenWork3D _work;
@@ -64,8 +61,8 @@ internal sealed class ScreenGi3D
     }
 
     /// <summary>The screen's part of the GI block: its pictures' corners in the atlas, from row <paramref name="top"/>,
-    /// this frame's side; and how far it looks and reflects.</summary>
-    public void Fill(ref GiBlock block, int top, in GlobalIllumination3D settings)
+    /// this frame's side; how far it looks and reflects, and in how many steps.</summary>
+    public void Fill(ref GiBlock block, int top, in GlobalIllumination3D settings, in QualityPreset3D preset)
     {
         Parity ^= 1;
         var side = Parity * HalfWidth;
@@ -73,8 +70,11 @@ internal sealed class ScreenGi3D
         block.ScreenSize = new Vector4(side, top + 2 * HalfHeight, HalfWidth, HalfHeight);
         block.ScreenSettings = new Vector4(MathF.Max(settings.ScreenRadius, LeastRadius), MathF.Max(settings.ScreenIntensity, 0),
                                            MathF.Max(settings.ReflectionDistance, LeastReflection), Math.Clamp(settings.MaxReflectionRoughness, 0, 1));
-        block.ScreenTrace = new Vector4(Levels, LightThickness, ReflectionThickness, MostReflectionSteps);
+        block.ScreenTrace = new Vector4(Levels, MathF.Max(settings.ScreenThickness, LeastThickness), MathF.Max(settings.ReflectionThickness, LeastThickness), preset.ReflectionSteps);
+        block.ScreenGather = new Vector4(preset.ScreenLightSlices, preset.ScreenLightSteps, Kept(settings.ScreenHysteresis), Kept(settings.ReflectionHysteresis));
     }
+
+    private static float Kept(float share) => Math.Clamp(share, 0, GiRenderer3D.MostHysteresis);
 
     public void Build(RenderGraph graph, in ScreenInputs3D frame, GiSources3D sources, DistanceFields3D fields, ProbeGi3D probes)
     {

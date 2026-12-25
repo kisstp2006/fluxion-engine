@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
@@ -41,6 +42,11 @@ public struct GlobalIllumination3D
     public float ScreenRadius = 0.75f;
     /// <summary>What the screen's light from nearby is multiplied by.</summary>
     public float ScreenIntensity = 1;
+    /// <summary>How deep a surface the screen shows is taken to be behind what is seen of it, in metres: more shades a thick wall's foot
+    /// better, and leaves dark edges round what is thin.</summary>
+    [Usual(0.01, 5)] public float ScreenThickness = 0.5f;
+    /// <summary>How much of the last frame's light from nearby each frame keeps: smoother, slower to follow what changes.</summary>
+    [Range(0, 0.995)] public float ScreenHysteresis = 0.9f;
     /// <summary>Whether smooth surfaces reflect what the screen shows, then the distance field, then the probes (temporal
     /// antialiasing on).</summary>
     public bool Reflections = true;
@@ -48,6 +54,10 @@ public struct GlobalIllumination3D
     public float ReflectionDistance = 30;
     /// <summary>The roughest surface a traced reflection is followed on; rougher ones read the probes alone.</summary>
     [SavedAs("roughest_reflection")] public float MaxReflectionRoughness = 0.6f;
+    /// <summary>How deep a surface the screen shows is taken to be where a reflection passes behind it, in metres.</summary>
+    [Usual(0.01, 5)] public float ReflectionThickness = 0.3f;
+    /// <summary>How much of the last frame's reflections each frame keeps: smoother, slower to follow what changes.</summary>
+    [Range(0, 0.995)] public float ReflectionHysteresis = 0.85f;
 
     public GlobalIllumination3D() { }
 }

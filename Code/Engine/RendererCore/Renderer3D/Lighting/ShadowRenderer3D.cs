@@ -231,6 +231,12 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas, where a light's
     /// <see cref="Shadow3D.ContactLength"/> asks.</summary>
     public bool ContactShadows { get; set; }
+    /// <summary>The most steps a contact shadow's ray and the most readings a soft edge take in a picture drawn alone.</summary>
+    public int ContactShadowSteps { get; set; } = QualityPreset3D.Default.ContactShadowSteps;
+    public int SoftShadowSamples { get; set; } = QualityPreset3D.Default.SoftShadowSamples;
+    /// <summary>The readings a soft edge takes together (shadows.fxs's group_taps), and how many times fewer steps and readings a frame
+    /// takes where frames are gathered.</summary>
+    private const int GroupReadings = 4, StepsGathered = 2, GroupsGathered = 8;
     /// <summary>Whether a light of the frame casts a shadow.</summary>
     public bool Active => (_borrowing ? _lender!._planner : _planner).ViewCount > 0;
     /// <summary>Whether a pass besides the shadows' reads the frame's depth (texture 13), such as one refracting through
@@ -492,9 +498,12 @@ internal sealed class ShadowRenderer3D : IDisposable
             Write(block, InfoAt + at * 4, views[at].Info);
             block[MoversAt + at] = views[at].Moves ? 1 : 0;
         }
+        // Gathered frames smooth what one leaves as grain, with fewer steps and readings each.
+        float contactSteps = temporal ? Math.Max(ContactShadowSteps / StepsGathered, 1) : ContactShadowSteps;
+        float softGroups = Math.Max(SoftShadowSamples / GroupReadings / (temporal ? GroupsGathered : 1), temporal ? 1 : 2);
         var side = _planner.AtlasSide;
         Write(block, AtlasAt, new Vector4(1f / side, side, 0, (float)ShadowFilter));
-        Write(block, FrameAt, new Vector4(temporal ? 1 : 0, temporal ? (float)(frame * GoldenTurn % 1.0) : 0, 0, 0));
+        Write(block, FrameAt, new Vector4(temporal ? 1 : 0, temporal ? (float)(frame * GoldenTurn % 1.0) : 0, contactSteps, softGroups));
         Write(block, ContactAt, new Vector4(camera.Projection.M33, camera.Projection.M43, camera.Orthographic ? 1 : 0, MathF.Sqrt(2) / camera.Projection.M22));
         MemoryMarshal.AsBytes(block).CopyTo(_uniformBytes);
     }

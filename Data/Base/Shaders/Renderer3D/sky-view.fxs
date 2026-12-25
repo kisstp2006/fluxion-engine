@@ -10,8 +10,6 @@
 
 image2d rgba16f sky_view_out : 0;
 
-const float sky_view_steps = 30.0;
-
 compute(8, 8) {
     ivec2 at = ivec2(global_id.xy);
     int rows = int(sky_view_height);
@@ -28,7 +26,7 @@ compute(8, 8) {
             // The lookup's own frame: the light in the plane x and y, along x as far as it is not straight up.
             vec3 toward_light = vec3(sqrt(max(1.0 - toward.y * toward.y, 0.0)), toward.y, 0.0);
             vec3 dir = vec3(sine * round_cosine, view_cosine, sine * sqrt(max(1.0 - round_cosine * round_cosine, 0.0)));
-            march_sky(vec3(0.0, height, 0.0), dir, toward_light, lux, sky_view_steps, beyond_all, true, true, true);
+            march_sky(vec3(0.0, height, 0.0), dir, toward_light, lux, sky_galaxy.z, beyond_all, true, true, true);
             result = march_light;
         }
         sky_view_out[at] = vec4(result, 1.0);

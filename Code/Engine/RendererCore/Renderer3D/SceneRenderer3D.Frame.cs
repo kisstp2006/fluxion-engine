@@ -573,7 +573,7 @@ public sealed partial class SceneRenderer3D
             PictureSettings = new Vector4((float)environment.Tonemap, ToneOutput(), PaperWhite, MathF.Max(Peak, PaperWhite)),
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
-            Clock = new Vector4(ClockOf(world), darkest, 1 - brightest, 0),
+            Clock = new Vector4(ClockOf(world), darkest, 1 - brightest, SubsurfaceSamples),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };

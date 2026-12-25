@@ -14,9 +14,6 @@ texture2d raw_reflections : 1;
 texture2d moved_before : 2;
 image2d rgba16f gi_atlas_out : 0;
 
-// How much of the frame before a texel with a whole history keeps: of the light from nearby, of the reflections.
-const float light_kept = 0.9;
-const float reflections_kept = 0.85;
 // The lobe's alpha past which the reflections' trace samples it (gi-screen-reflect.fxs), and how much wider it must be
 // for the neighbours to count fully: below it a reflection has no noise to even, and they would only blur a mirror.
 const float lobe_sampled = 0.002;
@@ -102,8 +99,8 @@ compute(8, 8) {
                     float kept = min(held * 1.5, 1.0);
                     light_then = light_then / held;
                     reflection_then = clamp(reflection_then / held, least - vec4(0.02), most + vec4(0.02));
-                    light = mix(light, light_then, light_kept * kept);
-                    reflection = mix(reflection, reflection_then, reflections_kept * kept);
+                    light = mix(light, light_then, gi_screen_gather.z * kept);
+                    reflection = mix(reflection, reflection_then, gi_screen_gather.w * kept);
                 }
             }
             if (!(light.r + light.g + light.b + light.a >= 0.0)) {

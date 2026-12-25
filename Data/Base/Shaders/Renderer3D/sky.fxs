@@ -25,7 +25,7 @@ uniform Sky : 5 {
     // across its picture is (z).
     vec4 sky_moon_disc;
     // The night's air in nits (rgb), how bright its stars are (w); the Milky Way's strength (x) and how many
-    // stars there are against the real ones (y); its colour; and the turn (a quaternion) that takes a way in the world to one
+    // stars there are against the real ones (y), and the steps the light the air scatters is gathered in along a way (z); the Milky Way's colour; and the turn (a quaternion) that takes a way in the world to one
     // among the stars.
     vec4 sky_night;
     vec4 sky_galaxy;
