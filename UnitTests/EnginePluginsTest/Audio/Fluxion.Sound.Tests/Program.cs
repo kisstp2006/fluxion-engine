@@ -341,6 +341,45 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
           $"a scene is written with its bus's name and its clips' ids: {saved}");
 }
 
+// ---- With nothing that draws in 2D
+
+{
+    using (var alone = NewApplication("Audio"))
+        Check(alone.Plugins.IsEnabled("Audio") && !alone.Plugins.IsEnabled("Renderer2D") && alone.Plugins.Service<Sounds>().Buses.Count > 0, "sound is turned on alone");
+    // The same places heard in a game with the renderer and in one without.
+    foreach (var plugins in (string[][])[["Renderer2D", "Renderer3D"], ["Renderer3D"]])
+    {
+        application = NewApplication(plugins);
+        sounds = Sounds.On(application, Backend.Mixer);
+        hum = sounds.FromSamples(flat, 1, SampleRate);
+        var draws = plugins.Length == 2;
+        var world = NewWorld();
+        var parent = world.Spawn(Transform2D.At(400, 0));
+        var player = world.Spawn(Transform2D.At(100, 0), Humming(), new AudioSpatial2D { MaxDistance = 1000 });
+        player.SetParent(parent);
+        var heard = Hear();
+        // Half its reach to the right of the middle of the picture, or as it is where there is no picture.
+        Check(draws ? heard.Right > 0.1f && heard.Left < 0.03f : heard.Left > 0.3f && heard.Left == heard.Right, $"with {string.Join(" and ", plugins)} and no listener: {heard}");
+        var listener = world.Spawn(Transform2D.At(500, 0), new AudioListener2D());
+        heard = Hear();
+        Near(heard.Left, heard.Right, Heard, "on a listener it is in the middle");
+        listener.Get<Transform2D>().Value.X = 750;
+        heard = Hear();
+        Check(heard.Left > 0.1f && heard.Right < heard.Left, $"and to its left it is on the left, whether or not anything draws: {heard}");
+        if (draws)
+        {
+            // Heard from where a camera is held by its limits, not from what it looks at.
+            listener.Despawn();
+            world.Spawn(Transform2D.At(5000, 0), new Camera2D { LimitRight = 500 });
+            heard = Hear();
+            Near(heard.Left, heard.Right, Heard, $"with a camera held where the sound is, it is in the middle: {heard}");
+            Check(heard.Left > 0.3f, $"and as loud as it is: {heard}");
+        }
+        application.Dispose();
+        sounds.Dispose();
+    }
+}
+
 // ---- A format of the game's own
 
 {

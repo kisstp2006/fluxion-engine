@@ -87,7 +87,10 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     private Ecs.World _entities = null!;
     private EntityTree _tree = null!;
     private Transforms2D _transforms = null!;
-    private Scene2D _scene = null!;
+    /// <summary>The 2D renderer's side of the world, once there is one: without it a collider has no picture to take its size from, and
+    /// the world no solid tiles.</summary>
+    private Scene2D? _scene;
+    private Graphics2D? Drawings => (_scene ??= World.TryGetModule<Scene2D>(out var found) ? found : null)?.Library;
     private ushort _transformId, _rigidId, _spriteId;
 
     /// <summary>The physics itself: bodies, joints and queries by their own handles.</summary>
@@ -122,7 +125,6 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         _entities = World.Entities;
         _tree = World.Tree;
         _transforms = World.ModuleOrAdd<Transforms2D>();
-        _scene = World.ModuleOrAdd<Scene2D>();
         _transformId = _entities.Id<Transform2D>();
         _rigidId = _entities.Id<RigidBody2D>();
         _spriteId = _entities.Id<Sprite2D>();
@@ -551,7 +553,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         if (!wanted) return Vector4.Zero;
         ref var drawn = ref _entities.Find<Sprite2D>(entity, _spriteId);
         if (Unsafe.IsNullRef(ref drawn)) return Vector4.Zero;
-        var (textureWidth, textureHeight) = _scene.Library?.Textures.SizeOf(drawn.Texture) ?? (1u, 1u);
+        var (textureWidth, textureHeight) = Drawings?.Textures.SizeOf(drawn.Texture) ?? (1u, 1u);
         var size = drawn.SizeOn(textureWidth, textureHeight);
         return new Vector4(size.X, size.Y, (0.5f - drawn.PivotX) * size.X, (0.5f - drawn.PivotY) * size.Y);
     }

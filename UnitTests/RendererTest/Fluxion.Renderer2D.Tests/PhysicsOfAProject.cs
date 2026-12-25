@@ -63,6 +63,38 @@ static class PhysicsOfAProject
             Second(world);
             check(XOf(smooth) > 1.5f * XOf(sticky), $"a ball that resists rolling stops, and another rolls on: {XOf(smooth)} and {XOf(sticky)}");
         });
+        WithNothingThatDraws(folder, check);
+    }
+
+    /// <summary>The same fall in a game with the renderer and in one without: on a parent that moves, drawn between its steps.</summary>
+    private static void WithNothingThatDraws(string folder, Action<bool, string> check)
+    {
+        (Vector2 Fell, Vector2 Between, string Saved) Falls(params string[] plugins)
+        {
+            using var application = new GameApplication(new GameApplicationOptions
+            {
+                Backend = Fluxion.Platform.Backend.None, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = plugins, FixedFrameSeconds = FixedStep,
+            });
+            application.SetState(new Empty());
+            var world = application.State!.World;
+            check(application.Plugins.IsEnabled("Renderer2D") == world.TryGetModule<Scene2D>(out _), "a world has a 2D scene to draw only where something draws it");
+            Ground(world, new Collider2D());
+            var lift = world.Spawn(Transform2D.At(0, -300));
+            var box = world.Spawn(Transform2D.At(30, 0).Interpolated(), new RigidBody2D(), new Collider2D { Extents = new Vector2(8) });
+            box.SetParent(lift);
+            // One with no size of its own has a sprite to take one from only where there are sprites.
+            world.Spawn(Transform2D.At(0, -500), new RigidBody2D(), new Collider2D());
+            for (var step = 0; step < StepsInASecond / 2; step++) world.Step();
+            var transforms = world.ModuleOrAdd<Transforms2D>();
+            var place = box.Get<Transform2D>().Value;
+            check(transforms.TryResolve(box.Id, place, 1, out var at) && transforms.TryResolve(box.Id, place, 0.5f, out var between) && between.Y < at.Y, "it falls, and is drawn between its steps");
+            transforms.TryResolve(box.Id, place, 0.5f, out between);
+            // Each run gives its things ids of their own.
+            var saved = System.Text.Encoding.UTF8.GetString(Fluxion.Core.Scenes.Scene.Save(world));
+            return (at.Position, between.Position, System.Text.RegularExpressions.Regex.Replace(saved, "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", ""));
+        }
+        var (drawn, alone) = (Falls("Renderer2D", "Physics2D"), Falls("Physics2D"));
+        check(alone == drawn, $"with no renderer things fall the same, to the bit and to the byte of the saved scene: {alone} and {drawn}");
     }
 
     private static Entity Bullet(GameWorld world) =>

@@ -8,7 +8,6 @@ namespace Fluxion.Plugins.Physics2D;
 /// <see cref="PhysicsWorld2D"/> is its gravity, its queries and what touched.</summary>
 [Plugin("Physics 2D", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "Rigid bodies, colliders, joints, contacts and rays for the 2D world, stepped at the fixed rate.")]
-[DependsOn(typeof(Fluxion.Renderer2D.Renderer2DPlugin))]
 public sealed class Physics2DPlugin : GamePlugin;
 
 /// <summary>Starts the frame's contacts afresh, and keeps the bodies where the entities are while no step runs.</summary>
