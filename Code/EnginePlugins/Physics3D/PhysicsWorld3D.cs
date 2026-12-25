@@ -149,8 +149,16 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// <summary>The physics itself: bodies, joints and queries by their own handles.</summary>
     public PhysicsWorld Physics { get; private set; } = null!;
 
-    /// <summary>The settings the world was made with: the engine's filter and mixing rules.</summary>
-    public Settings Settings { get; private set; }
+    /// <summary>What the world steps with: its project's <see cref="PhysicsSettings3D"/> until the game sets others, which hold
+    /// from the next step on. Of them all, the gravity alone is not set here, but by <see cref="Gravity"/>.
+    /// <code>
+    /// physics.Settings = physics.Settings with { Substeps = 8 };
+    /// </code></summary>
+    public Settings Settings
+    {
+        get => Physics.Settings;
+        set => Physics.Settings = value;
+    }
 
     /// <summary>What a body loses of its speed and its spin a second, when its own damp is below nought.</summary>
     public float DefaultLinearDamp { get; set; } = DefaultLinearDampValue;
@@ -164,20 +172,9 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         set => Physics.Gravity = value;
     }
 
-    /// <summary>The physics' settings with the engine's rules, whatever a game passed: either side's filter lets a
-    /// pair meet, the slipperier surface wins, and bounces add up - the same rules as in 2D.</summary>
-    public static Settings WithEngineRules(Settings settings)
-    {
-        settings.FilterRule = FilterRule.Either;
-        settings.FrictionMix = Mix.Minimum;
-        settings.RestitutionMix = Mix.SumClamped;
-        return settings;
-    }
-
     protected override void Initialize()
     {
-        Settings = WithEngineRules(Settings.Default with { Gravity = new Vector3(0, -DefaultGravity, 0) });
-        Physics = new PhysicsWorld(Settings);
+        Physics = new PhysicsWorld(new PhysicsSettings3D().ToWorld()) { Gravity = new Vector3(0, -DefaultGravity, 0) };
         _entities = World.Entities;
         _tree = World.Tree;
         _transforms = World.ModuleOrAdd<Transforms3D>();

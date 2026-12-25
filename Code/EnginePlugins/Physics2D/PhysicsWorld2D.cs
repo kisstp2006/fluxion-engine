@@ -46,7 +46,8 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
             ref readonly var b = ref right.Collider;
             return left.Place == right.Place && left.Sprite == right.Sprite && a.Shape == b.Shape && a.Extents == b.Extents && a.Radius == b.Radius
                 && a.Offset == b.Offset && a.Rotation == b.Rotation && a.Friction == b.Friction && a.Bounce == b.Bounce && a.Density == b.Density
-                && a.Sensor == b.Sensor && a.OneWayCollision == b.OneWayCollision && a.CollisionLayer == b.CollisionLayer && a.CollisionMask == b.CollisionMask;
+                && a.Sensor == b.Sensor && a.OneWayCollision == b.OneWayCollision && a.RollingResistance == b.RollingResistance
+                && a.SurfaceSpeed == b.SurfaceSpeed && a.CollisionLayer == b.CollisionLayer && a.CollisionMask == b.CollisionMask;
         }
     }
 
@@ -88,6 +89,17 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     /// <summary>The physics itself: bodies, joints and queries by their own handles.</summary>
     public PhysicsWorld Physics { get; private set; } = null!;
 
+    /// <summary>What the world steps with: its project's <see cref="PhysicsSettings2D"/> until the game sets others, which hold
+    /// from the next step on. Of them all, the gravity alone is not set here, but by <see cref="Gravity"/>.
+    /// <code>
+    /// physics.Settings = physics.Settings with { Substeps = 8 };
+    /// </code></summary>
+    public Settings Settings
+    {
+        get => Physics.Settings;
+        set => Physics.Settings = value;
+    }
+
     /// <summary>What a body loses of its speed and its spin a second, when its own damp is below nought.</summary>
     public float DefaultLinearDamp { get; set; } = DefaultLinearDampValue;
     public float DefaultAngularDamp { get; set; } = DefaultAngularDampValue;
@@ -102,12 +114,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
 
     protected override void Initialize()
     {
-        var settings = Settings.Default;
-        // The engine's rules: either side's filter lets a pair meet, the slipperier surface wins, and bounces add up.
-        settings.FilterRule = FilterRule.Either;
-        settings.FrictionMix = Mix.Minimum;
-        settings.RestitutionMix = Mix.SumClamped;
-        Physics = new PhysicsWorld(settings) { Gravity = new Vector2(0, DefaultGravity) };
+        Physics = new PhysicsWorld(new PhysicsSettings2D().ToWorld()) { Gravity = new Vector2(0, DefaultGravity) };
         _entities = World.Entities;
         _tree = World.Tree;
         _transforms = World.ModuleOrAdd<Transforms2D>();
@@ -586,7 +593,11 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
             }
         }
         definition = ShapeDef.Of(geometry);
-        definition.Material = new Material { Friction = collider.Friction, Restitution = collider.Bounce, Density = collider.Density };
+        definition.Material = new Material
+        {
+            Friction = collider.Friction, Restitution = collider.Bounce, Density = collider.Density,
+            RollingResistance = collider.RollingResistance, TangentSpeed = collider.SurfaceSpeed,
+        };
         definition.Filter = new PhysicsFilter { Category = collider.CollisionLayer, Mask = collider.CollisionMask };
         definition.Sensor = collider.Sensor;
         if (collider.OneWayCollision)
