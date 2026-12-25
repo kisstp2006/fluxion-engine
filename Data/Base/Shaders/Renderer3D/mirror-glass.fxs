@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A flat mirror's glass over the frame's light, where its prepass (mirror-glass-prepass.fxs) left it in front: the light seen from behind
+// it, where the viewer is mirrored, in the exposure of this frame. That picture looks out of the glass, so its left is the glass's right.
+// It has all the fog on the way, from the mirrored viewer on.
+#include "types.fxs"
+#include "view.fxs"
+#include "mirror-glass-block.fxs"
+
+texture2d mirrored : 0;
+
+// Where on the glass, from nought at its left and bottom edge to one at its right and top edge.
+varying vec2 on_glass;
+
+// The most samples across and down a pixel that takes more than one of the picture's is averaged from, each two of the picture's wide.
+const float most_samples = 4.0;
+
+vertex {
+    on_glass = glass_corner(uint(vertex_index));
+    position = view_projection * vec4(glass_place(on_glass), 1.0);
+}
+
+fragment {
+    vec2 place = (glass_seen.zw - on_glass) / (glass_seen.zw - glass_seen.xy);
+    vec2 pixel = abs(ddx(place)) + abs(ddy(place));
+    vec2 samples = clamp(ceil(pixel * vec2(texture_size(mirrored, 0)) * 0.5), vec2(1.0), vec2(most_samples));
+    vec3 light = vec3(0.0);
+    for (float down = 0.0; down < samples.y; down = down + 1.0) {
+        for (float across = 0.0; across < samples.x; across = across + 1.0) {
+            light = light + sample_level(mirrored, place + ((vec2(across, down) + vec2(0.5)) / samples - vec2(0.5)) * pixel, 0.0).rgb;
+        }
+    }
+    target = vec4(light / (samples.x * samples.y) * glass_tint.rgb, 1.0);
+}

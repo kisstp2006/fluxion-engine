@@ -123,7 +123,6 @@ public sealed partial class SceneRenderer3D
         if (SecondEye is null)
         {
             SecondEye = new SceneRenderer3D(graphics, _resources, Path, this, secondEye: true);
-            SecondEye.ReadExposureOf(this);
         }
         SecondEye.World = World;
         CopySettingsTo(SecondEye);
@@ -187,6 +186,7 @@ public sealed partial class SceneRenderer3D
     {
         SecondEye?.Dispose();
         SecondEye = null;
+        _mirrorViews?.ReleaseSecondEye();
         _device.Release(ref _mirrorPicture);
     }
 
@@ -208,13 +208,12 @@ public sealed partial class SceneRenderer3D
     /// <summary>How much of the picture's size the world is drawn at, across and down.</summary>
     private Vector2 DrawnShare => new((float)_width / Math.Max(_outWidth, 1), (float)_height / Math.Max(_outHeight, 1));
 
-    /// <summary>Reads <paramref name="owner"/>'s exposure in place of this renderer's own, as a second eye does: the
-    /// eyes shown alike.</summary>
+    /// <summary>Reads <paramref name="owner"/>'s exposure in place of this renderer's own, as a second eye does and what draws
+    /// a mirror's picture: they show the world alike.</summary>
     private void ReadExposureOf(SceneRenderer3D owner)
     {
         _device.Destroy(_exposureState);
-        _exposureState = owner._exposureState;
-        _graph.Replace(_gExposure, _exposureState);
+        (_exposureState, _exposedByOwner) = (owner._exposureState, true);
     }
 
     /// <summary>Gives <paramref name="other"/>, a second eye or a render view, what <see cref="Use"/> sets, but for the
