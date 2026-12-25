@@ -20,6 +20,7 @@ static class JournalTests
         LeavesOutATornLine(folder.Make("torn"));
         KeepsApart(folder.Make("apart"));
         GoesOnWithoutTheDisk(folder.Make("full"));
+        TellsOfALongTextNotKept(folder.Make("too long"));
         TriesOnceMoreAtTheEnd(folder.Make("end"));
         WritesBeforeOthersHear(folder.Make("others"));
         KeepsADamagedJournal(folder.Make("damaged"));
@@ -171,6 +172,28 @@ static class JournalTests
         lost.Discard();
         SceneJournal.Begin(folder, first).Dispose();
         Expect.Equal(Directory.GetFiles(folder).Length, 0, "a journal without a step leaves nothing");
+    }
+
+    /// <summary>The text of a long scene is written beside the edits, and that it could not be is told with the next step.</summary>
+    private static void TellsOfALongTextNotKept(string folder)
+    {
+        const int Things = 20_000;
+        var text = string.Join(",\n", Enumerable.Range(0, Things).Select(number => $"{{ \"uuid\": \"{new Guid(number + 1, 0, 0, new byte[8])}\", \"name\": \"{number}\" }}"));
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes($"{{ \"fluxion_scene\": 3, \"entities\": [\n{text}\n] }}"), "long.json");
+        // No thread is free to write it before its place is taken.
+        ThreadPool.GetMaxThreads(out var threads, out var others);
+        ThreadPool.SetMaxThreads(Environment.ProcessorCount, others);
+        using var isTaken = new ManualResetEventSlim();
+        for (var each = 0; each < Environment.ProcessorCount; each++) ThreadPool.QueueUserWorkItem(_ => isTaken.Wait());
+        using var journal = SceneJournal.Begin(folder, file);
+        using (File.Create(Path.ChangeExtension(Directory.GetFiles(folder).Single(), SceneJournal.OpenedExtension)))
+        {
+            isTaken.Set();
+            ThreadPool.SetMaxThreads(threads, others);
+            const int Longest = 5000, Again = 10;
+            for (var waited = 0; journal.Fault is null && waited < Longest; waited += Again) Thread.Sleep(Again);
+        }
+        Expect.True(journal.Fault is not null && !journal.IsWhole && journal.IsOfNoUse, "the journal says that it does not have the text");
     }
 
     private static void GoesOnWithoutTheDisk(string folder)
