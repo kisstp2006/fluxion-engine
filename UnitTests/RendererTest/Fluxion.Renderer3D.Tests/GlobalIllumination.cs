@@ -64,7 +64,65 @@ static class GlobalIllumination
         Bands(graphics, files, path, folder, check);
         Sunlit(graphics, files, path, folder, check, Environment.GetEnvironmentVariable("FLUXION_GI_WALL") is { } wall ? float.Parse(wall, System.Globalization.CultureInfo.InvariantCulture) : WallThickness);
         Sunlit(graphics, files, path, folder, check, 0);
+        Building(graphics, files, path, folder, check);
+        ManyLamps(graphics, files, path, folder, check);
         IdleProbes(graphics, files, path, check);
+    }
+
+    /// <summary>The lamp of the closed room as twenty-four lamps that share its light: the ceiling, lit by what the room passes on alone, takes
+    /// as much of it as the share of the lamps the probes' rays are let see where they end.</summary>
+    private static void ManyLamps(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        const int Lamps = 24, Usual = 16, All = 64;
+        const float Apart = 0.02f, Tolerance = 0.1f;
+        float Ceiling(int bounced)
+        {
+            using var stage = Room(graphics, files, path, true, 0, WallThickness);
+            foreach (var chunk in stage.World.Entities.Query<GlobalIllumination3D>()) chunk.Column<GlobalIllumination3D>(0)[0].BounceLights = bounced;
+            for (var lamp = 0; lamp < Lamps; lamp++)
+                stage.World.Spawn(Transform3D.At((lamp - Lamps / 2) * Apart, RoomHeight - 0.1f, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+                    new SpotLight3D { Intensity = SpotLumens / Lamps, Angle = SpotAngle, Blend = SpotBlend, Range = 20, Radius = 0.05f });
+            var ceiling = new Vector3(0, RoomHeight, -1);
+            Look(stage, new Vector3(0, 1.2f, 4), ceiling);
+            return Measure(stage, ceiling, out _, folder, $"gi-lamps-{bounced}");
+        }
+        var (usual, all) = (Ceiling(Usual), Ceiling(All));
+        Console.WriteLine($"  {graphics.Device.Backend} {path}, a ceiling under {Lamps} lamps: {usual:0.000} nits with {Usual} of them bounced, {all:0.000} with all");
+        check(Limit.Below(MathF.Abs(usual / all - (float)Usual / Lamps), Tolerance), $"{graphics.Device.Backend} {path}: {Usual} of {Lamps} lamps bounced give {usual / all:P0} of the light");
+    }
+
+    /// <summary>The closed room as a corner of a building forty metres long, all of it one mesh, under the sun: a voxel of its usual field is
+    /// thicker than its walls and light comes through; asked fine enough, the field keeps it out.</summary>
+    private static void Building(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        const float Length = 40, Post = 1, Detail = 4;
+        Span<float> leaked = stackalloc float[2];
+        for (var fine = 0; fine < leaked.Length; fine++)
+        {
+            using var stage = Lighting.Lit(graphics, files, path, out var environment);
+            environment.Get<Environment3D>().Value.AmbientIntensity = SkyNits;
+            stage.World.Spawn(new GlobalIllumination3D());
+            var look = Lighting.Matte(stage, "walls", new Vector4(Reflectance, Reflectance, Reflectance, 1), doubleSided: true);
+            var (across, deep) = (RoomWidth + 2 * WallThickness, RoomDepth + 2 * WallThickness);
+            var (flat, side) = (Mesh3D.Box(new Vector3(across, WallThickness, deep), look), Mesh3D.Box(new Vector3(WallThickness, RoomHeight, deep), look));
+            var (end, post) = (Mesh3D.Box(new Vector3(RoomWidth, RoomHeight, WallThickness), look), Mesh3D.Box(new Vector3(Post), look));
+            var building = Mesh3D.Joined(
+                (flat, Transform3D.At(0, -WallThickness / 2, 0)), (flat, Transform3D.At(0, RoomHeight + WallThickness / 2, 0)),
+                (side, Transform3D.At(-(RoomWidth + WallThickness) / 2, RoomHeight / 2, 0)), (side, Transform3D.At((RoomWidth + WallThickness) / 2, RoomHeight / 2, 0)),
+                (end, Transform3D.At(0, RoomHeight / 2, -(RoomDepth + WallThickness) / 2)), (end, Transform3D.At(0, RoomHeight / 2, (RoomDepth + WallThickness) / 2)),
+                (post, Transform3D.At(Length - (across + Post) / 2, Post / 2, 0)));
+            building.DistanceFieldDetail = fine == 1 ? Detail : 1;
+            stage.Place(stage.Mesh("building", building), Vector3.Zero);
+            stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
+            stage.Renderer.Output = Output3D.ScRgb;
+            stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = DarkAndBright.Facing(new Vector3(0.3f, -0.8f, -0.4f)) }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
+            Look(stage, new Vector3(0, 1.2f, 4), new Vector3(0, 1, -2));
+            Measure(stage, new Vector3(0, 1, -RoomDepth / 2), out var picture, folder, $"gi-building-{(fine == 1 ? "fine" : "usual")}");
+            leaked[fine] = Mean(stage, picture);
+        }
+        Console.WriteLine($"  {graphics.Device.Backend} {path}, a room in a building of one mesh: {leaked[0]:0.000} nits leak in with the usual field, {leaked[1]:0.000} with one {Detail} times as fine");
+        check(Limit.Below(leaked[1], LeakNits) && leaked[0] > leaked[1],
+            $"{graphics.Device.Backend} {path}, a room in a building of one mesh under the sun: {leaked[1]:0.000} nits leak in with a field {Detail} times as fine, {leaked[0]:0.000} with the usual");
     }
 
     /// <summary>Probes no surface reads are lit only to keep their light. Over a floor in the open, every probe of the

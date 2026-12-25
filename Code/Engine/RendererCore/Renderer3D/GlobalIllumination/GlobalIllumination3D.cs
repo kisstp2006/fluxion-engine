@@ -34,6 +34,14 @@ public struct GlobalIllumination3D
     public bool Bounce = true;
     /// <summary>How much of the last frame's light the probes keep each frame: smoother, slower to follow a light switched.</summary>
     public float Hysteresis = 0.97f;
+    /// <summary>How far a surface is moved off itself along its normal before it reads the probes, as a share of <see cref="ProbeSpacing"/>:
+    /// more keeps a wall from reading its own shade, less keeps the light of the other side out where walls are thin.</summary>
+    [Range(0, 1)] public float ProbeNormalBias = 0.15f;
+    /// <summary>How far it is moved toward the eye besides, as a share of <see cref="ProbeSpacing"/>.</summary>
+    [Range(0, 2)] public float ProbeViewBias = 0.6f;
+    /// <summary>How many lamps at the most light what the probes' rays meet, the strongest near the eye: more light far corners of a place
+    /// with many lamps, and take the graphics card longer.</summary>
+    [Range(0, GiRenderer3D.MostHitLights)] public int BounceLights = 16;
     /// <summary>Whether what the screen shows adds the light from nearby and its shade, near the camera (temporal
     /// antialiasing on).</summary>
     public bool ScreenSpace = true;
