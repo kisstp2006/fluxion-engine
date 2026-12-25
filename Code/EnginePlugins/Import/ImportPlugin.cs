@@ -4,6 +4,7 @@ using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Plugins;
+using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Spatial;
@@ -30,7 +31,7 @@ public sealed class ImportPlugin : GamePlugin;
 /// <paramref name="drawn"/>, when the 3D renderer is on, its meshes and pictures are made for it on the loading thread
 /// and kept at their parts with their materials.</summary>
 public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool animated = false, bool drawn = false,
-                                SceneRenderer3D? renderer = null, PictureFiles? pictures = null)
+                                SceneRenderer3D? renderer = null, PictureFiles? pictures = null, bool meshletsInMemory = false)
     : ResourceLoader<ModelResource, ModelResource>
 {
     private const char Folder = '/';
@@ -55,7 +56,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         if (pictures is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
         if (settings.Shading == ModelShading.Toon && model.Model.Materials.Count(IsMoreThanToonShows) is > 0 and var count)
             Log.Warning($"{path}: drawn as toon, the metal, the coat and what goes through {count} of its materials do not show");
-        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept);
+        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept, meshletsInMemory);
         renderer?.Ready(model.Drawing);
         model.Renderer = renderer;
         // The renderer keeps its own of every picture: the importer's are given back.
@@ -149,7 +150,8 @@ public sealed class ModelImports : GameService, IMemoryHolder
         _drawn = application.Plugins.IsEnabled(Renderer3DPluginId);
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
         _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn,
-            _drawn ? application.Plugins.Service<Graphics3D>().MadeRenderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null));
+            _drawn ? application.Plugins.Service<Graphics3D>().MadeRenderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null,
+            application.Settings<RenderingSettings>().KeepMeshletsInMemory));
         foreach (var extension in ModelImporter.Extensions)
         {
             _resources.AddWhole(extension, path => _resources.Load<ModelResource>(path));
