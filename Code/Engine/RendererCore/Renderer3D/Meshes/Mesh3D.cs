@@ -169,8 +169,9 @@ public sealed partial class Mesh3D
 
     private Meshlet3D[]? _meshlets;
     private uint[]? _meshletVertices, _meshletTriangles;
+    private MeshletsOnDisk? _meshletsOnDisk;
 
-    /// <summary>The computer's memory its meshlets take, where they are cut already.</summary>
+    /// <summary>The program's own memory its meshlets take, where they are cut already and not left on disk.</summary>
     internal long MeshletBytes => (_meshlets?.Length ?? 0) * (long)System.Runtime.CompilerServices.Unsafe.SizeOf<Meshlet3D>()
         + ((_meshletVertices?.Length ?? 0) + (_meshletTriangles?.Length ?? 0)) * (long)sizeof(uint);
 
@@ -179,6 +180,7 @@ public sealed partial class Mesh3D
     {
         get
         {
+            if (_meshletsOnDisk is { } kept) return kept.Meshlets;
             if (_meshlets is null) Cut();
             return _meshlets;
         }
@@ -188,6 +190,7 @@ public sealed partial class Mesh3D
     {
         get
         {
+            if (_meshletsOnDisk is { } kept) return kept.Vertices;
             if (_meshlets is null) Cut();
             return _meshletVertices;
         }
@@ -197,6 +200,7 @@ public sealed partial class Mesh3D
     {
         get
         {
+            if (_meshletsOnDisk is { } kept) return kept.Triangles;
             if (_meshlets is null) Cut();
             return _meshletTriangles;
         }
@@ -204,7 +208,10 @@ public sealed partial class Mesh3D
 
     /// <summary>Gives it meshlets made elsewhere.</summary>
     public void SetMeshlets(Meshlet3D[] meshlets, uint[] vertices, uint[] triangles) =>
-        (_meshlets, _meshletVertices, _meshletTriangles) = (meshlets, vertices, triangles);
+        (_meshletsOnDisk, _meshlets, _meshletVertices, _meshletTriangles) = (null, meshlets, vertices, triangles);
+
+    /// <summary>Gives it meshlets kept on disk, in place of any it has.</summary>
+    internal void SetMeshlets(MeshletsOnDisk kept) => (_meshletsOnDisk, _meshlets, _meshletVertices, _meshletTriangles) = (kept, null, null, null);
 
     /// <summary>Gives it the importer's meshlets of every level: their vertex lists as they are, their triangles a word
     /// each.</summary>
@@ -237,7 +244,7 @@ public sealed partial class Mesh3D
                 triangles[wordAt++] = corners[corner] | (uint)corners[corner + 1] << 8 | (uint)corners[corner + 2] << 16;
             }
         }
-        (_meshlets, _meshletVertices, _meshletTriangles) = (meshlets, mesh.MeshletVertices.ToArray(), triangles);
+        (_meshletsOnDisk, _meshlets, _meshletVertices, _meshletTriangles) = (null, meshlets, mesh.MeshletVertices.ToArray(), triangles);
     }
 
     /// <summary>Where each renderer keeps it on the GPU.</summary>

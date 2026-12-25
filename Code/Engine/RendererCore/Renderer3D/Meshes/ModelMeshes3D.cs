@@ -41,7 +41,7 @@ public static class ModelMeshes3D
     /// picture files in the places of its own pictures, by their names in a resource manager. <paramref name="kept"/> has those
     /// an earlier run made, and keeps the others for the next; with none every picture is what the importer made of it.</summary>
     public static ModelDrawing3D Prepare(ImportedModel model, IReadOnlyList<MaterialFile?>? given = null, ModelShading shading = ModelShading.Project,
-                                         IReadOnlyList<(string Name, Picture Picture)?>? givenPictures = null, ModelPictures? kept = null)
+                                         IReadOnlyList<(string Name, Picture Picture)?>? givenPictures = null, ModelPictures? kept = null, bool inMemory = false)
     {
         var pictures = new Picture?[model.Images.Count];
         var names = new string?[pictures.Length];
@@ -56,7 +56,7 @@ public static class ModelMeshes3D
         {
             meshes[mesh] = MeshOf(model.Meshes[mesh], []);
             meshes[mesh].FromFile = true;
-            if (model.Meshes[mesh].Meshlets.IsEmpty) MeshletCache.Cut(model, mesh, meshes[mesh]);
+            if (model.Meshes[mesh].Meshlets.IsEmpty) MeshletCache.Cut(model, mesh, meshes[mesh], inMemory);
             // What its materials need of it besides, which the first frame would wait for.
             var toon = IsToon(model, model.Meshes[mesh]);
             if (toon || NeedsTangents(model, model.Meshes[mesh], given)) meshes[mesh].PrepareTangents();
