@@ -68,6 +68,9 @@ internal static class SceneSyntax
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    /// <summary>As many as most things have, so that the list of them is made once.</summary>
+    private const int UsualItems = 8;
+
     /// <summary>What the object or list at <paramref name="start"/> holds; null when neither starts there.</summary>
     public static SceneItems? ItemsAt(ReadOnlySpan<byte> text, int start)
     {
@@ -75,7 +78,7 @@ internal static class SceneSyntax
         var isList = text[start] == '[';
         var json = new Utf8JsonReader(text[start..], Reading);
         json.Read();
-        var items = new List<SceneItem>();
+        var items = new List<SceneItem>(UsualItems);
         while (json.Read() && json.TokenType is not (JsonTokenType.EndObject or JsonTokenType.EndArray))
         {
             var itemStart = start + (int)json.TokenStartIndex;
@@ -92,7 +95,7 @@ internal static class SceneSyntax
     }
 
     /// <summary>One of what <see cref="ItemsAt"/> would give, by its name, without the others: of ten thousand picked things each is asked for many.</summary>
-    private static bool TryFindItem(ReadOnlySpan<byte> text, int start, string name, out SceneItem found)
+    public static bool TryFindItem(ReadOnlySpan<byte> text, int start, string name, out SceneItem found)
     {
         found = default;
         if (text[start] is not ((byte)'{' or (byte)'[')) return false;
@@ -163,6 +166,7 @@ internal static class SceneSyntax
     public static bool Same(ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second)
     {
         if (first.Span.SequenceEqual(second.Span)) return true;
+        if (IsPlainNumber(first.Span) && IsPlainNumber(second.Span)) return WithoutEnd(first.Span).SequenceEqual(WithoutEnd(second.Span));
         using var one = JsonDocument.Parse(first, ReadingValues);
         using var other = JsonDocument.Parse(second, ReadingValues);
         try
@@ -174,6 +178,11 @@ internal static class SceneSyntax
             return false;
         }
     }
+
+    /// <summary>Whether a number has no exponent and is no nought below nought: such two are the same when their digits are, without what adds nothing.</summary>
+    private static bool IsPlainNumber(ReadOnlySpan<byte> value) => value.IndexOfAnyExcept("-0123456789."u8) < 0 && value.IndexOfAnyExcept("-0."u8) >= 0;
+
+    private static ReadOnlySpan<byte> WithoutEnd(ReadOnlySpan<byte> number) => number.Contains((byte)'.') ? number.TrimEnd((byte)'0').TrimEnd((byte)'.') : number;
 
     /// <summary>The text the reader is at. One with half a letter in an escape, as <c>\ud83d</c>, is valid JSON but no text,
     /// and is given as it is written.</summary>

@@ -12,6 +12,9 @@ internal static class PluginCommand
             in the file the DLLs the plugin was compiled against, one on each line.
         fluxion plugin why <folder> [<id>]
             List the plugins in a folder, or one of them, each with its state and the reason. Nothing of them is run.
+        fluxion plugin look <folder>
+            Have Windows look over the DLLs in a folder, as it does with each that is new before it is used: at the end of a build, so that
+            nobody waits for it at the first start.
         """;
 
     public static int Run(ReadOnlySpan<string> arguments)
@@ -27,6 +30,9 @@ internal static class PluginCommand
                     return WriteCard(dll, null);
                 case ["card", var dll, "--references", var file] when !dll.StartsWith('-'):
                     return WriteCard(dll, File.ReadAllLines(file));
+                case ["look", var folder] when !folder.StartsWith('-'):
+                    FirstLook.AtAllIn(folder);
+                    return 0;
                 case ["why", var folder] when !folder.StartsWith('-'):
                     return Why(folder, null);
                 case ["why", var folder, var id] when !folder.StartsWith('-'):
@@ -48,6 +54,7 @@ internal static class PluginCommand
         var card = CardMaker.Make(dll, references);
         var file = Path.Combine(card.Folder, PluginCard.FileName);
         card.Write(file);
+        FirstLook.AtAllIn(card.Folder);
         Console.WriteLine(file);
         return 0;
     }

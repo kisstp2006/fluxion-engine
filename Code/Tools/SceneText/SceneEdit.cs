@@ -399,14 +399,22 @@ public sealed partial class SceneEdit : IDisposable
         }
         // The first entity may stand on the line of the bracket, so where there is another, that one shows the way.
         else separator = SceneGaps.SeparatorOf((index > 1 || !hasNext ? entities[index - 1] : next).Gap);
+        Rewrite(entity, Between(entity, gap, separator, index > 0, next, hasNext, above, behind));
+        _file.PutIn(index, entity);
+    }
+
+    /// <summary>The text of an entity that comes before <paramref name="next"/>, whose own gap is made to fit it.</summary>
+    /// <param name="gap">What stands between those it comes between.</param>
+    /// <param name="separator">What is to set it apart from the one before.</param>
+    private byte[] Between(SceneEntity entity, byte[] gap, byte[] separator, bool hasPrevious, SceneEntity next, bool hasNext, byte[]? above = null, byte[]? behind = null)
+    {
         // A comment ends with its line, so where there is one the entity comes on a line of its own.
         if ((above?.Length > 0 || behind?.Length > 0 || SceneGaps.NotesBehind(gap).Length > 0) && !SceneGaps.HasLineBreak(separator)) separator = LineSeparator(entity);
-        var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, hasNext, behind);
+        var (before, after) = SceneGaps.ForNewItem(gap, separator, hasPrevious, hasNext, behind);
+        if (!next.Gap.SequenceEqual(after)) Rewrite(next, (byte[])[.. after, .. next.Body]);
         byte[] body = [.. above ?? [], .. entity.Body];
         if (!SceneGaps.SeparatorOf(entity.Gap).AsSpan().SequenceEqual(separator)) body = _rewriter.Fit(body, SceneGaps.IndentOf(separator));
-        Rewrite(entity, (byte[])[.. before, .. body]);
-        Rewrite(next, (byte[])[.. after, .. next.Body]);
-        _file.PutIn(index, entity);
+        return [.. before, .. body];
     }
 
     /// <summary>A line break and the indent that this entity had, or else the first of the list that is on a line of its own.</summary>
