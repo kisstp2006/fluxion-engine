@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text.Json;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Scripting;
@@ -11,7 +12,7 @@ namespace Fluxion.Core.Project;
 /// <summary>A section of the project file, <c>"game_jolt": { … }</c>, read into this class's public fields as the game
 /// starts: each field's name in snake case is its key (<c>GameId</c> is <c>game_id</c>), and a key the file has not
 /// keeps the field's own value. Strings, numbers, booleans, enums, asset ids, vectors, colours and <see cref="ISettingValue{T}"/>s
-/// are read, and arrays of strings, enums and those values; what is a value type or an array may be nullable: null is a setting the
+/// are read, and arrays of all of them but numbers and booleans; what is a value type or an array may be nullable: null is a setting the
 /// file does not say. A value that is none of its field's is passed over with a warning in the log. A field's doc and hints
 /// (<see cref="FieldHintAttribute"/>) are what an editor shows of it. A plugin's section is read only while the plugin is on.
 /// Written at compile time, so nothing is looked up when the game runs.
@@ -191,6 +192,30 @@ public static class SettingsValues
         return value.ValueKind == JsonValueKind.String && Color.TryParse(value.GetString(), out read);
     }
 
+    /// <summary><c>"uid://…"</c>, or an empty text for none.</summary>
+    public static bool TryRead(JsonElement value, out AssetId read)
+    {
+        read = default;
+        return value.ValueKind == JsonValueKind.String && (AssetId.TryParse(value.GetString(), out read) || value.GetString() is "");
+    }
+
+    public delegate bool Reader<T>(JsonElement value, out T read);
+
+    /// <summary>Every value of an array; false where it is none, or one in it is not what <paramref name="reader"/> reads.</summary>
+    public static bool TryReadEach<T>(JsonElement value, Reader<T> reader, out T[] read)
+    {
+        read = [];
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        var values = new List<T>(value.GetArrayLength());
+        foreach (var item in value.EnumerateArray())
+        {
+            if (!reader(item, out var one)) return false;
+            values.Add(one);
+        }
+        read = [.. values];
+        return true;
+    }
+
     private static bool TryReadNumbers(JsonElement value, Span<float> parts)
     {
         if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != parts.Length) return false;
@@ -219,16 +244,26 @@ public static class SettingsValues
         writer.WriteEndArray();
     }
 
-    public static void Write(Utf8JsonWriter writer, string key, Vector2 value) => WriteNumbers(writer, key, [value.X, value.Y]);
+    public static void WriteOne(Utf8JsonWriter writer, Vector2 value) => WriteNumbers(writer, [value.X, value.Y]);
 
-    public static void Write(Utf8JsonWriter writer, string key, Vector3 value) => WriteNumbers(writer, key, [value.X, value.Y, value.Z]);
+    public static void WriteOne(Utf8JsonWriter writer, Vector3 value) => WriteNumbers(writer, [value.X, value.Y, value.Z]);
 
-    public static void Write(Utf8JsonWriter writer, string key, Color value) => writer.WriteString(key, value.ToHex());
+    public static void WriteOne(Utf8JsonWriter writer, Color value) => writer.WriteStringValue(value.ToHex());
 
-    private static void WriteNumbers(Utf8JsonWriter writer, string key, ReadOnlySpan<float> parts)
+    public static void WriteOne(Utf8JsonWriter writer, AssetId value) => writer.WriteStringValue(value.IsNone ? "" : value.ToString());
+
+    private static void WriteNumbers(Utf8JsonWriter writer, ReadOnlySpan<float> parts)
     {
-        writer.WriteStartArray(key);
+        writer.WriteStartArray();
         foreach (var part in parts) writer.WriteNumberValue(part);
+        writer.WriteEndArray();
+    }
+
+    public static void WriteEach<T>(Utf8JsonWriter writer, string key, IReadOnlyList<T>? values, Action<Utf8JsonWriter, T> write)
+    {
+        if (values is null) return;
+        writer.WriteStartArray(key);
+        foreach (var value in values) write(writer, value);
         writer.WriteEndArray();
     }
 

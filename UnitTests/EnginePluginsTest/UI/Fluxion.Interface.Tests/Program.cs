@@ -157,6 +157,62 @@ game.Button.FocusUi();
 application.Key(Key.Tab, KeyAction.Press);
 application.RunFrame();
 Check.That(game.Edit.UiHasFocus(), "an explicit legacy focus neighbor receives Tab");
+application.Key(Key.Tab, KeyAction.Release);
+void Hold(string action)
+{
+    application.Input.Actions[action].Press();
+    application.RunFrame();
+    application.Input.Actions[action].Release();
+    application.RunFrame();
+}
+game.Button.FocusUi();
+application.RunFrame();
+Hold("ui_next");
+Check.That(game.Edit.UiHasFocus(), "and what a controller's button does, once the game gives the action one");
+Hold("ui_previous");
+Check.That(game.Button.UiHasFocus(), "and back");
+void Press(Key key, Mods mods = Mods.None)
+{
+    application.Key(key, KeyAction.Press, mods);
+    application.RunFrame();
+    application.Key(key, KeyAction.Release, mods);
+    application.RunFrame();
+}
+Press(Key.Tab);
+Press(Key.Tab, Mods.Shift);
+Check.That(game.Button.UiHasFocus(), "Tab goes on and with Shift back");
+var next = application.Input.Actions["ui_next"];
+next.UnbindAll();
+next.Bind(InputBinding.OfKey(Key.PageDown));
+Press(Key.Tab);
+Check.That(game.Button.UiHasFocus(), "a game whose Tab is the player's list keeps it");
+Press(Key.PageDown);
+Check.That(game.Edit.UiHasFocus(), "and has another key go from control to control");
+next.UnbindAll();
+next.Bind(InputBinding.OfKey(Key.Tab));
+
+byte[] Hovered(float delay, float width, int frames)
+{
+    var settings = application.Plugins.Settings<UISettings>();
+    (settings.TooltipDelay, settings.TooltipWidth) = (delay, width);
+    application.Move(0, 0);
+    application.RunFrame();
+    application.Move(x, y);
+    for (var frame = 0; frame < frames; frame++) application.RunFrame();
+    return application.Graphics!.ReadPixels();
+}
+// A field with the focus blinks: the pictures would differ by that.
+game.Button.FocusUi();
+var untold = Hovered(100, 360, 3);
+game.Button.SetUiTooltip("Begins the level where it was left");
+Check.That(untold.AsSpan().SequenceEqual(Hovered(100, 360, 3)), "a tooltip waits as long as the project says");
+var told = Hovered(0, 360, 3);
+application.Graphics!.SaveCapture(Path.Combine(Path.GetDirectoryName(picture)!, "tooltip.png"));
+Check.That(!untold.AsSpan().SequenceEqual(told), "then shows");
+Check.That(!told.AsSpan().SequenceEqual(Hovered(0, 120, 3)), "and is as wide as it says");
+application.Graphics!.SaveCapture(Path.Combine(Path.GetDirectoryName(picture)!, "tooltip-narrow.png"));
+Hovered(0.6f, 360, 1);
+game.Button.SetUiTooltip("");
 
 var action = application.Input.Actions["touch_demo"];
 application.Touch(1, 203, 188, TouchPhase.Down);
@@ -276,7 +332,7 @@ sealed class TestApp(GameApplicationOptions options) : GameApplication(options)
     {
         Kind = EventKind.Touch, Touch = new TouchData { Finger = finger, X = x, Y = y, Phase = phase, Pressure = 1 },
     });
-    public void Key(Key key, KeyAction action) => Feed(new Event { Kind = EventKind.Key, Key = new KeyData { Key = key, Action = action } });
+    public void Key(Key key, KeyAction action, Mods mods = Mods.None) => Feed(new Event { Kind = EventKind.Key, Key = new KeyData { Key = key, Action = action, Mods = mods } });
 }
 
 sealed class Menu(bool loadHud) : GameState

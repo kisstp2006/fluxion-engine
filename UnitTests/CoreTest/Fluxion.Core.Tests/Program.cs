@@ -362,6 +362,7 @@ internal static partial class Program
         Fingers();
         Background();
         PointerEventsHeard();
+        HandsOfAProject();
         AxesAndWords();
         Settings();
         ConsoleCommands();

@@ -18,11 +18,8 @@ internal sealed partial class ControlTree
 {
     /// <summary>How often what gone controls kept is let go, in frames.</summary>
     private const int SweepEvery = 120;
-    /// <summary>How far from the pointer a tooltip stands, clear of the arrow.</summary>
-    private static readonly Vector2 TooltipOffset = new(12, 18);
     internal const int IdLength = 21;
     private const int MaxTreeDepth = Limits.MaxDepth - 8;
-    private const float TooltipSeconds = 0.6f;
     private readonly List<Entity> _roots = [];
     private List<Entity> _last = [], _drawn = [];
     private readonly Dictionary<EntityId, Interaction> _input = [];
@@ -35,6 +32,8 @@ internal sealed partial class ControlTree
     private InterfaceAssets? _assets;
     private SceneThemes? _themes;
     private float _scale;
+    /// <summary>The project's, whose tooltips are drawn.</summary>
+    internal UISettings Settings = new();
     /// <summary>The smallest any letters are drawn.</summary>
     internal ushort LeastFontSize;
     private Entity _worldRoot;
@@ -178,7 +177,7 @@ internal sealed partial class ControlTree
 
         _drawn.Clear();
         foreach (var entity in _roots) DrawRoot(ui, entity, extent, scale, seconds);
-        if (!_tooltip.IsNone && _rested >= TooltipSeconds && Visible(_tooltip))
+        if (!_tooltip.IsNone && _rested >= Settings.TooltipDelay && Visible(_tooltip))
             DrawTooltip(ui);
         (_last, _drawn) = (_drawn, _last);
 
@@ -579,8 +578,8 @@ internal sealed partial class ControlTree
     private unsafe void DrawTooltip(Ui ui)
     {
         var floating = new Floating { Attach = Attach.Root, KeepOnScreen = true, ZIndex = short.MaxValue,
-            Offset = ui.PointerState().Position / _scale + TooltipOffset };
-        var declaration = ui.Dress(new Declaration { Width = Sizing.Fit(0, 360), Passthrough = true, Floating = &floating }, Look.Tooltip, State.Normal);
+            Offset = ui.PointerState().Position / _scale + Settings.TooltipOffset };
+        var declaration = ui.Dress(new Declaration { Width = Sizing.Fit(0, Settings.TooltipWidth), Passthrough = true, Floating = &floating }, Look.Tooltip, State.Normal);
         var text = new TextStyle { FontSize = 16, Color = ui.LookText(Look.Tooltip, State.Normal) };
         if (_themes is not null && _themes.ActiveFor(""))
             ApplySceneTheme(_themes.Resolve("", "Tooltip", "", State.Normal, false), true, ref declaration, ref text);

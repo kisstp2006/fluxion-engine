@@ -206,13 +206,13 @@ public sealed class ToolInterface : GameService
 
     private bool OnEvent(in Event happened)
     {
-        if (happened.Kind == EventKind.Key && happened.Key.Action == KeyAction.Press && Toggled(happened.Key.Key)) return true;
-        // The key left of 1 types its character too: the console takes it, not its input line.
-        if (happened.Kind == EventKind.Char && happened.Character.Codepoint is '`' or '~' && _swallowGrave)
+        if (happened.Kind == EventKind.Key && happened.Key.Action != KeyAction.Repeat)
         {
-            _swallowGrave = false;
-            return true;
+            _openedByKey = happened.Key.Action == KeyAction.Press && Toggled(happened.Key.Key);
+            if (_openedByKey) return true;
         }
+        // A key that opens a window may type its character too, as the one left of 1 does: that is not for its input line.
+        if (happened.Kind == EventKind.Char && _openedByKey) return true;
         if (happened.Kind is EventKind.Cursor or EventKind.CursorEnter) _pointer = happened;
         else if (happened.Kind == EventKind.Focus && !happened.State.Value) _held = _taken = 0;
         if (_backend is null || _gui is null || !Showing)
@@ -249,14 +249,15 @@ public sealed class ToolInterface : GameService
         return (_taken & bit) != 0;
     }
 
-    private bool _swallowGrave;
+    /// <summary>The last key pressed opened or closed a window, and is down still.</summary>
+    private bool _openedByKey;
 
     private bool Toggled(Key key)
     {
-        if (key == _settings.ConsoleKey || key == Key.GraveAccent)
+        if (key == Key.Unknown) return false;
+        if (key == _settings.ConsoleKey || key == _settings.SecondConsoleKey)
         {
             ConsoleOpen = !ConsoleOpen;
-            _swallowGrave = key == Key.GraveAccent;
             return true;
         }
         if (key == _settings.MenuKey)

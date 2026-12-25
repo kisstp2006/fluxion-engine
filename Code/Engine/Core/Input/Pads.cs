@@ -2,6 +2,8 @@
 using System.Diagnostics.Contracts;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Fluxion.Core.Configuration;
+using Fluxion.Core.Project;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Platform;
@@ -18,12 +20,13 @@ public enum StickSide : byte { Left, Right }
 public sealed class Gamepads : IScriptCurrent<Gamepads>
 {
     public const int MaxCount = Context.MaxGamepads;
-    public const float DefaultStickDeadzone = 0.2f;
-    public const float DefaultTriggerDeadzone = 0.1f;
-    /// <summary>How far a stick or a trigger goes before the player counts as using the controller: a resting
-    /// stick's drift does not.</summary>
-    private const float DeviceThreshold = 0.5f;
     private const float MaxDeadzone = 0.99f;
+    /// <summary>The dead zones the player chose, in the place of the game's; below nought the player chose none.</summary>
+    private const float NotChosen = -1;
+    private static readonly FloatCVar PlayersStickDeadzone = new("input.player_stick_deadzone", NotChosen,
+        "How far a stick leans before it counts, as the player needs it; below nought it is the game's", CVarFlags.Save, NotChosen, MaxDeadzone);
+    private static readonly FloatCVar PlayersTriggerDeadzone = new("input.player_trigger_deadzone", NotChosen,
+        "How far a trigger goes before it counts, as the player needs it; below nought it is the game's", CVarFlags.Save, NotChosen, MaxDeadzone);
     internal const int ButtonCount = (int)GamepadButton.DpadLeft + 1;
     internal const int AxisCount = (int)GamepadAxis.RightTrigger + 1;
 
@@ -40,8 +43,32 @@ public sealed class Gamepads : IScriptCurrent<Gamepads>
 
     internal Gamepads(InputManager input) => _input = input;
 
-    public float StickDeadzone { get; set; } = DefaultStickDeadzone;
-    public float TriggerDeadzone { get; set; } = DefaultTriggerDeadzone;
+    /// <summary>How far a stick leans and a trigger goes before they count: the project's <see cref="InputSettings"/> until the game
+    /// says otherwise, and the player's own where there is one.</summary>
+    public float StickDeadzone { get => PlayersOr(PlayersStickDeadzone, _stickDeadzone); set => _stickDeadzone = value; }
+    public float TriggerDeadzone { get => PlayersOr(PlayersTriggerDeadzone, _triggerDeadzone); set => _triggerDeadzone = value; }
+
+    /// <summary>What a menu of settings lets the player choose for a stick that drifts or a trigger that sticks, kept from run to run;
+    /// null for the game's. An action whose own dead zone is smaller takes the player's.
+    /// <code>
+    /// Input.Gamepads.PlayerStickDeadzone = 0.35f;
+    /// </code></summary>
+    public float? PlayerStickDeadzone { get => ChosenIn(PlayersStickDeadzone); set => Choose(PlayersStickDeadzone, value); }
+    public float? PlayerTriggerDeadzone { get => ChosenIn(PlayersTriggerDeadzone); set => Choose(PlayersTriggerDeadzone, value); }
+
+    /// <summary>How far a stick or a trigger goes before the player counts as using the controller.</summary>
+    public float DeviceThreshold { get; set; }
+
+    private float _stickDeadzone, _triggerDeadzone;
+
+    private static float PlayersOr(FloatCVar players, float games) => players.Value >= 0 ? players.Value : games;
+    private void Choose(FloatCVar players, float? chosen)
+    {
+        players.Value = chosen ?? NotChosen;
+        _input.ActionsChanged();
+    }
+
+    private static float? ChosenIn(FloatCVar players) => players.Value >= 0 ? players.Value : null;
 
     /// <summary>The controller in a slot, from nought.</summary>
     public GamepadView this[int slot] => new(this, slot);
@@ -244,11 +271,15 @@ public sealed class Gamepads : IScriptCurrent<Gamepads>
         return (state.Down & binding.Source) != 0 ? 1 : 0;
     }
 
-    /// <summary>How far an axis binding is pushed past <paramref name="deadzone"/>, from nought to one.</summary>
+    /// <summary>How far an axis binding is pushed past the action's <paramref name="deadzone"/>, or past the player's own where that is
+    /// larger, from nought to one.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal float ReadAxis(in CompiledBinding binding, float deadzone)
     {
-        var furthest = Pushed(binding.Pad, (GamepadAxis)binding.Source, binding.Direction);
+        var axis = (GamepadAxis)binding.Source;
+        var players = axis is GamepadAxis.LeftTrigger or GamepadAxis.RightTrigger ? PlayersTriggerDeadzone : PlayersStickDeadzone;
+        deadzone = MathF.Max(deadzone, players.Value);
+        var furthest = Pushed(binding.Pad, axis, binding.Direction);
         return furthest <= deadzone ? 0 : MathF.Min((furthest - deadzone) / (1 - deadzone), 1);
     }
 

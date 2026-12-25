@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics.Contracts;
 using System.Numerics;
+using Fluxion.Core.Project;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Platform;
@@ -83,6 +84,20 @@ public sealed class Touch : IScriptCurrent<Touch>
 
     /// <summary>Whether a wheel turned with Ctrl is a pinch as well: what a precision touchpad's pinch is.</summary>
     public bool PinchFromCtrlWheel { get; set; } = true;
+
+    /// <summary>What makes a tap, a long press, a double tap, a swipe and a wheel's pinch: the project's <see cref="TouchSettings"/>, where each
+    /// is told, until the game says otherwise, as for a player whose hand needs longer.
+    /// <code>
+    /// Input.Touch.LongPressDelay = 1;
+    /// </code></summary>
+    public float TapSlop { get; set; }
+    public float LongPressDelay { get; set; }
+    public float DoubleTapDelay { get; set; }
+    public float DoubleTapSlop { get; set; }
+    public float SwipeDistance { get; set; }
+    public float SwipeSpeed { get; set; }
+    public float PinchPerNotch { get; set; }
+    public float WheelPinchPause { get; set; }
 
     /// <summary>How many of the game area's pixels a density-independent pixel (a 160th of an inch) is, so a gesture is
     /// the same size under a finger on any screen. Set by the application.</summary>
