@@ -40,6 +40,10 @@ public sealed class ModelImportSettings
     /// <summary>Whether its meshes keep light from what is behind them.</summary>
     public bool CastShadow = true;
 
+    /// <summary>How fine the distance fields of its meshes are that the light from everywhere is found with. Raise it for a whole building in
+    /// one mesh, through whose thin walls light leaks: twice as fine takes eight times the memory and the time to make them.</summary>
+    [Range(Mesh3D.LeastFieldDetail, Mesh3D.MostFieldDetail)] public float DistanceFieldDetail = 1;
+
     /// <summary>How many times as far as it stands at rest its animations reach: an animator that is culled off screen goes on while any
     /// of that is on it. More for one that jumps or stretches far, less for one that stays in its place.</summary>
     [Usual(1, 10)] public float CullMargin = ModelBounds3D.UsualCullMargin;

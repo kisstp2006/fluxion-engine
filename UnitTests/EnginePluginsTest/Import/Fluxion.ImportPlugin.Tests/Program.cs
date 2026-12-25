@@ -178,7 +178,7 @@ AssetId animationsId;
     string materialName;
     using (var alone = ModelImporter.Import(arm)) materialName = alone.Model.Materials[0].Name;
     File.WriteAllText(Path.Combine(folder, "models", "arm.glb.import"),
-                      $$"""{ "cast_shadow": false, "cull_margin": 3, "materials": [{ "name": "{{materialName}}", "material": "{{shared}}" }] }""");
+                      $$"""{ "cast_shadow": false, "cull_margin": 3, "distance_field_detail": 2, "materials": [{ "name": "{{materialName}}", "material": "{{shared}}" }] }""");
     var instanceUuid = Uuid.Random();
     var scene = $$"""
         { "fluxion_scene": 3, "entities": [
@@ -195,6 +195,7 @@ AssetId animationsId;
     Check(drawn.Count > 0 && drawn.TrueForAll(entity => !entity.Get<MeshInstance3D>().Value.CastShadow), "its meshes cast no shadow, as its import says");
     Check(roots[0].Get<ModelBounds3D>().Value is { CullMargin: 3, Radius: > 0 }, "and its animations are taken to reach as far as its import says");
     var mesh = application.Resources.Get(drawn[0].Get<MeshInstance3D>().Value.Mesh)!;
+    Check(mesh.DistanceFieldDetail == 2, "its distance field is as fine as its import says");
     var material = application.Resources.Get(mesh.Surfaces[0].Material)!;
     Check(application.Resources.IdOf(mesh.Surfaces[0].Material) == shared && material is { Metallic: 1, DoubleSided: true, AlphaMode: AlphaMode3D.Mask },
           "its material is the file its import gives");
