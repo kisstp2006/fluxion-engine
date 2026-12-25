@@ -6,6 +6,11 @@ using Fluxion.Core.World;
 
 namespace Fluxion.Core.Plugins;
 
+/// <summary>Why a plugin that a project turns on cannot be on.</summary>
+/// <param name="Lacking">Its name, where another one has to be turned on for it.</param>
+/// <param name="Needed">The id of that other one.</param>
+public sealed record UnfitPlugin(string Message, string? Lacking = null, string? Needed = null);
+
 /// <summary>The plugins a project turns on, started in the order they need each other, with their services and the
 /// settings sections of the engine, the game and the plugins that are on. What is wrong (a plugin not built in, one
 /// it needs off or too old, an engine too old, plugins that need each other) is said before anything starts.</summary>
@@ -29,7 +34,7 @@ public sealed class PluginManager : IDisposable
     /// <summary>Reads the settings and starts the plugins <paramref name="project"/> turns on. With
     /// <paramref name="problemsFound"/>, those that cannot be on are left out and said there; without it, they are thrown.</summary>
     public void Start(ProjectFile project, GameApplication? application, string engineVersion, IReadOnlyList<string>? alsoEnabled = null,
-        ICollection<string>? problemsFound = null)
+        ICollection<UnfitPlugin>? problemsFound = null)
     {
         if (_running) throw new InvalidOperationException("the plugins are started already");
         var order = Order([.. project.EnabledPlugins, .. alsoEnabled ?? []], engineVersion, problemsFound);
@@ -61,13 +66,13 @@ public sealed class PluginManager : IDisposable
 
     /// <summary>The plugins in the order they start: each after those it depends on and those it uses that are on,
     /// otherwise as the project lists them.</summary>
-    private static List<PluginDescriptor> Order(IReadOnlyList<string> enabled, string engineVersion, ICollection<string>? problemsFound)
+    private static List<PluginDescriptor> Order(IReadOnlyList<string> enabled, string engineVersion, ICollection<UnfitPlugin>? problemsFound)
     {
-        var problems = new List<string>();
+        var problems = new List<UnfitPlugin>();
         var wanted = new List<PluginDescriptor>();
         foreach (var id in enabled)
         {
-            if (PluginCatalog.Find(id) is not { } plugin) problems.Add($"the plugin {id} is turned on but is not built into the game");
+            if (PluginCatalog.Find(id) is not { } plugin) problems.Add(new($"the plugin {id} is turned on but is not built into the game"));
             else if (!wanted.Contains(plugin)) wanted.Add(plugin);
         }
         var unfit = new List<PluginDescriptor>();
@@ -75,13 +80,13 @@ public sealed class PluginManager : IDisposable
         {
             var before = problems.Count;
             if (!PluginCatalog.AtLeast(engineVersion, plugin.MinimumEngine))
-                problems.Add($"{plugin.Name} needs engine {plugin.MinimumEngine}, and this is {engineVersion}");
+                problems.Add(new($"{plugin.Name} needs engine {plugin.MinimumEngine}, and this is {engineVersion}"));
             foreach (var needed in plugin.DependsOn)
             {
                 var other = wanted.Find(candidate => candidate.Id == needed.Plugin);
-                if (other is null) problems.Add($"{plugin.Name} needs the plugin {needed.Plugin}, which is not on");
+                if (other is null) problems.Add(new($"{plugin.Name} needs the plugin {PluginCatalog.Find(needed.Plugin)?.Name ?? needed.Plugin}, which is not on", plugin.Name, needed.Plugin));
                 else if (!PluginCatalog.AtLeast(other.Version, needed.MinimumVersion))
-                    problems.Add($"{plugin.Name} needs {other.Name} {needed.MinimumVersion}, and it is {other.Version}");
+                    problems.Add(new($"{plugin.Name} needs {other.Name} {needed.MinimumVersion}, and it is {other.Version}"));
             }
             if (problems.Count > before) unfit.Add(plugin);
         }
@@ -91,7 +96,7 @@ public sealed class PluginManager : IDisposable
             // What needs one that is left out goes with it, and says so the next time round.
             if (unfit.Count > 0) return Order([.. wanted.Except(unfit).Select(plugin => plugin.Id)], engineVersion, problemsFound);
         }
-        else if (problems.Count > 0) throw new InvalidOperationException(string.Join("; ", problems));
+        else if (problems.Count > 0) throw new InvalidOperationException(string.Join("; ", problems.Select(problem => problem.Message)));
 
         var order = new List<PluginDescriptor>(wanted.Count);
         var visiting = new HashSet<string>(StringComparer.Ordinal);

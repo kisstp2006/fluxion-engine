@@ -17,7 +17,7 @@ namespace Fluxion.Plugins.Import;
 /// <summary>Models brought into a project. Turned on by <c>"Import"</c> in <c>plugins.enabled</c>: a
 /// <see cref="ModelResource"/> loads from a <c>.glb</c>, <c>.gltf</c>, <c>.vrm</c>, <c>.vrma</c> or <c>.fbx</c>, and
 /// its parts are kept by the asset database under the model's UUID.</summary>
-[Plugin("Import", Version = "1.0.0", MinimumEngine = "0.5",
+[Plugin("Asset import", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "glTF, VRM, VRM animations and FBX brought in with meshlets, cluster levels, toon data, BC pictures and an .anim library of their clips.")]
 [UsesIfPresent(typeof(Fluxion.Animation.AnimationPlugin))]
 [UsesIfPresent(typeof(Renderer3DPlugin))]

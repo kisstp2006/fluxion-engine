@@ -9,7 +9,7 @@ namespace Fluxion.Plugins.Csg;
 
 /// <summary>Solids joined, cut and met in the scene. Turned on by <c>"Csg"</c> in <c>plugins.enabled</c>: a
 /// <see cref="CsgShape3D"/> and those under it are one mesh.</summary>
-[Plugin("CSG", Version = "1.0.0", MinimumEngine = "0.5",
+[Plugin("CSG shapes", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "Boxes, cylinders, balls, outlines and closed meshes joined, cut and met in the scene: walls with doors, arches, pillars.")]
 [DependsOn(typeof(Renderer3DPlugin))]
 [DependsOn(typeof(Physics3DPlugin))]
