@@ -25,6 +25,8 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     /// <summary>The smallest a shape is made: smaller is no shape.</summary>
     private const float LeastSize = 1e-3f;
     private const int FirstRoom = 256;
+    /// <summary>How many links between a collider and its body are kept on the stack: more than most chains have.</summary>
+    private const int UsualLinks = 16;
 
     private record struct Pose(float X, float Y, float Rotation, float ScaleX, float ScaleY)
     {
@@ -75,6 +77,8 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     private uint[] _bodySeen = new uint[FirstRoom];
     private uint[] _shapeSeen = new uint[FirstRoom];
     private uint _mark;
+    /// <summary>The links of a longer chain, while a shape is worked out.</summary>
+    private Transform2D[] _longChain = [];
     private readonly List<int> _moving = [];
     private readonly List<(Shape Shape, EntityId Entity)> _departed = [];
     private readonly List<Contact2D> _begunStep = [], _endedStep = [], _begunFrame = [], _endedFrame = [];
@@ -449,17 +453,14 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     }
 
     /// <summary>The entity whose body a collider is a shape of: the nearest above it with one, or itself when there
-    /// is none; none when its chain is too deep or broken.</summary>
+    /// is none; none when its chain is broken.</summary>
     private EntityId OwnerOf(EntityId entity)
     {
         if (Owns(entity)) return entity;
-        var above = _tree.ParentOf(entity);
-        for (var depth = 0; !above.IsNone; depth++)
+        for (var above = _tree.ParentOf(entity); !above.IsNone; above = _tree.ParentOf(above))
         {
-            if (depth == Transform2D.MaxDepth) return EntityId.None;
             if (!_entities.Has<Transform2D>(above)) return _entities.IsAlive(above) ? entity : EntityId.None;
             if (Owns(above)) return above;
-            above = _tree.ParentOf(above);
         }
         return entity;
     }
@@ -477,13 +478,18 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         if (owner != entity)
         {
             // The same numbers every time the body moves, so a moving body does not make its shapes again.
-            Span<Transform2D> chain = stackalloc Transform2D[Transform2D.MaxDepth];
+            Span<Transform2D> chain = stackalloc Transform2D[UsualLinks];
             var depth = 0;
             var at = entity;
             var link = place;
             while (true)
             {
-                if (depth == chain.Length) return false;
+                if (depth == chain.Length)
+                {
+                    if (!TryFrameLong(frame, chain, at, owner, out frame)) return false;
+                    depth = 0;
+                    break;
+                }
                 chain[depth++] = link;
                 var above = _tree.ParentOf(at);
                 if (above == owner) break;
@@ -495,6 +501,26 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
             while (depth > 0) frame = Transform2D.Compose(frame, chain[--depth]);
         }
         inputs = new Inputs { Collider = collider, Place = Pose.Of(frame), Sprite = SpriteOf(entity, collider) };
+        return true;
+    }
+
+    /// <summary>What the links up to <paramref name="owner"/> come to in its <paramref name="frame"/>, for a chain of any length:
+    /// on from its <paramref name="first"/> links, which end below <paramref name="at"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryFrameLong(in Transform2D frame, ReadOnlySpan<Transform2D> first, EntityId at, EntityId owner, out Transform2D composed)
+    {
+        composed = frame;
+        if (_longChain.Length <= first.Length) _longChain = new Transform2D[2 * first.Length];
+        first.CopyTo(_longChain);
+        var depth = first.Length;
+        for (; at != owner; at = _tree.ParentOf(at))
+        {
+            ref var link = ref _entities.Find<Transform2D>(at, _transformId);
+            if (Unsafe.IsNullRef(ref link)) return false;
+            if (depth == _longChain.Length) Array.Resize(ref _longChain, 2 * depth);
+            _longChain[depth++] = link;
+        }
+        while (depth > 0) composed = Transform2D.Compose(composed, _longChain[--depth]);
         return true;
     }
 

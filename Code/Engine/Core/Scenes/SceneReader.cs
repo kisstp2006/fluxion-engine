@@ -667,14 +667,10 @@ public sealed partial class SceneReader
             _entity = tree.UuidOrNew(entity);
             if (above.IsNone && !found.Parent.IsNil)
                 AddProblem(PlaceOf(Scene.ParentKey), $"no entity here has the UUID {found.Parent}", SceneProblemKind.MissingEntity);
-            else if (!above.IsNone && (above == entity || tree.IsDescendantOf(above, entity)))
-            {
-                AddProblem(PlaceOf(Scene.ParentKey), "an entity cannot hang from itself or from what hangs from it", SceneProblemKind.WrongValue);
-                above = default;
-            }
         }
         else if (_instance is not null && above.IsNone && !found.Parent.IsNil)
             Log.Warning($"{Where(Scene.ParentKey)}: no entity here has the UUID {found.Parent}, and what hung from it hangs from the root");
+        above = WithoutCircle(entity, above);
         if (_instance is null && !found.Parent.IsNil && EntityOf(found.Parent).IsNone) World.ModuleOrAdd<SceneKept>().KeepParent(entity, found.Parent);
         if (!above.IsNone) tree.SetParent(entity, above);
         else if (!parent.IsNone) tree.SetParent(entity, parent);

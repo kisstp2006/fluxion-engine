@@ -33,6 +33,7 @@ internal static class PlayerTests
         LayersMaskAndWeigh();
         AdditiveLayersAndFadesIn();
         PausedLayerWeightPosesAgain();
+        BonesAreFoundHoweverDeep();
     }
 
     private const string LibraryText = """
@@ -263,6 +264,23 @@ internal static class PlayerTests
         var copy = AnimationFile.Read(text, "copy.anim");
         Check(copy.Clips[0].BoneTrackOf("Rig", "Arm", "rotation")?.Keys.Count == 2, "read back with its bone");
         Check(copy.Clips[0].TrackOf("Rig", "rotation") == null, "not a property's track");
+    }
+
+    private static void BonesAreFoundHoweverDeep()
+    {
+        var it = MakeBoned();
+        var holder = it.World.Spawn(Transform3D.At(0, 0, 0));
+        var above = holder;
+        for (var link = 0; link < 100; link++)
+        {
+            var next = it.World.Spawn(Transform3D.At(1, 0, 0));
+            next.SetParent(above);
+            above = next;
+        }
+        it.Root.SetParent(above);
+        var bones = new Fluxion.Animation.Animators.AvatarBones(it.World, it.World.ModuleOrAdd<Fluxion.Animation.Avatars.AvatarWorld>(), it.World.ModuleOrAdd<Transforms3D>(), it.World.ModuleOrAdd<SkeletonPoses>());
+        Check(bones.Named(holder.Id, "Arm") is { IsBone: true, Bone: 1 } arm && arm.Entity == it.Rig.Id, "a bone is found by its name under a hundred entities");
+        Check(bones.Named(holder.Id, "Tail") is null, "and one that is nowhere is not");
     }
 
     private const string MorphsText = """

@@ -499,6 +499,7 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
 {
     using var application = Make();
     CharacterOfManyShapes.Run(Fresh(application), Check);
+    DeepTrees.Run(Fresh(application), Check);
 }
 
 // ---- No memory taken by a step --------------------------------------------------------------------

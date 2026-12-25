@@ -26,15 +26,14 @@ internal sealed class AvatarBones(GameWorld world, AvatarWorld avatars, Transfor
     {
         var entity = world.Tree.FindIn(root, name);
         if (!entity.IsNone) return new BoneAt(entity);
-        return Named(root, name, 0);
-    }
-
-    private BoneAt? Named(EntityId at, string name, int depth)
-    {
-        if (depth > Transform3D.MaxDepth) return null;
-        if (poses.Of(at) is { } pose && pose.Skeleton.Find(name) is var bone and >= 0) return new BoneAt(at, bone);
-        foreach (var child in world.Tree.ChildrenOf(at))
-            if (Named(child.Id, name, depth + 1) is { } found) return found;
+        var ahead = new List<EntityId> { root };
+        while (ahead.Count > 0)
+        {
+            var at = ahead[^1];
+            ahead.RemoveAt(ahead.Count - 1);
+            if (poses.Of(at) is { } pose && pose.Skeleton.Find(name) is var bone and >= 0) return new BoneAt(at, bone);
+            world.Tree.AddChildrenAhead(at, ahead);
+        }
         return null;
     }
 

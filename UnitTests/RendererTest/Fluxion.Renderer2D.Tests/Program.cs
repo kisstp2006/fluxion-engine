@@ -515,11 +515,14 @@ foreach (var rotation in (float[])[0f, -0f, 0.5f, -MathF.PI, float.Epsilon, floa
     using var narrow = Make();
     var few = narrow.Plugins.Service<Graphics2D>().Textures;
     few.MostAheadBytes = Texels;
+    var doorFile = File.ReadAllBytes(Path.Combine(folder, "door.png"));
+    using (var waits = few.DecodeAhead(doorFile, "res://door.png"))
+        Check(waits is not null && few.DecodeAhead(doorFile, "res://door.png") is null, "with room for one alone, a second is not decoded ahead while the first waits for the graphics card");
     narrow.SetState(new Empty());
     var loading = narrow.State!.LoadSceneAsync("res://hall.scene");
     while (!loading.Finished) narrow.RunFrame();
-    Check(loading.Error is null && few.TakenAhead is >= 1 and < 3 && few.WaitingAhead == (0, 0) && few.SizeOf(narrow.State.World.FindByName("wall").Get<Sprite2D>().Value.Texture) == (Side, Side),
-          $"in the background too, and with room for one alone the others are decoded as they are asked for: {few.TakenAhead} {few.WaitingAhead}");
+    Check(loading.Error is null && few.WaitingAhead == (0, 0) && few.SizeOf(narrow.State.World.FindByName("wall").Get<Sprite2D>().Value.Texture) == (Side, Side),
+          $"in the background too, and what there was no room for is decoded as it is asked for: {few.TakenAhead} {few.WaitingAhead}");
 }
 
 // ---- Parts of a 2D scene that come when the camera is near
@@ -613,6 +616,7 @@ PhysicsOfAProject.Run(folder, Check);
     PicturesReadAgain.Run(application, Check);
     FramesOnTheirFeet.Run(application, Check);
     AnyWorld.Run(application, Check);
+    DeepTrees.Run(application, Check);
 }
 
 Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");

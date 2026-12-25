@@ -36,6 +36,8 @@ public sealed class CsgShapes3D : WorldModule
     private readonly Dictionary<EntityId, Made> _made = [];
     private readonly List<EntityId> _tops = [], _gone = [];
     private readonly List<Part> _parts = [];
+    /// <summary>The shapes still to be gathered, the next one last.</summary>
+    private readonly List<(EntityId Entity, int Depth, Matrix4x4 Place)> _ahead = [];
     private CollisionMeshes3D _collisions = null!;
     private ulong _look;
 
@@ -62,7 +64,7 @@ public sealed class CsgShapes3D : WorldModule
             made ??= new Made();
             made.SeenIn = _look;
             _parts.Clear();
-            Gather(top, 0, Matrix4x4.Identity);
+            Gather(top);
             if (!IsAsMade(made)) Make(made);
             Hand(top, made);
         }
@@ -71,17 +73,24 @@ public sealed class CsgShapes3D : WorldModule
     }
 
     /// <summary>Adds a shape and those under it, parents first.</summary>
-    private void Gather(EntityId entity, int depth, in Matrix4x4 place)
+    private void Gather(EntityId top)
     {
-        var shape = World.Entities.Get<CsgShape3D>(entity);
-        _parts.Add(new Part(entity, depth, shape, place, shape.Shape == CsgForm3D.Mesh ? Resources.Get(shape.Mesh) : null));
-        if (depth == Transform3D.MaxDepth) return;
-        foreach (var under in World.Tree.ChildrenOf(entity))
+        _ahead.Add((top, 0, Matrix4x4.Identity));
+        while (_ahead.Count > 0)
         {
-            var child = under.Id;
-            if (!World.Entities.Has<CsgShape3D>(child) || !World.Tree.IsEnabled(child)) continue;
-            var local = World.Entities.Has<Transform3D>(child) ? World.Entities.Get<Transform3D>(child).Matrix : Matrix4x4.Identity;
-            Gather(child, depth + 1, local * place);
+            var (entity, depth, place) = _ahead[^1];
+            _ahead.RemoveAt(_ahead.Count - 1);
+            var shape = World.Entities.Get<CsgShape3D>(entity);
+            _parts.Add(new Part(entity, depth, shape, place, shape.Shape == CsgForm3D.Mesh ? Resources.Get(shape.Mesh) : null));
+            var first = _ahead.Count;
+            foreach (var under in World.Tree.ChildrenOf(entity))
+            {
+                var child = under.Id;
+                if (!World.Entities.Has<CsgShape3D>(child) || !World.Tree.IsEnabled(child)) continue;
+                var local = World.Entities.Has<Transform3D>(child) ? World.Entities.Get<Transform3D>(child).Matrix : Matrix4x4.Identity;
+                _ahead.Add((child, depth + 1, local * place));
+            }
+            _ahead.Reverse(first, _ahead.Count - first);
         }
     }
 
@@ -99,8 +108,7 @@ public sealed class CsgShapes3D : WorldModule
     {
         made.Parts = [.. _parts];
         var materials = new List<Handle<Material>>();
-        var at = 0;
-        var solid = SolidOf(made.Parts, ref at, default, materials).ToMesh();
+        var solid = SolidOf(made.Parts, materials).ToMesh();
         var surfaces = Array.ConvertAll(solid.Surfaces, surface => new MeshSurface3D(surface.FirstIndex, surface.IndexCount, materials[surface.Material]));
         var mesh = new Mesh3D(solid.Positions, solid.Normals, solid.Uvs, solid.Indices, surfaces) { Name = "CSG shape" };
         var texels = made.Parts[0].Shape.LightmapTexels;
@@ -113,25 +121,34 @@ public sealed class CsgShapes3D : WorldModule
         MadeCount++;
     }
 
-    /// <summary>What the part at <paramref name="at"/> and those under it come to; <paramref name="at"/> is left at the
-    /// first that is not under it.</summary>
-    private static Solid SolidOf(Part[] parts, ref int at, Handle<Material> inherited, List<Handle<Material>> materials)
+    /// <summary>What the parts come to, each with those under it before it meets the one above it.</summary>
+    private static Solid SolidOf(Part[] parts, List<Handle<Material>> materials)
     {
-        ref readonly var part = ref parts[at++];
-        var material = part.Shape.Material.IsNone ? inherited : part.Shape.Material;
-        var number = materials.IndexOf(material);
-        if (number < 0)
+        // From the top down to the part now read, one at each depth: what each has come to so far.
+        var open = new Stack<(Solid Solid, Handle<Material> Material, CsgOperation Operation)>();
+        void CloseDownTo(int depth)
         {
-            number = materials.Count;
-            materials.Add(material);
+            while (open.Count > depth)
+            {
+                var under = open.Pop();
+                var above = open.Pop();
+                open.Push(above with { Solid = above.Solid.Combine(under.Solid, under.Operation) });
+            }
         }
-        var solid = OwnSolid(part, number);
-        while (at < parts.Length && parts[at].Depth > part.Depth)
+        foreach (ref readonly var part in parts.AsSpan())
         {
-            var operation = parts[at].Shape.Operation;
-            solid = solid.Combine(SolidOf(parts, ref at, material, materials), operation);
+            CloseDownTo(Math.Max(part.Depth, 1));
+            var material = part.Shape.Material.IsNone && open.Count > 0 ? open.Peek().Material : part.Shape.Material;
+            var number = materials.IndexOf(material);
+            if (number < 0)
+            {
+                number = materials.Count;
+                materials.Add(material);
+            }
+            open.Push((OwnSolid(part, number), material, part.Shape.Operation));
         }
-        return solid;
+        CloseDownTo(1);
+        return open.Pop().Solid;
     }
 
     private static Solid OwnSolid(in Part part, int material)

@@ -185,6 +185,43 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     Near(3, Hear().Left / half.Left, Heard, "in the 2D world, half of its reach away is half as loud, whatever the 3D one has");
 }
 
+// What hangs at the end of a long chain, a metre to the right a link, is heard where it is.
+{
+    var world = NewWorld();
+    Entity Deep(Entity from, Func<Entity> link)
+    {
+        for (var links = 0; links < 100; links++)
+        {
+            var next = link();
+            next.SetParent(from);
+            from = next;
+        }
+        return from;
+    }
+    world.Spawn(Transform3D.At(95, 0, 0), new AudioListener3D());
+    var tip = Deep(world.Spawn(Transform3D.At(0, 0, 0)), () => world.Spawn(Transform3D.At(1, 0, 0)));
+    tip.Add(Humming());
+    tip.Add(new AudioSpatial3D());
+    var heard = Hear();
+    Check(heard.Right > 0.1f && heard.Left < Heard, $"a sound a hundred links down is heard from where it is, to the right: {heard}");
+}
+{
+    var world = NewWorld();
+    world.Spawn(Transform2D.At(0, 0), new AudioListener2D());
+    var end = world.Spawn(Transform2D.At(0, 0));
+    for (var links = 0; links < 100; links++)
+    {
+        var next = world.Spawn(Transform2D.At(10, 0));
+        next.SetParent(end);
+        end = next;
+    }
+    end.Add(Humming());
+    end.Add(new AudioSpatial2D { Panning = 0 });
+    var half = Hear();
+    world.Spawn(Transform2D.At(0, 0), Humming(), new AudioSpatial2D { Panning = 0 });
+    Near(3, Hear().Left / half.Left, Heard, "and in the 2D world, half of its reach away, half as loud");
+}
+
 // ---- Held, and stopped
 
 {

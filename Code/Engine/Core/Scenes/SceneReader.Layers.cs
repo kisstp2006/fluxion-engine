@@ -179,7 +179,7 @@ public sealed partial class SceneReader
         World.ModuleOrAdd<SceneKept>().MarkInstance(entity, _found[index].Instance!, []);
         var json = new Utf8JsonReader(Whole[_entityStart..], HandWrittenJson.Reader);
         json.Read();
-        var above = _found[index].Parent.IsNil ? default : EntityOf(_found[index].Parent);
+        var above = WithoutCircle(entity, _found[index].Parent.IsNil ? default : EntityOf(_found[index].Parent));
         if (!above.IsNone) World.Tree.SetParent(entity, above);
         else if (!parent.IsNone) World.Tree.SetParent(entity, parent);
         ReadOutline(ref json, entity);
