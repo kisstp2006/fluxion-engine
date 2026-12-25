@@ -314,23 +314,30 @@ static class SkyTests
             if (MathF.Abs(Luminance(cloudy, pixel) - Luminance(clear, pixel)) > Luminance(clear, pixel) * 0.25f) changed++;
         check(Limit.Above(changed, total / 20) && Limit.Below(changed, total * 19 / 20), $"{what}: clouds cover part of the sky ({changed * 100f / total:0}% of the picture differs from the clear sky's)");
 
-        // Still, once gathered: the next frame matches the last.
+        // Still, once gathered: each of the next frames matches the one before it, whichever way its rays are jittered.
+        const int FramesCompared = 8;
         using (var stage = Sky(graphics, files, path, 45, still))
         {
             stage.Camera.Get<Camera3D>().Value = stage.Lens with { Jitter = true };
             stage.Renderer.Output = Output3D.ScRgb;
             stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(forward) };
             var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "clouds");
-            var first = stage.DrawInto(texture, 40, 1);
-            var second = stage.DrawInto(texture, 1, 1);
-            graphics.Device.Destroy(texture);
-            var (difference, mean) = (0.0, 0.0);
-            for (var pixel = 0; pixel < total; pixel++)
+            var before = stage.DrawInto(texture, 40, 1);
+            var worst = 0.0;
+            for (var frame = 0; frame < FramesCompared; frame++)
             {
-                difference += MathF.Abs(Luminance(second, pixel) - Luminance(first, pixel));
-                mean += Luminance(first, pixel);
+                var after = stage.DrawInto(texture, 1, 1);
+                var (difference, mean) = (0.0, 0.0);
+                for (var pixel = 0; pixel < total; pixel++)
+                {
+                    difference += MathF.Abs(Luminance(after, pixel) - Luminance(before, pixel));
+                    mean += Luminance(before, pixel);
+                }
+                worst = Math.Max(worst, difference / mean);
+                before = after;
             }
-            check(Limit.Below(difference, mean * 0.03), $"{what}: the clouds hold still from frame to frame ({difference / mean * 100:0.0}% apart)");
+            graphics.Device.Destroy(texture);
+            check(Limit.Below(worst, 0.003), $"{what}: the clouds hold still from frame to frame ({worst * 100:0.00}% apart at the most)");
         }
 
         // Toward the sun the clouds' edges shine; away from it they are dull.
