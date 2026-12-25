@@ -341,6 +341,36 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
           $"a scene is written with its bus's name and its clips' ids: {saved}");
 }
 
+// ---- A format of the game's own
+
+{
+    File.WriteAllText(Path.Combine(folder, "level.tone"), "0.4 4096");
+    File.WriteAllText(Path.Combine(folder, "bad.TONE"), "not a tone");
+    File.WriteAllText(Path.Combine(folder, "level.xm"), "");
+    using var toned = NewApplication("Renderer2D", "Audio");
+    var clips = toned.Plugins.Service<Sounds>();
+    Near(4096f / SampleRate, clips.SecondsOf(clips.Load("res://level.tone")), 0.0001f, "a kind of sound files that the game reads itself is a clip as any");
+    Check(toned.Resources.EndingsOf(typeof(AudioClipId)).SequenceEqual([".wav", ".ogg", ".mp3", ".tone"]), "and offered as one: " + string.Join(' ', toned.Resources.EndingsOf(typeof(AudioClipId))));
+    try
+    {
+        clips.Load("res://bad.TONE");
+        Check(false, "one it cannot read is said");
+    }
+    catch (IOException wrong)
+    {
+        Check(wrong.Message.Contains("bad.TONE") && wrong.Message.Contains(nameof(ToneSounds)), "with its file and what read it: " + wrong.Message);
+    }
+    try
+    {
+        clips.Load("res://level.xm");
+        Check(false, "and one that nothing reads");
+    }
+    catch (NotSupportedException unknown)
+    {
+        Check(unknown.Message.Contains(".tone"), "with what is read");
+    }
+}
+
 // ---- The project's buses
 
 var project = Path.Combine(folder, "with-buses");
@@ -391,6 +421,20 @@ Console.WriteLine($"Fluxion.Sound: {checks} checks passed");
 return 0;
 
 internal sealed class Empty : GameState;
+
+/// <summary>A flat tone, written as how loud it is and how many samples it lasts.</summary>
+public sealed class ToneSounds : SoundFormat
+{
+    public override IReadOnlyList<string> Endings => [".tone"];
+
+    public override Clip Load(Device device, ReadOnlySpan<byte> file)
+    {
+        var words = Encoding.UTF8.GetString(file).Split(' ');
+        var samples = new float[int.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture)];
+        Array.Fill(samples, float.Parse(words[0], System.Globalization.CultureInfo.InvariantCulture));
+        return device.LoadSamples(samples, channels: 1, sampleRate: 44100);
+    }
+}
 
 /// <summary>Holds clips every way a script may.</summary>
 public sealed class Walker : Script

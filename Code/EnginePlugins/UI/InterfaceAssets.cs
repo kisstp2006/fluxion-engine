@@ -8,6 +8,7 @@ using Fluxion.Core.Resources;
 using Fluxion.RendererCore.UI;
 using Fluxion.Rhi;
 using UiImage = Fluxion.RendererCore.UI.Image;
+using PictureFormats = Fluxion.Core.Graphics.PictureFormats;
 using Font = Fluxion.RendererCore.Fonts.Font;
 
 namespace Fluxion.Plugins.UI;
@@ -141,7 +142,7 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
         Picture? picture = null;
         try
         {
-            var image = Fluxion.Image.Image.Decode(files.ReadBytes(path));
+            var image = PictureFormats.Read(files, path);
             picture = AddPicture((uint)image.Width, (uint)image.Height, image.Pixels, path);
         }
         catch (Exception problem) when (problem is IOException or Fluxion.Image.ImageException)

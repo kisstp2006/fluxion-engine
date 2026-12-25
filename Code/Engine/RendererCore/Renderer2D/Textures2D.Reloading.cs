@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Image;
 using Fluxion.Rhi;
@@ -12,7 +13,7 @@ namespace Fluxion.Renderer2D;
 internal sealed record PictureFile(string Path, DecodedImage Picture, PictureImport Import)
 {
     public static PictureFile Read(GameFiles files, string path) =>
-        new(files.Assets.PathOf(path) ?? path, Image.Image.Decode(files.ReadBytes(path)), ImportFile.Read<PictureImport>(files, path));
+        new(files.Assets.PathOf(path) ?? path, PictureFormats.Read(files, path), ImportFile.Read<PictureImport>(files, path));
 }
 
 // Pictures whose files changed, read again and exchanged under the ids they have.

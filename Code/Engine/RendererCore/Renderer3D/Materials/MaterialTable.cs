@@ -601,21 +601,25 @@ internal sealed class MaterialTable : IDisposable
 
     private const int TexelBytes = 4;
 
-    /// <summary>What a layer is, for the pictures kept on disk.</summary>
-    internal static string LayerName(int side) => $"layer {side}";
-
     /// <summary>A picture as a layer of the array: its texels made <paramref name="side"/> across, and their levels.</summary>
     internal static byte[][] LayerOf(Picture picture, int side) =>
         picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height, side)
-        : picture.Source is { } source ? PictureCache.Of(source, LayerName(side), inMemory: true, () => LayerOf(source, picture.Name, side)).Levels : LayerOf(null, 0, 0, side);
+        : picture.Source is { } source ? LayerOf(source, picture.Name, picture.IsOfFile, side) : LayerOf(null, 0, 0, side);
 
-    /// <summary>The layer made of a picture's file.</summary>
-    internal static Picture LayerOf(byte[] file, string name, int side)
+    /// <summary>The layer made of a picture's file, or kept on disk of an earlier run.</summary>
+    /// <param name="isOfFile">Whether <paramref name="name"/> is a file's, whose ending says what reads it; a model's own picture is of any name.</param>
+    internal static byte[][] LayerOf(byte[] file, string name, bool isOfFile, int side)
+    {
+        var path = isOfFile ? name : "";
+        return PictureCache.Of(file, $"layer {side}" + PictureFormats.MarkOf(path), inMemory: true, () => LayerOf(file, name, path, side)).Levels;
+    }
+
+    private static Picture LayerOf(byte[] file, string name, string path, int side)
     {
         var (texels, width, height) = ((byte[]?)null, 0, 0);
         try
         {
-            var decoded = Fluxion.Image.Image.Decode(file);
+            var decoded = PictureFormats.Decode(path, file);
             (texels, width, height) = (decoded.Pixels, decoded.Width, decoded.Height);
         }
         catch (Exception problem)
