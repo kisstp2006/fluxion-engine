@@ -19,6 +19,8 @@ public sealed class AssetDatabase
 {
     public const string UidExtension = ".uid";
     public const char PartSeparator = '#';
+    /// <summary>The list an exported game has in place of its <c>.uid</c> files, at its root: a line for each asset, its id and its path.</summary>
+    public const string ListFile = "fluxion-assets.list";
     private const string ProjectScheme = "res://";
     private const char Separator = '/';
     /// <summary>What a build makes.</summary>
@@ -158,7 +160,7 @@ public sealed class AssetDatabase
         lock (_guard) _meanwhile = [];
         var found = new List<(AssetId Id, string Path)>();
         if (OverlayRoot is { } overlay && Directory.Exists(overlay)) Scan(overlay, overlay, found);
-        Scan(ProjectRoot, ProjectRoot, found);
+        if (!TryReadList(found)) Scan(ProjectRoot, ProjectRoot, found);
         lock (_guard)
         {
             var meanwhile = _meanwhile;
@@ -166,6 +168,30 @@ public sealed class AssetDatabase
             Fill(found, isWhole: true);
             foreach (var again in meanwhile!) again();
         }
+    }
+
+    /// <summary>Reads the list where there is one: thousands of small files take a second and more to open.</summary>
+    private bool TryReadList(List<(AssetId Id, string Path)> found)
+    {
+        var list = Path.Combine(ProjectRoot, ListFile);
+        if (!File.Exists(list)) return false;
+        foreach (var line in File.ReadLines(list))
+            if (line.IndexOf(' ') is > 0 and var space && AssetId.TryParse(line.AsSpan(0, space), out var id)) found.Add((id, line[(space + 1)..]));
+        return true;
+    }
+
+    /// <summary>The list of the assets of the project in <paramref name="root"/> whose <c>.uid</c> files are among
+    /// <paramref name="files"/>, paths from there with <c>/</c> between the names.</summary>
+    public static byte[] ListOf(string root, IEnumerable<string> files)
+    {
+        var list = new System.Text.StringBuilder();
+        foreach (var file in files)
+        {
+            if (!file.EndsWith(UidExtension, StringComparison.OrdinalIgnoreCase)) continue;
+            var asset = file[..^UidExtension.Length];
+            if (File.Exists(Path.Combine(root, asset)) && ReadId(Path.Combine(root, file)) is { } id) list.Append(id).Append(' ').Append(asset).Append('\n');
+        }
+        return System.Text.Encoding.UTF8.GetBytes(list.ToString());
     }
 
     private static void Scan(string root, string folder, List<(AssetId Id, string Path)> found)

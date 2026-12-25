@@ -37,7 +37,18 @@ internal static unsafe class ShaderCache
     private static readonly Dictionary<(UInt128, UInt128), int> Newest = [];
     private static Thread? _writer;
     private static int _stored;
-    private static readonly DiskCache Disk = DiskCache.Shared("ShaderCache");
+    private static readonly DiskCache Disk = DiskCache.Shared("ShaderCache", IsBytecode);
+
+    /// <summary>Whether a file has a shader as Direct3D's compilers made it, which any card's driver takes; a driver's own pipelines
+    /// are for the card and the driver they were made by.</summary>
+    private static bool IsBytecode(string path)
+    {
+        Span<byte> start = stackalloc byte[DxbcMark.Length];
+        using var file = File.OpenRead(path);
+        return file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false) == start.Length && start.SequenceEqual(DxbcMark);
+    }
+
+    private static ReadOnlySpan<byte> DxbcMark => "DXBC"u8;
 
     /// <summary>A fx_rhi_shader_cache: context, load, release, store and keep_source, the last of which it does
     /// without.</summary>
@@ -82,7 +93,7 @@ internal static unsafe class ShaderCache
     /// <summary>Whether the bytes are whole as far as can be told here: a DXBC container (DXIL's too) says its length;
     /// what the drivers keep, they check themselves.</summary>
     private static bool IsWhole(ReadOnlySpan<byte> bytes) =>
-        bytes.Length > 0 && (!bytes.StartsWith("DXBC"u8)
+        bytes.Length > 0 && (!bytes.StartsWith(DxbcMark)
                              || bytes.Length >= DxbcHeaderBytes && BitConverter.ToUInt32(bytes[DxbcLengthOffset..]) == (uint)bytes.Length);
 
     /// <summary>The bytes kept under key, in the process or else on disk, copied for fluxion-rhi to hold until it calls

@@ -17,7 +17,7 @@ static class BenchProject
     private const int ClothSquares = 120;
     private const int BytesPerTexel = 4;
     /// <summary>Raised when the project is made otherwise, to be made again.</summary>
-    private const string Version = "3";
+    private const string Version = "3, scenes with ids";
 
     /// <summary>Makes it in <paramref name="folder"/> where it is not there yet.</summary>
     public static void MakeIn(string folder)
@@ -26,14 +26,14 @@ static class BenchProject
         if (File.Exists(made) && File.ReadAllText(made) == Version) return;
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "project.fluxion"), """
-            { "fluxion_project": 2, "application": { "name": "Loading bench" }, "plugins": { "enabled": ["Renderer2D", "Renderer3D", "Import"] } }
+            { "fluxion_project": 2, "application": { "name": "Loading bench", "main_scene": "uid://10000000-0000-4000-8000-0000000007d1" }, "export": { "graphics": ["d3d12"] }, "plugins": { "enabled": ["Renderer2D", "Renderer3D", "Import"] } }
             """);
 
         var flat = new List<string> { """{ "name": "Camera", "Transform2D": {}, "Camera2D": {} }""" };
         Parallel.For(0, FlatPictures, at => File.WriteAllBytes(Path.Combine(folder, $"sheet-{at}.png"), Image.EncodePng(Texels(FlatSide, at), FlatSide, FlatSide)));
         for (var at = 0; at < FlatPictures; at++)
             flat.Add($$"""{ "name": "Sprite {{at}}", "Transform2D": { "x": {{at * 20}}, "y": 100 }, "Sprite": { "texture": "{{IdOf(folder, $"sheet-{at}.png", at)}}" } }""");
-        WriteScene(folder, "flat.scene", flat);
+        WriteScene(folder, "flat.scene", 2000, flat);
 
         var models = new List<string>
         {
@@ -43,12 +43,15 @@ static class BenchProject
         Parallel.For(0, Models, at => File.WriteAllBytes(Path.Combine(folder, $"cloth-{at}.glb"), Cloth(at)));
         for (var at = 0; at < Models; at++)
             models.Add($$"""{ "uuid": "00000000-0000-4000-8000-00000000000{{at}}", "name": "Cloth {{at}}", "instance": "{{IdOf(folder, $"cloth-{at}.glb", 1000 + at)}}", "Transform3D": { "position": { "x": {{at * 3 - 8}} } } }""");
-        WriteScene(folder, "models.scene", models);
+        WriteScene(folder, "models.scene", 2001, models);
         File.WriteAllText(made, Version);
     }
 
-    private static void WriteScene(string folder, string name, List<string> entities) =>
+    private static void WriteScene(string folder, string name, int number, List<string> entities)
+    {
+        IdOf(folder, name, number);
         File.WriteAllText(Path.Combine(folder, name), $$"""{ "fluxion_scene": 3, "entities": [ {{string.Join(",\n", entities)}} ] }""");
+    }
 
     private static string IdOf(string folder, string file, int number)
     {

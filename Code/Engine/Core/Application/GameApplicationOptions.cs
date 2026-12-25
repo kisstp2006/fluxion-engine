@@ -28,6 +28,9 @@ public sealed class GameApplicationOptions
     /// <summary>The folder of what is kept between runs because it is slow to make, compiled shaders and compressed pictures; null is
     /// the one every program on the engine shares (<see cref="Files.DiskCache.Root"/>).</summary>
     public string? CacheRoot { get; set; }
+    /// <summary>Plays nothing, but makes ahead what the game's scenes are slow to draw for the first time, and copies it into this
+    /// folder: what an export runs the game for. Null plays the game.</summary>
+    public string? MakeAheadFolder { get; set; }
     /// <summary>Where <c>program://</c> is; null is the running program's own folder.</summary>
     public string? ProgramRoot { get; set; }
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
@@ -120,6 +123,10 @@ public sealed class GameApplicationOptions
                     break;
                 case "--cache" when next is not null:
                     options.CacheRoot = Path.GetFullPath(next);
+                    at++;
+                    break;
+                case "--make-ahead" when next is not null:
+                    (options.MakeAheadFolder, options.Backend, options.SoftwareCapture) = (Path.GetFullPath(next), Backend.None, false);
                     at++;
                     break;
                 case "--capture" when next is not null:
