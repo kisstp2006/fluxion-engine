@@ -30,8 +30,10 @@ internal sealed class GpuScene : IDisposable
         public EntityId Entity;
         public Matrix4x4 World;
         public int Mesh;
-        /// <summary>The runs of meshlets its mesh hands culling, counted in <see cref="MeshletRuns"/>.</summary>
-        public uint Runs;
+        /// <summary>The mesh whose meshlets are counted in <see cref="MeshletRuns"/> and <see cref="Drawable"/>, and those of its corners
+        /// that are in <see cref="FullCorners"/>.</summary>
+        public GeometryPool.Entry? Counted;
+        public long FullCorners;
         public long MovedFrame, RestyledFrame;
         /// <summary>The frame it was last to be placed in.</summary>
         public long DueFrame;
@@ -129,6 +131,10 @@ internal sealed class GpuScene : IDisposable
     /// <summary>Runs of <see cref="RunLength"/> meshlets of one kind over every instance's mesh: the most work items
     /// culling hands on.</summary>
     public long MeshletRuns { get; private set; }
+    /// <summary>The most the instances would draw together, each at its finest.</summary>
+    public GeometryPool.DrawnMost Drawable { get; private set; }
+    /// <summary>The corners among those of what moves, bends or is lightmapped (<see cref="InstanceFlags.FullCorners"/>).</summary>
+    public long FullCorners { get; private set; }
 
     /// <summary>The toon character an entity's instance belongs to, plus one, or nought: set by the toon renderer.</summary>
     internal Func<GameWorld, EntityId, uint>? CharacterOf { get; set; }
@@ -273,10 +279,17 @@ internal sealed class GpuScene : IDisposable
         }
     }
 
-    private void CountRuns(ref Slot kept, uint runs)
+    private void Tally(ref Slot kept, GeometryPool.Entry? entry, uint flags)
     {
-        MeshletRuns += (long)runs - kept.Runs;
-        kept.Runs = runs;
+        if (kept.Counted != entry)
+        {
+            MeshletRuns += (long)(entry?.Runs ?? 0) - (kept.Counted?.Runs ?? 0);
+            Drawable += (entry?.Most ?? default) - (kept.Counted?.Most ?? default);
+            kept.Counted = entry;
+        }
+        var full = entry is not null && (flags & (uint)InstanceFlags.FullCorners) != 0 ? entry.Most.Vertices : 0;
+        FullCorners += full - kept.FullCorners;
+        kept.FullCorners = full;
     }
 
     /// <summary>Another world's instances from here on: every slot is laid out again.</summary>
@@ -292,7 +305,7 @@ internal sealed class GpuScene : IDisposable
         _waiting.Clear();
         _movedLast.Clear();
         _bent.Clear();
-        MeshletRuns = 0;
+        (MeshletRuns, Drawable, FullCorners) = (0, default, 0);
         Layout++;
         _world = world;
         _deformed = 0;
@@ -460,8 +473,8 @@ internal sealed class GpuScene : IDisposable
         Rows(matrix, out gpu.WorldX, out gpu.WorldY, out gpu.WorldZ);
         if (moved) Rows(previous, out gpu.PreviousX, out gpu.PreviousY, out gpu.PreviousZ);
         var (scale, flags) = Shape(matrix);
+        if (moved && previous != matrix) flags |= InstanceFlags.Moves;
         gpu.Mesh = (uint)entry.Index;
-        CountRuns(ref kept, entry.Runs);
         gpu.Material = MaterialOf(look);
         if (gpu.Material != GpuConstants.NoMaterial)
         {
@@ -494,6 +507,7 @@ internal sealed class GpuScene : IDisposable
             gpu.Lightmap = lightmapPlace;
         }
         gpu.Flags = (uint)flags | character;
+        Tally(ref kept, entry, gpu.Flags);
         Instances.Changed(slot, 1);
         Written++;
     }
@@ -520,7 +534,7 @@ internal sealed class GpuScene : IDisposable
         _after.Set(slot, false);
         _toon.Set(slot, false);
         (gpu.Layers, gpu.Mesh) = (0, 0);
-        CountRuns(ref kept, 0);
+        Tally(ref kept, null, 0);
         Instances.Changed(slot, 1);
     }
 
@@ -681,6 +695,8 @@ internal sealed class GpuScene : IDisposable
             if (slot >= Instances.Count || _slots[slot].MovedFrame == _frame) continue;
             ref var gpu = ref Instances[slot];
             (gpu.PreviousX, gpu.PreviousY, gpu.PreviousZ) = (gpu.WorldX, gpu.WorldY, gpu.WorldZ);
+            gpu.Flags &= ~(uint)InstanceFlags.Moves;
+            Tally(ref _slots[slot], _slots[slot].Counted, gpu.Flags);
             Instances.Changed(slot, 1);
         }
         _movedLast.Clear();

@@ -155,7 +155,7 @@ internal sealed class BufferCopy3D(Device device, ShaderLibrary3D shaders) : IDi
 /// <summary>A storage buffer that grows so. What is written into it goes into the larger on its way too.</summary>
 internal sealed class GrowingBuffer(Device device, BufferCopy3D? copy, BufferKind kind, BufferUsage usage, string label, int itemBytes) : GrowingStore, IDisposable
 {
-    private const uint FreePart = 8, GrownTimes = 2;
+    private const uint FreePart = 8;
     private BufferInMaking? _making;
     private GpuBuffer _larger;
     /// <summary>What passes wrote since the larger was begun, by where it starts, and how many.</summary>
@@ -174,7 +174,7 @@ internal sealed class GrowingBuffer(Device device, BufferCopy3D? copy, BufferKin
         (Buffer, Room) = (device.CreateBuffer(kind, (nuint)room * (nuint)itemBytes, false, label, usage | BufferUsage.Storage), room);
     }
 
-    /// <summary>For a buffer each frame fills anew: has it hold so many items, <paramref name="most"/> at the most, a larger one on its
+    /// <summary>For a buffer each frame fills anew: has it hold so many items, <paramref name="most"/> at the most, one half as large again on its
     /// way before they are too many for it. True when it is another, with nothing in it.</summary>
     public bool Hold(uint items, uint most)
     {
@@ -184,7 +184,7 @@ internal sealed class GrowingBuffer(Device device, BufferCopy3D? copy, BufferKin
             return true;
         }
         var room = (uint)Room;
-        if (room < most && items > room - room / FreePart && items > Coming) Grow(Math.Min(Math.Max(items, room) * GrownTimes, most));
+        if (room < most && items > room - room / FreePart && items > Coming) Grow((uint)Math.Min(Math.Max(items, room) * 3L / 2, most));
         return Step(0, now: items > room || SceneRenderer3D.Repeatable);
     }
 

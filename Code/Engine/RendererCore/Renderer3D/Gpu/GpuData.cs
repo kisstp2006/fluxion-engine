@@ -133,7 +133,7 @@ internal struct ViewBlock
     public FrustumPlanes Frustum;
     public Vector4 Eye, Forward, Screen, Pyramid;
     public uint InstanceCount, ViewLayers, DebugView, FrameIndex;
-    public uint ItemCapacity, ClusterCapacity, VertexCapacity, IndexCapacity;
+    public uint ItemCapacity, ClusterCapacity, CornerCapacity, IndexCapacity;
 }
 
 [System.Runtime.CompilerServices.InlineArray(6)]
@@ -158,7 +158,7 @@ internal struct LightingBlock
 [StructLayout(LayoutKind.Sequential)]
 internal struct PassBlock
 {
-    public uint Phase, Kind, Stage, Flags;
+    public uint Phase, Kind, Stage, FullCorners;
 }
 
 [Flags]
@@ -176,14 +176,18 @@ internal enum InstanceFlags : uint
     Lightmapped = 64,
     /// <summary>Its MeshInstance3D is left out of the light from everywhere (<see cref="GiMode3D.Off"/>).</summary>
     NoGi = 128,
+    /// <summary>It is not where it was last frame.</summary>
+    Moves = 256,
+    /// <summary>What the compute path writes full corners for: where they were, and where they are on the lightmap.</summary>
+    FullCorners = Bent | Lightmapped | Moves,
 }
 
 /// <summary>The counters' places, as types.fxs names them.</summary>
 internal static class Counter
 {
-    public const int Retest = 4, Clusters = 5, ClustersFirstPhase = 6, ClusterVertices = 7, Indices = 8, IndicesFirstPhase = 10;
+    public const int Retest = 4, Clusters = 5, ClustersFirstPhase = 6, Corners = 7, Indices = 8, FullCorners = 9;
     public const int InstancesTested = 12, InstancesSeen = 13, InstancesSeenLate = 14, MeshletsTested = 15, MeshletsSeen = 16;
-    public const int MeshletsDropped = 16, Triangles = 21, Overflow = 22, Count = 32;
+    public const int MeshletsDropped = 16, Triangles = 21, Overflow = 22, Count = 64;
     /// <summary>After the counters, a word for each of the first materials: how finely the frame saw its pictures.</summary>
     public const int MaterialRates = 4096, Words = Count + MaterialRates, ResetGroup = 32;
 }
@@ -192,7 +196,7 @@ internal static class Counter
 internal static class ArgumentSlot
 {
     public const uint Stride = 8 * sizeof(uint);
-    public const uint Retest = 0, Items = 1, Emit = 5, Draw = 7, DrawAll = 11, Drawn = 13, Count = 14;
+    public const uint Retest = 0, Items = 1, Emit = 5, Draw = 7, Drawn = 19, Count = 20;
 
     public static uint Offset(uint slot) => slot * Stride;
 }
@@ -210,4 +214,8 @@ internal static class GpuConstants
     /// no more than its base, or the rest.</summary>
     public const uint ShadesAll = 0, ShadesPlain = 1, ShadesOpenBase = 2, ShadesExtended = 3;
     public const int ShadedKinds = 4;
+    /// <summary>The compute path's indices lie in a region for each kind of meshlet and, in it, each shading but <see cref="ShadesAll"/>.</summary>
+    public const uint Shadings = 3, IndexRegions = 6;
+    /// <summary>The emission's stage in a debug view, whose corners carry their cluster's number.</summary>
+    public const uint EmitsNumbers = 1;
 }

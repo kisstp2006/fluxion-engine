@@ -149,6 +149,11 @@ public sealed partial class SceneRenderer3D
     internal int ShadowViews => _shadows.PlannedViews;
     internal int ShadowViewSide(int view) => _shadows.ViewSide(view);
 
+    /// <summary>What the frame's lists of clusters, corners and indices take, how many full corners the frame has room for, and the most the instances
+    /// would draw, for the tests.</summary>
+    internal (long Bytes, uint FullCorners, GeometryPool.DrawnMost Drawable) ListRoom =>
+        ((long)_clusters.Room * ClusterBytes + (long)_corners.Room * CornerBytes + (long)_clusterIndices.Room * sizeof(uint), _fullCorners, Scene.Drawable);
+
     /// <summary>How many times the renderer was sized again, for the tests.</summary>
     internal int Resizes { get; private set; }
 

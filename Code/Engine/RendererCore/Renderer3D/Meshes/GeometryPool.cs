@@ -26,6 +26,8 @@ internal sealed class GeometryPool : IDisposable
         public GpuRooms Rooms { get; } = new();
         /// <summary>The most work items of 32 meshlets an instance of it hands on: those of every level.</summary>
         public uint Runs;
+        /// <summary>The most an instance of it draws: what its level with the most of each has.</summary>
+        public DrawnMost Most;
         /// <summary>Each joint's vertices' sphere, in the mesh's space, grown by the morphs; a radius below nought is a
         /// joint no vertex hangs from.</summary>
         public Vector4[] JointSpheres = [];
@@ -49,6 +51,19 @@ internal sealed class GeometryPool : IDisposable
         public AfterSurface[] After = [];
         /// <summary>Its toon surfaces, drawn again whole for their outlines and their character's own shadow.</summary>
         public ToonDraw3D[] Toon = [];
+    }
+
+    /// <summary>How many meshlets, vertices of them and corners of their triangles.</summary>
+    internal readonly record struct DrawnMost(long Meshlets, long Vertices, long Indices)
+    {
+        public static DrawnMost operator +(DrawnMost one, DrawnMost other) =>
+            new(one.Meshlets + other.Meshlets, one.Vertices + other.Vertices, one.Indices + other.Indices);
+
+        public static DrawnMost operator -(DrawnMost one, DrawnMost other) =>
+            new(one.Meshlets - other.Meshlets, one.Vertices - other.Vertices, one.Indices - other.Indices);
+
+        public DrawnMost Or(DrawnMost other) =>
+            new(Math.Max(Meshlets, other.Meshlets), Math.Max(Vertices, other.Vertices), Math.Max(Indices, other.Indices));
     }
 
     /// <summary>A toon surface drawn whole, from its triangles' corners among <see cref="AfterIndices"/>: where they
@@ -211,6 +226,7 @@ internal sealed class GeometryPool : IDisposable
         var nextSkin = bent ? rooms.Take(MeshletSkins, entry.MeshletCount) : 0;
         var bones = new List<uint>();
         var levels = new GpuLevel[levelCount];
+        var drawnOfLevel = new DrawnMost[levelCount];
         var levelLow = new Vector3[levelCount];
         var levelHigh = new Vector3[levelCount];
         for (var level = 0; level < levelCount; level++)
@@ -233,6 +249,7 @@ internal sealed class GeometryPool : IDisposable
                 solid++;
                 if (level.SolidCount++ == 0) level.FirstSolid = (uint)nextMeshlet;
             }
+            drawnOfLevel[meshlet.Level] += new DrawnMost(1, meshlet.VertexCount, meshlet.TriangleCount * 3);
             level.LeastError = MathF.Min(level.LeastError, meshlet.LodError);
             level.MostParentError = MathF.Max(level.MostParentError, meshlet.ParentError);
             foreach (var sphere in (ReadOnlySpan<Vector4>)[meshlet.LodSphere, meshlet.ParentSphere])
@@ -291,6 +308,7 @@ internal sealed class GeometryPool : IDisposable
                 if (finerAway![level] > 0) levels[level].LeastError = 0;
             }
             Levels[firstLevel + level] = levels[level];
+            entry.Most = entry.Most.Or(drawnOfLevel[level]);
             entry.Runs += RunsOf(levels[level].SolidCount) + RunsOf(levels[level].MaskedCount);
         }
         if (mesh.Skinned) entry.JointSpheres = JointSpheres(mesh, entry.MorphReach);

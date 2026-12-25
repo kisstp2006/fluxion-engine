@@ -23,6 +23,7 @@ static class PastTheLimits
         ToonCharacters(graphics, files, path, check);
         Probes(graphics, files, path, check);
         Geometry(graphics, files, path, check);
+        ListRoom(graphics, files, path, check);
     }
 
     /// <summary>The place of one of many far things, away from what the camera looks at.</summary>
@@ -111,6 +112,34 @@ static class PastTheLimits
         stage.Renderer.ShadowAtlasSize = 8192;
         stage.Draw();
         check(stage.Renderer.Probes.CapturedWith is { ShadowAtlasSize: 4096 }, $"{path}: but for a shadow atlas larger than a small picture has a use for");
+    }
+
+    /// <summary>The lists hold what the instances there are can draw: little for one ball, and enough for a crowd in the very frame it comes in.</summary>
+    private static void ListRoom(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Across = 24, Down = 16, Balls = Across * Down;
+        const long SmallBytes = 8 << 20;
+        using var stage = new Stage(graphics, files, path);
+        stage.Scene.DebugView = DebugView3D.None;
+        stage.Scene.LodErrorPixels = 0.001f;
+        var ball = stage.Mesh("ball", Mesh3D.Sphere(0.5f, 64, 32, stage.Colour("white", Vector4.One)));
+        var first = stage.Place(ball, Vector3.Zero);
+        stage.Draw(Settling);
+        var one = stage.Renderer.ListRoom;
+        first.Get<Transform3D>().Value.Position.X += 0.1f;
+        stage.Draw();
+        var moving = stage.Renderer.ListRoom.FullCorners;
+        stage.Draw(2);
+        check(one.Bytes < SmallBytes && one.FullCorners == 0 && moving == (path == GeometryPath3D.Compute ? one.Drawable.Vertices : 0) && stage.Renderer.ListRoom.FullCorners == 0,
+              $"{path}: one ball's lists take {one.Bytes >> 10} KB, and where its corners were is kept while it moves ({moving} of {one.Drawable.Vertices})");
+        for (var at = 0; at < Balls; at++) stage.Place(ball, new Vector3(at % Across - Across / 2 + 0.5f, at / Across - Down / 2 + 0.5f, 0));
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 0, 24);
+        stage.Draw();
+        var (asTheyCame, later) = (stage.Renderer.ReadStats(), default(Renderer3DStats));
+        stage.Draw(Settling);
+        later = stage.Renderer.ReadStats();
+        check(asTheyCame.Overflow == 0 && asTheyCame.Clusters >= later.Clusters && later.Clusters > Balls && asTheyCame.Clusters <= stage.Renderer.ListRoom.Drawable.Meshlets,
+              $"{path}: a crowd is drawn whole in the frame it comes in: {asTheyCame.Clusters} meshlets, {asTheyCame.Overflow} left out, {later.Clusters} a while after, of {stage.Renderer.ListRoom.Drawable.Meshlets} at the most");
     }
 
     /// <summary>Many instances of a mesh of many meshlets: the lists grow for them, and where they may not it is said.</summary>

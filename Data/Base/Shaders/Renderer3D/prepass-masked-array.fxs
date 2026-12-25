@@ -4,9 +4,11 @@
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
+#include "pass.fxs"
 #include "look.fxs"
 
 attribute vec3 place : 0;
+// Of the full corners alone.
 attribute vec3 previous_place : 1;
 attribute uint normal_word : 2;
 attribute vec2 picture_place : 3;
@@ -27,11 +29,11 @@ varying int material;
 vertex {
     position = view_projection * vec4(place, 1.0);
     now_place = motion_view_projection * vec4(place, 1.0);
-    before_place = previous_view_projection * vec4(previous_place, 1.0);
+    before_place = previous_view_projection * vec4(uint(vertex_index) < full_corners ? previous_place : place, 1.0);
     normal = unfolded(normal_word);
     mirrored = int(facing_word & 1u);
     uv = picture_place;
-    material = int(material_number);
+    material = int(material_number & corner_material_mask);
 }
 
 fragment {

@@ -2,7 +2,8 @@
 // Turns the counters into the indirect arguments the next passes run with. Each stage writes its own: after a phase's
 // instance culling, its meshlet work (and, in the first, the second phase's instance work); after its meshlet culling,
 // its emission (and, in the second, the shading pass's mesh draw over every kept meshlet); after its emission, its
-// indexed draws and the shading pass's.
+// indexed draws, which the shading pass draws again. The compute path's meshlet culling also lays out where the indices of
+// each region of the phase go, one after another.
 #include "types.fxs"
 #include "view.fxs"
 #include "pass.fxs"
@@ -62,25 +63,23 @@ compute(1) {
             arguments[drawn + 1u] = down(clusters);
             arguments[drawn + 2u] = 1u;
         }
+        uint start = counters[count_indices];
+        for (uint region = 0u; region < index_regions; region += 1u) {
+            counters[count_region_start + region] = start;
+            start += counters[count_region_asked + region];
+            counters[count_region_asked + region] = 0u;
+            counters[count_region_indices + region] = 0u;
+        }
+        counters[count_indices] = start;
     } else {
-        for (uint kind = 0u; kind < 2u; kind += 1u) {
-            uint index_total = at_most(counters[count_indices + kind], index_capacity);
-            uint before = phase == first_phase ? 0u : counters[count_indices_first_phase + kind];
-            if (phase == first_phase) {
-                counters[count_indices_first_phase + kind] = index_total;
-            }
-            uint place = (arguments_draw + phase * 2u + kind) * arguments_stride;
-            arguments[place] = index_total - before;
+        for (uint region = 0u; region < index_regions; region += 1u) {
+            uint start = at_most(counters[count_region_start + region], index_capacity);
+            uint place = (arguments_draw + phase * index_regions + region) * arguments_stride;
+            arguments[place] = at_most(counters[count_region_indices + region], index_capacity - start);
             arguments[place + 1u] = 1u;
-            arguments[place + 2u] = kind * index_capacity + before;
+            arguments[place + 2u] = start;
             arguments[place + 3u] = 0u;
             arguments[place + 4u] = 0u;
-            uint everything = (arguments_draw_all + kind) * arguments_stride;
-            arguments[everything] = index_total;
-            arguments[everything + 1u] = 1u;
-            arguments[everything + 2u] = kind * index_capacity;
-            arguments[everything + 3u] = 0u;
-            arguments[everything + 4u] = 0u;
         }
     }
 }
