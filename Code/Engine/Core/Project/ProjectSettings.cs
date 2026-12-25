@@ -4,21 +4,25 @@ using System.Numerics;
 using System.Text.Json;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Scripting;
 
 namespace Fluxion.Core.Project;
 
 /// <summary>A section of the project file, <c>"game_jolt": { … }</c>, read into this class's public fields as the game
 /// starts: each field's name in snake case is its key (<c>GameId</c> is <c>game_id</c>), and a key the file has not
-/// keeps the field's own value. Strings, numbers, booleans, enums, asset ids, vectors, colours, string arrays and
-/// <see cref="ISettingValue{T}"/>s, alone or in an array, are read, and any of them that is a value type may be nullable:
-/// null is a setting the file does not say. A value that is none of its field's is passed over with a warning in the log.
-/// A plugin's section is read only while the plugin is on. Written at compile time, so nothing is looked up when the game runs.
+/// keeps the field's own value. Strings, numbers, booleans, enums, asset ids, vectors, colours and <see cref="ISettingValue{T}"/>s
+/// are read, and arrays of strings, enums and those values; what is a value type or an array may be nullable: null is a setting the
+/// file does not say. A value that is none of its field's is passed over with a warning in the log. A field's doc and hints
+/// (<see cref="FieldHintAttribute"/>) are what an editor shows of it. A plugin's section is read only while the plugin is on.
+/// Written at compile time, so nothing is looked up when the game runs.
 /// <code>
 /// [ProjectSettings("game_jolt", Label = "Game Jolt")]
 /// public sealed class GameJoltSettings
 /// {
 ///     public string GameId = "";
 ///     [Secret] public string PrivateKey = "";
+///     /// &lt;summary&gt;How long an answer is waited for.&lt;/summary&gt;
+///     [Range(1, 60), Unit("s")] public float Patience = 10;
 /// }
 /// </code></summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
@@ -44,12 +48,15 @@ public interface ISettingValue<T> where T : ISettingValue<T>
 }
 
 /// <summary>One field of a settings section, for an editor to draw.</summary>
-public readonly record struct SettingField(string Key, string Name, Type Type, bool Secret);
+/// <param name="Key">What the project file calls it.</param>
+/// <param name="Name">Its name in code.</param>
+/// <param name="Hints">What the code says of it: its doc, its unit, from where to where it goes.</param>
+public readonly record struct SettingField(string Key, string Name, Type Type, bool Secret, FieldHints Hints);
 
 /// <summary>A <see cref="ProjectSettingsAttribute"/> class as the generator wrote it down: how to make one, read it and
 /// write it, and which plugin, if any, it is part of.</summary>
 public sealed class SettingsDescriptor(
-    Type type, string section, string label, string? plugin, SettingField[] fields,
+    Type type, string section, string label, string? plugin, FieldHints hints, SettingField[] fields,
     Func<object> create, Action<object, JsonElement, bool> read, Action<object, Utf8JsonWriter, bool> write)
 {
     public Type Type { get; } = type;
@@ -57,6 +64,8 @@ public sealed class SettingsDescriptor(
     public string Label { get; } = label;
     /// <summary>The plugin it is part of, by its folder; null for the engine's and the game's own.</summary>
     public string? Plugin { get; } = plugin;
+    /// <summary>What the code says of the section.</summary>
+    public FieldHints Hints { get; } = hints;
     public IReadOnlyList<SettingField> Fields { get; } = fields;
 
     public object Create() => create();
@@ -112,6 +121,21 @@ public static class SettingsValues
         foreach (var item in value.EnumerateArray())
             if (item.ValueKind == JsonValueKind.String) strings.Add(item.GetString()!);
         return [.. strings];
+    }
+
+    /// <summary>The members an array names; false where it is none, or a name in it is of none.</summary>
+    public static bool TryReadNames<T>(JsonElement value, Func<string, T?> memberOf, out T[] read) where T : struct, Enum
+    {
+        read = [];
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        var members = new List<T>(value.GetArrayLength());
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || memberOf(item.GetString()!) is not { } member) return false;
+            members.Add(member);
+        }
+        read = [.. members];
+        return true;
     }
 
     /// <summary>Says that the file has a value there that the setting cannot be.</summary>
@@ -177,10 +201,21 @@ public static class SettingsValues
 
     public static void WriteOne<T>(Utf8JsonWriter writer, T value) where T : ISettingValue<T> => T.WriteSetting(writer, value);
 
-    public static void WriteAll<T>(Utf8JsonWriter writer, string key, IReadOnlyList<T> values) where T : ISettingValue<T>
+    // Nothing is written of an array that is null: the file does not say.
+
+    public static void WriteAll<T>(Utf8JsonWriter writer, string key, IReadOnlyList<T>? values) where T : ISettingValue<T>
     {
+        if (values is null) return;
         writer.WriteStartArray(key);
         foreach (var value in values) T.WriteSetting(writer, value);
+        writer.WriteEndArray();
+    }
+
+    public static void WriteNames<T>(Utf8JsonWriter writer, string key, IReadOnlyList<T>? members, Func<T, string> nameOf) where T : struct, Enum
+    {
+        if (members is null) return;
+        writer.WriteStartArray(key);
+        foreach (var member in members) writer.WriteStringValue(nameOf(member));
         writer.WriteEndArray();
     }
 
@@ -199,9 +234,9 @@ public static class SettingsValues
 
     public static void WriteStrings(Utf8JsonWriter writer, string key, IReadOnlyList<string>? strings)
     {
+        if (strings is null) return;
         writer.WriteStartArray(key);
-        if (strings is not null)
-            foreach (var text in strings) writer.WriteStringValue(text);
+        foreach (var text in strings) writer.WriteStringValue(text);
         writer.WriteEndArray();
     }
 }

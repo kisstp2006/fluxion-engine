@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
-using System.Text.Json;
 using Fluxion.Core.Files;
 using Fluxion.Core.Project;
 using Fluxion.Rhi;
@@ -9,16 +8,11 @@ namespace Fluxion.Export;
 
 /// <summary>What a player's computer would otherwise make at the first start and keep: the game's shaders compiled, its models' and
 /// materials' pictures compressed, its meshes' levels and fields. The game's own program makes it here, run once for each graphics
-/// interface with nothing to see (<c>--make-ahead</c>), and the copy has it beside the program. A project says for which interfaces,
-/// and with an empty list for none:
-/// <code>
-/// "export": { "graphics": ["d3d12", "d3d11"] }
-/// </code>
-/// Without it they are made for the interface that <c>rendering.backend</c> names. Shaders are made ahead for Direct3D; Vulkan's
+/// interface with nothing to see (<c>--make-ahead</c>), and the copy has it beside the program. A project says for which interfaces:
+/// <see cref="ExportSettings.Graphics"/>. Shaders are made ahead for Direct3D; Vulkan's
 /// and OpenGL's are written as fast as they are read, and each driver's own last step is always the player's.</summary>
 internal sealed class MadeAhead(string projectRoot, string workFolder, Action<string> said)
 {
-    private const string Section = "export", GraphicsKey = "graphics";
     /// <summary>How long a program may take to say, by making the folder, that it makes ahead rather than plays: one that reads its
     /// command line in its own way would play on.</summary>
     private static readonly TimeSpan AnswersWithin = TimeSpan.FromMinutes(1);
@@ -30,12 +24,12 @@ internal sealed class MadeAhead(string projectRoot, string workFolder, Action<st
     public IReadOnlyList<string> Problems => _problems;
 
     /// <summary>The files for the copy, made by <paramref name="program"/>.</summary>
-    public IReadOnlyList<ExportFile> Files(string program, ProjectFile project, CancellationToken stop)
+    public IReadOnlyList<ExportFile> Files(string program, ProjectFile project, ExportSettings settings, CancellationToken stop)
     {
         var made = Path.Combine(workFolder, DiskCache.MadeFolder);
         // Emptied, as what a game no longer uses would stay in it; what is made is copied from this computer's own, and so again soon.
         if (Directory.Exists(made)) Directory.Delete(made, recursive: true);
-        foreach (var graphics in GraphicsOf(project))
+        foreach (var graphics in settings.Graphics?.Distinct() ?? [UsualGraphics(project)])
         {
             var folder = Path.Combine(workFolder, "making");
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
@@ -48,18 +42,8 @@ internal sealed class MadeAhead(string projectRoot, string workFolder, Action<st
             .Select(file => new ExportFile(DiskCache.MadeFolder + "/" + Path.GetRelativePath(made, file).Replace('\\', '/'), file)).OrderBy(file => file.Path, StringComparer.Ordinal)];
     }
 
-    private static IReadOnlyList<Backend> GraphicsOf(ProjectFile project)
-    {
-        if (project.TryGetSection(Section, out var export) && export.TryGetProperty(GraphicsKey, out var listed))
-        {
-            if (listed.ValueKind != JsonValueKind.Array) throw Wrong();
-            return [.. listed.EnumerateArray().Select(name => name.ValueKind == JsonValueKind.String && Enum.TryParse<Backend>(name.GetString(), ignoreCase: true, out var named) ? named : throw Wrong()).Distinct()];
-        }
-        // Where a game does not say, it is drawn with Direct3D 11.
-        return [project.Settings<RenderingSettings>().Backend is var asked && asked == Backend.Auto ? Backend.D3D11 : asked];
-
-        static ExportException Wrong() => new($"{ProjectFile.FileName}: {Section}.{GraphicsKey} is a list of graphics interfaces, as \"d3d11\", \"d3d12\" and \"vulkan\"");
-    }
+    /// <summary>What the game is drawn with where its export does not say: Direct3D 11, unless the project names another.</summary>
+    private static Backend UsualGraphics(ProjectFile project) => project.Settings<RenderingSettings>().Backend is var asked && asked == Backend.Auto ? Backend.D3D11 : asked;
 
     /// <summary>Has the program make it into the folder; what went wrong, or null.</summary>
     private string? Run(string program, Backend graphics, string folder, CancellationToken stop)
