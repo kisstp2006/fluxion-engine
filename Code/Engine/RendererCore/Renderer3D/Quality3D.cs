@@ -29,7 +29,7 @@ public readonly record struct QualityPreset3D(
     };
 
     /// <summary>A measured starting point a game may choose for a headset: drawn at seven tenths of the headset's size and
-    /// upscaled, with lighter shadows, fog and GI and no light or reflections from the screen, which stereo leaves out
-    /// anyway. The engine does not apply it itself.</summary>
+    /// upscaled, with lighter shadows, fog and GI and no light or reflections from the screen, which cost both eyes a frame's
+    /// time: a game that has it sets them on over this, and both eyes show them. The engine does not apply it itself.</summary>
     public static QualityPreset3D Vr { get; } = new(0.7f, 2048, ShadowFilter3D.Soft, 4, 3, false, 8, false, false, 32, 12, 8, 4, 2, 16);
 }

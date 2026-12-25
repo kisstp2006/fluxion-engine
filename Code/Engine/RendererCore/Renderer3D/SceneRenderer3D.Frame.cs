@@ -47,8 +47,8 @@ public sealed partial class SceneRenderer3D
         /// <summary>Whether it is lit by the lights and shadows the first eye gathered.</summary>
         public bool BorrowsLights;
         /// <summary>Whether the eye is toned once more for the window; whether light scatters under skin; whether lines are drawn on toon
-        /// surfaces.</summary>
-        public bool Mirrored, Scatters, DrawsLineArt;
+        /// surfaces; whether its colours are kept for the screen's light of the next.</summary>
+        public bool Mirrored, Scatters, DrawsLineArt, KeepsColour;
     }
 
     /// <summary>Whether the frame shows the world as it is lit, not a debug view of it.</summary>
@@ -80,7 +80,7 @@ public sealed partial class SceneRenderer3D
         WorkInTurns.MayPause();
         PreparePicture(ref frame);
         EnableScenePasses(ref frame);
-        EnableTransparentPasses(frame);
+        EnableTransparentPasses(ref frame);
         EnableToonPasses(ref frame);
         EnablePicturePasses(frame);
         Submit(frame);
@@ -255,9 +255,10 @@ public sealed partial class SceneRenderer3D
     /// <summary>The light from everywhere brought up to date, the decals written, and what the passes read of both made large enough.</summary>
     private void UploadLights(in FrameAtWork frame)
     {
-        // In stereo the screen's light is left out too: the second eye would see the left eye's.
-        if (_gi is not null && frame.Capturing is null && _gi.Update(frame.World, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic || _stereo, (uint)_frame))
+        if (_gi is not null && frame.Capturing is null
+            && _gi.Update(frame.World, Scene, Pool, Materials, _lights, _camera.Eye, noScreen: _camera.Orthographic, _stereo, Repeatable, (uint)_frame))
             _gi.Reimport(_graph);
+        _eyeGi?.Update(_graph, _lights, _camera.Eye);
         _decals.Upload(_lights);
         _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
         if (frame.Capturing is null) Materials.WritePictures();
@@ -340,7 +341,7 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>The passes of what is drawn after the opaque surfaces, and the levels of the light it and the screen's light read.</summary>
-    private void EnableTransparentPasses(in FrameAtWork frame)
+    private void EnableTransparentPasses(ref FrameAtWork frame)
     {
         _after.Begin(_camera.ViewProjection, LightList.ViewDepthRow(_camera.View), _viewLayers);
         if (ShowsLight) Scene.OfferDrawnAfter(_after);
@@ -349,9 +350,10 @@ public sealed partial class SceneRenderer3D
         var weighted = _after.WeightedCount > 0 && !_lit.Accumulate.IsNone;
         _graph.SetEnabled(_colourPyramidPass, _after.Refracts);
         _graph.SetEnabled(_colourLevelsPass, _after.Refracts);
-        var screenGi = frame.Capturing is null && _gi is not null && (_gi.ScreenLight || _gi.ScreenReflections);
-        _graph.SetEnabled(_giColourPass, screenGi);
-        _graph.SetEnabled(_giColourLevelsPass, screenGi);
+        // Kept as soon as the screen's light is asked for, which begins with what the frame before showed.
+        frame.KeepsColour = frame.Capturing is null && (_gi?.ScreenWanted ?? _eyeGi?.ScreenWanted ?? false);
+        _graph.SetEnabled(_giColourPass, frame.KeepsColour);
+        _graph.SetEnabled(_giColourLevelsPass, frame.KeepsColour);
         _graph.SetEnabled(_accumulatePass, weighted);
         _graph.SetEnabled(_revealPass, weighted);
         _graph.SetEnabled(_compositePass, weighted);
@@ -399,6 +401,7 @@ public sealed partial class SceneRenderer3D
         _fog.Enable(_graph);
         _probes?.Enable(_graph);
         _gi?.Enable(_graph);
+        _eyeGi?.Enable(_graph);
         _paths?.Enable(_graph);
         _sky.Upload();
         _fog.Upload();
@@ -426,6 +429,7 @@ public sealed partial class SceneRenderer3D
         if (_temporalOn) _temporalFrames = Math.Min(_temporalFrames + 1, MostTemporalFrames);
         _fsrBefore = _fsrOn;
         _meteredBefore |= _meteredOn;
+        if ((_gi?.Screen ?? _eyeGi?.Screen) is { } screenGi) screenGi.ColourHeld = frame.KeepsColour;
         _probes?.FrameDone();
         _probes?.Capture(frame.Graphics, frame.World);
         _views?.Render(frame.Graphics, frame.World);

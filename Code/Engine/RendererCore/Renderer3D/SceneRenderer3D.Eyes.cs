@@ -78,8 +78,10 @@ public sealed partial class SceneRenderer3D
     /// their play space, whatever the scale of the rig the camera hangs from.</summary>
     public bool RenderEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, out float near, out float far)
     {
-        // The second eye first: the left eye works out what both read.
+        // The second eye first: the left eye works out what both read, once it is known how large both are.
         var second = MakeSecondEye(graphics);
+        SizeToEye(left);
+        second.SizeToEye(right);
         var drawn = DrawEye(graphics, left, right);
         (near, far) = (_camera.Near / _worldPerMetre, _camera.Far / _worldPerMetre);
         drawn &= second.DrawEye(graphics, right);
@@ -152,13 +154,19 @@ public sealed partial class SceneRenderer3D
     /// where that changed them, and the tone pass's pipeline for images of <paramref name="format"/>.</summary>
     private void SizeForEye(in StereoEye3D eye, Format format)
     {
-        var scene = World is { } world && world.TryGetModule<Scene3D>(out var found) ? found : null;
-        // An eye's frames are always jittered, so they are upscaled wherever the antialiasing gathers them.
-        SizeTo(eye.Width, eye.Height, TemporalAntialiasing && _renderScale < 1 && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None);
+        SizeToEye(eye);
         if (!_graph.Compiled) _graph.Compile();
         MakeTone(format);
         // The lens's hidden area placed on the eye's picture, and its pipelines.
         _lens.Ready(eye, _width, _height, DepthFormat, format);
+    }
+
+    /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>.</summary>
+    private void SizeToEye(in StereoEye3D eye)
+    {
+        var scene = World is { } world && world.TryGetModule<Scene3D>(out var found) ? found : null;
+        // An eye's frames are always jittered, so they are upscaled wherever the antialiasing gathers them.
+        SizeTo(eye.Width, eye.Height, TemporalAntialiasing && _renderScale < 1 && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None);
     }
 
     /// <summary>Sizes the frame for a picture <paramref name="outWidth"/> by <paramref name="outHeight"/>, the world drawn

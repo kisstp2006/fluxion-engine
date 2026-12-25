@@ -58,6 +58,7 @@ public sealed partial class SceneRenderer3D
         if (!_surfaces.IsNone) _device.Destroy(_surfaces);
         _surfaces = _device.CreateTexture(Attachment(ScreenGi3D.SurfaceFormat), Nought.For(_device, _width * _height * SurfaceBytes), "3D surfaces");
         _gi?.Resize((int)_width, (int)_height);
+        _eyeGi?.Resize((int)_width, (int)_height);
         if (!_colourPyramid.IsNone) _device.Destroy(_colourPyramid);
         var colourLevels = Math.Min((uint)BitOperations.Log2(Math.Max(pyramidWidth, pyramidHeight)) + 1, ColourPyramidLevels);
         _colourPyramid = _device.CreateTexture(new TextureDesc
@@ -233,6 +234,7 @@ public sealed partial class SceneRenderer3D
         _sky.Build(graph);
         _probes?.Build(graph);
         _gi?.Build(graph, _sky.AtlasResource);
+        _eyeGi?.Build(graph, _sky.AtlasResource);
         for (var at = 0; at < 2; at++)
         {
             _gHistory[at] = graph.Import(_history[at], $"gathered light {at}", storage: true);
@@ -312,7 +314,9 @@ public sealed partial class SceneRenderer3D
         // The decals stamped on bent meshes, into their sheets where the bend left their vertices.
         _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
             .Reads(_gPool).Draws(_gSheets).Index;
-        _gi?.BuildScreen(graph, new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame));
+        var screenInputs = new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame);
+        _gi?.BuildScreen(graph, screenInputs);
+        _eyeGi?.BuildScreen(graph, screenInputs);
         _lensFillPass = graph.AddPass("lens fill", FillLens).Draws(_gDepth).Index;
         if (Path == GeometryPath3D.Compute)
         {
@@ -359,9 +363,9 @@ public sealed partial class SceneRenderer3D
             .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
-        if (_gi is not null)
+        if ((_gi?.AtlasResource ?? _eyeGi?.AtlasResource) is { } giAtlas)
             foreach (var pass in (ReadOnlySpan<int>)[_shadePass, _overdrawPass, _outlinePass, _accumulatePass, _revealPass, _transparentPass])
-                new RenderGraph.PassBuilder(graph, pass).Reads(_gi.AtlasResource);
+                new RenderGraph.PassBuilder(graph, pass).Reads(giAtlas);
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _outlinePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));

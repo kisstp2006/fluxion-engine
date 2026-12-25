@@ -160,6 +160,29 @@ static class XrLens
         return (most, count);
     }
 
+    /// <summary>How far apart in eight-bit sRGB two pixels are that show another thing.</summary>
+    private const int FarApart = 64;
+
+    /// <summary>How far apart on the mean in eight-bit sRGB the pixels an eye sees through <paramref name="lens"/> are between two pictures, and how many are further
+    /// than <see cref="FarApart"/>.</summary>
+    internal static (double Mean, int Far) SeenApart(byte[] picture, byte[] other, FieldOfView3D lens, uint side)
+    {
+        var where = Classified(lens, side);
+        var (sum, count, far) = (0L, 0, 0);
+        for (var pixel = 0; pixel < where.Length; pixel++)
+        {
+            if (where[pixel] >= 0) continue;
+            var most = 0;
+            for (var channel = 0; channel < 3; channel++)
+            {
+                var apart = Math.Abs(picture[pixel * 4 + channel] - other[pixel * 4 + channel]);
+                (sum, most) = (sum + apart, Math.Max(most, apart));
+            }
+            (count, far) = (count + 3, far + (most > FarApart ? 1 : 0));
+        }
+        return ((double)sum / Math.Max(count, 1), far);
+    }
+
     /// <summary>Of <paramref name="eye"/>'s drawn pixels its lens hides, how many, and how many its shading left; and of
     /// those it sees, how many were left unshaded.</summary>
     private static (int Hidden, int Unshaded, int SeenUnshaded) Shading(Read read, int eye, FieldOfView3D lens)
@@ -176,7 +199,7 @@ static class XrLens
     }
 
     /// <summary>The simulated runtime's hidden area for <paramref name="lens"/>.</summary>
-    private static HiddenArea3D Area(FieldOfView3D lens)
+    internal static HiddenArea3D Area(FieldOfView3D lens)
     {
         var mesh = SimulatedVisibilityMask.Ellipse(Fov(lens)).Hidden;
         var area = new HiddenArea3D();

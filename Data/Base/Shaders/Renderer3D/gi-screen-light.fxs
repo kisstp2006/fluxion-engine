@@ -10,6 +10,7 @@
 #include "lighting.fxs"
 #include "gi-block.fxs"
 #include "gi-screen.fxs"
+#include "gi-unseen.fxs"
 
 texture2d colour_before : 0;
 texture2d moved_before : 1;
@@ -110,7 +111,9 @@ compute(8, 8) {
                                         vec2 then = screen_before_of(q) + texel_fetch(moved_before, there, 0).xy;
                                         float facing = smoothstep(-0.1, 0.2, dot(screen_normal(there_texel.xy), -delta / apart));
                                         if (screen_inside(then) && facing > 0.0) {
-                                            vec3 seen = sample_level(colour_before, then, spread * reach > 8.0 ? 1.0 : 0.0).rgb;
+                                            vec4 before = sample_level(colour_before, then, spread * reach > 8.0 ? 1.0 : 0.0);
+                                            // Beside what a headset's lens hid the colours are not whole: it brings none, as beyond the screen's edge.
+                                            vec3 seen = before.a >= 0.0 ? before.rgb : vec3(0.0);
                                             // No brighter than a probe's ray may be, against what shines small and bright.
                                             seen = min(seen * unexposed, vec3(gi_settings.z));
                                             slice_light = slice_light + seen * (facing * float(bits_set(newly)) / 32.0);
