@@ -315,8 +315,15 @@ internal static partial class Program
         using var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(folder, ProjectFile.FileName)));
         Check(project.Name == title && project.EnabledPlugins.SequenceEqual(["Renderer2D", "Physics2D"]) && !File.ReadAllText(Path.Combine(folder, "Game/Program.cs")).Contains("{{ModuleReferences}}"),
               "a title is in the project's file alone, as it was given");
+        foreach (var (kind, starter, chosen) in ((string, string, string[])[])[("2D game", "2d", []), ("small 2D game", "2d-basic", []), ("empty game with 2D physics", "empty", ["Physics2D"])])
+        {
+            var flat = ProjectTemplate.Plan(catalog, folder + " units " + starter, "Flat", starter, chosen);
+            flat.Create();
+            Check(File.ReadAllText(Path.Combine(flat.Folder, ProjectFile.FileName)).Contains("\"units_per_metre\": 100"), $"a new {kind} says how many of its units are a metre");
+        }
         var tool = ProjectTemplate.Plan(catalog, folder + " tool", "Tasks", "app");
         tool.Create();
+        Check(!File.ReadAllText(Path.Combine(tool.Folder, ProjectFile.FileName)).Contains("physics_2d"), "and one without it says nothing of it");
         using (var tasks = ProjectFile.FromText(File.ReadAllText(Path.Combine(tool.Folder, ProjectFile.FileName))))
             Check(tasks.Settings<DisplaySettings>() is { Width: 780, Height: 580, MinWidth: 520, MinHeight: 400 } && !tool.Files.Any(p => p.Contains("template")),
                   "a template says how large its project's window is, in the project's file");

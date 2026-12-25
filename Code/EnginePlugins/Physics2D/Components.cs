@@ -51,6 +51,12 @@ public struct Collider2D
     public float Friction = 1;
     [Range(0, 1)] public float Bounce;
     public float Density = 1;
+    /// <summary>What stops a ball that rolls on it, and it when it is one: of two that touch, the larger counts. Nought lets it
+    /// roll on; with 0.1 it lies still on a slope of one in ten.</summary>
+    [Usual(0, 1)] public float RollingResistance;
+    /// <summary>How fast its surface runs along its outline, clockwise on screen, in units a second: a conveyor belt that itself
+    /// stands still.</summary>
+    public float SurfaceSpeed;
     /// <summary>Pushes nothing and is still heard: its contacts begin and end.</summary>
     public bool Sensor;
     /// <summary>Held only from above: what comes from below passes through.</summary>
