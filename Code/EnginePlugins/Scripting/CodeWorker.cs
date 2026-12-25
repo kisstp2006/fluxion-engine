@@ -57,8 +57,8 @@ public sealed class CodeWorker : IDisposable
     /// <summary>The program that follows the code, and the one beside it that tries scripts known not to come back.</summary>
     private WorkerProcess? _program, _beside;
     private bool _isTrying;
-    /// <summary>The files last described, until others are being seen to; and those whose code ended the program.</summary>
-    private string? _described, _leave;
+    /// <summary>The files last described, until others are being seen to; and those whose code ended the program, for good and once.</summary>
+    private string? _described, _leave, _endedLoading;
     private int _asked, _settled, _programAsked, _endings;
     private volatile bool _stopping;
     private volatile CodeDescription? _latest;
@@ -193,12 +193,15 @@ public sealed class CodeWorker : IDisposable
             // Started again without that script.
             lock (_guard) _faults[script] = Fault(script, ending, code);
         }
+        else if (!isDescribed && !ending.Hung && ending.Last is { Says: WorkerSays.Loading, Code: { } loading } && _endedLoading != loading)
+            // Something else may have ended it, as an engine that is built just then: a new program tells.
+            _endedLoading = loading;
         else if (isDescribed || ending.Last.Says == WorkerSays.Loading)
         {
             lock (_guard) _leave = ending.Last.Code;
             Give(CodeWorkerState.Failed, isDescribed ? $"the code ended the program after it was described: {program.Error}"
                 : ending.Hung ? "the code did not finish loading: one of its module initializers does not return"
-                : "the code ended the program as it loaded: one of its module initializers does");
+                : "the code ended the program as it loaded, as a module initializer does that ends it or throws" + (program.Error.Length > 0 ? ": " + program.Error : ""));
         }
         else if (++_endings == MostEndings) Give(CodeWorkerState.Stopped, $"the code worker ended by itself: {program.Error}");
     }

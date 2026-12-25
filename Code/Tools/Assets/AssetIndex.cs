@@ -265,11 +265,13 @@ public sealed partial class AssetIndex
         {
             if (!entry.File.IsThere) continue;
             foreach (var name in entry.IsData ? entry.AllNames : entry.ImportNames)
-                if (name.Kind != UseKind.Code && Meant(name) is not { File.IsThere: true } && !IsFolder(name)) problems.Add(new(IndexProblemKind.MissingAsset, entry.Path, name.Id, Name: name.ToString()));
+                if (name.Kind != UseKind.Code && Meant(name) is not { File.IsThere: true } && !IsThereToo(name)) problems.Add(new(IndexProblemKind.MissingAsset, entry.Path, name.Id, Name: name.ToString()));
         }
         return [.. problems.OrderBy(problem => problem.Path, StringComparer.OrdinalIgnoreCase).ThenBy(problem => problem.Kind).ThenBy(problem => problem.Name, StringComparer.Ordinal)];
 
-        bool IsFolder(AssetName name) => name.Kind == UseKind.Path && (name.Text.Length == 0 || Directory.Exists(WholePath(name.Text)));
+        // A folder may be named as well, and what lies beside a file.
+        bool IsThereToo(AssetName name) => name.Kind == UseKind.Path && (name.Text.Length == 0 || Directory.Exists(WholePath(name.Text))
+            || AssetFiles.Beside.Any(beside => name.Text.EndsWith(beside, StringComparison.OrdinalIgnoreCase)) && IsThere(name.Text));
     }
 
     /// <summary>Whether a file that came is the one that went: it came no earlier and has the same text, or for one that is
