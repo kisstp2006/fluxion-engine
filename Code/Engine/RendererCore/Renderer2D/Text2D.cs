@@ -130,8 +130,8 @@ public static class TextExtensions
     public static ReadOnlySpan<char> Text(this Entity entity) => entity.World.ModuleOrAdd<Texts2D>().Of(entity.Id);
 }
 
-/// <summary>One glyph of laid-out text: its box from the label's origin, and its box in its font's atlas, in the atlas's
-/// pixels: the atlas may grow, and the pixels stay where they were.</summary>
+/// <summary>One glyph of laid-out text: its box from the label's origin, and its box in its font's sheet, in the sheet's
+/// pixels: the sheet may grow, and the pixels stay where they were.</summary>
 internal readonly record struct LaidGlyph(float X, float Y, float Width, float Height, float U0, float V0, float U1, float V1)
 {
     public Vector2 From => new(X, Y);
@@ -147,13 +147,15 @@ internal sealed class LaidText
     private struct Character
     {
         public Kind Kind;
-        public ushort Glyph;
+        public Letter Letter;
         public float Advance, Kern;
     }
 
     private readonly List<Character> _characters = [];
     private readonly List<(int Start, int End, float Width)> _lines = [];
     public readonly List<LaidGlyph> Glyphs = [];
+    /// <summary>The shelves of the font's sheet its glyphs stand on.</summary>
+    public readonly List<ushort> Shelves = [];
     public int Hash;
     public float Width, Height;
     /// <summary>The box round the letters themselves, which may reach out of the lines' width and height: its left top and
@@ -161,7 +163,7 @@ internal sealed class LaidText
     public Vector2 LettersFrom, LettersTo;
     public ulong UsedAt;
 
-    /// <summary>The size a glyph is drawn into the atlas at, in whole pixels and at most the largest, and how much one
+    /// <summary>The size a glyph is drawn into the sheet at, in whole pixels and at most the largest, and how much one
     /// of its pixels is stretched past that.</summary>
     public static (ushort Pixels, float Stretch) GlyphSize(float size)
     {
@@ -171,16 +173,29 @@ internal sealed class LaidText
         return (1, 1);
     }
 
+    /// <summary>Lays it out again if that is not how it is laid out.</summary>
+    public void Fit(FontFace face, in Text2D label, ReadOnlySpan<char> text, uint version)
+    {
+        var hash = HashOf(face, label, version);
+        if (Hash != hash || Glyphs.Count == 0)
+        {
+            Make(face, label, text);
+            Hash = hash;
+        }
+        // Glyphs moved while it was laid out itself: some of those it began with are elsewhere by now.
+        if (HashOf(face, label, version) != hash) Hash = 0;
+    }
+
     public void Make(FontFace face, in Text2D label, ReadOnlySpan<char> text)
     {
         _characters.Clear();
         _lines.Clear();
         Glyphs.Clear();
+        Shelves.Clear();
         (LettersFrom, LettersTo) = (new Vector2(float.PositiveInfinity), new Vector2(float.NegativeInfinity));
         var (pixels, stretch) = GlyphSize(label.Size);
-        var (scale, ascent, lineHeight) = face.MetricsAt(pixels);
-        var units = scale * stretch;
-        Measure(face, text, units);
+        var (ascent, lineHeight) = face.LineAt(pixels);
+        Measure(face, text, pixels, stretch);
         BreakLines(label.WrapWidth);
         ascent *= stretch;
         lineHeight *= stretch;
@@ -196,12 +211,13 @@ internal sealed class LaidText
                 if (at > start) pen += character.Kern;
                 if (character.Kind == Kind.Letter)
                 {
-                    var entry = face.Glyph(character.Glyph, pixels);
+                    var entry = face.Glyph(character.Letter, pixels);
                     if (entry.Width > 0)
                     {
                         var glyph = new LaidGlyph(pen + entry.Left * stretch, baseline - entry.Top * stretch, entry.Width * stretch, entry.Height * stretch,
                             entry.X, entry.Y, entry.X + entry.Width, entry.Y + entry.Height);
                         Glyphs.Add(glyph);
+                        if (!Shelves.Contains(entry.Shelf)) Shelves.Add(entry.Shelf);
                         LettersFrom = Vector2.Min(LettersFrom, glyph.From);
                         LettersTo = Vector2.Max(LettersTo, glyph.To);
                     }
@@ -215,9 +231,10 @@ internal sealed class LaidText
         Height = top;
     }
 
-    private void Measure(FontFace face, ReadOnlySpan<char> text, float units)
+    private void Measure(FontFace face, ReadOnlySpan<char> text, ushort pixels, float stretch)
     {
-        ushort previous = 0;
+        var previous = default(Letter);
+        var (file, units) = (face.Face, face.ScaleOf(0, pixels) * stretch);
         var afterCharacter = false;
         foreach (var rune in text.EnumerateRunes())
         {
@@ -227,16 +244,17 @@ internal sealed class LaidText
                 afterCharacter = false;
                 continue;
             }
-            var glyph = face.GlyphFor(rune.Value);
+            var letter = face.LetterFor(rune.Value);
+            if (letter.Font != previous.Font) (file, units) = (face.FileOf(letter.Font), face.ScaleOf(letter.Font, pixels) * stretch);
             var character = new Character
             {
                 Kind = rune.Value is ' ' or '\t' ? Kind.Space : Kind.Letter,
-                Glyph = glyph,
-                Advance = face.Face.Advance(glyph) * units,
+                Letter = letter,
+                Advance = file.Advance(letter.Glyph) * units,
             };
-            if (afterCharacter) character.Kern = face.Face.Kern(previous, glyph) * units;
+            if (afterCharacter && previous.Font == letter.Font) character.Kern = file.Kern(previous.Glyph, letter.Glyph) * units;
             _characters.Add(character);
-            previous = glyph;
+            previous = letter;
             afterCharacter = true;
         }
     }
@@ -289,6 +307,6 @@ internal sealed class LaidText
     };
 
     /// <summary>What decides the layout: a change to any lays it out again.</summary>
-    public static int HashOf(FontFace face, in Text2D label, uint version) =>
-        HashCode.Combine(face, label.Size, label.Alignment, label.WrapWidth, label.LineSpacing, version);
+    private static int HashOf(FontFace face, in Text2D label, uint version) =>
+        HashCode.Combine(face, face.Version, label.Size, label.Alignment, label.WrapWidth, label.LineSpacing, version);
 }

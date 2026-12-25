@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Project;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -16,6 +17,9 @@ public enum DebugView3D : uint { None, Meshlets, Culling, Overdraw, Normals, Mot
 public sealed class Scene3D : WorldModule
 {
     private Transforms3D _transforms = null!;
+
+    /// <summary>What the project says of words, for labels in a world with no 2D renderer.</summary>
+    internal TextSettings Text { get; set; } = new();
 
     public DebugView3D DebugView { get; set; }
     /// <summary>Culling stays as the camera saw the world when it was set.</summary>

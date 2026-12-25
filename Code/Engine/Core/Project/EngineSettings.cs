@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text.Json;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
 using Fluxion.Core.Scripting;
@@ -139,6 +140,18 @@ public sealed class RenderingSettings
     /// <summary>Whether the parts models' meshes are cut into for drawing stay in the computer's memory once the graphics card has them.
     /// Without it they are read from the disk again where they are wanted once more, as finer levels are streamed in.</summary>
     public bool KeepMeshletsInMemory;
+}
+
+/// <summary>The fonts of all words of the game that name none of their own: labels in the 2D and the 3D world, and the interface's
+/// controls where <c>ui.font</c> does not say another.</summary>
+[ProjectSettings("text", Label = "Text")]
+public sealed class TextSettings
+{
+    /// <summary>The default font. None is the system's own, or in the 2D world the first one the game loads.</summary>
+    [AssetFilter(".ttf", ".otf")] public AssetId Font;
+    /// <summary>The fonts for letters the text's own font lacks, as of another language: the first that has a letter gives it.
+    /// None shows a box for it.</summary>
+    [AssetFilter(".ttf", ".otf")] public AssetId[] FallbackFonts = [];
 }
 
 /// <summary>The fixed steps physics and the fixed systems run at.</summary>

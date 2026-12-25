@@ -184,7 +184,20 @@ internal sealed class BillboardRenderer3D : IDisposable
     {
         if (!world.TryGetModule<Texts2D>(out var texts)) return;
         // A world with no 2D renderer has its labels laid out in fonts of the renderer's own.
-        var fonts = world.TryGetModule<Scene2D>(out var scene) && scene.Library is { } library ? library.Fonts : _ownFonts ??= new Fonts2D(_device, _resources.Files);
+        var fonts = world.TryGetModule<Scene2D>(out var scene) && scene.Library is { } library ? library.Fonts 
+            : _ownFonts ??= new Fonts2D(_device, _resources.Files, world.ModuleOrAdd<Scene3D>().Text);
+        var before = (_quadCount, _batchCount);
+        fonts.BeginPass();
+        do
+        {
+            (_quadCount, _batchCount) = before;
+            GatherLabels(world, texts, fonts, transforms, camera, alpha, layers, depthRow);
+        }
+        while (fonts.MustGatherAgain());
+    }
+
+    private void GatherLabels(GameWorld world, Texts2D texts, Fonts2D fonts, Transforms3D transforms, in CameraView3D camera, float alpha, uint layers, Vector4 depthRow)
+    {
         foreach (var chunk in world.Entities.Query<Transform3D, Text3D>())
         {
             var places = chunk.Column<Transform3D>(0);
@@ -203,14 +216,14 @@ internal sealed class BillboardRenderer3D : IDisposable
                 if (laid.Glyphs.Count == 0 || !(laid.Width > 0 && laid.Height > 0)) continue;
                 var box = BoxOf(laid.Width * label.PixelSize, laid.Height * label.PixelSize, label.PivotX, label.PivotY);
                 if (CornersOf(camera, placed, label.Billboard, box) is not { } whole) continue;
-                // Its letters are on the card, and what draws them is made, before it is first seen.
-                face.Upload();
+                // What draws it is made before it is first seen, and its letters are on the card.
                 var depth = label.NoDepthTest ? DepthWay.None : DepthWay.Tested;
                 var pipeline = PipelineOf(SpriteBlend.Alpha, depth);
                 var texel = 1f / face.Side;
                 // The lines are laid out from where they are aligned to: the words' left, middle or right.
                 var from = laid.Width * label.Alignment switch { TextAlignment.Center => Half, TextAlignment.Right => 1, _ => 0 };
                 if (OutOfView(_planes, PartOf(whole, laid, from, laid.LettersFrom, laid.LettersTo))) continue;
+                face.Touch(laid);
                 var tint = label.Color.Linear;
                 var first = _quadCount;
                 foreach (var glyph in laid.Glyphs)
@@ -246,12 +259,7 @@ internal sealed class BillboardRenderer3D : IDisposable
             _laid[entity] = laid;
         }
         laid.UsedAt = _frame;
-        var hash = LaidText.HashOf(face, asText, version);
-        if (laid.Hash != hash || laid.Glyphs.Count == 0)
-        {
-            laid.Make(face, asText, text);
-            laid.Hash = hash;
-        }
+        laid.Fit(face, asText, text, version);
         return laid;
     }
 
