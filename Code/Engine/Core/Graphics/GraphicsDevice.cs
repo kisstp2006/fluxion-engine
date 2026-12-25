@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
 using Fluxion.Core.Configuration;
@@ -388,14 +389,21 @@ public sealed class GraphicsDevice : IDisposable
         }
         if (inPicture) ShowPicture(flat, whole);
         else ClearIfUntouched(flat);
+        SecondsToShow = 0;
         if (!windowShown) return;
         if (Flat is not null)
         {
             ClearIfUntouched(window);
             Flat.Show(window);
         }
-        if (!_surface.IsNone) Device.Present(_surface);
+        if (_surface.IsNone) return;
+        var began = Stopwatch.GetTimestamp();
+        Device.Present(_surface);
+        SecondsToShow = Stopwatch.GetElapsedTime(began).TotalSeconds;
     }
+
+    /// <summary>How long the last <see cref="DrawFrame"/> took to hand its picture to the screen, which waits there for the card and the screen.</summary>
+    public double SecondsToShow { get; private set; }
 
     /// <summary>The game's picture put where it is shown, with bars round it: black, or nothing where the 3D world is behind.</summary>
     private void ShowPicture(in RenderTarget game, in RenderTarget whole)

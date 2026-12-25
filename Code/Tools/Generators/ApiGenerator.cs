@@ -572,8 +572,10 @@ public sealed class ApiGenerator : IIncrementalGenerator
         source.AppendLine("file static class ScriptApiRegistration");
         source.AppendLine("{");
         source.AppendLine("    [global::System.Runtime.CompilerServices.ModuleInitializer]");
-        source.Append("    internal static void Register() => ").Append(Scripting).Append("ScriptApiParts.Add(new(").Append(Literal(assemblyName)).Append(", ")
-              .Append(stamp).AppendLine("UL)");
+        var named = $"{Literal(assemblyName)}, {stamp}UL";
+        source.Append("    internal static void Register() => ").Append(Scripting).Append("ScriptApiParts.Add(new(").Append(named).AppendLine(", Described));");
+        source.AppendLine();
+        source.Append("    private static ").Append(Scripting).Append("ScriptApiPart Described() => new(").Append(named).AppendLine(")");
         source.AppendLine("    {");
         void List(string title, StringBuilder items) => source.Append("        ").Append(title).Append(" =\n        [\n").Append(items).AppendLine("        ],");
         List("Types", lists[TypeEntry]);
@@ -586,7 +588,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         List("Components", lists[ComponentEntry]);
         List("Events", lists[EventEntry]);
         List("Hooks", lists[HookEntry]);
-        source.AppendLine("    });");
+        source.AppendLine("    };");
         source.Append(extra);
         source.AppendLine("}");
         output.AddSource("ScriptApi.g.cs", source.ToString());
