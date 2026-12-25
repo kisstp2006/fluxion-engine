@@ -412,8 +412,9 @@ if (mode is "shadows" or "sky" or "probes")
 }
 if (mode == "skybench")
 {
-    // What the sky costs the first GPU at 1080p, through Direct3D 12 or the backend named.
-    SkyTests.Bench(files, args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12);
+    // What the sky costs the first GPU (or the low-power one, "low") at 1080p, through Direct3D 12 or the backend named; of one sky by its name.
+    SkyTests.Bench(files, args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12,
+        args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance, args.Skip(2).FirstOrDefault(argument => argument != "low"));
     return;
 }
 if (mode == "games")
