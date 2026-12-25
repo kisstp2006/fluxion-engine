@@ -139,6 +139,14 @@ internal static partial class Program
         resources.Reload([preset.ToString()]);
         resources.FinishAll();
         Check(TextOf(two) == "with it" && told.SequenceEqual(["res://two.level"]), "what goes on from a preset: " + string.Join(", ", told));
+        files.Lay("res://base.preset", "{ \"tile_size\": 9"u8.ToArray());
+        var ofPreset = WarningsOf(() =>
+        {
+            resources.Reload([preset.ToString()]);
+            resources.FinishAll();
+        });
+        Check(ofPreset.Count == 1 && ofPreset[0].Contains("base.preset"), "a preset with a mistake in it is told of: " + string.Join("; ", ofPreset));
+        files.Lay("res://base.preset", null);
         files.Lay("res://two.level", "its own"u8.ToArray());
         resources.Reload(["res://two.level.import"]);
         resources.FinishAll();

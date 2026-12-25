@@ -17,7 +17,7 @@ public enum ShadowFilter3D : byte { Hard, Soft, Moments }
 public struct Shadow3D
 {
     /// <summary>Whether it casts a shadow at all.</summary>
-    public bool Enabled = true;
+    [SavedAs("active")] public bool Enabled = true;
     /// <summary>How far a surface's point is moved toward the light before it is compared, in the shadow's texels.</summary>
     public float Bias = 1;
     /// <summary>How far it is moved along a surface that leans from the light, in texels: what keeps a grazing light

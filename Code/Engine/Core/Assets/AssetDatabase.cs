@@ -88,6 +88,9 @@ public sealed class AssetDatabase
         }
     }
 
+    /// <summary>Whether anything is known: of the whole project, or of what was taken over from the last time, which has to be kept up as well.</summary>
+    private bool IsFilled => _scanned || _pathById.Count > 0;
+
     /// <summary>Takes over what another has found already, a tool that follows the files itself, in place of reading every
     /// <c>.uid</c> file. Paths are from the project's root; of two with one id the first counts.</summary>
     /// <param name="isWhole">False for what was known the last time: it is gone by until something is asked for that is not in it, and the
@@ -121,7 +124,7 @@ public sealed class AssetDatabase
         lock (_guard)
         {
             _meanwhile?.Add(Follow);
-            if (_scanned) Follow();
+            if (IsFilled) Follow();
         }
 
         void Follow()
@@ -149,7 +152,7 @@ public sealed class AssetDatabase
         {
             relative = relative.Replace(Path.DirectorySeparatorChar, Separator);
             _meanwhile?.Add(() => TryAdd(relative));
-            if (_scanned && !relative.Split(Separator).SkipLast(1).Any(IsPassedOver) && File.Exists(Path.Combine(ProjectRoot, relative)) && ReadId(Path.Combine(ProjectRoot, relative + UidExtension)) is { } id) Remember(id, relative);
+            if (IsFilled && !relative.Split(Separator).SkipLast(1).Any(IsPassedOver) && File.Exists(Path.Combine(ProjectRoot, relative)) && ReadId(Path.Combine(ProjectRoot, relative + UidExtension)) is { } id) Remember(id, relative);
         }
     }
 
@@ -315,17 +318,20 @@ public sealed class AssetDatabase
         lock (_guard) return _idByPath.TryGetValue(relative, out id);
     }
 
-    /// <summary>The asset's id, made and written into a new <c>.uid</c> file beside it when it has none: an author's
-    /// act, done by saving, not by a game loading.</summary>
+    /// <summary>The asset's id, made and written into a new <c>.uid</c> file beside it when it has none, or has another file's as a copy does: an
+    /// author's act, done by saving, not by a game loading. One that came with its id since the project was looked through keeps it.</summary>
     public AssetId EnsureId(string path)
     {
         if (TryFindId(path, out var known)) return known;
         var relative = WithoutScheme(path);
         var file = Path.Combine(ProjectRoot, relative.Replace(Separator, Path.DirectorySeparatorChar));
         if (!File.Exists(file)) throw new FileNotFoundException($"no asset at {ProjectScheme}{relative} to give an id", file);
-        var id = new AssetId(Uuid.Random());
-        // One line: the id and a line end.
-        File.WriteAllText(file + UidExtension, id + "\n");
+        if (ReadId(file + UidExtension) is not { } id || IsOfAnother(id, relative))
+        {
+            id = new AssetId(Uuid.Random());
+            // One line: the id and a line end.
+            File.WriteAllText(file + UidExtension, id + "\n");
+        }
         lock (_guard)
         {
             _meanwhile?.Add(() => Remember(id, relative));
@@ -333,4 +339,8 @@ public sealed class AssetDatabase
         }
         return id;
     }
+
+    /// <summary>Whether an id is that of a file that is there, at another path than this one: small and large letters make no other path.</summary>
+    private bool IsOfAnother(AssetId id, string relative) =>
+        PathOf(id) is { } known && WithoutScheme(known) is var path && !path.Equals(relative, StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(ProjectRoot, path));
 }

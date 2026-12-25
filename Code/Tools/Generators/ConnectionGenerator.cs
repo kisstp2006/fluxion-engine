@@ -29,7 +29,8 @@ public sealed class ConnectionGenerator : IIncrementalGenerator
         "Fluxion.Core", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     /// <summary>What is wrong and where; <paramref name="Sender"/> is empty for a method.</summary>
-    private sealed record Wrong(string Name, string Sender, string Why, Location? Where);
+    /// <param name="IsQuiet">Nobody said that a scene is to hear it: it is told of, and warned of not at all.</param>
+    private sealed record Wrong(string Name, string Sender, string Why, Location? Where, bool IsQuiet = false);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -49,7 +50,7 @@ public sealed class ConnectionGenerator : IIncrementalGenerator
         if (wrong == null) return;
         output.ReportDiagnostic(wrong.Sender.Length == 0
             ? Diagnostic.Create(NotCalled, wrong.Where, wrong.Name, wrong.Why)
-            : Diagnostic.Create(NotSent, wrong.Where, wrong.Name, wrong.Sender, wrong.Why));
+            : Diagnostic.Create(NotSent, wrong.Where, wrong.IsQuiet ? DiagnosticSeverity.Info : NotSent.DefaultSeverity, additionalLocations: null, properties: null, wrong.Name, wrong.Sender, wrong.Why));
     }
 
     private static Wrong? CheckMethod(GeneratorAttributeSyntaxContext marked)
@@ -71,10 +72,10 @@ public sealed class ConnectionGenerator : IIncrementalGenerator
         return all;
     }
 
-    /// <summary>A message declared in a script is one it sends.</summary>
+    /// <summary>A message declared in a script is one it sends: to scenes only where all may see it, as what is kept to the code is nobody else's matter.</summary>
     private static Wrong? CheckNested(GeneratorAttributeSyntaxContext marked) =>
-        marked.TargetSymbol is INamedTypeSymbol { ContainingType: { } sender } message && IsScript(sender) && WhyNotHeard(message) is { } why
-            ? new(message.ToDisplayString(), sender.Name, why, message.Locations.FirstOrDefault()) : null;
+        marked.TargetSymbol is INamedTypeSymbol { ContainingType: { } sender } message && IsScript(sender) && ApiGenerator.Visible(message) && WhyNotHeard(message) is { } why
+            ? new(message.ToDisplayString(), sender.Name, why, message.Locations.FirstOrDefault(), IsQuiet: true) : null;
 
     private static bool IsMarked(IMethodSymbol method) => AttributeOf(method, ConnectableName) != null;
 

@@ -47,7 +47,7 @@ public sealed partial class Textures2D : IReloader
     }
 
     /// <summary>A picture read again. Its texels go into a new texture a bit each frame, and then all that show it show that:
-    /// each way it is read is a texture of its own, and so one after another.</summary>
+    /// what is loaded again and again is one after another.</summary>
     private sealed class ReloadedPicture(Textures2D textures, string path, int number) : ReloadWork
     {
         private PictureFile? _file;
@@ -64,19 +64,26 @@ public sealed partial class Textures2D : IReloader
             var (width, height) = ((uint)picture.Width, (uint)picture.Height);
             for (; _next < textures._count; _next++)
             {
-                if (textures.FileOf(_next) != path || textures._entries[_next].Reload > number) continue;
+                if (textures.FileOf(_next) != path || textures._entries[_next].Reload >= number) continue;
                 if (textures._device is { } device && !Fill(device, picture, until)) return false;
-                ref var entry = ref textures._entries[_next];
+                var held = textures._entries[_next].Held;
                 if (textures._device is not null)
                 {
-                    textures._device.Destroy(entry.Gpu);
-                    entry.Gpu = _made;
+                    textures._device.Destroy(held.Gpu);
+                    held.Gpu = _made;
                     _made = default;
                 }
-                (entry.UsualFilter, entry.UsualWrap) = textures.UsualOf(import);
-                (entry.Filter, entry.Wrap) = (entry.AskedFilter ?? entry.UsualFilter, entry.AskedWrap ?? entry.UsualWrap);
-                entry.Sampler = textures.SamplerFor(entry.Filter, entry.Wrap);
-                (entry.Width, entry.Height, entry.Solid, entry.Reload) = (width, height, null, number);
+                held.IsOther = false;
+                for (var index = 1; index < textures._count; index++)
+                {
+                    ref var entry = ref textures._entries[index];
+                    if (!entry.Live || entry.Held != held) continue;
+                    (entry.UsualFilter, entry.UsualWrap) = textures.UsualOf(import);
+                    (entry.Filter, entry.Wrap) = (entry.AskedFilter ?? entry.UsualFilter, entry.AskedWrap ?? entry.UsualWrap);
+                    entry.Sampler = textures.SamplerFor(entry.Filter, entry.Wrap);
+                    (entry.Width, entry.Height, entry.Solid, entry.Reload) = (width, height, null, number);
+                }
+                textures.Join(held);
             }
             LetGo();
             return true;
