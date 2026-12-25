@@ -6,6 +6,19 @@ using Fluxion.Core.Project;
 
 internal static partial class Program
 {
+    /// <summary>A starter that is none of the engine's, as a plugin of the editor has it beside its card.</summary>
+    private static void StarterOfAnother()
+    {
+        var starter = NewFolder("racing");
+        Directory.CreateDirectory(Path.Combine(starter, "tracks"));
+        File.WriteAllText(Path.Combine(starter, "template.xml"), """<Template Name="Racing" Description="A car on a track" Group="Games" Order="1" Title="My Race" Controls="Arrows: drive" />""");
+        File.WriteAllText(Path.Combine(starter, "tracks", "one.txt.tpl"), "{{Namespace}}");
+        var folder = NewFolder("race");
+        ProjectTemplate.Plan(new ProjectCatalog(EngineFolder()), folder, "Fast Cars", starter).Create();
+        Check(File.ReadAllText(Path.Combine(folder, "tracks", "one.txt")).Trim() == "FastCars" && File.Exists(Path.Combine(folder, ProjectTemplate.GameProject)) && !File.Exists(Path.Combine(folder, "template.xml")),
+            "a project begins from the files of another starter, with those that all have");
+    }
+
     private static void PluginsForProjects()
     {
         var catalog = new ProjectCatalog(EngineFolder());
