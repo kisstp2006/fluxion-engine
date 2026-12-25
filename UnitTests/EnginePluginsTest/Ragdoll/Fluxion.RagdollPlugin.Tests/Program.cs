@@ -174,6 +174,24 @@ foreach (var turnedBones in (bool[])[false, true])
     Check(allocated == 0, $"a second of a limp creature takes no memory: {allocated} bytes");
 }
 
+{
+    // Two snakes of one skeleton: one says nothing and swings as such do, the other says how far and how thick.
+    var world = Fresh();
+    var skeleton = application.Resources.Add("two snakes.skeleton", new Skeleton([.. Enumerable.Range(0, 5).Select(bone =>
+        new Bone($"Bone{bone}", bone - 1) { Rest = BoneTransform.At(new Vector3(bone == 0 ? 0 : bone == 4 ? 0.04f : 0.2f, 0, 0)) })]));
+    var usual = world.Spawn(Transform3D.At(0, 1, 0), new Ragdoll3D { Active = true }, Skeleton3D.Of(skeleton));
+    var stiff = world.Spawn(Transform3D.At(0, 1, 3), new Ragdoll3D { Active = true, Swing = 0.1f, Twist = 0.2f, Thickness = 0.4f, ShortestBone = 0.5f }, Skeleton3D.Of(skeleton));
+    world.Step();
+    var ragdolls = world.ModuleOrAdd<Ragdolls3D>();
+    (Joint3D Joint, float Radius) Second(Entity snake) => (ragdolls.BodiesOf(snake.Id)[1].Get<Joint3D>().Value, ragdolls.BodiesOf(snake.Id)[1].Get<Collider3D>().Value.Radius);
+    var (joint, radius) = Second(usual);
+    Check(joint.Swing == float.DegreesToRadians(45) && joint.TwistLower == -float.DegreesToRadians(30) && joint.TwistUpper == float.DegreesToRadians(30) && radius == 0.2f * 0.2f,
+          $"a creature that says nothing swings by 45 degrees, twists by 30 and is a fifth as thick as long: {joint.Swing}, {joint.TwistUpper}, {radius}");
+    (joint, radius) = Second(stiff);
+    Check(MathF.Abs(joint.Swing - 0.1f) < 1e-5f && MathF.Abs(joint.TwistUpper - 0.2f) < 1e-5f && MathF.Abs(radius - 0.08f) < 1e-5f, $"one that says them has its own: {joint.Swing}, {joint.TwistUpper}, {radius}");
+    Check(ragdolls.BodiesOf(usual.Id).Length == 4 && ragdolls.BodiesOf(stiff.Id).Length == 3, "and a body only for the bones it finds long enough");
+}
+
 Console.WriteLine($"Fluxion.RagdollPlugin: {checks} checks passed");
 return 0;
 

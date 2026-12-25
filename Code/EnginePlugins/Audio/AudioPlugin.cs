@@ -131,10 +131,14 @@ public struct AudioPlayer
 [Component(Name = "AudioSpatial2D", SnakeCaseFields = true)]
 public struct AudioSpatial2D
 {
+    internal const float LeastSideReach = 0.01f;
+
     /// <summary>Past this far from the listener it is not heard at all.</summary>
     public float MaxDistance = 2000;
     /// <summary>How it falls off: 1 evenly with the distance, more sooner, less later.</summary>
     public float Attenuation = 1;
+    /// <summary>The part of <see cref="MaxDistance"/> to a side at which it is panned all the way there.</summary>
+    [Range(LeastSideReach, 1)] public float SideReach = 0.5f;
     /// <summary>How far to the side it is panned, from none to all the way.</summary>
     [Range(0, 1)] public float Panning = 1;
 
@@ -169,7 +173,7 @@ public sealed class Sounds : GameService
     private Sounds(GameApplication application, Backend backend)
     {
         _application = application;
-        application.Resources.AddEndings(typeof(AudioClipId), [".wav", ".ogg", ".mp3"]);
+        application.Resources.AddEndings(typeof(AudioClipId), FileFormats.EndingsOf<SoundFormat>());
         try
         {
             Device = new Device(backend);
@@ -223,17 +227,23 @@ public sealed class Sounds : GameService
     {
         if (AssetId.TryParse(path, out var named)) return Load(named);
         if (_byPath.TryGetValue(path, out var held)) return held;
-        var format = Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".wav" => ClipFormat.Wav,
-            ".ogg" => ClipFormat.Vorbis,
-            ".mp3" => ClipFormat.Mp3,
-            var other => throw new NotSupportedException($"{path}: a {other} file is not a sound this reads; .wav, .ogg and .mp3 are"),
-        };
-        var clip = Device.LoadFile(format, _application.Files.ReadBytes(path));
-        var made = Add(clip, _application.Files.Assets.TryFindId(path, out var asset) ? asset : AssetId.None, path);
+        var made = Add(Read(path, _application.Files.ReadBytes(path)), _application.Files.Assets.TryFindId(path, out var asset) ? asset : AssetId.None, path);
         _byPath[path] = made;
         return made;
+    }
+
+    private Clip Read(string path, byte[] file)
+    {
+        var format = FileFormats.Of<SoundFormat>(path)
+            ?? throw new NotSupportedException($"{path}: a {Path.GetExtension(path)} file is not a sound this reads; {string.Join(", ", FileFormats.EndingsOf<SoundFormat>())} are");
+        try
+        {
+            return format.Load(Device, file);
+        }
+        catch (Exception problem) when (problem is not (AudioException or IOException or NotSupportedException))
+        {
+            throw new IOException($"{path}: {format.GetType().Name} cannot read it: {problem.Message}", problem);
+        }
     }
 
     /// <summary>Samples the game made itself, interleaved by channel.</summary>
@@ -514,7 +524,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         float dx = at.X - listener.X, dy = at.Y - listener.Y;
         var near = Math.Clamp(1 - MathF.Sqrt(dx * dx + dy * dy) / reach, 0, 1);
         gain *= MathF.Pow(near, MathF.Max(spatial.Attenuation, 0.01f));
-        var pan = Math.Clamp(dx / (reach * 0.5f), -1, 1) * Math.Clamp(spatial.Panning, 0, 1);
+        var pan = Math.Clamp(dx / (reach * MathF.Max(spatial.SideReach, AudioSpatial2D.LeastSideReach)), -1, 1) * Math.Clamp(spatial.Panning, 0, 1);
         return (gain, pan);
     }
 }

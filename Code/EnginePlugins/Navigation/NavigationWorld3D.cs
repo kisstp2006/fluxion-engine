@@ -29,11 +29,7 @@ namespace Fluxion.Plugins.Navigation;
 /// before the physics step.</summary>
 public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<NavigationWorld3D>
 {
-    /// <summary>How often an agent's way is found again while obstacles that affect ways move, though none stands on
-    /// it.</summary>
-    public const double RefindSeconds = 0.5;
-    /// <summary>How far an obstacle that affects ways moves before the ways round it are found again.</summary>
-    public const float ObstacleMoveDistance = 0.25f;
+    internal const float UsualRefindSeconds = 0.5f, UsualObstacleMoveDistance = 0.25f;
     private const float TargetMoved = 1e-4f;
     private const float SameLink = 0.05f;
     private const float Still = 1e-4f;
@@ -103,6 +99,14 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
     /// <summary>How the map is made: how far apart two regions' edges may be and still meet, and how far from a mesh a
     /// link's ends may be.</summary>
     public NavigationMapSettings Settings { get; set; } = new();
+
+    /// <summary>How often an agent's way is found again while obstacles that affect ways move, though none stands on
+    /// it.</summary>
+    public float RefindSeconds { get; set; } = UsualRefindSeconds;
+    /// <summary>How far an obstacle that affects ways moves before the ways round it are found again.</summary>
+    public float ObstacleMoveDistance { get; set; } = UsualObstacleMoveDistance;
+    /// <summary>How many sides round colliders are baked with: see <see cref="NavigationBakeInput.RoundSides"/>.</summary>
+    public int RoundSides { get => _input.RoundSides; set => _input.RoundSides = value; }
 
     /// <summary>What the regions' meshes are loaded and kept through, and where a bake is written: given by the
     /// navigation plugin's service as the world is made, the game's own; an editor gives files that write the

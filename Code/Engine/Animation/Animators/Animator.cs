@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Messages;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -63,6 +64,8 @@ public struct Animator
     /// <summary>The bone root motion is taken from, by its name's number in <see cref="Clips.AnimationNames"/>: none
     /// for a person's hips.</summary>
     public int RootBone;
+    /// <summary>How far its head turns at most toward where it looks, in radians: 80 degrees, about as far as a person's.</summary>
+    [Unit("°"), Range(0, MathF.PI)] public float MaxHeadTurn = MathF.PI * 4 / 9;
     /// <summary>Its place among the animators' runtimes, kept by them: none before its first frame.</summary>
     public int Slot;
 

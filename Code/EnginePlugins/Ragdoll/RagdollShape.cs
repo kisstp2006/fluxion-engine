@@ -9,6 +9,10 @@ namespace Fluxion.Plugins.Ragdoll;
 /// <see cref="End"/>, on a joint to the body <see cref="Parent"/>, or on none where that is -1.</summary>
 internal readonly record struct RagdollPart(int Bone, int Parent, Vector3 End, float Radius, Joint3D Joint);
 
+/// <summary>How the bones of a skeleton that isn't a person's become bodies: see <see cref="Ragdoll3D.Swing"/> and what
+/// follows it.</summary>
+internal readonly record struct PlainBones(float Swing, float Twist, float Thickness, float ShortestBone);
+
 /// <summary>What a skeleton's bones are as bodies: worked out once from how they are at rest.</summary>
 internal sealed class RagdollShape
 {
@@ -38,9 +42,6 @@ internal sealed class RagdollShape
 
     /// <summary>How far a hinge gives the wrong way, in degrees, so that a straight limb doesn't rest on its stop.</summary>
     private const float HingeGive = 3;
-    /// <summary>For a skeleton that isn't a person's: a body's radius as a share of its length, how far a joint swings and
-    /// twists in degrees, and the shortest bone that gets a body, as a share of the skeleton's longest.</summary>
-    private const float PlainRadius = 0.2f, PlainSwing = 45, PlainTwist = 30, ShortestPlain = 0.15f;
     /// <summary>A bone this short points nowhere.</summary>
     private const float NoLength = 1e-4f;
 
@@ -57,13 +58,14 @@ internal sealed class RagdollShape
     /// <param name="skeleton">The bones.</param>
     /// <param name="rig">Which of them are a person's; null for another creature.</param>
     /// <param name="inModel">How the skeleton is turned in its model, whose space the rig's facing is in.</param>
-    public RagdollShape(Skeleton skeleton, HumanoidRig? rig, Quaternion inModel)
+    /// <param name="plain">How another creature's bones become bodies.</param>
+    public RagdollShape(Skeleton skeleton, HumanoidRig? rig, Quaternion inModel, in PlainBones plain)
     {
         var globals = new Matrix4x4[skeleton.Count];
         skeleton.RestGlobals(globals);
         _rests = Array.ConvertAll(globals, matrix => BoneTransform.FromMatrix(matrix));
         if (rig is not null) AddPerson(skeleton, rig, Quaternion.Normalize(Quaternion.Conjugate(inModel) * rig.Facing));
-        if (_parts.Count == 0) AddBones(skeleton);
+        if (_parts.Count == 0) AddBones(skeleton, plain);
         FindOverlaps();
     }
 
@@ -97,7 +99,7 @@ internal sealed class RagdollShape
     }
 
     /// <summary>Every bone long enough, from its place to its farthest child's.</summary>
-    private void AddBones(Skeleton skeleton)
+    private void AddBones(Skeleton skeleton, in PlainBones plain)
     {
         var ends = new Vector3[skeleton.Count];
         for (var bone = 0; bone < skeleton.Count; bone++)
@@ -109,9 +111,9 @@ internal sealed class RagdollShape
         }
         var longest = ends.Max(end => end.Length());
         if (longest < NoLength) return;
-        var plain = new Limb(default, default, default, Swing: PlainSwing, Twist: PlainTwist);
+        var limb = new Limb(default, default, default, Swing: float.RadiansToDegrees(plain.Swing), Twist: float.RadiansToDegrees(plain.Twist));
         foreach (var bone in skeleton.Order)
-            if (ends[bone].Length() >= longest * ShortestPlain) Hang(skeleton, bone, ends[bone], ends[bone].Length() * PlainRadius, plain, default, default);
+            if (ends[bone].Length() >= longest * plain.ShortestBone) Hang(skeleton, bone, ends[bone], ends[bone].Length() * plain.Thickness, limb, default, default);
     }
 
     /// <summary>A body for <paramref name="bone"/>, on a joint to that of the nearest bone above it that has one.</summary>

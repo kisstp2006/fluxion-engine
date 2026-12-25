@@ -5,7 +5,7 @@ namespace Fluxion.Core.Assets;
 
 /// <summary>How a picture is brought in, in 2D and in 3D: see <see cref="ImportFile"/>. What a scene or a material says of a
 /// picture itself goes before it.</summary>
-[ImportSettings("picture", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi")]
+[ImportSettings("picture")]
 public sealed class PictureImport
 {
     /// <summary>How it is read between its texels: nearest keeps pixel art's pixels square.</summary>

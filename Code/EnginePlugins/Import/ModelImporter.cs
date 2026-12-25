@@ -65,7 +65,7 @@ public static class ModelImporter
             foreach (var note in model.Notes) Log.Warning($"{source}: {note}");
             return new ModelResource(model, animations, new ModelRig(model, animations, settings.Scale, source, humanBones))
             {
-                CastShadow = settings.CastShadow, Shading = settings.Shading,
+                CastShadow = settings.CastShadow, Shading = settings.Shading, CullMargin = settings.CullMargin,
             };
         }
         catch

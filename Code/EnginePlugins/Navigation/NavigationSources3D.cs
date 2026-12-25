@@ -25,10 +25,11 @@ public interface INavigationGeometrySource
 /// area, and what hangs from one.</summary>
 public static class NavigationGeometry3D
 {
-    /// <summary>How finely a round solid is made into triangles: around it, and from its bottom to its middle.</summary>
-    private const int Segments = 12;
-    private const int Rings = 4;
-    private const int SphereProfile = 2 * Rings + 1;
+    /// <summary>A ball has a ring from its bottom to its middle for each so many of its sides, and two at least.</summary>
+    private const int SidesARing = 3;
+    private const int LeastRings = 2;
+
+    private static int RingsOf(int sides) => Math.Max(sides / SidesARing, LeastRings);
 
     /// <summary>A box's corners, bit 0 x, bit 1 y, bit 2 z, and its faces, wound outwards.</summary>
     private static ReadOnlySpan<byte> BoxFaces => [2, 6, 7, 3, 0, 1, 5, 4, 1, 3, 7, 5, 0, 4, 6, 2, 4, 5, 7, 6, 0, 2, 3, 1];
@@ -86,7 +87,9 @@ public static class NavigationGeometry3D
         var mirrored = toRegion.GetDeterminant() < 0;
         var firstTriangle = input.TriangleCount;
         var first = (uint)input.Vertices.Count;
-        Span<Vector2> profile = stackalloc Vector2[SphereProfile + 1];
+        var rings = RingsOf(input.RoundSides);
+        // A capsule's: both rings at its ends' middles.
+        Span<Vector2> profile = stackalloc Vector2[2 * rings + 2];
         switch (geometry.Type)
         {
             case GeometryType.Box:
@@ -103,10 +106,10 @@ public static class NavigationGeometry3D
                 }
                 break;
             case GeometryType.Sphere:
-                Lathe(input, first, toRegion, mirrored, BallProfile(profile, geometry.Radius, 0));
+                Lathe(input, first, toRegion, mirrored, BallProfile(profile, rings, geometry.Radius, 0));
                 break;
             case GeometryType.Capsule:
-                Lathe(input, first, toRegion, mirrored, CapsuleProfile(profile, geometry.RoundRadius, geometry.HalfHeight));
+                Lathe(input, first, toRegion, mirrored, CapsuleProfile(profile, rings, geometry.RoundRadius, geometry.HalfHeight));
                 break;
             case GeometryType.Cylinder:
                 var radius = geometry.RoundRadius;
@@ -137,53 +140,55 @@ public static class NavigationGeometry3D
 
     /// <summary>A ball's outline from its bottom to its top, as radius and height, its middle <paramref name="middle"/>
     /// up.</summary>
-    private static Span<Vector2> BallProfile(Span<Vector2> into, float radius, float middle)
+    private static Span<Vector2> BallProfile(Span<Vector2> into, int rings, float radius, float middle)
     {
-        for (var ring = 0; ring < SphereProfile; ring++)
+        var points = 2 * rings + 1;
+        for (var ring = 0; ring < points; ring++)
         {
-            var angle = ((float)ring / (2 * Rings) - 0.5f) * MathF.PI;
+            var angle = ((float)ring / (2 * rings) - 0.5f) * MathF.PI;
             into[ring] = new Vector2(radius * MathF.Cos(angle), middle + radius * MathF.Sin(angle));
         }
-        return into[..SphereProfile];
+        return into[..points];
     }
 
     /// <summary>A capsule's: the bottom half of a ball, then the top half of another.</summary>
-    private static Span<Vector2> CapsuleProfile(Span<Vector2> into, float radius, float halfHeight)
+    private static Span<Vector2> CapsuleProfile(Span<Vector2> into, int rings, float radius, float halfHeight)
     {
-        Span<Vector2> ball = stackalloc Vector2[SphereProfile];
-        BallProfile(ball, radius, -halfHeight);
-        ball[..(Rings + 1)].CopyTo(into);
-        BallProfile(ball, radius, halfHeight);
-        ball[Rings..].CopyTo(into[(Rings + 1)..]);
-        return into[..(SphereProfile + 1)];
+        Span<Vector2> ball = stackalloc Vector2[2 * rings + 1];
+        BallProfile(ball, rings, radius, -halfHeight);
+        ball[..(rings + 1)].CopyTo(into);
+        BallProfile(ball, rings, radius, halfHeight);
+        ball[rings..].CopyTo(into[(rings + 1)..]);
+        return into[..(ball.Length + 1)];
     }
 
     /// <summary>A solid turned round y from its outline, bottom to top, its faces outwards.</summary>
     private static void Lathe(NavigationBakeInput input, uint first, Matrix4x4 toRegion, bool mirrored, ReadOnlySpan<Vector2> profile)
     {
+        var sides = input.RoundSides;
         foreach (var point in profile)
-            for (var segment = 0; segment < Segments; segment++)
+            for (var side = 0; side < sides; side++)
             {
-                var angle = (float)segment / Segments * MathF.Tau;
+                var angle = (float)side / sides * MathF.Tau;
                 input.AddVertex(Vector3.Transform(new Vector3(point.X * MathF.Cos(angle), point.Y, point.X * MathF.Sin(angle)), toRegion));
             }
         for (var ring = 0; ring < profile.Length - 1; ring++)
-            for (var segment = 0; segment < Segments; segment++)
+            for (var side = 0; side < sides; side++)
             {
-                var next = (segment + 1) % Segments;
-                var lowHere = (uint)(ring * Segments + segment);
-                var lowNext = (uint)(ring * Segments + next);
-                var highNext = (uint)((ring + 1) * Segments + next);
-                var highHere = (uint)((ring + 1) * Segments + segment);
+                var next = (side + 1) % sides;
+                var lowHere = (uint)(ring * sides + side);
+                var lowNext = (uint)(ring * sides + next);
+                var highNext = (uint)((ring + 1) * sides + next);
+                var highHere = (uint)((ring + 1) * sides + side);
                 input.AddTriangle(first, lowHere, highNext, lowNext, mirrored);
                 input.AddTriangle(first, lowHere, highHere, highNext, mirrored);
             }
         // The flat caps at the bottom and the top, where the outline has a radius there.
-        var top = (uint)((profile.Length - 1) * Segments);
-        for (var segment = 1u; segment < Segments - 1; segment++)
+        var top = (uint)((profile.Length - 1) * sides);
+        for (var side = 1u; side < sides - 1; side++)
         {
-            if (profile[0].X > 0) input.AddTriangle(first, 0, segment, segment + 1, mirrored);
-            if (profile[^1].X > 0) input.AddTriangle(first, top, top + segment + 1, top + segment, mirrored);
+            if (profile[0].X > 0) input.AddTriangle(first, 0, side, side + 1, mirrored);
+            if (profile[^1].X > 0) input.AddTriangle(first, top, top + side + 1, top + side, mirrored);
         }
     }
 }

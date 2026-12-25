@@ -89,7 +89,7 @@ public static class ModelScenes
         if (model.DrawnMeshes.Length > 0)
         {
             var bounds = model.Bounds;
-            root.Add(new ModelBounds3D { Middle = new Vector3(bounds.X, bounds.Y, bounds.Z), Radius = bounds.W });
+            root.Add(new ModelBounds3D { Middle = new Vector3(bounds.X, bounds.Y, bounds.Z), Radius = bounds.W, CullMargin = model.CullMargin });
         }
         if (IsToon(model)) root.Add(ToonCharacterOf(model, head >= 0 && entities[head] is { } headEntity ? headEntity.Id : EntityId.None));
     }

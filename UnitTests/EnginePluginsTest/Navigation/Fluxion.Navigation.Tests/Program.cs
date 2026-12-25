@@ -99,6 +99,16 @@ static float LengthOf(List<Vector3> path)
     return length;
 }
 
+// What its triangles, wound outwards, close.
+static float VolumeOf(NavigationBakeInput input)
+{
+    var volume = 0f;
+    for (var triangle = 0; triangle < input.Indices.Count; triangle += 3)
+        volume += Vector3.Dot(input.Vertices[(int)input.Indices[triangle]],
+                              Vector3.Cross(input.Vertices[(int)input.Indices[triangle + 1]], input.Vertices[(int)input.Indices[triangle + 2]])) / 6;
+    return volume;
+}
+
 static NavigationMesh Square(Vector3 at, float size)
 {
     var polygon = NavigationPolygon.Empty(63);
@@ -120,12 +130,18 @@ static NavigationMesh Square(Vector3 at, float size)
     {
         var input = new NavigationBakeInput();
         NavigationGeometry3D.AddGeometry(shapes[index], Matrix4x4.Identity, input, ref vertices, ref indices);
-        var volume = 0f;
-        for (var triangle = 0; triangle < input.Indices.Count; triangle += 3)
-            volume += Vector3.Dot(input.Vertices[(int)input.Indices[triangle]],
-                                  Vector3.Cross(input.Vertices[(int)input.Indices[triangle + 1]], input.Vertices[(int)input.Indices[triangle + 2]])) / 6;
+        var volume = VolumeOf(input);
         Check(input.Solids.Count == 1 && volume > volumes[index] * 0.8f && volume < volumes[index] * 1.01f,
               $"a collider's {shapes[index].Type} is one solid wound outwards: {volume}");
+        if (shapes[index].Type == GeometryType.Box) continue;
+        // With more sides it is nearer to its true size, with fewer farther from it.
+        foreach (var (sides, atLeast, atMost) in ((int, float, float)[])[(3, 0.2f, 0.6f), (64, 0.985f, 1.005f), (1000, 0.985f, 1.005f)])
+        {
+            var other = new NavigationBakeInput { RoundSides = sides };
+            NavigationGeometry3D.AddGeometry(shapes[index], Matrix4x4.Identity, other, ref vertices, ref indices);
+            var held = VolumeOf(other);
+            Check(held > volumes[index] * atLeast && held < volumes[index] * atMost, $"a {shapes[index].Type} of {sides} sides: {held} of {volumes[index]}");
+        }
     }
 }
 
@@ -621,6 +637,58 @@ void WantTowardNext(Entity agent, float speed)
     var mesh = navigation.MeshOf(region.Get<NavigationRegion3D>().Value)!;
     var corners = mesh.Polygons.Sum(polygon => (int)polygon.Count);
     Check(edges == corners, $"and the navigation view draws each of its polygons' edges: {edges} of {corners}");
+}
+
+{
+    // What a project says of its navigation is what each world's starts with, and how often an agent looks for a shorter way as
+    // an obstacle beside its way moves.
+    using (var application = Make())
+        Check(Fresh(application).Module<NavigationWorld3D>() is { RefindSeconds: 0.5f, ObstacleMoveDistance: 0.25f, RoundSides: 12 } usual && usual.Settings == new NavigationMapSettings(),
+              "a project that says nothing has what there always was");
+    var says = Path.Combine(folder, "says");
+    Directory.CreateDirectory(says);
+    File.WriteAllText(Path.Combine(says, "project.fluxion"), """
+        { "fluxion_project": 2, "navigation": { "edge_margin": 0.5, "jump_search": 2, "refind_seconds": 0.1, "obstacle_move_distance": 1, "round_sides": 20 } }
+        """);
+    using var other = new GameApplication(new GameApplicationOptions
+    {
+        Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = says, UserRoot = Path.Combine(says, "user"),
+        Plugins = ["Physics3D", "Navigation"], FixedFrameSeconds = FixedStep,
+    });
+    var world = Fresh(other);
+    var navigation = world.Module<NavigationWorld3D>();
+    Check(navigation is { RefindSeconds: 0.1f, ObstacleMoveDistance: 1, RoundSides: 20 } && navigation.Settings is { EdgeMargin: 0.5f, EdgeHeightMargin: 0.5f, JumpSearch: 2 },
+          "one that says them has its own");
+    var region = world.Spawn(new Transform3D(), new NavigationRegion3D());
+    Under(region, world.Spawn(Transform3D.At(0, -0.5f, 0), Collider3D.Box(new Vector3(8, 0.5f, 8))));
+    region.BakeNavigationMesh();
+    var walker = Walker(world, new Vector3(0, 0, -6), NavigationAgent3D.To(new Vector3(0, 0, 6)));
+    var cart = world.Spawn(Transform3D.At(6, 0, -6), new NavigationObstacle3D { Radius = 0.5f, AffectPaths = true });
+    var found = 0;
+    walker.Connect((Entity _, in NavigationAgent3D.PathChanged _) => found++);
+    int FoundInASecond(float cartSpeed)
+    {
+        cart.Get<Transform3D>().Value.Position.Z = -6;
+        world.Step();
+        walker.NextPathPosition();
+        found = 0;
+        for (var step = 0; step < 60; step++)
+        {
+            cart.Get<Transform3D>().Value.Position.Z += cartSpeed * FixedStep;
+            world.Step();
+            walker.NextPathPosition();
+        }
+        return found;
+    }
+    navigation.ObstacleMoveDistance = 100;
+    // It is told of the cart as it comes into the world, too.
+    FoundInASecond(cartSpeed: 5);
+    var never = FoundInASecond(cartSpeed: 5);
+    navigation.ObstacleMoveDistance = 0.01f;
+    var often = FoundInASecond(cartSpeed: 5);
+    navigation.RefindSeconds = 0.5f;
+    var seldom = FoundInASecond(cartSpeed: 5);
+    Check(often is >= 7 and <= 10 && seldom is 1 or 2 && never == 0, $"found again a tenth of a second apart, half a second apart, and not for so small a move: {often}, {seldom}, {never}");
 }
 
 {

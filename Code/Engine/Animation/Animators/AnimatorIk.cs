@@ -95,8 +95,6 @@ internal sealed class AnimatorIk
     /// <summary>A limb two bones bend that reach no farther than this short of all the way, so it never locks.</summary>
     private const float Reach = 0.999f;
     private const float Nearness = 1e-6f;
-    /// <summary>How far a head turns at most toward where it looks.</summary>
-    private const float MostHeadTurn = MathF.PI * 4 / 9;
 
     /// <summary>The limbs from this one on are arms.</summary>
     private const int ArmsFrom = 2;
@@ -138,6 +136,8 @@ internal sealed class AnimatorIk
     public readonly IkGoal[] Goals = new IkGoal[LimbBones.Length];
     public Vector3 LookAt;
     public float LookWeight;
+    /// <summary>How far the head turns at most toward where it looks, in radians.</summary>
+    public float MaxHeadTurn;
 
     /// <summary>The limbs' and the head's bones found from <paramref name="root"/>'s avatar.</summary>
     public void Bind(AvatarBones bones, EntityId root, AnimationRig rig)
@@ -274,7 +274,7 @@ internal sealed class AnimatorIk
         pose.Locals[end].Rotation = Quaternion.Normalize(Quaternion.Conjugate(parent) * Rotations.Slerp(now, goal, weight));
     }
 
-    /// <summary>The head turned toward <paramref name="target"/>, no more than so far, as far as
+    /// <summary>The head turned toward <paramref name="target"/>, no more than <see cref="MaxHeadTurn"/>, as far as
     /// <paramref name="weight"/>.</summary>
     private void Look(SkeletonPose pose, int head, Vector3 target, float weight)
     {
@@ -284,7 +284,7 @@ internal sealed class AnimatorIk
         var facing = Vector3.Normalize(Vector3.Transform(_headForward, placed.Rotation));
         var turn = Rotations.FromTo(facing, Vector3.Normalize(toward));
         var angle = 2 * MathF.Acos(Math.Clamp(MathF.Abs(turn.W), 0, 1));
-        if (angle > MostHeadTurn) turn = Rotations.Slerp(Quaternion.Identity, turn, MostHeadTurn / angle);
+        if (angle > MaxHeadTurn) turn = Rotations.Slerp(Quaternion.Identity, turn, MaxHeadTurn / angle);
         turn = Rotations.Slerp(Quaternion.Identity, turn, weight);
         var parent = pose.PlaceOf(pose.Skeleton.Bones[head].Parent).Rotation;
         pose.Locals[head].Rotation = Quaternion.Normalize(Quaternion.Conjugate(parent) * turn * placed.Rotation);

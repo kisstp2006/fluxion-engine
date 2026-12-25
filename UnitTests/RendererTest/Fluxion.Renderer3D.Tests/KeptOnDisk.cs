@@ -6,6 +6,24 @@ using Fluxion.Import;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 
+/// <summary>Pictures that get brighter from row to row, written as their side's length.</summary>
+public sealed class RowPictures : Fluxion.Core.Graphics.PictureFormat
+{
+    /// <summary>How many it decoded.</summary>
+    public static int Decoded;
+
+    public override IReadOnlyList<string> Endings => [".rows"];
+
+    public override Fluxion.Image.DecodedImage Decode(ReadOnlySpan<byte> file)
+    {
+        Interlocked.Increment(ref Decoded);
+        var side = int.Parse(file, System.Globalization.CultureInfo.InvariantCulture);
+        var pixels = new byte[side * side * 4];
+        for (var at = 0; at < pixels.Length; at++) pixels[at] = at % 4 == 3 ? byte.MaxValue : (byte)(at / 4 / side * byte.MaxValue / (side - 1));
+        return new(side, side, pixels);
+    }
+}
+
 /// <summary>Pictures compressed once, meshes cut once and their distance fields made once, read back from
 /// disk by the next run as they were made.</summary>
 static class KeptOnDisk
@@ -155,6 +173,15 @@ static class KeptOnDisk
             var layered = Read(PictureUse.Colour, forArray: true);
             check(layered is { Layer: [{ Length: MaterialTable.DefaultLayerSide * MaterialTable.DefaultLayerSide * 4 }, ..], Source: not null } && Kept() == before + 1,
                   "for a renderer with no table its layer is kept too");
+
+            // A format of the game's own: compressed, kept and given back as the engine's are, and its layer too.
+            File.WriteAllText(Path.Combine(folder, "rows.rows"), $"{Side}");
+            Picture Rows(bool forArray = false) => new PictureFiles(files, new PictureLimits(InMemory: true)) { ForArray = forArray }.Read("res://rows.rows", PictureUse.Colour);
+            before = Kept();
+            var rows = Rows();
+            check(rows.Format == Format.Bc7RgbaUnormSrgb && rows.Width == Side && Same(rows, Rows()) && Kept() == before + 1 && RowPictures.Decoded == 1, $"a picture of the game's own kind is compressed and kept once: {rows.Format} {RowPictures.Decoded}");
+            var shrunk = MaterialTable.LayerOf(Rows(forArray: true), 16);
+            check(shrunk[0].Length == 16 * 16 * 4 && shrunk[0][0] == 0 && shrunk[0][^4] > 200 && shrunk[0][3] == 255, $"and read for a renderer with no table, of another side too: {shrunk[0][0]} to {shrunk[0][^4]}");
 
             foreach (var file in Directory.GetFiles(cache)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
             check(Same(first, Read(PictureUse.Colour)), "one cut short on disk is made again");

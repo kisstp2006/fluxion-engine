@@ -255,7 +255,7 @@ public sealed record Spring(string Name, SpringJoint[] Joints)
     public BonePlace? Center { get; init; }
 }
 
-/// <summary>That the avatar whose root it is on swings its spring bones, in steps of a sixtieth of a second.</summary>
+/// <summary>That the avatar whose root it is on swings its spring bones, in <see cref="AvatarWorld.SpringStepsPerSecond"/> steps.</summary>
 [Component(Name = "SpringBones3D", SnakeCaseFields = true)]
 public struct SpringBones3D
 {
