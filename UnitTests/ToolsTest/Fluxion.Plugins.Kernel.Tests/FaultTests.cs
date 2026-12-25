@@ -252,7 +252,7 @@ static class FaultTests
         using (host.Context.Add("service", "selection", new Picked()))
             check.Same($"{States(host)} {Editor.Take()}", "a:Off f:On picked", "and takes the service from anybody who gives it");
         check.Same($"{States(host)} {Editor.Take()}", "a:Off f:Waiting undone undone", "until that is taken back");
-        check.Same(string.Join(' ', host.Problems.Select(problem => problem.PluginId)), "a", "to wait is no problem");
+        check.Same(host.Problems.Count, 0, "to wait is no problem, and what was wrong in one is over once that is switched off");
     }
 
     /// <summary>A service nobody here gives, as when the project has no such folder: the one that asks waits, and nothing is wrong.</summary>

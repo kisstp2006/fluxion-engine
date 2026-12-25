@@ -96,7 +96,7 @@ namespace Fluxion.Plugins.Kernel.Tests.Shared
         private static readonly List<string> Done = [];
         public static int Listeners => Ticked?.GetInvocationList().Length ?? 0;
 
-        public static void Tick() => Ticked?.Invoke();
+        public static void Tick() => Ticked.Tell();
 
         /// <summary>What was done since it was last asked for.</summary>
         public static string Take()

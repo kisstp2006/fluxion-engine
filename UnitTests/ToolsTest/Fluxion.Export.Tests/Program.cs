@@ -244,6 +244,8 @@ void RunsElsewhere()
     Check(File.Exists(Path.Combine(game, "Game/Properties/launchSettings.json")) && !FilesIn(copy).Any(file => file.Contains("PlayJoin") || file.Contains("launch")), "an exported game has nothing of the editor's");
     Check(Directory.GetFiles(copy, "*.json").Concat(Directory.GetFiles(copy, "*.exe")).All(file => File.ReadAllBytes(file).AsSpan().IndexOf("Fluxion.PlayJoin"u8) < 0), "nor names it");
 
+    Check(BuiltWith().Contains("PlayJoin") && !BuiltWith("-p:_IsPublishing=true").Contains("PlayJoin"), "nor does one that .NET's own command publishes have what joins it to an editor");
+
     var moved = Path.Combine(folder.FullName, "Moved");
     Directory.Move(copy, moved);
     Directory.Delete(game, recursive: true);
@@ -255,4 +257,14 @@ void RunsElsewhere()
     var output = run.StandardOutput.ReadToEnd();
     run.WaitForExit();
     Check(run.ExitCode == 0, $"the moved copy runs: {output}\n{errors.Result}");
+
+    // The projects its game is built of, without building it. `dotnet publish` tells every project so that it is publishing.
+    string BuiltWith(params string[] more)
+    {
+        var ask = new ProcessStartInfo("dotnet", ["msbuild", Path.Combine(game, "Game/Game.csproj"), "-getItem:ProjectReference", .. more]) { RedirectStandardOutput = true, UseShellExecute = false };
+        using var asked = Process.Start(ask)!;
+        var told = asked.StandardOutput.ReadToEnd();
+        asked.WaitForExit();
+        return told;
+    }
 }

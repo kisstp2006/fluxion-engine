@@ -8,6 +8,7 @@
 #include "numbers.fxs"
 #include "gi-block.fxs"
 #include "octahedral.fxs"
+#include "flat-normal.fxs"
 
 texture2d gi_atlas : 8;
 
@@ -75,7 +76,7 @@ vec2 gi_probe_moments(uint index, vec3 dir) {
 // round the point see it, from nought to one: what a coarser cascade, whose probes may all stand outside a small room,
 // is blended in by. Black and unseen where none sees the point; `otherwise` (and the same in gi_reflected), and gi_seen
 // nought, where none round it has been placed yet.
-const float gi_unseen_below = 0.3;
+const float gi_seen_above = 0.5;
 // A probe that barely counts, below this, counts far less still (by the cube, the two meeting here): what keeps a faint
 // leak from showing.
 const float gi_barely_counts = 0.2;
@@ -88,6 +89,7 @@ vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer
     vec4 place = gi_probe_cascades[cascade];
     float spacing = place.w;
     float viewer_far = length(to_viewer);
+    float unseen_below = 1.0 - gi_seen_above / float(1 << cascade);
     vec3 v = to_viewer / max(viewer_far, least_length);
     // The cell and the shares within it are both the lifted point's, so that they go smoothly from one cell into the
     // next; the view's bias, which would read the light up to its length into the room, moves only the visibility test.
@@ -127,7 +129,7 @@ vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer
             float beyond = far - moments.x;
             // The least of Chebyshev's bound is taken as nought (as variance shadow maps cut light bleeding): a coarse
             // cascade's probe out past a thin wall has a wide spread of distances, and would let a bright outside in.
-            seen = clamp((variance / (variance + beyond * beyond) - gi_unseen_below) / (1.0 - gi_unseen_below), 0.0, 1.0);
+            seen = clamp((variance / (variance + beyond * beyond) - unseen_below) / (1.0 - unseen_below), 0.0, 1.0);
             seen = seen * seen * seen;
         }
         placed = placed + trilinear;
@@ -241,38 +243,77 @@ vec4 gi_probe_light(vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer, vec3 mirror, 
 }
 
 
-// What the screen's passes found at this pixel in the half-sized picture whose corner in the atlas is `corner`: its
-// four texels round the pixel, each as much as its depth is this pixel's (the half-sized depths are their own
-// picture's alpha), so that what lies across an edge does not bleed over it.
-vec4 gi_screen_read(vec2 corner, vec2 pixel, vec3 p) {
+// The four half-sized texels round a pixel as gi_screen_weigh found them: the first's place and the last's, and how much
+// each counts for the pixel.
+private vec2 gi_screen_first;
+private vec2 gi_screen_last;
+private vec4 gi_screen_shares;
+
+// How far off a pixel's surface a half-sized texel's may lie, in pixels as wide as they are there, to count half.
+const float gi_screen_off = 1.0;
+// What a texel of another surface counts: only where none of the four is of the pixel's own, a sliver narrower than
+// they are, and then all alike, for the nearest and the farthest surface to be mixed as evenly in each four.
+const float gi_screen_other = 0.0001;
+
+// How much the half-sized texel at `at` is of the surface of the pixel at p, `along` the view and facing n: by how near each
+// one's surface lies to the other's plane, against off_most metres, and how alike they face. `ray` leads from the eye through the
+// pixel, one long along the view, and across and down are what it turns by over the picture.
+float gi_screen_alike(vec2 at, vec2 uv, vec3 ray, vec3 across, vec3 down, vec3 n, float along, float off_most) {
+    vec4 there = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy + at), 0);
+    vec2 turned = (at + vec2(0.5)) / gi_screen_size.zw - uv;
+    vec3 apart = (ray + across * turned.x + down * turned.y) * there.a - ray * along;
+    vec3 there_n = normal_of_flat(there.xy);
+    float off = max(abs(dot(n, apart)), abs(dot(there_n, apart))) / off_most;
+    float near = 1.0 / (1.0 + off * off);
+    float facing = max(dot(n, there_n), 0.0);
+    facing = facing * facing;
+    return near * near * facing * facing + gi_screen_other;
+}
+
+// Weighs the four half-sized texels round a pixel whose surface is at p, facing n, so that what lies across an edge, or on
+// a step no deeper than a book's back, does not come over it. The rays to the texels are p's own turned across the
+// picture, so that it does not matter where within its pixel the frame was drawn.
+void gi_screen_weigh(vec2 pixel, vec3 p, vec3 n) {
     vec2 half_place = clamp(pixel * 0.5 - vec2(0.5), vec2(0.0), gi_screen_size.zw - vec2(1.0));
-    vec2 base = floor(half_place);
-    vec2 fraction = half_place - base;
-    float depth_here = dot(view_depth_row.xyz, p) + view_depth_row.w;
-    vec4 sum = vec4(0.0);
-    float weights = 0.0;
-    for (int texel = 0; texel < 4; texel = texel + 1) {
-        vec2 offset = vec2(float(texel & 1), float(texel >> 1));
-        vec2 at = min(base + offset, gi_screen_size.zw - vec2(1.0));
-        vec2 share = mix(vec2(1.0) - fraction, fraction, offset);
-        float depth_there = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy + at), 0).a;
-        float near = 1.0 / (1.0 + abs(depth_there - depth_here) * 32.0 / max(depth_here, 0.01));
-        float weight = share.x * share.y * near * near + 0.00001;
-        sum = sum + texel_fetch(gi_atlas, ivec2(corner + at), 0) * weight;
-        weights = weights + weight;
-    }
-    return sum / weights;
+    vec2 first = floor(half_place);
+    vec2 last = min(first + vec2(1.0), gi_screen_size.zw - vec2(1.0));
+    vec2 part = half_place - first;
+    float along = dot(view_depth_row.xyz, p) + view_depth_row.w;
+    vec3 ray = (p - eye_place.xyz) / along;
+    vec3 across = (inverse_view_projection * vec4(2.0, 0.0, 0.0, 0.0)).xyz;
+    vec3 down = (inverse_view_projection * vec4(0.0, -2.0, 0.0, 0.0)).xyz;
+    float off_most = gi_screen_off * along * length(down) * screen.w;
+    vec2 uv = pixel * screen.zw;
+    vec4 shares = vec4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y)
+        * vec4(gi_screen_alike(first, uv, ray, across, down, n, along, off_most),
+               gi_screen_alike(vec2(last.x, first.y), uv, ray, across, down, n, along, off_most),
+               gi_screen_alike(vec2(first.x, last.y), uv, ray, across, down, n, along, off_most),
+               gi_screen_alike(last, uv, ray, across, down, n, along, off_most));
+    gi_screen_first = first;
+    gi_screen_last = last;
+    gi_screen_shares = shares / max(dot(shares, vec4(1.0)), least_squared);
+}
+
+// What the screen's passes found at the pixel last weighed, in the half-sized picture whose corner in the atlas is
+// `corner`.
+vec4 gi_screen_read(vec2 corner) {
+    vec2 first = corner + gi_screen_first;
+    vec2 last = corner + gi_screen_last;
+    return texel_fetch(gi_atlas, ivec2(first), 0) * gi_screen_shares.x
+        + texel_fetch(gi_atlas, ivec2(vec2(last.x, first.y)), 0) * gi_screen_shares.y
+        + texel_fetch(gi_atlas, ivec2(vec2(first.x, last.y)), 0) * gi_screen_shares.z
+        + texel_fetch(gi_atlas, ivec2(last), 0) * gi_screen_shares.w;
 }
 
 // The light from nearby the screen found (rgb) and how open the point is (a).
-vec4 gi_screen_light(vec2 pixel, vec3 p) {
-    vec4 mean = gi_screen_read(gi_screen_places.xy, pixel, p);
+vec4 gi_screen_light() {
+    vec4 mean = gi_screen_read(gi_screen_places.xy);
     return vec4(mean.rgb * gi_settings.y * gi_screen_settings.y, mean.a);
 }
 
 // What the screen reflects at this pixel (rgb) and how sure of it it is (a).
-vec4 gi_screen_reflection(vec2 pixel, vec3 p) {
-    vec4 read = gi_screen_read(gi_screen_places.zw, pixel, p);
+vec4 gi_screen_reflection() {
+    vec4 read = gi_screen_read(gi_screen_places.zw);
     return vec4(read.rgb * gi_settings.y, read.a);
 }
 

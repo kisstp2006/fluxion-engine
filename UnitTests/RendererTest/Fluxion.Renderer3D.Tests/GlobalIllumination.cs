@@ -66,6 +66,7 @@ static class GlobalIllumination
         Sunlit(graphics, files, path, folder, check, 0);
         Building(graphics, files, path, folder, check);
         ManyLamps(graphics, files, path, folder, check);
+        SunlitMirrors(graphics, files, path, folder, check);
         IdleProbes(graphics, files, path, check);
     }
 
@@ -381,6 +382,24 @@ static class GlobalIllumination
                 $"{what}: no light leaks in ({mean:0.000} nits on average, {middle:0.000} on the far wall, {edges:0.000} at the brightest edges)");
             else Console.WriteLine($"  {what}: {mean:0.0} nits on average with the ambient light alone");
         }
+    }
+
+    /// <summary>The room under the sun with a half rough metal floor and skirting, seen from its far end: the rays that
+    /// begin in a corner, where the field is no finer than the skirting is thick, bring none of the light outside in.</summary>
+    private static void SunlitMirrors(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        const float roughness = 0.4f, height = 0.12f, depth = 0.05f;
+        static Handle<Material> Metal(Stage stage) => stage.Resources.Add("half rough metal", new Material { Name = "half rough metal", Color = Vector4.One, Metallic = 1, Roughness = roughness });
+        using var stage = Room(graphics, files, path, true, SkyNits, WallThickness, floorLook: Metal);
+        stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = DarkAndBright.Facing(new Vector3(0.3f, -0.8f, -0.4f)) }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
+        stage.Place(stage.Mesh("end skirting", Mesh3D.Box(new Vector3(RoomWidth, height, depth), Metal(stage))), new Vector3(0, height / 2, (depth - RoomDepth) / 2));
+        stage.Place(stage.Mesh("side skirting", Mesh3D.Box(new Vector3(depth, height, RoomDepth), Metal(stage))), new Vector3((RoomWidth - depth) / 2, height / 2, 0));
+        var corner = new Vector3(RoomWidth / 2, 0, -RoomDepth / 2);
+        Look(stage, new Vector3(-RoomWidth / 2 + 0.5f, 1.6f, RoomDepth / 2 - 0.5f), corner);
+        Measure(stage, corner + new Vector3(-depth, height / 2, depth), out var picture, folder, "gi-sunlit-mirrors");
+        var (mean, edges) = (Mean(stage, picture), Percentile(stage, picture, 0.99f));
+        check(Limit.Below(mean, LeakNits) && Limit.Below(edges, LeakNits * 4),
+            $"{graphics.Device.Backend} {path}, a closed room with a metal floor and skirting under the sun: no light leaks into what they reflect ({mean:0.000} nits on average, {edges:0.000} at the brightest edges)");
     }
 
     /// <summary>The lamp's room and the sun's, their walls lightmapped: the lightmap baked through the field and the

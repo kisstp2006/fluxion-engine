@@ -20,10 +20,13 @@ static class JournalTests
         LeavesOutATornLine(folder.Make("torn"));
         KeepsApart(folder.Make("apart"));
         GoesOnWithoutTheDisk(folder.Make("full"));
+        NobodyWaitsForTheDisk(folder.Make("beside"));
+        TellsOfALongTextNotKept(folder.Make("too long"));
         TriesOnceMoreAtTheEnd(folder.Make("end"));
         WritesBeforeOthersHear(folder.Make("others"));
         KeepsADamagedJournal(folder.Make("damaged"));
         BringsBackKeys(folder.Make("keys"));
+        GoesWithItsFile(folder.Make("moved"));
         LongTextTests.KeepsAJournal(folder.Make("long"));
     }
 
@@ -69,6 +72,29 @@ static class JournalTests
         Expect.SameBytes(restored.ToBytes(), file.ToBytes(), $"{scene.Name}: undone as far as the journal goes");
         lost.Discard();
         Expect.Equal(Directory.GetFiles(folder).Length, 0, "nothing is left of a journal thrown away");
+    }
+
+    /// <summary>The scene's file is moved in the middle of the work, and once more.</summary>
+    private static void GoesWithItsFile(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(ByHand), Path.Combine(folder, "before.json"));
+        var some = new SomeSteps(file);
+        byte[] beforeLast;
+        var last = Path.Combine(folder, "last.json");
+        using (SceneJournal.Begin(folder, file))
+        {
+            some.DoOne();
+            file.MovedTo(Path.Combine(folder, "between.json"));
+            beforeLast = file.ToBytes();
+            some.DoOne();
+            file.MovedTo(last);
+        }
+        var lost = SceneJournal.Find(folder).Single();
+        Expect.True(lost.Steps == 2 && lost.ScenePath == last, $"{lost} is found where the file went");
+        Expect.True(lost.Restore() is var restored && restored.Name == last, "it goes on there");
+        Expect.SameBytes(restored.ToBytes(), file.ToBytes(), "with all of the work");
+        Expect.SameBytes(lost.Restore(withoutLast: true).ToBytes(), beforeLast, "the last step is what the person did last, and not the move");
+        lost.Discard();
     }
 
     private static void BringsBackAfterAKill(string folder)
@@ -147,6 +173,47 @@ static class JournalTests
         lost.Discard();
         SceneJournal.Begin(folder, first).Dispose();
         Expect.Equal(Directory.GetFiles(folder).Length, 0, "a journal without a step leaves nothing");
+    }
+
+    /// <summary>The text of a long scene is written beside the edits, and that it could not be is told with the next step.</summary>
+    private static void TellsOfALongTextNotKept(string folder)
+    {
+        const int Things = 20_000;
+        var text = string.Join(",\n", Enumerable.Range(0, Things).Select(number => $"{{ \"uuid\": \"{new Guid(number + 1, 0, 0, new byte[8])}\", \"name\": \"{number}\" }}"));
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes($"{{ \"fluxion_scene\": 3, \"entities\": [\n{text}\n] }}"), "long.json");
+        // No thread is free to write it before its place is taken.
+        ThreadPool.GetMaxThreads(out var threads, out var others);
+        ThreadPool.SetMaxThreads(Environment.ProcessorCount, others);
+        using var isTaken = new ManualResetEventSlim();
+        for (var each = 0; each < Environment.ProcessorCount; each++) ThreadPool.QueueUserWorkItem(_ => isTaken.Wait());
+        using var journal = SceneJournal.Begin(folder, file);
+        using (File.Create(Path.ChangeExtension(Directory.GetFiles(folder).Single(), SceneJournal.OpenedExtension)))
+        {
+            isTaken.Set();
+            ThreadPool.SetMaxThreads(threads, others);
+            const int Longest = 5000, Again = 10;
+            for (var waited = 0; journal.Fault is null && waited < Longest; waited += Again) Thread.Sleep(Again);
+        }
+        Expect.True(journal.Fault is not null && !journal.IsWhole && journal.IsOfNoUse, "the journal says that it does not have the text");
+    }
+
+    /// <summary>What was written is there for who reads it at once, also of a program that is killed; and once the disk has it, the journal says so.</summary>
+    private static void NobodyWaitsForTheDisk(string folder)
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(Plain), "beside.json");
+        using var journal = SceneJournal.Begin(folder, file);
+        var path = Directory.GetFiles(folder, "*.journal").Single();
+        const int Steps = 50;
+        for (var step = 1; step <= Steps; step++)
+        {
+            Rename(file, $"name {step}");
+            using var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var bytes = new byte[other.Length];
+            other.ReadExactly(bytes);
+            Expect.Equal(bytes.Count(letter => letter == '\n'), step + 1, "the step is in the file as soon as it is done");
+        }
+        journal.WaitForDisk();
+        Expect.True(journal.IsWhole, "and on the disk a moment later");
     }
 
     private static void GoesOnWithoutTheDisk(string folder)
@@ -249,7 +316,7 @@ static class JournalTests
         using (SceneJournal.Begin(folder, file))
         {
             using var edit = file.Edit("another ball");
-            edit.Delete(new(Ball));
+            edit.Delete(new Guid(Ball));
             edit.Add($$"""{ "uuid": "{{Ball}}", "name": "Other" }""", null, null);
             edit.Commit();
         }

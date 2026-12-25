@@ -47,6 +47,24 @@ internal sealed class XmlFileText
         return [.. Bytes.AsSpan(0, _start), .. Encoding.UTF8.GetBytes(changed)];
     }
 
+    /// <summary>The file without elements of it, each with its line where it has that to itself.</summary>
+    public byte[] Without(IEnumerable<XElement> elements)
+    {
+        var changed = _text;
+        foreach (var element in elements.OrderByDescending(OffsetOf))
+        {
+            // Before the "<", which is before the name.
+            var (start, end) = (OffsetOf(element) - 1, EndOf(element));
+            var (before, after) = (start, end);
+            while (before > 0 && changed[before - 1] is ' ' or '\t') before--;
+            while (after < changed.Length && changed[after] is ' ' or '\t') after++;
+            if (before > 0 && changed[before - 1] is '\n' or '\r' && changed.AsSpan(after).IndexOfAny('\r', '\n') == 0)
+                (start, end) = (before, after + (changed.AsSpan(after).StartsWith("\r\n") ? 2 : 1));
+            changed = changed.Remove(start, end - start);
+        }
+        return [.. Bytes.AsSpan(0, _start), .. Encoding.UTF8.GetBytes(changed)];
+    }
+
     /// <summary>The file is the old one or the new one, whatever happens meanwhile.</summary>
     public static void Replace(string file, byte[] bytes)
     {
@@ -65,6 +83,23 @@ internal sealed class XmlFileText
             if (quote is null && _text[at] is '"' or '\'') quote = _text[at];
             else if (_text[at] == quote) quote = null;
         }
+    }
+
+    /// <summary>Behind all of an element.</summary>
+    private int EndOf(XElement element)
+    {
+        var end = EndOfTag(element) + 1;
+        if (_text[end - 2] == '/') return end;
+        // The last of what is in it tells from where the end tag is to be looked for: a comment may have one too.
+        foreach (var node in element.Nodes())
+            end = node switch
+            {
+                XElement inner => EndOf(inner),
+                XComment comment => _text.IndexOf("-->", OffsetOf(comment), StringComparison.Ordinal) + 3,
+                XCData data => _text.IndexOf("]]>", OffsetOf(data), StringComparison.Ordinal) + 3,
+                _ => end,
+            };
+        return _text.IndexOf('>', _text.IndexOf("</", end, StringComparison.Ordinal)) + 1;
     }
 
     private string IndentOf(XElement element)

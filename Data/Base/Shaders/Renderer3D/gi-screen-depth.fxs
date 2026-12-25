@@ -92,7 +92,7 @@ compute(8, 8) {
             float along = chosen_along(p);
             vec2 uv = screen_uv(vec2(at));
             vec3 middle_ray = screen_corner_ray + screen_across_ray * uv.x + screen_down_ray * uv.y;
-            vec3 n = screen_normal(folded);
+            vec3 n = normal_of_flat(folded);
             float crossing = dot(middle_ray, n);
             if (abs(crossing) > least_crossing * length(middle_ray)) {
                 along = clamp(dot(p - eye_place.xyz, n) / crossing, along * (1.0 - most_shift), along * (1.0 + most_shift));

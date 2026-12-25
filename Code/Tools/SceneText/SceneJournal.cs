@@ -3,12 +3,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace Fluxion.SceneText;
 
 /// <summary>Writes each finished step of a scene to the disk before the edit's commit returns (the first ones of a very long
 /// scene, whose text is written beside it, a moment later), so that work not saved
-/// yet outlives a crash. The text the scene had when the journal began lies beside it: the work can be brought back
+/// yet outlives a crash. Nobody waits until the disk itself has it, for which a busy one takes seconds: that goes on beside the edit. The text the scene had when the journal began lies beside it: the work can be brought back
 /// even when the scene was changed meanwhile.</summary>
 /// <remarks>The journal's file is held open while it is written, and only its own program can: one that is held is
 /// somebody's work in progress, and is not found as lost.</remarks>
@@ -21,6 +22,7 @@ public sealed class SceneJournal : IDisposable
 
     private readonly SceneFile _file;
     private readonly string _path;
+    private readonly SafeFileHandle _handle;
     private readonly FileStream _stream;
     /// <summary>The lines the disk did not take, which are tried again with the next.</summary>
     private readonly List<byte[]> _waiting = [];
@@ -31,26 +33,58 @@ public sealed class SceneJournal : IDisposable
     private Task _opening = Task.CompletedTask;
     /// <summary>What the edit and the opening beside it both write.</summary>
     private readonly Lock _gate = new();
-    private bool _isOpen;
+    private bool _isOpen, _isOpenedOnDisk;
+    /// <summary>Has the disk take what was written, one time behind the other.</summary>
+    private Task _flushing = Task.CompletedTask;
+    private bool _isFlushWanted;
+    private IOException? _writeFault, _flushFault;
 
-    private SceneJournal(SceneFile file, string path, FileStream stream) => (_file, _path, _stream) = (file, path, stream);
+    private SceneJournal(SceneFile file, string path, SafeFileHandle handle)
+    {
+        (_file, _path, _handle) = (file, path, handle);
+        // Nothing is kept back in a buffer.
+        _stream = new(handle, FileAccess.Write, bufferSize: 0, isAsync: true);
+    }
 
     /// <summary>Why the last step could not be written, such as a full disk; null when all are. The work goes on without,
     /// and the person should be told.</summary>
-    public IOException? Fault { get; private set; }
+    public IOException? Fault
+    {
+        get { lock (_gate) return _writeFault ?? _flushFault; }
+    }
+
+    /// <summary>Whether all it needs to give the work back is on the disk: the text it began with, and every step since.</summary>
+    public bool IsWhole
+    {
+        get { lock (_gate) return _isOpen && _waiting.Count == 0 && _flushing.IsCompleted && Fault is null; }
+    }
+
+    /// <summary>Waits until the disk has the steps so far, or did not take them. For a very long text that is still being written it does not wait.</summary>
+    public void WaitForDisk()
+    {
+        Task flushing;
+        lock (_gate) flushing = _flushing;
+        flushing.GetAwaiter().GetResult();
+    }
+
+    /// <summary>The text it began with could not be written, so that nothing can be given back by it whatever comes: another one is to be begun.</summary>
+    public bool IsOfNoUse
+    {
+        get { lock (_gate) return !_isOpen && Fault is not null; }
+    }
 
     /// <summary>Begins to write down the steps of a scene. After a save the journal is closed and another begun.</summary>
     public static SceneJournal Begin(string folder, SceneFile file)
     {
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{Extension}");
-        // The journal's own file first, as holding it is what keeps others away. Nothing is kept back in a buffer.
-        var journal = new SceneJournal(file, path, new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, bufferSize: 0));
+        // The journal's own file first, as holding it is what keeps others away. Asynchronous, as a step could not be written else while the disk is taking the one before.
+        var journal = new SceneJournal(file, path, File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, FileOptions.Asynchronous));
         // The pieces of a text are never written to again, so they can be read on another thread.
         var pieces = file.Pieces;
         var header = new JournalHeader(Path.GetFullPath(file.Name), [], file.DiskHash);
         const long Much = 1 << 20;
-        if (pieces.Sum(piece => (long)piece.Length) >= Much) journal._opening = Task.Run(() => journal.WriteOpened(pieces, header));
+        if (pieces.Sum(piece => (long)piece.Length) >= Much) journal._opening = Task.Run(() => journal.TryWriteOpened(pieces, header));
         else
             try { journal.WriteOpened(pieces, header); }
             catch
@@ -59,7 +93,18 @@ public sealed class SceneJournal : IDisposable
                 throw;
             }
         file.Journaling += journal.Write;
+        file.Moving += journal.Note;
         return journal;
+    }
+
+    /// <summary>Nobody waits for it: that it could not be is told with the next step.</summary>
+    private void TryWriteOpened(IReadOnlyList<ReadOnlyMemory<byte>> pieces, JournalHeader header)
+    {
+        try { WriteOpened(pieces, header); }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
+        {
+            lock (_gate) _writeFault = AsFault(refused);
+        }
     }
 
     private void WriteOpened(IReadOnlyList<ReadOnlyMemory<byte>> pieces, JournalHeader header)
@@ -72,7 +117,6 @@ public sealed class SceneJournal : IDisposable
                 hash.AppendData(piece.Span);
                 beside.Write(piece.Span);
             }
-            beside.Flush(flushToDisk: true);
         }
         // Steps done meanwhile come behind the first line.
         lock (_gate)
@@ -88,13 +132,8 @@ public sealed class SceneJournal : IDisposable
     /// <returns>Whether it is there; where it is not, <see cref="Fault"/> says why.</returns>
     private bool HasOpened()
     {
-        try { _opening.GetAwaiter().GetResult(); }
-        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
-        {
-            Fault = refused as IOException ?? new IOException(refused.Message, refused);
-            return false;
-        }
-        return true;
+        _opening.GetAwaiter().GetResult();
+        return _isOpen;
     }
 
     /// <summary>Ends the journal: what is saved needs it no more, and what is not can be found again, unless
@@ -104,8 +143,11 @@ public sealed class SceneJournal : IDisposable
         if (_isClosed) return;
         _isClosed = true;
         _file.Journaling -= Write;
+        _file.Moving -= Note;
         // The disk may have room again by now.
-        if (HasOpened() && !saved && _waiting.Count > 0) WriteWaiting();
+        if (HasOpened() && !saved && _waiting.Count > 0)
+            lock (_gate) WriteWaiting();
+        _flushing.GetAwaiter().GetResult();
         _stream.Dispose();
         if (saved || !_hasSteps) Delete(_path);
     }
@@ -122,7 +164,12 @@ public sealed class SceneJournal : IDisposable
             if (Lines(path) is not var (lines, isDamaged)) continue;
             // One ended before its first step has nothing to give back. One that is damaged had more, and is not thrown away unasked.
             if (lines.Count <= 1 && !isDamaged) Delete(path);
-            else found.Add(new(path, lines.Count == 0 ? "" : HeaderOf(lines[0]).Scene, Math.Max(lines.Count - 1, 0), File.GetLastWriteTime(path)) { IsDamaged = isDamaged });
+            else
+            {
+                var moves = lines.Skip(1).Select(PlaceIn).OfType<string>().ToList();
+                var scene = moves.LastOrDefault() ?? (lines.Count == 0 ? "" : HeaderOf(lines[0]).Scene);
+                found.Add(new(path, scene, Math.Max(lines.Count - 1, 0) - moves.Count, File.GetLastWriteTime(path)) { IsDamaged = isDamaged });
+            }
         }
         return [.. found.OrderByDescending(work => work.Last)];
     }
@@ -137,8 +184,22 @@ public sealed class SceneJournal : IDisposable
         if (!SHA256.HashData(opened).AsSpan().SequenceEqual(header.Opened)) throw new InvalidDataException($"{OpenedPath(path)} is not the text {path} began with");
         var file = SceneFile.Read(opened, header.Scene);
         file.DiskHash = header.OnDisk;
-        foreach (var line in lines.Skip(1).SkipLast(withoutLast ? 1 : 0)) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
+        if (lines.Skip(1).Select(PlaceIn).OfType<string>().LastOrDefault() is { } moved) file.MovedTo(moved);
+        foreach (var line in lines.Skip(1).Where(line => PlaceIn(line) is null).SkipLast(withoutLast ? 1 : 0)) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
         return file;
+    }
+
+    /// <summary>Notes behind the last whole line of a journal that no program holds where the scene's file is by now.</summary>
+    internal static void NoteMove(string path, string movedTo)
+    {
+        // Behind a damaged line nothing is read, and what is there may be of worth to somebody.
+        if (Lines(path) is not var (lines, isDamaged) || isDamaged || lines.Count == 0) return;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+        var end = lines.Sum(line => (long)LineOf(line).Length);
+        stream.SetLength(end);
+        stream.Position = end;
+        stream.Write(LineOf(JsonSerializer.SerializeToUtf8Bytes(new JournalMove(Path.GetFullPath(movedTo)), JournalJson.Default.JournalMove)));
+        stream.Flush(flushToDisk: true);
     }
 
     internal static void Delete(string path)
@@ -164,6 +225,11 @@ public sealed class SceneJournal : IDisposable
         Write(JsonSerializer.SerializeToUtf8Bytes(line, JournalJson.Default.JournalStep));
     }
 
+    private void Note(string path) => Write(JsonSerializer.SerializeToUtf8Bytes(new JournalMove(Path.GetFullPath(path)), JournalJson.Default.JournalMove));
+
+    /// <summary>Where the scene's file went by this line; null for one that is a step.</summary>
+    private static string? PlaceIn(byte[] line) => line.AsSpan().StartsWith("{\"MovedTo\""u8) ? JsonSerializer.Deserialize(line, JournalJson.Default.JournalMove)!.MovedTo : null;
+
     /// <summary>Writes a line behind its checksum.</summary>
     private void Write(byte[] json)
     {
@@ -177,7 +243,7 @@ public sealed class SceneJournal : IDisposable
 
     private static byte[] LineOf(byte[] json) => [.. Encoding.ASCII.GetBytes(ChecksumOf(json)), (byte)' ', .. json, (byte)'\n'];
 
-    /// <summary>Writes what is not on the disk yet. After a failure the half that was written is written over.</summary>
+    /// <summary>Writes what is not in the file yet, and has the disk take it. After a failure the half that was written is written over.</summary>
     private void WriteWaiting()
     {
         try
@@ -188,15 +254,43 @@ public sealed class SceneJournal : IDisposable
                 _stream.SetLength(_end);
             }
             foreach (var line in _waiting) _stream.Write(line);
-            _stream.Flush(flushToDisk: true);
-            (_end, Fault) = (_stream.Position, null);
+            (_end, _writeFault) = (_stream.Position, null);
             _waiting.Clear();
+            FlushLater();
         }
         catch (IOException fault)
         {
-            Fault = fault;
+            _writeFault = fault;
         }
     }
+
+    private void FlushLater()
+    {
+        // One that has not begun yet takes this along.
+        if (_isFlushWanted) return;
+        _isFlushWanted = true;
+        _flushing = _flushing.ContinueWith(_ => Flush(), TaskScheduler.Default);
+    }
+
+    private void Flush()
+    {
+        lock (_gate) _isFlushWanted = false;
+        IOException? fault = null;
+        try
+        {
+            if (!_isOpenedOnDisk)
+            {
+                using var beside = File.OpenHandle(OpenedPath(_path), FileMode.Open, FileAccess.Write);
+                RandomAccess.FlushToDisk(beside);
+                _isOpenedOnDisk = true;
+            }
+            RandomAccess.FlushToDisk(_handle);
+        }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException) { fault = AsFault(refused); }
+        lock (_gate) _flushFault = fault;
+    }
+
+    private static IOException AsFault(Exception refused) => refused as IOException ?? new IOException(refused.Message, refused);
 
     /// <summary>The whole lines of a journal up to the first that is torn or damaged, without their checksums; null when a
     /// program holds it or it is gone. Only the last line can be torn, by the end of its program: it is damaged when
@@ -270,6 +364,9 @@ public sealed record LostWork(string Journal, string ScenePath, int Steps, DateT
     public SceneFile Restore(bool withoutLast = false) => SceneJournal.Restore(Journal, withoutLast);
 
     public void Discard() => SceneJournal.Delete(Journal);
+
+    /// <summary>The scene's file is at another path by now, where this work is to be found with it.</summary>
+    public void MovedTo(string path) => SceneJournal.NoteMove(Journal, path);
 }
 
 /// <summary>A journal's first line: the scene's path, the hash of the text beside the journal, and that of the scene's
@@ -277,6 +374,9 @@ public sealed record LostWork(string Journal, string ScenePath, int Steps, DateT
 internal sealed record JournalHeader(string Scene, byte[] Opened, byte[] OnDisk);
 
 internal sealed record JournalStep(SceneStepKind Kind, string Name, JournalList[] Lists, JournalText[] Texts);
+
+/// <summary>The scene's file was moved while there was work in it that is not saved.</summary>
+internal sealed record JournalMove(string MovedTo);
 
 /// <summary>An entity that came, went or moved. Only one that came needs its text.</summary>
 internal sealed record JournalList(int From, int To, byte[]? Text);
@@ -286,5 +386,5 @@ internal sealed record JournalText(int Entity, int Place, int Length, byte[] Tex
 
 /// <summary>The bytes of a cut may be half a letter, so they are written in base 64, as the serializer writes bytes.</summary>
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(JournalHeader)), JsonSerializable(typeof(JournalStep))]
+[JsonSerializable(typeof(JournalHeader)), JsonSerializable(typeof(JournalStep)), JsonSerializable(typeof(JournalMove))]
 internal sealed partial class JournalJson : JsonSerializerContext;

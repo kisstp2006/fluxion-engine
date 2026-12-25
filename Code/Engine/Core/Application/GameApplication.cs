@@ -348,6 +348,7 @@ public class GameApplication : IDisposable
             return;
         const int WaitMilliseconds = 100;
         _diagnostics.Fatal = failure;
+        Try("The pointer stays locked", () => window.CursorMode = CursorMode.Normal);
         try
         {
             for (var open = true; open;)
@@ -677,6 +678,7 @@ public class GameApplication : IDisposable
             State?.WorldIfActive?.Time.StepOnce();
             State?.Update();
         }
+        HoldPointer();
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         // A minimised window is not drawn into, though a headset still shows the flat layers.
         var windowShown = Window?.IsIconified != true;
@@ -709,6 +711,21 @@ public class GameApplication : IDisposable
 
     /// <summary>A minimised game that runs on takes a frame for each fixed step.</summary>
     private long MinimizedFrameTicks => (long)((State?.WorldIfActive?.Time.FixedDelta ?? FrameTime.DefaultFixedDelta) * System.Diagnostics.Stopwatch.Frequency);
+
+    private bool _holdsPointer;
+
+    /// <summary>Holds the pointer in the window, unseen, for as long as the game has it locked, and lets it go while the
+    /// game is held still. The window itself lets go of it while another program has the keyboard.</summary>
+    private void HoldPointer()
+    {
+        var holds = Input.Mouse.Locked && !IsHeld;
+        if (holds == _holdsPointer) return;
+        _holdsPointer = holds;
+        // The mode is set in a method of its own: a lambda here would take memory in each frame, also when nothing changes.
+        if (Window is { } window) SetCursorMode(window, holds ? CursorMode.Disabled : CursorMode.Normal);
+    }
+
+    private static void SetCursorMode(Window window, CursorMode mode) => Try("The pointer is not locked", () => window.CursorMode = mode);
 
     private static float Milliseconds(long from, long to) =>
         (float)System.Diagnostics.Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;

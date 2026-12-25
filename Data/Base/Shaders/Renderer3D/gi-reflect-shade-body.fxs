@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The screen's reflections the distance field followed on (gi-reflect-trace), shaded where they ended and put under
 // what the screen found: a ray that met a surface's front brings its light (gi-hit.fxs); one that met a back or ran
-// out of steps brings the probes' light there; one that met nothing brings the sky's, unless something is in its way
+// out of steps brings the probes' light round the surface it left; one that met nothing brings the sky's, unless something is in its way
 // farther than reflections go: then the probes' light that comes from ahead of it.
 // What the screen found keeps its share, the field's light the rest, and the texel is then wholly found. Included by
 // gi-reflect-shade.fxs and gi-reflect-shade-array.fxs once they have declared their pictures.
@@ -37,13 +37,19 @@ compute(8, 8) {
             vec4 texel = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy) + at, 0);
             vec3 p = screen_place(screen_uv(vec2(at)), texel.a);
             vec3 dir = ray.xyz;
-            vec3 origin = field_origin(p, screen_normal(texel.xy), dir);
+            vec3 origin = field_origin(p, normal_of_flat(texel.xy), dir);
             vec4 ended = reflection_rays[index * 2u + 1u];
             vec3 end = origin + dir * ended.x;
             vec3 radiance = vec3(0.0);
-            // Where the probes' light is taken and how much of it: whole where nothing was met or at a back, as a surface's
-            // colour at a front. It is read once below, for however the ray ended.
-            vec3 facing = -dir;
+            // Where the probes' light is taken, on what surface seen from where, toward what way, and how much of it. Begun
+            // as the light round the surface that reflects, the way the ray goes: what a ray counts for that says nothing
+            // of what is there, for beginning in something or coming out at a surface's back. Where such a ray ended may
+            // be in a wall or past it, whose probes would bring the light outside in. It is read once below, for
+            // however the ray ended.
+            vec3 place = p;
+            vec3 placed_n = normal_of_flat(texel.xy);
+            vec3 to_viewer = eye_place.xyz - p;
+            vec3 facing = dir;
             vec3 probes_share = vec3(1.0);
             vec4 without_probes = vec4(ambient.rgb, 1.0);
             float voxel = gi_read_in_the_open;
@@ -55,7 +61,9 @@ compute(8, 8) {
                     radiance = sky_reached(origin, dir, texel.b);
                 }
             } else if (met_nothing) {
-                facing = dir;
+                place = end;
+                placed_n = dir;
+                to_viewer = -dir * ended.x;
             } else if (ended.w < 1.5) {
                 int cascade = int(ended.z + 0.5);
                 voxel = gi_field_cascades[cascade].w;
@@ -67,18 +75,26 @@ compute(8, 8) {
                         // Of what glows and is asked for besides (gi-reflect-glow), the ray brings its share.
                         float alpha = texel.b * texel.b;
                         vec3 v = normalize(eye_place.xyz - p);
-                        float asked = alpha > reflect_mirror ? 1.0 - lobe_share(lobe_likely(screen_normal(texel.xy), v, dir, alpha)) : 0.0;
+                        float asked = alpha > reflect_mirror ? 1.0 - lobe_share(lobe_likely(normal_of_flat(texel.xy), v, dir, alpha)) : 0.0;
                         radiance = max(radiance - hit_emitted * asked, vec3(0.0));
                     }
+                    place = end;
+                    placed_n = n;
                     facing = n;
+                    to_viewer = -dir * ended.x;
                     probes_share = (gi_flags & gi_bounces) != 0u ? hit_colour : vec3(0.0);
                     without_probes = vec4(0.0);
                 }
+            } else if (ended.w < 2.5) {
+                // Inside something: what the surface rests against, as a beam against a wall, and what is seen of that is
+                // the side turned to the ray.
+                facing = -dir;
+                probes_share = hit_albedo(ended.y, p);
             }
             if (max(probes_share.r, max(probes_share.g, probes_share.b)) > 0.0) {
-                gi_probes_read(end, facing, voxel);
+                gi_probes_read(place, placed_n, voxel);
                 radiance = radiance + probes_share
-                    * gi_probe_light(end, facing, facing, -dir * ended.x, facing, without_probes, gi_least_seen_by_rays, false).rgb;
+                    * gi_probe_light(place, placed_n, facing, to_viewer, facing, without_probes, gi_least_seen_by_rays, false).rgb;
             }
             radiance = min(radiance / gi_settings.y, vec3(gi_settings.z));
             if (!(radiance.r + radiance.g + radiance.b >= 0.0)) {

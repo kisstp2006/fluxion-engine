@@ -13,8 +13,9 @@ public sealed class DiskCache
     private const string Extension = ".bin";
     private const string PartExtension = ".part";
 
-    /// <summary>How long a file no run reads or writes is kept, and how long one a process left half written.</summary>
-    private static readonly TimeSpan KeptUnused = TimeSpan.FromDays(30), PartLeft = TimeSpan.FromDays(1);
+    /// <summary>How long a file no run reads or writes is kept, how long one a process left half written, and how old a file's mark may be
+    /// when it is read before it gets another: a start reads hundreds of files, and to write to each of them would take longer.</summary>
+    private static readonly TimeSpan KeptUnused = TimeSpan.FromDays(30), PartLeft = TimeSpan.FromDays(1), MarkedAnew = TimeSpan.FromDays(1);
 
     private int _trimmed;
 
@@ -153,13 +154,14 @@ public sealed class DiskCache
         }
     }
 
-    /// <summary>Marks a file read as written now, so that <see cref="Trim"/> keeps it; one another process is
+    /// <summary>Marks a file read as written now, unless it was lately, so that <see cref="Trim"/> keeps it; one another process is
     /// replacing is new already.</summary>
     private static void MarkUsed(string path)
     {
         try
         {
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+            var now = DateTime.UtcNow;
+            if (now - File.GetLastWriteTimeUtc(path) >= MarkedAnew) File.SetLastWriteTimeUtc(path, now);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

@@ -117,9 +117,8 @@ public static class ProjectTemplate
             files[path] = output => output.Write(Encoding.UTF8.GetBytes(content.TrimEnd().ReplaceLineEndings("\n") + "\n"));
         }
 
-        foreach (var directory in (string[])["common", starter.Id])
+        foreach (var root in (string[])[Path.Combine(catalog.Templates, "common"), starter.Folder])
         {
-            var root = Path.Combine(catalog.Templates, directory);
             var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
             foreach (var source in Directory.EnumerateFiles(root, "*", options))
             {

@@ -42,6 +42,8 @@ uniform Lighting : 2 {
     // of the pixels from the darkest to the brightest, the share the meter begins at and the one it ends at (yz). How
     // many samples a pixel gathers the light under a surface by (w).
     vec4 clock;
+    // The frames in which neither the view nor anything that a reflection shows changed (x); unused.
+    vec4 rest;
     // The box decals binned with the lights: how many, the lights texture's row their records begin at, texels a tile
     // in their block of the tiles, and the row their order begins at (decals.fxs).
     vec4 decal_grid;

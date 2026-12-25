@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The normal a place on an octahedron folded flat is, each half in [-1, 1]: what folded (placing.fxs) made of it.
+
+vec3 normal_of_flat(vec2 flat_place) {
+    vec3 normal = vec3(flat_place, 1.0 - abs(flat_place.x) - abs(flat_place.y));
+    if (normal.z < 0.0) {
+        normal = vec3((vec2(1.0) - abs(normal.yx)) * vec2(normal.x >= 0.0 ? 1.0 : -1.0, normal.y >= 0.0 ? 1.0 : -1.0), normal.z);
+    }
+    return normalize(normal);
+}

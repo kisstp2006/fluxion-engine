@@ -233,9 +233,7 @@ public sealed partial class SceneWriter
     private (SceneComponent? Component, bool Disabled) Describe(ushort id)
     {
         if (_byId.TryGetValue(id, out var known)) return known;
-        var info = World.Entities.InfoOf(id);
-        var named = info.Disabled ? World.Entities.InfoOf(info.Other).Name : info.Name;
-        return _byId[id] = (SceneComponents.Named(named), info.Disabled);
+        return _byId[id] = SceneComponents.Of(World.Entities, id);
     }
 
     // ---- What the generated code writes with ----------------------------------------------------

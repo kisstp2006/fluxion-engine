@@ -64,6 +64,8 @@ static class PicturesReadAgain
         var saved = Encoding.UTF8.GetString(Scene.Save(scene, new SceneSaveOptions { Resources = resources }));
         check(!saved.Contains("nearest") && !saved.Contains("mirror") && saved.Contains("linear") && saved.Contains("repeat"), "a scene does not say again what the import says: " + saved);
 
+        OnePictureOnce(service, id, usual, graphics, check);
+
         // Changed on the disk: the same id shows it.
         var world = new GameWorld(new Fluxion.Core.Time.FrameTime(1f / 60));
         world.ModuleOrAdd<Scene2D>().ClearColor = Color.Blue;
@@ -168,6 +170,39 @@ static class PicturesReadAgain
         finally
         {
             graphics.Device.Destroy(picture);
+        }
+    }
+
+    /// <summary>A picture asked for with and without its usual reading named is one on the card and one draw, and what the game paints
+    /// is seen by those alone who loaded it so.</summary>
+    private static void OnePictureOnce(Graphics2D service, AssetId id, TextureId usual, GraphicsDevice graphics, Action<bool, string> check)
+    {
+        const int Sprites = 10;
+        var textures = service.Textures;
+        var named = textures.Load(id, TextureFilter.Nearest, TextureWrap.Mirror);
+        check(textures.TextureOf(named) == textures.TextureOf(usual) && textures.ReadingOf(named) == textures.ReadingOf(usual), "a picture is on the graphics card once, however it is asked for");
+        var world = new GameWorld(new Fluxion.Core.Time.FrameTime(1f / 60));
+        world.ModuleOrAdd<Scene2D>();
+        for (var at = 0; at < Sprites; at++) world.Spawn(Transform2D.At(at, at), new Sprite2D { Texture = at % 2 == 0 ? usual : named, Width = 4, Height = 4, SortOrder = at });
+        var target = graphics.CreatePicture(Width, Height, "drawn as one");
+        int Draws()
+        {
+            service.Renderer!.Render(world, View2D.Screen(Width, Height), new RenderTarget(default, target, Width, Height, Color4.Black));
+            return (int)service.Renderer.Stats.DrawCalls;
+        }
+        try
+        {
+            check(Draws() == 1, $"and all that show it are one draw: {Draws()}");
+            textures.Release(named);
+            check(!textures.TextureOf(usual).IsNone && Draws() > 0, "it stays while one of them holds it");
+            named = textures.Load(id, TextureFilter.Nearest, TextureWrap.Mirror);
+            textures.Write(named, new byte[Side * Side * 4]);
+            check(textures.TextureOf(named) != textures.TextureOf(usual), "what the game paints is seen by those alone who loaded it so");
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+            textures.Release(named);
         }
     }
 

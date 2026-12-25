@@ -12,7 +12,7 @@ static class ReadTests
         foreach (var (name, bytes) in scenes)
         {
             var file = SceneFile.Read([.. bytes], name);
-            foreach (var entity in file.Entities) Expect.True(file.Find(entity.Key) == entity && entity.Parts.All(part => entity.Json(part) is not null), $"{name}: an entity is found by its key");
+            foreach (var entity in file.Entities) Expect.True(file.Find(entity.Key) == entity && entity.Parts.All(part => entity.Json(part) is not null && entity.Has(part)) && !entity.Has("no such part"), $"{name}: an entity is found by its key");
             Expect.SameBytes(file.ToBytes(), bytes, name);
         }
         LooksInside();

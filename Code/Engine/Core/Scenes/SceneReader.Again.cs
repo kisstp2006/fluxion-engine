@@ -20,24 +20,24 @@ public sealed partial class SceneReader
     /// <summary>See <see cref="Scene.Follow"/>.</summary>
     internal static unsafe List<string>? Follow(GameWorld world, EntityId entity, ReadOnlySpan<byte> before, ReadOnlySpan<byte> now, SceneLoadOptions options, int index)
     {
-        using var was = before.IsEmpty ? null : JsonDocument.Parse(before.ToArray(), HandWrittenJson.Document);
-        using var parsed = JsonDocument.Parse(now.ToArray(), HandWrittenJson.Document);
-        var isInstance = parsed.RootElement.TryGetProperty(Scene.InstanceKey, out _);
+        var was = before.IsEmpty ? null : MembersOf(before, []);
+        var given = MembersOf(now, was ?? []);
+        var isInstance = given.Exists(member => member.Name == Scene.InstanceKey);
         var changed = new List<string>();
         var gone = new List<string>();
-        if (was is not null)
-            foreach (var member in was.RootElement.EnumerateObject())
-                if (!parsed.RootElement.TryGetProperty(member.Name, out _)) gone.Add(member.Name);
-        foreach (var member in parsed.RootElement.EnumerateObject())
+        foreach (var member in was ?? [])
+            if (!given.Exists(other => other.Name == member.Name)) gone.Add(member.Name);
+        foreach (var member in given)
         {
-            JsonElement old = default;
-            var had = was is not null && was.RootElement.TryGetProperty(member.Name, out old);
-            if (had && JsonMarshal.GetRawUtf8Value(old).SequenceEqual(JsonMarshal.GetRawUtf8Value(member.Value))) continue;
+            // Of a key written twice the last one counts.
+            var old = was?.FindLast(other => other.Name == member.Name) ?? default;
+            var had = old.Name is not null;
+            if (had && before[old.Value].SequenceEqual(now[member.Value])) continue;
             changed.Add(member.Name);
             if (member.Name is Scene.UuidKey or Scene.InstanceKey && was is not null) return null;
             // What an instance has otherwise than its own scene, inside it too, is done as the instance is made.
             if (isInstance && was is not null && member.Name is (Scene.ChangesKey or Scene.RemovedKey or Scene.RemovedGroupsKey)) return null;
-            if (had && !CanReadOver(member.Name, old, member.Value, isInstance)) return null;
+            if (had && !CanReadOver(member.Name, before[old.Value], now[member.Value], isInstance)) return null;
         }
         foreach (var name in gone)
             if (name is Scene.UuidKey or Scene.InstanceKey || isInstance && name is not Scene.ParentKey) return null;
@@ -50,6 +50,29 @@ public sealed partial class SceneReader
             reader.ReadChanged(entity, changed, isInstance);
         }
         return [.. changed, .. gone];
+    }
+
+    /// <summary>The keys of an entity's object and where their values stand, found without all that is in them being made out: a drag asks for it of each
+    /// picked thing in every frame.</summary>
+    /// <param name="others">Those of another text of it, whose names are taken again.</param>
+    private static List<(string Name, Range Value)> MembersOf(ReadOnlySpan<byte> entity, List<(string Name, Range Value)> others)
+    {
+        const int UsualMembers = 8;
+        var members = new List<(string, Range)>(UsualMembers);
+        var json = new Utf8JsonReader(entity, HandWrittenJson.Reader);
+        json.Read();
+        while (NextField(ref json))
+        {
+            var place = members.Count;
+            var name = place < others.Count && json.ValueTextEquals(others[place].Name) ? others[place].Name : json.GetString()!;
+            json.Read();
+            var start = (int)json.TokenStartIndex;
+            json.Skip();
+            members.Add((name, start..(int)json.BytesConsumed));
+        }
+        // Throws where anything but a comment follows.
+        json.Read();
+        return members;
     }
 
     /// <summary>See <see cref="Scene.FollowSome"/>. What is wrong in it is left to the whole reading, which says where it is.</summary>
@@ -68,7 +91,7 @@ public sealed partial class SceneReader
 
     /// <summary>Whether a key's new value read over the old one leaves what it would have made alone. On an instance what is no
     /// longer said would come from its own scene again, which is not known here.</summary>
-    private static bool CanReadOver(string name, JsonElement old, JsonElement now, bool isInstance)
+    private static bool CanReadOver(string name, ReadOnlySpan<byte> old, ReadOnlySpan<byte> now, bool isInstance)
     {
         if (name is Scene.ParentKey or Scene.NameKey or Scene.EnabledKey) return true;
         if (isInstance) return name is not (Scene.ScriptsKey or Scene.RemovedKey or Scene.GroupsKey) && SaysAll(old, now);
@@ -79,6 +102,13 @@ public sealed partial class SceneReader
     private static bool HasMembersBeside(SceneComponent component) => component.HasMembersBeside;
 
     /// <summary>Whether each field the old value gives is given by the new one too.</summary>
+    private static bool SaysAll(ReadOnlySpan<byte> old, ReadOnlySpan<byte> now)
+    {
+        using var was = JsonDocument.Parse(old.ToArray(), HandWrittenJson.Document);
+        using var given = JsonDocument.Parse(now.ToArray(), HandWrittenJson.Document);
+        return SaysAll(was.RootElement, given.RootElement);
+    }
+
     private static bool SaysAll(JsonElement old, JsonElement now)
     {
         if (old.ValueKind != JsonValueKind.Object) return true;

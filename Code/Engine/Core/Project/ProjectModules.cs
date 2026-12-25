@@ -29,14 +29,13 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
         var modules = catalog.Resolve(plugins);
         var files = new List<FileChange>();
 
-        var project = new XmlFileText(Path.Combine(folder, ProjectTemplate.PluginsProject));
-        // A game may name some of them itself.
-        var game = Path.Combine(folder, ProjectTemplate.GameProject);
-        var named = new[] { project.Root }.Concat(File.Exists(game) ? [new XmlFileText(game).Root] : []).Descendants(Reference)
-            .Select(reference => ((string?)reference.Attribute("Include") ?? "").Replace('\\', '/')).ToArray();
-        var lines = modules.Where(module => !named.Any(path => path.EndsWith(module.Project, StringComparison.OrdinalIgnoreCase)))
+        // A game of scenes and scripts alone has no C# projects. One that has them may name some of the plugins itself.
+        XmlFileText? Read(string name) => Path.Combine(folder, name) is var path && File.Exists(path) ? new(path) : null;
+        var project = Read(ProjectTemplate.PluginsProject);
+        var named = new[] { project, Read(ProjectTemplate.GameProject) }.OfType<XmlFileText>().SelectMany(file => file.Root.Descendants(Reference)).ToArray();
+        var lines = modules.Where(module => !named.Any(reference => IsOf(reference, module)))
             .Select(module => $"<{Reference} Include=\"$(FluxionEngine){SecurityElement.Escape(module.Project)}\" />").ToArray();
-        if (lines.Length > 0)
+        if (project is not null && lines.Length > 0)
         {
             var groups = project.Root.Elements("ItemGroup").Where(group => group.Attribute("Condition") is null).ToArray();
             var group = groups.FirstOrDefault(group => group.Elements(Reference).Any()) ?? groups.FirstOrDefault(group => !group.HasElements);
@@ -47,4 +46,28 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
             if (IdeFiles.WithProjects(folder, solution, catalog, modules) is { } change) files.Add(change);
         return new([.. modules.Select(module => module.Id)], files);
     }
+
+    /// <summary>What a project is to be without one plugin of the engine; nothing is written, and what is left keeps every byte. The solution goes on listing
+    /// what it lists, which does no harm.</summary>
+    /// <param name="enabled">The plugins that the game has.</param>
+    /// <returns>As <see cref="Plugins"/>, those that go: it and all that do not work without it.</returns>
+    /// <exception cref="ArgumentException">The engine has no such plugin.</exception>
+    /// <exception cref="InvalidDataException">A file of the project cannot be read.</exception>
+    public static ProjectModules Without(string folder, string plugin, IEnumerable<string> enabled, string? engineFolder = null)
+    {
+        folder = Path.GetFullPath(folder);
+        var catalog = new ProjectCatalog(engineFolder ?? IdeFiles.EngineOf(folder));
+        var leaving = catalog.NeededBy(plugin, enabled);
+        var files = new List<FileChange>();
+        foreach (var path in ((string[])[ProjectTemplate.PluginsProject, ProjectTemplate.GameProject]).Select(name => Path.Combine(folder, name)).Where(File.Exists))
+        {
+            var project = new XmlFileText(path);
+            var gone = project.Root.Descendants(Reference).Where(reference => leaving.Any(module => IsOf(reference, module))).ToArray();
+            if (gone.Length > 0) files.Add(new(path, project.Bytes, project.Without(gone)));
+        }
+        return new([.. leaving.Select(module => module.Id)], files);
+    }
+
+    private static bool IsOf(XElement reference, ProjectModule module) =>
+        ((string?)reference.Attribute("Include") ?? "").Replace('\\', '/').EndsWith(module.Project, StringComparison.OrdinalIgnoreCase);
 }

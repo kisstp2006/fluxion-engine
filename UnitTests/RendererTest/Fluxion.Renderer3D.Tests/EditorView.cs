@@ -228,6 +228,10 @@ static class EditorView
             foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudScale *= 2;
         });
         sky.Despawn();
+        MeshInstance3D shape = default;
+        foreach (var chunk in world.Entities.Query<MeshInstance3D>()) shape = chunk.Column<MeshInstance3D>(0)[0];
+        var further = world.Spawn(new Transform3D(), shape);
+        Noticed("one of its things went", further.Despawn);
         Noticed("another way to show it", () => view.DebugView = DebugView3D.Unlit);
         Noticed("being lit again", () => view.DebugView = DebugView3D.None);
         Noticed("settings given to its renderer", () => new RenderingSettings3D().ApplyTo(renderer));
@@ -405,6 +409,8 @@ static class EditorView
         var behind = world.Spawn(new Transform3D { Position = -view.Placed.Position, Scale = new Vector3(2) }, MeshInstance3D.Of(box));
         var ray = view.RayThrough(new Vector2(Width, Height) / 2, Width, Height)!.Value;
         var met = new List<Picked3D>();
+        var sorted = picker.Ready(world, ray.From, ray.Along);
+        check(sorted.Wait(TimeSpan.FromSeconds(10)) && picker.Ready(world, ray.From, ray.Along).IsCompleted, $"{path}: the meshes a ray could meet are sorted beside the game, and once");
         picker.PickAt(world, ray.From, ray.Along, met);
         check(met.Count == 2 && met[0].Distance < met[1].Distance && met[1].Entity == behind, $"{path}: a ray meets what it goes through, the nearest first");
         check(Vector3.Dot(met[0].Normal, ray.Along) < 0 && MathF.Abs(MathF.Max(MathF.Abs(met[0].Point.X), MathF.Max(MathF.Abs(met[0].Point.Y), MathF.Abs(met[0].Point.Z))) - 0.5f) < 0.01f,
@@ -417,6 +423,9 @@ static class EditorView
         check(picker.PickAt(nearest.Entity, ray.From, ray.Along) is { } alone && alone == nearest && picker.PickAt(nearest.Entity, ray.From, -ray.Along) is null, $"{path}: one thing asked alone is met where it is in the world, and no other is");
         check(view.PixelOf(Vector3.Zero, Width, Height) is { } middle && Vector2.Distance(middle, new Vector2(Width, Height) / 2) < 0.1f, $"{path}: a point of the world is found on the picture");
         var bounds = picker.BoundsOf(behind)!.Value.Upright;
+        var leaning = new Box3D(new(-1, 0, -3), new(2, 1, 0.5f), new() { Position = new(4, -5, 6), Rotation = Quaternion.CreateFromYawPitchRoll(0.7f, -1.1f, 2.3f), Scale = new(2, -0.5f, 3) });
+        var corners = Enumerable.Range(0, 8).Select(leaning.Corner).ToArray();
+        check(Vector3.Distance(leaning.Upright.Low, corners.Aggregate(Vector3.Min)) < 1e-4f && Vector3.Distance(leaning.Upright.High, corners.Aggregate(Vector3.Max)) < 1e-4f, "an upright box goes round the corners of a leaning one");
         check(Vector3.Distance(bounds.High - bounds.Low, new Vector3(2)) < 0.001f, $"{path}: a mesh's box is as large as it is placed");
 
         const int Many = 100_000, Row = 317;

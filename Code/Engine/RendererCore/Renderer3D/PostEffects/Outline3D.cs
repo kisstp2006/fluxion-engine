@@ -32,8 +32,11 @@ public sealed class Outline3D : IDisposable
     }
 
     private readonly record struct Shape(GpuBuffer Corners, GpuBuffer Indices, uint Count);
-    /// <summary>Those of one shape, by where each is on the picture.</summary>
+    /// <summary>Those of one shape, by where each is in the world.</summary>
     private readonly Dictionary<Shape, List<Matrix4x4>> _placed = [];
+    private Matrix4x4[] _onPicture = [];
+    /// <summary>What <see cref="_placed"/> was gathered from; null where a mesh was not there yet or went.</summary>
+    private (IReadOnlyList<Entity> Chosen, int Changes)? _gathered;
     private readonly HashSet<EntityId> _met = [];
 
     private readonly Device _device;
@@ -80,17 +83,22 @@ public sealed class Outline3D : IDisposable
 
     /// <summary>Draws the edge round the meshes of <paramref name="chosen"/> and of all that hangs from them, as
     /// <paramref name="camera"/> sees them, over <paramref name="target"/>. Hidden ones have none.</summary>
-    public void Draw(IReadOnlyList<Entity> chosen, ViewCamera3D camera, in RenderTarget target)
+    /// <param name="changes">Another number each time something in the world changed. With the number and the list of the last time only the
+    /// camera is another, and thousands of things are not looked at again; null where nobody counts.</param>
+    public void Draw(IReadOnlyList<Entity> chosen, ViewCamera3D camera, in RenderTarget target, int? changes = null)
     {
         ArgumentNullException.ThrowIfNull(chosen);
         ArgumentNullException.ThrowIfNull(camera);
-        foreach (var places in _placed.Values) places.Clear();
-        _met.Clear();
-        var seen = CameraView3D.From(camera.Lens, camera.Placed, target.Width, target.Height, 0).PlainViewProjection;
-        foreach (var entity in chosen) Gather(entity, seen);
+        if (changes is null || _gathered is not { } last || last.Chosen != chosen || last.Changes != changes)
+        {
+            foreach (var places in _placed.Values) places.Clear();
+            _met.Clear();
+            _gathered = (chosen, changes ?? 0);
+            foreach (var entity in chosen) Gather(entity);
+        }
         if (_placed.Values.All(places => places.Count == 0)) return;
         Fit(target.Width, target.Height);
-        Upload();
+        Upload(CameraView3D.From(camera.Lens, camera.Placed, target.Width, target.Height, 0).PlainViewProjection);
 
         _commands.Clear();
         _commands.BeginPass(new RenderTarget(default, _picture, _width, _height, new Color4(0, 0, 0, 0)).Pass());
@@ -117,21 +125,25 @@ public sealed class Outline3D : IDisposable
         _device.Submit(_commands);
     }
 
-    private void Gather(Entity entity, in Matrix4x4 seen)
+    private void Gather(Entity entity)
     {
         // One that is chosen itself and hangs from another chosen one is drawn once.
         if (!entity.IsAlive || !_met.Add(entity.Id)) return;
-        if (entity.TryGet<MeshInstance3D>(out var instance) && instance.Value.Visible && !instance.Value.Mesh.IsNone && _resources.Get(instance.Value.Mesh) is { Indices.Length: > 0 } mesh
-            && entity.TryGet<Transform3D>(out var local)
-            && entity.World.ModuleOrAdd<Transforms3D>().TryResolve(entity.Id, local.Value, entity.World.Time.Alpha, out var placed))
-            Place(ShapeOf(mesh), placed.Matrix * seen);
-        foreach (var child in entity.Children) Gather(child, seen);
+        if (entity.TryGet<MeshInstance3D>(out var instance) && instance.Value.Visible && !instance.Value.Mesh.IsNone)
+        {
+            var mesh = _resources.Get(instance.Value.Mesh);
+            if (mesh is null) _gathered = null;
+            else if (mesh.Indices.Length > 0 && entity.TryGet<Transform3D>(out var local)
+                && entity.World.ModuleOrAdd<Transforms3D>().TryResolve(entity.Id, local.Value, entity.World.Time.Alpha, out var placed))
+                Place(ShapeOf(mesh), placed.Matrix);
+        }
+        foreach (var child in entity.Children) Gather(child);
     }
 
-    private void Place(in Shape shape, in Matrix4x4 onPicture)
+    private void Place(in Shape shape, in Matrix4x4 inWorld)
     {
         if (!_placed.TryGetValue(shape, out var places)) _placed[shape] = places = [];
-        places.Add(onPicture);
+        places.Add(inWorld);
     }
 
     private Shape ShapeOf(Mesh3D mesh)
@@ -146,6 +158,7 @@ public sealed class Outline3D : IDisposable
     private void Forget(Mesh3D mesh)
     {
         mesh.LetGo -= Forget;
+        _gathered = null;
         if (!_shapes.Remove(mesh, out var shape)) return;
         _placed.Remove(shape);
         _device.Destroy(shape.Corners);
@@ -163,7 +176,7 @@ public sealed class Outline3D : IDisposable
         }, label: Label);
     }
 
-    private void Upload()
+    private void Upload(in Matrix4x4 seen)
     {
         var count = _placed.Values.Sum(places => places.Count);
         if (_room < count)
@@ -172,12 +185,11 @@ public sealed class Outline3D : IDisposable
             _device.Destroy(_places);
             _places = _device.CreateBuffer(BufferKind.Vertex, (nuint)(_room * PlaceBytes), true, Label);
         }
+        if (_onPicture.Length < count) _onPicture = new Matrix4x4[_room];
         var first = 0;
         foreach (var places in _placed.Values)
-        {
-            if (places.Count > 0) _device.UpdateBuffer<Matrix4x4>(_places, (nuint)(first * PlaceBytes), CollectionsMarshal.AsSpan(places));
-            first += places.Count;
-        }
+            foreach (ref readonly var place in CollectionsMarshal.AsSpan(places)) _onPicture[first++] = place * seen;
+        _device.UpdateBuffer<Matrix4x4>(_places, 0, _onPicture.AsSpan(0, count));
         var block = new EdgeBlock { Color = Color, Width = Math.Clamp(Width, 0, MostWidth) };
         _device.UpdateBuffer<EdgeBlock>(_edgeBlock, 0, new ReadOnlySpan<EdgeBlock>(in block));
     }

@@ -60,7 +60,7 @@ compute(8, 8) {
             screen_rays();
             vec2 uv = screen_uv(vec2(at));
             vec3 p = screen_place(uv, here_texel.a);
-            vec3 n = screen_normal(here_texel.xy);
+            vec3 n = normal_of_flat(here_texel.xy);
             vec3 v = normalize(eye_place.xyz - p);
             float radius = gi_screen_settings.x;
             float thickness = gi_screen_trace.y;
@@ -108,7 +108,7 @@ compute(8, 8) {
                                     uint newly = bits & ~hidden;
                                     if (newly != 0u) {
                                         vec2 then = screen_before_of(q) + texel_fetch(moved_before, there, 0).xy;
-                                        float facing = smoothstep(-0.1, 0.2, dot(screen_normal(there_texel.xy), -delta / apart));
+                                        float facing = smoothstep(-0.1, 0.2, dot(normal_of_flat(there_texel.xy), -delta / apart));
                                         if (screen_inside(then) && facing > 0.0) {
                                             vec4 before = sample_level(colour_before, then, spread * reach > 8.0 ? 1.0 : 0.0);
                                             // Beside what a headset's lens hid the colours are not whole: it brings none, as beyond the screen's edge.

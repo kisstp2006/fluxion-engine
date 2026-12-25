@@ -17,6 +17,9 @@ public sealed class SceneHistory
     /// <summary>The name of the step that is taken back next.</summary>
     public string? NextUndo => _undo.LastOrDefault()?.Name;
     public string? NextRedo => _redo.LastOrDefault()?.Name;
+    /// <summary>What stands for the edits of the two (<see cref="SceneStep.Edit"/>): two steps of one name are told apart by it.</summary>
+    public object? EditToUndo => _undo.LastOrDefault()?.Edit;
+    public object? EditToRedo => _redo.LastOrDefault()?.Edit;
     /// <summary>The steps that can be taken back, the oldest first.</summary>
     public IReadOnlyList<SceneStep> Done => _undo;
     /// <summary>Those that can be done again, the next one first.</summary>

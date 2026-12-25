@@ -316,23 +316,30 @@ static class SkyTests
             if (MathF.Abs(Luminance(cloudy, pixel) - Luminance(clear, pixel)) > Luminance(clear, pixel) * 0.25f) changed++;
         check(Limit.Above(changed, total / 20) && Limit.Below(changed, total * 19 / 20), $"{what}: clouds cover part of the sky ({changed * 100f / total:0}% of the picture differs from the clear sky's)");
 
-        // Still, once gathered: the next frame matches the last.
+        // Still, once gathered: each of the next frames matches the one before it, whichever way its rays are jittered.
+        const int FramesCompared = 8;
         using (var stage = Sky(graphics, files, path, 45, still))
         {
             stage.Camera.Get<Camera3D>().Value = stage.Lens with { Jitter = true };
             stage.Renderer.Output = Output3D.ScRgb;
             stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(forward) };
             var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "clouds");
-            var first = stage.DrawInto(texture, 40, 1);
-            var second = stage.DrawInto(texture, 1, 1);
-            graphics.Device.Destroy(texture);
-            var (difference, mean) = (0.0, 0.0);
-            for (var pixel = 0; pixel < total; pixel++)
+            var before = stage.DrawInto(texture, 40, 1);
+            var worst = 0.0;
+            for (var frame = 0; frame < FramesCompared; frame++)
             {
-                difference += MathF.Abs(Luminance(second, pixel) - Luminance(first, pixel));
-                mean += Luminance(first, pixel);
+                var after = stage.DrawInto(texture, 1, 1);
+                var (difference, mean) = (0.0, 0.0);
+                for (var pixel = 0; pixel < total; pixel++)
+                {
+                    difference += MathF.Abs(Luminance(after, pixel) - Luminance(before, pixel));
+                    mean += Luminance(before, pixel);
+                }
+                worst = Math.Max(worst, difference / mean);
+                before = after;
             }
-            check(Limit.Below(difference, mean * 0.03), $"{what}: the clouds hold still from frame to frame ({difference / mean * 100:0.0}% apart)");
+            graphics.Device.Destroy(texture);
+            check(Limit.Below(worst, 0.003), $"{what}: the clouds hold still from frame to frame ({worst * 100:0.00}% apart at the most)");
         }
 
         // Toward the sun the clouds' edges shine; away from it they are dull.
@@ -535,15 +542,17 @@ static class SkyTests
         {
             Furnish(stage);
             Body(stage, CelestialBody3D.Moon, 0.3f, 60, 0.009f).Add(new Shadow3D());
+            // The moon's cascades, and the one view that holds all of what is seen.
+            var moonViews = new Shadow3D().Cascades + 1;
             var probe = stage.World.Spawn(Transform3D.At(0, 1, 0), new ReflectionProbe3D { Shadows = false });
             stage.Draw(2);
-            check(stage.Renderer.Probes!.ShadowViews == 0 && stage.Renderer.ShadowStatistics.Views == 4,
-                $"{what}: the probe can skip shadows independently of the camera");
+            check(stage.Renderer.Probes!.ShadowViews == 0 && stage.Renderer.ShadowStatistics.Views == moonViews,
+                $"{what}: the probe can skip shadows independently of the camera (its shadow views {stage.Renderer.Probes.ShadowViews}, the camera's {stage.Renderer.ShadowStatistics.Views})");
             probe.Get<ReflectionProbe3D>().Value.Shadows = true;
             stage.Renderer.CaptureProbesAgain();
             stage.Draw(2);
-            check(stage.Renderer.Probes.ShadowViews == 4 && stage.Renderer.ShadowStatistics.Views == 4,
-                $"{what}: recapturing a probe honours its shadow setting");
+            check(stage.Renderer.Probes.ShadowViews == moonViews && stage.Renderer.ShadowStatistics.Views == moonViews,
+                $"{what}: recapturing a probe honours its shadow setting (its shadow views {stage.Renderer.Probes.ShadowViews}, the camera's {stage.Renderer.ShadowStatistics.Views})");
         }
 
         // A realtime probe takes a face a frame: the sky stands in until its six are in.

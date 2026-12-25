@@ -51,13 +51,13 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
         for (var depth = 0; ; depth++)
         {
             var name = names[depth];
-            var items = SceneSyntax.ItemsAt(text, start) ?? throw new ArgumentException($"{path}: {names[depth - 1]} is a single value, with nothing inside");
-            if (items.IndexOf(name) is >= 0 and var index)
+            if (SceneSyntax.TryFindItem(text, start, name, out var there))
             {
-                start = items.All[index].ValueStart;
-                if (depth == names.Length - 1) return Replace(text, start, items.All[index].ValueEnd, value);
+                start = there.ValueStart;
+                if (depth == names.Length - 1) return Replace(text, start, there.ValueEnd, value);
                 continue;
             }
+            var items = SceneSyntax.ItemsAt(text, start) ?? throw new ArgumentException($"{path}: {names[depth - 1]} is a single value, with nothing inside");
             if (items.IsList && name != $"{items.All.Count}") throw new ArgumentException($"{path}: the list has {items.All.Count} items, and no {name}");
             for (var inner = names.Length - 1; inner > depth; inner--)
             {
@@ -242,8 +242,8 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
     /// <summary>Gives a value's lines the indent of the place they come to, and the file's line breaks.</summary>
     public byte[] Fit(byte[] value, ReadOnlySpan<byte> indent)
     {
+        if (!value.Contains((byte)LineBreak)) return value;
         var lines = Encoding.UTF8.GetString(value).Split(LineBreak);
-        if (lines.Length == 1) return value;
         // The last line, which only closes the value, says how far in it stood where it came from.
         var from = lines[^1][..^lines[^1].TrimStart().Length];
         var fitted = new List<byte>(Encoding.UTF8.GetBytes(lines[0].TrimEnd(CarriageReturn)));
@@ -260,10 +260,10 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
     /// colour on four lines with a new red is one line changed.</summary>
     private byte[] Replace(byte[] text, int start, int end, byte[] value)
     {
-        if (SceneSyntax.Same(text.AsMemory(start..end), value)) return text;
+        if (text.AsSpan(start..end).SequenceEqual(value)) return text;
         var (old, given) = (SceneSyntax.ItemsAt(text, start), SceneSyntax.ItemsAt(value, 0));
         if (old is null || given is null || old.IsList != given.IsList || !IsNear(old, given))
-            return [.. text[..start], .. Fit(value, IndentAt(text, start)), .. text[end..]];
+            return SceneSyntax.Same(text.AsMemory(start..end), value) ? text : [.. text[..start], .. Fit(value, IndentAt(text, start)), .. text[end..]];
         // From the last, so that the places of those before stay right.
         for (var index = old.All.Count - 1; index >= 0; index--)
         {
@@ -283,6 +283,8 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
     /// <summary>Whether two objects or lists share something, and so little comes or goes that it is done one by one.</summary>
     private static bool IsNear(SceneItems old, SceneItems given)
     {
+        // Mostly the two have the very same.
+        if (old.All.Count > 0 && old.All.Count == given.All.Count && !old.All.Where((item, index) => item.Name != given.All[index].Name).Any()) return true;
         var names = old.All.Select(item => item.Name).ToHashSet();
         var shared = given.All.Count(item => names.Contains(item.Name));
         return shared > 0 && old.All.Count - shared + given.All.Count - shared <= MostItemsMoved;

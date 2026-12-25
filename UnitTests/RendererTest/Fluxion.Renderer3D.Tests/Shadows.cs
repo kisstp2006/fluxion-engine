@@ -45,6 +45,9 @@ static class Shadows
         ContactSeenLow(graphics, files, path, check);
         Moving(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
+        SeenClose(graphics, files, path, check);
+        FittedAfterTheFirst(graphics, files, path, check);
+        ComeIntoView(graphics, files, path, check);
         CutOut(graphics, files, path, check);
         foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Hard]) RoundBall(graphics, files, path, check, filter);
         RoundInShade(graphics, files, path, check);
@@ -384,7 +387,7 @@ static class Shadows
             stage.Draw(1);
         }
         var statistics = stage.Renderer.ShadowStatistics;
-        check(statistics.Views == 4 && statistics.StillKept > 0, $"{what}: four cascades drawn, {statistics.StillKept} meshlets of still casters kept");
+        check(statistics.Views is 4 or 5 && statistics.StillKept > 0, $"{what}: four cascades drawn, and one over all the sun shadows where they do not reach it, {statistics.StillKept} meshlets of still casters kept");
     }
 
     /// <summary>A lamp ten centimetres off a wall and a metre and a half from three small boxes on it, its light grazing the
@@ -581,6 +584,68 @@ static class Shadows
         var gone = stage.Draw(FirstFrames);
         var (shadowless, open) = (At(stage, gone, new Vector3(-1, 0, 1.5f)), At(stage, started, new Vector3(-1, 0, 1.5f)));
         check(Limit.AtLeast(shadowless, open * (1 - LitTolerance)), $"{path}, a still box told to cast no shadow: none left ({shadowless / open:P0} let through)");
+    }
+
+    /// <summary>A floor under a roof far above it, seen from so near that the sun's shadow is fitted to a small part of it:
+    /// the roof still shades it.</summary>
+    private static void SeenClose(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000, roofHeight = 4, eyeHeight = 0.25f;
+        using var stage = Lit(graphics, files, path, new Vector3(0, eyeHeight, 0.1f), Vector3.Zero, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+        Ground(stage);
+        var sun = Sun(stage, lux, Vector3.Normalize(new Vector3(-1, -1, 0)));
+        var open = At(stage, stage.Draw(FirstFrames), Vector3.Zero);
+        Box(stage, new Vector3(4, 0.2f, 4), new Vector3(roofHeight, roofHeight, 0), "roof");
+        sun.Add(new Shadow3D());
+        var picture = stage.Draw(StillFrames);
+        Capture(stage, path, "seen-close", picture);
+        var under = At(stage, picture, Vector3.Zero);
+        check(Limit.AtMost(under, open * Shadowed), $"{path}, a floor seen from {eyeHeight} m: the roof {roofHeight} m over it shades it ({under / open:P0} let through)");
+    }
+
+    /// <summary>A board filling the view, as a door is before it opens, taken away: what comes into view behind it is in
+    /// the sun's shadow from its first frame on, before the shadows are fitted to how far is seen.</summary>
+    private static void ComeIntoView(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000;
+        const int framesAfter = 12;
+        using var stage = Lit(graphics, files, path, SunCamera, SunTarget, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+        Ground(stage);
+        var sun = Sun(stage, lux, Vector3.Normalize(new Vector3(-1, -1, 0)));
+        var open = At(stage, stage.Draw(FirstFrames), SunTarget);
+        sun.Add(new Shadow3D());
+        Box(stage, new Vector3(1.5f, 0.1f, 1.5f), new Vector3(1.2f, 2, 0), "roof");
+        var board = Box(stage, new Vector3(4, 0.02f, 4), Vector3.Lerp(SunCamera, SunTarget, 0.1f), "board");
+        stage.Draw(StillFrames);
+        board.Get<Transform3D>().Value = Transform3D.At(0, -5, 0);
+        var most = 0f;
+        for (var frame = 0; frame < framesAfter; frame++)
+        {
+            var picture = stage.Draw(1);
+            if (frame == 0) Capture(stage, path, "come-into-view", picture);
+            most = MathF.Max(most, At(stage, picture, SunTarget));
+        }
+        check(Limit.AtMost(most, open * Shadowed), $"{path}, a board taken from before the camera: what is behind it is in shadow from the first frame on ({most / open:P0} let through at most)");
+    }
+
+    /// <summary>A sun that was there from the first frame on, of which nobody knew yet how far the camera sees, has shadows as sharp as one
+    /// that comes once that is known: also where the camera sees nearly as far as the sun shadows.</summary>
+    private static void FittedAfterTheFirst(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000, wall = 15.5f, nearer = 8, reach = 25;
+        using var stage = Lit(graphics, files, path, new Vector3(0, 0, wall), Vector3.Zero, lux * Grey / MathF.PI);
+        Box(stage, new Vector3(40, 40, 0.1f), Vector3.Zero, "wall");
+        Box(stage, Vector3.One, new Vector3(0, 0, wall - nearer));
+        var way = Vector3.Normalize(new Vector3(-1, -1, -1));
+        var shadow = new Shadow3D { Cascades = 2, MaxDistance = reach };
+        Sun(stage, lux, way).Add(shadow);
+        stage.Draw(StillFrames);
+        var first = stage.Renderer.ShadowViewTexels;
+        Sun(stage, lux, way).Add(shadow);
+        stage.Draw(FirstFrames);
+        var both = stage.Renderer.ShadowViewTexels;
+        check(both.Length == first.Length * 2 && both.AsSpan(0, first.Length).SequenceEqual(both.AsSpan(first.Length)),
+            $"{path}, a sun there from the first frame has shadows as sharp as one that came later: texels of {string.Join(", ", both)} metres");
     }
 
     /// <summary>The camera sliding sideways over a box under the sun: the cascades scroll and draw only what comes in,

@@ -50,6 +50,10 @@ public sealed class ProjectCatalog
         return Environment.CurrentDirectory;
     }
 
+    /// <summary>What the engine that a project is built with offers.</summary>
+    /// <param name="folder">The project's.</param>
+    public static ProjectCatalog Of(string folder) => new(IdeFiles.EngineOf(Path.GetFullPath(folder)));
+
     public ProjectCatalog(string engineFolder)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(engineFolder);
@@ -118,7 +122,9 @@ public sealed class ProjectCatalog
         return here.Length > 0 ? here : Directory.EnumerateDirectories(folder).SelectMany(EngineProjects);
     }
 
+    /// <param name="id">Of one of the engine's, or the folder of another one, as a plugin of the editor brings it: with a <c>template.xml</c> like theirs.</param>
     public ProjectStarter Starter(string id) =>
+        File.Exists(Path.Combine(id, DescriptionFile)) && Path.IsPathFullyQualified(id) ? ReadStarter(Path.Combine(id, DescriptionFile)).Starter :
         Starters.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
         ?? throw new ArgumentException($"Unknown template '{id}'. Choose {string.Join(", ", Starters.Select(s => s.Id))}.");
 
@@ -188,5 +194,12 @@ public sealed class ProjectCatalog
         }
         foreach (var id in selected) Add(id);
         return order;
+    }
+
+    /// <summary>One of the modules that a project has, and those of them that need it, by themselves or through another.</summary>
+    public IReadOnlyList<ProjectModule> NeededBy(string id, IEnumerable<string> enabled)
+    {
+        var gone = Resolve([id])[^1];
+        return [gone, .. Resolve(enabled.Where(each => Modules.Any(module => module.Id.Equals(each, StringComparison.OrdinalIgnoreCase)))).Where(module => module != gone && Resolve([module.Id]).Contains(gone))];
     }
 }

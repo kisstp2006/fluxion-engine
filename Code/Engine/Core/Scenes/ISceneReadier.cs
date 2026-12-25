@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.World;
+
 namespace Fluxion.Core.Scenes;
 
 /// <summary>Takes in what a scene on its way needs before it opens - its meshes and pictures onto the graphics card, say -
@@ -14,4 +16,10 @@ public interface ISceneReadier
     /// <summary>Makes, before it returns, all that the scene just drawn is drawn with here and on computers of another kind, for an
     /// export to keep it (<see cref="Application.GameApplicationOptions.MakeAheadFolder"/>). It takes as long as it takes.</summary>
     void MakeAhead() { }
+
+    /// <summary>For a host that shows a world only once all of it is there, as an editor does: has it looked at once before
+    /// anybody sees it, as by drawing a picture that is thrown away, so that the first real one is as quick as those after it. Goes on for about
+    /// <paramref name="time"/>; true once it is done. The world must stay as it is meanwhile, and whoever lets go of it before asks
+    /// once more with <see cref="Timeout.InfiniteTimeSpan"/>, which does what was begun to its end.</summary>
+    bool LookAhead(GameWorld world, TimeSpan time) => true;
 }

@@ -10,6 +10,9 @@ public sealed record PluginHostOptions
     public string Language { get; init; } = "en";
     /// <summary>A file of the user's own words, which win over all others.</summary>
     public string? UsersWords { get; init; }
+    /// <summary>Asked before a plugin is loaded and started, by its id, and before something is made of one of its rows, by that id: what it
+    /// gives is disposed when that is done. It tells who took a program's start.</summary>
+    public Func<string, IDisposable?>? Timed { get; init; }
 }
 
 /// <summary>A place plugins are looked for in: a plugin's own folder, or one with plugins up to two folders deep, as the

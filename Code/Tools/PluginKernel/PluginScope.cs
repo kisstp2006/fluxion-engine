@@ -16,8 +16,10 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     private readonly List<Owned> _things = [];
     private readonly List<(string Title, Task Work)> _jobs = [];
     private readonly CancellationTokenSource _stop = new();
+    private readonly PluginLife _life = new();
     /// <summary>It takes no more work once it is going, but may still ask others for what it needs to let go of its things.</summary>
-    private bool _going, _closed;
+    private volatile bool _going;
+    private bool _closed;
 
     public string PluginId => card?.Id ?? "";
     public PluginCard? Card => card;
@@ -30,13 +32,28 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     /// <summary>Cancelled when it goes.</summary>
     public CancellationToken Stopping => _stop.Token;
 
+    /// <summary>It is being started, or something of it is made: what it asks for now it keeps.</summary>
+    public bool IsMaking => _making > 0;
+    private int _making;
+
+    /// <summary>It is on its way out, or gone.</summary>
+    public bool IsGoing => _going;
+
+    /// <summary>Has something of it made, which keeps the services it asks for meanwhile.</summary>
+    public void Making(Action make)
+    {
+        _making++;
+        try { make(); }
+        finally { _making--; }
+    }
+
     /// <summary>The services it has made, by the ids of their rows.</summary>
     public Dictionary<string, object> Services { get; } = [];
 
     /// <summary>The services of others that it holds.</summary>
     public List<ServiceUse> Used { get; } = [];
 
-    public IEnumerable<PluginRow> Rows<TKind>() where TKind : RowAttribute => Host.Rows(this, RowAttribute.KindOf(typeof(TKind).Name));
+    public IEnumerable<PluginRow> Rows<TKind>() where TKind : RowAttribute => Host.Rows(this, RowAttribute.KindOf<TKind>());
 
     public PluginRow? FindRow(string id) => Host.FindRow(this, id);
 
@@ -52,10 +69,13 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
 
     public IDisposable Add(string kind, string id, object made)
     {
-        var row = new PluginRow(PluginId, new(kind, RowCard.FullId(PluginId, id), made.GetType().FullName!, new Dictionary<string, string>(), null, null));
+        var given = new RowCard(kind, RowCard.FullId(PluginId, id), made.GetType().FullName!, new Dictionary<string, string>(), null, null);
+        var row = new PluginRow(PluginId, card is { Place.Ours: false } ? given.WithPlace() : given);
         Host.Add(this, row, made);
         return Keep(() => host.Remove(this, row));
     }
+
+    public void WhenReady(Action act) => Host.DoLater(this, act);
 
     public Task Run(string title, Func<CancellationToken, Task> work)
     {
@@ -79,6 +99,7 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     public void Close(Action<string, Exception> failed)
     {
         Task[] jobs;
+        _life.IsOver = true;
         lock (_guard)
         {
             _going = true;
@@ -105,6 +126,7 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     /// for that: they may have let go of it long before.</summary>
     public void DisposeWithIt(object made, bool madeForOthers)
     {
+        PluginCalls.LivesWith(made, _life);
         if (made is not IDisposable thing) return;
         if (!madeForOthers) Own(thing);
         else
@@ -171,3 +193,9 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
 /// <param name="Service">What the plugin asked for; null where it was handed what one of its rows wraps.</param>
 /// <param name="Wrapping">That row, where it was.</param>
 internal sealed record ServiceUse(Type? Service, PluginRow? Wrapping, IReadOnlyList<PluginRow> Rows, IReadOnlyList<PluginScope> Givers);
+
+/// <summary>One run of a plugin, from its start until it is switched off or started anew.</summary>
+internal sealed class PluginLife
+{
+    public volatile bool IsOver;
+}

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
@@ -16,8 +17,6 @@ public readonly record struct Picked3D(Entity Entity, float Distance, Vector3 Po
 /// world.</summary>
 public readonly record struct Box3D(Vector3 Low, Vector3 High, Transform3D Placed)
 {
-    private const int CornerCount = 8;
-
     /// <summary>A corner in the world: of <paramref name="which"/>'s three lowest bits, each set for the high side of an
     /// axis.</summary>
     public Vector3 Corner(int which) => Placed.Apply(new Vector3((which & 1) != 0 ? High.X : Low.X, (which & 2) != 0 ? High.Y : Low.Y, (which & 4) != 0 ? High.Z : Low.Z));
@@ -27,9 +26,10 @@ public readonly record struct Box3D(Vector3 Low, Vector3 High, Transform3D Place
     {
         get
         {
-            var (low, high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
-            for (var corner = 0; corner < CornerCount; corner++) (low, high) = (Vector3.Min(low, Corner(corner)), Vector3.Max(high, Corner(corner)));
-            return (low, high);
+            // From its middle each of its three sides reaches as far along an axis of the world as it leans that way.
+            var (middle, half) = (Placed.Apply((Low + High) / 2), (High - Low) / 2 * Placed.Scale);
+            var reach = Vector3.Abs(Placed.Turn(new(half.X, 0, 0))) + Vector3.Abs(Placed.Turn(new(0, half.Y, 0))) + Vector3.Abs(Placed.Turn(new(0, 0, half.Z)));
+            return (middle - reach, middle + reach);
         }
     }
 }
@@ -149,6 +149,31 @@ public sealed class Picker3D(ResourceManager resources)
         met.Sort(static (one, other) => one.Distance.CompareTo(other.Distance));
     }
 
+    /// <summary>Has the triangles of the meshes that <see cref="PickAt(GameWorld, Vector3, Vector3, List{Picked3D}, uint)"/> would look
+    /// through for this ray sorted beside the game: the first look into a large mesh takes a while, and once this is done none has to
+    /// be waited for.</summary>
+    public Task Ready(GameWorld world, Vector3 from, Vector3 along)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        along = Vector3.Normalize(along);
+        var transforms = world.ModuleOrAdd<Transforms3D>();
+        var near = new HashSet<Mesh3D>();
+        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var meshes = chunk.Column<MeshInstance3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < meshes.Length; row++)
+                if (meshes[row].Visible && !meshes[row].Mesh.IsNone && resources.Get(meshes[row].Mesh) is { } mesh && !IsSorted(mesh)
+                    && transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed) && ComesNear(mesh, placed, from, along)) near.Add(mesh);
+        }
+        return near.Count == 0 ? Task.CompletedTask : BackgroundWork.Run(() => { Parallel.ForEach(near, BackgroundWork.SharedAlike, mesh => Sorted(mesh)); });
+    }
+
+    private bool IsSorted(Mesh3D mesh) => _known.TryGetValue(mesh, out var known) && known.Tree is not null;
+
+    private TriangleTree3D Sorted(Mesh3D mesh) => Of(mesh).Tree ??= new TriangleTree3D(Array.ConvertAll(mesh.Indices, index => mesh.Positions[index]));
+
     /// <summary>Where the ray meets the mesh of one entity alone, seen or hidden by others; null where it does not, or there is no mesh. For one who knows
     /// already which few things of a large world a ray can meet.</summary>
     public Picked3D? PickAt(Entity entity, Vector3 from, Vector3 along)
@@ -214,8 +239,7 @@ public sealed class Picker3D(ResourceManager resources)
     /// <summary>Where the ray first meets the mesh, both as the mesh has them.</summary>
     private (float Distance, Vector3 Normal)? Meet(Mesh3D mesh, Handle<Material> own, Vector3 from, Vector3 along)
     {
-        var known = Of(mesh);
-        var tree = known.Tree ??= new TriangleTree3D(Array.ConvertAll(mesh.Indices, index => mesh.Positions[index]));
+        var tree = Sorted(mesh);
         var nodes = tree.Nodes;
         var inverse = Vector3.One / along;
         var (reach, normal) = (float.PositiveInfinity, Vector3.Zero);

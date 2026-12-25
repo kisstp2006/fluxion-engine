@@ -32,8 +32,18 @@ public static class SceneSaver
         if (Replace(bytes, path, olderFolder) is { } older) DropOldest(older, keep);
     }
 
+    /// <summary>Puts a new file there, whole or not at all.</summary>
+    /// <exception cref="IOException">The disk is full, or a file is there already, which stays as it is.</exception>
+    public static void SaveNew(ReadOnlyMemory<byte> bytes, string path) => Replace(bytes, path, olderFolder: null, isNew: true);
+
+    /// <summary>Has what another program made of the file be known here, so that only a further change of it counts as one.</summary>
+    public static void Accept(SceneFile file, string path) => file.DiskHash = HashOf(path) ?? file.DiskHash;
+
+    /// <summary>All that was read from the file is in the scene by now: only what another program makes of it from then on is seen as a change.</summary>
+    public static void Accept(SceneFile file, SceneFile read) => file.DiskHash = read.DiskHash;
+
     /// <summary>Puts the bytes in the file's place, and gives the folder its version before was kept in; null for none.</summary>
-    private static string? Replace(ReadOnlyMemory<byte> bytes, string path, string? olderFolder)
+    private static string? Replace(ReadOnlyMemory<byte> bytes, string path, string? olderFolder, bool isNew = false)
     {
         path = Path.GetFullPath(path);
         var beside = $"{path}.{Guid.NewGuid():N}.saving";
@@ -55,7 +65,7 @@ public static class SceneSaver
                 // A read-only file has a read-only copy, which could not be deleted again.
                 File.SetAttributes(former, FileAttributes.Normal);
             }
-            File.Move(beside, path, overwrite: true);
+            File.Move(beside, path, overwrite: !isNew);
         }
         catch (Exception wrong) when (wrong is IOException or UnauthorizedAccessException)
         {
@@ -67,16 +77,19 @@ public static class SceneSaver
     }
 
     /// <summary>Whether another program changed or deleted the file since it was read or saved here.</summary>
-    public static OnDisk Check(SceneFile file, string path)
+    public static OnDisk Check(SceneFile file, string path) => HashOf(path) is not { } hash ? OnDisk.Gone : hash.AsSpan().SequenceEqual(file.DiskHash) ? OnDisk.Same : OnDisk.Changed;
+
+    /// <summary>Of the file as it is on the disk; null where there is none.</summary>
+    private static byte[]? HashOf(string path)
     {
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return SHA256.HashData(stream).AsSpan().SequenceEqual(file.DiskHash) ? OnDisk.Same : OnDisk.Changed;
+            return SHA256.HashData(stream);
         }
         catch (Exception gone) when (gone is FileNotFoundException or DirectoryNotFoundException)
         {
-            return OnDisk.Gone;
+            return null;
         }
     }
 

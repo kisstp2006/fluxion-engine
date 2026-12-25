@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -172,6 +173,14 @@ public sealed record RowCard(string Kind, string Id, string Type, IReadOnlyDicti
 
     /// <summary>For a service: the class or interface it is asked for by.</summary>
     internal string? Gives => Values.GetValueOrDefault(ServiceAttribute.GivesValue);
+
+    private const string OrderValue = "order";
+    /// <summary>The place of a row that came with no plugin of the program's and says none.</summary>
+    private const int LastPlace = 1_000_000;
+
+    /// <summary>The row with a place after all that say theirs, unless it says one: what a plugin adds is not to come before what the program
+    /// has, nor to be the usual choice, without having asked for it.</summary>
+    internal RowCard WithPlace() => Values.ContainsKey(OrderValue) ? this : this with { Values = new Dictionary<string, string>(Values) { [OrderValue] = LastPlace.ToString(CultureInfo.InvariantCulture) } };
 
     internal static RowCard From(JsonElement element, string plugin)
     {

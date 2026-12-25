@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
 using Fluxion.Core.Configuration;
@@ -218,9 +219,17 @@ public sealed class GraphicsDevice : IDisposable
     /// <paramref name="height"/> pixels; with <paramref name="capture"/> it draws into a texture instead, for a picture
     /// to save. It draws on <paramref name="adapter"/> where there are two.</summary>
     public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false,
-                                           Adapter adapter = Adapter.HighPerformance)
+                                           Adapter adapter = Adapter.HighPerformance) =>
+        ForWindow(OpenDevice(backend, adapter), nativeWindow, width, height, capture);
+
+    /// <summary>What <see cref="ForWindow(Device, nint, uint, uint, bool)"/> draws with. It takes a second, and any thread may do it while that of
+    /// the window does something else.</summary>
+    public static Device OpenDevice(RhiBackend backend = RhiBackend.Auto, Adapter adapter = Adapter.HighPerformance) =>
+        Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, ShaderCache = ShaderCache.Hooks });
+
+    /// <summary>One drawing with a device that is open already, which is its own from now on.</summary>
+    public static GraphicsDevice ForWindow(Device device, nint nativeWindow, uint width, uint height, bool capture = false)
     {
-        var device = Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, ShaderCache = ShaderCache.Hooks });
         var graphics = new GraphicsDevice(device, width, height);
         try
         {
@@ -275,10 +284,7 @@ public sealed class GraphicsDevice : IDisposable
                                            Adapter adapter = Adapter.HighPerformance)
     {
         if (GlContext.IsGlBackend(backend)) return OpenGl(GlContext.Hidden(backend, width, height), backend, width, height, capture: true);
-        var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks }),
-                                          width, height);
-        graphics.MakeOffscreen();
-        return graphics;
+        return ForWindow(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks }), 0, width, height, capture: true);
     }
 
     /// <summary>One that draws with the GPU of <paramref name="host"/> beside it, with layers and pictures of its own and without
@@ -407,14 +413,21 @@ public sealed class GraphicsDevice : IDisposable
         }
         if (inPicture) ShowPicture(flat, whole);
         else ClearIfUntouched(flat);
+        SecondsToShow = 0;
         if (!windowShown) return;
         if (Flat is not null)
         {
             ClearIfUntouched(window);
             Flat.Show(window);
         }
-        if (!_surface.IsNone) Device.Present(_surface);
+        if (_surface.IsNone) return;
+        var began = Stopwatch.GetTimestamp();
+        Device.Present(_surface);
+        SecondsToShow = Stopwatch.GetElapsedTime(began).TotalSeconds;
     }
+
+    /// <summary>How long the last <see cref="DrawFrame"/> took to hand its picture to the screen, which waits there for the card and the screen.</summary>
+    public double SecondsToShow { get; private set; }
 
     /// <summary>The game's picture put where it is shown, with bars round it: in their colour, or nothing where the 3D world is behind.</summary>
     private void ShowPicture(in RenderTarget game, in RenderTarget whole)
