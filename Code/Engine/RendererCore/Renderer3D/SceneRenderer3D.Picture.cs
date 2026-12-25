@@ -31,7 +31,7 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>The frame's light as temporal antialiasing gathered it, where it ran, at the picture's size.</summary>
-    private Texture GatheredLight => _fsrOn ? _graph.TextureOf(_gFsrLight) : _temporalOn ? _history[_parity] : _graph.TextureOf(_gLight);
+    internal Texture GatheredLight => _fsrOn ? _graph.TextureOf(_gFsrLight) : _temporalOn ? _history[_parity] : _graph.TextureOf(_gLight);
 
     /// <summary>The frame's light as the metering, the glow and the tone pass read it: motion-blurred where it is.</summary>
     private Texture FrameLight => _post.BlurOn ? _post.Blurred : GatheredLight;
@@ -258,7 +258,7 @@ public sealed partial class SceneRenderer3D
         list.SetTexture(0, FrameLight, mirror ? _linear : _point);
         list.SetTexture(2, _tables.BlueNoise, _point);
         list.SetTexture(3, _localBlurred, _linear);
-        list.SetTexture(4, _historyToon[_parity], _point);
+        list.SetTexture(4, _historyToon[_parity].IsNone ? _nothing : _historyToon[_parity], _point);
         list.SetTexture(5, _post.Glow, _linear);
         list.SetTexture(6, _post.Lookup, _linear);
         _toon.BindBlock(list);

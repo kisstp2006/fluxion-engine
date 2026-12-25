@@ -177,6 +177,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private bool _lightStorage;
     /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
     /// is drawn after to read what is behind it from.</summary>
+    /// <summary>What the effects work in, each there while its effect is on: the frames temporal antialiasing gathers, FSR's motion and
+    /// light, the light scattered under surfaces, the weighted transparent surfaces' light and what shows through them, and the levels of the
+    /// light that refraction and the screen's light read.</summary>
+    private readonly WorkTextures _gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures;
+    /// <summary>The frame's light as line art and depth of field write it in place, made beside the frames before it takes the other's place.</summary>
+    private readonly WorkTextures _writableLight;
     private Texture _colourPyramid;
     /// <summary>The surfaces the shading pass hands the next frame's screen reflections: their roughness.</summary>
     private Texture _surfaces;
@@ -197,8 +203,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly DecalList3D _decals;
     private readonly MeshDecalRenderer3D _meshDecals;
     private readonly CharacterDecals3D _characterDecals;
-    // BindPictures made a delegate once, for the stamps' draws.
-    private readonly Action<CommandList> _bindPictures;
+    // BindPictures and BindView made delegates once, for the stamps and the mirrors that draw with them.
+    private readonly Action<CommandList> _bindPictures, _bindView;
     private readonly LightingTables _tables;
     private readonly ShadowRenderer3D _shadows;
     private readonly SkyRenderer3D _sky;
@@ -208,6 +214,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The light from everywhere, for a renderer that draws a camera's frames; a probe's faces are drawn with
     /// an empty block and atlas in its place.</summary>
     private readonly GiRenderer3D? _gi;
+    /// <summary>That light as a second eye sees it, for the renderer of one.</summary>
+    private readonly EyeGi3D? _eyeGi;
     private readonly PathTracer3D? _paths;
     /// <summary>The light from everywhere, for the tests to look into.</summary>
     internal GiRenderer3D? Gi => _gi;
@@ -218,7 +226,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI3D settings) =>
         _gi?.BakeLightmap(world, settings) ?? throw new InvalidOperationException("only a scene's own renderer bakes, not a capture's");
     private readonly GpuBuffer _noGiBlock;
-    private readonly Texture _noGiAtlas;
+    /// <summary>A black pixel, in place of what is not there.</summary>
+    private readonly Texture _nothing;
     /// <summary>The renderer whose scene this one draws a probe's faces of, or none.</summary>
     private readonly SceneRenderer3D? _owner;
     private int _tonePass, _probeCopyPass;
@@ -248,6 +257,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private int _parity, _temporalFrames, _stillFrames;
     private Vector4 _previousViewRow;
     private bool _temporalOn, _meteredOn, _meteredBefore;
+    /// <summary>Whether the frame's exposure is set by hand, not metered; and whether each place of the picture has one of its own.</summary>
+    private bool _exposedByHand, _exposesLocally;
     /// <summary>Whether the device has AMD's upscaler, whether this frame's light is gathered by it, and whether the
     /// last frame's was, so that its frames before are dropped when it starts again.</summary>
     private readonly bool _upscaler;
@@ -331,8 +342,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>A renderer that draws the faces of reflection probes for <paramref name="owner"/>'s <see cref="ProbeRenderer3D"/>: it draws
     /// the owner's meshes, materials and pictures where they stand (the owner has gathered and uploaded them this frame), reads no
-    /// probes and keeps none of its own. As the owner's <paramref name="secondEye"/> it also reads the owner's sky.</summary>
-    internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner, bool secondEye = false)
+    /// probes and keeps none of its own. As the owner's <paramref name="secondEye"/>, or where it draws what
+    /// one of the owner's <paramref name="mirrors"/> shows, it also reads the owner's sky, probes and exposure.</summary>
+    internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner, bool secondEye = false, bool mirrors = false)
     {
         _graphics = graphics;
         _device = graphics.Device;
@@ -374,7 +386,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
         _bindPictures = BindPictures;
-        _sky = new SkyRenderer3D(_device, _shaders, secondEye ? owner!._sky : null) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
+        _bindView = BindView;
+        _sky = new SkyRenderer3D(_device, _shaders, secondEye || mirrors ? owner!._sky : null, mirrors ? SkyRenderer3D.MirroredAerial : SkyRenderer3D.SecondEyeAerial) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
         _fog = new FogRenderer3D(_device, _shaders, LightFormat, secondEye && owner!.ShareFogGrid ? owner._fog : null)
         {
             BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,
@@ -386,6 +399,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _rebindTransparent = list => BindTransparent(list, _lit.Transparent);
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
         _views = owner is null ? new RenderViews3D(this, resources) : null;
+        _mirrorViews = owner is null ? new MirrorViews3D(this, resources) : null;
         _screens = owner is null ? new WorldScreens3D(resources, Materials) : null;
         if (owner is not null) _toon.ShareCharacters(owner._toon);
         if (owner is null)
@@ -401,9 +415,16 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
                 LightOf = () => _graph!.TextureOf(_gLight),
             };
         }
+        if (secondEye) _eyeGi = owner!._gi!.MakeSecondEye(BindHitShading);
         _noGiBlock = _device.CreateBuffer<byte>(BufferKind.Uniform, new byte[GiBlock.Size], label: "3D no global illumination");
-        _noGiAtlas = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
-            new byte[8], "3D no GI atlas");
+        _nothing = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
+            new byte[8], "3D nothing");
+        _gatheredTextures = new WorkTextures(_device, GatheredShapes);
+        _fsrTextures = new WorkTextures(_device, () => [(FsrMotionDesc(), "3D motion for FSR"), (FsrLightDesc(), "3D light FSR gathered")]);
+        _scatteredTextures = new WorkTextures(_device, () => [(ScatteredDesc(), "3D light under the surfaces")]);
+        _weightedTextures = new WorkTextures(_device, () => [(Attachment(LightFormat), "3D weighted light"), (Attachment(RevealFormat), "3D weighted revealage")]);
+        _colourTextures = new WorkTextures(_device, () => [(ColourPyramidDesc(), "3D colour pyramid")]);
+        _writableLight = new WorkTextures(_device, () => [(LightDesc(writable: true), "light")]);
         _reset = _shaders.CreateCompute("reset");
         _scatter = _shaders.CreateCompute("scatter");
         _cullInstances = _shaders.CreateCompute("cull-instances");
@@ -440,13 +461,13 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             _meshPrepass = Raster("mesh-prepass", PrepassFormat, Prepass, default, []);
             _meshPrepassMasked = Raster("mesh-prepass-masked", PrepassFormat, Prepass, default, []);
         }
-        _litByOwner = secondEye;
-        if (secondEye) UseLit(owner!._lit);
+        _litByOwner = secondEye || mirrors;
+        if (_litByOwner) UseLit(owner!._lit);
         else FinishShading(BeginShading(Materials.Features & MaterialFeatures.Compiled));
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
-        _post = new PostRenderer3D(_device, _shaders, _point, _linear)
+        _post = new PostRenderer3D(_device, _shaders, _point, _linear, _nothing)
         {
             BindFrame = list => { BindView(list); BindLighting(list); },
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
@@ -465,6 +486,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<float> starting = [Exposure(StartingEv100), Exposure(StartingEv100), Exposure(StartingEv100), StartingEv100];
         _exposureState = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = StateFormat, Usage = Usage.Storage | Usage.Sampled },
             MemoryMarshal.AsBytes(starting), "3D exposure");
+        if (secondEye || mirrors) ReadExposureOf(owner!);
         WorkInTurns.MayPause();
         Resize(1, 1, 1, 1);
         WorkInTurns.MayPause();
@@ -570,8 +592,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     public void Dispose()
     {
         SecondEye?.Dispose();
-        // A second eye's exposure is its owner's, let go of there.
-        if (_owner?.SecondEye == this) _exposureState = default;
+        _mirrorViews?.Dispose();
+        if (_exposedByOwner) _exposureState = default;
         _graph.Dispose();
         ReadOnlySpan<Pipeline> pipelines =
         [
@@ -593,7 +615,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
              _subsurfaceDraws, _subsurfaceTiles];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
-        ReadOnlySpan<Texture> textures = [_overlayDepth, _mirrorPicture, _pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid, _surfaces];
+        ReadOnlySpan<Texture> textures = [_overlayDepth, _mirrorPicture, _pyramid, _exposureState, _localBlurred, _profiles, _surfaces];
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();
@@ -603,10 +625,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _shadows.Dispose();
         _tables.Dispose();
         _probes?.Dispose();
+        if (_eyeGi is not null) _owner!._gi!.ReleaseSecondEye();
         _gi?.Dispose();
         _paths?.Dispose();
         _device.Destroy(_noGiBlock);
-        _device.Destroy(_noGiAtlas);
+        _device.Destroy(_nothing);
+        foreach (var held in (ReadOnlySpan<WorkTextures>)[_gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _writableLight]) held.LetGo();
         _sky.Dispose();
         _fog.Dispose();
         _post.Dispose();

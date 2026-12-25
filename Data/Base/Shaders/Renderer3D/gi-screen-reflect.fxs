@@ -3,7 +3,8 @@
 // from its roughness's GGX lobe as seen (Heitz 2018), traced through the pyramid of nearest depths - up a level where
 // it passes in front of all of a cell, down where it may not - to the first surface it goes behind no deeper than a
 // surface is thick; what it meets there brings the frame before's light, from the colour pyramid's level as wide as
-// the lobe is there. Its share fades to nought toward the screen's edges and where it met a surface's back or nothing.
+// the lobe is there. Its share fades to nought toward the screen's edges, toward what a headset's lens hides, and where it
+// met a surface's back or nothing.
 // Of what glows and is asked for its light besides (gi-reflect-glow) it brings its share. Written unfiltered, in the atlas's units, with the share in alpha; where less than all of it is found and the world
 // has a distance field, the ray is kept for the field to follow on (gi-reflect-trace, gi-reflect-shade).
 #include "numbers.fxs"
@@ -11,6 +12,7 @@
 #include "lighting.fxs"
 #include "gi-block.fxs"
 #include "gi-screen.fxs"
+#include "gi-unseen.fxs"
 #include "gi-reflect-glows.fxs"
 
 texture2d colour_before : 0;
@@ -175,6 +177,10 @@ compute(8, 8) {
                             float asked = alpha > reflect_mirror ? glow * (1.0 - lobe_share(lobe_likely(n, v, dir, alpha))) : 0.0;
                             seen = before.rgb * (1.0 - asked) / (screen_exposure_before() * gi_settings.y);
                             share = facing * screen_edge_kept(hit_uv) * screen_edge_kept(then);
+                            if ((light_flags & lighting_lens) != 0u) {
+                                float wide_alpha = sample_level(colour_before, then, screen_unseen_level).a;
+                                share = before.a < 0.0 ? 0.0 : share * screen_unseen_kept(wide_alpha);
+                            }
                         }
                     }
                 }

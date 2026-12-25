@@ -195,7 +195,7 @@ static class Xr
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string? only = null)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, TheEyesShareTheShadows, TheEyesShowTheProbes, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
+            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, TheEyesShareTheShadows, TheEyesShowTheProbes, XrScreenLight.ScreenLight, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts.Where(part => only is null || part.Method.Name.Equals(only, StringComparison.OrdinalIgnoreCase)))
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -410,8 +410,8 @@ static class Xr
     }
 
     /// <summary>TheEyesShowTheProbes: a mirror wall ahead shows each eye the red light behind the head where a reflection
-    /// probe\x27s box puts it for that eye\x27s own place, as bright in both; with the shadows shared, when the second eye lights
-    /// with its owner\x27s lamps and probes, and not, when it gathers them itself; from a probe captured once and from one drawn
+    /// probe's box puts it for that eye's own place, as bright in both; with the shadows shared, when the second eye lights
+    /// with its owner's lamps and probes, and not, when it gathers them itself; from a probe captured once and from one drawn
     /// again each frame. Without a probe the wall shows none of it.</summary>
     private static void TheEyesShowTheProbes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {

@@ -117,7 +117,8 @@ internal sealed class GiRenderer3D : IDisposable
         _lightmapCopy = shaders.CreateCompute("gi-lightmap-copy");
         Fields = new DistanceFields3D(device, shaders);
         Probes = new ProbeGi3D(device, shaders, bindless);
-        Screen = new ScreenGi3D(device, shaders, bindless);
+        Work = new ScreenWork3D(device, shaders, bindless);
+        Screen = new ScreenGi3D(Work);
         Baker = new LightmapBaker3D(device, shaders, bindless);
         _copy = shaders.CreateCompute("gi-atlas-copy");
         _noEarlier = _lightmapPlanes = device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled }, new byte[8], "3D GI no atlas");
@@ -125,20 +126,23 @@ internal sealed class GiRenderer3D : IDisposable
         _elsewhere = device.CreateBuffer(BufferKind.Uniform, GiBlock.Size, true, "3D global illumination elsewhere");
         _linear = device.CreateSampler(Samplers3D.LinearOfFirst);
         _point = device.CreateSampler(Samplers3D.NearestOfFirst);
-        AtlasWidth = ProbeGi3D.Width;
-        AtlasHeight = ProbeGi3D.Height + Screen.AtlasHeight;
-        Atlas = MakeAtlas();
+        // Nought to begin with: a probe not yet lit weighs nothing.
+        Atlas = device.CreateTexture(AtlasOf(_plan), Nought.For(device, _plan.Width * _plan.Height * 8), AtlasLabel);
         Fields.BindBlock = Probes.BindBlock = Screen.BindBlock = Baker.BindBlock = BindBlock;
         UploadBlock();
     }
 
     public DistanceFields3D Fields { get; }
     public ProbeGi3D Probes { get; }
+    /// <summary>What the screen's passes work in, a second eye's too.</summary>
+    public ScreenWork3D Work { get; }
     public ScreenGi3D Screen { get; }
+    /// <summary>The light from everywhere as a headset's second eye sees it, while there is one.</summary>
+    public EyeGi3D? SecondEye { get; private set; }
     public LightmapBaker3D Baker { get; }
     public Texture Atlas { get; private set; }
-    public int AtlasWidth { get; private set; }
-    public int AtlasHeight { get; private set; }
+    public int AtlasWidth => _plan.Width;
+    public int AtlasHeight => _plan.Height;
     /// <summary>Whether the world has a <see cref="GlobalIllumination3D"/> this frame.</summary>
     public bool Active { get; private set; }
     public GlobalIllumination3D Settings { get; private set; }
@@ -175,35 +179,94 @@ internal sealed class GiRenderer3D : IDisposable
     /// <summary>Whether the frame's screen passes run: the light from nearby, and the reflections.</summary>
     public bool ScreenLight { get; private set; }
     public bool ScreenReflections { get; private set; }
+    /// <summary>Whether either is asked for: what they are worked out in is there then, or on its way.</summary>
+    public bool ScreenWanted { get; private set; }
 
-    /// <summary>Makes the screen's textures for a picture <paramref name="width"/> by <paramref name="height"/>, and
-    /// the atlas again where they no longer fit it, the probes' part copied over the next frame.</summary>
+    /// <summary>Takes a picture <paramref name="width"/> by <paramref name="height"/>: what the screen's passes work in is made again at
+    /// once where it no longer fits, and the atlas too, the probes' part copied over the next frame.</summary>
     public void Resize(int width, int height)
     {
         Screen.Resize(width, height);
-        FitAtlas();
+        FitScreens();
     }
 
-    /// <summary>Makes the atlas again where the probes, the screen's pictures and the lightmap no longer fit it.</summary>
-    private void FitAtlas()
+    /// <summary>Has room for both eyes' screens: they are drawn one after the other, in the same textures.</summary>
+    internal void FitScreens()
     {
-        var (lightmapWidth, lightmapHeight) = _lightmap is { } lightmap ? (lightmap.Width, lightmap.Height * Lightmap3D.Planes) : (0, 0);
-        var (atlasWidth, atlasHeight) = (Math.Max(Math.Max(ProbeGi3D.Width, Screen.AtlasWidth), lightmapWidth), ProbeGi3D.Height + Screen.AtlasHeight + lightmapHeight);
-        if (atlasWidth == AtlasWidth && atlasHeight == AtlasHeight) return;
-        (AtlasWidth, AtlasHeight) = (atlasWidth, atlasHeight);
-        // Resized again after the copy, the frame before: the one between holds the probes, and the first goes.
+        var other = SecondEye?.Screen;
+        Work.Fit(Math.Max(Screen.HalfWidth, other?.HalfWidth ?? 0), Math.Max(Screen.HalfHeight, other?.HalfHeight ?? 0));
+        FitAtlas(now: true);
+        _refitted = true;
+    }
+
+    /// <summary>Whether textures were made again since the frame before.</summary>
+    private bool _refitted;
+
+    /// <summary>The light from everywhere for a headset's second eye, whose rays end in what <paramref name="bindShading"/> binds.</summary>
+    public EyeGi3D MakeSecondEye(Action<CommandList> bindShading) => SecondEye = new EyeGi3D(_device, this, bindShading);
+
+    public void ReleaseSecondEye()
+    {
+        SecondEye?.Dispose();
+        SecondEye = null;
+    }
+
+    private const string AtlasLabel = "3D GI atlas";
+
+    /// <summary>Where the atlas's parts are, one under another: the probes, the screen's pictures and a second eye's while they are
+    /// asked for, and the lightmap's planes.</summary>
+    private readonly record struct AtlasPlan((int Width, int Height) Screen, (int Width, int Height) SecondEye, (int Width, int Height) Lightmap)
+    {
+        public int SecondEyeTop => ProbeGi3D.Height + Screen.Height;
+        public int LightmapTop => SecondEyeTop + SecondEye.Height;
+        public int Width => Math.Max(Math.Max(ProbeGi3D.Width, Screen.Width), Math.Max(SecondEye.Width, Lightmap.Width));
+        public int Height => LightmapTop + Lightmap.Height;
+    }
+
+    private AtlasPlan _plan, _planComing;
+    private TexturesInMaking? _atlasComing;
+
+    private AtlasPlan Planned() => new(
+        ScreenWanted ? (Screen.AtlasWidth, Screen.AtlasHeight) : default,
+        ScreenWanted && SecondEye?.Screen is { } other ? (other.AtlasWidth, other.AtlasHeight) : default,
+        _lightmap is { } lightmap ? (lightmap.Width, lightmap.Height * Lightmap3D.Planes) : default);
+
+    /// <summary>Where a second eye's pictures begin in the atlas.</summary>
+    public int SecondEyeTop => _plan.SecondEyeTop;
+
+    /// <summary>Makes the atlas again where its parts are no longer what is asked for: beside the frames, or at once if
+    /// <paramref name="now"/>. True where the new one has taken its place.</summary>
+    private bool FitAtlas(bool now)
+    {
+        var plan = Planned();
+        if (_atlasComing is { } unwanted && _planComing != plan)
+        {
+            if (!unwanted.Continue(now)) return false;
+            unwanted.LetGo();
+            _atlasComing = null;
+        }
+        if (plan == _plan) return false;
+        if (_atlasComing is null) (_atlasComing, _planComing) = (new TexturesInMaking(_device, (AtlasOf(plan), AtlasLabel)), plan);
+        if (!_atlasComing.Continue(now)) return false;
+        // Made again after the copy, the frame before: the one between holds the probes, and the first goes.
         if (_copied)
         {
             _device.Destroy(_earlier);
             (_earlier, _copied) = (default, false);
         }
-        // Resized again before the copy: the first atlas still holds the probes, the one between nothing.
+        // Made again before the copy: the first atlas still holds the probes, the one between nothing.
         if (_earlier.IsNone) _earlier = Atlas;
         else _device.Destroy(Atlas);
-        Atlas = MakeAtlas();
+        (Atlas, _plan, _atlasComing) = (_atlasComing[0], plan, null);
         _copying = true;
         _lightmapCopying = _lightmap is not null;
+        return true;
     }
+
+    private static TextureDesc AtlasOf(in AtlasPlan plan) => new()
+    {
+        Width = (uint)plan.Width, Height = (uint)plan.Height, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled | Usage.Storage,
+    };
 
     /// <summary>Finds the world's lightmap, the first <see cref="LightmapGI3D"/>'s with its data, and readies its planes
     /// for the atlas. Returns where its instances' lightmap UVs go, by their entities' ids, or null for none: the same
@@ -240,25 +303,20 @@ internal sealed class GiRenderer3D : IDisposable
             _lightmapCopying = true;
         }
         _lightmapChanged = true;
-        FitAtlas();
+        FitAtlas(now: true);
         return _placesGiven;
     }
 
     private bool _lightmapChanged;
 
-    private Texture MakeAtlas() =>
-        // Nought to begin with: a probe not yet lit weighs nothing.
-        _device.CreateTexture(new TextureDesc
-        {
-            Width = (uint)AtlasWidth, Height = (uint)AtlasHeight, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled | Usage.Storage,
-        }, Nought.For(_device, AtlasWidth * AtlasHeight * 8), "3D GI atlas");
-
     /// <summary>Reads the world's settings and readies the frame's fields, probes and block round
-    /// <paramref name="eye"/>, the screen's passes left out where <paramref name="noScreen"/>. Returns whether a texture
-    /// or buffer the graph holds was made again.</summary>
-    public bool Update(GameWorld world, GpuScene scene, GeometryPool pool, MaterialTable materials, LightList lights, Vector3 eye, bool noScreen, uint frame)
+    /// <paramref name="eye"/>, the screen's passes left out where <paramref name="noScreen"/>, and begun in both eyes at once
+    /// where they are drawn in <paramref name="stereo"/>. What the screen's passes come to need is made beside the frames, or waited for if
+    /// <paramref name="now"/>. Returns whether a texture or buffer the graph holds was made again.</summary>
+    public bool Update(GameWorld world, GpuScene scene, GeometryPool pool, MaterialTable materials, LightList lights, Vector3 eye, bool noScreen, bool stereo, bool now, uint frame)
     {
-        var remade = false;
+        var remade = _refitted;
+        _refitted = false;
         if (_copied)
         {
             _device.Destroy(_earlier);
@@ -268,7 +326,7 @@ internal sealed class GiRenderer3D : IDisposable
         }
         remade |= _lightmapChanged;
         Active = false;
-        ScreenLight = ScreenReflections = false;
+        ScreenLight = ScreenReflections = ScreenWanted = false;
         foreach (var chunk in world.Entities.Query<GlobalIllumination3D>())
             if (chunk.Length > 0)
             {
@@ -276,14 +334,17 @@ internal sealed class GiRenderer3D : IDisposable
                 Active = true;
                 break;
             }
+        // The screen's passes take the view as a perspective camera's.
+        var (wantsLight, wantsReflections) = (Active && Settings.ScreenSpace && ScreenLightAllowed && !noScreen, Active && Settings.Reflections && ScreenReflectionsAllowed && !noScreen);
+        ScreenWanted = wantsLight || wantsReflections;
+        remade |= Work.Hold(ScreenWanted, now) | FitAtlas(now);
         if (!Active)
         {
             // The lit passes still read the block: its flags say there is nothing, or only the lightmap.
             var only = _lightmap is not null ? GiFlags.Lightmap : 0;
-            if (_block.Flags != (uint)only || _lightmapChanged || (_lightmap is not null && _block.Lightmap != LightmapPlace()))
+            if (_block.Flags != (uint)only || _lightmapChanged || _copying || (_lightmap is not null && _block.Lightmap != LightmapPlace()))
             {
-                _block = default;
-                _block.AtlasSize = new Vector4(AtlasWidth, AtlasHeight, 1f / AtlasWidth, 1f / AtlasHeight);
+                BeginBlock();
                 FillLightmap();
                 _block.Flags = (uint)only;
                 UploadBlock();
@@ -296,8 +357,7 @@ internal sealed class GiRenderer3D : IDisposable
         remade |= Fields.Update(scene, pool, materials, eye, spacing / FieldVoxelsPerSpacing);
         _ride.Update(world, eye);
         Probes.Update(eye, _ride.Gone, spacing, Fields.LeftOut, NormalBias);
-        _block = default;
-        _block.AtlasSize = new Vector4(AtlasWidth, AtlasHeight, 1f / AtlasWidth, 1f / AtlasHeight);
+        BeginBlock();
         var hysteresis = Math.Clamp(settings.Hysteresis, 0, MostHysteresis);
         _block.Settings = new Vector4(MathF.Max(settings.Intensity, 0), AtlasUnit, MostRayNits / AtlasUnit, hysteresis);
         _stir.Update(world, Fields);
@@ -307,14 +367,13 @@ internal sealed class GiRenderer3D : IDisposable
         _block.FieldGrid = new Vector4(DistanceFields3D.Side, DistanceFields3D.Cascades, StopVoxels, MostSteps);
         _block.FieldAtlas = Fields.AtlasScale;
         _block.Eye = new Vector4(eye, 1);
-        Screen.Fill(ref _block, ProbeGi3D.Height, settings);
+        var begins = Work.AreMade && _plan == Planned() && Screen.ColourHeld && (!stereo || SecondEye is { Screen.ColourHeld: true });
+        if (begins) Screen.Fill(ref _block, ProbeGi3D.Height, settings);
         _block.Glows.X = (uint)Fields.Glows.Parts.Count;
-        ChooseHitLights(lights, eye);
+        ChooseHitLights(ref _block, lights, eye);
         var flags = GiFlags.Probes | GiFlags.Field;
         if (settings.Bounce) flags |= GiFlags.Bounces;
-        // The screen's passes take the view as a perspective camera's, and a picture no other view of the frame shares.
-        ScreenLight = settings.ScreenSpace && ScreenLightAllowed && !noScreen;
-        ScreenReflections = settings.Reflections && ScreenReflectionsAllowed && !noScreen;
+        (ScreenLight, ScreenReflections) = (begins && wantsLight, begins && wantsReflections);
         if (ScreenLight) flags |= GiFlags.Screen;
         if (ScreenReflections) flags |= GiFlags.Reflections;
         if (_lightmap is not null) flags |= GiFlags.Lightmap;
@@ -334,7 +393,7 @@ internal sealed class GiRenderer3D : IDisposable
 
     /// <summary>The brightest lights near the eye beside the suns, by their light over their distance squared: those a
     /// probe's ray is lit by where it meets something.</summary>
-    private void ChooseHitLights(LightList lights, Vector3 eye)
+    internal void ChooseHitLights(ref GiBlock block, LightList lights, Vector3 eye)
     {
         var count = 0;
         var far = Fields.VoxelOf(DistanceFields3D.Cascades - 1) * DistanceFields3D.Side * 0.5f;
@@ -368,7 +427,7 @@ internal sealed class GiRenderer3D : IDisposable
         }
         for (var at = 0; at < count; at++)
         {
-            ref var words = ref _block.Lights[at / 4];
+            ref var words = ref block.Lights[at / 4];
             switch (at % 4)
             {
                 case 0: words.X = (uint)_hitLights[at]; break;
@@ -377,13 +436,24 @@ internal sealed class GiRenderer3D : IDisposable
                 default: words.W = (uint)_hitLights[at]; break;
             }
         }
-        _block.LightCount = (uint)count;
+        block.LightCount = (uint)count;
     }
+
+    /// <summary>The block empty but for the atlas's size and where the probes end in it, from where a new one is emptied.</summary>
+    private void BeginBlock()
+    {
+        _block = default;
+        _block.AtlasSize = new Vector4(AtlasWidth, AtlasHeight, 1f / AtlasWidth, 1f / AtlasHeight);
+        _block.ScreenPlaces.Y = ProbeGi3D.Height;
+    }
+
+    /// <summary>What the frame's block holds, which a second eye's begins from.</summary>
+    internal ref readonly GiBlock Block => ref _block;
 
     /// <summary>Where the lightmap's first plane is in the atlas, under the probes and the screen's pictures, and its
     /// size.</summary>
     private Vector4 LightmapPlace() =>
-        _lightmap is { } lightmap ? new Vector4(0, ProbeGi3D.Height + Screen.AtlasHeight, lightmap.Width, lightmap.Height) : default;
+        _lightmap is { } lightmap ? new Vector4(0, _plan.LightmapTop, lightmap.Width, lightmap.Height) : default;
 
     private void FillLightmap()
     {
@@ -408,14 +478,15 @@ internal sealed class GiRenderer3D : IDisposable
     private GraphResource _skyAtlas;
 
     /// <summary>The screen's passes, where the frame's depth is drawn and before it is shaded.</summary>
-    public void BuildScreen(RenderGraph graph, in ScreenInputs3D frame) => Screen.Build(graph, frame, _gAtlas, Fields, _skyAtlas, Probes);
+    public void BuildScreen(RenderGraph graph, in ScreenInputs3D frame) => Screen.Build(graph, frame, GiSources3D.Of(Fields, Probes, _gAtlas, _skyAtlas), Fields, Probes);
 
     private void CopyProbes(CommandList list)
     {
         list.SetPipeline(_copy);
+        BindBlock(list);
         list.SetTexture(0, _earlier, _point);
         list.SetStorageTexture(0, Atlas);
-        list.Dispatch((uint)ThreadGroups.For(ProbeGi3D.Width, ImageGroup), (uint)ThreadGroups.For(ProbeGi3D.Height, ImageGroup));
+        list.Dispatch((uint)ThreadGroups.For(AtlasWidth, ImageGroup), (uint)ThreadGroups.For(AtlasHeight, ImageGroup));
     }
 
     private void CopyLightmap(CommandList list)
@@ -487,7 +558,9 @@ internal sealed class GiRenderer3D : IDisposable
     {
         Fields.Dispose();
         Probes.Dispose();
-        Screen.Dispose();
+        ReleaseSecondEye();
+        Work.Dispose();
+        _atlasComing?.LetGo();
         Baker.Dispose();
         _device.Destroy(_copy);
         _device.Destroy(_lightmapCopy);

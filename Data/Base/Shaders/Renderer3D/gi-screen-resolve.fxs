@@ -67,8 +67,9 @@ compute(8, 8) {
                     }
                 }
             }
-            light = light_sum / weights;
-            reflection = reflection_sum / reflection_weights;
+            // What is off found nothing, whatever its picture holds.
+            light = (gi_flags & gi_has_screen) != 0u ? light_sum / weights : light;
+            reflection = (gi_flags & gi_has_reflections) != 0u ? reflection_sum / reflection_weights : reflection;
             // The frame before, where this texel's point was then, from the texels that held the same surface.
             vec3 p = screen_place(screen_uv(vec2(at)), here_texel.a);
             vec2 moved = texel_fetch(moved_before, at, 0).xy;

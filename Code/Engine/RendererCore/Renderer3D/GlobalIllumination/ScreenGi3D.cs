@@ -17,7 +17,7 @@ internal readonly record struct ScreenInputs3D(GraphResource Depth, GraphResourc
 /// leave what the screen shows, through the distance field (gi-reflect-trace, gi-reflect-shade); then both gathered
 /// over space and frames (gi-screen-resolve). The atlas keeps this frame's pictures beside the frame before's, the two
 /// sides swapping each frame.</summary>
-internal sealed class ScreenGi3D : IDisposable
+internal sealed class ScreenGi3D
 {
     /// <summary>The shortest the light and the reflections are looked for, in metres.</summary>
     private const float LeastRadius = 0.05f, LeastReflection = 0.1f;
@@ -30,38 +30,18 @@ internal sealed class ScreenGi3D : IDisposable
     /// <summary>The most steps a reflection takes through the pyramid.</summary>
     public const int MostReflectionSteps = 64;
     private const uint Group = 8;
-    private const int RayBytes = 32;
 
-    private readonly Device _device;
-    private readonly Pipeline _depth, _reduce, _light, _reflect, _trace, _shade, _glow, _resolve;
-    private readonly Sampler _point, _linear, _repeat;
-    private Texture _nearest, _moved, _rawLight, _rawReflections;
-    private GpuBuffer _rays;
+    private readonly ScreenWork3D _work;
     private GraphResource _gNearest, _gMoved, _gRawLight, _gRawReflections, _gRays;
     private int _depthPass, _lightPass, _reflectPass, _tracePass, _shadePass, _glowPass, _resolvePass;
 
-    public ScreenGi3D(Device device, ShaderLibrary3D shaders, bool bindless)
-    {
-        _device = device;
-        _depth = shaders.CreateCompute("gi-screen-depth");
-        _reduce = shaders.CreateCompute("gi-screen-reduce");
-        _light = shaders.CreateCompute("gi-screen-light");
-        _reflect = shaders.CreateCompute("gi-screen-reflect");
-        _trace = shaders.CreateCompute("gi-reflect-trace");
-        _shade = shaders.CreateCompute(bindless ? "gi-reflect-shade" : "gi-reflect-shade-array");
-        _glow = shaders.CreateCompute("gi-reflect-glow");
-        _resolve = shaders.CreateCompute("gi-screen-resolve");
-        _point = device.CreateSampler(Samplers3D.Nearest);
-        _linear = device.CreateSampler(Samplers3D.Trilinear);
-        _repeat = device.CreateSampler(Samplers3D.Repeated);
-        Resize(1, 1);
-    }
+    public ScreenGi3D(ScreenWork3D work) => _work = work;
 
     /// <summary>The half-sized pictures' width and height: half the screen's, rounded up.</summary>
-    public int HalfWidth { get; private set; }
-    public int HalfHeight { get; private set; }
+    public int HalfWidth { get; private set; } = 1;
+    public int HalfHeight { get; private set; } = 1;
     /// <summary>The pyramid of nearest depths' levels.</summary>
-    public uint Levels { get; private set; }
+    public uint Levels { get; private set; } = 1;
     /// <summary>Which side of the atlas this frame's pictures are on.</summary>
     public int Parity { get; private set; }
     /// <summary>The texels the screen's pictures take under the probes, across and down: two of each of three.</summary>
@@ -71,36 +51,17 @@ internal sealed class ScreenGi3D : IDisposable
     /// <summary>Binds the GI block; and, for the reflections' shading, what the probes' rays are shaded with.</summary>
     public Action<CommandList>? BindBlock, BindShading;
 
-    /// <summary>Makes the half-sized textures for a screen <paramref name="width"/> by <paramref name="height"/>.</summary>
+    /// <summary>Whether the colour pyramid holds what this eye saw the frame before, which its light and reflections are of.</summary>
+    public bool ColourHeld { get; set; }
+
+    /// <summary>Takes a screen <paramref name="width"/> by <paramref name="height"/>.</summary>
     public void Resize(int width, int height)
     {
         HalfWidth = Math.Max((width + 1) / 2, 1);
         HalfHeight = Math.Max((height + 1) / 2, 1);
         Levels = (uint)BitOperations.Log2((uint)Math.Max(HalfWidth, HalfHeight)) + 1;
-        if (!_nearest.IsNone)
-        {
-            foreach (var texture in (ReadOnlySpan<Texture>)[_nearest, _moved, _rawLight, _rawReflections]) _device.Destroy(texture);
-            _device.Destroy(_rays);
-        }
-        _nearest = _device.CreateTexture(new TextureDesc
-        {
-            Width = (uint)HalfWidth, Height = (uint)HalfHeight, MipLevels = Levels, Format = Format.R32Float, Usage = Usage.Storage | Usage.Sampled,
-        }, label: "3D GI nearest depths");
-        _moved = _device.CreateTexture(new TextureDesc
-        {
-            Width = (uint)HalfWidth, Height = (uint)HalfHeight, Format = Format.Rg16Float, MipLevels = 1, Usage = Usage.Storage | Usage.Sampled,
-        }, label: "3D GI what moved of itself");
-        _rawLight = Half("3D GI light from nearby, unfiltered");
-        _rawReflections = Half("3D GI reflections, unfiltered");
-        // Nothing to begin with: each frame writes a ray before it reads it.
-        _rays = _device.CreateBuffer(BufferKind.Storage, (nuint)(HalfWidth * HalfHeight * RayBytes), label: "3D GI reflection rays");
         Parity = 0;
     }
-
-    private Texture Half(string label) => _device.CreateTexture(new TextureDesc
-    {
-        Width = (uint)HalfWidth, Height = (uint)HalfHeight, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Storage | Usage.Sampled,
-    }, Nought.For(_device, HalfWidth * HalfHeight * 8), label);
 
     /// <summary>The screen's part of the GI block: its pictures' corners in the atlas, from row <paramref name="top"/>,
     /// this frame's side; and how far it looks and reflects.</summary>
@@ -115,13 +76,14 @@ internal sealed class ScreenGi3D : IDisposable
         block.ScreenTrace = new Vector4(Levels, LightThickness, ReflectionThickness, MostReflectionSteps);
     }
 
-    public void Build(RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields, GraphResource skyAtlas, ProbeGi3D probes)
+    public void Build(RenderGraph graph, in ScreenInputs3D frame, GiSources3D sources, DistanceFields3D fields, ProbeGi3D probes)
     {
-        _gNearest = graph.Import(_nearest, "GI nearest depths", storage: true);
-        _gMoved = graph.Import(_moved, "GI what moved of itself", storage: true);
-        _gRawLight = graph.Import(_rawLight, "GI light from nearby", storage: true);
-        _gRawReflections = graph.Import(_rawReflections, "GI reflections", storage: true);
-        _gRays = graph.Import(_rays, "GI reflection rays");
+        var atlas = sources.Atlas;
+        _gNearest = graph.Import(_work.Nearest, "GI nearest depths", storage: true);
+        _gMoved = graph.Import(_work.Moved, "GI what moved of itself", storage: true);
+        _gRawLight = graph.Import(_work.RawLight, "GI light from nearby", storage: true);
+        _gRawReflections = graph.Import(_work.RawReflections, "GI reflections", storage: true);
+        _gRays = graph.Import(_work.Rays, "GI reflection rays");
         var inputs = frame;
         _depthPass = graph.AddPass("GI screen depths", list => Depths(list, graph, inputs, atlas))
             .Reads(frame.Depth).Reads(frame.Prepass).Reads(frame.Surfaces).Reads(frame.Exposure).Writes(atlas).Writes(_gNearest).Writes(_gMoved).Index;
@@ -130,15 +92,15 @@ internal sealed class ScreenGi3D : IDisposable
         _reflectPass = graph.AddPass("GI screen reflections", list => Reflect(list, graph, inputs, atlas))
             .Reads(atlas).Reads(_gNearest).Reads(frame.Depth).Reads(frame.Prepass).Reads(frame.ColourPyramid).Reads(frame.Exposure).Writes(_gRawReflections).Writes(_gRays).Index;
         var trace = graph.AddPass("GI reflections through the field", list => Trace(list, graph, inputs, atlas, fields)).Reads(atlas).Reads(frame.Exposure).Writes(_gRays);
-        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(sources.Distances[cascade]).Reads(sources.Owners[cascade]);
         _tracePass = trace.Index;
         var shade = graph.AddPass("GI shade reflections", list => Shade(list, graph, atlas, fields)).Reads(atlas).Binds(_gRays).Writes(_gRawReflections)
-            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Binds(fields.MaterialsResource).Reads(fields.MeshSurfacesResource).Reads(skyAtlas).Writes(probes.ReadResource);
-        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
+            .Binds(sources.Instances).Binds(sources.MeshFields).Binds(sources.Materials).Reads(sources.MeshSurfaces).Reads(sources.SkyAtlas).Writes(sources.ReadMarks);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(sources.Distances[cascade]);
         _shadePass = shade.Index;
         var glow = graph.AddPass("GI glows in reflections", list => Glow(list, graph, inputs, atlas, fields, probes)).Reads(atlas).Reads(frame.Exposure)
-            .Binds(probes.GlowsResource).Binds(probes.GlowLightResource).Writes(_gRawReflections);
-        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) glow.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
+            .Binds(sources.Glows).Binds(sources.GlowLight).Writes(_gRawReflections);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) glow.Reads(sources.Distances[cascade]).Reads(sources.Owners[cascade]);
         _glowPass = glow.Index;
         _resolvePass = graph.AddPass("GI screen resolve", list => Resolve(list, graph, inputs, atlas))
             .Reads(_gRawLight).Reads(_gRawReflections).Reads(_gMoved).Reads(frame.Exposure).Writes(atlas).Index;
@@ -147,11 +109,11 @@ internal sealed class ScreenGi3D : IDisposable
     /// <summary>The textures and buffers made again since the graph was built, put in it in place of the old.</summary>
     public void Reimport(RenderGraph graph)
     {
-        graph.Replace(_gNearest, _nearest);
-        graph.Replace(_gMoved, _moved);
-        graph.Replace(_gRawLight, _rawLight);
-        graph.Replace(_gRawReflections, _rawReflections);
-        graph.Replace(_gRays, _rays);
+        graph.Replace(_gNearest, _work.Nearest);
+        graph.Replace(_gMoved, _work.Moved);
+        graph.Replace(_gRawLight, _work.RawLight);
+        graph.Replace(_gRawReflections, _work.RawReflections);
+        graph.Replace(_gRays, _work.Rays);
     }
 
     public void Enable(RenderGraph graph, bool light, bool reflections, bool field, bool glows)
@@ -170,23 +132,23 @@ internal sealed class ScreenGi3D : IDisposable
 
     private void Depths(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas)
     {
-        list.SetPipeline(_depth);
+        list.SetPipeline(_work.Depth);
         frame.BindFrame(list);
         BindBlock?.Invoke(list);
-        list.SetTexture(0, graph.TextureOf(frame.Depth), _point);
-        list.SetTexture(1, graph.TextureOf(frame.Prepass), _point);
-        list.SetTexture(2, graph.TextureOf(frame.Surfaces), _point);
+        list.SetTexture(0, graph.TextureOf(frame.Depth), _work.Point);
+        list.SetTexture(1, graph.TextureOf(frame.Prepass), _work.Point);
+        list.SetTexture(2, graph.TextureOf(frame.Surfaces), _work.Point);
         list.SetStorageTexture(0, graph.TextureOf(atlas));
-        list.SetStorageTexture(1, _nearest, 0);
-        list.SetStorageTexture(2, _moved);
+        list.SetStorageTexture(1, _work.Nearest, 0);
+        list.SetStorageTexture(2, _work.Moved);
         var (across, down) = Groups;
         list.Dispatch(across, down);
-        list.SetPipeline(_reduce);
+        list.SetPipeline(_work.Reduce);
         for (uint level = 1; level < Levels; level++)
         {
-            list.Barrier(_nearest, Access.Storage);
-            list.SetStorageTexture(0, _nearest, level - 1);
-            list.SetStorageTexture(1, _nearest, level);
+            list.Barrier(_work.Nearest, Access.Storage);
+            list.SetStorageTexture(0, _work.Nearest, level - 1);
+            list.SetStorageTexture(1, _work.Nearest, level);
             var (width, height) = ((uint)Math.Max(HalfWidth >> (int)level, 1), (uint)Math.Max(HalfHeight >> (int)level, 1));
             list.Dispatch(ThreadGroups.For(width, Group), ThreadGroups.For(height, Group));
         }
@@ -194,41 +156,41 @@ internal sealed class ScreenGi3D : IDisposable
 
     private void Light(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas)
     {
-        list.SetPipeline(_light);
+        list.SetPipeline(_work.Light);
         frame.BindFrame(list);
         BindBlock?.Invoke(list);
-        list.SetTexture(0, graph.TextureOf(frame.ColourPyramid), _linear);
-        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _point);
-        list.SetTexture(1, _moved, _point);
-        list.SetStorageTexture(0, _rawLight);
+        list.SetTexture(0, graph.TextureOf(frame.ColourPyramid), _work.Linear);
+        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _work.Point);
+        list.SetTexture(1, _work.Moved, _work.Point);
+        list.SetStorageTexture(0, _work.RawLight);
         var (across, down) = Groups;
         list.Dispatch(across, down);
     }
 
     private void Reflect(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas)
     {
-        list.SetPipeline(_reflect);
+        list.SetPipeline(_work.Reflect);
         frame.BindFrame(list);
         BindBlock?.Invoke(list);
-        list.SetTexture(0, graph.TextureOf(frame.ColourPyramid), _linear);
-        list.SetTexture(1, _nearest, _point);
-        list.SetTexture(2, graph.TextureOf(frame.Depth), _point);
-        list.SetTexture(3, graph.TextureOf(frame.Prepass), _point);
-        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _point);
-        list.SetStorageTexture(0, _rawReflections);
-        list.SetStorageBuffer(0, _rays);
+        list.SetTexture(0, graph.TextureOf(frame.ColourPyramid), _work.Linear);
+        list.SetTexture(1, _work.Nearest, _work.Point);
+        list.SetTexture(2, graph.TextureOf(frame.Depth), _work.Point);
+        list.SetTexture(3, graph.TextureOf(frame.Prepass), _work.Point);
+        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _work.Point);
+        list.SetStorageTexture(0, _work.RawReflections);
+        list.SetStorageBuffer(0, _work.Rays);
         var (across, down) = Groups;
         list.Dispatch(across, down);
     }
 
     private void Trace(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields)
     {
-        list.SetPipeline(_trace);
+        list.SetPipeline(_work.Trace);
         frame.BindFrame(list);
         BindBlock?.Invoke(list);
         BindFields(list, fields);
-        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _point);
-        list.SetStorageBuffer(0, _rays);
+        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _work.Point);
+        list.SetStorageBuffer(0, _work.Rays);
         var (across, down) = Groups;
         list.Dispatch(across, down);
     }
@@ -237,62 +199,52 @@ internal sealed class ScreenGi3D : IDisposable
     {
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++)
         {
-            list.SetTexture((uint)cascade, fields.Distances[cascade], _repeat);
-            list.SetTexture((uint)(DistanceFields3D.Cascades + cascade), fields.Owners[cascade], _point);
+            list.SetTexture((uint)cascade, fields.Distances[cascade], _work.Repeat);
+            list.SetTexture((uint)(DistanceFields3D.Cascades + cascade), fields.Owners[cascade], _work.Point);
         }
     }
 
     private void Glow(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields, ProbeGi3D probes)
     {
-        list.SetPipeline(_glow);
+        list.SetPipeline(_work.Glow);
         frame.BindFrame(list);
         BindBlock?.Invoke(list);
         BindFields(list, fields);
-        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _point);
+        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _work.Point);
         list.SetStorageBuffer(0, fields.Glows.Parts.Buffer);
         list.SetStorageBuffer(1, probes.GlowLight);
-        list.SetStorageTexture(0, _rawReflections);
+        list.SetStorageTexture(0, _work.RawReflections);
         var (across, down) = Groups;
         list.Dispatch(across, down);
     }
 
     private void Shade(CommandList list, RenderGraph graph, GraphResource atlas, DistanceFields3D fields)
     {
-        list.SetPipeline(_shade);
+        list.SetPipeline(_work.Shade);
         BindShading?.Invoke(list);
         BindBlock?.Invoke(list);
-        list.SetStorageBuffer(0, _rays);
+        list.SetStorageBuffer(0, _work.Rays);
         list.SetStorageBuffer(2, fields.Instances.Buffer);
         list.SetStorageBuffer(3, fields.MeshFields.Buffer);
         list.SetStorageBuffer(6, fields.Materials.Buffer);
-        list.SetTexture(7, fields.MeshSurfaces, _point);
-        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)(10 + cascade), fields.Distances[cascade], _repeat);
-        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _linear);
-        list.SetStorageTexture(0, _rawReflections);
+        list.SetTexture(7, fields.MeshSurfaces, _work.Point);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)(10 + cascade), fields.Distances[cascade], _work.Repeat);
+        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _work.Linear);
+        list.SetStorageTexture(0, _work.RawReflections);
         var (across, down) = Groups;
         list.Dispatch(across, down);
     }
 
     private void Resolve(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas)
     {
-        list.SetPipeline(_resolve);
+        list.SetPipeline(_work.Resolve);
         frame.BindFrame(list);
         BindBlock?.Invoke(list);
-        list.SetTexture(0, _rawLight, _point);
-        list.SetTexture(1, _rawReflections, _point);
-        list.SetTexture(2, _moved, _point);
+        list.SetTexture(0, _work.RawLight, _work.Point);
+        list.SetTexture(1, _work.RawReflections, _work.Point);
+        list.SetTexture(2, _work.Moved, _work.Point);
         list.SetStorageTexture(0, graph.TextureOf(atlas));
         var (across, down) = Groups;
         list.Dispatch(across, down);
-    }
-
-    public void Dispose()
-    {
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_depth, _reduce, _light, _reflect, _trace, _shade, _glow, _resolve]) _device.Destroy(pipeline);
-        _device.Destroy(_point);
-        _device.Destroy(_linear);
-        _device.Destroy(_repeat);
-        foreach (var texture in (ReadOnlySpan<Texture>)[_nearest, _moved, _rawLight, _rawReflections]) _device.Destroy(texture);
-        _device.Destroy(_rays);
     }
 }

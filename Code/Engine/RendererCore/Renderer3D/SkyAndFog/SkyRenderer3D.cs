@@ -11,7 +11,8 @@ namespace Fluxion.Renderer3D;
 /// sun or the camera moves), the sun and the moon as the lights that say they are, and the atlas that lights the lit
 /// passes. The renderer calls <see cref="Update"/> once a frame, then <see cref="Build"/>'s passes run, and the lit
 /// passes <see cref="Bind"/> what they read. A headset's second eye reads its first eye's lookups, environment and atlas,
-/// and makes only its own aerial perspective, in the atlas's row under the first eye's, and its own clouds.</summary>
+/// and makes only its own aerial perspective, in the atlas's row under the first eye's, and its own clouds; so does what draws
+/// a mirror's picture, in the row under those.</summary>
 internal sealed class SkyRenderer3D : IDisposable
 {
     private const float MetresPerKilometre = 1000;
@@ -45,7 +46,12 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The colour of the night sky's own glow (the upper air's green line mixed with starlight's grey), of a luminance of one.</summary>
     private static readonly Vector3 AirglowColour = new(0.85f, 1.06f, 0.9f);
 
+    /// <summary>The atlas's rows of aerial perspective under the first eye's own: a second eye's, and one that every mirror's picture in turn
+    /// writes and reads.</summary>
+    public const uint SecondEyeAerial = AerialSide, MirroredAerial = AerialSide * 2;
+
     private readonly Device _device;
+    private readonly uint _aerialTop;
     /// <summary>The first eye's sky, whose lookups, environment and atlas this one reads; none for a sky of its own.</summary>
     private readonly SkyRenderer3D? _leader;
     private readonly Pipeline _transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch;
@@ -82,8 +88,9 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The frame's depth, for the clouds' pass: set by the renderer that owns it.</summary>
     public Func<Texture>? DepthOf;
 
-    public SkyRenderer3D(Device device, ShaderLibrary3D shaders, SkyRenderer3D? leader = null)
+    public SkyRenderer3D(Device device, ShaderLibrary3D shaders, SkyRenderer3D? leader = null, uint aerialTop = 0)
     {
+        _aerialTop = leader is null ? 0 : aerialTop;
         _device = device;
         _leader = leader;
         _aerial = shaders.CreateCompute("sky-aerial");
@@ -198,7 +205,7 @@ internal sealed class SkyRenderer3D : IDisposable
             Clock = new Vector4((float)(seconds % SecondsPerDay), 0, 0, groundHeight),
             Flags = SkyBlock.HasSky,
             Frame = (uint)frame,
-            AerialTop = _leader is null ? 0 : AerialSide,
+            AerialTop = _aerialTop,
         };
         PlanClouds(ref block, sky, seconds, width, height);
         Vector3 sunToward = Vector3.UnitY, moonToward = -Vector3.UnitY;

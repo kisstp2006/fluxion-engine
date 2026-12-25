@@ -92,6 +92,7 @@ internal sealed class TexturesInMaking
     }
 
     public Texture this[int index] => _made[index];
+    public Texture[] Made => _made;
 
     private void BeginNext() => _making = _device.BeginTexture(_asked[_count].Desc, _asked[_count].Label, GrowingStore.Maker);
 

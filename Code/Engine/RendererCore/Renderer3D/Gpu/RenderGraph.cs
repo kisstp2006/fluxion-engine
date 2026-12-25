@@ -54,6 +54,8 @@ public sealed class RenderGraph
         public required string Name;
         public required GraphQueue Queue;
         public required Action<CommandList> Record;
+        /// <summary>The work of its own it hands to the GPU in place of commands it records (<see cref="AddWorkBetween"/>).</summary>
+        public Action? Between;
         public readonly List<UseOf> Uses = [];
         public bool Enabled = true;
         public bool OnComputeQueue;
@@ -65,10 +67,14 @@ public sealed class RenderGraph
     private readonly List<Pass> _passes = [];
     private readonly List<Pass> _ordered = [];
     private readonly List<(Texture Texture, TextureDesc Desc, int FreeAfter)> _physical = [];
+    /// <summary>Textures no short-lived one has yet, for the next time they are given out.</summary>
+    private readonly List<(Texture Texture, TextureDesc Desc)> _spare = [];
     private readonly CommandList _early = new(1024), _late = new(1024), _compute = new(256);
     private int _split;
     private bool _compiled;
     private Fence _lastFrame;
+    /// <summary>Whether the frame being run has had work on the compute queue.</summary>
+    private bool _computed;
     private readonly string[] _profiled = new string[Fluxion.Rhi.Rhi.MaxTimestamps];
     private int _profiledFrom, _profiledTo, _passesSkipped;
 
@@ -178,6 +184,15 @@ public sealed class RenderGraph
         _passes.Add(new Pass { Name = name, Queue = queue, Record = record });
         _compiled = false;
         return new PassBuilder(this, _passes.Count - 1);
+    }
+
+    /// <summary>A pass that hands work of its own to the GPU, as another renderer's frame is: what the passes before it recorded is
+    /// submitted before <paramref name="work"/> runs, with all it imports left being read, and what those after it record later.</summary>
+    public PassBuilder AddWorkBetween(string name, Action work)
+    {
+        var pass = AddPass(name, _ => { });
+        _passes[pass.Index].Between = work;
+        return pass;
     }
 
     /// <summary>What a pass is said to read and write.</summary>
@@ -304,7 +319,11 @@ public sealed class RenderGraph
     /// is free by then: one another texture finished with, or a new one.</summary>
     private void AliasTransients()
     {
-        foreach (var (texture, _, _) in _physical) _device.Destroy(texture);
+        // Those of the frames before go on where their shape is still wanted. One a storage slot may have left written is made anew, as
+        // nobody knows how it was left.
+        foreach (var made in _physical)
+            if ((made.Desc.Usage & Usage.Storage) == 0) _spare.Add((made.Texture, made.Desc));
+            else _device.Destroy(made.Texture);
         _physical.Clear();
         for (var resource = 0; resource < _resources.Count; resource++)
         {
@@ -330,7 +349,9 @@ public sealed class RenderGraph
             if (chosen < 0)
             {
                 WorkInTurns.MayPause();
-                _physical.Add((_device.CreateTexture(entry.Desc, label: entry.Name), entry.Desc, -1));
+                var spare = _spare.FindIndex(made => SameShape(made.Desc, entry.Desc));
+                _physical.Add((spare >= 0 ? _spare[spare].Texture : _device.CreateTexture(entry.Desc, label: entry.Name), entry.Desc, -1));
+                if (spare >= 0) _spare.RemoveAt(spare);
                 chosen = _physical.Count - 1;
             }
             _physical[chosen] = _physical[chosen] with { FreeAfter = entry.Last };
@@ -338,7 +359,13 @@ public sealed class RenderGraph
             entry.Access = Access.Read;
             _resources[index] = entry;
         }
+        foreach (var (texture, _) in _spare) _device.Destroy(texture);
+        _spare.Clear();
     }
+
+    /// <summary>Hands over a texture of a shape a short-lived one is about to have, made beforehand, so that nothing waits for it when the
+    /// frame's textures are next given out.</summary>
+    public void Adopt(Texture texture, in TextureDesc desc) => _spare.Add((texture, desc));
 
     private static bool SameShape(in TextureDesc a, in TextureDesc b) =>
         a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrLayers == b.DepthOrLayers && a.MipLevels == b.MipLevels
@@ -356,6 +383,7 @@ public sealed class RenderGraph
         if (firstMark >= 0) _early.Timestamp((uint)firstMark);
         _profiledTo = _profiledFrom;
         var (anyCompute, toSkip) = (false, _passesSkipped);
+        _computed = false;
         for (var at = 0; at < _ordered.Count; at++)
         {
             var pass = _ordered[at];
@@ -371,6 +399,14 @@ public sealed class RenderGraph
             }
             PlaceBarriers(list, pass);
             WorkInTurns.MayPause();
+            if (pass.Between is { } work)
+            {
+                Rest(list);
+                SubmitRecorded(anyCompute);
+                anyCompute = false;
+                work();
+                continue;
+            }
             pass.Record(list);
             if (pass.OnComputeQueue) HandOver(list, pass);
             else if (profiled && _profiledTo < _profiled.Length)
@@ -381,6 +417,14 @@ public sealed class RenderGraph
         }
         if (RestsImports) Rest(_late);
         if (lastMark >= 0) _late.Timestamp((uint)lastMark);
+        SubmitRecorded(anyCompute);
+    }
+
+    /// <summary>What was recorded since the last time submitted, some of it for the compute queue where <paramref name="anyCompute"/>,
+    /// and the lists emptied for what comes after.</summary>
+    private void SubmitRecorded(bool anyCompute)
+    {
+        _computed |= anyCompute;
         if (anyCompute)
         {
             // The compute queue waits for the frame before to be drawn, so what it writes is read by no frame still
@@ -392,8 +436,13 @@ public sealed class RenderGraph
         else
         {
             _device.Submit(_early);
-            _device.Submit(_late);
+            // Where the compute queue had work earlier in the frame, the next frame's waits for the last of this one.
+            if (_computed) _lastFrame = _device.SubmitTo(Queue.Graphics, _late);
+            else _device.Submit(_late);
         }
+        _early.Clear();
+        _late.Clear();
+        _compute.Clear();
     }
 
     /// <summary>Every resource a pass writes moved to storage, from storage too so the writes and reads before it are
@@ -452,6 +501,8 @@ public sealed class RenderGraph
     public void Dispose()
     {
         foreach (var (texture, _, _) in _physical) _device.Destroy(texture);
+        foreach (var (texture, _) in _spare) _device.Destroy(texture);
         _physical.Clear();
+        _spare.Clear();
     }
 }
