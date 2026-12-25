@@ -384,7 +384,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
         _bindPictures = BindPictures;
         _bindView = BindView;
-        _sky = new SkyRenderer3D(_device, _shaders, secondEye || mirrors ? owner!._sky : null, mirrors ? SkyRenderer3D.MirroredAerial : SkyRenderer3D.SecondEyeAerial) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
+        _sky = new SkyRenderer3D(_device, _shaders, resources, secondEye || mirrors ? owner!._sky : null, mirrors ? SkyRenderer3D.MirroredAerial : SkyRenderer3D.SecondEyeAerial) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
         _fog = new FogRenderer3D(_device, _shaders, LightFormat, secondEye && owner!.ShareFogGrid ? owner._fog : null)
         {
             BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,

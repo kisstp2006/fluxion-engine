@@ -227,5 +227,7 @@ public sealed partial class SceneRenderer3D
         other.Use(Preset);
         other.ShadowMomentsWanted = ShadowMomentsWanted;
         other.FsrSharpness = FsrSharpness;
+        other.LampShadowShare = LampShadowShare;
+        other.CharacterDecalSize = CharacterDecalSize;
     }
 }

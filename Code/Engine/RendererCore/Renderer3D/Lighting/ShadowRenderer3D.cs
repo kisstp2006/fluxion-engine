@@ -115,6 +115,7 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     /// <summary>The views planned for the last frame, for the tests.</summary>
     internal int PlannedViews => _borrowing ? 0 : _planner.ViewCount;
+    internal int ViewSide(int view) => (int)_planner.Views[view].Info.X;
     internal ShadowPlanner Planner => _planner;
     private RenderGraph? _graph;
     private GraphResource _gStill, _gLive, _gHiz, _gMoments, _gFrameDepth, _gCounters, _gArguments, _gItems, _gSorted, _gClusters;
@@ -222,6 +223,8 @@ internal sealed class ShadowRenderer3D : IDisposable
     public int AtlasSide => _planner.AtlasSide;
     public ShadowFilter3D ShadowFilter { get; set; }
     public int MostShadowedLights { get; set; }
+    /// <summary>The part of the atlas the lamps' shadows may take, from nought to one.</summary>
+    public float LampsShare { get; set; } = ShadowPlanner.UsualLampsShare;
     private bool _warnedWithout;
     /// <summary>The most views a sun's shadow is split into, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>
     public int MostSunCascades { get; set; }
@@ -368,6 +371,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         if (_casters.BitsChanged || _casters.AllChanged) _device.UpdateBuffer<uint>(_moving, 0, _casters.Pack());
         var (seenNearest, seenFarthest) = alsoSeen is { _seenFarthest: > 0 } other
             ? (MathF.Min(_seenNearest, other._seenNearest), MathF.Max(_seenFarthest, other._seenFarthest)) : (_seenNearest, _seenFarthest);
+        _planner.LampsShare = LampsShare;
         _planner.Plan(lights, camera, cameraNear, seenNearest, seenFarthest, MostShadowedLights, MostSunCascades, ContactShadows, _casters, scene);
         if (_planner.LampsWithout > 0 && !_warnedWithout)
         {

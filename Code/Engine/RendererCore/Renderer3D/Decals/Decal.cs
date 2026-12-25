@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -68,6 +69,11 @@ public struct Decal3D
     /// first drawn.</summary>
     public int SortOrder;
     public DecalTargets3D Targets = DecalTargets3D.Surfaces;
+    /// <summary>How much a surface has to face the decal to take all of it, as the cosine of the angle between them: from edge on, which
+    /// takes none, up to it the decal fades in. Nought lays all of it on whatever faces its way at all, as paint round a barrel.</summary>
+    [Range(0, 1)] public float AngleFade = 0.35f;
+    /// <summary>The share of the box's depth, at its near and at its far end, over which the decal fades out: nought cuts it off there.</summary>
+    [Range(0, 1)] public float DepthFade = 0.25f;
 
     public Decal3D() { }
 

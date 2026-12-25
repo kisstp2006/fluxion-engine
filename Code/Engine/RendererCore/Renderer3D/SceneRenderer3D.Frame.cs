@@ -529,6 +529,9 @@ public sealed partial class SceneRenderer3D
     private Vector3 Ambient(in Environment3D environment) =>
         _sky.Active ? Vector3.Zero : environment.AmbientColor.LinearRgb * environment.AmbientIntensity;
 
+    /// <summary>The most of the picture the meter leaves out.</summary>
+    private const float MostIgnored = 0.99f;
+
     /// <summary>The frame's light and how it is exposed and pictured, from the world's <see cref="Environment3D"/> and
     /// <see cref="Background3D"/>, the camera's <see cref="Exposure3D"/> and the renderer's output.</summary>
     private void WriteLighting(GameWorld world, in Environment3D environment, Entity cameraEntity, in Camera3D lens)
@@ -540,6 +543,9 @@ public sealed partial class SceneRenderer3D
             ExposureMode3D.Fixed => Exposure(exposure.Ev100 - exposure.Compensation),
             _ => 0f,
         };
+        // The meter reads something in any case.
+        var darkest = Math.Clamp(exposure.DarkestIgnored, 0, MostIgnored);
+        var brightest = Math.Clamp(exposure.BrightestIgnored, 0, MostIgnored - darkest);
         Matrix4x4.Invert(_camera.PlainViewProjection, out var inverse);
         var viewRow = LightList.ViewDepthRow(_camera.View);
         var near = MathF.Max(lens.Near, Least.Near);
@@ -567,7 +573,7 @@ public sealed partial class SceneRenderer3D
             PictureSettings = new Vector4((float)environment.Tonemap, ToneOutput(), PaperWhite, MathF.Max(Peak, PaperWhite)),
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
-            Clock = new Vector4(ClockOf(world), 0, 0, 0),
+            Clock = new Vector4(ClockOf(world), darkest, 1 - brightest, 0),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };
