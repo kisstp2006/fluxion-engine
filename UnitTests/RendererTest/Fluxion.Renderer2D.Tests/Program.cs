@@ -600,6 +600,8 @@ using (var application = new GameApplication(new GameApplicationOptions
     Check(Tops(first, 40, 1500, 10) && Tops(second, 60, 2000, 5) && Tops(alone, -500, 0, 5), "moved with it, and as big as the group one was hung from since");
 }
 
+PhysicsOfAProject.Run(folder, Check);
+
 // ---- Any world into a picture ------------------------------------------------------------------
 
 {

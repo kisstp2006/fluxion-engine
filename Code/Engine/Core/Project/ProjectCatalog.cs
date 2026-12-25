@@ -16,7 +16,8 @@ public sealed record ProjectStarter(string Id, string Name, string Description, 
 }
 
 /// <summary>A plugin a project can turn on: an engine project whose <c>.csproj</c> names itself one.</summary>
-public sealed record ProjectModule(string Id, string Name, string Summary, string Group, string Project, string[] Requires);
+/// <param name="Settings">The file of what a new project says of it, which need not be there: see <see cref="ProjectCatalog.ModuleSettingsFile"/>.</param>
+public sealed record ProjectModule(string Id, string Name, string Summary, string Group, string Project, string[] Requires, string Settings);
 
 /// <summary>What the selected engine offers a new project. Nothing is listed in one place: a template is found by its
 /// <c>template.xml</c> and a module by the <c>FluxionModule</c> properties of its <c>.csproj</c>.</summary>
@@ -26,6 +27,9 @@ public sealed class ProjectCatalog
     internal const string DescriptionFile = "template.xml", PreviewFile = "template.png";
     /// <summary>Sections a template adds to its project's file, such as the size of its window. It need not be there.</summary>
     internal const string SettingsFile = "template.settings.json";
+    /// <summary>Beside a module's <c>.csproj</c>, the same for a new project that turns it on: what is better than a field's default, where a
+    /// project that is there already has to stay as it is. What the template says of a section goes before it.</summary>
+    internal const string ModuleSettingsFile = "module.settings.json";
     private static readonly string[] ModuleFolders = ["Code/Engine", "Code/EnginePlugins"];
 
     public string EngineFolder { get; }
@@ -90,7 +94,8 @@ public sealed class ProjectCatalog
         string Field(string field) => properties.GetValueOrDefault("FluxionModule" + field) is { Length: > 0 } value
             ? value : throw new InvalidDataException($"{path}: missing FluxionModule{field}.");
         return new ProjectModule(CheckId(id, path), Field("Name"), Field("Summary"), Field("Group"),
-            Path.GetRelativePath(EngineFolder, path).Replace('\\', '/'), Names(properties.GetValueOrDefault("FluxionModuleRequires")));
+            Path.GetRelativePath(EngineFolder, path).Replace('\\', '/'), Names(properties.GetValueOrDefault("FluxionModuleRequires")),
+            Path.Combine(Path.GetDirectoryName(path)!, ModuleSettingsFile));
     }
 
     private static string CheckId(string id, string path) => id.Length > 0 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')

@@ -12,6 +12,7 @@ using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Physics3D;
 using Fluxion.Plugins.DebugDraw;
 using Fluxion.Plugins.Physics3D;
 
@@ -534,6 +535,29 @@ using (var application = new GameApplication(new GameApplicationOptions
     var crate = world.Spawn(Transform3D.At(0, 0, 0), new RigidBody3D(), Collider3D.Box(new Vector3(0.5f)));
     Steps(world, 60);
     Check(crate.Get<Transform3D>().Value.Position.Y > 0.5f, "and things fall that way, up");
+    Check(physics.Settings.Equals(Settings.Default with { Gravity = physics.Settings.Gravity, FilterRule = FilterRule.Either, FrictionMix = Mix.Minimum, RestitutionMix = Mix.SumClamped }),
+          "what it does not say is the physics' own, with the engine's rules for two that meet");
+}
+File.WriteAllText(Path.Combine(project, "project.fluxion"), """
+    { "fluxion_project": 2, "physics_3d": { "gravity": [0, 0, 0], "max_speed": 300, "substeps": 8, "filter_rule": "both", "friction_mix": "average", "enable_sleep": false } }
+    """);
+using (var application = new GameApplication(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, ProjectRoot = project, UserRoot = Path.Combine(folder, "user"), Plugins = ["Physics3D"], FixedFrameSeconds = FixedStep,
+}))
+{
+    var world = Fresh(application);
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    Check(physics.Settings is { MaxSpeed: 300, Substeps: 8, FilterRule: FilterRule.Both, FrictionMix: Mix.Average, RestitutionMix: Mix.SumClamped, EnableSleep: false }, "a project says how its physics steps");
+    // A shot whose mask names the ghost, which itself meets nothing.
+    world.Spawn(Transform3D.At(50, 0, 0), Collider3D.Box(new Vector3(1)) with { CollisionLayer = 2, CollisionMask = 0 });
+    var shot = world.Spawn(Transform3D.At(0, 0, 0), new RigidBody3D { LinearVelocity = new(200, 0, 0), LinearDamp = 0 }, Collider3D.Sphere(0.5f) with { CollisionMask = 2 });
+    Steps(world, 60);
+    var gone = shot.Get<Transform3D>().Value.Position.X;
+    Check(MathF.Abs(gone - 200) < 0.5f, $"faster than a hundred metres a second, and through a ghost where both must agree: {gone}");
+    physics.Settings = physics.Settings with { MaxSpeed = 50 };
+    Steps(world, 60);
+    Check(MathF.Abs(shot.Get<Transform3D>().Value.Position.X - gone - 50) < 0.5f, "and a running game changes it");
 }
 
 Console.WriteLine($"Fluxion.Physics3DPlugin: {checks} checks passed");
