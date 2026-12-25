@@ -116,6 +116,7 @@ public sealed partial class EntityTree
     private readonly List<EntityId> _branch = [];
     private readonly List<EntityId> _placing = [];
     private readonly Stack<EntityId> _settling = new();
+    private readonly List<EntityId> _lookingIn = [];
     private readonly List<EntityId> _dead = [];
 
     internal EntityTree(GameWorld world)
@@ -348,6 +349,23 @@ public sealed partial class EntityTree
     /// <summary>A parent's children in their order; the roots for none. What a scene on its way has made is not among them, unless the
     /// parent is made by it too.</summary>
     public EntityChildren ChildrenOf(EntityId parent) => new(this, parent);
+
+    /// <summary>Adds a parent's children to those a walk has still to go to, which it takes from the end: the first child is the last
+    /// of them, so a branch is gone through in the tree's order however deep it is.
+    /// <code>
+    /// while (ahead.Count > 0)
+    /// {
+    ///     var entity = ahead[^1];
+    ///     ahead.RemoveAt(ahead.Count - 1);
+    ///     tree.AddChildrenAhead(entity, ahead);
+    /// }
+    /// </code></summary>
+    public void AddChildrenAhead(EntityId parent, List<EntityId> ahead)
+    {
+        var first = ahead.Count;
+        foreach (var child in ChildrenOf(parent)) ahead.Add(child.Id);
+        ahead.Reverse(first, ahead.Count - first);
+    }
 
     /// <summary>How many children a parent has; the roots for none.</summary>
     public int ChildCountOf(EntityId parent)

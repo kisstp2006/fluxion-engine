@@ -15,9 +15,6 @@ namespace Fluxion.Core.Spatial;
 [Component(Name = "Transform3D", SnakeCaseFields = true)]
 public struct Transform3D
 {
-    /// <summary>The most links a chain of parents may have before it is taken for a cycle: more than a 2D chain's,
-    /// for a model's nodes nest deep.</summary>
-    public const int MaxDepth = 32;
     private const float LeastScale = 1e-12f;
     /// <summary>How near a right angle the pitch is where the yaw and the roll stop being told apart.</summary>
     private const float GimbalSine = 0.99999f;
@@ -170,6 +167,10 @@ public sealed class Transforms3D : WorldModule
     }
 
     private const int InitialRoom = 256;
+    /// <summary>How many links of a chain of parents are kept on the stack: more than most chains have.</summary>
+    private const int UsualLinks = 32;
+    /// <summary>The links of a longer one, kept for the next by each thread that asks.</summary>
+    [ThreadStatic] private static Transform3D[]? _longChain;
     private Kept[] _kept = new Kept[InitialRoom];
     private uint _step;
     private EntityTree _tree = null!;
@@ -223,7 +224,7 @@ public sealed class Transforms3D : WorldModule
     }
 
     /// <summary>Where <paramref name="entity"/>, whose own transform is <paramref name="local"/>, is in the world;
-    /// false when its chain has a dead link or is a cycle.</summary>
+    /// false when its chain has a dead link.</summary>
     [SkipLocalsInit] // Only the links written are read, and clearing the room for the rest took longer than the walk.
     public bool TryResolve(EntityId entity, in Transform3D local, float alpha, out Transform3D placed)
     {
@@ -233,7 +234,7 @@ public sealed class Transforms3D : WorldModule
             placed = Stepped(entity, local, alpha);
             return true;
         }
-        Span<Transform3D> chain = stackalloc Transform3D[Transform3D.MaxDepth];
+        Span<Transform3D> chain = stackalloc Transform3D[UsualLinks];
         chain[0] = Stepped(entity, local, alpha);
         var depth = 1;
         while (!above.IsNone)
@@ -248,13 +249,38 @@ public sealed class Transforms3D : WorldModule
                 }
                 break;
             }
-            if (depth == chain.Length)
+            if (depth == chain.Length) return TryResolveLong(chain, above, alpha, out placed);
+            chain[depth++] = Stepped(above, parentLocal, alpha);
+            above = _tree.ParentOf(above);
+        }
+        placed = chain[depth - 1];
+        for (var at = depth - 2; at >= 0; at--) placed = Transform3D.Compose(placed, chain[at]);
+        return true;
+    }
+
+    /// <summary>The rest of <see cref="TryResolve"/> for a chain of any length, on from its <paramref name="first"/> links, the last
+    /// of which hangs from <paramref name="above"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryResolveLong(ReadOnlySpan<Transform3D> first, EntityId above, float alpha, out Transform3D placed)
+    {
+        var chain = _longChain ??= new Transform3D[4 * UsualLinks];
+        first.CopyTo(chain);
+        var depth = first.Length;
+        for (; !above.IsNone; above = _tree.ParentOf(above))
+        {
+            ref var parentLocal = ref _entities.Find<Transform3D>(above, _transform);
+            if (Unsafe.IsNullRef(ref parentLocal))
             {
+                if (_entities.IsAlive(above)) break;
                 placed = default;
                 return false;
             }
+            if (depth == chain.Length)
+            {
+                Array.Resize(ref chain, 2 * depth);
+                _longChain = chain;
+            }
             chain[depth++] = Stepped(above, parentLocal, alpha);
-            above = _tree.ParentOf(above);
         }
         placed = chain[depth - 1];
         for (var at = depth - 2; at >= 0; at--) placed = Transform3D.Compose(placed, chain[at]);

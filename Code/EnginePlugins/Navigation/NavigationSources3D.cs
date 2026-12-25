@@ -25,7 +25,6 @@ public interface INavigationGeometrySource
 /// area, and what hangs from one.</summary>
 public static class NavigationGeometry3D
 {
-    private const int MostAncestors = 64;
     /// <summary>How finely a round solid is made into triangles: around it, and from its bottom to its middle.</summary>
     private const int Segments = 12;
     private const int Rings = 4;
@@ -38,26 +37,18 @@ public static class NavigationGeometry3D
     public static bool InScope(EntityTree tree, EntityId entity, EntityId region, NavigationScope3D scope)
     {
         if (scope == NavigationScope3D.Scene) return true;
-        var at = entity;
-        for (var step = 0; step < MostAncestors && !at.IsNone; step++)
-        {
-            if (at == region) return true;
-            at = tree.ParentOf(at);
-        }
-        return false;
+        return entity == region || tree.IsDescendantOf(entity, region);
     }
 
     /// <summary>Whether <paramref name="entity"/>, or what it hangs from, moves on its own.</summary>
     public static bool Moves(GameWorld world, EntityId entity)
     {
         var entities = world.Entities;
-        var at = entity;
-        for (var step = 0; step < MostAncestors && !at.IsNone; step++)
+        for (var at = entity; !at.IsNone; at = world.Tree.ParentOf(at))
         {
             ref var rigid = ref entities.Find<RigidBody3D>(at);
             if (!Unsafe.IsNullRef(ref rigid) && rigid.Kind != BodyKind3D.Static) return true;
             if (entities.Has<CharacterBody3D>(at) || entities.Has<Area3D>(at)) return true;
-            at = world.Tree.ParentOf(at);
         }
         return false;
     }

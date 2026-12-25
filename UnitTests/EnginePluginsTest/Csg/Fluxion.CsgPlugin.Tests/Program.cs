@@ -266,6 +266,20 @@ var copy = world.Spawn(new Transform3D(), new MeshInstance3D(), CsgShape3D.Of(gr
 world.Step();
 Near(16, Holds(copy), 1e-3, "a mesh is a shape");
 
+// Groups in groups, and a box at the end of them.
+var holder = world.Spawn(new Transform3D(), new MeshInstance3D(), CsgShape3D.Group());
+var inner = holder;
+for (var depth = 0; depth < 100; depth++)
+{
+    var next = world.Spawn(new Transform3D(), CsgShape3D.Group());
+    next.SetParent(inner);
+    inner = next;
+}
+world.Spawn(new Transform3D(), CsgShape3D.Box(new Vector3(2))).SetParent(inner);
+world.Step();
+Near(8, Holds(holder), 1e-3, "a shape under a hundred groups is drawn with them");
+holder.Despawn();
+
 // Kept in a scene, and made again from it.
 var outline = world.Spawn(new Transform3D(), new MeshInstance3D(), CsgShape3D.Polygon(ell, 0.5f));
 world.Step();

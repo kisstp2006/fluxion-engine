@@ -29,6 +29,8 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// <summary>Smaller than this, a shape has no size the solver can divide by.</summary>
     private const float LeastSize = 1e-4f;
     private const int FirstRoom = 256;
+    /// <summary>How many links between a collider and its body are kept on the stack: more than most chains have.</summary>
+    private const int UsualLinks = 32;
     private const int FirstShapeRoom = 16;
 
     /// <summary>What made a body.</summary>
@@ -124,6 +126,8 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     private uint[] _bodySeen = new uint[FirstRoom];
     private uint[] _shapeSeen = new uint[FirstRoom];
     private uint _mark;
+    /// <summary>The links of a longer chain, while a shape is worked out.</summary>
+    private Transform3D[] _longChain = [];
     private readonly List<int> _moving = [];
     private readonly List<(Shape Shape, EntityId Entity)> _departed = [];
     /// <summary>The entity each shape was made for, by the shape's slot: a hit is turned back into its collider without

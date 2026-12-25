@@ -616,6 +616,7 @@ PhysicsOfAProject.Run(folder, Check);
     PicturesReadAgain.Run(application, Check);
     FramesOnTheirFeet.Run(application, Check);
     AnyWorld.Run(application, Check);
+    DeepTrees.Run(application, Check);
 }
 
 Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");
