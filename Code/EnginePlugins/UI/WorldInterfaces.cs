@@ -132,7 +132,7 @@ internal sealed class WorldInterfaces(
                 {
                     var layout = new Ui();
                     layout.SetMeasurer(&UserInterface.Measure, &UserInterface.LineHeight, (void*)assets.Context);
-                    var controls = new ControlTree(world) { ViewPicture = PictureOf, CanDraw = renderer.CanDraw };
+                    var controls = new ControlTree(world) { Settings = application.Plugins.Settings<UISettings>(), ViewPicture = PictureOf, CanDraw = renderer.CanDraw };
                     surface = new Surface(layout, controls, MakeTexture(width, height), width, height);
                     _surfaces.Add(entity.Id, surface);
                     graphics.Views.Publish(entity, surface.Texture, width, height);

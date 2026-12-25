@@ -3,6 +3,8 @@
 // drops and dialog answers, an axis binding kept in a component, and an
 // action said in words.
 using System.Numerics;
+using Fluxion.Core.Configuration;
+using Fluxion.Core.Project;
 
 internal static partial class Program
 {
@@ -66,7 +68,7 @@ internal static partial class Program
         TouchFrame(input, happenings: [TouchEvent(2, TouchPhase.Move, 100, 300)]);
         TouchFrame(input, happenings: [TouchEvent(2, TouchPhase.Up, 100, 300)]);
         var swipe = First(input, PointerEventKind.Swipe);
-        Check(swipe.SwipeDirection == SwipeDirection.Right && swipe.Start == new Vector2(0, 300) && swipe.Velocity.X > Gestures.SwipeSpeedDp,
+        Check(swipe.SwipeDirection == SwipeDirection.Right && swipe.Start == new Vector2(0, 300) && swipe.Velocity.X > input.Touch.SwipeSpeed,
               "flicked far and fast: a swipe, " + swipe.Velocity);
 
         TouchFrame(input, happenings: [TouchEvent(3, TouchPhase.Down, 100, 100), TouchEvent(4, TouchPhase.Down, 200, 100)]);
@@ -115,12 +117,71 @@ internal static partial class Program
         input.BeginFrame();
         Check(input.Drops.IsEmpty && input.DialogAnswers.IsEmpty, "a frame's only");
 
+        const int Many = 40;
+        for (var number = 0; number < Many; number++)
+        {
+            input.DropFiles(new FileDrop([$"{number}.png"], Vector2.Zero));
+            input.Apply(ButtonEvent(MouseButton.Left, number % 2 == 0 ? KeyAction.Press : KeyAction.Release, 10, 20));
+            input.Apply(KeyEvent(Key.A, number % 2 == 0 ? KeyAction.Press : KeyAction.Release));
+        }
+        Check(input.Drops.Length == Many && input.Drops[Many - 1].Paths.Single() == "39.png" && input.PointerEvents.Length == Many && input.Events.Length == 2 * Many,
+              "none of a frame's many drops, clicks and keys is lost");
+
         var mouseTouch = new InputManager { Touch = { FromMouse = true } };
         mouseTouch.BeginFrame();
         mouseTouch.Apply(ButtonEvent(MouseButton.Left, KeyAction.Press, 10, 20));
         mouseTouch.Apply(CursorEvent(15, 24, 5, 4));
         Check(mouseTouch.Touch.TryGet(Touch.MouseAsFinger, out var mouseFinger) && mouseFinger.Position == new Vector2(15, 24) &&
               !mouseFinger.IsMouse, "the left button is a finger as well, when asked");
+    }
+
+    /// <summary>The project's idea of a gesture and of a stick at rest, and the player's own of the second.</summary>
+    private static void HandsOfAProject()
+    {
+        var patient = new InputManager();
+        new TouchSettings { LongPressDelay = 1, TapSlop = 50, DoubleTapDelay = 0.05f, SwipeDistance = 500 }.ApplyTo(patient);
+        TouchFrame(patient, happenings: [TouchEvent(1, TouchPhase.Down, 0, 0)]);
+        var longPresses = 0;
+        const int HeldFrames = 40;
+        for (var frame = 0; frame < HeldFrames; frame++)
+        {
+            TouchFrame(patient, happenings: [TouchEvent(1, TouchPhase.Move, frame, 0)]);
+            longPresses += Count(patient, PointerEventKind.LongPress);
+        }
+        Check(longPresses == 0, "two thirds of a second are no long press where the project says a whole one");
+        TouchFrame(patient, happenings: [TouchEvent(1, TouchPhase.Up, HeldFrames - 1, 0)]);
+        Check(Count(patient, PointerEventKind.Tap) == 1 && Count(patient, PointerEventKind.Swipe) == 0, "nor does a trembling finger's straying keep it from tapping");
+        for (var frame = 0; frame < 6; frame++) TouchFrame(patient);
+        TouchFrame(patient, happenings: [TouchEvent(2, TouchPhase.Down, 0, 0), TouchEvent(2, TouchPhase.Up, 0, 0)]);
+        Check(First(patient, PointerEventKind.Tap).TapCount == 1, "and a second tap comes too late for a double one");
+
+        var input = new InputManager();
+        new InputSettings { StickDeadzone = 0.4f, TriggerDeadzone = 0.3f }.ApplyTo(input);
+        input.Actions["ui_right"].Deadzone = 0.1f;
+        var axes = (float[])RestingAxes.Clone();
+        axes[(int)GamepadAxis.LeftX] = 0.35f;
+        axes[(int)GamepadAxis.LeftTrigger] = 0.35f;
+        input.BeginFrame();
+        input.Gamepads.ReadSlot(0, connected: true, 0, axes);
+        input.UpdateActions();
+        Check(input.Gamepads[0].LeftStick == Vector2.Zero && input.Gamepads[0].Axis(GamepadAxis.LeftTrigger) > 0 && input.Actions["ui_right"].IsDown,
+              "the project's dead zones, and an action's own");
+        try
+        {
+            input.Gamepads.PlayerStickDeadzone = 0.36f;
+            input.Gamepads.PlayerTriggerDeadzone = 0.36f;
+            input.UpdateActions();
+            Check(input.Gamepads[0].Axis(GamepadAxis.LeftTrigger) == 0 && !input.Actions["ui_right"].IsDown, "a worn controller's player has a larger one, for actions too");
+            input.Gamepads.PlayerStickDeadzone = 0.05f;
+            input.UpdateActions();
+            Check(input.Gamepads[0].LeftStick.X > 0 && input.Actions["ui_right"].IsDown, "or a smaller one");
+            Check(CVars.Save().Contains("player_stick_deadzone"), "which is kept");
+        }
+        finally
+        {
+            input.Gamepads.PlayerStickDeadzone = input.Gamepads.PlayerTriggerDeadzone = null;
+        }
+        Check(input.Gamepads[0].LeftStick == Vector2.Zero && input.Gamepads.PlayerStickDeadzone is null, "until the player takes it back");
     }
 
     [Component(SnakeCaseFields = true)] internal struct Paddle { public AxisBinding Move; public float Speed; }

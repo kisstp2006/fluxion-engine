@@ -5,6 +5,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
+using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
@@ -30,7 +31,7 @@ public sealed class Graphics2D : GameService
         var device = application.Graphics?.Device;
         Textures = new Textures2D(device, application.Files) { DefaultFilter = settings.DefaultTextureFilter };
         application.Resources.AddReloader(Textures);
-        Fonts = new Fonts2D(device, application.Files);
+        Fonts = new Fonts2D(device, application.Files, application.Settings<TextSettings>());
         SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
         application.Resources.AddReloader(SpriteFrames);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));

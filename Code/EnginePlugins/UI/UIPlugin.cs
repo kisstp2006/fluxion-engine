@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
@@ -30,7 +31,8 @@ public sealed class UIPlugin : GamePlugin;
 [ProjectSettings("ui", Label = "User Interface")]
 public sealed class UISettings
 {
-    /// <summary>A path of the game's, or empty for the system's own.</summary>
+    /// <summary>A path of the game's, or empty for the <see cref="TextSettings.Font"/> of all words, and where that is none the system's
+    /// own.</summary>
     public string Font = "";
     /// <summary>How big everything is drawn, on top of the screen's own scale.</summary>
     [Usual(0.5, 3)] public float Scale = 1;
@@ -41,6 +43,18 @@ public sealed class UISettings
     [Usual(0, 72)] public ushort LeastHeadsetFontSize;
     /// <summary>A theme file of the game's, or empty for the kit's own.</summary>
     public string Theme = "";
+    /// <summary>How long the pointer rests on a control before its tooltip shows.</summary>
+    [Usual(0, 3), Unit("s")] public float TooltipDelay = 0.6f;
+    /// <summary>The widest a tooltip is before its words go on under themselves.</summary>
+    [Usual(100, 1000), Unit("px")] public float TooltipWidth = 360;
+    /// <summary>Where a tooltip stands from the tip of the pointer: clear of the arrow.</summary>
+    [Unit("px")] public Vector2 TooltipOffset = new(12, 18);
+    /// <summary>How far a wheel's notch scrolls, times what the system says.</summary>
+    [Usual(0.25, 4), Unit("x")] public float ScrollSpeed = 1;
+    /// <summary>How long a direction is held before the focus goes on to the next control, and the next after that.</summary>
+    [Usual(0.1, 1), Unit("s")] public float RepeatDelay = 0.35f;
+    /// <summary>How long the focus stays on each control while a direction is held on.</summary>
+    [Usual(0.02, 0.5), Unit("s")] public float RepeatInterval = 0.08f;
 }
 
 [ProjectSettings("gui", Label = "Legacy game interface")]
@@ -85,6 +99,10 @@ public sealed class Interface : WorldModule
     /// and else nought. Controls keep to it by themselves, and what lays itself out on <see cref="Ui"/> asks.</summary>
     public ushort LeastFontSize => Service?.LeastFontSize ?? 0;
 
+    /// <summary>A font of the project's as a <see cref="TextStyle.Font"/> of what is laid out on <see cref="Ui"/>; nought, the interface's
+    /// own, for one that is not there.</summary>
+    public ushort FontOf(AssetId font) => Service?.FontOf(font) ?? 0;
+
     /// <summary>Whether the pointer is over the interface, rather than the game behind it: a game's click there is
     /// the interface's.</summary>
     public bool WantsPointer => Service?.Ui.WantsPointer() ?? false;
@@ -101,8 +119,7 @@ public sealed class UserInterface : GameService
     private const float LeastDisplayScale = 0.1f;
 
     private const float FallbackFrameSeconds = 1f / 60;
-    private const string WindowsSystemFont = "C:/Windows/Fonts/segoeui.ttf";
-    private const string WindowsEmojiFont = "C:/Windows/Fonts/seguiemj.ttf";
+    private const string WindowsEmojiFont = "seguiemj.ttf";
     /// <summary>How far one line of the system's wheel setting scrolls, in the interface's own lengths: at the usual
     /// three lines a notch, forty pixels.</summary>
     private const float PixelsPerLine = 40f / 3f;
@@ -112,6 +129,9 @@ public sealed class UserInterface : GameService
 
     private readonly GameApplication _application;
     private readonly UISettings _settings;
+    private readonly TextSettings _text;
+    /// <summary>What the interface library has room for (its FX_UI_MAX_FALLBACKS), less the fonts of emoji and of icons.</summary>
+    private const int MostFallbackFonts = 31 - 2;
     private readonly PlatformEventHandler _listener;
     private readonly Layer _layer;
     private readonly WorldLayer _worldLayer;
@@ -133,10 +153,10 @@ public sealed class UserInterface : GameService
     private byte _cursor;
     private readonly byte[] _typed = new byte[8];
 
-    public UserInterface(GameApplication application, UISettings settings, LegacyUISettings legacy)
+    public UserInterface(GameApplication application, UISettings settings, LegacyUISettings legacy, TextSettings text)
     {
         _application = application;
-        _settings = settings;
+        (_settings, _text) = (settings, text);
         if (_settings.Font.Length == 0) _settings.Font = legacy.Font;
         if (_settings.Scale == 1) _settings.Scale = legacy.Scale;
         _themePath = _settings.Theme.Length > 0 ? _settings.Theme : legacy.Theme;
@@ -188,7 +208,11 @@ public sealed class UserInterface : GameService
         if (primary is not null)
         {
             _assets = new InterfaceAssets(_application.Files, _application.Resources, primary);
-            if (OperatingSystem.IsWindows() && File.Exists(WindowsEmojiFont)) _assets.AddFallback(WindowsEmojiFont);
+            if (_text.FallbackFonts.Length > MostFallbackFonts)
+                Log.Warning($"the interface takes the first {MostFallbackFonts} of the project's {_text.FallbackFonts.Length} fallback fonts");
+            foreach (var fallback in _text.FallbackFonts.AsSpan(0, Math.Min(_text.FallbackFonts.Length, MostFallbackFonts)))
+                if (PathOf(fallback) is { } path) _assets.AddFallback(path);
+            if (OperatingSystem.IsWindows() && Fonts2D.SystemFontNamed(WindowsEmojiFont) is var emoji && File.Exists(emoji)) _assets.AddFallback(emoji);
             _assets.AddFallback(new FontFace(Icons.Font));
             Ui.SetMeasurer(&Measure, &LineHeight, (void*)_assets.Context);
             if (_application.Graphics is { } graphics)
@@ -212,8 +236,9 @@ public sealed class UserInterface : GameService
     {
         try
         {
-            if (_settings.Font.Length > 0) return new FontFace(_application.Files.ReadBytes(_settings.Font));
-            return OperatingSystem.IsWindows() && File.Exists(WindowsSystemFont) ? new FontFace(File.ReadAllBytes(WindowsSystemFont)) : null;
+            var path = _settings.Font.Length > 0 ? _settings.Font : _text.Font.IsNone ? null : PathOf(_text.Font);
+            if (path is not null) return new FontFace(_application.Files.ReadBytes(path));
+            return File.Exists(Fonts2D.SystemFontPath) ? new FontFace(File.ReadAllBytes(Fonts2D.SystemFontPath)) : null;
         }
         catch (Exception failed) when (failed is IOException or Fluxion.RendererCore.Fonts.FontException)
         {
@@ -222,11 +247,26 @@ public sealed class UserInterface : GameService
         }
     }
 
+    /// <summary>Where a font of the project's is; null for one that is not there, which is said.</summary>
+    private string? PathOf(AssetId font)
+    {
+        if (_application.Files.Assets.PathOf(font) is { } path) return path;
+        Log.Warning($"the interface goes without the project's font {font}: there is none");
+        return null;
+    }
+
+    internal ushort FontOf(AssetId font) => font.IsNone ? (ushort)0 : _assets?.LoadFont(_application.Files.Assets.PathOf(font)) ?? 0;
+
     internal ushort LeastFontSize { get; private set; }
     /// <summary>How many pixels one unit of the interface is.</summary>
     internal float Scale => _scale;
 
-    protected override void WorldMade(GameWorld world) => world.ModuleOrAdd<Interface>().Service = this;
+    protected override void WorldMade(GameWorld world)
+    {
+        var layer = world.ModuleOrAdd<Interface>();
+        layer.Service = this;
+        layer.Controls!.Settings = _settings;
+    }
 
     protected override void Update()
     {
@@ -278,6 +318,7 @@ public sealed class UserInterface : GameService
         Ui.SetShift((modifiers & Mods.Shift) != 0);
         Ui.SetControl((modifiers & Mods.Control) != 0);
         Ui.SetTouch(fromTouch);
+        Ui.SetRepeat(_settings.RepeatDelay, _settings.RepeatInterval);
         Ui.SetPointer(pointer.X, pointer.Y, down);
         if (mouse.Wheel != Vector2.Zero && (modifiers & Mods.Control) == 0) Scroll(mouse, modifiers, height, scale);
         _activeControls?.ProcessTouch(Ui);
@@ -298,7 +339,7 @@ public sealed class UserInterface : GameService
     /// held is left for whoever zooms.</summary>
     private void Scroll(Mouse mouse, Mods modifiers, float height, float scale)
     {
-        var distance = WheelScroll(mouse.Wheel, modifiers, _application.Context.ScrollLines, scale, height);
+        var distance = WheelScroll(mouse.Wheel, modifiers, _application.Context.ScrollLines, scale, height) * _settings.ScrollSpeed;
         if (Ui.ScrollHovered(distance.X, distance.Y)) mouse.TakeWheel();
     }
 
@@ -317,11 +358,15 @@ public sealed class UserInterface : GameService
         _application.Input.UpdateActions();
         var actions = _application.Input.Actions;
         if (actions.Find("ui_cancel")?.JustPressed == true) Ui.PressEscape();
-        if (!Ui.Navigable() || Ui.HoldsEveryKey()) return;
+        if (Ui.HoldsEveryKey()) return;
+        // Their keys come through OnEvent, with the system's own repeat.
+        bool ActiveOffKeys(string name) => actions.Find(name) is { StrengthOffKeys: > 0 };
+        var step = ActiveOffKeys("ui_previous") ? Way.Previous : ActiveOffKeys("ui_next") ? Way.Next : Way.NoWay;
+        if (step == Way.NoWay && !Ui.Navigable()) return;
         var editing = Ui.WantsKeyboard();
         bool Active(string name) => actions.Find(name) is { } action &&
             (editing ? action.StrengthOffKeys > 0 : action.IsDown);
-        var way = Active("ui_left") ? Way.LeftWay : Active("ui_right") ? Way.RightWay :
+        var way = step != Way.NoWay ? step : Active("ui_left") ? Way.LeftWay : Active("ui_right") ? Way.RightWay :
             Active("ui_up") ? Way.Up : Active("ui_down") ? Way.Down : Way.NoWay;
         Ui.HoldNavigation((byte)way);
         Ui.SetActivate(Active("ui_accept"));
@@ -362,9 +407,9 @@ public sealed class UserInterface : GameService
                 Ui.TypeText(_typed.AsSpan(0, length));
                 return true;
             }
-            case EventKind.Key when happened.Key.Key == Key.Tab && happened.Key.Action != KeyAction.Release
-                                    && !Ui.HoldsEveryKey() && !_application.Input.IsListening:
-                return Ui.Navigate((byte)((happened.Key.Mods & Mods.Shift) != 0 ? Way.Previous : Way.Next));
+            case EventKind.Key when happened.Key.Action != KeyAction.Release && !Ui.HoldsEveryKey() && !_application.Input.IsListening
+                                    && StepOf(happened.Key) is var step && step != Way.NoWay:
+                return Ui.Navigate((byte)step);
             case EventKind.TextDone when Ui.WantsKeyboard():
                 if (happened.TextDone.Submitted) Ui.SubmitFocused();
                 Ui.ClearFocus();
@@ -374,6 +419,15 @@ public sealed class UserInterface : GameService
             default:
                 return false;
         }
+    }
+
+    /// <summary>Where a key takes the focus among the controls, by the actions ui_next and ui_previous.</summary>
+    private int StepOf(in KeyData key)
+    {
+        var actions = _application.Input.Actions;
+        if (actions.Find("ui_previous")?.HasKey(key) == true) return Way.Previous;
+        if (actions.Find("ui_next")?.HasKey(key) != true) return Way.NoWay;
+        return (key.Mods & Mods.Shift) != 0 ? Way.Previous : Way.Next;
     }
 
     private unsafe bool Edit(Key key, Mods mods)

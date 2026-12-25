@@ -368,7 +368,7 @@ foreach (var rotation in (float[])[0f, -0f, 0.5f, -MathF.PI, float.Epsilon, floa
     const string Gone = "uid://5b0f1e52-8d4c-4c1d-9a55-1c1f6a2f0b11";
     Directory.CreateDirectory(Path.Combine(folder, "art"));
     File.WriteAllBytes(Path.Combine(folder, "art", "sheet.png"), Fluxion.Image.Image.EncodePng(new byte[SheetWidth * SheetHeight * 4], (int)SheetWidth, (int)SheetHeight));
-    File.Copy(Fonts2D.WindowsSystemFont, Path.Combine(folder, "art", "letters.ttf"));
+    File.Copy(Fonts2D.SystemFontPath, Path.Combine(folder, "art", "letters.ttf"));
 
     using var application = Make();
     var graphics = application.Plugins.Service<Graphics2D>();
@@ -604,6 +604,8 @@ using (var application = new GameApplication(new GameApplicationOptions
 }
 
 PhysicsOfAProject.Run(folder, Check);
+FontsOfAProject.Run(folder, Check);
+ManyLetters.Run(() => Make(capture: true), Check);
 
 // ---- Any world into a picture ------------------------------------------------------------------
 

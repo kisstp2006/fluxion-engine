@@ -177,6 +177,14 @@ public sealed class InputAction : IScriptHandle<InputAction>
         ApplyPlayer();
     }
 
+    /// <summary>Whether <paramref name="key"/> is one of its inputs: for what hears the keys as they come, their repeats too.</summary>
+    public bool HasKey(in KeyData key)
+    {
+        foreach (var binding in BindingList)
+            if (binding.Kind == InputBindingKind.Key && binding.Key == (binding.Physical ? key.Key : key.VirtualKey)) return true;
+        return false;
+    }
+
     private void BindingsChanged() => _set?.BindingsChanged();
 
     /// <summary>Holds the action down from code at <paramref name="strength"/>, what a button on a touch screen does,
@@ -251,6 +259,7 @@ public sealed class InputActions : IScriptCurrent<InputActions>
     private const string HeadsetPadName = "headset";
     private const string VersionField = "fluxion_input_map";
 
+    /// <summary>What an interface is moved round by. A key of <c>ui_next</c> with Shift held is <c>ui_previous</c> as well.</summary>
     public static readonly IReadOnlyList<InputActionDefinition> Builtin =
     [
         new("ui_accept", [InputBinding.OfKey(Key.Enter), InputBinding.OfKey(Key.KpEnter), InputBinding.OfKey(Key.Space), InputBinding.OfPadButton(GamepadButton.A)]),
@@ -259,6 +268,8 @@ public sealed class InputActions : IScriptCurrent<InputActions>
         new("ui_right", [InputBinding.OfKey(Key.Right), InputBinding.OfPadButton(GamepadButton.DpadRight), InputBinding.OfPadAxis(GamepadAxis.LeftX)]),
         new("ui_up", [InputBinding.OfKey(Key.Up), InputBinding.OfPadButton(GamepadButton.DpadUp), InputBinding.OfPadAxis(GamepadAxis.LeftY, AxisDirection.Negative)]),
         new("ui_down", [InputBinding.OfKey(Key.Down), InputBinding.OfPadButton(GamepadButton.DpadDown), InputBinding.OfPadAxis(GamepadAxis.LeftY)]),
+        new("ui_next", [InputBinding.OfKey(Key.Tab)]),
+        new("ui_previous", []),
     ];
 
     private readonly InputManager _input;

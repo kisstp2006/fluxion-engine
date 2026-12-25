@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text.Json;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
 using Fluxion.Core.Scripting;
@@ -141,6 +142,18 @@ public sealed class RenderingSettings
     public bool KeepMeshletsInMemory;
 }
 
+/// <summary>The fonts of all words of the game that name none of their own: labels in the 2D and the 3D world, and the interface's
+/// controls where <c>ui.font</c> does not say another.</summary>
+[ProjectSettings("text", Label = "Text")]
+public sealed class TextSettings
+{
+    /// <summary>The default font. None is the system's own, or in the 2D world the first one the game loads.</summary>
+    [AssetFilter(".ttf", ".otf")] public AssetId Font;
+    /// <summary>The fonts for letters the text's own font lacks, as of another language: the first that has a letter gives it.
+    /// None shows a box for it.</summary>
+    [AssetFilter(".ttf", ".otf")] public AssetId[] FallbackFonts = [];
+}
+
 /// <summary>The fixed steps physics and the fixed systems run at.</summary>
 [ProjectSettings("time", Label = "Time")]
 public sealed class TimeSettings
@@ -149,15 +162,20 @@ public sealed class TimeSettings
     [Usual(30, 240), Unit("Hz")] public float FixedStepsPerSecond = 1 / FrameTime.DefaultFixedDelta;
     /// <summary>The most steps one frame runs, before a slow machine runs slow instead.</summary>
     [Usual(1, 32)] public int MaxFixedSteps = FrameTime.DefaultMaxFixedSteps;
+    /// <summary>The longest a frame may claim to have been: a stall slows the game for a moment instead of moving everything through
+    /// the walls.</summary>
+    [Usual(0.05, 1), Unit("s")] public float LongestFrame = FrameTime.DefaultMaxDelta;
 
     internal void ApplyTo(FrameTime time)
     {
         if (FixedStepsPerSecond > 0) time.FixedDelta = 1 / FixedStepsPerSecond;
         time.MaxFixedSteps = Math.Max(MaxFixedSteps, 1);
+        if (LongestFrame > 0) time.MaxDelta = LongestFrame;
     }
 }
 
-/// <summary>The actions the game's player has: <see cref="GameState.InputActions"/> goes over them.
+/// <summary>The actions the game's player has, which <see cref="GameState.InputActions"/> goes over, and how far a controller's sticks and
+/// triggers go before they count.
 /// <code>
 /// "input": { "actions": [{ "name": "jump", "bindings": [{ "type": "key", "key": "space" }] }] }
 /// </code></summary>
@@ -165,9 +183,25 @@ public sealed class TimeSettings
 public sealed class InputSettings
 {
     public InputActionDefinition[] Actions = [];
+    /// <summary>How far a stick leans before it counts, of its whole way: a worn stick rests off its middle. An action has a dead zone
+    /// of its own.</summary>
+    [Range(0, 0.99)] public float StickDeadzone = 0.2f;
+    /// <summary>How far a trigger goes before it counts, of its whole way.</summary>
+    [Range(0, 0.99)] public float TriggerDeadzone = 0.1f;
+    /// <summary>How far a stick or a trigger goes before the player counts as using the controller and is told its buttons: a resting
+    /// stick's drift does not.</summary>
+    [Range(0, 1)] public float DeviceThreshold = 0.5f;
+
+    internal void ApplyTo(InputManager input)
+    {
+        input.Gamepads.StickDeadzone = StickDeadzone;
+        input.Gamepads.TriggerDeadzone = TriggerDeadzone;
+        input.Gamepads.DeviceThreshold = DeviceThreshold;
+    }
 }
 
-/// <summary>What fingers and the mouse do for each other.</summary>
+/// <summary>What fingers and the mouse do for each other, and what makes a gesture. A dp is a 160th of an inch, the same under a finger on
+/// any screen.</summary>
 [ProjectSettings("touch", Label = "Touch")]
 public sealed class TouchSettings
 {
@@ -177,12 +211,36 @@ public sealed class TouchSettings
     public bool TouchFromMouse;
     /// <summary>Whether a wheel turned with Ctrl is a pinch as well.</summary>
     public bool PinchFromCtrlWheel = true;
+    /// <summary>How far a finger may stray and still tap or press long.</summary>
+    [Usual(4, 40), Unit("dp")] public float TapSlop = 10;
+    /// <summary>How long a finger held still is a long press after.</summary>
+    [Usual(0.2, 2), Unit("s")] public float LongPressDelay = 0.5f;
+    /// <summary>How soon a second tap counts with the first.</summary>
+    [Usual(0.1, 1), Unit("s")] public float DoubleTapDelay = 0.3f;
+    /// <summary>How near a second tap counts with the first.</summary>
+    [Usual(20, 300), Unit("dp")] public float DoubleTapSlop = 100;
+    /// <summary>How far a finger goes at least for a swipe.</summary>
+    [Usual(10, 200), Unit("dp")] public float SwipeDistance = 30;
+    /// <summary>How fast a finger goes at least as it lifts for a swipe.</summary>
+    [Usual(50, 2000), Unit("dp/s")] public float SwipeSpeed = 300;
+    /// <summary>How much one notch of a wheel turned with Ctrl pinches: 1.1 is a tenth larger.</summary>
+    [Usual(1.01, 2), Unit("x"), UsedWhen(nameof(PinchFromCtrlWheel), "true")] public float PinchPerNotch = 1.1f;
+    /// <summary>How long the wheel rests before its next turn is a new pinch.</summary>
+    [Usual(0.1, 1), Unit("s"), UsedWhen(nameof(PinchFromCtrlWheel), "true")] public float WheelPinchPause = 0.3f;
 
     internal void ApplyTo(InputManager input)
     {
         input.Mouse.FromTouch = MouseFromTouch;
         input.Touch.FromMouse = TouchFromMouse;
         input.Touch.PinchFromCtrlWheel = PinchFromCtrlWheel;
+        input.Touch.TapSlop = TapSlop;
+        input.Touch.LongPressDelay = LongPressDelay;
+        input.Touch.DoubleTapDelay = DoubleTapDelay;
+        input.Touch.DoubleTapSlop = DoubleTapSlop;
+        input.Touch.SwipeDistance = SwipeDistance;
+        input.Touch.SwipeSpeed = SwipeSpeed;
+        input.Touch.PinchPerNotch = PinchPerNotch;
+        input.Touch.WheelPinchPause = WheelPinchPause;
     }
 }
 

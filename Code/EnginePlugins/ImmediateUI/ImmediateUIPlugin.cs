@@ -17,8 +17,10 @@ public sealed class ImmediateUIPlugin : GamePlugin;
 [ProjectSettings("immediate_ui", Label = "Immediate UI")]
 public sealed class ImmediateUISettings
 {
-    /// <summary>Opens the developer console; the key left of 1 does too.</summary>
+    /// <summary>Opens the developer console. <see cref="Key.Unknown"/> is no key, here and for the others.</summary>
     public Key ConsoleKey = Key.F1;
+    /// <summary>Opens the developer console too: the key left of 1.</summary>
+    public Key SecondConsoleKey = Key.GraveAccent;
     /// <summary>Opens the menu bar without the console.</summary>
     public Key MenuKey = Key.F9;
     public Key MetricsKey = Key.F2;

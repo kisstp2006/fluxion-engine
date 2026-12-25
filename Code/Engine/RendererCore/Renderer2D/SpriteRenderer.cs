@@ -210,13 +210,12 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             var alpha = world.Time.Alpha;
             GatherSprites(world, transforms, view, alpha);
             GatherTiles(world, transforms, view, alpha);
-            GatherText(world, transforms, view, alpha);
+            GatherWords(world, transforms, view, alpha);
             Forget();
             Sort();
             if (_keptTiles.HasSettling) _keptTiles.Keep(_sortedRuns.AsSpan(0, _runCount), _sortedInstances, _instances);
             Upload();
         }
-        for (var index = 0; index < _library.Fonts.Count; index++) _library.Fonts.At(index)?.Upload();
 
         var pass = (target with { Clear = clear }).Pass();
         _commands.Clear();
@@ -350,9 +349,21 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         }
     }
 
-    private void GatherText(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
+    private void GatherWords(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
     {
         if (!world.TryGetModule<Texts2D>(out var texts)) return;
+        var before = (_count, _runCount, _culled);
+        _library.Fonts.BeginPass();
+        do
+        {
+            (_count, _runCount, _culled) = before;
+            GatherText(world, texts, transforms, view, alpha);
+        }
+        while (_library.Fonts.MustGatherAgain());
+    }
+
+    private void GatherText(GameWorld world, Texts2D texts, Transforms2D transforms, in View2D view, float alpha)
+    {
         var (left, top, right, bottom) = view.Bounds;
         var separate = _hasSeparateWorlds;
         var fonts = _library.Fonts;
@@ -379,12 +390,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                     _laid[named] = laid;
                 }
                 laid.UsedAt = _frameNumber;
-                var hash = LaidText.HashOf(face, label, texts.VersionOf(entity));
-                if (laid.Hash != hash || laid.Glyphs.Count == 0)
-                {
-                    laid.Make(face, label, text);
-                    laid.Hash = hash;
-                }
+                laid.Fit(face, label, text, texts.VersionOf(entity));
                 var scale = MathF.Max(MathF.Abs(placed.ScaleX), MathF.Abs(placed.ScaleY));
                 var reach = laid.Width * MathF.Abs(placed.ScaleX) + laid.Height * MathF.Abs(placed.ScaleY) + label.Size * 2 * scale;
                 if (placed.X + reach < left || placed.X - reach > right || placed.Y + reach < top || placed.Y - reach > bottom)
@@ -392,6 +398,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                     _culled++;
                     continue;
                 }
+                face.Touch(laid);
                 var (sine, cosine) = placed.SineCosine;
                 var rank = RankOf(label.SortLayer, label.SortOrder, SpriteBlend.Alpha, fontIndex);
                 var source = -(int)fontIndex;

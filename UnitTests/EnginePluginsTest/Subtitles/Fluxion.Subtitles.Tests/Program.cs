@@ -72,7 +72,8 @@ using (var application = NewApplication("Renderer2D", "UI"))
     var world = application.State!.World;
     world.AddModule(new WorldSounds(sounds));
     world.AddSystem(new PlayAudio(sounds));
-    var subtitles = SubtitleService.With(application, new SubtitleSettings { MostLines = 2, Speakers = [new("Guard", new(1, 0, 0))] }).AddTo(world);
+    var looks = new SubtitleSettings { MostLines = 2, Speakers = [new("Guard", new(1, 0, 0))] };
+    var subtitles = SubtitleService.With(application, looks).AddTo(world);
 
     // A tenth of a second of sound and a frame, so many times.
     void Go(int tenths = 1)
@@ -130,6 +131,24 @@ using (var application = NewApplication("Renderer2D", "UI"))
         Go();
         Check(onScreen > 0 && LettersHeight() > onScreen * 1.7f, $"in a headset they are no smaller than the interface's letters: {onScreen} and {LettersHeight()} pixels");
         graphics.DrawFlatInWindow();
+        // Another font, another place and other colours, as another project has them.
+        application.Plugins.Settings<UISettings>().LeastHeadsetFontSize = 0;
+        (looks.Place, looks.FromTop, looks.TextColor) = (SubtitlePlace.Top, 20, new(0, 1, 0));
+        looks.Speakers = [];
+        looks.OtherSpeakers = [new(1, 0, 1)];
+        Go();
+        var moved = graphics.ReadPixels();
+        File.WriteAllBytes(Path.ChangeExtension(picture, ".top.png"), Fluxion.Image.Image.EncodePng(moved, (int)graphics.Width, (int)graphics.Height));
+        int Colored(int fromRow, int toRow, bool red, bool green, bool blue)
+        {
+            var count = 0;
+            for (var at = fromRow * (int)graphics.Width * 4; at < toRow * (int)graphics.Width * 4; at += 4)
+                if (moved[at] > 200 == red && moved[at + 1] > 200 == green && moved[at + 2] > 200 == blue && (red || green || blue)) count++;
+            return count;
+        }
+        var middle = (int)graphics.Height / 2;
+        Check(Colored(0, middle, false, true, false) > 50 && Colored(0, middle, true, false, true) > 50 && Colored(middle, (int)graphics.Height, false, true, false) == 0,
+              "they stand at the top in the project's colours, where it wants them");
     }
     subtitles.PlayerLevel = SubtitleLevel.Off;
     Go();

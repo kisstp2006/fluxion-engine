@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
+using Fluxion.Core.Project;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -21,14 +22,9 @@ public enum InputClock : byte
 /// allocates once the actions are set up.</summary>
 public sealed class InputManager
 {
-    /// <summary>Pointer events kept a frame; more are dropped rather than grown.</summary>
-    public const int PointerEventCapacity = 32;
-    /// <summary>Drops and dialog answers kept a frame.</summary>
-    public const int DropCapacity = 4;
-    public const int AnswerCapacity = 8;
-    /// <summary>Keys and controller changes kept a frame for <see cref="Events"/>; more are dropped rather than grown.</summary>
-    public const int KeyEventCapacity = 32;
-    public const int PadChangeCapacity = 32;
+    /// <summary>How many of the pointer's, the keys' and the controllers' events a frame has room for, and of drops and dialogs'
+    /// answers, before the room is made larger.</summary>
+    private const int UsualEvents = 32, UsualDrops = 4;
 
     [Flags]
     private enum Happening : byte { None = 0, Suspended = 1, Resumed = 2, LowMemory = 4 }
@@ -40,11 +36,11 @@ public sealed class InputManager
     /// <summary>Edges were added since <see cref="BeginFrame"/> and since <see cref="EndFixedStep"/>: with none,
     /// forgetting them is nothing to do.</summary>
     private bool _frameEdgesHeld, _fixedEdgesHeld;
-    private readonly PointerEvent[] _pointerEvents = new PointerEvent[PointerEventCapacity];
-    private readonly FileDrop[] _drops = new FileDrop[DropCapacity];
-    private readonly DialogAnswer[] _answers = new DialogAnswer[AnswerCapacity];
-    private readonly KeyData[] _keys = new KeyData[KeyEventCapacity];
-    private readonly PadChange[] _padChanges = new PadChange[PadChangeCapacity];
+    private PointerEvent[] _pointerEvents = new PointerEvent[UsualEvents];
+    private FileDrop[] _drops = new FileDrop[UsualDrops];
+    private DialogAnswer[] _answers = new DialogAnswer[UsualDrops];
+    private KeyData[] _keys = new KeyData[UsualEvents];
+    private PadChange[] _padChanges = new PadChange[UsualEvents];
     private int _pointerEventCount, _dropCount, _answerCount, _keyCount, _padChangeCount;
     private InputEventPool? _eventPool;
     /// <summary>Whether <see cref="Events"/> holds everything told since the frame began.</summary>
@@ -58,6 +54,8 @@ public sealed class InputManager
         Touch = new Touch(this);
         Gamepads = new Gamepads(this);
         Actions = new InputActions(this);
+        new TouchSettings().ApplyTo(this);
+        new InputSettings().ApplyTo(this);
     }
 
     public Keyboard Keyboard { get; }
@@ -154,16 +152,16 @@ public sealed class InputManager
     }
 
     /// <summary>Files let go over the window, for this frame's systems: what a drop event does, and what a test
-    /// calls. Past <see cref="DropCapacity"/> in a frame, it is dropped.</summary>
-    public void DropFiles(FileDrop drop)
-    {
-        if (_dropCount < DropCapacity) _drops[_dropCount++] = drop;
-    }
+    /// calls.</summary>
+    public void DropFiles(FileDrop drop) => Append(ref _drops, ref _dropCount, drop);
 
     /// <summary>A dialog's answer for this frame's systems: what a dialog event does, and what a test calls.</summary>
-    public void AnswerDialog(DialogAnswer answer)
+    public void AnswerDialog(DialogAnswer answer) => Append(ref _answers, ref _answerCount, answer);
+
+    private static void Append<T>(ref T[] items, ref int count, in T item)
     {
-        if (_answerCount < AnswerCapacity) _answers[_answerCount++] = answer;
+        if (count == items.Length) Array.Resize(ref items, 2 * count);
+        items[count++] = item;
     }
 
     /// <summary>How far a binding says its axis is pushed, from -1 to 1. Its sources are added up and held to that
@@ -390,28 +388,24 @@ public sealed class InputManager
 
     // --- Pointer events -----------------------------------------------------------------------------------------
 
-    /// <summary>A key as it came, for <see cref="Events"/>; dropped rather than grown past
-    /// <see cref="KeyEventCapacity"/>.</summary>
+    /// <summary>A key as it came, for <see cref="Events"/>.</summary>
     internal void RecordKey(in KeyData key)
     {
-        if (_keyCount == KeyEventCapacity) return;
-        _keys[_keyCount++] = key;
+        Append(ref _keys, ref _keyCount, key);
         _eventsCurrent = false;
     }
 
     /// <summary>A controller's button or axis that changed, for <see cref="Events"/>.</summary>
     internal void RecordPad(in PadChange change)
     {
-        if (_padChangeCount == PadChangeCapacity) return;
-        _padChanges[_padChangeCount++] = change;
+        Append(ref _padChanges, ref _padChangeCount, change);
         _eventsCurrent = false;
     }
 
-    /// <summary>One pointer event; dropped rather than grown past <see cref="PointerEventCapacity"/>.</summary>
     internal void PushPointer(in PointerEvent pointerEvent)
     {
         _eventsCurrent = false;
-        if (_pointerEventCount < PointerEventCapacity) _pointerEvents[_pointerEventCount++] = pointerEvent;
+        Append(ref _pointerEvents, ref _pointerEventCount, pointerEvent);
     }
 
     /// <summary>The mouse's motion, added to the last event when that is motion too: a frame's moving is one
