@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Fluxion.Core.Application;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Numbers = (Fluxion.Renderer3D.PrimitiveShape3D, System.Numerics.Vector3, float, float, float, int, int);
@@ -47,7 +48,12 @@ public sealed class PrimitiveMeshes3D : WorldModule
         if (Resources is not { } resources) return;
         _changes.Follow(World.Entities);
         foreach (var gone in _changes.Gone) LetGo(resources, gone);
-        foreach (var changed in _changes.Changed) Make(resources, changed);
+        WorkInTurns.MayPause();
+        foreach (var changed in _changes.Changed)
+        {
+            Make(resources, changed);
+            WorkInTurns.MayPause();
+        }
         foreach (var chunk in World.Entities.Query<PrimitiveMesh3D, MeshInstance3D>())
         {
             var instances = chunk.Column<MeshInstance3D>(1);
@@ -57,6 +63,7 @@ public sealed class PrimitiveMeshes3D : WorldModule
                 var mesh = _held[entities[row].Index].Mesh;
                 if (instances[row].Mesh != mesh) instances[row].Mesh = mesh;
             }
+            WorkInTurns.MayPause();
         }
     }
 

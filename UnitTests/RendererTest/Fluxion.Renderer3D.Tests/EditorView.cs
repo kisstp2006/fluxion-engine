@@ -423,6 +423,9 @@ static class EditorView
         check(picker.PickAt(nearest.Entity, ray.From, ray.Along) is { } alone && alone == nearest && picker.PickAt(nearest.Entity, ray.From, -ray.Along) is null, $"{path}: one thing asked alone is met where it is in the world, and no other is");
         check(view.PixelOf(Vector3.Zero, Width, Height) is { } middle && Vector2.Distance(middle, new Vector2(Width, Height) / 2) < 0.1f, $"{path}: a point of the world is found on the picture");
         var bounds = picker.BoundsOf(behind)!.Value.Upright;
+        var leaning = new Box3D(new(-1, 0, -3), new(2, 1, 0.5f), new() { Position = new(4, -5, 6), Rotation = Quaternion.CreateFromYawPitchRoll(0.7f, -1.1f, 2.3f), Scale = new(2, -0.5f, 3) });
+        var corners = Enumerable.Range(0, 8).Select(leaning.Corner).ToArray();
+        check(Vector3.Distance(leaning.Upright.Low, corners.Aggregate(Vector3.Min)) < 1e-4f && Vector3.Distance(leaning.Upright.High, corners.Aggregate(Vector3.Max)) < 1e-4f, "an upright box goes round the corners of a leaning one");
         check(Vector3.Distance(bounds.High - bounds.Low, new Vector3(2)) < 0.001f, $"{path}: a mesh's box is as large as it is placed");
 
         const int Many = 100_000, Row = 317;

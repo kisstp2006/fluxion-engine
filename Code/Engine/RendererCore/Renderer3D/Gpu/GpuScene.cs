@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Uuid = Fluxion.Id.Uuid;
@@ -139,6 +140,8 @@ internal sealed class GpuScene : IDisposable
     /// <summary>Once so many vertices are new in a frame, a spread mesh waits for the next.</summary>
     private const int NewVerticesAFrame = 20_000;
     private int _newVertices;
+    /// <summary>Of a scene that is looked at ahead so many are placed before the window may have its turn.</summary>
+    private const int InOneTurn = 64;
 
     /// <summary>A rise each time the slots are laid out again: what was kept by slot is stale.</summary>
     internal int Layout { get; private set; }
@@ -196,13 +199,18 @@ internal sealed class GpuScene : IDisposable
         var transforms = world.ModuleOrAdd<Transforms3D>();
         world.TryGetModule<Deformations3D>(out var deformations);
         if (!ReferenceEquals(world, _world)) Enter(world);
+        WorkInTurns.MayPause();
         foreach (var slot in _givenUp) _free.Push(slot);
         _givenUp.Clear();
         FindDue(world.Entities, alpha);
         FindDueBent(deformations);
         _pool.Leave(this);
         foreach (var slot in _waiting) Due(slot);
-        for (var at = 0; at < _due.Count; at++) PlaceDue(_due[at], world.Entities, transforms, alpha, deformations);
+        for (var at = 0; at < _due.Count; at++)
+        {
+            if (at % InOneTurn == 0) WorkInTurns.MayPause();
+            PlaceDue(_due[at], world.Entities, transforms, alpha, deformations);
+        }
         _due.Clear();
         for (var at = _waiting.Count - 1; at >= 0; at--)
             if (!_slots[_waiting[at]].Waiting) _waiting.RemoveAt(at);
@@ -307,8 +315,11 @@ internal sealed class GpuScene : IDisposable
     private void FindDue(Ecs.World entities, float alpha)
     {
         _moves!.Follow(alpha);
+        WorkInTurns.MayPause();
         _meshes.Follow(entities);
+        WorkInTurns.MayPause();
         _materialsOf.Follow(entities);
+        WorkInTurns.MayPause();
         foreach (var gone in _meshes.Gone) GiveUp(gone);
         foreach (var gone in _moves.Gone) GiveUp(gone);
         foreach (var entity in _meshes.Changed)
