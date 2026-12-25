@@ -398,6 +398,8 @@ internal static partial class Program
         PluginsForProjects();
         GraphicsCaptured();
         FlatLayersApart();
+        HeldStill();
+        PaceOutOfSight();
         ProjectObeyed();
         SettingsExplained();
         ProjectWrittenBack();

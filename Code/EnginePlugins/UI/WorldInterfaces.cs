@@ -12,7 +12,7 @@ namespace Fluxion.Plugins.UI;
 
 /// <summary>Renders the interfaces of separate 2D worlds before the main view.</summary>
 internal sealed class WorldInterfaces(
-    GameApplication application, GraphicsDevice graphics, InterfaceRenderer renderer, InterfaceAssets assets, Func<SceneThemes> themes) : IDisposable
+    GameApplication application, GraphicsDevice graphics, InterfaceRenderer renderer, InterfaceAssets assets, Func<SceneThemes> themes, List<ControlKind> kinds) : IDisposable
 {
     private sealed class Surface(Ui layout, ControlTree controls, Texture texture, uint width, uint height)
     {
@@ -132,7 +132,7 @@ internal sealed class WorldInterfaces(
                 {
                     var layout = new Ui();
                     layout.SetMeasurer(&UserInterface.Measure, &UserInterface.LineHeight, (void*)assets.Context);
-                    var controls = new ControlTree(world) { Settings = application.Plugins.Settings<UISettings>(), ViewPicture = PictureOf, CanDraw = renderer.CanDraw };
+                    var controls = new ControlTree(world) { Kinds = kinds, Settings = application.Plugins.Settings<UISettings>(), ViewPicture = PictureOf, CanDraw = renderer.CanDraw };
                     surface = new Surface(layout, controls, MakeTexture(width, height), width, height);
                     _surfaces.Add(entity.Id, surface);
                     graphics.Views.Publish(entity, surface.Texture, width, height);

@@ -237,7 +237,7 @@ internal static partial class Program
         {
             Backend = Fluxion.Platform.Backend.None, CapturePath = Path.Combine(NewFolder("stretched"), "frame.png"), FrameLimit = 0, UserRoot = TestUserFolder,
             ProjectRoot = ProjectWith("stretched-project", """
-                { "display": { "width": 4, "height": 2, "window_width": 44, "window_height": 30, "stretch_mode": "picture", "stretch_scale_mode": "integer" },
+                { "display": { "width": 4, "height": 2, "window_width": 44, "window_height": 30, "bar_color": "#ff8000", "stretch_mode": "picture", "stretch_scale_mode": "integer" },
                   "rendering": { "clear_color": "#0000ff" } }
                 """),
         });
@@ -254,7 +254,7 @@ internal static partial class Program
         for (var y = 0; y < 2 * Step; y++)
             for (var x = 0; x < 4 * Step; x++) sharp &= At(x, Top + y) == ((x / Step + y / Step) % 2 == 0 ? ((byte)255, (byte)0, (byte)0) : ((byte)0, (byte)255, (byte)0));
         Check(sharp, "each of its pixels is a square of the window's, and sharp");
-        Check(At(20, 1) == (0, 0, 0) && At(20, 28) == (0, 0, 0), $"with black bars, not the game's own colour: {At(20, 1)}");
+        Check(At(20, 1) == (255, 128, 0) && At(20, 28) == (255, 128, 0), $"with bars of the project's colour, not the game's own: {At(20, 1)}");
 
         application.Send(new Event { Kind = EventKind.Cursor, Cursor = new CursorData { X = 22, Y = 15, Dx = 11, Dy = 0 } });
         application.RunFrame();

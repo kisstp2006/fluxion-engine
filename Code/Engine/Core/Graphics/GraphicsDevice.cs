@@ -48,6 +48,10 @@ public abstract class RenderLayer
     /// (<see cref="GraphicsDevice.Stretch"/>), as tools do: drawn after every layer that does not.</summary>
     public virtual bool CoversWindow => false;
 
+    /// <summary>Whether it shows something now that changes while the game is held still, as the windows of a tool do: the frame is then
+    /// drawn all the while.</summary>
+    public virtual bool MovesOnItsOwn => false;
+
     public abstract void Render(GraphicsDevice graphics, in RenderTarget target);
 }
 
@@ -184,10 +188,24 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>The flat layers' own picture while a headset shows them; null while they are drawn into the window.</summary>
     public FlatPicture? Flat { get; private set; }
     public Color4 ClearColor { get; set; } = Color4.Black;
+    /// <summary>What the bars are beside a game of another shape than the window.</summary>
+    public Color4 BarColor { get; set; } = Color4.Black;
     /// <summary>Frames drawn into a texture of the device's own, which <see cref="ReadPixels"/> reads, instead of the
     /// window.</summary>
     public bool Capturing => _surface.IsNone;
     public IReadOnlyList<RenderLayer> Layers => _layers;
+
+    /// <summary>Whether a layer shows something that changes while the game is held still.</summary>
+    internal bool MovesOnItsOwn
+    {
+        get
+        {
+            foreach (var layer in _layers)
+                if (layer.MovesOnItsOwn) return true;
+            return false;
+        }
+    }
+
     /// <summary>The pictures views draw, by the entity that draws each.</summary>
     public ViewPictures Views { get; } = new();
     /// <summary>The 3D world as its layer drew it this frame, for the layers over it; none until one draws, each frame.</summary>
@@ -198,10 +216,11 @@ public sealed class GraphicsDevice : IDisposable
 
     /// <summary>A device drawing into <paramref name="nativeWindow"/>, <paramref name="width"/> by
     /// <paramref name="height"/> pixels; with <paramref name="capture"/> it draws into a texture instead, for a picture
-    /// to save.</summary>
-    public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false)
+    /// to save. It draws on <paramref name="adapter"/> where there are two.</summary>
+    public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false,
+                                           Adapter adapter = Adapter.HighPerformance)
     {
-        var device = Device.Open(new DeviceDesc { Backend = backend, ShaderCache = ShaderCache.Hooks });
+        var device = Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, ShaderCache = ShaderCache.Hooks });
         var graphics = new GraphicsDevice(device, width, height);
         try
         {
@@ -397,7 +416,7 @@ public sealed class GraphicsDevice : IDisposable
         if (!_surface.IsNone) Device.Present(_surface);
     }
 
-    /// <summary>The game's picture put where it is shown, with bars round it: black, or nothing where the 3D world is behind.</summary>
+    /// <summary>The game's picture put where it is shown, with bars round it: in their colour, or nothing where the 3D world is behind.</summary>
     private void ShowPicture(in RenderTarget game, in RenderTarget whole)
     {
         ClearIfUntouched(game);
@@ -407,7 +426,7 @@ public sealed class GraphicsDevice : IDisposable
             return;
         }
         _placed ??= new PlacedPicture(this);
-        _placed.Draw(_picture, Area.Width, Area.Height, whole, Area.Shown, Flat is { Opaque: false } ? default : Color4.Black);
+        _placed.Draw(_picture, Area.Width, Area.Height, whole, Area.Shown, Flat is { Opaque: false } ? default : BarColor);
     }
 
     /// <summary>Copies <paramref name="picture"/> over the whole of <paramref name="into"/>, which is of its size.</summary>
