@@ -216,10 +216,12 @@ public sealed partial class SceneRenderer3D
         WriteView(frame.Scene);
         _sky.Update(world, transforms, _camera, alpha, _frame, world.Time.Elapsed, _width, _height);
         _probes?.Update(world, transforms, alpha);
-        // In stereo the reflection probes are left out: the second eye has none.
+        // A second eye shows its owner's probes, whose light is in the atlas both read. Their faces are drawn between the two eyes, but only
+        // the owner's next frame puts them there.
+        var probes = _stereo ? _probes ?? _owner?._probes : _probes;
         frame.BorrowsLights = _stereo && _owner is { _sharesShadows: true };
         if (frame.BorrowsLights) _lights.CopyFrom(_owner!._lights);
-        else _lights.Gather(world, transforms, _camera, alpha, _sky, _stereo ? null : _probes, frame.Capturing?.Shadows ?? true,
+        else _lights.Gather(world, transforms, _camera, alpha, _sky, probes, frame.Capturing?.Shadows ?? true,
             frame.Through is { Headlamp: true } && !_sky.Active ? HeadlampLux(frame.Camera, lens) : 0);
         if (frame.Capturing is null) _toon.Gather(world, transforms, alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
