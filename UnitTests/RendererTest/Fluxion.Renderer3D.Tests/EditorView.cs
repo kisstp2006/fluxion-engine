@@ -94,7 +94,7 @@ static class EditorView
     private static SceneRenderer3D Make(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D path)
     {
         var renderer = new SceneRenderer3D(graphics, resources, path);
-        new RenderingSettings3D { Quality = Quality3D.Medium, RenderScale = 1 }.ApplyTo(renderer);
+        new RenderingSettings3D { Quality = "medium", RenderScale = 1 }.ApplyTo(renderer);
         return renderer;
     }
 
@@ -117,7 +117,7 @@ static class EditorView
             check(steps > FewSteps && !early, $"{path}: a renderer opens a time at a go, in {steps} steps, and is not given out before it is there");
             check(goesOn, $"{path}: another goes on drawing meanwhile");
             using var opened = opening.Renderer!;
-            new RenderingSettings3D { Quality = Quality3D.Medium, RenderScale = 1 }.ApplyTo(opened);
+            new RenderingSettings3D { Quality = "medium", RenderScale = 1 }.ApplyTo(opened);
             var drawn = Middle(Drawn(graphics, opened, world, view, picture));
             check(Near(drawn, Middle(alone)), $"{path}: and it draws what one made at once does {drawn}");
             check(opening.Continue(TimeSpan.Zero), $"{path}: once open it stays so");
@@ -276,7 +276,7 @@ static class EditorView
             check(isRed ? IsRed(middle) : IsGreen(middle), $"{path}: {what} {middle}");
         }
         // Solid ones are alike in every texel: they share a layer's bytes, or two thousand would take most of a gigabyte.
-        var green = MaterialTable.LayerOf(Picture.Solid(0, 200, 0));
+        var green = MaterialTable.LayerOf(Picture.Solid(0, 200, 0), MaterialTable.DefaultLayerSide);
         void Add(int from, int to)
         {
             for (var at = from; at < to; at++)

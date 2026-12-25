@@ -58,6 +58,15 @@ public sealed class AssetFilterAttribute(params string[] endings) : FieldHintAtt
     public IReadOnlyList<string> Endings { get; } = endings;
 }
 
+/// <summary>What a text usually is, where it may be any other, as the name of something the game may add to: offered to choose from.
+/// <code>
+/// [Suggested("low", "medium", "high")] public string Quality = "";
+/// </code></summary>
+public sealed class SuggestedAttribute(params string[] values) : FieldHintAttribute
+{
+    public IReadOnlyList<string> Values { get; } = values;
+}
+
 /// <summary>What a number is measured in, shown beside it: <c>[Unit("m")]</c>. An angle is held in radians, and one in
 /// <c>"°"</c> is shown in degrees, as is how fast something turns, in <c>"°/s"</c>; a <see cref="RangeAttribute"/> is always in
 /// what the field holds.</summary>

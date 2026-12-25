@@ -173,8 +173,8 @@ internal sealed class GiRenderer3D : IDisposable
 
     /// <summary>Whether the screen may add its light from nearby and trace its reflections where the world's GI asks
     /// for them: the quality presets turn them off where the GPU has no time for them.</summary>
-    public bool ScreenLightAllowed { get; set; } = true;
-    public bool ScreenReflectionsAllowed { get; set; } = true;
+    public bool ScreenLightAllowed { get; set; }
+    public bool ScreenReflectionsAllowed { get; set; }
 
     /// <summary>Whether the frame's screen passes run: the light from nearby, and the reflections.</summary>
     public bool ScreenLight { get; private set; }

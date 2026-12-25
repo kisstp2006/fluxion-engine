@@ -24,12 +24,16 @@ public sealed class Graphics3D : GameService, IMemoryHolder
     private SceneRenderer3D? _renderer;
     /// <summary>Whether the renderer was tried for, and whether the program runs its layers.</summary>
     private bool _asked, _started;
+    /// <summary>Whether every plugin has had its services made, and with them its quality presets; and whether the project's settings name
+    /// one that was not there before.</summary>
+    private bool _hasEveryPreset, _waitsForPresets;
 
     public Graphics3D(GameApplication application, RenderingSettings3D settings, RenderingSettings rendering)
     {
         (_application, _settings) = (application, settings);
         Resources3D.MakeKeepable(application.Resources);
         Pictures = new PictureFiles(application.Files, PictureLimits.Of(rendering));
+        if (settings.PictureLayerSize is { } side) Pictures.LayerSide = () => MaterialTable.LayerSideFor(side);
         application.Resources.AddLoader(new PictureLoader(Pictures));
         application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
@@ -55,6 +59,10 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         }
     }
 
+    /// <summary>The quality presets there are by name, for a plugin and the game to add theirs to and an options menu to show: the renderer's,
+    /// there without one too.</summary>
+    public QualityPresets3D Presets { get; } = new();
+
     /// <summary>The renderer if it was made, for what only readies things for it.</summary>
     public SceneRenderer3D? MadeRenderer => _renderer;
 
@@ -63,8 +71,11 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         _asked = true;
         try
         {
-            _renderer = new SceneRenderer3D(graphics, Resources) { Source = () => _application.State?.World };
-            _settings.ApplyTo(_renderer);
+            _renderer = new SceneRenderer3D(graphics, Resources) { Source = () => _application.State?.World, Presets = Presets };
+            _waitsForPresets = !_hasEveryPreset && !_settings.FindsItsPresets(Presets);
+            if (!_waitsForPresets) _settings.ApplyTo(_renderer);
+            var renderer = _renderer;
+            Pictures.LayerSide = () => renderer.PictureLayerSize;
         }
         catch (NotSupportedException unsupported)
         {
@@ -109,6 +120,9 @@ public sealed class Graphics3D : GameService, IMemoryHolder
 
     protected override void WorldMade(GameWorld world)
     {
+        _hasEveryPreset = true;
+        if (_waitsForPresets) _settings.ApplyTo(_renderer!);
+        _waitsForPresets = false;
         world.ModuleOrAdd<Scene3D>();
         world.ModuleOrAdd<Deformations3D>();
         world.ModuleOrAdd<Particles3DWorld>();

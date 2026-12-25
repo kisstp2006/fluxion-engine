@@ -22,17 +22,12 @@ internal sealed class FogRenderer3D : IDisposable
     public const uint UniformSlot = 8;
     /// <summary>The grid's slices, and the most volumes and suns a frame draws.</summary>
     public const uint Slices = 64, MostVolumes = 32, MostSuns = 4;
-    private const uint LeastCellPixels = 4, MostCellPixels = 32;
+    public const uint LeastCellPixels = 4, MostCellPixels = 32;
 
-    /// <summary>How many of the drawn picture's pixels a cell of the grid spans across and down: eight by default, a
-    /// power of two from four to thirty-two.</summary>
-    public uint CellPixels
-    {
-        get => _cellPixels;
-        set => _cellPixels = BitOperations.RoundUpToPowerOf2(Math.Clamp(value, LeastCellPixels, MostCellPixels));
-    }
+    /// <summary>How many of the drawn picture's pixels a cell of the grid spans across and down: a power of two from four to
+    /// thirty-two.</summary>
+    public uint CellPixels { get; set; }
 
-    private uint _cellPixels = 8;
     private const uint ImageGroup = 8;
     /// <summary>Where the transparent passes have the integrated grid, in place of the opaque passes' decal buffer.</summary>
     private const uint TransparentGridSlot = 7;

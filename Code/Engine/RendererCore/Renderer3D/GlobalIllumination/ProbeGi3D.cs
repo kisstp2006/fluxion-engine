@@ -102,7 +102,7 @@ internal sealed class ProbeGi3D : IDisposable
     /// <summary>The ways of a cascade's rays for its turn this frame, and after them those of its last turn it repeats.</summary>
     private void TurnRays(int cascade, Span<Vector4> ways)
     {
-        var turn = _frames / (uint)(_spread * (cascade == 0 ? 1 : Cascades - 1));
+        var turn = _frames / (uint)(Spread * (cascade == 0 ? 1 : Cascades - 1));
         TurnRays(cascade, turn - 1, ways);
         for (var ray = 0; ray < Repeated; ray++) ways[Rays + ray] = ways[ray * RepeatedApart];
         TurnRays(cascade, turn, ways);
@@ -148,21 +148,15 @@ internal sealed class ProbeGi3D : IDisposable
         _device.WriteTexture(atlas, nought.AsSpan(0, Width * Height * AtlasTexelBytes), new TextureRegion(0, 0, 0, 0, Width, Height, 1));
     }
 
-    private const int MostSpread = 8;
+    public const int MostSpread = 8;
 
     /// <summary>Over how many frames each probe's update is spread: one lights every probe of the frame's two cascades
     /// each frame, two half of them, four a quarter and eight an eighth, their pairs taken in turn. The probes keep as
-    /// much of their light a frame as they would.</summary>
-    public int Spread
-    {
-        get => _spread;
-        set => _spread = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, 1, MostSpread));
-    }
-
-    private int _spread = 1;
+    /// much of their light a frame as they would. A power of two up to <see cref="MostSpread"/>.</summary>
+    public int Spread { get; set; } = 1;
 
     /// <summary>How many probes are lit this frame.</summary>
-    private uint LitNow => (uint)(Updated / _spread);
+    private uint LitNow => (uint)(Updated / Spread);
 
     /// <summary>Binds the GI block; and, for the shading pass, what the lit passes bind for the lights, the materials,
     /// their pictures and the sky.</summary>

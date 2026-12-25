@@ -320,7 +320,7 @@ internal sealed class DecalList3D : IDisposable
         var handle = !decal.Texture.IsNone ? decal.Texture : !decal.SurfaceTexture.IsNone ? decal.SurfaceTexture
             : !decal.NormalTexture.IsNone ? decal.NormalTexture : decal.EmissionTexture;
         if (handle.IsNone || _resources.Get(handle) is not { } picture) return 1;
-        return _materials.Bindless ? picture.Width : MaterialTable.LayerSide;
+        return _materials.Bindless ? picture.Width : _materials.LayerSide;
     }
 
     /// <summary>How far the box's farthest corner is from its middle: its three half axes added, each sign of their
