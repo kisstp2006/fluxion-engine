@@ -63,8 +63,9 @@ const uint sky_moon_pictured = 16u;
 const float sky_pi = 3.14159265;
 
 // The atlas the lit passes read the sky and the probes from, in texels. It is 2048 across, and as high as the project's
-// probes need: the sky's own block at the corner; aerial perspective's thirty-two slices of thirty-two by thirty-two, side by side, and a second eye's and
-// the mirrors' pictures' under them; and below them the probes' blocks, each a slot of its own.
+// probes need: the sky's own block at the corner; aerial perspective's thirty-two slices of thirty-two by thirty-two,
+// side by side, and a second eye's and the mirrors' pictures' under them; and below them the probes' blocks, each a slot
+// of its own.
 //
 // A block holds a map of the light round a point, octahedral (Engelhardt and Dachsbacher's folding, +y its pole), its
 // roughness levels each half as wide as the one before, and a small map of what a surface facing each way is lit with:

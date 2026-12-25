@@ -3,8 +3,8 @@
 // keeps its sum), local exposure's grid sliced where each pixel's light falls (Unreal's bilateral local exposure), the
 // grading's lookup, a tone curve (AgX, AgX as Blender shows it, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon surfaces'
 // own where the toon settings give one, as far as a pixel is toon surfaces, which temporal antialiasing keeps apart so
-// that the jitter does not switch the curve of a pixel on a toon surface's edge), the world's colour lookup picture, the background where little was
-// drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white in nits, each with
+// that the jitter does not switch the curve of a pixel on a toon surface's edge), the world's colour lookup picture,
+// the background where little was drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white in nits, each with
 // triangular blue noise added before it is quantised. An eight-bit target that encodes sRGB itself, as a headset's eye
 // does, takes linear values dithered in sRGB; an eye's linear eight-bit image takes linear values dithered as they
 // are. A debug view's colours pass straight through. The window's mirror of an eye is toned at the size the window

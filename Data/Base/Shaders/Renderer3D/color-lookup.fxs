@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The world's colour lookup picture made a volume: a strip of as many squares as each is texels across, red to the right in a square, green down it and blue
-// from square to square, all as an eight-bit picture keeps colours. The tone pass (tone-body.fxs) reads between its
+// The world's colour lookup picture made a volume: a strip of as many squares as each is texels across, red to the right in
+// a square, green down it and blue from square to square, all as an eight-bit picture keeps colours. The tone pass (tone-body.fxs) reads between its
 // texels with one sample. Made again only when another picture is named.
 #include "numbers.fxs"
 #include "view.fxs"

@@ -151,7 +151,6 @@ internal sealed class SkyRenderer3D : IDisposable
     /// 256, under the sky's: empty, so that the sky's part of it is made again too.</summary>
     public void LayOutProbes(uint side, uint most)
     {
-        ProbeSide = side;
         var across = ProbeSidesAcross / side;
         var height = SkyBlockSide + (most + across - 1) / across * side;
         _probeLayout = new Vector4(height, side, across, 0);
@@ -176,9 +175,6 @@ internal sealed class SkyRenderer3D : IDisposable
         }
         (_noiseMade, _environmentAge, _lastEnvironment) = (false, int.MaxValue, default);
     }
-
-    /// <summary>The side of a probe's block.</summary>
-    public uint ProbeSide { get; private set; }
 
     /// <summary>What the lit passes read the sky, the aerial perspective and the probes from: sky.fxs lays it out.</summary>
     public Texture Atlas => _leader?.Atlas ?? _ownAtlas;
