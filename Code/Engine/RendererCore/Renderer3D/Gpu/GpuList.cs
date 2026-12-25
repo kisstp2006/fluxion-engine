@@ -29,8 +29,10 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private const int PackedAtLeast = 256;
 
     private T[] _items = new T[Math.Max(capacity, 1)];
-    private uint[] _stamps = new uint[Math.Max(capacity, 1)];
-    private int[] _changed = new int[Math.Max(capacity, 1)];
+    /// <summary>A mark for each item, of the upload it last changed before, and the changed items; only made for a list whose items
+    /// change one by one, as they can be larger than the items.</summary>
+    private uint[] _stamps = [];
+    private int[] _changed = [];
     private int _changedCount;
     private uint _stamp = 1;
     /// <summary>The spans to write, in the order they changed.</summary>
@@ -87,7 +89,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         }
         else if (_free[free].Count == count) _free.RemoveAt(free);
         else _free[free] = (at + count, _free[free].Count - count);
-        Changed(at, count);
+        if (scatters) Changed(at, count);
+        else if (count > 0) AddSpan(at, at + count);
         return at;
     }
 
@@ -146,12 +149,19 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
             AddSpan(from, from + count);
             return;
         }
+        if (_stamps.Length < _items.Length) MakeMarks();
         for (var item = from; item < from + count; item++)
         {
             if (_stamps[item] == _stamp) continue;
             _stamps[item] = _stamp;
             _changed[_changedCount++] = item;
         }
+    }
+
+    private void MakeMarks()
+    {
+        Array.Resize(ref _stamps, _items.Length);
+        Array.Resize(ref _changed, _items.Length);
     }
 
     /// <summary>A span to write: one that goes on where the last ended, as items added one after another do, makes that longer.</summary>
@@ -183,10 +193,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private void Grow(int needed)
     {
         if (needed <= _items.Length) return;
-        var size = Math.Max(needed, _items.Length * 2);
-        Array.Resize(ref _items, size);
-        Array.Resize(ref _stamps, size);
-        Array.Resize(ref _changed, size);
+        Array.Resize(ref _items, Math.Max(needed, _items.Length * 2));
     }
 
     /// <summary>Writes what changed to the GPU; true when a buffer was made again, and what binds it must take the new
