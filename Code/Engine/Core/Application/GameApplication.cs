@@ -636,8 +636,11 @@ public class GameApplication : IDisposable
         var holds = Input.Mouse.Locked && !IsHeld;
         if (holds == _holdsPointer) return;
         _holdsPointer = holds;
-        if (Window is { } window) Try("The pointer is not locked", () => window.CursorMode = holds ? CursorMode.Disabled : CursorMode.Normal);
+        // The mode is set in a method of its own: a lambda here would take memory in each frame, also when nothing changes.
+        if (Window is { } window) SetCursorMode(window, holds ? CursorMode.Disabled : CursorMode.Normal);
     }
+
+    private static void SetCursorMode(Window window, CursorMode mode) => Try("The pointer is not locked", () => window.CursorMode = mode);
 
     private static float Milliseconds(long from, long to) =>
         (float)System.Diagnostics.Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;
