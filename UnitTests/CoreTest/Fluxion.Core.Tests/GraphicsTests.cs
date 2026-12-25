@@ -8,6 +8,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Scenes;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
 
@@ -287,6 +288,74 @@ internal static partial class Program
         }
         using var stats = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report));
         Check(stats.RootElement.GetProperty("memory").GetProperty("on_computer")[0].GetProperty("holder").GetString() == "much", "a report of the frames says it too");
+    }
+
+    /// <summary>What an export made ahead is found beside the program where the player's computer has nothing, and what a game that
+    /// makes it uses is copied.</summary>
+    private static void MadeAheadIsFoundAndCopied()
+    {
+        var folder = NewFolder("made-ahead");
+        var (usual, usualMade) = (DiskCache.Root, DiskCache.MadeRoot);
+        byte[] shipped = [1], own = [2], pipeline = [3], newer = [4];
+        try
+        {
+            (DiskCache.Root, DiskCache.MadeRoot) = (Path.Combine(folder, "author"), Path.Combine(folder, "none"));
+            var things = DiskCache.Shared("Things", static path => new FileInfo(path).Length > 1);
+            var alone = new DiskCache(Path.Combine(folder, "alone"));
+            things.Write(shipped, [7, 7]);
+            DiskCache.CopyUsedTo = Path.Combine(folder, "made");
+            alone.Write(own, [6, 6]);
+            things.Write(pipeline, [5]);
+            Check(things.Read(shipped) is [7, 7] && !Directory.Exists(Path.Combine(folder, "made", "alone")) && Directory.GetFiles(Path.Combine(folder, "made", "Things")).Length == 1,
+                  "what was read is copied, but not what is of use here alone, nor a cache with a folder of its own");
+            DiskCache.CopyUsedTo = null;
+
+            (DiskCache.Root, DiskCache.MadeRoot) = (Path.Combine(folder, "player"), Path.Combine(folder, "made"));
+            var before = Directory.GetFiles(Path.Combine(folder, "made", "Things")).Select(File.GetLastWriteTimeUtc).ToArray();
+            Check(things.Read(shipped) is [7, 7] && things.Read(own) is null && !Directory.Exists(Path.Combine(folder, "player"))
+                  && Directory.GetFiles(Path.Combine(folder, "made", "Things")).Select(File.GetLastWriteTimeUtc).SequenceEqual(before), "a player's computer reads it beside the program, and leaves it as it is");
+            things.Write(shipped, [8, 8]);
+            things.Write(newer, [9, 9]);
+            Check(things.Read(shipped) is [8, 8] && Directory.GetFiles(Path.Combine(folder, "made", "Things")).Length == 1, "and what it made itself goes before");
+        }
+        finally
+        {
+            (DiskCache.Root, DiskCache.MadeRoot, DiskCache.CopyUsedTo) = (usual, usualMade, null);
+        }
+    }
+
+    /// <summary>A game run for an export draws each of its scenes and plays none of it.</summary>
+    private static void ScenesDrawnForAnExport()
+    {
+        var folder = NewFolder("made-by-the-game");
+        File.WriteAllText(Path.Combine(folder, "project.fluxion"), """{ "fluxion_project": 2, "application": { "name": "Made", "main_scene": "res://second.scene" } }""");
+        foreach (var scene in (string[])["first", "second"])
+            File.WriteAllText(Path.Combine(folder, scene + ".scene"), $$"""{ "fluxion_scene": 3, "entities": [ { "name": "{{scene}}" } ] }""");
+        File.WriteAllText(Path.Combine(folder, "notes.json"), "{}");
+        var options = GameApplicationOptions.FromArguments(["--make-ahead", Path.Combine(folder, "made"), "--project", folder]);
+        (options.UserRoot, options.GraphicsBackend) = (TestUserFolder, Fluxion.Rhi.Backend.None);
+        try
+        {
+            using var application = new GameApplication(options);
+            foreach (var asset in (string[])["first.scene", "second.scene", "notes.json"]) application.Files.Assets.EnsureId("res://" + asset);
+            var drawn = new ScenesDrawn(application);
+            application.SceneReadiers.Add(drawn);
+            application.SetState(new Playing());
+            Check(application.State is null, "the state a game begins with is passed over");
+            application.Run();
+            Check(drawn.Names.SequenceEqual(["second", "first"]) && Directory.Exists(options.MakeAheadFolder), $"each scene is drawn once, the main one first: {string.Join(", ", drawn.Names)}");
+        }
+        finally
+        {
+            DiskCache.CopyUsedTo = null;
+        }
+    }
+
+    private sealed class ScenesDrawn(GameApplication application) : ISceneReadier
+    {
+        public List<string> Names { get; } = [];
+        public float Ready(SceneContents scene, TimeSpan time) => 1;
+        public void MakeAhead() => Names.Add(application.State!.World.FindByName("first").IsAlive ? "first" : application.State.World.FindByName("second").IsAlive ? "second" : "none");
     }
 
     private sealed class MemoryHolding : IMemoryHolder

@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Reflection.PortableExecutable;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Project;
 using Fluxion.Export;
 
@@ -113,8 +114,8 @@ void CopiesWhatAGameReads(string project, string program, string copy)
     var files = FilesIn(copy);
     string[] wanted =
     [
-        ".fluxion/secrets.json", "Assets/hero.png", "Assets/hero.png.import", "Assets/hero.png.uid", "Assets/notes.md", "Assets/step.wav", "Fluxion.Image.dll",
-        "Night Flight.exe", "NightFlight.dll", "NightFlight.runtimeconfig.json", "dxil.dll", "fluxion-export.json", "project.fluxion", "scenes/main.json", "scenes/main.json.uid",
+        ".fluxion/secrets.json", "Assets/hero.png", "Assets/hero.png.import", "Assets/notes.md", "Assets/step.wav", "Fluxion.Image.dll",
+        "Night Flight.exe", "NightFlight.dll", "NightFlight.runtimeconfig.json", "dxil.dll", "fluxion-assets.list", "fluxion-export.json", "project.fluxion", "scenes/main.json",
     ];
     var others = files.Where(file => !file.StartsWith("Licences/", StringComparison.Ordinal)).ToArray();
     Check(others.SequenceEqual(wanted), "what a game reads is there and nothing else:\n" + string.Join('\n', others));
@@ -123,8 +124,12 @@ void CopiesWhatAGameReads(string project, string program, string copy)
     Check(result.Program == Path.Combine(copy, "Night Flight.exe") && File.ReadAllText(result.Program) == "a program", "the program is called as the game is");
     Check(result is { WithRuntime: false, Runtime: "Microsoft.NETCore.App 10.0.0" }, "it says which .NET it needs");
     Check(result.HasSecrets, "it says that the secret settings are in the copy");
+    Check(result is { MadeAheadBytes: 0, NotMadeAhead: [var reason] } && reason.StartsWith("D3D11: ", StringComparison.Ordinal), "a program that cannot make anything ahead is told, and the copy is made: " + string.Join(", ", result.NotMadeAhead));
+    var (listed, inCopy) = (File.ReadAllText(Path.Combine(copy, AssetDatabase.ListFile)), new AssetDatabase(copy));
+    Check(listed.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).SequenceEqual([Hero + " Assets/hero.png", Main + " scenes/main.json"]) && inCopy.Count == 2
+          && inCopy.PathOf(Hero) == "res://Assets/hero.png" && inCopy.TryFindId("res://scenes/main.json", out var main) && main.ToString() == Main, "the ids are in one list, without those of files that are not there: " + listed);
     Check(result is { Missing: [], OnlyHere: [] }, "nothing is missing: " + string.Join(", ", result.Missing));
-    Check(steps.Distinct().SequenceEqual([ExportStep.Reading, ExportStep.Copying, ExportStep.Checking]), "it tells its steps in order");
+    Check(steps.Distinct().SequenceEqual([ExportStep.Reading, ExportStep.MakingAhead, ExportStep.Copying, ExportStep.Checking]), "it tells its steps in order");
 
     Check(files.Contains("Licences/Fluxion.txt") && files.Contains("Licences/.NET.txt") == false && files.Contains("Licences/NET.txt"), "the licences are there");
     Check(files.Contains("Licences/DirectX Shader Compiler.txt") && !files.Contains("Licences/AMD FidelityFX SDK.txt"), "a library's licence goes with the library");

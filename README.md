@@ -153,8 +153,8 @@ from the terminal, `new --list` naming the starters and modules. Both make the g
 main scene, solution, and Game and Plugins projects built against this engine. A starter is a scene
 with short scripts on the things in it, whose values and connections are changed in the editor. `run` builds and
 runs it, reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
-compiled ahead where this computer has the package for it, the scenes and assets, and the licences, in a
-folder of its own.
+compiled ahead where this computer has the package for it, the scenes and assets, what a first start would wait for
+(shaders, pictures and meshes made ahead), and the licences, in a folder of its own.
 
 ### 🧰 Libraries for tools
 

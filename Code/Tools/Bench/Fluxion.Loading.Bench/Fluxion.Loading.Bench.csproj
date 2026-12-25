@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="../../../EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
     <ProjectReference Include="../../../Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+    <ProjectReference Include="../../Export/Fluxion.Export.csproj" />
     <ProjectReference Include="../../../Tools/Generators/Fluxion.Core.Generators.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
   </ItemGroup>
