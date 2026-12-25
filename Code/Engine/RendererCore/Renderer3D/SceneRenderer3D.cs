@@ -177,6 +177,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private bool _lightStorage;
     /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
     /// is drawn after to read what is behind it from.</summary>
+    /// <summary>What the effects work in, each there while its effect is on: the frames temporal antialiasing gathers, FSR's motion and
+    /// light, the light scattered under surfaces, the weighted transparent surfaces' light and what shows through them, and the levels of the
+    /// light that refraction and the screen's light read.</summary>
+    private readonly WorkTextures _gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures;
+    /// <summary>The frame's light as line art and depth of field write it in place, made beside the frames before it takes the other's place.</summary>
+    private readonly WorkTextures _writableLight;
     private Texture _colourPyramid;
     /// <summary>The surfaces the shading pass hands the next frame's screen reflections: their roughness.</summary>
     private Texture _surfaces;
@@ -220,7 +226,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI3D settings) =>
         _gi?.BakeLightmap(world, settings) ?? throw new InvalidOperationException("only a scene's own renderer bakes, not a capture's");
     private readonly GpuBuffer _noGiBlock;
-    private readonly Texture _noGiAtlas;
+    /// <summary>A black pixel, in place of what is not there.</summary>
+    private readonly Texture _nothing;
     /// <summary>The renderer whose scene this one draws a probe's faces of, or none.</summary>
     private readonly SceneRenderer3D? _owner;
     private int _tonePass, _probeCopyPass;
@@ -410,8 +417,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         }
         if (secondEye) _eyeGi = owner!._gi!.MakeSecondEye(BindHitShading);
         _noGiBlock = _device.CreateBuffer<byte>(BufferKind.Uniform, new byte[GiBlock.Size], label: "3D no global illumination");
-        _noGiAtlas = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
-            new byte[8], "3D no GI atlas");
+        _nothing = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
+            new byte[8], "3D nothing");
+        _gatheredTextures = new WorkTextures(_device, GatheredShapes);
+        _fsrTextures = new WorkTextures(_device, () => [(FsrMotionDesc(), "3D motion for FSR"), (FsrLightDesc(), "3D light FSR gathered")]);
+        _scatteredTextures = new WorkTextures(_device, () => [(ScatteredDesc(), "3D light under the surfaces")]);
+        _weightedTextures = new WorkTextures(_device, () => [(Attachment(LightFormat), "3D weighted light"), (Attachment(RevealFormat), "3D weighted revealage")]);
+        _colourTextures = new WorkTextures(_device, () => [(ColourPyramidDesc(), "3D colour pyramid")]);
+        _writableLight = new WorkTextures(_device, () => [(LightDesc(writable: true), "light")]);
         _reset = _shaders.CreateCompute("reset");
         _scatter = _shaders.CreateCompute("scatter");
         _cullInstances = _shaders.CreateCompute("cull-instances");
@@ -454,7 +467,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
-        _post = new PostRenderer3D(_device, _shaders, _point, _linear)
+        _post = new PostRenderer3D(_device, _shaders, _point, _linear, _nothing)
         {
             BindFrame = list => { BindView(list); BindLighting(list); },
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
@@ -602,7 +615,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
              _subsurfaceDraws, _subsurfaceTiles];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
-        ReadOnlySpan<Texture> textures = [_overlayDepth, _mirrorPicture, _pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid, _surfaces];
+        ReadOnlySpan<Texture> textures = [_overlayDepth, _mirrorPicture, _pyramid, _exposureState, _localBlurred, _profiles, _surfaces];
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();
@@ -616,7 +629,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _gi?.Dispose();
         _paths?.Dispose();
         _device.Destroy(_noGiBlock);
-        _device.Destroy(_noGiAtlas);
+        _device.Destroy(_nothing);
+        foreach (var held in (ReadOnlySpan<WorkTextures>)[_gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _writableLight]) held.LetGo();
         _sky.Dispose();
         _fog.Dispose();
         _post.Dispose();

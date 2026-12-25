@@ -67,6 +67,8 @@ public sealed class RenderGraph
     private readonly List<Pass> _passes = [];
     private readonly List<Pass> _ordered = [];
     private readonly List<(Texture Texture, TextureDesc Desc, int FreeAfter)> _physical = [];
+    /// <summary>Textures no short-lived one has yet, for the next time they are given out.</summary>
+    private readonly List<(Texture Texture, TextureDesc Desc)> _spare = [];
     private readonly CommandList _early = new(1024), _late = new(1024), _compute = new(256);
     private int _split;
     private bool _compiled;
@@ -317,7 +319,11 @@ public sealed class RenderGraph
     /// is free by then: one another texture finished with, or a new one.</summary>
     private void AliasTransients()
     {
-        foreach (var (texture, _, _) in _physical) _device.Destroy(texture);
+        // Those of the frames before go on where their shape is still wanted. One a storage slot may have left written is made anew, as
+        // nobody knows how it was left.
+        foreach (var made in _physical)
+            if ((made.Desc.Usage & Usage.Storage) == 0) _spare.Add((made.Texture, made.Desc));
+            else _device.Destroy(made.Texture);
         _physical.Clear();
         for (var resource = 0; resource < _resources.Count; resource++)
         {
@@ -343,7 +349,9 @@ public sealed class RenderGraph
             if (chosen < 0)
             {
                 WorkInTurns.MayPause();
-                _physical.Add((_device.CreateTexture(entry.Desc, label: entry.Name), entry.Desc, -1));
+                var spare = _spare.FindIndex(made => SameShape(made.Desc, entry.Desc));
+                _physical.Add((spare >= 0 ? _spare[spare].Texture : _device.CreateTexture(entry.Desc, label: entry.Name), entry.Desc, -1));
+                if (spare >= 0) _spare.RemoveAt(spare);
                 chosen = _physical.Count - 1;
             }
             _physical[chosen] = _physical[chosen] with { FreeAfter = entry.Last };
@@ -351,7 +359,13 @@ public sealed class RenderGraph
             entry.Access = Access.Read;
             _resources[index] = entry;
         }
+        foreach (var (texture, _) in _spare) _device.Destroy(texture);
+        _spare.Clear();
     }
+
+    /// <summary>Hands over a texture of a shape a short-lived one is about to have, made beforehand, so that nothing waits for it when the
+    /// frame's textures are next given out.</summary>
+    public void Adopt(Texture texture, in TextureDesc desc) => _spare.Add((texture, desc));
 
     private static bool SameShape(in TextureDesc a, in TextureDesc b) =>
         a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrLayers == b.DepthOrLayers && a.MipLevels == b.MipLevels
@@ -487,6 +501,8 @@ public sealed class RenderGraph
     public void Dispose()
     {
         foreach (var (texture, _, _) in _physical) _device.Destroy(texture);
+        foreach (var (texture, _) in _spare) _device.Destroy(texture);
         _physical.Clear();
+        _spare.Clear();
     }
 }

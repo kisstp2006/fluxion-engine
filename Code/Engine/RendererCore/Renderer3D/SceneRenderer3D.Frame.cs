@@ -150,8 +150,10 @@ public sealed partial class SceneRenderer3D
         // Paths go through all of each pixel by themselves: there is nothing for the jitter to add.
         lens.Jitter &= frame.Paths is null;
         frame.OffAxis = _stereo ? _eye.Lens : frame.InMirror?.Angles;
-        // The world is drawn smaller and upscaled where its frames are gathered and the scale asks.
-        SizeTo(_target.Width, _target.Height, frame.Capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && ShowsLight);
+        // Frames are gathered once there is what to gather them in. The world is drawn smaller and upscaled where they are and the scale asks.
+        var gathers = lens.Jitter && TemporalAntialiasing && ShowsLight;
+        lens.Jitter &= HoldHistory(gathers, MakesNow) || !gathers;
+        SizeTo(_target.Width, _target.Height, frame.Capturing is null && gathers && lens.Jitter && _renderScale < 1);
         if (_owner is null) Materials.MipBias = _upscaled ? MathF.Log2((float)_width / _outWidth) : 0;
         // Only gathering needs the jitter; the longer the cycle, the more of each picture pixel's places the drawn
         // world's samples fall on (FSR's eight times the square of the upscale).
@@ -200,11 +202,7 @@ public sealed partial class SceneRenderer3D
         // Nor do a camera's lens and film change them; debug views show what is drawn as it is. A camera outside the world has
         // none of the three.
         frame.Effects = ownCamera && ShowsLight && frame.Camera.TryGet<Lens3D>(out var effects) ? effects.Value.Clamped : null;
-        if ((_toon.Made || frame.Focus is not null || frame.Paths is not null) && !_lightStorage)
-        {
-            _lightStorage = true;
-            _graph.Resize(_gLight, LightDesc());
-        }
+        if ((_toon.Made || frame.Focus is not null || frame.Paths is not null) && !MakeLightWritable(MakesNow || frame.Paths is not null)) frame.Focus = null;
         _itemsNeeded = ItemsNeeded();
         remade |= Size(Scene.Count, Pool.Meshlets.Count, _itemsNeeded);
         if (remade) Reimport();
@@ -303,7 +301,7 @@ public sealed partial class SceneRenderer3D
         _temporalOn = ShowsLight && lens.Jitter;
         _lens.Prepare(_stereo, _eye, _width, _height);
         // FSR sees through a perspective camera alone.
-        _fsrOn = _temporalOn && _upscaler && Antialiasing == Antialiasing3D.Fsr && !_camera.Orthographic && isPicture;
+        _fsrOn = Hold(_fsrTextures, _temporalOn && _upscaler && Antialiasing == Antialiasing3D.Fsr && !_camera.Orthographic && isPicture, MakesNow);
         (_fsrNear, _fsrFar, _fsrFov, _frameSeconds) = (lens.Near, lens.Far, lens.FieldOfView, world.Time.Delta);
         _meteredOn = ShowsLight && isPicture;
         // A second eye reads the exposure its owner metered.
@@ -323,14 +321,15 @@ public sealed partial class SceneRenderer3D
         frame.Mirrored = FirstEye && Mirroring;
         if (frame.Mirrored) MakeMirrorPicture(ToneFormat());
         var mirror = frame.Mirrored ? _device.InfoOf(_mirrorPicture) : default;
-        _post.Prepare(new PostRenderer3D.Frame(lens, frame.Focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, ShowsLight && isPicture,
+        _post.Prepare(new PostRenderer3D.Frame(lens, frame.Focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, ShowsLight && isPicture, MakesNow,
             _upscaled && _temporalOn, smooths, LinearTarget(), mirror.Width, mirror.Height));
     }
 
     /// <summary>The passes that bring the scene up to date, bin its lights and shade its opaque surfaces.</summary>
     private void EnableScenePasses(ref FrameAtWork frame)
     {
-        var main = frame.IsMain;
+        // A probe's face is drawn once, whole.
+        var (main, now) = (frame.IsMain, MakesNow || frame.Capturing is not null);
         _graph.SetEnabled(_scatterPass, main && Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, main && Scene.SkinJobs.Count > 0);
         _graph.SetEnabled(_boundPass, main && Scene.BoundsJobs.Count > 0);
@@ -349,7 +348,9 @@ public sealed partial class SceneRenderer3D
         _graph.SetEnabled(_overdrawPass, showsOverdraw);
         if (showsOverdraw) MakeOverdraw();
         else if (!ShowsLight) MakeViewed(ref _viewed, ref _viewedOf, Shading, default);
-        frame.Scatters = !showsOverdraw && (_lit.Features & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0;
+        // Asked for by the materials there are, so that the textures are made while their shaders are.
+        var scatters = Hold(_scatteredTextures, (Materials.Features & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0, now);
+        frame.Scatters = scatters && !showsOverdraw && (_lit.Features & MaterialFeatures.Subsurface) != 0;
         if (frame.Scatters) WriteProfiles();
         _graph.SetEnabled(_subsurfacePass, frame.Scatters);
         _graph.SetEnabled(_subsurfaceBackPass, frame.Scatters);
@@ -362,11 +363,13 @@ public sealed partial class SceneRenderer3D
         if (ShowsLight) Scene.OfferDrawnAfter(_after);
         _after.Finish();
         // None are drawn before the passes that draw them are made (RemakeShading).
-        var weighted = _after.WeightedCount > 0 && !_lit.Accumulate.IsNone;
+        var now = MakesNow || frame.Capturing is not null;
+        var weighted = Hold(_weightedTextures, (Materials.Features & MaterialFeatures.WeightedBlend) != 0, now) && _after.WeightedCount > 0 && !_lit.Accumulate.IsNone;
+        // Kept as soon as the screen's light is asked for, which begins with what the frame before showed. What refracts is never without.
+        frame.KeepsColour = frame.Capturing is null && (_gi?.ScreenWanted ?? _eyeGi?.ScreenWanted ?? false);
+        frame.KeepsColour &= Hold(_colourTextures, frame.KeepsColour || _after.Refracts || (Materials.Features & MaterialFeatures.Transmission) != 0, now || _after.Refracts);
         _graph.SetEnabled(_colourPyramidPass, _after.Refracts);
         _graph.SetEnabled(_colourLevelsPass, _after.Refracts);
-        // Kept as soon as the screen's light is asked for, which begins with what the frame before showed.
-        frame.KeepsColour = frame.Capturing is null && (_gi?.ScreenWanted ?? _eyeGi?.ScreenWanted ?? false);
         _graph.SetEnabled(_giColourPass, frame.KeepsColour);
         _graph.SetEnabled(_giColourLevelsPass, frame.KeepsColour);
         _graph.SetEnabled(_accumulatePass, weighted);
