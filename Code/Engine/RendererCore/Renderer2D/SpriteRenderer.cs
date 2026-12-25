@@ -258,7 +258,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 }
                 var (sine, cosine) = placed.SineCosine;
                 var region = sprite.ShownRegion;
-                var source = texture.Live ? (int)shown.Index : 0;
+                var source = texture.Live ? (int)texture.DrawnAs : 0;
                 Add(SpriteInstance.Quad(placed.X, placed.Y, width, height, sprite.PivotX, sprite.PivotY, cosine, sine, sprite.Tint,
                         new Vector4(region.U0, region.V0, region.U1, region.V1)),
                     RankOf(sprite.SortLayer, sprite.SortOrder, sprite.Blend, (uint)source), source, sprite.Blend);

@@ -74,6 +74,16 @@ static class Primitives
             check(Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources })) is var saved
                   && saved.Contains("\"PrimitiveMesh3D\"") && saved.Contains("\"mesh\": null"), "a scene keeps the numbers and not the mesh");
             check(application.Resources.EndingsOf(typeof(Material)).Contains(".mat3d") && application.Resources.KindsOf("wall.PNG").Contains(typeof(Picture)), "what a material and a picture are read from");
+            // A shadow that a game switched off by its field is one it can switch on again after the scene was saved.
+            using (var lit = application.MakeStillWorld())
+            using (var read = application.MakeStillWorld())
+            {
+                var options = new SceneSaveOptions { Resources = application.Resources };
+                lit.Spawn(new PointLight3D(), new Shadow3D { Enabled = false }).Name = "lamp";
+                var written = Encoding.UTF8.GetString(Scene.Save(lit, options));
+                Scene.Load(read, Encoding.UTF8.GetBytes(written));
+                check(read.FindByName("lamp").TryGet<Shadow3D>(out var shadow) && !shadow.Value.Enabled, "a shadow off by its own field comes back as it was: " + written);
+            }
             File.WriteAllText(Path.Combine(folder, "wall.mat3d"), """
                 { // As people write: a comment, and a comma after the last.
                   "metallic": 1, "roughness": 0.25, }

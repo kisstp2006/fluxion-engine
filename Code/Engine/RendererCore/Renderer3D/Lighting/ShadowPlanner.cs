@@ -120,6 +120,8 @@ internal sealed class ShadowPlanner
     private sealed class SunState
     {
         public float Near, Far;
+        /// <summary>They were fitted to what the camera saw, and are not as far as the sun shadows because nobody knew that yet.</summary>
+        public bool IsFitted;
         public long Used;
         public readonly float[] Radii = new float[MostSunCascades + 1], Lows = new float[MostSunCascades + 1], Highs = new float[MostSunCascades + 1];
     }
@@ -244,17 +246,19 @@ internal sealed class ShadowPlanner
         var reach = MathF.Max(settings.MaxDistance, cameraNear * 2);
         var near = cameraNear;
         var far = reach;
-        if (seenFar > seenNear && seenFar > 0)
+        var isFitted = seenFar > seenNear && seenFar > 0;
+        if (isFitted)
         {
             near = Math.Clamp(seenNear, cameraNear, reach * 0.5f);
             far = Math.Clamp(seenFar, near * 2, reach);
         }
-        // Quarter octaves, the far only shrinking once well inside, so the cascades keep still as the camera does.
+        // Quarter octaves, both ends only coming closer once well inside, so the cascades keep still as the camera does.
         near = MathF.Pow(2, MathF.Floor(MathF.Log2(near) * 4) / 4);
         far = MathF.Min(MathF.Pow(2, MathF.Ceiling(MathF.Log2(far) * 4) / 4), reach);
         if (!_suns.TryGetValue(request.Light, out var state)) _suns[request.Light] = state = new SunState();
-        if (state.Far > 0 && far <= state.Far && far >= state.Far * ShrinkBelow && near >= state.Near) (near, far) = (state.Near, state.Far);
-        (state.Near, state.Far, state.Used) = (near, far, _frame);
+        var isAsBefore = state.IsFitted == isFitted && state.Far > 0;
+        if (isAsBefore && far <= state.Far && far >= state.Far * ShrinkBelow && near >= state.Near && near * ShrinkBelow <= state.Near) (near, far) = (state.Near, state.Far);
+        (state.Near, state.Far, state.IsFitted, state.Used) = (near, far, isFitted, _frame);
         var way = Vector3.Normalize(request.Forward);
         var up0 = Axes.Beside(way);
         var right = Vector3.Normalize(Vector3.Cross(up0, -way));

@@ -228,6 +228,10 @@ static class EditorView
             foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudScale *= 2;
         });
         sky.Despawn();
+        MeshInstance3D shape = default;
+        foreach (var chunk in world.Entities.Query<MeshInstance3D>()) shape = chunk.Column<MeshInstance3D>(0)[0];
+        var further = world.Spawn(new Transform3D(), shape);
+        Noticed("one of its things went", further.Despawn);
         Noticed("another way to show it", () => view.DebugView = DebugView3D.Unlit);
         Noticed("being lit again", () => view.DebugView = DebugView3D.None);
         Noticed("settings given to its renderer", () => new RenderingSettings3D().ApplyTo(renderer));

@@ -243,7 +243,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private int _meshDecalPass, _stampPass;
     /// <summary>Whether the frame draws mesh decals into the decal buffer for the opaque passes to read.</summary>
     private bool _meshDecalsOn;
-    private int _parity, _temporalFrames, _stillFrames;
+    private int _parity, _temporalFrames, _stillFrames, _unchangedFrames;
     private Vector4 _previousViewRow;
     private bool _temporalOn, _meteredOn, _meteredBefore;
     /// <summary>Whether the device has AMD's upscaler, whether this frame's light is gathered by it, and whether the

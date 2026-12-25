@@ -73,6 +73,7 @@ ApiCalled();
 GameApiReloads();
 ConnectionsReload();
 ReloadsWhileASceneOpens();
+ConnectionsSaid();
 GraphsRun();
 GraphFilesReload();
 PluginsReload();
@@ -375,6 +376,23 @@ unsafe void GameApiReloads()
     Check(Fast() == 7, $"and the graph, linked again, still runs: {Fast()}");
     Check(scripting.Host.Load(Path.GetFullPath("Stale/Stale.csproj"), Game.CompileStale(), out var stale) == ScriptingStatus.LoadFailed
           && scripting.Host.Diagnostics(stale).Single().Message.Contains("built against another Fluxion.Core"), "code built against another engine is refused");
+}
+
+/// What is wrong with a message is loud where a script says that scenes hear it, and quiet where it only has a message.
+void ConnectionsSaid()
+{
+    string[] SaidOf(string messages, string sends = "") => Game.SaidOfConnections($$"""
+        using Fluxion.Core.Messages; using Fluxion.Core.Scripting; using Fluxion.Core.World;
+        namespace Said;
+        {{sends}} public sealed class Counter : Script { {{messages}} }
+        [Message] internal readonly record struct Hidden(int Count);
+        """);
+    var own = SaidOf("[Message] private readonly record struct Ticked(int Count); [Message] internal readonly record struct Told(int Count);");
+    Check(own.Length == 0, "a message a script keeps to itself is its own affair: " + string.Join("; ", own));
+    var generic = SaidOf("[Message] public readonly record struct Took<T>(int Count);");
+    Check(generic is [var quiet] && quiet.StartsWith("Info FXCORE010"), "a public one no scene can hear is told of and stops no build: " + string.Join("; ", generic));
+    var sent = SaidOf("", "[Sends(typeof(Hidden))]");
+    Check(sent is [var loud] && loud.StartsWith("Warning FXCORE010"), "one it says it sends to scenes is warned about: " + string.Join("; ", sent));
 }
 
 // The reload bench: the script 10,000 entities hold, of five fields a scene gives, reloaded with the newer code built.
@@ -1312,13 +1330,23 @@ internal static class Game
         public sealed class Nothing;
         """);
 
+    /// <summary>What the checks of connections say of a script's code, each with how loud it says it.</summary>
+    public static string[] SaidOfConnections(string source)
+    {
+        CSharpGeneratorDriver.Create([new ConnectionGenerator().AsSourceGenerator()], parseOptions: new CSharpParseOptions(LanguageVersion.Preview))
+            .RunGeneratorsAndUpdateCompilation(CompilationOf("Said", source), out _, out var said);
+        return [.. said.Select(problem => $"{problem.Severity} {problem.Id} {problem.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}")];
+    }
+
+    private static CSharpCompilation CompilationOf(string name, string source, params MetadataReference[] more) =>
+        CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview), path: name + ".cs")],
+            [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)), .. more],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, deterministic: true));
+
     private static byte[] Build(string name, string source, params MetadataReference[] more)
     {
         var parsing = new CSharpParseOptions(LanguageVersion.Preview);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path));
-        var compilation = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source, parsing, path: name + ".cs")], [.. references, .. more],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, deterministic: true));
+        var compilation = CompilationOf(name, source, more);
         var generators = new IIncrementalGenerator[] { new ScriptGenerator(), new SceneGenerator(), new SystemGenerator(), new ComponentGenerator(), new ApiGenerator(), new PluginGenerator() };
         CSharpGeneratorDriver.Create(generators.Select(GeneratorExtensions.AsSourceGenerator), parseOptions: parsing)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);

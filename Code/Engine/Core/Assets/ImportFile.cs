@@ -49,6 +49,12 @@ public static class ImportFile
         return [.. chain.Select(file => file.Path)];
     }
 
+    /// <summary>Says in the log what is wrong with one of these files as such, where it is there and cannot be read.</summary>
+    internal static void Check(GameFiles files, string path)
+    {
+        if (files.TryReadBytes(path, out var bytes)) Open(bytes, path, quiet: false)?.Dispose();
+    }
+
     /// <summary>Settings from the text of one file, with no base: for a file that is not in a project.
     /// <paramref name="name"/> is what a warning calls it.</summary>
     public static T Parse<T>(ReadOnlySpan<byte> json, string name = "import settings") where T : class, new()
