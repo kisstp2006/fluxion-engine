@@ -410,8 +410,8 @@ static class Xr
     }
 
     /// <summary>TheEyesShowTheProbes: a mirror wall ahead shows each eye the red light behind the head where a reflection
-    /// probe\x27s box puts it for that eye\x27s own place, as bright in both; with the shadows shared, when the second eye lights
-    /// with its owner\x27s lamps and probes, and not, when it gathers them itself; from a probe captured once and from one drawn
+    /// probe's box puts it for that eye's own place, as bright in both; with the shadows shared, when the second eye lights
+    /// with its owner's lamps and probes, and not, when it gathers them itself; from a probe captured once and from one drawn
     /// again each frame. Without a probe the wall shows none of it.</summary>
     private static void TheEyesShowTheProbes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
