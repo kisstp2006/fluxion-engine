@@ -50,7 +50,6 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const uint AfterInstances = 0, AfterMeshlets = 1, AfterEmission = 2;
     private const uint MostItems = int.MaxValue / (WorkItemBytes * RegionCount);
     private const uint ItemsAtLeast = 4096, InstancesAtLeast = 1024, ClustersAtLeast = 1 << 14;
-    private const uint ClusterLimit = 1 << 21, VertexLimit = 1 << 22, IndexLimit = 1 << 23;
     private const uint RegionCount = 4, KindCount = 2;
     private const uint WorkItemBytes = 16, ClusterBytes = 16, ClusterVertexStride = 52;
     /// <summary>The GPU timing marks a frame puts down, which <see cref="ReadStats"/> reads: a second eye puts down the same
@@ -594,6 +593,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _mirrorViews?.Dispose();
         if (_exposedByOwner) _exposureState = default;
         _graph.Dispose();
+        if (_readingLists) _device.Drop(_listsRead);
         ReadOnlySpan<Pipeline> pipelines =
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,

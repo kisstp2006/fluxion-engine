@@ -225,7 +225,7 @@ public sealed partial class SceneRenderer3D
         ref readonly var lens = ref frame.Lens;
         WriteView(frame.Scene);
         _sky.Update(world, transforms, _camera, alpha, _frame, world.Time.Elapsed, _width, _height);
-        _probes?.Update(world, transforms, alpha);
+        _probes?.Update(world, transforms, _camera.Eye, alpha);
         // A second eye shows its owner's probes, whose light is in the atlas both read. Their faces are drawn between the two eyes, but only
         // the owner's next frame puts them there.
         // What a mirror shows is lit as what is before it is.
@@ -440,6 +440,7 @@ public sealed partial class SceneRenderer3D
             frame.Graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
         if (frame.IsMain) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
+        ReadLists();
     }
 
     /// <summary>What the next frame needs of this one kept, and the probes and render views of the same world drawn.</summary>

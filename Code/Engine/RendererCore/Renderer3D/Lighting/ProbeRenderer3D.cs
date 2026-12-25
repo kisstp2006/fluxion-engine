@@ -62,6 +62,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     private readonly Dictionary<EntityId, Slot> _slots = [];
     private readonly Stack<int> _free = new();
     private readonly List<Found> _found = [];
+    private readonly NearestFew<Found> _near = new(static places => $"the 3D renderer keeps at most {places} reflection probes: the nearest have their light");
     private readonly List<EntityId> _gone = [];
     private readonly List<ProbeRecord> _ready = [];
     private readonly Camera3D _faceLens;
@@ -107,6 +108,9 @@ internal sealed class ProbeRenderer3D : IDisposable
     /// <summary>Whether a probe is being captured or kept: the capture renderer exists.</summary>
     internal bool Capturing => _capture is not null;
     internal int ShadowViews => _capture?.ShadowStatistics.Views ?? 0;
+    /// <summary>What the capturing renderer is set to, and whether a probe has a place in the atlas: for the tests.</summary>
+    internal QualityPreset3D? CapturedWith => _capture?.Preset;
+    internal bool HasSlot(EntityId probe) => _slots.ContainsKey(probe);
 
     /// <summary>The faces' copy jobs and the fold's numbers, which never change: the faces' turns are fixed, and a direction (with no
     /// place of its own) reads the same from wherever a probe saw.</summary>
@@ -135,8 +139,9 @@ internal sealed class ProbeRenderer3D : IDisposable
     /// <summary>Where the fold's numbers lie after the faces' copy jobs, and how many bytes they take: twenty-four rows and a size, to a stride.</summary>
     private const uint FoldOffset = JobStride * FaceCount, FoldBytes = 512;
 
-    /// <summary>Finds the world's probes and says which of them the lights carry: those whose light is in the atlas.</summary>
-    public void Update(GameWorld world, Transforms3D transforms, float alpha)
+    /// <summary>Finds the world's probes, the nearest to <paramref name="eye"/> where there are more than the atlas holds, and says which of
+    /// them the lights carry: those whose light is in the atlas.</summary>
+    public void Update(GameWorld world, Transforms3D transforms, Vector3 eye, float alpha)
     {
         _ready.Clear();
         _found.Clear();
@@ -148,6 +153,7 @@ internal sealed class ProbeRenderer3D : IDisposable
             for (var row = 0; row < probes.Length; row++)
                 if (transforms.TryResolve(entities[row], places[row], alpha, out var placed)) _found.Add(new Found(entities[row], probes[row], placed));
         }
+        if (_found.Count > MostProbes) KeepNearest(eye);
         KeepSlots();
         // The probe whose six faces the last frame drew is folded by this frame's graph.
         (_folded, _folding) = (_folding, null);
@@ -157,12 +163,27 @@ internal sealed class ProbeRenderer3D : IDisposable
             var slot = _slots[found.Entity];
             if (!slot.Ready) continue;
             var probe = found.Probe;
-            var half = Vector3.Abs(probe.Extents * found.Placed.Scale);
+            var half = HalfSize(found);
             var volume = MathF.Max(8 * half.X * half.Y * half.Z, 1);
             var rank = MathF.Pow(2, Math.Clamp((float)probe.Priority, -MostPriority, MostPriority) * PriorityOctaves) / volume;
             _ready.Add(new ProbeRecord(found.Placed.Position, half, found.Placed.Position + probe.CaptureOffset, (uint)slot.Index,
                 MathF.Max(probe.BlendDistance, 0), MathF.Max(probe.Intensity, 0), probe.BoxProjection, rank));
         }
+    }
+
+    private static Vector3 HalfSize(in Found found) => Vector3.Abs(found.Probe.Extents * found.Placed.Scale);
+
+    /// <summary>Those whose boxes are nearest to <paramref name="eye"/>: one that comes near is captured then, in the place of the farthest.</summary>
+    private void KeepNearest(Vector3 eye)
+    {
+        _near.Clear();
+        foreach (var found in _found)
+        {
+            var past = Vector3.Max(Vector3.Abs(eye - found.Placed.Position) - HalfSize(found), Vector3.Zero);
+            _near.Add(found, past.Length(), hasPlace: _slots.ContainsKey(found.Entity));
+        }
+        _found.Clear();
+        _found.AddRange(_near.Take((int)MostProbes));
     }
 
     private bool AnyRealtime()
@@ -187,10 +208,13 @@ internal sealed class ProbeRenderer3D : IDisposable
     private void KeepSlots()
     {
         foreach (var slot in _slots.Values) slot.Seen = false;
+        var everyoneHasOne = true;
         foreach (var found in _found)
         {
             if (!_slots.TryGetValue(found.Entity, out var slot))
             {
+                // One gone or farther gives its own back below, for the next frame.
+                everyoneHasOne &= _free.Count > 0;
                 if (_free.Count == 0) continue;
                 _slots[found.Entity] = slot = new Slot { Index = _free.Pop() };
             }
@@ -207,7 +231,7 @@ internal sealed class ProbeRenderer3D : IDisposable
             _free.Push(slot.Index);
             _slots.Remove(entity);
         }
-        _found.RemoveAll(found => !_slots.ContainsKey(found.Entity));
+        if (!everyoneHasOne) _found.RemoveAll(found => !_slots.ContainsKey(found.Entity));
     }
 
     /// <summary>The frame is done: its probe is in the atlas.</summary>
@@ -272,6 +296,13 @@ internal sealed class ProbeRenderer3D : IDisposable
     {
         var face = BitOperations.TrailingZeroCount(~slot.Faces);
         var capture = _capture ??= new SceneRenderer3D(graphics, _resources, _path, _owner);
+        // One hand-over, since each may make the shadows' atlas anew. A face is far smaller than a picture: a larger atlas or coarser fog than
+        // the renderer starts with would be memory for nothing and a grid of a few cells.
+        var asked = _owner.Preset;
+        capture.Use(asked with
+        {
+            ShadowAtlasSize = Math.Min(asked.ShadowAtlasSize, QualityPreset3D.Default.ShadowAtlasSize), FogCellPixels = Math.Min(asked.FogCellPixels, QualityPreset3D.Default.FogCellPixels),
+        });
         capture.World = world;
         var probe = found.Probe;
         var lens = _faceLens with { Near = MathF.Max(probe.Near, Least.Size), Far = MathF.Max(probe.Far, probe.Near * 2), CullMask = probe.CullMask };

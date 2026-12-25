@@ -585,7 +585,7 @@ setups.Add((RaysInSoftware, Fluxion.Rhi.Backend.D3D12, () => GraphicsDevice.Offs
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "starting", "lighting", "picture-effects", "only-while-on", "settings", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "only-while-on", "settings", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
     "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -646,6 +646,7 @@ foreach (var (name, _, open) in setups)
                     PictureEffects.Run(graphics, files, path, Check));
             run.Run("only-while-on", place, "an effect takes its passes and its textures only while it is on", () => OnlyWhileOn.Run(graphics, files, path, Check));
             run.Run("settings", place, "what the project, a plugin and the game set reaches the renderer and the picture", () => RendererSettings.Run(graphics, files, path, folder, Check));
+            run.Run("past-the-limits", place, "the nearest of more than a frame has room for, and what the probes are drawn with", () => PastTheLimits.Run(graphics, files, path, Check));
             run.Run("mirrors", place, "flat mirrors show each eye the world mirrored, and nothing where nobody sees them", () => Mirrors.Run(graphics, files, path, Check));
             run.Run("lens", place, "a lens's vignette, grain, aberration, distortion, sharpening and flare as they reckon, and nothing where all are nought",
                     () => LensEffects.Run(graphics, files, path, folder, Check));

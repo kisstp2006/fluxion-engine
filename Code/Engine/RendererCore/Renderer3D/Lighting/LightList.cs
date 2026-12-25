@@ -40,9 +40,9 @@ internal sealed class LightList : IDisposable
     private Vector4[] _sortedSpheres = new Vector4[FirstCapacity];
     private float[] _depths = new float[FirstCapacity];
     private int[] _order = new int[FirstCapacity];
+    private readonly NearestFew<int> _near = new(static places => $"the 3D renderer lights a frame with at most {places} point, spot and area lights and reflection probes: the nearest are kept");
     private ShadowRequest[] _requests = new ShadowRequest[16];
     private int _rows, _lightRows = 1, _decalRows, _sphereCapacity = FirstCapacity, _requestCount;
-    private bool _warned;
 
     public LightList(Device device, ResourceManager resources, MaterialTable materials, LightingTables tables)
     {
@@ -143,7 +143,7 @@ internal sealed class LightList : IDisposable
                 var before = BinnedCount;
                 AddPointLike(at, KindPoint, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     Vector2.Zero, 0, Dust(light.Volumetric, light.FastMoving), viewRow);
-                if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
+                if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
             }
         }
@@ -168,7 +168,7 @@ internal sealed class LightList : IDisposable
                 var before = BinnedCount;
                 AddPointLike(at, KindSpot, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     new Vector2(scale, -outer * scale), MathF.Tan(angle), Dust(light.Volumetric, light.FastMoving), viewRow);
-                if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
+                if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
             }
         }
@@ -186,7 +186,7 @@ internal sealed class LightList : IDisposable
                 if (fade <= 0 || light.Range <= 0) continue;
                 var before = BinnedCount;
                 AddArea(at, light, fade, viewRow);
-                if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
+                if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, light.Shape switch { AreaShape3D.Disc => KindDisc, AreaShape3D.Tube => KindTube, _ => KindRectangle }, at,
                         light.Range, 0.5f * MathF.Max(light.Width, light.Height), 0, shadows[row]);
             }
@@ -201,6 +201,26 @@ internal sealed class LightList : IDisposable
         }
         if (probes is not null)
             foreach (var probe in probes.Ready) AddProbe(probe, viewRow);
+        if (BinnedCount > MostBinned) KeepNearest(camera.Eye);
+    }
+
+    /// <summary>The nearest binned lights alone, by where what they light begins, and the shadows those ask for.</summary>
+    private void KeepNearest(Vector3 eye)
+    {
+        _near.Clear();
+        for (var light = 0; light < BinnedCount; light++) _near.Add(light, Vector3.Distance(_spheres[light].AsVector3(), eye) - _spheres[light].W);
+        var kept = _near.Take(MostBinned);
+        for (var at = 0; at < kept.Length; at++)
+        {
+            Record(false, kept[at]).CopyTo(Record(false, at));
+            (_spheres[at], _depths[at]) = (_spheres[kept[at]], _depths[kept[at]]);
+        }
+        BinnedCount = kept.Length;
+        var requests = 0;
+        foreach (var request in ShadowRequests)
+            if (request.Sun) _requests[requests++] = request;
+            else if (kept.BinarySearch(request.Index) is >= 0 and var index) _requests[requests++] = request with { Index = index };
+        _requestCount = requests;
     }
 
     /// <summary>Whether <paramref name="world"/> has a light anywhere, seen or not.</summary>
@@ -282,7 +302,6 @@ internal sealed class LightList : IDisposable
     {
         var (middle, reach) = kind == KindSpot ? SphereOfCone(at.Position, at.Forward, MathF.Atan(coneTangent), range) : (at.Position, range);
         var record = NextBinned(middle, reach, viewRow);
-        if (record.IsEmpty) return;
         record.Put(LightTexel.Place, at.Position, range);
         record.Put(LightTexel.Way, at.Forward, kind);
         record.Put(LightTexel.Color, colour, specular);
@@ -298,7 +317,6 @@ internal sealed class LightList : IDisposable
     {
         var reach = probe.HalfSize.Length();
         var record = NextBinned(probe.Middle, reach, viewRow);
-        if (record.IsEmpty) return;
         Flags |= HasProbes;
         record.Put(LightTexel.Place, probe.Middle, reach);
         record.Put(LightTexel.Way, Vector3.Zero, KindProbe);
@@ -322,7 +340,6 @@ internal sealed class LightList : IDisposable
         };
         var nits = light.Unit == LightUnit3D.Nits ? light.Intensity : light.Intensity / (MathF.PI * area);
         var record = NextBinned(at.Position, light.Range, viewRow);
-        if (record.IsEmpty) return;
         Flags |= HasAreas;
         record.Put(LightTexel.Place, at.Position, light.Range);
         record.Put(LightTexel.Way, at.Forward, kind);
@@ -360,16 +377,9 @@ internal sealed class LightList : IDisposable
         return (tip + way * radius, radius);
     }
 
-    /// <summary>The next binned light's record, the sphere it lights in and its depth kept for sorting; none past the most a
-    /// frame lights with.</summary>
+    /// <summary>The next binned light's record, the sphere it lights in and its depth kept for sorting.</summary>
     private Span<float> NextBinned(Vector3 middle, float radius, Vector4 viewRow)
     {
-        if (BinnedCount >= MostBinned)
-        {
-            if (!_warned) Log.Warning($"the 3D renderer lights a frame with at most {MostBinned} point, spot and area lights");
-            _warned = true;
-            return default;
-        }
         var count = BinnedCount;
         if (count + 1 > _spheres.Length) MakeRoom(_spheres.Length * 2);
         var along = Vector3.Dot(new Vector3(viewRow.X, viewRow.Y, viewRow.Z), middle) + viewRow.W;

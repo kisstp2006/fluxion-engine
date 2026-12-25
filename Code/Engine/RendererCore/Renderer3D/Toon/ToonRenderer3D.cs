@@ -21,12 +21,12 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>The uniform slot of the toon block, that of a toon draw's numbers, and the texture slot of the atlas in
     /// the opaque lit passes.</summary>
     public const uint UniformSlot = 6, DrawSlot = 4, AtlasSlot = 14;
-    /// <summary>The most characters a frame shades as characters, as the instances' flags can say them.</summary>
+    /// <summary>The most characters a frame shades as characters, as the instances' flags can say them: the nearest.</summary>
     public const int MostCharacters = 16;
     private const int CharacterTexels = 16, HeaderBytes = 4 * 16;
     private const int SideTexel = 0, RadiiTexel = 3, KeyTexel = 7, KeyLightTexel = 8, RimTexel = 9, RimLightTexel = 10, FillTexel = 11;
     private const int ShadowXTexel = 12, ShadowYTexel = 13, ShadowZTexel = 14, TileTexel = 15;
-    /// <summary>The own shadows' tiles' side in texels, and how many the atlas holds across and down.</summary>
+    /// <summary>The own shadows' tiles' side in texels, and how many the atlas holds across and down: the nearest characters'.</summary>
     private const int TileSide = 1024, TilesAcross = 2, MostTiles = TilesAcross * TilesAcross;
     /// <summary>What the light an own shadow is drawn from is, as toon.fxs reads it.</summary>
     private const float FromSun = 1, FromKey = 2;
@@ -90,7 +90,16 @@ internal sealed class ToonRenderer3D : IDisposable
     private GameWorld? _world;
     private GpuBuffer _vertices;
     private uint _layers;
-    private bool _warned;
+    private readonly record struct AskedShadow(int Slot, Vector3 Middle, float Radius, Vector3 Toward, float From);
+
+    private readonly NearestFew<EntityId> _charactersNear = new(static places => $"the 3D renderer shades at most {places} toon characters as characters: the nearest are kept");
+    private readonly NearestFew<AskedShadow> _shadowsNear = new(static places => $"the 3D renderer draws at most {places} toon characters' own shadows: the nearest have theirs");
+    /// <summary>The characters nearer ones have the slots of, while there are more than slots.</summary>
+    private readonly HashSet<EntityId> _without = [];
+
+    /// <summary>Whether a character has a slot, and its own shadow a tile: for the tests.</summary>
+    internal (bool Slot, bool Shadow) PlacesOf(EntityId character) =>
+        Array.IndexOf(_characters, character) is >= 0 and var slot ? (true, _tileOf[slot] >= 0) : default;
 
     public ToonRenderer3D(Device device, ShaderLibrary3D shaders)
     {
@@ -185,13 +194,14 @@ internal sealed class ToonRenderer3D : IDisposable
     {
         _world = world;
         if (!_sharing) Array.Fill(_characters, EntityId.None);
+        _without.Clear();
     }
 
     /// <summary>Shades the characters in the slots <paramref name="owner"/> gives them, which the scene's instances
     /// carry: for a renderer drawing the owner's scene through another camera.</summary>
     public void ShareCharacters(ToonRenderer3D owner) => (_characters, _sharing) = (owner._characters, true);
 
-    /// <summary>The slot of a character, given the first free one the first time; minus one when all are taken.</summary>
+    /// <summary>The slot of a character, given the first free one the first time; minus one when all are taken or nearer ones'.</summary>
     private int SlotOf(EntityId character)
     {
         var free = -1;
@@ -200,13 +210,34 @@ internal sealed class ToonRenderer3D : IDisposable
             if (_characters[slot] == character) return slot;
             if (free < 0 && _characters[slot].IsNone) free = slot;
         }
-        if (free >= 0) _characters[free] = character;
-        else if (!_warned)
-        {
-            Log.Warning($"the 3D renderer shades at most {MostCharacters} toon characters as characters");
-            _warned = true;
-        }
+        if (free < 0 || _without.Contains(character)) return -1;
+        _characters[free] = character;
         return free;
+    }
+
+    /// <summary>Where the world has more characters than slots, frees those of the ones that are not among the nearest: what was theirs is
+    /// a nearer one's from the next frame on, when both's instances say so.</summary>
+    private void KeepNearest(GameWorld world, Transforms3D transforms, float alpha, Vector3 eye)
+    {
+        _without.Clear();
+        var count = 0;
+        foreach (var chunk in world.Entities.Query<Core.Spatial.Transform3D, ToonCharacter3D>()) count += chunk.Length;
+        if (count <= MostCharacters) return;
+        _charactersNear.Clear();
+        foreach (var chunk in world.Entities.Query<Core.Spatial.Transform3D, ToonCharacter3D>())
+        {
+            var places = chunk.Column<Core.Spatial.Transform3D>(0);
+            var entities = chunk.Entities;
+            for (var row = 0; row < entities.Length; row++)
+            {
+                if (!transforms.TryResolve(entities[row], places[row], alpha, out var root)) continue;
+                _without.Add(entities[row]);
+                _charactersNear.Add(entities[row], Vector3.Distance(root.Position, eye), hasPlace: Array.IndexOf(_characters, entities[row]) >= 0);
+            }
+        }
+        foreach (var character in _charactersNear.Take(MostCharacters)) _without.Remove(character);
+        foreach (ref var character in _characters.AsSpan())
+            if (_without.Contains(character)) character = EntityId.None;
     }
 
     /// <summary>The frame's toon block: the world's settings, its main sun and how far into the night it is, and each
@@ -226,8 +257,10 @@ internal sealed class ToonRenderer3D : IDisposable
         var (mainSun, toward, night) = MainSun(world, transforms, alpha);
         Array.Clear(_seen);
         Array.Clear(_texels);
-        Array.Fill(_tileOf, -1);
         _tiles = 0;
+        _shadowsNear.Clear();
+        // Those that draw the scene of another have its slots.
+        if (!_sharing) KeepNearest(world, transforms, alpha, camera.Eye);
         Matrix4x4.Invert(camera.View, out var fromView);
         foreach (var chunk in world.Entities.Query<Core.Spatial.Transform3D, ToonCharacter3D>())
         {
@@ -237,7 +270,8 @@ internal sealed class ToonRenderer3D : IDisposable
             var entities = chunk.Entities;
             for (var row = 0; row < entities.Length; row++)
             {
-                var slot = SlotOf(entities[row]);
+                // Its instances were given it as they were gathered: a slot freed just now is given only as the next frame gathers them.
+                var slot = Array.IndexOf(_characters, entities[row]);
                 if (slot < 0 || !transforms.TryResolve(entities[row], places[row], alpha, out var root)) continue;
                 _seen[slot] = true;
                 var texels = _texels.AsSpan(slot * CharacterTexels, CharacterTexels);
@@ -256,16 +290,22 @@ internal sealed class ToonRenderer3D : IDisposable
                     texels[FillTexel] = new Vector4(rig.FillColor.LinearRgb * rig.FillIntensity, 0);
                 }
                 var byKey = overrides >= KeyTakesShadow && key != Vector3.Zero;
-                if (characters[row].OwnShadow && (byKey || mainSun >= 0) && _tiles < MostTiles)
+                if (characters[row].OwnShadow && (byKey || mainSun >= 0))
                 {
                     var scale = MathF.Max(root.Scale.X, MathF.Max(root.Scale.Y, root.Scale.Z));
                     var reach = MathF.Max(characters[row].Height, LeastHeight) * scale;
                     var middle = root.Position + Vector3.UnitY * (reach * MiddleShare);
-                    WriteOwnShadow(texels, _tiles, middle, reach * SphereShare, byKey ? key : toward, byKey ? FromKey : FromSun);
-                    _tileOf[slot] = _tiles;
-                    _tileCharacter[_tiles++] = slot;
+                    _shadowsNear.Add(new AskedShadow(slot, middle, reach * SphereShare, byKey ? key : toward, byKey ? FromKey : FromSun),
+                        Vector3.Distance(middle, camera.Eye), hasPlace: _tileOf[slot] >= 0);
                 }
             }
+        }
+        Array.Fill(_tileOf, -1);
+        foreach (ref readonly var shadow in _shadowsNear.Take(MostTiles))
+        {
+            WriteOwnShadow(_texels.AsSpan(shadow.Slot * CharacterTexels, CharacterTexels), _tiles, shadow.Middle, shadow.Radius, shadow.Toward, shadow.From);
+            _tileOf[shadow.Slot] = _tiles;
+            _tileCharacter[_tiles++] = shadow.Slot;
         }
         for (var slot = 0; slot < MostCharacters; slot++)
             if (!_seen[slot]) _characters[slot] = EntityId.None;
