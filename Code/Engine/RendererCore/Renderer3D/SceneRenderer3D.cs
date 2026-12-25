@@ -48,6 +48,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const int UniformBufferBytes = LightingOffset + LightingBlock.Size;
     private const uint GroupSize = 64, PyramidGroup = 8, VolumeGroup = 4;
     private const uint AfterInstances = 0, AfterMeshlets = 1, AfterEmission = 2;
+    private const uint MostItems = int.MaxValue / (WorkItemBytes * RegionCount);
     private const uint ItemsAtLeast = 4096, InstancesAtLeast = 1024, ClustersAtLeast = 1 << 14;
     private const uint ClusterLimit = 1 << 21, VertexLimit = 1 << 22, IndexLimit = 1 << 23;
     private const uint RegionCount = 4, KindCount = 2;
@@ -140,6 +141,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     private readonly Device _device;
     private readonly ShaderLibrary3D _shaders;
+    private readonly BufferCopy3D _bufferCopy;
     private readonly RenderGraph _graph;
     private readonly CommandList _clearOnly = new(4);
     private readonly Pipeline _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound;
@@ -254,11 +256,13 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gFsrMotion, _gFsrLight;
     private int _fsrMotionPass, _fsrPass, _fsrCoveragePass;
     private DebugView3D _debugView;
-    private GpuBuffer _items, _retests, _clusters, _clusterVertices, _clusterIndices;
+    /// <summary>What the frame draws, worked out anew in each: with as many of an item as there are regions, and of an index as there are
+    /// kinds. The last two are used where the meshlets are drawn by compute shaders alone.</summary>
+    private readonly GrowingBuffer _items, _retests, _clusters, _clusterVertices, _clusterIndices;
     private Texture _pyramid;
     private uint _pyramidWidth, _pyramidHeight, _pyramidLevels;
     private bool _pyramidHolds, _built;
-    private uint _itemCapacity, _clusterCapacity, _vertexCapacity, _indexCapacity, _instanceCapacity, _itemsNeeded;
+    private uint _itemsNeeded;
 
     private GraphResource _gInstances, _gMeshes, _gMeshlets, _gMeshletData, _gPool, _gSkinVertices, _gMorphRanges, _gMorphDeltas;
     private GraphResource _gMeshletSkins, _gMeshletBones, _gBones, _gWeights, _gSkinJobs, _gBoundsJobs, _gBounds;
@@ -342,12 +346,18 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         Resources3D.MakeKeepable(resources);
         _resources = resources;
         _owner = owner;
-        Pool = owner?.Pool ?? new GeometryPool(_device);
+        _shaders = owner?._shaders ?? new ShaderLibrary3D(_device);
+        _bufferCopy = owner?._bufferCopy ?? new BufferCopy3D(_device, _shaders);
+        _items = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D work items", (int)(RegionCount * WorkItemBytes));
+        _retests = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D retests", sizeof(uint));
+        _clusters = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D clusters", (int)ClusterBytes);
+        _clusterVertices = new GrowingBuffer(_device, null, BufferKind.Vertex, BufferUsage.None, "3D cluster vertices", (int)ClusterVertexStride);
+        _clusterIndices = new GrowingBuffer(_device, null, BufferKind.Index, BufferUsage.None, "3D cluster indices", (int)KindCount * sizeof(uint));
+        Pool = owner?.Pool ?? new GeometryPool(_device, _bufferCopy);
         WorkInTurns.MayPause();
         Materials = owner?.Materials ?? new MaterialTable(_device, resources);
-        Scene = owner?.Scene ?? new GpuScene(_device, Pool, Materials, resources);
+        Scene = owner?.Scene ?? new GpuScene(_device, Pool, Materials, resources, _bufferCopy);
         WorkInTurns.MayPause();
-        _shaders = owner?._shaders ?? new ShaderLibrary3D(_device);
         if (owner is null) PrepareShaders();
         WorkInTurns.MayPause();
         _point = _device.CreateSampler(Samplers3D.Nearest);
@@ -579,7 +589,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             _lit.Dispose();
         }
         ReadOnlySpan<GpuBuffer> buffers =
-            [_uniforms, _counters, _arguments, _items, _retests, _clusters, _clusterVertices, _clusterIndices, _histogramCounts, _localCounts,
+            [_uniforms, _counters, _arguments, _histogramCounts, _localCounts,
              _subsurfaceDraws, _subsurfaceTiles];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
@@ -610,10 +620,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _toon.Dispose();
         _lens.Dispose();
         _lensEffects.Dispose();
+        foreach (var buffer in (ReadOnlySpan<GrowingBuffer>)[_items, _retests, _clusters, _clusterVertices, _clusterIndices]) buffer.Dispose();
         if (_owner is not null) return;
         Scene.Dispose();
         Materials.Dispose();
         Pool.Dispose();
+        _bufferCopy.Dispose();
     }
 }
 

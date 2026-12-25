@@ -34,11 +34,17 @@ public sealed partial class SceneRenderer3D : ISceneReadier
             wanted += Pool.Entries.Count;
             waiting += _gi.Fields.Ready(Pool, Materials, until);
         }
+        if (scene.Has(nameof(Shadow3D)))
+        {
+            _shadows.Prepare();
+            wanted++;
+            waiting += _shadows.IsReadied ? 0 : 1;
+        }
         return 1 - (float)waiting / wanted;
     }
 
     /// <summary>Takes in more of the meshes of <paramref name="handles"/> and their materials, for about <paramref name="time"/> and never less
-    /// than one of them, so that no frame halts for them once they are drawn; how much of them is in, nought to one. Called on
+    /// than one of them once there is room for them, so that no frame halts for them once they are drawn; how much of them is in, nought to one. Called on
     /// the game's thread, each frame until it says one. A shader still being compiled is not waited for: a material is drawn
     /// plain until its own is there.</summary>
     public float Ready(ReadOnlySpan<Handle<Mesh3D>> handles, TimeSpan time)
@@ -74,14 +80,19 @@ public sealed partial class SceneRenderer3D : ISceneReadier
         materials.RemoveAll(Materials.Holds);
         meshes = meshes.FindAll(mesh => !Pool.Holds(mesh));
         var left = materials.Count + meshes.Count;
-        if (meshes.Count > 0) Pool.MakeRoom(meshes);
+        if (meshes.Count > 0)
+        {
+            Pool.MakeRoom(meshes);
+            _remadeBetween |= Pool.Upload();
+        }
         foreach (var material in materials)
         {
             if (Materials.Take(material, until)) left--;
             if (Stopwatch.GetTimestamp() >= until) break;
         }
         Materials.WritePictures();
-        if (left > meshes.Count) return left;
+        // The larger buffers are made and filled while the frames go on: a mesh that found no room would hold one for them.
+        if (left > meshes.Count || Pool.MakesRoom) return left;
         foreach (var mesh in meshes)
         {
             if (Stopwatch.GetTimestamp() >= until && left < materials.Count + meshes.Count) break;

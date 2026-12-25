@@ -567,5 +567,5 @@ public sealed partial class SceneRenderer3D
     private static Color4 Encoded(Vector4 linear) => Core.Graphics.Color.FromLinear(linear.X, linear.Y, linear.Z, linear.W);
 
     /// <summary>Work items enough for every instance's meshlets, in runs of 32 of one kind.</summary>
-    private uint ItemsNeeded() => (uint)Math.Min(Scene.MeshletRuns + 1, int.MaxValue / (WorkItemBytes * RegionCount));
+    private uint ItemsNeeded() => (uint)Math.Min(Scene.MeshletRuns + 1, MostItems);
 }
