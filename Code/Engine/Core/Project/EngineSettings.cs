@@ -244,6 +244,15 @@ public sealed class TouchSettings
     }
 }
 
+/// <summary>A layer of a <see cref="LayerList"/>, counted from nought, that the engine has a use of its own for: an inspector shows it by this
+/// name among the project's, not to be changed.</summary>
+[AttributeUsage(AttributeTargets.Field, AllowMultiple = true)]
+public sealed class ReservedLayerAttribute(int layer, string name) : FieldHintAttribute
+{
+    public int Layer { get; } = layer;
+    public string Name { get; } = name;
+}
+
 /// <summary>What the project calls its layers, the first name the first layer's.
 /// <code>
 /// var layers = Application.Settings&lt;LayerNames&gt;();
@@ -255,7 +264,13 @@ public sealed class LayerNames
     public LayerList Physics2D = LayerList.Empty;
     public LayerList Physics3D = LayerList.Empty;
     public LayerList Render2D = LayerList.Empty;
-    public LayerList Render3D = LayerList.Empty;
+    /// <summary>The last two are the 3D renderer's own (<c>RenderLayers3D</c>).</summary>
+    [ReservedLayer(OwnEyesLayer, OwnEyesName), ReservedLayer(OthersEyesLayer, OthersEyesName)] public LayerList Render3D = LayerList.Empty;
+
+    /// <summary>The render layers, counted from nought, of what only a headset's eyes see and of what they alone do not, and what they are
+    /// called wherever layers are shown.</summary>
+    public const int OwnEyesLayer = 30, OthersEyesLayer = 31;
+    public const string OwnEyesName = "Only the wearer's eyes", OthersEyesName = "All but the wearer's eyes";
 }
 
 /// <summary>What a copy of the game for its players has and lacks.

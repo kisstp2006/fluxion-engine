@@ -61,6 +61,7 @@ static class RendererSettings
     /// <summary>What a project's file says is kept as it was, and rows of presets are read and written.</summary>
     public static void Kept(Action<bool, string> check)
     {
+        ReservedLayers(check);
         foreach (var text in (string[])
                  [
                      """{ "fluxion_project": 2 }""", """{ "fluxion_project": 2, "rendering_3d": { "quality": "low", "render_scale": 0.75, "most_shadowed_lights": 3 } }""",
@@ -133,6 +134,25 @@ static class RendererSettings
         var said = Log.WarningCount;
         unknown.Settings<RenderingSettings3D>().ApplyTo(renderer);
         check(Log.WarningCount == said + 1 && renderer is { GlowLevels: 2, ShadowAtlasSize: 2048 }, $"{path}: a preset there is none of is said, and the rest is set");
+    }
+
+    /// <summary>A project that names a layer the renderer has a use for is told, and an inspector shows it by the engine's name.</summary>
+    private static void ReservedLayers(Action<bool, string> check)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "fluxion-3d-reserved-layers");
+        Directory.CreateDirectory(folder);
+        var names = Enumerable.Range(1, LayerList.MaxLayers).Select(layer => layer == LayerNames.OwnEyesLayer + 1 ? "\"minimap\"" : "\"\"");
+        File.WriteAllText(Path.Combine(folder, "project.fluxion"), $$"""{ "fluxion_project": 2, "layer_names": { "render_3d": [{{string.Join(',', names)}}] } }""");
+        var said = Log.WarningCount;
+        using var application = new GameApplication(new GameApplicationOptions
+        {
+            Backend = Fluxion.Platform.Backend.None, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer3D"], ShowConsole = false,
+        });
+        check(Log.WarningCount == said + 1 && application.Plugins.TryGetService<Graphics3D>(out _), "a project that calls the renderer's own layer something is told");
+        var hints = SettingsCatalog.Find(typeof(LayerNames))!.Fields.Single(field => field.Name == nameof(LayerNames.Render3D)).Hints;
+        var reserved = hints.All.OfType<ReservedLayerAttribute>().ToArray();
+        check(reserved.Length == 2 && reserved.All(hint => hint.Name.Length > 0) && (1u << reserved[0].Layer, 1u << reserved[1].Layer) == (RenderLayers3D.OwnEyes, RenderLayers3D.OthersEyes),
+              "and the project's list of layers says which they are");
     }
 
     private const int Side = 1024;
@@ -219,7 +239,7 @@ static class RendererSettings
         const string Plugin = nameof(HandheldPresets);
         var folder = Path.Combine(Path.GetTempPath(), "fluxion-3d-plugin-preset");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "project.fluxion"), """{"fluxion_project":2,"rendering_3d":{"quality":"small screens","blur_samples":6}}""");
+        File.WriteAllText(Path.Combine(folder, "project.fluxion"), """{"fluxion_project":2,"rendering_3d":{"quality":"small screens","blur_samples":6},"layer_names":{"render_3d":["world"]}}""");
         var said = Log.WarningCount;
         using var application = new GameApplication(new GameApplicationOptions
         {

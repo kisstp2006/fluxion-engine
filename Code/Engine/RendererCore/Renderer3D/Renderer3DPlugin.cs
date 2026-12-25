@@ -38,10 +38,19 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
         application.MemoryHolders.Add(this);
+        SayOfReservedLayers(application.Settings<LayerNames>().Render3D);
         if (application.Graphics is not { } graphics) return;
         Pictures.ForArray = (graphics.Device.Caps.Features & Fluxion.Rhi.Features.Bindless) == 0;
         // A program whose guest the game is draws its worlds into pictures, mostly with renderers of its own.
         if (!settings.MadeWhenAsked && !application.IsGuest) Make(graphics);
+    }
+
+    /// <summary>Says of a layer the project named what else it is: what a game puts there is not seen where it looks for it.</summary>
+    private static void SayOfReservedLayers(LayerList layers)
+    {
+        foreach (var (layer, name) in (ReadOnlySpan<(int, string)>)[(LayerNames.OwnEyesLayer, LayerNames.OwnEyesName), (LayerNames.OthersEyesLayer, LayerNames.OthersEyesName)])
+            if (layers[layer] is { Length: > 0 } called)
+                Log.Warning($"{ProjectFile.FileName}: layer_names.render_3d: \"{called}\" is layer {layer + 1}, which the 3D renderer has for what is seen by \"{name}\": another layer is to be the game's");
     }
 
     /// <summary>The layer that draws the 3D world; null with no GPU that can. With <see cref="RenderingSettings3D.MadeWhenAsked"/>

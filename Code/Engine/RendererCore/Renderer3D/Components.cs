@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>The render layers with a meaning of their own; the rest are the game's.</summary>
+/// <summary>The render layers with a meaning of their own, whatever a project calls them; the rest, the first thirty, are the game's.</summary>
 public static class RenderLayers3D
 {
     /// <summary>Drawn in a headset's eyes alone: what of the wearer's body they see of themselves.</summary>
-    public const uint OwnEyes = 1u << 30;
+    public const uint OwnEyes = 1u << LayerNames.OwnEyesLayer;
     /// <summary>Drawn everywhere but in a headset's eyes: the wearer's head, which would be in their way.</summary>
-    public const uint OthersEyes = 1u << 31;
+    public const uint OthersEyes = 1u << LayerNames.OthersEyesLayer;
 }
 
 /// <summary>A mesh drawn where the entity's <see cref="Core.Spatial.Transform3D"/> puts it, with its own materials
