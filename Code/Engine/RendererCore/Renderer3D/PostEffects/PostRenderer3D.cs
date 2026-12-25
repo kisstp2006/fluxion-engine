@@ -48,7 +48,7 @@ internal sealed class PostRenderer3D : IDisposable
     private const int MirrorCopy = MostGlowLevels;
     /// <summary>The block's flag that the tone pass draws the window's mirror (picture.fxs).</summary>
     private const uint MirrorFlag = 64;
-    private const int MostGlowStart = 2;
+    internal const int MostGlowStart = 2;
     private const uint ImageGroup = 8, FocusTile = 8, BlurTile = 16, GradingGroup = 4;
     private const Format LightFormat = Format.Rgba16Float, EdgeFormat = Format.Rgba8Unorm;
     /// <summary>The grading's lookup: texels a side, and the stops round middle grey it holds, from 2^-11 of it up.</summary>
@@ -151,13 +151,13 @@ internal sealed class PostRenderer3D : IDisposable
 
     /// <summary>Samples each pixel's depth of field and motion blur gather, the levels the glow is spread over, and how
     /// far SMAA follows an edge: what the quality sets.</summary>
-    public int FocusSamples { get; set; } = 24;
-    public int BlurSamples { get; set; } = 12;
-    public int GlowLevels { get; set; } = 6;
+    public int FocusSamples { get; set; }
+    public int BlurSamples { get; set; }
+    public int GlowLevels { get; set; }
     /// <summary>How many halvings of the picture's width and height the glow's finest level is: one, half of them; two, a
     /// quarter, which spreads the least of the glow a little wider for less work.</summary>
-    public int GlowStart { get; set; } = 1;
-    public int SmaaSearch { get; set; } = 32;
+    public int GlowStart { get; set; }
+    public int SmaaSearch { get; set; }
 
     /// <summary>The light after motion blur, at the picture's size.</summary>
     public Texture Blurred => _blurred;
@@ -182,10 +182,10 @@ internal sealed class PostRenderer3D : IDisposable
     /// <summary>The glow's levels, by the picture's size and what is asked of them.</summary>
     private void SizeGlow()
     {
-        _glowStart = Math.Clamp(GlowStart, 1, MostGlowStart);
+        _glowStart = GlowStart;
         var least = Math.Max(Math.Min(_outWidth >> _glowStart, _outHeight >> _glowStart), 1);
         _glowLevelsAsked = GlowLevels;
-        _glowLevels = (uint)Math.Clamp(GlowLevels, 1, Math.Min(MostGlowLevels, BitOperations.Log2(least) + 1));
+        _glowLevels = (uint)Math.Min(GlowLevels, BitOperations.Log2(least) + 1);
     }
 
     private (TextureDesc, string) GlowOf(int which) => (new TextureDesc
@@ -283,7 +283,7 @@ internal sealed class PostRenderer3D : IDisposable
     {
         var lens = frame.Lens;
         var environment = frame.Environment;
-        if (GlowLevels != _glowLevelsAsked || Math.Clamp(GlowStart, 1, MostGlowStart) != _glowStart)
+        if (GlowLevels != _glowLevelsAsked || GlowStart != _glowStart)
         {
             SizeGlow();
             _glowTextures.Reshape();
@@ -308,7 +308,7 @@ internal sealed class PostRenderer3D : IDisposable
             RenderSize = new Vector4(_width, _height, (float)_width / _outWidth, (float)_height / _outHeight),
             Jitter = new Vector4(frame.Jitter, (float)_outWidth / _width, (float)_outHeight / _height),
             Grading = new Vector4(GradingSide, GradingLeastStops, GradingStops, 0),
-            Smaa = new Vector4(SmaaThreshold, Math.Max(SmaaSearch, 1), SmaaLocalContrast, 0),
+            Smaa = new Vector4(SmaaThreshold, SmaaSearch, SmaaLocalContrast, 0),
             Flags = (frame.Upscaled ? 1u : 0) | (FocusOn ? 2u : 0) | (GlowOn ? 4u : 0) | (BlurOn ? 8u : 0) | (GradedOn ? 16u : 0)
                 | (frame.LinearTarget ? 32u : 0),
             Frame = (uint)frame.Number,
@@ -322,14 +322,14 @@ internal sealed class PostRenderer3D : IDisposable
             // A point at infinity blurs into a circle the aperture's width times the focal length over the distance
             // past it: f^2 / (N (S - f)), on the film, over its height, as a radius in the drawn world's pixels.
             var infinity = focal * focal / (MathF.Max(lens.Aperture, 0.5f) * (distance - focal)) / sensor * _height * 0.5f;
-            _block.Focus = new Vector4(distance, infinity, MathF.Max(focus.MaxBlur * _height, 1), Math.Max(FocusSamples, 1));
+            _block.Focus = new Vector4(distance, infinity, MathF.Max(focus.MaxBlur * _height, 1), FocusSamples);
             _block.Bokeh = new Vector4(focus.Blades >= 3 ? focus.Blades : 0, focus.BladeRotation, 0, 0);
         }
         if (BlurOn)
         {
             var blur = frame.Blur!.Value;
             var share = Math.Clamp(lens.Shutter / MathF.Min(frame.Delta, LongestFrame) * blur.Scale, 0, MostShutterShare);
-            _block.Shutter = new Vector4(share, MathF.Max(blur.MaxBlur * _outHeight, 1), Math.Max(BlurSamples, 2), BlurTile);
+            _block.Shutter = new Vector4(share, MathF.Max(blur.MaxBlur * _outHeight, 1), BlurSamples, BlurTile);
             BlurOn = share > 0;
         }
         if (GlowOn)

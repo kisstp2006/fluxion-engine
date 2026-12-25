@@ -39,6 +39,8 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
     /// <summary>Whether the renderer has no table of pictures but an array of small ones: each picture is made ready for it too,
     /// and its file kept, from which another renderer's array would read it.</summary>
     internal bool ForArray { get; set; }
+    /// <summary>How many texels across that array is by now (<see cref="SceneRenderer3D.PictureLayerSize"/>), asked on any thread.</summary>
+    internal Func<int> LayerSide { get; set; } = static () => MaterialTable.DefaultLayerSide;
 
     private readonly ConcurrentDictionary<(string Path, PictureUse Use, PictureFilter Filter), WeakReference<Lazy<Picture>>> _read = new();
 
@@ -78,11 +80,12 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
         var import = ImportFile.Read<PictureImport>(files, name);
         var sampling = SamplingOf(filter == PictureFilter.Project ? import.Filter : filter, import.Wrap);
         var asked = limits.With(import.Compression, import.MaxSize);
+        var side = LayerSide();
         var made = PictureCache.Of(bytes, MadeAs(bytes, use, asked), asked.InMemory, () => Made(bytes, name, use, sampling, asked));
         return new Picture(made.Width, made.Height, made.Format, made.Kept)
         {
             Name = name, Sampling = sampling, IsOfFile = true, Source = ForArray ? bytes : null,
-            Layer = ForArray ? PictureCache.Of(bytes, MaterialTable.LayerName, inMemory: true, () => MaterialTable.LayerOf(bytes, name)).Levels : null,
+            Layer = ForArray ? PictureCache.Of(bytes, MaterialTable.LayerName(side), inMemory: true, () => MaterialTable.LayerOf(bytes, name, side)).Levels : null,
         };
     }
 

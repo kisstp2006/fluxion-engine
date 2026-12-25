@@ -83,8 +83,6 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const uint SubsurfaceTileSide = 8, SubsurfaceDrawWords = 4;
     private const uint DepthBins = 512, TilePixels = 16, LightsPerTileTexel = 64, LocalCellPixels = 32, LocalDepth = 16, HistogramBins = 256;
     private const uint ImageGroup = 8, HistogramGroup = 16, LocalBlurGroup = 4;
-    /// <summary>How much FSR sharpens what it gathers, from 0 to 1.</summary>
-    private const float FsrSharpness = 0.2f;
     /// <summary>The pixels across and down each thread of the histogram counts.</summary>
     private const uint HistogramPixels = 2;
     /// <summary>The stops local exposure's grid spans, from 2^-12 of the exposed light up.</summary>
@@ -473,7 +471,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
             GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
         };
-        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas, secondEye ? owner!._shadows : null);
+        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, QualityPreset3D.Default.ShadowAtlasSize, secondEye ? owner!._shadows : null);
+        Use(QualityPreset3D.Default);
         _lens = new LensMask3D(_device, _shaders);
         _lensEffects = new LensRenderer3D(_device);
         // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.
