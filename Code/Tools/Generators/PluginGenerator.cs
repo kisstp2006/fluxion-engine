@@ -219,13 +219,13 @@ public sealed class PluginGenerator : IIncrementalGenerator
             var write = WriteOf(field.Type, "settings." + field.Name, key);
             if (read == null || write == null)
                 return new(Kind.Settings, typeName, space, "", $"its field {field.Name} is a {field.Type.Name}, which a settings file does not hold", where);
-            fields.Add($"new {Project}SettingField({Literal(key)}, {Literal(field.Name)}, typeof({TypeOf(field.Type)}), {(secret ? "true" : "false")})");
+            fields.Add($"new {Project}SettingField({Literal(key)}, {Literal(field.Name)}, typeof({TypeOf(field.Type)}), {(secret ? "true" : "false")}, {HintsOf(field)})");
             var when = secret ? "secrets" : "!secrets";
             reads.Append("if (").Append(when).Append(" && section.TryGetProperty(").Append(Literal(key)).Append(", out var value_").Append(field.Name)
                  .Append(")) { var value = value_").Append(field.Name).Append("; ").Append(read).Append(" } ");
             writes.Append("if (").Append(when).Append(") { ").Append(write).Append(" } ");
         }
-        var code = $"new {Project}SettingsDescriptor(typeof({typeName}), {Literal(section)}, {Literal(label)}, __FLUXION_PLUGIN__, "
+        var code = $"new {Project}SettingsDescriptor(typeof({typeName}), {Literal(section)}, {Literal(label)}, __FLUXION_PLUGIN__, {HintsOf(type)}, "
                  + $"{Array(Project + "SettingField", fields)}, static () => new {typeName}(), "
                  + $"static (target, section, secrets) => {{ var settings = ({typeName})target; {reads}}}, "
                  + $"static (target, writer, secrets) => {{ var settings = ({typeName})target; {writes}}})";
@@ -275,7 +275,8 @@ public sealed class PluginGenerator : IIncrementalGenerator
         var target = "settings." + field.Name;
         var held = HeldBy(field.Type);
         if (TakeOf(held, target) is not { } take) return null;
-        var nothing = SymbolEqualityComparer.Default.Equals(held, field.Type) ? "" : $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.Null) {target} = null; else ";
+        var holdsNone = !SymbolEqualityComparer.Default.Equals(held, field.Type) || field.Type is IArrayTypeSymbol && field.NullableAnnotation == NullableAnnotation.Annotated;
+        var nothing = !holdsNone ? "" : $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.Null) {target} = null; else ";
         return $"{nothing}{take} else {passedOver}";
     }
 
@@ -309,17 +310,31 @@ public sealed class PluginGenerator : IIncrementalGenerator
             return $"if ({Project}SettingsValues.Strings(value) is {{ }} strings) {target} = strings;";
         if (type is IArrayTypeSymbol { ElementType: var element } && IsSettingValue(element))
             return $"if ({Project}SettingsValues.TryReadAll<{TypeOf(element)}>(value, out var values)) {target} = values;";
+        if (type is IArrayTypeSymbol { ElementType: INamedTypeSymbol { TypeKind: TypeKind.Enum } listed })
+            return $"if ({Project}SettingsValues.TryReadNames<{TypeOf(listed)}>(value, static name => {MemberOf(listed, "name")}, out var members)) {target} = members;";
         if (IsSettingValue(type)) return $"if ({Project}SettingsValues.TryRead<{TypeOf(type)}>(value, out var made)) {target} = made;";
         if (ReadApart.Contains(type.ToDisplayString())) return $"if ({Project}SettingsValues.TryRead(value, out {TypeOf(type)} part)) {target} = part;";
         if (type.ToDisplayString() == AssetIdName)
             return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String && (global::Fluxion.Core.Assets.AssetId.TryParse(value.GetString(), out var id) || value.GetString() is \"\")) {target} = id;";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration)
-        {
-            var names = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(member => member.IsConst)
-                .Select(member => $"{Literal(SnakeCase(member.Name))} => {TypeOf(enumeration)}.{member.Name}, "));
-            return $"if ((value.ValueKind == global::System.Text.Json.JsonValueKind.String ? value.GetString() : null) switch {{ {names}_ => ({TypeOf(enumeration)}?)null }} is {{ }} member) {target} = member;";
-        }
+            return $"if ({MemberOf(enumeration, "(value.ValueKind == global::System.Text.Json.JsonValueKind.String ? value.GetString() : null)")} is {{ }} member) {target} = member;";
         return null;
+    }
+
+    /// <summary>An enum's member by the name a file has for it, null for a name of none.</summary>
+    private static string MemberOf(INamedTypeSymbol enumeration, string name)
+    {
+        var members = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(member => member.IsConst)
+            .Select(member => $"{Literal(SnakeCase(member.Name))} => {TypeOf(enumeration)}.{member.Name}, "));
+        return $"{name} switch {{ {members}_ => ({TypeOf(enumeration)}?)null }}";
+    }
+
+    /// <summary>The name a file has for an enum's member.</summary>
+    private static string NameOf(INamedTypeSymbol enumeration, string member)
+    {
+        var names = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(named => named.IsConst)
+            .Select(named => $"{TypeOf(enumeration)}.{named.Name} => {Literal(SnakeCase(named.Name))}, "));
+        return $"{member} switch {{ {names}_ => {member}.ToString() }}";
     }
 
     private static string Number(string target, string kind) =>
@@ -345,12 +360,9 @@ public sealed class PluginGenerator : IIncrementalGenerator
         if (IsSettingValue(type)) return $"writer.WritePropertyName({Literal(key)}); {Project}SettingsValues.WriteOne(writer, {source});";
         if (ReadApart.Contains(type.ToDisplayString())) return $"{Project}SettingsValues.Write(writer, {Literal(key)}, {source});";
         if (type.ToDisplayString() == AssetIdName) return $"writer.WriteString({Literal(key)}, {source}.IsNone ? \"\" : {source}.ToString());";
-        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration)
-        {
-            var cases = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(member => member.IsConst)
-                .Select(member => $"{TypeOf(enumeration)}.{member.Name} => {Literal(SnakeCase(member.Name))}, "));
-            return $"writer.WriteString({Literal(key)}, {source} switch {{ {cases}_ => {source}.ToString() }});";
-        }
+        if (type is IArrayTypeSymbol { ElementType: INamedTypeSymbol { TypeKind: TypeKind.Enum } listed })
+            return $"{Project}SettingsValues.WriteNames(writer, {Literal(key)}, {source}, static member => {NameOf(listed, "member")});";
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration) return $"writer.WriteString({Literal(key)}, {NameOf(enumeration, source)});";
         return null;
     }
 

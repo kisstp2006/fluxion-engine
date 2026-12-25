@@ -9,6 +9,7 @@ using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
 using Fluxion.Core.Project;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Time;
 using Fluxion.Platform;
 using Fluxion.Rhi;
@@ -91,6 +92,31 @@ internal static partial class Program
             Check(FramePacer.MaxFramesPerSecond.Value == 90, $"what the player chose goes over the project: {FramePacer.MaxFramesPerSecond.Value}");
         FramePacer.MaxFramesPerSecond.SetDefault(0);
         FramePacer.MaxFramesPerSecond.Reset();
+    }
+
+    private static void SettingsExplained()
+    {
+        var display = SettingsCatalog.Find(typeof(DisplaySettings))!;
+        var least = display.Fields.Single(field => field.Key == "min_width").Hints;
+        Check(display.Hints.Doc!.StartsWith("The game's window", StringComparison.Ordinal) && least.Doc!.StartsWith("The least the player", StringComparison.Ordinal)
+              && least.Get<UnitAttribute>()?.Unit == "px" && least.Get<UsualAttribute>() is { Minimum: 0, Maximum: 7680 }, "a section and its fields say what they are, in what and from where to where");
+        Check(display.Fields.Single(field => field.Key == "screen").Hints.Get<UsedWhenAttribute>()?.Values.Single() == nameof(WindowPlacement.CenterOfScreen), "and when they are of use");
+
+        using var unsaid = ProjectFile.FromText("""{ "export": { "leave_out": ["*.psd"] } }""");
+        var export = unsaid.Settings<ExportSettings>();
+        Check(export.LeaveOut.SequenceEqual(["*.psd"]) && export.Graphics is null, "a list the file has not is none");
+        export.Graphics = [];
+        unsaid.Set(export);
+        Check(unsaid.Text.Contains("\"graphics\": []"), "an empty one is another thing, and written: " + unsaid.Text);
+        using var said = ProjectFile.FromText("""{ "export": { "graphics": ["d3d12", "vulkan"], "leave_out": "*.psd" } }""");
+        export = said.Settings<ExportSettings>();
+        Check(export.Graphics!.SequenceEqual([Fluxion.Rhi.Backend.D3D12, Fluxion.Rhi.Backend.Vulkan]) && export.LeaveOut.Length == 0, "a list of an enum's names");
+        export.Graphics = null;
+        said.Set(export);
+        Check(!said.Text.Contains("graphics") && said.Text.Contains("\"leave_out\": \"*.psd\""), "none is taken out of the file: " + said.Text);
+        using var wrong = ProjectFile.FromText("""{ "export": { "graphics": ["d3d12", "crayons"] } }""");
+        List<string> warnings = WarningsOf(() => export = wrong.Settings<ExportSettings>());
+        Check(export.Graphics is null && warnings.Single().Contains("export.graphics"), "a name of none is passed over with a warning");
     }
 
     private static void ProjectWrittenBack()

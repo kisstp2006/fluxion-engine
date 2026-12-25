@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.IO.Enumeration;
-using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Project;
@@ -8,14 +7,9 @@ using Fluxion.Core.Project;
 namespace Fluxion.Export;
 
 /// <summary>Which files of a project a game reads as it runs, and so go with it: all but the code, what a build makes and
-/// what is hidden. A project leaves out more in its project file, by names with <c>*</c> and <c>?</c>:
-/// <code>
-/// "export": { "leave_out": ["Art/Drafts/*", "*.psd"] }
-/// </code></summary>
+/// what is hidden. A project leaves out more in its project file: <see cref="ExportSettings.LeaveOut"/>.</summary>
 internal static class ProjectFiles
 {
-    private const string Section = "export", LeaveOutKey = "leave_out";
-
     public static readonly string Secrets = ProjectFile.SecretsPath[GameFiles.ProjectScheme.Length..];
 
     /// <summary>What only a build, an IDE or the author reads.</summary>
@@ -25,9 +19,9 @@ internal static class ProjectFiles
     private const string CodeProject = "*.csproj", IconExtension = ".ico", NotesExtension = ".md";
 
     /// <summary>Their paths from the project's folder, with <c>/</c> between the names, in order.</summary>
-    public static IReadOnlyList<string> Of(string root, ProjectFile project)
+    public static IReadOnlyList<string> Of(string root, ExportSettings settings)
     {
-        var (found, leftOut) = (new List<string>(), LeftOut(project));
+        var (found, leftOut) = (new List<string>(), Array.ConvertAll(settings.LeaveOut, pattern => pattern.Replace('\\', '/')));
         Add(root, "");
         // The secret settings are kept out of version control and not out of the game, which could not read them otherwise.
         if (File.Exists(Path.Combine(root, Secrets))) found.Add(Secrets);
@@ -60,13 +54,5 @@ internal static class ProjectFiles
     {
         var wholePath = path[..(path.LastIndexOf('/') + 1)] + asset;
         return FileSystemName.MatchesSimpleExpression(pattern, pattern.Contains('/') ? wholePath : asset);
-    }
-
-    private static string[] LeftOut(ProjectFile project)
-    {
-        if (!project.TryGetSection(Section, out var export) || !export.TryGetProperty(LeaveOutKey, out var patterns)) return [];
-        if (patterns.ValueKind != JsonValueKind.Array || patterns.EnumerateArray().Any(pattern => pattern.ValueKind != JsonValueKind.String))
-            throw new ExportException($"{ProjectFile.FileName}: {Section}.{LeaveOutKey} is a list of texts");
-        return [.. patterns.EnumerateArray().Select(pattern => pattern.GetString()!.Replace('\\', '/'))];
     }
 }

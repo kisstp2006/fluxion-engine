@@ -398,6 +398,7 @@ internal static partial class Program
         GraphicsCaptured();
         FlatLayersApart();
         ProjectObeyed();
+        SettingsExplained();
         ProjectWrittenBack();
         MainSceneOpened();
         StillWorldLooked();
