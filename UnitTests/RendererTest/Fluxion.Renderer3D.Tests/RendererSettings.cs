@@ -55,7 +55,14 @@ static class RendererSettings
             "texture_per_frame": 4000000,
             "picture_layer_size": 512,
             "lamp_shadow_share": 0.8,
-            "character_decal_size": 1024
+            "character_decal_size": 1024,
+            "contact_shadow_steps": 16,
+            "soft_shadow_samples": 32,
+            "screen_light_slices": 3,
+            "screen_light_steps": 6,
+            "reflection_steps": 40,
+            "subsurface_samples": 24,
+            "sky_steps": 20
           }
         }
         """;
@@ -119,6 +126,7 @@ static class RendererSettings
         {
             RenderScale = 0.5f, MostShadowedLights = 5, SmaaSearch = 20, Anisotropy = 4, ShadowAtlasSize = 1024, ShadowFilter = ShadowFilter3D.Hard, MostSunCascades = 2,
             ProbeSpread = 2, ScreenLight = false, ScreenReflections = false, FogCellPixels = 16, FocusSamples = 9, BlurSamples = 7, GlowLevels = 4, GlowStart = 2,
+            ContactShadowSteps = 16, SoftShadowSamples = 32, ScreenLightSlices = 3, ScreenLightSteps = 6, ReflectionSteps = 40, SubsurfaceSamples = 24, SkySteps = 20,
         };
         check(renderer.Preset == expected && renderer.PresetName == "handheld" && renderer.Quality is null, $"{path}: the project's preset is used and its other settings over it ({renderer.Preset})");
         check(renderer is { Antialiasing: Antialiasing3D.Fsr, FsrSharpness: 0.7f, PaperWhite: 150, Peak: 600, GeometryBudget: 100_000_000, GeometryPerFrame: 3_000_000,
@@ -129,8 +137,8 @@ static class RendererSettings
         check(!renderer.ContactShadows && renderer.Presets.Names.SequenceEqual(["low", "medium", "high", "ultra", "vr", "handheld", "plainer"]), $"{path}: and the game uses any by its name");
         renderer.Quality = Quality3D.Low;
         check(renderer.Preset == QualityPreset3D.Of(Quality3D.Low) && renderer.PresetName == "low", $"{path}: a quality is the preset of its name");
-        renderer.Use(renderer.Preset with { Anisotropy = 99, RenderScale = 0, ShadowAtlasSize = 1500, FogCellPixels = 5 });
-        check(renderer is { Anisotropy: 16, RenderScale: 0.25f, ShadowAtlasSize: 2048, FogCellPixels: 8 }, $"{path}: what cannot be is the nearest that can");
+        renderer.Use(renderer.Preset with { Anisotropy = 99, RenderScale = 0, ShadowAtlasSize = 1500, FogCellPixels = 5, ReflectionSteps = 9999, SubsurfaceSamples = 0 });
+        check(renderer is { Anisotropy: 16, RenderScale: 0.25f, ShadowAtlasSize: 2048, FogCellPixels: 8, ReflectionSteps: 512, SubsurfaceSamples: 4 }, $"{path}: what cannot be is the nearest that can");
 
         using var unknown = ProjectFile.FromText("""{ "fluxion_project": 2, "rendering_3d": { "quality": "nowhere", "glow_levels": 2 } }""");
         var said = Log.WarningCount;

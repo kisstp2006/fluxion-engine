@@ -68,6 +68,9 @@ uniform GlobalIllumination : 7 {
     vec4 gi_stir;
     // Where the probes' places are counted from (xyz): it goes with the moving room the camera is in, and they with it.
     vec4 gi_probe_anchor;
+    // The screen's light from nearby: how many slices of the half circle over a surface a texel takes, and the steps along
+    // each way of each; and how much of the frame before a texel with a whole history keeps, of that light and of the reflections.
+    vec4 gi_screen_gather;
     // How many parts of what glows the probes ask for their light (gi-glows.fxs), and nought.
     uvec4 gi_glows;
     uint gi_flags;

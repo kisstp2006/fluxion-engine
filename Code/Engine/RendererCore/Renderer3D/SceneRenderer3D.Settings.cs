@@ -33,9 +33,14 @@ public sealed partial class SceneRenderer3D
         _shadows.ResizeAtlas(set.ShadowAtlasSize);
         (_shadows.ShadowFilter, _shadows.MostShadowedLights, _shadows.MostSunCascades, _shadows.ContactShadows) =
             (set.ShadowFilter, set.MostShadowedLights, set.MostSunCascades, set.ContactShadows);
+        (_shadows.ContactShadowSteps, _shadows.SoftShadowSamples) = (set.ContactShadowSteps, set.SoftShadowSamples);
         if (_gi is not null)
+        {
+            _gi.Preset = set;
             (_gi.Probes.Spread, _gi.ScreenLightAllowed, _gi.ScreenReflectionsAllowed) = (set.ProbeSpread, set.ScreenLight, set.ScreenReflections);
+        }
         _fog.CellPixels = set.FogCellPixels;
+        _sky.Steps = set.SkySteps;
         (_post.FocusSamples, _post.BlurSamples, _post.SmaaSearch) = (set.FocusSamples, set.BlurSamples, set.SmaaSearch);
         (_post.GlowLevels, _post.GlowStart) = (set.GlowLevels, set.GlowStart);
         // The materials' pictures are the first renderer's, whose samplers those that draw its scene read them with.
@@ -86,6 +91,11 @@ public sealed partial class SceneRenderer3D
     /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas.</summary>
     public bool ContactShadows { get => Preset.ContactShadows; set => Use(Preset with { ContactShadows = value }); }
 
+    /// <summary>The most steps a contact shadow's ray takes, and the most readings a soft shadow's widest edge does, in a picture drawn
+    /// alone: half the steps and an eighth of the readings where frames are gathered, which smooth what is left.</summary>
+    public int ContactShadowSteps { get => Preset.ContactShadowSteps; set => Use(Preset with { ContactShadowSteps = value }); }
+    public int SoftShadowSamples { get => Preset.SoftShadowSamples; set => Use(Preset with { SoftShadowSamples = value }); }
+
     /// <summary>Over how many frames each probe of the light from everywhere is lit anew, 1, 2, 4 or 8: more take less time, and light
     /// that changes is seen later.</summary>
     public int ProbeSpread { get => Preset.ProbeSpread; set => Use(Preset with { ProbeSpread = value }); }
@@ -94,6 +104,17 @@ public sealed partial class SceneRenderer3D
     /// <see cref="GlobalIllumination3D"/> asks for them.</summary>
     public bool ScreenLight { get => Preset.ScreenLight; set => Use(Preset with { ScreenLight = value }); }
     public bool ScreenReflections { get => Preset.ScreenReflections; set => Use(Preset with { ScreenReflections = value }); }
+
+    /// <summary>In how many directions round a place the screen's light from nearby is looked for, in how many steps each way, and the
+    /// most steps a reflection takes through what the screen shows.</summary>
+    public int ScreenLightSlices { get => Preset.ScreenLightSlices; set => Use(Preset with { ScreenLightSlices = value }); }
+    public int ScreenLightSteps { get => Preset.ScreenLightSteps; set => Use(Preset with { ScreenLightSteps = value }); }
+    public int ReflectionSteps { get => Preset.ReflectionSteps; set => Use(Preset with { ReflectionSteps = value }); }
+
+    /// <summary>How many samples a pixel gathers the light under skin and the like by, and in how many steps along a way the sky's light is
+    /// gathered.</summary>
+    public int SubsurfaceSamples { get => Preset.SubsurfaceSamples; set => Use(Preset with { SubsurfaceSamples = value }); }
+    public int SkySteps { get => Preset.SkySteps; set => Use(Preset with { SkySteps = value }); }
 
     /// <summary>How many drawn pixels a cell of the fog's grid spans across and down, a power of two from 4 to 32.</summary>
     public uint FogCellPixels { get => Preset.FogCellPixels; set => Use(Preset with { FogCellPixels = value }); }

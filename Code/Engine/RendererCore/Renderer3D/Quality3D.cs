@@ -22,7 +22,23 @@ public readonly record struct QualityPreset3D(
     int ProbeSpread, bool ScreenLight, bool ScreenReflections, uint FogCellPixels, int FocusSamples, int BlurSamples, int GlowLevels,
     int GlowStart, int SmaaSearch, int Anisotropy = QualityPreset3D.UsualAnisotropy)
 {
+    /// <summary>The most steps a contact shadow's ray takes through the frame's depth; half as many where frames are gathered.</summary>
+    public int ContactShadowSteps { get; init; } = 8;
+    /// <summary>The most readings a soft shadow's widest edge takes; an eighth as many where frames are gathered, which smooth it.</summary>
+    public int SoftShadowSamples { get; init; } = 64;
+    /// <summary>In how many directions round a place the screen's light from nearby is looked for, and in how many steps each way.</summary>
+    public int ScreenLightSlices { get; init; } = 2;
+    public int ScreenLightSteps { get; init; } = 8;
+    /// <summary>The most steps a reflection takes through what the screen shows.</summary>
+    public int ReflectionSteps { get; init; } = 64;
+    /// <summary>How many samples a pixel gathers the light under skin and the like by.</summary>
+    public int SubsurfaceSamples { get; init; } = 12;
+    /// <summary>In how many steps along a way the light the air scatters is gathered, for the sky.</summary>
+    public int SkySteps { get; init; } = 30;
+
     private const float LeastRenderScale = 0.25f;
+    /// <summary>The most a loop of the card's takes, so that no number makes it seem to hang.</summary>
+    private const int MostSteps = 512, MostSlices = 32;
     private const int LeastShadowAtlas = 512, MostShadowAtlas = 16384, MostAnisotropy = 16, UsualAnisotropy = 8;
 
     /// <summary>What a renderer starts with until a preset is used.</summary>
@@ -50,6 +66,9 @@ public readonly record struct QualityPreset3D(
         ProbeSpread = PowerOfTwo(ProbeSpread, 1, ProbeGi3D.MostSpread), FogCellPixels = BitOperations.RoundUpToPowerOf2(Math.Clamp(FogCellPixels, FogRenderer3D.LeastCellPixels, FogRenderer3D.MostCellPixels)),
         FocusSamples = Math.Max(FocusSamples, 1), BlurSamples = Math.Max(BlurSamples, 2), GlowLevels = Math.Clamp(GlowLevels, 1, PostRenderer3D.MostGlowLevels),
         GlowStart = Math.Clamp(GlowStart, 1, PostRenderer3D.MostGlowStart), SmaaSearch = Math.Max(SmaaSearch, 1), Anisotropy = Math.Clamp(Anisotropy, 1, MostAnisotropy),
+        ContactShadowSteps = Math.Clamp(ContactShadowSteps, 1, MostSteps), SoftShadowSamples = Math.Clamp(SoftShadowSamples, 8, MostSteps),
+        ScreenLightSlices = Math.Clamp(ScreenLightSlices, 1, MostSlices), ScreenLightSteps = Math.Clamp(ScreenLightSteps, 1, MostSteps),
+        ReflectionSteps = Math.Clamp(ReflectionSteps, 1, MostSteps), SubsurfaceSamples = Math.Clamp(SubsurfaceSamples, 4, MostSteps), SkySteps = Math.Clamp(SkySteps, 4, MostSteps),
     };
 
     private static int PowerOfTwo(int value, int least, int most) => (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, least, most));

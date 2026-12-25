@@ -20,7 +20,7 @@ internal record struct GiWords(uint X, uint Y, uint Z, uint W);
 [StructLayout(LayoutKind.Sequential)]
 internal struct GiBlock
 {
-    public const int Size = 1024;
+    public const int Size = 1040;
 
     public Vector4 AtlasSize, Settings;
     public GiVectors4 ProbeCascades;
@@ -32,7 +32,7 @@ internal struct GiBlock
     public GiWordRows Lights;
     public Vector4 Eye, ScreenTrace;
     public GiVectors4 StirLow, StirHigh;
-    public Vector4 Stir, ProbeAnchor;
+    public Vector4 Stir, ProbeAnchor, ScreenGather;
     public GiWords Glows;
     public uint Flags, Frame, VolumeCount, LightCount;
 }
@@ -60,7 +60,8 @@ internal enum GiFlags : uint
 internal sealed class GiRenderer3D : IDisposable
 {
     /// <summary>The nearest together probes may stand, in metres, and the most of its light a probe may keep each turn.</summary>
-    private const float LeastSpacing = 0.05f, MostHysteresis = 0.995f;
+    private const float LeastSpacing = 0.05f;
+    public const float MostHysteresis = 0.995f;
     /// <summary>The side of the copying passes' groups, in texels.</summary>
     private const int ImageGroup = 8;
     public const uint AtlasSlot = 8, UniformSlot = 7;
@@ -174,6 +175,8 @@ internal sealed class GiRenderer3D : IDisposable
     /// <summary>Whether the screen may add its light from nearby and trace its reflections where the world's GI asks
     /// for them: the quality presets turn them off where the GPU has no time for them.</summary>
     public bool ScreenLightAllowed { get; set; }
+    /// <summary>The renderer's, for how many steps the screen's passes take.</summary>
+    public QualityPreset3D Preset { get; set; } = QualityPreset3D.Default;
     public bool ScreenReflectionsAllowed { get; set; }
 
     /// <summary>Whether the frame's screen passes run: the light from nearby, and the reflections.</summary>
@@ -368,7 +371,7 @@ internal sealed class GiRenderer3D : IDisposable
         _block.FieldAtlas = Fields.AtlasScale;
         _block.Eye = new Vector4(eye, 1);
         var begins = Work.AreMade && _plan == Planned() && Screen.ColourHeld && (!stereo || SecondEye is { Screen.ColourHeld: true });
-        if (begins) Screen.Fill(ref _block, ProbeGi3D.Height, settings);
+        if (begins) Screen.Fill(ref _block, ProbeGi3D.Height, settings, Preset);
         _block.Glows.X = (uint)Fields.Glows.Parts.Count;
         ChooseHitLights(ref _block, lights, eye);
         var flags = GiFlags.Probes | GiFlags.Field;

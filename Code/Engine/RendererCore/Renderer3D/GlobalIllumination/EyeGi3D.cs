@@ -57,7 +57,7 @@ internal sealed class EyeGi3D : IDisposable
         if (_owner.ScreenLight || _owner.ScreenReflections)
         {
             block.Eye = new Vector4(eye, 1);
-            Screen.Fill(ref block, _owner.SecondEyeTop, _owner.Settings);
+            Screen.Fill(ref block, _owner.SecondEyeTop, _owner.Settings, _owner.Preset);
             _owner.ChooseHitLights(ref block, lights, eye);
         }
         _device.UpdateBuffer(_uniform, 0, MemoryMarshal.CreateReadOnlySpan(ref block, 1));

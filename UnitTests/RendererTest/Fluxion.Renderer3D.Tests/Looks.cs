@@ -25,6 +25,7 @@ static class Looks
         looks.OnABarrel();
         looks.Metered();
         looks.Cascades();
+        looks.Steps();
         looks.LampShadows();
         looks.Room("room");
     }
@@ -184,6 +185,25 @@ static class Looks
             check(differing > 0 && Pictures.Differing(even, usual) < Width * Height / 50, $"{path}: and evenly where it is asked to, the shadows where they were ({differing} values another)");
         }
 
+        /// <summary>What a preset has fewer or more steps of, against what it was with those said.</summary>
+        public void Steps()
+        {
+            byte[] With(string name, Func<QualityPreset3D, QualityPreset3D> change)
+            {
+                _preset = change;
+                var picture = Day(name, shadow: new Shadow3D { ContactLength = 0.5f, Blur = 12 });
+                _preset = null;
+                return picture;
+            }
+            var usual = With("steps", preset => preset);
+            var said = With("steps-said", preset => preset with { ContactShadowSteps = 8, SoftShadowSamples = 64, SkySteps = 30 });
+            check(Same(said, usual), $"{path}: a preset that says the usual numbers of steps draws as one that says none");
+            check(Changed(With("steps-contact", preset => preset with { ContactShadowSteps = 2 }), usual) > 10, $"{path}: fewer steps of a contact shadow show");
+            check(Changed(With("steps-soft", preset => preset with { SoftShadowSamples = 8 }), usual) > 10, $"{path}: and fewer readings of a soft one");
+            check(!Same(With("steps-sky", preset => preset with { SkySteps = 5 }), usual), $"{path}: and fewer steps through the air");
+        }
+        private Func<QualityPreset3D, QualityPreset3D>? _preset;
+
         /// <summary>A lamp with no share of the shadows' texture beside the suns' keeps its smallest tile.</summary>
         public void LampShadows()
         {
@@ -216,6 +236,7 @@ static class Looks
         public byte[] Day(string name, Sky3D? sky = null, Lens3D? lens = null, Decal3D? decal = null, Shadow3D? shadow = null, Exposure3D? exposure = null)
         {
             using var stage = new Stage(graphics, files, path);
+            if (_preset is { } change) stage.Renderer.Use(change(stage.Renderer.Preset));
             stage.Scene.DebugView = DebugView3D.None;
             stage.World.Spawn(sky ?? new Sky3D());
             SkyTests.Body(stage, CelestialBody3D.Sun, SunLux, 28, 0.00935f).Add(shadow ?? new Shadow3D());

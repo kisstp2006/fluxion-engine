@@ -82,6 +82,9 @@ internal sealed class SkyRenderer3D : IDisposable
     private int _transmittancePass, _multiscatterPass, _skyViewPass, _aerialPass, _capturePass, _mipsPass, _filterPass;
     private GraphResource _gTransmittance, _gMultiscatter, _gSkyView, _gScratch;
 
+    /// <summary>In how many steps along a way the sky's light is gathered.</summary>
+    public int Steps { get; set; } = QualityPreset3D.Default.SkySteps;
+
     /// <summary>Whether the light the atlas has of the sky still changes, though the sky does not.</summary>
     public bool Settling => _active && _settles && _settleFrames > 0;
 
@@ -208,7 +211,7 @@ internal sealed class SkyRenderer3D : IDisposable
             OzoneAbsorption = new Vector4(_model.Ozone, 0),
             GroundAlbedo = new Vector4(_model.GroundAlbedo, _model.GroundAlbedo, _model.GroundAlbedo, 0),
             Night = new Vector4(AirglowColour * MathF.Max(sky.AirglowNits, 0) * sky.AirglowColor.LinearRgb, MathF.Max(sky.StarBrightness, 0)),
-            Galaxy = new Vector4(MathF.Max(sky.MilkyWay, 0), Math.Clamp(sky.StarAmount, 0, Sky3D.MostStars), 0, 0),
+            Galaxy = new Vector4(MathF.Max(sky.MilkyWay, 0), Math.Clamp(sky.StarAmount, 0, Sky3D.MostStars), Steps, 0),
             MilkyWayColour = new Vector4(sky.MilkyWayColor.LinearRgb, 0),
             StarsTurn = StarsTurn(sky),
             StarSeed = (uint)sky.StarSeed,
