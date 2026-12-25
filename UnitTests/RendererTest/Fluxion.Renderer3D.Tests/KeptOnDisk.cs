@@ -34,10 +34,17 @@ static class KeptOnDisk
             using var second = Model(ImportFlags.None);
             var kept = ModelMeshes3D.Prepare(second).Meshes;
             check(Alike(imported, kept) && second.Meshes[0].Meshlets.IsEmpty, "and is the same read back, without being cut");
+            using var third = Model(ImportFlags.None);
+            var inMemory = ModelMeshes3D.Prepare(third, inMemory: true).Meshes;
+            check(Alike(imported, inMemory) && inMemory[0].MeshletBytes == imported[0].MeshletBytes && kept[0].MeshletBytes == 0 && cut[0].MeshletBytes == 0,
+                  "in the program's own memory where it is asked for, else the system's to bring in and let go");
         }
         finally
         {
             MeshletCache.Disk.Folder = shared;
+            // The files are given back with the meshes.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
             Directory.Delete(folder, recursive: true);
         }
 
