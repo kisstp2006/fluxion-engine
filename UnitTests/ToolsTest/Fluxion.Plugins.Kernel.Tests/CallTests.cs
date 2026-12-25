@@ -181,7 +181,7 @@ static class CallTests
     {
         var folder = Folder();
         Toys.Plugin("Bad", """
-            [EditorPlugin("acme.bad")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) { Editor.Ticked += Hear; editor.Own(() => Editor.Ticked -= Hear); } private static void Hear() => throw new Exception("deaf"); }
+            [EditorPlugin("acme.bad")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) { Action hear = () => throw new Exception("deaf"); Editor.Ticked += hear; editor.Own(() => Editor.Ticked -= hear); } }
             """, folder);
         using var host = Start(folder);
         void Hear() => Editor.Do("heard");
@@ -194,6 +194,7 @@ static class CallTests
             Editor.Tick();
             check.Same(Editor.Take(), "heard", "those after it hear all the same");
             check.That(host.Problems.Select(problem => problem.PluginId).SequenceEqual(["acme.bad", ""]), "and it is named: " + string.Join("; ", host.Problems));
+            check.Same(host.Problems[0].Doing, "hearing of a change in Plugin.Start", "by the words of its code");
         }
         finally { Editor.Ticked -= Hear; }
         var heard = 0;

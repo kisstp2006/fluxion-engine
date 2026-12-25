@@ -114,7 +114,15 @@ public static class PluginCalls
 
     private static void Note(Delegate listener, Exception fault, ref ExceptionDispatchInfo? own)
     {
-        if (!Blame(listener, $"hearing of a change in {listener.Method.DeclaringType?.Name}.{listener.Method.Name}", fault)) own ??= ExceptionDispatchInfo.Capture(fault);
+        if (!Blame(listener, $"hearing of a change in {NameOf(listener.Method)}", fault)) own ??= ExceptionDispatchInfo.Capture(fault);
+    }
+
+    /// <summary>What a method is called in its code. What the compiler made of a lambda is named by the class and the method it is written in.</summary>
+    private static string NameOf(MethodInfo method)
+    {
+        var (type, name) = (method.DeclaringType, method.Name);
+        while (type is { DeclaringType: { } around } && type.Name.StartsWith('<')) type = around;
+        return $"{type?.Name}.{(name.StartsWith('<') && name.IndexOf('>') is > 1 and var end ? name[1..end] : name)}";
     }
 
     private static bool Blame(object thing, string doing, Exception fault)
