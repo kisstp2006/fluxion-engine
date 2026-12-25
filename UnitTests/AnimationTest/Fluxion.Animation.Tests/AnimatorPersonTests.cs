@@ -201,5 +201,10 @@ internal static class AnimatorPersonTests
         it.World.Step();
         facing = Vector3.TransformNormal(Vector3.UnitZ, it.Global(Head));
         Near(MathF.PI * 2 / 9, MathF.Atan2(facing.X, facing.Z), "half way", 1e-3f);
+        it.Animator.Value.MaxHeadTurn = MathF.PI / 6;
+        it.Animator.SetLookAt(new Vector3(5, 1.6f, 0), 1);
+        it.World.Step();
+        facing = Vector3.TransformNormal(Vector3.UnitZ, it.Global(Head));
+        Near(MathF.PI / 6, MathF.Atan2(facing.X, facing.Z), "one whose head turns less stops there", 1e-3f);
     }
 }

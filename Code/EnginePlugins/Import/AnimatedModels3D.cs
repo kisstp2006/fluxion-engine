@@ -4,6 +4,7 @@ using Fluxion.Animation.Animators;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -35,6 +36,12 @@ public struct ModelBounds3D
 {
     public Vector3 Middle;
     public float Radius;
+    /// <summary>How many times the sphere its animations are taken to reach: within that it counts as on screen.</summary>
+    [Usual(1, 10)] public float CullMargin = UsualCullMargin;
+
+    internal const float UsualCullMargin = 1.5f;
+
+    public ModelBounds3D() { }
 }
 
 /// <summary>A model's meshes, pictures and materials for the 3D renderer kept beside its other parts, with how its
@@ -104,8 +111,6 @@ public sealed class AnimatedModels3D : WorldModule
 {
     private const int FrustumPlanes = 6;
     private const int FirstEntities = 64;
-    /// <summary>How much farther than its rest an animation is taken to reach.</summary>
-    private const float ReachBeyondRest = 1.5f;
 
     private struct Handed
     {
@@ -209,7 +214,7 @@ public sealed class AnimatedModels3D : WorldModule
                 if (!_transforms.TryResolve(entities[row], locals[row], alpha, out var placed)) continue;
                 var middle = Vector3.Transform(bounds[row].Middle, placed.Matrix);
                 var scale = MathF.Max(MathF.Abs(placed.Scale.X), MathF.Max(MathF.Abs(placed.Scale.Y), MathF.Abs(placed.Scale.Z)));
-                shown[row].Visible = Inside(middle, bounds[row].Radius * ReachBeyondRest * scale);
+                shown[row].Visible = Inside(middle, bounds[row].Radius * bounds[row].CullMargin * scale);
             }
         }
     }

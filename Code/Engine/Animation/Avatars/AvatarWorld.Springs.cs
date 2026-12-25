@@ -17,7 +17,7 @@ public readonly record struct SpringStep(Vector3 Head, Vector3 RestTail, Vector3
 
 /// <summary>
 /// Spring bones: hair, a skirt, a tail swinging as the avatar moves and settling back the way it hangs at rest. Each
-/// tail moves on in steps of a sixtieth of a second, no more than four a frame: by what it carried on with less its
+/// tail moves on in <see cref="AvatarWorld.SpringStepsPerSecond"/> steps, a sixtieth of a second each unless told otherwise: by what it carried on with less its
 /// drag, by its stiffness back toward where it hangs, by gravity and the wind; then kept at its length from its joint
 /// and out of the colliders. A spring's tails are kept in its center's space; while its time stands still they are
 /// held, carried as the root moves. The first frame, after <see cref="ResetSprings"/>, after the root jumped further
@@ -25,10 +25,15 @@ public readonly record struct SpringStep(Vector3 Head, Vector3 RestTail, Vector3
 /// </summary>
 public sealed partial class AvatarWorld
 {
-    /// <summary>How long one step is, in seconds.</summary>
-    public const float StepSeconds = 1f / 60;
-    /// <summary>The most steps one frame takes: what it falls behind by past them is let go of.</summary>
+    internal const float UsualSpringSteps = 60;
+    private const float LeastSpringSteps = 1;
+    /// <summary>How long the step is that a joint's stiffness, drag and gravity are given for, in seconds. A step of another length
+    /// takes as much of them as brings it to the same place in the same time.</summary>
+    public const float StepSeconds = 1 / UsualSpringSteps;
+    /// <summary>The most of those steps one frame makes up for: what it falls behind by past them is let go of.</summary>
     public const int MostSteps = 4;
+    /// <summary>Less drag than this holds nothing back over one step.</summary>
+    private const float NoDrag = 1e-4f;
 
     private sealed class SpringState
     {
@@ -41,6 +46,8 @@ public sealed partial class AvatarWorld
         public required PlacedCollider[] Placed;
         public required BoneTransform[] CenterAt;
         public float Left;
+        /// <summary>How long the steps are that led from <see cref="Before"/> to <see cref="Now"/>.</summary>
+        public float StepSeconds;
         public BoneTransform? RootWas;
         public bool Fresh = true;
         public int PosesSeen = -1;
@@ -51,6 +58,14 @@ public sealed partial class AvatarWorld
     /// <summary>The skeleton the bone asked for last is on, and where that is: kept while only bones are turned, as
     /// nearly all the joints of an avatar are on one.</summary>
     private (EntityId Entity, SkeletonPose? Pose, BoneTransform At) _skeleton;
+
+    /// <summary>In how many steps a second the spring bones swing: more keeps short, stiff ones and thin colliders truer, and costs as
+    /// much more.</summary>
+    public float SpringStepsPerSecond
+    {
+        get;
+        set => field = MathF.Max(value, LeastSpringSteps);
+    } = UsualSpringSteps;
 
     /// <summary>The avatar's springs put back at rest the next time they swing: after it was put somewhere else.</summary>
     public void ResetSprings(EntityId root)
@@ -114,17 +129,29 @@ public sealed partial class AvatarWorld
             AtRest(state);
             state.Fresh = false;
             state.Left = 0;
+            state.StepSeconds = 1 / SpringStepsPerSecond;
             return;
         }
         if (going) state.Left += scaled;
-        for (var steps = 0; state.Left >= StepSeconds && steps < MostSteps; steps++)
+        InStepsOf(state, 1 / SpringStepsPerSecond);
+        var mostSteps = MathF.Ceiling(MostSteps * SpringStepsPerSecond / UsualSpringSteps);
+        for (var steps = 0; state.Left >= state.StepSeconds && steps < mostSteps; steps++)
         {
-            state.Left -= StepSeconds;
+            state.Left -= state.StepSeconds;
             StepAll(state, bones.Wind);
         }
-        state.Left = MathF.Min(state.Left, StepSeconds);
+        state.Left = MathF.Min(state.Left, state.StepSeconds);
         // Between the last two steps, as far as the time not stepped yet.
-        AimAll(state, state.Left / StepSeconds);
+        AimAll(state, state.Left / state.StepSeconds);
+    }
+
+    /// <summary>Steps of <paramref name="seconds"/> from now on, the tails as fast as they were.</summary>
+    private static void InStepsOf(SpringState state, float seconds)
+    {
+        if (state.StepSeconds == seconds) return;
+        for (var joint = 0; joint < state.Now.Length; joint++)
+            state.Before[joint] = state.Now[joint] - (state.Now[joint] - state.Before[joint]) * (seconds / state.StepSeconds);
+        state.StepSeconds = seconds;
     }
 
     private bool StillThere(SpringState state)
@@ -221,7 +248,7 @@ public sealed partial class AvatarWorld
                 var head = hung.World.Translation;
                 if (!(Vector3.Distance(hung.RestTail, head) > 0)) continue;
                 var step = new SpringStep(head, hung.RestTail, center.Apply(state.Now[index]), center.Apply(state.Before[index]), joint,
-                                          joint.HitRadius * SizeOf(hung.World), wind, StepSeconds);
+                                          joint.HitRadius * SizeOf(hung.World), wind, state.StepSeconds);
                 var next = Stepped(step, held.Colliders, state.Placed);
                 state.Before[index] = state.Now[index];
                 state.Now[index] = center.ApplyInverse(next);
@@ -251,9 +278,20 @@ public sealed partial class AvatarWorld
     {
         var length = Vector3.Distance(step.RestTail, step.Head);
         var joint = step.Joint;
-        var carried = (step.Now - step.Before) * (1 - joint.Drag);
-        var back = DirectionOr(step.RestTail - step.Head, Vector3.Zero) * (joint.Stiffness * step.Seconds);
-        var pulled = joint.GravityDirection * (joint.GravityPower * step.Seconds) + step.Wind * step.Seconds;
+        var kept = 1 - joint.Drag;
+        // How long the stiffness, the gravity and the wind push.
+        var pushed = step.Seconds;
+        if (step.Seconds != StepSeconds)
+        {
+            // Another length of step: as much carried on after the same time, and pushed to the same speed.
+            var share = step.Seconds / StepSeconds;
+            var keptOver = MathF.Pow(MathF.Max(kept, 0), share);
+            pushed = step.Seconds * (joint.Drag > NoDrag ? (1 - keptOver) / joint.Drag : share);
+            kept = keptOver;
+        }
+        var carried = (step.Now - step.Before) * kept;
+        var back = DirectionOr(step.RestTail - step.Head, Vector3.Zero) * (joint.Stiffness * pushed);
+        var pulled = joint.GravityDirection * (joint.GravityPower * pushed) + step.Wind * pushed;
         var next = KeptAt(step.Head, step.Now + carried + back + pulled, length, step.RestTail);
         foreach (var name in names)
         {

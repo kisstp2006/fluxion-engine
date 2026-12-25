@@ -52,6 +52,9 @@ public sealed class ModelResource : IDisposable
     /// <summary>The sphere around its meshes as they stand at rest, in its root's space: the middle and the radius.</summary>
     public Vector4 Bounds { get; internal set; }
 
+    /// <summary>How many times that sphere its animations are taken to reach, as its <c>.import</c> says.</summary>
+    public float CullMargin { get; internal init; } = ModelBounds3D.UsualCullMargin;
+
     /// <summary>Whether its meshes keep light from what is behind them, as its <c>.import</c> says.</summary>
     public bool CastShadow { get; internal init; } = true;
 

@@ -55,6 +55,13 @@ public sealed class NavigationBakeInput
     /// faces were laid down. The rest are surfaces.</summary>
     public List<(int First, int Count)> Solids { get; } = [];
 
+    public const int UsualRoundSides = 12;
+    internal const int LeastRoundSides = 3, MostRoundSides = 64;
+
+    /// <summary>How many sides a ball, a capsule or a cylinder is given as it is made into triangles, 3 to 64: more keeps ways closer
+    /// round it, and takes longer to bake.</summary>
+    public int RoundSides { get; set => field = Math.Clamp(value, LeastRoundSides, MostRoundSides); } = UsualRoundSides;
+
     public int TriangleCount => Indices.Count / 3;
 
     public void Clear()
