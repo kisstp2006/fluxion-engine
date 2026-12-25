@@ -21,7 +21,7 @@ namespace Fluxion.Plugins.UI;
 
 /// <summary>The game's interface. Turned on by <c>"UI"</c> in <c>plugins.enabled</c>; a world's
 /// <see cref="Interface"/> is what its systems lay it out with.</summary>
-[Plugin("UI", Version = "1.0.0", MinimumEngine = "0.5",
+[Plugin("Fluxion UI", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "The game's interface on Fluxion UI: buttons, fields, lists and windows laid out by the game's systems, drawn over the world.")]
 public sealed class UIPlugin : GamePlugin;
 

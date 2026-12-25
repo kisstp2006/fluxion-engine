@@ -10,7 +10,7 @@ namespace Fluxion.Plugins.XRInteraction;
 /// <summary>Moving and grabbing in a headset. Turned on by <c>"XRInteraction"</c> in <c>plugins.enabled</c>: the play space
 /// moves by an <see cref="XrLocomotion3D"/> beside its <see cref="XrOrigin3D"/>, and a controller with an
 /// <see cref="XrGrabber3D"/> picks up bodies that have an <see cref="XrGrabbable3D"/>.</summary>
-[Plugin("XR interaction", Version = "1.0.0", MinimumEngine = "0.5",
+[Plugin("VR moving and grabbing", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "Walking, teleporting and turning with a headset's controllers, and grabbing and throwing things with 3D physics bodies.")]
 [DependsOn(typeof(XRPlugin))]
 [DependsOn(typeof(Physics3DPlugin))]

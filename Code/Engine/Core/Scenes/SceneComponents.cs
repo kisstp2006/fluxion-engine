@@ -46,6 +46,9 @@ public abstract class SceneComponent(string name, Type type)
     /// <summary>Its fields kept outside of its value, or null when it has none.</summary>
     internal abstract SceneFieldsBeside? Beside { get; }
 
+    /// <summary>Whether the entity has one that is switched on.</summary>
+    public bool IsOn(Ecs.World world, EntityId entity) => IsEnabled(world, entity) == true;
+
     internal abstract ushort IdIn(Ecs.World world);
     /// <summary>Whether the entity's is switched on, or null when it has none.</summary>
     internal abstract bool? IsEnabled(Ecs.World world, EntityId entity);

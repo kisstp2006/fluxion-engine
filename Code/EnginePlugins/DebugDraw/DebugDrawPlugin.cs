@@ -10,7 +10,7 @@ namespace Fluxion.Plugins.DebugDraw;
 
 /// <summary>Debug drawing over the game. Turned on by <c>"DebugDraw"</c> in <c>plugins.enabled</c>; a world's
 /// <see cref="DebugDrawing"/> is what draws.</summary>
-[Plugin("Debug Draw", Version = "1.0.0", MinimumEngine = "0.5",
+[Plugin("Debug drawing", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "Lines, shapes and text in the world and on the screen, messages that fade, and the engine's views of colliders, bodies, transforms, sprites, cameras and the frame's numbers.")]
 [DependsOn(typeof(Renderer2DPlugin))]
 public sealed class DebugDrawPlugin : GamePlugin;
