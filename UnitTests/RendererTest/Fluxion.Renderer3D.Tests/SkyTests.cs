@@ -502,15 +502,17 @@ static class SkyTests
         {
             Furnish(stage);
             Body(stage, CelestialBody3D.Moon, 0.3f, 60, 0.009f).Add(new Shadow3D());
+            // The moon's cascades, and the one view that holds all of what is seen.
+            var moonViews = new Shadow3D().Cascades + 1;
             var probe = stage.World.Spawn(Transform3D.At(0, 1, 0), new ReflectionProbe3D { Shadows = false });
             stage.Draw(2);
-            check(stage.Renderer.Probes!.ShadowViews == 0 && stage.Renderer.ShadowStatistics.Views == 4,
-                $"{what}: the probe can skip shadows independently of the camera");
+            check(stage.Renderer.Probes!.ShadowViews == 0 && stage.Renderer.ShadowStatistics.Views == moonViews,
+                $"{what}: the probe can skip shadows independently of the camera (its shadow views {stage.Renderer.Probes.ShadowViews}, the camera's {stage.Renderer.ShadowStatistics.Views})");
             probe.Get<ReflectionProbe3D>().Value.Shadows = true;
             stage.Renderer.CaptureProbesAgain();
             stage.Draw(2);
-            check(stage.Renderer.Probes.ShadowViews == 4 && stage.Renderer.ShadowStatistics.Views == 4,
-                $"{what}: recapturing a probe honours its shadow setting");
+            check(stage.Renderer.Probes.ShadowViews == moonViews && stage.Renderer.ShadowStatistics.Views == moonViews,
+                $"{what}: recapturing a probe honours its shadow setting (its shadow views {stage.Renderer.Probes.ShadowViews}, the camera's {stage.Renderer.ShadowStatistics.Views})");
         }
 
         // A realtime probe takes a face a frame: the sky stands in until its six are in.
