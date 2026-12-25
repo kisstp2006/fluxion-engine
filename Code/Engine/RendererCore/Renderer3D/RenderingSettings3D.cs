@@ -37,6 +37,8 @@ public sealed class RenderingSettings3D
     /// <summary>The side of the texture all shadows share, a power of two.</summary>
     [Range(512, 16384), Unit("px")] public int? ShadowAtlasSize;
     public ShadowFilter3D? ShadowFilter;
+    /// <summary>The part of that texture the point, spot and area lights' shadows are made larger to fill, the rest being the suns'.</summary>
+    [Range(0, 1)] public float? LampShadowShare;
     /// <summary>How many point, spot and area lights cast shadows at most: those lighting the most of the screen.</summary>
     [Usual(0, 64)] public int? MostShadowedLights;
     /// <summary>Into how many views a sun's shadow is split at most, the near ones finer.</summary>
@@ -78,6 +80,10 @@ public sealed class RenderingSettings3D
     /// each takes a third of a megabyte at 256, and four times as much at twice the side.</summary>
     [Range(16, 4096), Unit("px")] public int? PictureLayerSize;
 
+    /// <summary>The side of a sheet of the decals on characters, a power of two: one takes three megabytes at 512, and four times as much at
+    /// twice the side.</summary>
+    [Range(64, 4096), Unit("px")] public int? CharacterDecalSize;
+
     /// <summary>Whether the renderer is made only as something first asks for <see cref="Graphics3D.Renderer"/>, for a program that
     /// seldom shows anything of 3D. A game's is made as it starts, before its first world is there to wait for it.</summary>
     public bool MadeWhenAsked;
@@ -99,6 +105,8 @@ public sealed class RenderingSettings3D
         if (GeometryPerFrame is { } geometryPerFrame) renderer.GeometryPerFrame = geometryPerFrame;
         if (TextureBudget is { } textures) renderer.TextureBudget = textures;
         if (TexturePerFrame is { } texturePerFrame) renderer.TexturePerFrame = texturePerFrame;
+        if (LampShadowShare is { } lamps) renderer.LampShadowShare = lamps;
+        if (CharacterDecalSize is { } decals) renderer.CharacterDecalSize = decals;
         if (PictureLayerSize is { } layer) renderer.PictureLayerSize = layer;
         renderer.Disturb();
     }

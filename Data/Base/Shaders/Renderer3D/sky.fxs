@@ -21,11 +21,16 @@ uniform Sky : 5 {
     vec4 sky_sun_lux;
     vec4 sky_moon_toward;
     vec4 sky_moon_lux;
-    // The moon's disc: what its phase's shading averages to over it (x).
+    // The moon's disc: what its phase's shading averages to over it (x), whether it has a phase (y), and how many texels
+    // across its picture is (z).
     vec4 sky_moon_disc;
-    // The night's air in nits (rgb), how bright its stars are (w); the Milky Way's strength (x).
+    // The night's air in nits (rgb), how bright its stars are (w); the Milky Way's strength (x) and how many
+    // stars there are against the real ones (y); its colour; and the turn (a quaternion) that takes a way in the world to one
+    // among the stars.
     vec4 sky_night;
     vec4 sky_galaxy;
+    vec4 sky_milky_way;
+    vec4 sky_stars_turn;
     // The clouds' layer: bottom and top in metres up the world's y axis, coverage, how much light a metre of the thickest
     // takes; their wind's offset in metres (xy), one over the coverage picture's width (z), the shadows' strength; steps
     // along a ray, steps toward the light, how far they are marched in metres, the share of a frame that replaces the
@@ -33,6 +38,8 @@ uniform Sky : 5 {
     vec4 sky_cloud_layer;
     vec4 sky_cloud_wind;
     vec4 sky_cloud_march;
+    // How much of each colour of the light the clouds throw on (rgb).
+    vec4 sky_cloud_colour;
     // The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is up the
     // world's y axis, in metres (w).
     vec4 sky_clock;
@@ -41,13 +48,15 @@ uniform Sky : 5 {
     // The atlas's row the camera's aerial perspective is in: a headset's second eye keeps its own under the first's,
     // and what draws mirrors' pictures under that.
     uint sky_aerial_top;
-    uint sky_reserved;
+    // Which of all the skies of stars this is.
+    uint sky_star_seed;
 }
 
 const uint sky_has_sky = 1u;
 const uint sky_sun_drawn = 2u;
 const uint sky_moon_drawn = 4u;
 const uint sky_has_clouds = 8u;
+const uint sky_moon_pictured = 16u;
 
 const float sky_pi = 3.14159265;
 

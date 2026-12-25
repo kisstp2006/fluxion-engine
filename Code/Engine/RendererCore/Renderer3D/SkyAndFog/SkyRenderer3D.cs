@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Rhi;
@@ -39,6 +40,8 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>How many of the cloud picture's texels round a pixel its clouds read the depth over: the one its filter
     /// reads past its own, and the ring round that one.</summary>
     private const float CloudReachTexels = 3;
+    /// <summary>The smallest share of the picture's width and height the clouds are worked out at.</summary>
+    private const float LeastCloudResolution = 0.1f;
     /// <summary>How much light a cloud takes from a metre of its thickest part, per metre.</summary>
     private const float CloudExtinction = 0.012f;
     /// <summary>The share of a frame's clouds that replaces the history's, with a history and without.</summary>
@@ -58,7 +61,8 @@ internal sealed class SkyRenderer3D : IDisposable
     private readonly Texture _transmittanceLut, _multiscatterLut, _skyViewLut, _scratch, _noise;
     private readonly Texture[] _clouds = new Texture[2];
     private readonly GpuBuffer _uniform, _jobs;
-    private readonly Sampler _linear, _point, _repeat;
+    private readonly Sampler _linear, _point, _repeat, _smooth;
+    private readonly NamedPicture3D _moonPicture;
     private SkyBlock _block;
     private SkyBlock _lastAir;
     private AtmosphereModel _model;
@@ -88,11 +92,12 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The frame's depth, for the clouds' pass: set by the renderer that owns it.</summary>
     public Func<Texture>? DepthOf;
 
-    public SkyRenderer3D(Device device, ShaderLibrary3D shaders, SkyRenderer3D? leader = null, uint aerialTop = 0)
+    public SkyRenderer3D(Device device, ShaderLibrary3D shaders, ResourceManager resources, SkyRenderer3D? leader = null, uint aerialTop = 0)
     {
         _aerialTop = leader is null ? 0 : aerialTop;
         _device = device;
         _leader = leader;
+        _moonPicture = new NamedPicture3D(device, resources);
         _aerial = shaders.CreateCompute("sky-aerial");
         _cloudMarch = shaders.CreateCompute("cloud-march");
         var (drawShader, _) = shaders.Create("sky-draw");
@@ -104,6 +109,7 @@ internal sealed class SkyRenderer3D : IDisposable
         device.Destroy(drawShader);
         _linear = device.CreateSampler(Samplers3D.Linear);
         _point = device.CreateSampler(Samplers3D.Nearest);
+        _smooth = device.CreateSampler(Samplers3D.Trilinear);
         _repeat = device.CreateSampler(new SamplerDesc
         {
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat,
@@ -188,6 +194,7 @@ internal sealed class SkyRenderer3D : IDisposable
             return;
         }
         _model = new AtmosphereModel(sky);
+        var moonPicture = MoonPicture(sky.MoonPicture);
         // An eye under the ground is taken as just over it, and the ground as just under the eye.
         var eyeHeight = camera.Eye.Y + sky.Altitude;
         var groundHeight = eyeHeight > 0 ? -sky.Altitude : camera.Eye.Y - LeastEyeHeight;
@@ -200,10 +207,14 @@ internal sealed class SkyRenderer3D : IDisposable
             MieExtinction = new Vector4(_model.MieExtinction, _model.MieAnisotropy),
             OzoneAbsorption = new Vector4(_model.Ozone, 0),
             GroundAlbedo = new Vector4(_model.GroundAlbedo, _model.GroundAlbedo, _model.GroundAlbedo, 0),
-            Night = new Vector4(AirglowColour * MathF.Max(sky.AirglowNits, 0), MathF.Max(sky.StarBrightness, 0)),
-            Galaxy = new Vector4(MathF.Max(sky.MilkyWay, 0), 0, 0, 0),
+            Night = new Vector4(AirglowColour * MathF.Max(sky.AirglowNits, 0) * sky.AirglowColor.LinearRgb, MathF.Max(sky.StarBrightness, 0)),
+            Galaxy = new Vector4(MathF.Max(sky.MilkyWay, 0), Math.Clamp(sky.StarAmount, 0, Sky3D.MostStars), 0, 0),
+            MilkyWayColour = new Vector4(sky.MilkyWayColor.LinearRgb, 0),
+            StarsTurn = StarsTurn(sky),
+            StarSeed = (uint)sky.StarSeed,
+            CloudColour = new Vector4(sky.CloudColor.LinearRgb, 0),
             Clock = new Vector4((float)(seconds % SecondsPerDay), 0, 0, groundHeight),
-            Flags = SkyBlock.HasSky,
+            Flags = SkyBlock.HasSky | (moonPicture is null ? 0 : SkyBlock.MoonPictured),
             Frame = (uint)frame,
             AerialTop = _aerialTop,
         };
@@ -238,7 +249,7 @@ internal sealed class SkyRenderer3D : IDisposable
         }
         var phased = moonSeen && sunSeen && sky.MoonPhaseFromSun;
         _moonPhase = phased ? MoonPhase.Brightness(sunToward, moonToward) : 1;
-        block.MoonDisc = new Vector4(phased ? MoonDisc.MeanShading(sunToward, moonToward) : 0.5f, phased ? 1 : 0, 0, 0);
+        block.MoonDisc = new Vector4(phased ? MoonDisc.MeanShading(sunToward, moonToward) : 0.5f, phased ? 1 : 0, moonPicture?.Width ?? 0, 0);
         block.MoonLux = new Vector4(new Vector3(block.MoonLux.X, block.MoonLux.Y, block.MoonLux.Z) * _moonPhase, block.MoonLux.W);
         _airChanged |= !AirIs(block);
         _block = block;
@@ -256,14 +267,28 @@ internal sealed class SkyRenderer3D : IDisposable
 
     /// <summary>How finely each <see cref="CloudQuality3D"/> works the clouds out: the picture's side against the frame's, the
     /// steps along a ray and the steps toward the light.</summary>
-    private static (float Scale, float Steps, float LightSteps) Quality(CloudQuality3D quality) => quality switch
+    private static (float Scale, float Steps, float LightSteps) Quality(in Sky3D sky) => sky.CloudQuality switch
     {
         CloudQuality3D.Low => (0.25f, 24, 3),
         // Keep the 64 view steps and six light steps at high quality. The temporal
         // resolve fills the gaps between rays in the smaller cloud buffer.
         CloudQuality3D.High => (7f / 16, 64, 6),
+        CloudQuality3D.Custom => (Math.Clamp(sky.CloudResolution, LeastCloudResolution, 1), Math.Max(sky.CloudSteps, 1), Math.Max(sky.CloudLightSteps, 1)),
         _ => (1f / 3, 40, 4),
     };
+
+    /// <summary>The moon's picture, the first eye's for what reads its sky.</summary>
+    private Picture? MoonPicture(Handle<Picture> named)
+    {
+        if (_leader is null) _moonPicture.Follow(named);
+        return MoonPictures.Picture;
+    }
+
+    private NamedPicture3D MoonPictures => _leader is null ? _moonPicture : _leader.MoonPictures;
+
+    /// <summary>The turn from a way in the world to the one among the stars that is there now: back by what the sky has turned.</summary>
+    private static Quaternion StarsTurn(in Sky3D sky) => sky.StarTurn == 0 || sky.StarAxis.LengthSquared() < Least.Squared
+        ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.Normalize(sky.StarAxis), -sky.StarTurn);
 
     private static double Wrapped(double value, double period) => value - Math.Floor(value / period) * period;
 
@@ -273,7 +298,7 @@ internal sealed class SkyRenderer3D : IDisposable
     {
         _cloudsOn = sky.CloudCoverage > 0 && sky.CloudDensity > 0 && sky.CloudTop > sky.CloudBottom && width > 0 && height > 0;
         if (!_cloudsOn) return;
-        var (scale, steps, lightSteps) = Quality(sky.CloudQuality);
+        var (scale, steps, lightSteps) = Quality(sky);
         var (pictureWidth, pictureHeight) = (Math.Max((uint)MathF.Round(width * scale), 1), Math.Max((uint)MathF.Round(height * scale), 1));
         var resized = pictureWidth != _cloudWidth || pictureHeight != _cloudHeight;
         if (resized) ResizeClouds(pictureWidth, pictureHeight);
@@ -387,7 +412,8 @@ internal sealed class SkyRenderer3D : IDisposable
         other.SunToward == _lastEnvironment.SunToward && other.SunLux == _lastEnvironment.SunLux && other.MoonToward == _lastEnvironment.MoonToward
         && other.MoonLux == _lastEnvironment.MoonLux && other.Night == _lastEnvironment.Night && other.Galaxy == _lastEnvironment.Galaxy
         && MathF.Abs(other.Planet.Z - _lastEnvironment.Planet.Z) < EnvironmentHeightStep && other.Flags == _lastEnvironment.Flags
-        && other.CloudLayer == _lastEnvironment.CloudLayer && other.CloudWind.Z == _lastEnvironment.CloudWind.Z && other.CloudWind.W == _lastEnvironment.CloudWind.W;
+        && other.CloudLayer == _lastEnvironment.CloudLayer && other.CloudWind.Z == _lastEnvironment.CloudWind.Z && other.CloudWind.W == _lastEnvironment.CloudWind.W
+        && other.CloudColour == _lastEnvironment.CloudColour;
 
     /// <summary>The sky's numbers to the GPU: before the frame's passes run.</summary>
     public void Upload()
@@ -413,6 +439,7 @@ internal sealed class SkyRenderer3D : IDisposable
         list.SetTexture(1, _transmittanceLut, _linear);
         list.SetTexture(2, Atlas, _linear);
         list.SetTexture(3, _clouds[_cloudNow], _linear);
+        list.SetTexture(4, MoonPictures.TextureOr(_transmittanceLut), _smooth);
         list.Draw(3);
     }
 
@@ -533,5 +560,7 @@ internal sealed class SkyRenderer3D : IDisposable
         _device.Destroy(_linear);
         _device.Destroy(_point);
         _device.Destroy(_repeat);
+        _device.Destroy(_smooth);
+        _moonPicture.Dispose();
     }
 }

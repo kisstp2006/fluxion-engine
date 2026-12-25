@@ -27,7 +27,9 @@ const uint decal_texel_y = 1u;
 const uint decal_texel_z = 2u;
 // Its colour (linear rgb), how much of the surface's colour it covers.
 const uint decal_texel_colour = 3u;
-// Its pictures: colour, normal, surface (occlusion, roughness, metal), emission (-1: none).
+// Its pictures: colour, normal (-1: none), and with a share beside each (picture_beside, share_beside) surface (occlusion,
+// roughness, metal) with how much a surface must face the decal to take all of it (the cosine), and emission with the
+// share of the box's depth over which it fades out at either end.
 const uint decal_texel_maps = 4u;
 // Its roughness, its metal, how much of the normal it replaces, its order (sort order and number, a whole number).
 const uint decal_texel_surface = 5u;
@@ -45,14 +47,13 @@ const uint decal_order_per_texel = 4u;
 const uint decal_order_per_row = 16384u;
 const uint sheets_per_slot = 16u;
 const float layers_per_sheet = 3.0;
-const float sheet_side = 512.0;
 const uint stamps_per_sheet = 256u;
 const uint stamps_per_row = 16384u;
 const float most_stamp_number = 255.0;
-// A surface tilted this far toward the decal's way (the cosine) takes all of it; from edge on up to here, it fades in.
-const float decal_facing_fade = 0.35;
-// The last quarter of the box's depth either side fades the decal out.
-const float decal_depth_fade = 0.75;
+// What a picture's code is multiplied by where a share in hundredths is beside it (DecalList3D, SharesPerCode).
+const float shares_per_code = 128.0;
+// The least a decal fades over, so that nothing is divided by nought.
+const float least_fade = 0.001;
 
 // Each channel's layer of decals: the decals' value premultiplied (xyz, or x), then how much of the surface's own is
 // left (w, or y): as decals_cleared leaves them until lay_decals lays one.
@@ -86,6 +87,15 @@ uint decal_tile_word(ivec2 tile, uint word) {
     return uint(chosen + 0.5);
 }
 
+// The code of a picture with a share beside it (-1: none), and the share.
+float picture_beside(float both) {
+    return both < 0.0 ? -1.0 : floor(both / shares_per_code);
+}
+
+float share_beside(float both) {
+    return (both < 0.0 ? -1.0 - both : both - floor(both / shares_per_code) * shares_per_code) * 0.01;
+}
+
 void decals_cleared() {
     decal_colour = vec4(0.0, 0.0, 0.0, 1.0);
     decal_normal = vec4(0.0, 0.0, 0.0, 1.0);
@@ -104,6 +114,9 @@ void lay_decal(uint slot, vec3 here, vec3 n, vec3 place_x, vec3 place_y) {
     vec4 row_z = decal_at(slot, decal_texel_z);
     vec4 colour_values = decal_at(slot, decal_texel_colour);
     vec4 pictures = decal_at(slot, decal_texel_maps);
+    float facing_fade = max(share_beside(pictures.z), least_fade);
+    float depth_fade = max(share_beside(pictures.w), least_fade);
+    pictures.zw = vec2(picture_beside(pictures.z), picture_beside(pictures.w));
     vec4 numbers = decal_at(slot, decal_texel_surface);
     vec4 emission_values = decal_at(slot, decal_texel_emission);
     vec4 blends = decal_at(slot, decal_texel_blends);
@@ -113,7 +126,7 @@ void lay_decal(uint slot, vec3 here, vec3 n, vec3 place_x, vec3 place_y) {
     vec2 uv_x = vec2(dot(row_x.xyz, place_x), -dot(row_y.xyz, place_x)) * 0.5;
     vec2 uv_y = vec2(dot(row_x.xyz, place_y), -dot(row_y.xyz, place_y)) * 0.5;
     float level = max(log2(max(max(length(uv_x), length(uv_y)) * blends.w, least_squared)), 0.0);
-    float coverage = smoothstep(0.0, decal_facing_fade, dot(normalize(row_z.xyz), n)) * (1.0 - smoothstep(decal_depth_fade, 1.0, abs(q.z)));
+    float coverage = smoothstep(0.0, facing_fade, dot(normalize(row_z.xyz), n)) * (1.0 - smoothstep(1.0 - depth_fade, 1.0, abs(q.z)));
     vec3 colour = colour_values.rgb;
     float shape = 1.0 - smoothstep(0.45, 1.0, length(q.xy));
     vec4 surface = vec4(1.0);
@@ -219,6 +232,7 @@ void lay_stamped_decals(uint slot, uint material, vec2 picture_place) {
         vec4 colour = sample_level(character_decals, vec3(picture_place, layer), 0.0);
         vec4 surface = sample_level(character_decals, vec3(picture_place, layer + 1.0), 0.0);
         vec4 lefts = sample_level(character_decals, vec3(picture_place, layer + 2.0), 0.0);
+        vec2 sheet_side = vec2(texture_size(character_decals, 0).xy);
         // The number is the nearest texel's: read at its middle, where nothing is mixed in.
         vec2 middle = (floor(clamp(picture_place, vec2(0.0), vec2(1.0)) * sheet_side) + vec2(0.5)) / sheet_side;
         float number = sample_level(character_decals, vec3(min(middle, vec2(1.0)), layer + 1.0), 0.0).a;
