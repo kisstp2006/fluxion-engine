@@ -157,10 +157,18 @@ public sealed class SceneFile
 
     /// <summary>The keys of all entities, and of what stands before and after them.</summary>
     internal IEnumerable<Guid> Keys => _byKey.Keys;
+    internal bool HasKey(Guid key) => _byKey.ContainsKey(key);
 
     internal SceneEntity? ParentOf(SceneEntity entity) => entity.Parent is { } parent ? Find(parent) : null;
 
-    internal int IndexOf(SceneEntity entity) => _entities.IndexOf(entity);
+    internal int IndexOf(SceneEntity entity)
+    {
+        // Asked for each of many, and far quicker than by whether they are equal.
+        var entities = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_entities);
+        for (var place = 0; place < entities.Length; place++)
+            if (ReferenceEquals(entities[place], entity)) return place;
+        return -1;
+    }
 
     /// <summary>An entity, or what stands before or after them.</summary>
     internal SceneEntity Piece(Guid key) => _byKey[key];
