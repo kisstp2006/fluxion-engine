@@ -19,7 +19,7 @@ public sealed partial class PhysicsWorld3D
 {
     private const int MostOverlaps = 16;
     private const int MostRecoveries = 4;
-    private const int MostCharacterShapes = 8;
+    private const int FirstMoverRoom = 8;
     private const float LeastMotion = 1e-14f;
     private const float LeastStep = 1e-4f;
     private const float LeastForward = 1e-10f;
@@ -37,7 +37,7 @@ public sealed partial class PhysicsWorld3D
 
     private enum Facing : byte { Floor, Wall, Ceiling }
 
-    /// <summary>A character's body as a move sees it: its shapes, read once, and where it is now.</summary>
+    /// <summary>A character's body as a move sees it: how many shapes it has, read once into <see cref="_moverShapes"/>, and where it is now.</summary>
     private struct Mover
     {
         public EntityId Entity;
@@ -46,14 +46,10 @@ public sealed partial class PhysicsWorld3D
         public Quaternion Rotation;
         public int ShapeCount;
         public float Margin;
-        public MoverShapes Shapes;
     }
 
-    [InlineArray(MostCharacterShapes)]
-    private struct MoverShapes
-    {
-        private (Geometry Geometry, PhysicsTransform Offset, uint Mask) _first;
-    }
+    /// <summary>The shapes of the character that moves: one at a time does.</summary>
+    private (Geometry Geometry, PhysicsTransform Offset, uint Mask)[] _moverShapes = new (Geometry, PhysicsTransform, uint)[FirstMoverRoom];
 
     private readonly Dictionary<EntityId, List<Collision3D>> _slides = [];
     private readonly List<EntityId> _deadSlides = [];
@@ -227,9 +223,9 @@ public sealed partial class PhysicsWorld3D
         var mover = new Mover { Entity = character, Body = body, Position = state.Transform.Position, Rotation = state.Transform.Rotation, Margin = margin };
         foreach (var shape in ShapesOnBody(body))
         {
-            if (mover.ShapeCount == MostCharacterShapes) break;
             if (!Physics.TryGet(shape, out var definition, out _, out _) || definition.Sensor) continue;
-            mover.Shapes[mover.ShapeCount++] = (definition.Geometry, definition.Offset, definition.Filter.Mask);
+            if (mover.ShapeCount == _moverShapes.Length) Array.Resize(ref _moverShapes, 2 * _moverShapes.Length);
+            _moverShapes[mover.ShapeCount++] = (definition.Geometry, definition.Offset, definition.Filter.Mask);
         }
         return mover;
     }
@@ -244,7 +240,7 @@ public sealed partial class PhysicsWorld3D
         ShapeHit? best = null;
         for (var index = 0; index < mover.ShapeCount; index++)
         {
-            var (geometry, offset, mask) = mover.Shapes[index];
+            var (geometry, offset, mask) = _moverShapes[index];
             var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
             if (!Physics.CastShape(geometry, ShapePlaced(mover, offset), motion, out var hit, filter)) continue;
             if (IsExcepted(mover.Entity, hit.Shape))
@@ -269,8 +265,8 @@ public sealed partial class PhysicsWorld3D
     {
         var length = motion.Length();
         if (length < LeastStep) return null;
-        var placed = ShapePlaced(mover, mover.Shapes[index].Offset);
-        var pieces = (int)MathF.Ceiling(length / MathF.Max(ThicknessOf(mover.Shapes[index].Geometry) * SearchedPiece, LeastStep));
+        var placed = ShapePlaced(mover, _moverShapes[index].Offset);
+        var pieces = (int)MathF.Ceiling(length / MathF.Max(ThicknessOf(_moverShapes[index].Geometry) * SearchedPiece, LeastStep));
         var free = 0f;
         for (var piece = 0; piece <= pieces; piece++)
         {
@@ -299,7 +295,7 @@ public sealed partial class PhysicsWorld3D
     /// <summary>What a shape of the body goes into with <paramref name="fraction"/> of its motion made.</summary>
     private Penetration? InTheWay(in Mover mover, int index, in PhysicsTransform placed, Vector3 motion, float fraction)
     {
-        var (geometry, _, mask) = mover.Shapes[index];
+        var (geometry, _, mask) = _moverShapes[index];
         Span<Penetration> found = stackalloc Penetration[MostOverlaps];
         var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
         foreach (var solid in Physics.Penetrations(geometry, placed with { Position = placed.Position + motion * fraction }, found, filter))
@@ -317,7 +313,7 @@ public sealed partial class PhysicsWorld3D
             Penetration? deepest = null;
             for (var index = 0; index < mover.ShapeCount; index++)
             {
-                var (geometry, offset, mask) = mover.Shapes[index];
+                var (geometry, offset, mask) = _moverShapes[index];
                 var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
                 foreach (var pushed in Physics.Penetrations(geometry, ShapePlaced(mover, offset), found, filter))
                     if ((deepest is not { } held || pushed.Depth > held.Depth) && !IsExcepted(mover.Entity, pushed.Shape)) deepest = pushed;

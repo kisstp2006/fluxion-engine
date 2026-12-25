@@ -495,6 +495,11 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
     Check(lines >= 2 * 12 + 3, $"and then each collider's edges and the moving body's cross are drawn: {lines} lines");
 }
 
+{
+    using var application = Make();
+    CharacterOfManyShapes.Run(Fresh(application), Check);
+}
+
 // ---- No memory taken by a step --------------------------------------------------------------------
 
 {
