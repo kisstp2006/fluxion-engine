@@ -14,7 +14,7 @@
 // decals alone; with "toon [backend] [part]", the toon surfaces alone, or one part of them; with "toonbench [backend]",
 // the toon passes timed alone; with "particlesbench [backend] [low]", 100 000 particles timed; with "mergebench [backend]", the grid as instances and merged; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
 // written beside it; with "fog [backend] [low] [part]", the fog alone, on the low-power GPU after "low", or one part of
-// it. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
+// it; with "xr [backend] [part]", a headset's eyes alone, or one part of them. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
 // its cost at 1080p. With "windowbench [hall|room]", whole frames in a window of their own. With "xrbench [backend]", both eyes through the simulated headset at the VR preset, timed in Sponza
 // and Bistro at a Quest 2's and a Quest 3's eye size. With "quick", every group on the first GPU of each backend along
 // its compute path alone; FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
@@ -137,6 +137,14 @@ if (mode == "fog")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         Fog.Run(gpu, files, path, run.Say, part);
+    return;
+}
+if (mode == "xr")
+{
+    // A headset's two eyes alone, on the first GPU through Direct3D 12 or the backend named: all of it, or the one part named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    Xr.Run(gpu, files, GeometryPath3D.Compute, run.Say, args.Length > 2 ? args[2] : null);
     return;
 }
 if (mode == "toon")
