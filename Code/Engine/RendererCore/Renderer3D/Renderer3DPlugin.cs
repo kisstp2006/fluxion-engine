@@ -17,7 +17,7 @@ public sealed class Renderer3DPlugin : GamePlugin;
 
 /// <summary>What the 3D world is drawn with while the game runs, and the layer that draws the running state's world.
 /// With no GPU, or one without compute shaders, nothing is drawn and the meshes are kept all the same.</summary>
-public sealed class Graphics3D : GameService
+public sealed class Graphics3D : GameService, IMemoryHolder
 {
     private readonly GameApplication _application;
     private readonly RenderingSettings3D _settings;
@@ -33,6 +33,7 @@ public sealed class Graphics3D : GameService
         application.Resources.AddLoader(new PictureLoader(Pictures));
         application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
+        application.MemoryHolders.Add(this);
         if (application.Graphics is not { } graphics) return;
         Pictures.ForArray = (graphics.Device.Caps.Features & Fluxion.Rhi.Features.Bindless) == 0;
         // A program whose guest the game is draws its worlds into pictures, mostly with renderers of its own.
@@ -79,6 +80,12 @@ public sealed class Graphics3D : GameService
         _application.SceneReadiers.Add(_renderer);
     }
 
+    void IMemoryHolder.AddTo(MemoryReport report)
+    {
+        HeldMemory3D.AddTo(report, Resources);
+        if (_renderer is { } renderer) report.Add("3D meshes as the card has them", renderer.Pool.Entries.Count, renderer.Pool.ComputerBytes);
+    }
+
     public ResourceManager Resources => _application.Resources;
 
     /// <summary>What finds the meshes of any world a ray meets.</summary>
@@ -117,6 +124,8 @@ public sealed class Graphics3D : GameService
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _renderer?.Dispose();
+        if (!disposing) return;
+        _application.MemoryHolders.Remove(this);
+        _renderer?.Dispose();
     }
 }

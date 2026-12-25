@@ -259,6 +259,48 @@ internal static partial class Program
         Check(cache.Read(key) is null, "with no folder nothing is kept");
     }
 
+    /// <summary>A game told a folder for what is kept between runs, and one that says where its memory is as it ends.</summary>
+    private static void KeptWhereToldAndMemorySaid()
+    {
+        var folder = NewFolder("kept-where-told");
+        var (kept, report) = (Path.Combine(folder, "kept"), Path.Combine(folder, "stats.json"));
+        var shared = DiskCache.Shared("Things");
+        var usual = DiskCache.Root;
+        var options = GameApplicationOptions.FromArguments(["--headless", "--frames", "2", "--project", folder, "--cache", kept, "--stats", report]);
+        options.UserRoot = TestUserFolder;
+        try
+        {
+            using var application = new GameApplication(options);
+            Check(options.CacheRoot == kept && shared.Folder == Path.Combine(kept, "Things"), "what is kept between runs is in the folder the game was given, for who asked before too");
+            application.MemoryHolders.Add(new MemoryHolding());
+            application.SetState(new Playing());
+            application.Run();
+            var memory = application.MemoryNow();
+            Check(memory.OnComputer is [{ Holder: "much", Count: 2, Bytes: MemoryHolding.Much }, { Holder: "little", Count: 1, Bytes: 5 }] && memory.ProcessBytes > 0 && memory.ManagedBytes > 0,
+                  "whoever holds memory says it, who has the most first, and who has nothing is left out");
+            var lines = memory.Lines().ToList();
+            Check(lines.Contains("      3.0 MB  much (2)") && lines.Contains("      0.0 MB  smaller ones (1)"), $"and it reads well: {string.Join(" | ", lines)}");
+        }
+        finally
+        {
+            DiskCache.Root = usual;
+        }
+        using var stats = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report));
+        Check(stats.RootElement.GetProperty("memory").GetProperty("on_computer")[0].GetProperty("holder").GetString() == "much", "a report of the frames says it too");
+    }
+
+    private sealed class MemoryHolding : IMemoryHolder
+    {
+        public const long Much = 3 << 20;
+
+        public void AddTo(MemoryReport report)
+        {
+            report.Add("little", 1, 5);
+            report.Add("none", 0, 0);
+            report.Add("much", 2, Much);
+        }
+    }
+
     private static void UnusedShadersTrimmed()
     {
         var folder = NewFolder("shader-cache-trimmed");

@@ -92,6 +92,9 @@ internal sealed class GeometryPool : IDisposable
     /// <summary>The corners of the triangles of the surfaces drawn after the opaque ones, each its vertex's number in its
     /// mesh.</summary>
     public GpuList<uint> AfterIndices { get; }
+    /// <summary>The computer's memory its lists take, which hold again what is on the graphics card.</summary>
+    public long ComputerBytes => ((IGivesRoom[])[Vertices, Meshlets, MeshletData, Meshes, Levels, SkinVertices, MorphRanges, MorphDeltas, MeshletSkins, MeshletBones, AfterIndices])
+        .Sum(list => list.ComputerBytes);
     /// <summary>The meshes by their place; none where one left.</summary>
     public List<Entry?> Entries { get; } = [];
     /// <summary>Counts up when a mesh comes or leaves.</summary>

@@ -7,7 +7,7 @@ namespace Fluxion.Core.Application;
 /// <summary>What each frame cost, kept while <c>--stats report.json</c> asks and written there as JSON when the game
 /// ends, its form numbered by <c>fluxion_frame_stats</c> for a script to read: how long each frame took from the one
 /// before, the work in it with the wait for the next left out, the game's systems and the draw; and the memory the
-/// frame's thread took, with how often the garbage collector ran. The first <see cref="WarmUp"/> frames of a long
+/// frame's thread took, with how often the garbage collector ran; and where the memory is as the game ends (<see cref="MemoryReport"/>). The first <see cref="WarmUp"/> frames of a long
 /// enough run are left out: shaders are made and pictures read then.</summary>
 /// <example><code>game --stats d3d11.json --vsync off --frames 600</code></example>
 public sealed class FrameStats(string path, int expectedFrames)
@@ -79,7 +79,7 @@ public sealed class FrameStats(string path, int expectedFrames)
     }
 
     /// <summary>Writes the report to <see cref="Path"/> and says it in the log.</summary>
-    public void Finish(string backend)
+    public void Finish(string backend, MemoryReport? memory = null)
     {
         var kept = Kept;
         var numbers = new double[kept.Length];
@@ -106,6 +106,7 @@ public sealed class FrameStats(string path, int expectedFrames)
             WriteSpread(writer, "allocated_bytes", allocatedBytes);
             writer.WriteNumber("collections", collections);
             WriteSlowest(writer, kept);
+            memory?.Write(writer);
             writer.WriteEndObject();
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)

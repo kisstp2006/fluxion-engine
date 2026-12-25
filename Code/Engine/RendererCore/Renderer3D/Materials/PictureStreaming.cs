@@ -18,6 +18,8 @@ public readonly record struct PictureStreaming3D(long KeptBytes, long Budget, lo
 /// are not written under one. A picture's levels at most 64 texels a side are always kept.</summary>
 internal sealed class PictureStreaming : IDisposable
 {
+    /// <summary>What the pictures' textures on the graphics card are counted under (<see cref="HeldMemory"/>).</summary>
+    internal const string CardLabel = "3D picture" + HeldMemory.OwnName;
     private const int TailSide = 64;
     /// <summary>Levels finer than the texels a pixel say, for the sampler's anisotropy.</summary>
     private const int FinerBy = 1;
@@ -110,7 +112,7 @@ internal sealed class PictureStreaming : IDisposable
     /// <summary>A texture of a picture's levels from <paramref name="first"/>.</summary>
     public static Texture Texture(Device device, Picture picture, int first)
     {
-        var texture = device.CreateTexture(DescOf(picture, first), picture.Levels[first], picture.Name);
+        var texture = device.CreateTexture(DescOf(picture, first), picture.Levels[first], CardLabel + picture.Name);
         for (var level = first + 1; level < picture.Levels.Length; level++)
             device.WriteTexture(texture, picture.Levels[level], new TextureRegion((uint)(level - first), 0, 0, 0, 0, 0, 1));
         return texture;

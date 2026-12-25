@@ -25,6 +25,9 @@ public sealed class GameApplicationOptions
     /// <summary>Where <c>user://</c> is; null is the project's <see cref="ApplicationSettings.UserFolder"/>, or a folder named
     /// after <see cref="Title"/>, in the system's folder for programs' data. A test gives its own; so may a game kept on a stick, with its saves beside it.</summary>
     public string? UserRoot { get; set; }
+    /// <summary>The folder of what is kept between runs because it is slow to make, compiled shaders and compressed pictures; null is
+    /// the one every program on the engine shares (<see cref="Files.DiskCache.Root"/>).</summary>
+    public string? CacheRoot { get; set; }
     /// <summary>Where <c>program://</c> is; null is the running program's own folder.</summary>
     public string? ProgramRoot { get; set; }
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
@@ -87,7 +90,7 @@ public sealed class GameApplicationOptions
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
     /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl|gles</c> say what to draw, <c>--project FOLDER</c> and
-    /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
+    /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--cache FOLDER</c> where compiled shaders and the like are kept, <c>--console on|off</c> whether it has a console
     /// window, <c>--log on|off</c> whether its log goes to a file, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
     /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's. <c>--scene PATH</c> starts in that scene, <c>--overlay FOLDER</c> lays a
     /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, and <c>--supervised</c> speaks JSON with the program that started it.
@@ -113,6 +116,10 @@ public sealed class GameApplicationOptions
                     break;
                 case "--user" when next is not null:
                     options.UserRoot = Path.GetFullPath(next);
+                    at++;
+                    break;
+                case "--cache" when next is not null:
+                    options.CacheRoot = Path.GetFullPath(next);
                     at++;
                     break;
                 case "--capture" when next is not null:

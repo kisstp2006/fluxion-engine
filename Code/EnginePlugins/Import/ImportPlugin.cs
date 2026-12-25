@@ -132,13 +132,14 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
 }
 
 /// <summary>Makes models loadable, and with the 3D renderer on, gives each world what hands their poses to it.</summary>
-public sealed class ModelImports : GameService
+public sealed class ModelImports : GameService, IMemoryHolder
 {
     private const string AnimationPluginId = "Animation";
     private const string Renderer3DPluginId = "Renderer3D";
     private readonly ResourceManager _resources;
     private readonly bool _drawn;
     private readonly AssetDatabase _assets;
+    private readonly List<IMemoryHolder> _holders;
 
     public ModelImports(GameApplication application)
     {
@@ -154,6 +155,31 @@ public sealed class ModelImports : GameService
             _resources.AddKind<ModelResource>(extension);
         }
         _assets = application.Files.Assets;
+        (_holders = application.MemoryHolders).Add(this);
+    }
+
+    /// <summary>What the importer keeps of the models that are here, beside what the renderer made of them.</summary>
+    void IMemoryHolder.AddTo(MemoryReport report)
+    {
+        static long BytesOf<T>(ReadOnlySpan<T> part) where T : unmanaged => System.Runtime.InteropServices.MemoryMarshal.AsBytes(part).Length;
+        var (count, bytes) = (0, 0L);
+        foreach (var resource in _resources.Held<ModelResource>())
+        {
+            count++;
+            foreach (var mesh in resource.Model.Meshes)
+            {
+                bytes += BytesOf(mesh.Positions) + BytesOf(mesh.Normals) + BytesOf(mesh.Tangents) + BytesOf(mesh.Uv0) + BytesOf(mesh.Uv1) + BytesOf(mesh.Colors) + BytesOf(mesh.Joints)
+                    + BytesOf(mesh.Weights) + BytesOf(mesh.Indices) + BytesOf(mesh.Meshlets) + BytesOf(mesh.MeshletVertices) + BytesOf(mesh.MeshletTriangles) + BytesOf(mesh.OutlineNormals);
+                foreach (var morph in mesh.Morphs) bytes += BytesOf(morph.Deltas);
+            }
+            foreach (var image in resource.Model.Images) bytes += BytesOf(image.Encoded) + BytesOf(image.Pixels) + BytesOf(image.Data);
+        }
+        report.Add("models as they were imported", count, bytes);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _holders.Remove(this);
     }
 
     /// <summary>A model as a scene's entity names it for its instance.</summary>

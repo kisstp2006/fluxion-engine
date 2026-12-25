@@ -171,6 +171,14 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         return _kinds.TryGetValue(Path.GetExtension(key), out var load) ? load(key) : null;
     }
 
+    /// <summary>Every resource of the type that is here, for what looks over all of them, as a count of the memory.</summary>
+    public IEnumerable<T> Held<T>() where T : class
+    {
+        if (StoreOrNull<T>() is not { } store) yield break;
+        for (var slot = 0; slot < store.Slots; slot++)
+            if (store.At(slot).Resource is { } resource) yield return resource;
+    }
+
     /// <summary>The resources here that are one of <paramref name="files"/>, by their keys, or a part of one.</summary>
     internal IEnumerable<T> LoadedFrom<T>(HashSet<string> files) where T : class
     {

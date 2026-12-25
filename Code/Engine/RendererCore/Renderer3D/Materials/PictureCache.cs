@@ -24,7 +24,7 @@ internal static class PictureCache
         public Format Format;
     }
 
-    internal static DiskCache Disk { get; } = new(DiskCache.SharedFolder("PictureCache"));
+    internal static DiskCache Disk { get; } = DiskCache.Shared("PictureCache");
 
     /// <summary>What <paramref name="make"/> makes of a file's bytes as <paramref name="madeAs"/> says, or what an earlier
     /// run made.</summary>

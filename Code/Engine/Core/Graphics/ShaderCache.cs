@@ -37,7 +37,7 @@ internal static unsafe class ShaderCache
     private static readonly Dictionary<(UInt128, UInt128), int> Newest = [];
     private static Thread? _writer;
     private static int _stored;
-    private static readonly DiskCache Disk = new(DiskCache.SharedFolder("ShaderCache"));
+    private static readonly DiskCache Disk = DiskCache.Shared("ShaderCache");
 
     /// <summary>A fx_rhi_shader_cache: context, load, release, store and keep_source, the last of which it does
     /// without.</summary>
