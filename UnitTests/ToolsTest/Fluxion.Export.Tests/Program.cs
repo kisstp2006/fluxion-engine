@@ -182,6 +182,11 @@ void RefusesOtherFolders(string project, string program, string copy)
     Put(other + " list", "fluxion-export.json", """{ "game": "Night: Flight", "files": ["../Other/letters/one.txt"] }""");
     Refused(other + " list", "a list that names files outside", "cannot be read");
     Check(File.Exists(Path.Combine(other, "letters/one.txt")), "nothing outside the copy is taken away");
+    var wrong = Path.Combine(folder.FullName, "Wrong");
+    Put(wrong, "project.fluxion", """{ "fluxion_project": 2, "export": { "leave_out": ["*.psd", 5], "graphics": ["crayons"] } }""");
+    var refused = Export(wrong, program, Path.Combine(folder.FullName, "Wrong copy"));
+    Check(refused.Outcome == ExportOutcome.Failed && refused.Faults is [var list, var graphics] && list.Contains("export.leave_out") && graphics.Contains("export.graphics"),
+          "settings an export cannot have end it: " + string.Join('\n', refused.Faults));
     Check(Export(other, program, copy).Faults is [var no] && no.Contains("not a game's folder"), "a folder without a project is no game");
     Check(Export(project, program, Path.Combine(project, "bin/copy")).Outcome == ExportOutcome.Done, "a folder of the project where no asset is looked for will do");
 }

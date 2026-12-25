@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Text.Json;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Time;
 
 namespace Fluxion.Core.Project;
@@ -16,7 +17,7 @@ public sealed class ApplicationSettings
     /// <summary>The window's title and the player's folder, where the program names no other.</summary>
     public string Name = "";
     /// <summary>A line or two about the game.</summary>
-    public string Description = "";
+    [Multiline] public string Description = "";
     /// <summary>The game's own version, <c>1.2.0</c>.</summary>
     public string Version = "";
     /// <summary>The window's picture, a <c>res://</c> or <c>uid://</c> path: any size and shape, fitted into a square.</summary>
@@ -26,7 +27,7 @@ public sealed class ApplicationSettings
     /// <summary>Words to find the project by in a list of them.</summary>
     public string[] Tags = [];
     /// <summary>The most frames a second until the player chooses; nought for no limit.</summary>
-    public int MaxFps;
+    [Usual(0, 360)] public int MaxFps;
     /// <summary>The player's folder, <c>user://</c>, in the system's folder for programs' data: <c>Studio/Game</c> keeps a
     /// studio's games together. Empty for the game's name.</summary>
     public string UserFolder = "";
@@ -77,32 +78,35 @@ public sealed class DisplaySettings
 {
     /// <summary>The size the game is made at, in pixels: what <see cref="StretchMode"/> scales from, and the window's size
     /// unless <see cref="WindowWidth"/> and <see cref="WindowHeight"/> say another.</summary>
-    public uint Width = 1280, Height = 720;
+    [Usual(1, 7680), Unit("px")] public uint Width = 1280, Height = 720;
     /// <summary>The window's size where it is not the game's, as for pixel art made small; nought for the game's.</summary>
-    public uint WindowWidth, WindowHeight;
+    [Usual(0, 7680), Unit("px")] public uint WindowWidth, WindowHeight;
     public WindowMode Mode;
     public WindowPlacement InitialPosition;
     /// <summary>The screen it opens on, counted from nought.</summary>
-    public int Screen;
+    [UsedWhen(nameof(InitialPosition), nameof(WindowPlacement.CenterOfScreen))] public int Screen;
     /// <summary>The top left of the window's content on the desktop.</summary>
-    public Vector2 Position;
+    [Unit("px"), UsedWhen(nameof(InitialPosition), nameof(WindowPlacement.Absolute))] public Vector2 Position;
     public bool Resizable = true;
     /// <summary>With no frame and no title bar.</summary>
     public bool Borderless;
     public bool AlwaysOnTop;
     /// <summary>The least the player may drag the window to; nought for no least.</summary>
-    public uint MinWidth, MinHeight;
+    [Usual(0, 7680), Unit("px")] public uint MinWidth, MinHeight;
     /// <summary>Until the player chooses whether frames wait for the screen.</summary>
     public VsyncMode VsyncMode;
     /// <summary>How the game, made at <see cref="Width"/> by <see cref="Height"/>, is shown in a window of another
     /// size: see <see cref="DisplayStretch"/>.</summary>
     public StretchMode StretchMode;
+    /// <summary>What becomes of a window of another shape than the game's.</summary>
     public StretchAspect StretchAspect;
-    public float StretchScale = 1;
+    /// <summary>How much larger the game is drawn, on top of how it is fitted.</summary>
+    [Usual(0.5, 4)] public float StretchScale = 1;
+    /// <summary>Whether it is made larger by any number or only by whole ones.</summary>
     public StretchScaling StretchScaleMode;
     /// <summary>A picture for the pointer, 256 pixels a side at most, and the pixel of it that points.</summary>
     public string MouseCursor = "";
-    public Vector2 MouseCursorHotspot;
+    [Unit("px")] public Vector2 MouseCursorHotspot;
     /// <summary>Whether the screen stays lit while the game runs: one played with a controller hears no key or mouse for long.</summary>
     public bool KeepScreenOn = true;
 
@@ -125,7 +129,7 @@ public sealed class RenderingSettings
     public Color ClearColor = Color.Black;
     /// <summary>The longest side a surface in 3D keeps a picture at, halved until it fits, where its <c>.import</c> does not say:
     /// nought keeps every picture as large as its file.</summary>
-    public int TextureMaxSize;
+    [Usual(0, 16384), Unit("px")] public int TextureMaxSize;
     /// <summary>Whether surfaces in 3D keep their pictures compressed, in a quarter of the memory, where a picture's
     /// <c>.import</c> does not say.</summary>
     public bool TextureCompression = true;
@@ -141,9 +145,10 @@ public sealed class RenderingSettings
 [ProjectSettings("time", Label = "Time")]
 public sealed class TimeSettings
 {
-    public float FixedStepsPerSecond = 1 / FrameTime.DefaultFixedDelta;
+    /// <summary>How often physics and the fixed systems run.</summary>
+    [Usual(30, 240), Unit("Hz")] public float FixedStepsPerSecond = 1 / FrameTime.DefaultFixedDelta;
     /// <summary>The most steps one frame runs, before a slow machine runs slow instead.</summary>
-    public int MaxFixedSteps = FrameTime.DefaultMaxFixedSteps;
+    [Usual(1, 32)] public int MaxFixedSteps = FrameTime.DefaultMaxFixedSteps;
 
     internal void ApplyTo(FrameTime time)
     {
@@ -193,6 +198,21 @@ public sealed class LayerNames
     public LayerList Physics3D = LayerList.Empty;
     public LayerList Render2D = LayerList.Empty;
     public LayerList Render3D = LayerList.Empty;
+}
+
+/// <summary>What a copy of the game for its players has and lacks.
+/// <code>
+/// "export": { "leave_out": ["Art/Drafts/*", "*.psd"], "graphics": ["d3d12", "d3d11"] }
+/// </code></summary>
+[ProjectSettings("export", Label = "Export")]
+public sealed class ExportSettings
+{
+    /// <summary>The files that stay behind besides the code and what is hidden, by names with <c>*</c> and <c>?</c>: one with a <c>/</c>
+    /// is a path from the project's folder, any other a file's name in every folder.</summary>
+    public string[] LeaveOut = [];
+    /// <summary>The graphics interfaces for which the copy brings what a player's first start would otherwise make: shaders compiled,
+    /// pictures compressed, meshes cut. None brings nothing, and where the project does not say it is <see cref="RenderingSettings.Backend"/>'s.</summary>
+    public Fluxion.Rhi.Backend[]? Graphics;
 }
 
 /// <summary>The names of up to 32 layers of one kind, and the masks they make.</summary>

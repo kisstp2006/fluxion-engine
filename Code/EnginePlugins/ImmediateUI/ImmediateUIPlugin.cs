@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
+using Fluxion.Core.Scripting;
 using Fluxion.Platform;
 
 namespace Fluxion.Plugins.ImmediateUI;
@@ -23,5 +24,5 @@ public sealed class ImmediateUISettings
     public Key MetricsKey = Key.F2;
     public Key ProfileKey = Key.F3;
     /// <summary>How large the interface's text and widgets are, 1 for as designed.</summary>
-    public float Scale = 1;
+    [Usual(0.5, 3)] public float Scale = 1;
 }
