@@ -143,10 +143,11 @@ public sealed partial class SceneRenderer3D
     /// <summary>How many times the fog's grid's textures were made, for the tests.</summary>
     internal int FogGridsMade => _fog.GridsMade;
 
-    /// <summary>The shadow views planned for the last frame, for the tests.</summary>
     /// <summary>Whether the shadows' atlas is there at its full size.</summary>
     internal bool HasShadowAtlas => _shadows.IsReadied;
+    /// <summary>The shadow views planned for the last frame, and the texels across one of them, for the tests.</summary>
     internal int ShadowViews => _shadows.PlannedViews;
+    internal int ShadowViewSide(int view) => _shadows.ViewSide(view);
 
     /// <summary>How many times the renderer was sized again, for the tests.</summary>
     internal int Resizes { get; private set; }

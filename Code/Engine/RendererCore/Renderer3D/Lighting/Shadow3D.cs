@@ -27,6 +27,9 @@ public struct Shadow3D
     public float Blur = 1;
     /// <summary>A sun's views, one to four: more keep the shadow sharp further away.</summary>
     [UsedBeside(typeof(DirectionalLight3D)), Range(1, 4)] public int Cascades = 4;
+    /// <summary>How the views share the way to <see cref="MaxDistance"/>: at nought each is as deep as the next, at one each reaches as many
+    /// times as far as the one before, which keeps the finest for what is near. Lower for a camera high above what it looks at.</summary>
+    [UsedBeside(typeof(DirectionalLight3D)), Range(0, 1)] public float CascadeSplit = 0.75f;
     /// <summary>How far from the camera a sun's shadow reaches, in metres.</summary>
     [UsedBeside(typeof(DirectionalLight3D)), Unit("m")] public float MaxDistance = 150;
     /// <summary>How long a short ray toward the light through the frame's depth is, in metres, for the contact

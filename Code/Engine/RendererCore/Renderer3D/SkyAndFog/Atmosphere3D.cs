@@ -24,10 +24,11 @@ internal readonly struct AtmosphereModel
     {
         Bottom = MathF.Max(sky.PlanetRadiusKm, 1);
         Top = Bottom + MathF.Max(sky.AtmosphereHeightKm, 1);
-        Rayleigh = RayleighPerKilometre * MathF.Max(sky.AirDensity, 0);
+        Rayleigh = RayleighPerKilometre * MathF.Max(sky.AirDensity, 0) * sky.AirColor.LinearRgb;
         var haze = MathF.Max(sky.HazeDensity, 0);
-        MieScattering = new Vector3(MieScatteringPerKilometre * haze);
-        MieExtinction = new Vector3(MieScatteringPerKilometre * (1 + MathF.Max(sky.HazeAbsorption, 0)) * haze);
+        var colour = sky.HazeColor.LinearRgb;
+        MieScattering = MieScatteringPerKilometre * haze * colour;
+        MieExtinction = MieScatteringPerKilometre * (colour + new Vector3(MathF.Max(sky.HazeAbsorption, 0))) * haze;
         Ozone = OzonePerKilometre * MathF.Max(sky.OzoneDensity, 0);
         MieAnisotropy = Math.Clamp(sky.HazeAnisotropy, -MostAnisotropy, MostAnisotropy);
         GroundAlbedo = Math.Clamp(sky.GroundAlbedo, 0, 1);
@@ -130,7 +131,7 @@ internal static class MoonDisc
 [StructLayout(LayoutKind.Sequential)]
 internal struct SkyBlock
 {
-    public const int Size = 288;
+    public const int Size = 336;
 
     /// <summary>The planet's radius, the air's top, the camera's distance from the planet's middle and how far aerial
     /// perspective reaches, in kilometres.</summary>
@@ -144,19 +145,24 @@ internal struct SkyBlock
     public Vector4 SunToward, SunLux, MoonToward, MoonLux;
     /// <summary>The moon's disc: what its phase's shading averages to over it (x).</summary>
     public Vector4 MoonDisc;
-    /// <summary>The night's air in nits (rgb), and how bright its stars are (w); the Milky Way's strength (x of the next).</summary>
-    public Vector4 Night, Galaxy;
+    /// <summary>The night's air in nits (rgb), and how bright its stars are (w); the Milky Way's strength (x of the next) and how many
+    /// stars there are against the real ones (y); its colour; and the turn that takes a way in the world to one among the stars.</summary>
+    public Vector4 Night, Galaxy, MilkyWayColour;
+    public Quaternion StarsTurn;
     /// <summary>The clouds' layer (bottom and top in metres up the world's y axis, coverage, how much light a metre of the
     /// thickest takes), their wind and size (the wind's offset in metres, one over the coverage picture's width, the shadows'
     /// strength), and how they are marched (steps along a ray, steps toward the light, how far in metres, the share of a
     /// frame that replaces the history).</summary>
     public Vector4 CloudLayer, CloudWind, CloudMarch;
+    /// <summary>What the clouds throw on of each colour of the light.</summary>
+    public Vector4 CloudColour;
     /// <summary>The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is
     /// up the world's y axis, in metres.</summary>
     public Vector4 Clock;
-    /// <summary>The frame's flags and number, and the atlas's row the camera's aerial perspective is in.</summary>
-    public uint Flags, Frame, AerialTop, Reserved;
+    /// <summary>The frame's flags and number, the atlas's row the camera's aerial perspective is in, and which stars there are.</summary>
+    public uint Flags, Frame, AerialTop, StarSeed;
 
-    /// <summary>Whether the world has a sky at all, the sun's disc is drawn, the moon's is, clouds are, and stars are.</summary>
-    public const uint HasSky = 1, SunDrawn = 2, MoonDrawn = 4, HasClouds = 8;
+    /// <summary>Whether the world has a sky at all, the sun's disc is drawn, the moon's is, clouds are, and the moon has a
+    /// picture.</summary>
+    public const uint HasSky = 1, SunDrawn = 2, MoonDrawn = 4, HasClouds = 8, MoonPictured = 16;
 }

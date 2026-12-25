@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Automatic exposure, once a frame after the histogram: the average of the frame's stops between its tenth and
-// ninetieth percentile, as EV100 (Lagarde and de Rousiers 2014), moved by the compensation and kept in its range, and
+// Automatic exposure, once a frame after the histogram: the average of the frame's stops between the
+// darkest and the brightest shares it leaves out, as EV100 (Lagarde and de Rousiers 2014), moved by the compensation and kept in its range, and
 // followed at the speed toward bright or toward dark; at once when no time passed, as on the first frame metered.
 // Exposure set by hand passes through. It writes what the next frame is shaded with and keeps what this frame and the
 // one before were, for the temporal pass; and it empties the histogram and the local exposure grid for the next frame.
@@ -14,8 +14,6 @@ shared uint counts[256];
 
 const float histogram_least_stops = -12.0;
 const float histogram_stops = 32.0;
-const float lowest_share = 0.1;
-const float highest_share = 0.9;
 // EV100 is log2 of the average nits times 100 over 12.5, the reflected-light meter's constant.
 const float meter_stops = 3.0;
 
@@ -36,8 +34,8 @@ compute(256) {
         }
         float metered = state.w;
         if (total > 0.0) {
-            float low = total * lowest_share;
-            float high = total * highest_share;
+            float low = total * clock.y;
+            float high = total * clock.z;
             float seen = 0.0;
             float sum = 0.0;
             float weight = 0.0;

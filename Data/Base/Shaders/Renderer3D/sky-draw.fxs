@@ -10,6 +10,8 @@
 // The clouds, as cloud-march.fxs made them: light (rgb) and how much of what is behind them is seen through (a), at part of
 // the picture's size.
 texture2d cloud_picture : 3;
+// The moon's face, where it has a picture.
+texture2d moon_picture : 4;
 
 const float most_sky_light = 60000.0;
 // How high the sun may stand and the stars still be drawn: their light is nothing against the day sky's, which the draw
@@ -46,8 +48,9 @@ fragment {
         vec3 to_eye = transmittance_from_camera(dir.y);
         // The night's: the stars and the Milky Way, which a sun above the horizon's glare hides.
         if (sky_sun_toward.y < night_glare_sun_height) {
-            vec3 night_light = sky_galaxy.x > 0.0 ? milky_way_at(dir) : vec3(0.0);
-            night_light = sky_night.w > 0.0 ? night_light + stars_at(dir, footprint) : night_light;
+            vec3 star_dir = among_stars(dir);
+            vec3 night_light = sky_galaxy.x > 0.0 ? milky_way_at(star_dir) : vec3(0.0);
+            night_light = sky_night.w > 0.0 ? night_light + stars_at(star_dir, footprint) : night_light;
             radiance = radiance + to_eye * night_light;
         }
         if (sky_sun_lux.w > 0.5) {
@@ -72,7 +75,12 @@ fragment {
                 vec3 normal = right * on_disc.x + up * on_disc.y - toward * depth;
                 float incoming = dot(normal, sky_sun_toward.xyz);
                 float shading = sky_moon_disc.y > 0.5 ? (incoming > 0.0 ? incoming / (incoming + depth + least_length) : 0.0) : 0.5;
-                radiance = radiance + sky_moon_lux.rgb * (to_eye * shading * covered / (sky_pi * radius * radius * max(sky_moon_disc.x, least_length)));
+                vec3 face = vec3(1.0);
+                if ((sky_flags & sky_moon_pictured) != 0u) {
+                    float level = log2(max(sky_moon_disc.z * footprint / (2.0 * radius), 1.0));
+                    face = sample_level(moon_picture, vec2(0.5 + on_disc.x * 0.5, 0.5 - on_disc.y * 0.5), level).rgb;
+                }
+                radiance = radiance + sky_moon_lux.rgb * face * (to_eye * shading * covered / (sky_pi * radius * radius * max(sky_moon_disc.x, least_length)));
             }
         }
     }

@@ -34,15 +34,16 @@ uniform StampDraw : 3 {
     vec4 stamp_numbers;
     // How much of the roughness, the metal and the occlusion it covers.
     vec4 stamp_blends;
+    // How much a surface must face the decal to take all of it (the cosine), and the share of the box's depth over which it
+    // fades out at either end.
+    vec4 stamp_fades;
 }
 
 const uint stamp_lays_colour = 0u;
 const uint stamp_scales = 1u;
 const uint stamp_adds = 2u;
-// A surface tilted this far toward the decal's way (the cosine) takes all of it; the last quarter of the box's depth
-// either side fades it out, as decals.fxs's.
-const float stamp_facing_fade = 0.35;
-const float stamp_depth_fade = 0.75;
+// The least a stamp fades over, so that nothing is divided by nought.
+const float stamp_least_fade = 0.001;
 // Less than one step of the layers' eight bits.
 const float stamp_least_cover = 0.002;
 
@@ -61,8 +62,8 @@ fragment {
         dot(stamp_box_z.xyz, surface_place) + stamp_box_z.w);
     vec2 at = vec2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
     float inside = max(abs(q.x), max(abs(q.y), abs(q.z))) < 1.0 ? 1.0 : 0.0;
-    float facing = smoothstep(0.0, stamp_facing_fade, dot(normalize(stamp_box_z.xyz), normalize(surface_normal)));
-    float coverage = inside * facing * (1.0 - smoothstep(stamp_depth_fade, 1.0, abs(q.z)));
+    float facing = smoothstep(0.0, max(stamp_fades.x, stamp_least_fade), dot(normalize(stamp_box_z.xyz), normalize(surface_normal)));
+    float coverage = inside * facing * (1.0 - smoothstep(1.0 - max(stamp_fades.y, stamp_least_fade), 1.0, abs(q.z)));
     vec3 colour = stamp_colour.rgb;
     float shape = 1.0 - smoothstep(0.45, 1.0, length(q.xy));
     vec4 surface = vec4(1.0);

@@ -119,6 +119,19 @@ public sealed partial class SceneRenderer3D
 
     private float _fsrSharpness = 0.2f;
 
+    /// <summary>The part of the shadow atlas the point, spot and area lights' shadows are made larger to fill, from nought to one, the rest
+    /// being the suns': an indoor game without a sun gives them all of it.</summary>
+    public float LampShadowShare { get => _shadows.LampsShare; set => _shadows.LampsShare = Math.Clamp(value, 0, 1); }
+
+    /// <summary>The texels across a sheet of the decals on characters, of which each has one for every material they fall on, three megabytes at
+    /// 512 and four times as much at twice the side. A power of two from 64 to 4096. Set before the first decal is laid on a character: the
+    /// sheets there are keep their size.</summary>
+    public int CharacterDecalSize
+    {
+        get => _characterDecals.SheetSide;
+        set => _characterDecals.SheetSide = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, CharacterDecals3D.LeastSide, CharacterDecals3D.MostSide));
+    }
+
     /// <summary>Whether something drawn after the opaque passes reads the shadows' moments, so that they are kept. The
     /// fog keeps them while it is worked out in its grid, whatever this says.</summary>
     public bool ShadowMomentsWanted { get; set; }
