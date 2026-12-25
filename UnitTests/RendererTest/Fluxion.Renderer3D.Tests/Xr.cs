@@ -267,15 +267,18 @@ static class Xr
     {
         using var stage = LitBox(graphics, files, path, sky: true);
         using var eyes = new Eyes(graphics.Device);
+        // The sky is made in the first frame, and rests for as long as nothing in it changes.
+        Draw(stage, eyes, 1, out _, out _);
+        var madeAtFirst = stage.Renderer.PassesOn.Contains("sky view");
+        var made = (stage.Renderer.SecondEye?.PassesOn ?? []).Intersect(OwnersSkyPasses).ToList();
         Draw(stage, eyes, AgreeingFrames, out _, out _);
         var (sky, second) = (stage.Renderer.Sky, stage.Renderer.SecondEye?.Sky);
         check(second is not null && second.SkyViewLut == sky.SkyViewLut && second.TransmittanceLut == sky.TransmittanceLut && second.Atlas == sky.Atlas
               && second.Block.AerialTop != sky.Block.AerialTop,
               $"{path}: the second eye reads its owner's sky, its aerial perspective in a row of its own: {second?.Block.AerialTop} and {sky.Block.AerialTop}");
-        var ownersOn = stage.Renderer.PassesOn.ToList();
         var secondOn = stage.Renderer.SecondEye?.PassesOn.ToList() ?? [];
-        var made = secondOn.Intersect(OwnersSkyPasses).ToList();
-        check(ownersOn.Contains("sky view") && secondOn.Contains("aerial perspective") && made.Count == 0,
+        made.AddRange(secondOn.Intersect(OwnersSkyPasses));
+        check(madeAtFirst && secondOn.Contains("aerial perspective") && made.Count == 0,
               $"{path}: the second eye makes its aerial perspective but none of the sky its owner makes: {string.Join(", ", made)}");
         var (left, right) = (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
         foreach (var (what, point) in (ReadOnlySpan<(string, Vector3)>)[("lit box", GreyPlace), ("sky", SkyPoint)])
