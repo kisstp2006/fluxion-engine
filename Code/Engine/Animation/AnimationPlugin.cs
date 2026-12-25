@@ -40,14 +40,16 @@ public sealed class MadeInCodeLoader<T> : ResourceLoader<T, T> where T : class
 }
 
 /// <summary>Makes animation libraries and skeletons loadable, and gives each world's players and poses the resources
-/// they find them through.</summary>
+/// they find them through and the project's <see cref="AnimationSettings"/>.</summary>
 public sealed class AnimationResources : GameService
 {
     private readonly GameApplication _application;
+    private readonly AnimationSettings _settings;
 
-    public AnimationResources(GameApplication application)
+    public AnimationResources(GameApplication application, AnimationSettings settings)
     {
         _application = application;
+        _settings = settings;
         application.Resources.AddLoader(new AnimationLibraryLoader());
         application.Resources.AddKind<AnimationLibrary>(AnimationFile.Extension);
         application.Resources.AddLoader(new SkeletonLoader());
@@ -61,7 +63,10 @@ public sealed class AnimationResources : GameService
     {
         world.ModuleOrAdd<SkeletonPoses>().Resources = _application.Resources;
         world.ModuleOrAdd<AnimationPlayers>().Resources = _application.Resources;
-        world.ModuleOrAdd<AvatarWorld>().Resources = _application.Resources;
-        world.ModuleOrAdd<AnimatorWorld>().Resources = _application.Resources;
+        var avatars = world.ModuleOrAdd<AvatarWorld>();
+        (avatars.Resources, avatars.SpringStepsPerSecond) = (_application.Resources, _settings.SpringStepsPerSecond);
+        var animators = world.ModuleOrAdd<AnimatorWorld>();
+        animators.Resources = _application.Resources;
+        (animators.FullRateDistance, animators.HalfRateDistance) = (_settings.FullRateDistance, _settings.HalfRateDistance);
     }
 }

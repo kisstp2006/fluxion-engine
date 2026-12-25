@@ -41,6 +41,21 @@ Check(limited.GainAt(39.9f) is > 0 and < 0.01f && limited.GainAt(40) == 0 && lim
 Check(new AudioSpatial3D { UnitSize = 100, MaxDistance = 10 }.GainAt(5) == 1, "a unit size past the limit is the limit");
 Check(new AudioSpatial3D { UnitSize = 0 }.GainAt(0) == 1, "no unit size still has a loudness");
 
+var even = new AudioSpatial3D { Falloff = SoundFalloff.Linear, UnitSize = 10, MaxDistance = 50 };
+Check(even.GainAt(0) == 1 && even.GainAt(10) == 1 && even.GainAt(50) == 0, "one that falls off evenly is whole within its unit size and gone at the limit");
+Near(0.75f, even.GainAt(20), Exact, "and says between them how near it is");
+Near(0.25f, even.GainAt(40), Exact, "all the way");
+var everywhere = new AudioSpatial3D { Falloff = SoundFalloff.None, UnitSize = 1, MaxDistance = 50 };
+Check(everywhere.GainAt(1) == 1 && everywhere.GainAt(45) == 1 && everywhere.GainAt(50) == 0, "one that does not fall off is as loud all through the room");
+Near(0.5f, everywhere.GainAt(47.5f), Exact, "and fades out at its end");
+var drawn = new AudioSpatial3D { Falloff = SoundFalloff.Curve, MaxDistance = 70 };
+Near(0.5f, drawn.GainAt(35), Exact, "a curve starts as a straight line");
+(drawn.Curve[1], drawn.Curve[2], drawn.Curve[7]) = (0.2f, 0.8f, 0.4f);
+Near(0.2f, drawn.GainAt(10), Exact, "what it says at a point is heard there");
+Near(0.5f, drawn.GainAt(15), Exact, "between two, what lies between");
+Check(MathF.Abs(drawn.GainAt(69.999f) - 0.4f) < 0.001f && drawn.GainAt(70) == 0, "up to its last, where it ends");
+Check(new AudioSpatial3D { Falloff = SoundFalloff.Linear }.GainAt(1000) == 1, "with no limit nothing but the usual way falls off");
+
 var ear = Transform3D.At(1, 2, 3);
 Near(1, usual.HeardFrom(ear, new Vector3(9, 2, 3)).Pan, Exact, "what is on the right is heard there");
 Near(-1, usual.HeardFrom(ear, new Vector3(-9, 2, 3)).Pan, Exact, "and on the left");
@@ -294,7 +309,7 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
     var json = $$"""
         { "fluxion_scene": 3, "entities": [ { "uuid": "0b8e3c1a-1f0e-4f8b-8a57-3c1a0b8e4f01", "name": "walker",
           "Transform3D": {}, "AudioPlayer": { "clip": "{{StepUid}}", "volume_db": -3, "bus": "Music" },
-          "AudioSpatial3D": { "unit_size": 4, "max_distance": 60, "panning": 0.5 }, "AudioListener3D": { "current": false },
+          "AudioSpatial3D": { "unit_size": 4, "max_distance": 60, "panning": 0.5, "falloff": "curve", "curve": [1, 0.5, 0.25] }, "AudioListener3D": { "current": false },
           "scripts": [ { "type": "Walker", "Landing": "{{DoorUid}}", "Steps": ["{{StepUid}}", null, "{{DoorUid}}"],
                          "Others": ["{{DoorUid}}", "{{GoneUid}}"] } ] } ] }
         """;
@@ -306,6 +321,8 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
     Check(walker.Get<AudioPlayer>().Value is { VolumeDb: -3 } player && player.Clip == step, "a scene's player has its clip, the one held already");
     Check(walker.Get<AudioSpatial3D>().Value is { UnitSize: 4, MaxDistance: 60, Panning: 0.5f } && !walker.Get<AudioListener3D>().Value.Current,
           "the 3D parts are read by their names");
+    var falling = walker.Get<AudioSpatial3D>().Value;
+    Check(falling.Falloff == SoundFalloff.Curve && falling.Curve[1] == 0.5f && falling.Curve[2] == 0.25f && falling.Curve[4] == 1 - 4 / 7f, "a curve is read as far as the scene says it");
     Check(walker.Get<AudioPlayer>().Value.Bus == music, "and the bus by its own");
     var script = walker.GetScript<Walker>()!;
     Check(script.Landing == door, "a script's field has its clip");
@@ -318,9 +335,40 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
     walker.Get<AudioPlayer>().Value.Clip = step;
 
     var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Indent = 0, Resources = application.Resources }));
+    Check(saved.Contains("\"falloff\":\"curve\",\"unit_size\":4,\"max_distance\":60,\"curve\":[1,0.5,0.25],"), "and written as far: " + saved);
     Check(saved.Contains("\"bus\":\"Music\"") && saved.Contains($"\"clip\":\"{StepUid}\"") && saved.Contains($"\"Landing\":\"{DoorUid}\"")
           && saved.Contains($"\"Steps\":[\"{StepUid}\",null,\"{DoorUid}\"]") && saved.Contains($"\"Others\":[\"{DoorUid}\",\"{GoneUid}\"]"),
           $"a scene is written with its bus's name and its clips' ids: {saved}");
+}
+
+// ---- A format of the game's own
+
+{
+    File.WriteAllText(Path.Combine(folder, "level.tone"), "0.4 4096");
+    File.WriteAllText(Path.Combine(folder, "bad.TONE"), "not a tone");
+    File.WriteAllText(Path.Combine(folder, "level.xm"), "");
+    using var toned = NewApplication("Renderer2D", "Audio");
+    var clips = toned.Plugins.Service<Sounds>();
+    Near(4096f / SampleRate, clips.SecondsOf(clips.Load("res://level.tone")), 0.0001f, "a kind of sound files that the game reads itself is a clip as any");
+    Check(toned.Resources.EndingsOf(typeof(AudioClipId)).SequenceEqual([".wav", ".ogg", ".mp3", ".tone"]), "and offered as one: " + string.Join(' ', toned.Resources.EndingsOf(typeof(AudioClipId))));
+    try
+    {
+        clips.Load("res://bad.TONE");
+        Check(false, "one it cannot read is said");
+    }
+    catch (IOException wrong)
+    {
+        Check(wrong.Message.Contains("bad.TONE") && wrong.Message.Contains(nameof(ToneSounds)), "with its file and what read it: " + wrong.Message);
+    }
+    try
+    {
+        clips.Load("res://level.xm");
+        Check(false, "and one that nothing reads");
+    }
+    catch (NotSupportedException unknown)
+    {
+        Check(unknown.Message.Contains(".tone"), "with what is read");
+    }
 }
 
 // ---- The project's buses
@@ -373,6 +421,20 @@ Console.WriteLine($"Fluxion.Sound: {checks} checks passed");
 return 0;
 
 internal sealed class Empty : GameState;
+
+/// <summary>A flat tone, written as how loud it is and how many samples it lasts.</summary>
+public sealed class ToneSounds : SoundFormat
+{
+    public override IReadOnlyList<string> Endings => [".tone"];
+
+    public override Clip Load(Device device, ReadOnlySpan<byte> file)
+    {
+        var words = Encoding.UTF8.GetString(file).Split(' ');
+        var samples = new float[int.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture)];
+        Array.Fill(samples, float.Parse(words[0], System.Globalization.CultureInfo.InvariantCulture));
+        return device.LoadSamples(samples, channels: 1, sampleRate: 44100);
+    }
+}
 
 /// <summary>Holds clips every way a script may.</summary>
 public sealed class Walker : Script

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 
 namespace Fluxion.Renderer3D;
@@ -175,7 +176,7 @@ public static class MaterialX
         try
         {
             bytes = File.ReadAllBytes(file);
-            decoded = Fluxion.Image.Image.Decode(bytes);
+            decoded = PictureFormats.Decode(file, bytes);
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or Fluxion.Image.ImageException)
         {

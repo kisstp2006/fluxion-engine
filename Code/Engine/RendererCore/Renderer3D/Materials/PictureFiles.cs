@@ -24,7 +24,7 @@ public readonly record struct PictureLimits(int MaxSize = 0, bool Uncompressed =
         new(maxSize > 0 ? maxSize : MaxSize, compression == PictureCompression.Project ? Uncompressed : compression == PictureCompression.Uncompressed, InMemory);
 }
 
-/// <summary>Reads the project's pictures (PNG, JPEG, TGA and the rest fluxion-image decodes) for the 3D renderer, on any
+/// <summary>Reads the project's pictures (PNG, JPEG, TGA and every other there is a <see cref="PictureFormat"/> for) for the 3D renderer, on any
 /// thread: decoded, their smaller levels made and compressed as an imported model's are, BC7 for colours and numbers and
 /// BC5 for normal maps, as each one's <c>.import</c> says (<see cref="PictureImport"/>) and the project where that does not, and
 /// kept so on disk for the next run (<see cref="PictureCache"/>). One asked for by many at once - a hundred models of one
@@ -81,11 +81,11 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
         var sampling = SamplingOf(filter == PictureFilter.Project ? import.Filter : filter, import.Wrap);
         var asked = limits.With(import.Compression, import.MaxSize);
         var side = LayerSide();
-        var made = PictureCache.Of(bytes, MadeAs(bytes, use, asked), asked.InMemory, () => Made(bytes, name, use, sampling, asked));
+        var made = PictureCache.Of(bytes, MadeAs(name, bytes, use, asked), asked.InMemory, () => Made(bytes, name, use, sampling, asked));
         return new Picture(made.Width, made.Height, made.Format, made.Kept)
         {
             Name = name, Sampling = sampling, IsOfFile = true, Source = ForArray ? bytes : null,
-            Layer = ForArray ? PictureCache.Of(bytes, MaterialTable.LayerName(side), inMemory: true, () => MaterialTable.LayerOf(bytes, name, side)).Levels : null,
+            Layer = ForArray ? MaterialTable.LayerOf(bytes, name, isOfFile: true, side) : null,
         };
     }
 
@@ -94,13 +94,13 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
         | (wrap == PictureWrap.Clamp ? PictureSampling.ClampU | PictureSampling.ClampV : PictureSampling.Smooth);
 
     /// <summary>What decides, beside its file, how a picture is made: its use alone, as it always was, unless it is made smaller
-    /// or not compressed.</summary>
-    private static string MadeAs(byte[] bytes, PictureUse use, PictureLimits asked)
+    /// or not compressed, or its file is of a format that is not the engine's.</summary>
+    private static string MadeAs(string name, byte[] bytes, PictureUse use, PictureLimits asked)
     {
         var madeAs = use.ToString();
         if (asked.Uncompressed) madeAs += " uncompressed";
-        if (asked.MaxSize > 0 && Image.Image.SizeOf(bytes) is var (width, height) && Math.Max(width, height) > asked.MaxSize) madeAs += $" at most {asked.MaxSize}";
-        return madeAs;
+        if (asked.MaxSize > 0 && PictureFormats.SizeOf(name, bytes) is var (width, height) && Math.Max(width, height) > asked.MaxSize) madeAs += $" at most {asked.MaxSize}";
+        return madeAs + PictureFormats.MarkOf(name);
     }
 
     /// <summary>The name a picture is kept by in a resource manager: its path, and what else it is read as.</summary>
@@ -119,7 +119,7 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
     public static Picture Made(byte[] bytes, string name, PictureUse use, PictureSampling sampling = PictureSampling.Smooth, PictureLimits limits = default)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        var decoded = Image.Image.Decode(bytes);
+        var decoded = PictureFormats.Decode(name, bytes);
         var plain = Picture.FromRgba(decoded.Width, decoded.Height, decoded.Pixels, sampling, linear: use != PictureUse.Colour).AtMost(limits.MaxSize);
         var (width, height) = (plain.Width, plain.Height);
         if (limits.Uncompressed || ((width | height) & (BlockSide - 1)) != 0 || Math.Min(width, height) < SmallestCompressed)
@@ -144,7 +144,7 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
 /// <summary>Reads a picture a scene or a script names by its id, as a colour.</summary>
 internal sealed class PictureLoader(PictureFiles pictures) : ResourceLoader<Picture, Picture>
 {
-    public override IReadOnlyList<string> Endings => PictureEndings.All;
+    public override IReadOnlyList<string> Endings => PictureFormats.Endings;
 
     public override bool Reloads(string part) => PictureFiles.TryParse(part, out _, out _);
 

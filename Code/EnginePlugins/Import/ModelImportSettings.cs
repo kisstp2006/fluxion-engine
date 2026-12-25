@@ -40,6 +40,10 @@ public sealed class ModelImportSettings
     /// <summary>Whether its meshes keep light from what is behind them.</summary>
     public bool CastShadow = true;
 
+    /// <summary>How many times as far as it stands at rest its animations reach: an animator that is culled off screen goes on while any
+    /// of that is on it. More for one that jumps or stretches far, less for one that stays in its place.</summary>
+    [Usual(1, 10)] public float CullMargin = ModelBounds3D.UsualCullMargin;
+
     /// <summary>The <c>.anim</c> file its root plays instead of its own animations; none for its own.</summary>
     [AssetFilter(".anim")] public string Animations = "";
 

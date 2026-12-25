@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Threading;
 using Fluxion.Image;
@@ -41,16 +42,19 @@ public sealed partial class Textures2D
         PixelsAhead? pixels = null;
         try
         {
-            var (width, height) = Image.Image.SizeOf(bytes);
+            // One the engine's library reads goes straight to where its pixels wait.
+            var decoded = PictureFormats.IsReadByLibrary(path) ? null : PictureFormats.Decode(path, bytes);
+            var (width, height) = decoded is null ? Image.Image.SizeOf(bytes) : (decoded.Width, decoded.Height);
             pixels = new PixelsAhead(this, path, width, height, ImportFile.Read<PictureImport>(_files, path));
             if (WaitingAhead.Bytes <= MostAheadBytes)
             {
                 using var decoder = new ImageDecoder();
-                decoder.DecodeInto(bytes, pixels.Rgba);
+                if (decoded is null) decoder.DecodeInto(bytes, pixels.Rgba);
+                else decoded.Pixels.CopyTo(pixels.Rgba);
                 return pixels;
             }
         }
-        catch (ImageException)
+        catch (Exception problem) when (problem is ImageException or IOException)
         {
         }
         pixels?.Dispose();

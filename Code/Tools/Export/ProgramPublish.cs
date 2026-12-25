@@ -115,7 +115,7 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         {
             using var files = new Core.Files.GameFiles(projectRoot, Path.Combine(workFolder, "user"));
             var made = Path.Combine(workFolder, IconName);
-            var bytes = IconFile.Of(Image.Image.Decode(files.ReadBytes(icon)));
+            var bytes = IconFile.Of(Core.Graphics.PictureFormats.Read(files, icon));
             // A file written again would have the program compiled again.
             if (!File.Exists(made) || !File.ReadAllBytes(made).AsSpan().SequenceEqual(bytes)) File.WriteAllBytes(made, bytes);
             return made;
