@@ -25,6 +25,7 @@ internal static class PluginFinder
         try
         {
             var card = PluginCard.Read(file) with { Place = place };
+            if (!place.Ours) card = card with { Rows = [.. card.Rows.Select(row => row.WithPlace())] };
             return new(place, file, card.Id, card, MissingFile(card));
         }
         catch (Exception error) when (error is PluginCardException or IOException or UnauthorizedAccessException)

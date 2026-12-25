@@ -114,7 +114,8 @@ public sealed partial class PluginHost
         using var timed = _options.Timed?.Invoke(row.Card.Id);
         Guard(scope, "making " + row.Card.Id, () =>
         {
-            var part = make();
+            object? part = null;
+            scope.Making(() => part = make());
             if (part is not null) scope.DisposeWithIt(part, madeForOthers);
             made = part;
         });

@@ -17,7 +17,8 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     private readonly List<(string Title, Task Work)> _jobs = [];
     private readonly CancellationTokenSource _stop = new();
     /// <summary>It takes no more work once it is going, but may still ask others for what it needs to let go of its things.</summary>
-    private bool _going, _closed;
+    private volatile bool _going;
+    private bool _closed;
 
     public string PluginId => card?.Id ?? "";
     public PluginCard? Card => card;
@@ -29,6 +30,21 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
 
     /// <summary>Cancelled when it goes.</summary>
     public CancellationToken Stopping => _stop.Token;
+
+    /// <summary>It is being started, or something of it is made: what it asks for now it keeps.</summary>
+    public bool IsMaking => _making > 0;
+    private int _making;
+
+    /// <summary>It is on its way out, or gone.</summary>
+    public bool IsGoing => _going;
+
+    /// <summary>Has something of it made, which keeps the services it asks for meanwhile.</summary>
+    public void Making(Action make)
+    {
+        _making++;
+        try { make(); }
+        finally { _making--; }
+    }
 
     /// <summary>The services it has made, by the ids of their rows.</summary>
     public Dictionary<string, object> Services { get; } = [];
@@ -52,10 +68,13 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
 
     public IDisposable Add(string kind, string id, object made)
     {
-        var row = new PluginRow(PluginId, new(kind, RowCard.FullId(PluginId, id), made.GetType().FullName!, new Dictionary<string, string>(), null, null));
+        var given = new RowCard(kind, RowCard.FullId(PluginId, id), made.GetType().FullName!, new Dictionary<string, string>(), null, null);
+        var row = new PluginRow(PluginId, card is { Place.Ours: false } ? given.WithPlace() : given);
         Host.Add(this, row, made);
         return Keep(() => host.Remove(this, row));
     }
+
+    public void WhenReady(Action act) => Host.DoLater(this, act);
 
     public Task Run(string title, Func<CancellationToken, Task> work)
     {
