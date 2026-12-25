@@ -23,26 +23,13 @@ public sealed partial class SceneRenderer3D
         var instanceCapacity = Math.Max((uint)instances, InstancesAtLeast);
         var itemCapacity = Math.Max(items, ItemsAtLeast);
         var clusterCapacity = (uint)Math.Clamp(Math.Max((long)meshlets * 2, instances), ClustersAtLeast, ClusterLimit);
-        if (instanceCapacity <= _instanceCapacity && itemCapacity <= _itemCapacity && clusterCapacity <= _clusterCapacity) return false;
-        _instanceCapacity = Math.Max(instanceCapacity, _instanceCapacity * 2);
-        _itemCapacity = Math.Max(itemCapacity, _itemCapacity * 2);
-        _clusterCapacity = Math.Min(Math.Max(clusterCapacity, _clusterCapacity * 2), ClusterLimit);
-        _vertexCapacity = (uint)Math.Min((long)_clusterCapacity * GpuConstants.MeshletVertexLimit, VertexLimit);
-        _indexCapacity = (uint)Math.Min((long)_clusterCapacity * GpuConstants.MeshletTriangleLimit * 3, IndexLimit);
-        _device.Release(ref _items);
-        _device.Release(ref _retests);
-        _device.Release(ref _clusters);
-        _device.Release(ref _clusterVertices);
-        _device.Release(ref _clusterIndices);
-        _items = _device.CreateBuffer(BufferKind.Storage, (nuint)_itemCapacity * RegionCount * WorkItemBytes, false, "3D work items");
-        _retests = _device.CreateBuffer(BufferKind.Storage, (nuint)_instanceCapacity * sizeof(uint), false, "3D retests");
-        _clusters = _device.CreateBuffer(BufferKind.Storage, (nuint)_clusterCapacity * ClusterBytes, false, "3D clusters");
+        var remade = _items.Hold(itemCapacity, MostItems) | _retests.Hold(instanceCapacity, int.MaxValue) | _clusters.Hold(clusterCapacity, ClusterLimit);
         if (Path == GeometryPath3D.Compute)
         {
-            _clusterVertices = _device.CreateBuffer(BufferKind.Vertex, (nuint)_vertexCapacity * ClusterVertexStride, false, "3D cluster vertices", BufferUsage.Storage);
-            _clusterIndices = _device.CreateBuffer(BufferKind.Index, (nuint)_indexCapacity * KindCount * sizeof(uint), false, "3D cluster indices", BufferUsage.Storage);
+            remade |= _clusterVertices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletVertexLimit, VertexLimit), VertexLimit);
+            remade |= _clusterIndices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletTriangleLimit * 3, IndexLimit), IndexLimit);
         }
-        return true;
+        return remade;
     }
 
     private void Resize(uint width, uint height, uint outWidth, uint outHeight)
@@ -180,12 +167,12 @@ public sealed partial class SceneRenderer3D
         _graph.Replace(_gSkinJobs, Scene.SkinJobs.Buffer);
         _graph.Replace(_gBoundsJobs, Scene.BoundsJobs.Buffer);
         _graph.Replace(_gBounds, Scene.Bounds.Buffer);
-        _graph.Replace(_gItems, _items);
-        _graph.Replace(_gRetests, _retests);
-        _graph.Replace(_gClusters, _clusters);
+        _graph.Replace(_gItems, _items.Buffer);
+        _graph.Replace(_gRetests, _retests.Buffer);
+        _graph.Replace(_gClusters, _clusters.Buffer);
         if (Path != GeometryPath3D.Compute) return;
-        _graph.Replace(_gClusterVertices, _clusterVertices);
-        _graph.Replace(_gClusterIndices, _clusterIndices);
+        _graph.Replace(_gClusterVertices, _clusterVertices.Buffer);
+        _graph.Replace(_gClusterIndices, _clusterIndices.Buffer);
     }
 
     /// <summary>The frame's passes, once: what each reads and writes, for the graph to order and put barriers between.</summary>
@@ -213,11 +200,11 @@ public sealed partial class SceneRenderer3D
         _gBounds = graph.Import(Scene.Bounds.Buffer, "bent bounds");
         _gCounters = graph.Import(_counters, "counters");
         _gArguments = graph.Import(_arguments, "arguments");
-        _gItems = graph.Import(_items, "work items");
-        _gRetests = graph.Import(_retests, "retests");
-        _gClusters = graph.Import(_clusters, "clusters");
+        _gItems = graph.Import(_items.Buffer, "work items");
+        _gRetests = graph.Import(_retests.Buffer, "retests");
+        _gClusters = graph.Import(_clusters.Buffer, "clusters");
         (_gClusterVertices, _gClusterIndices) = Path == GeometryPath3D.Compute
-            ? (graph.Import(_clusterVertices, "cluster vertices"), graph.Import(_clusterIndices, "cluster indices"))
+            ? (graph.Import(_clusterVertices.Buffer, "cluster vertices"), graph.Import(_clusterIndices.Buffer, "cluster indices"))
             : (GraphResource.None, GraphResource.None);
         _gChanged = graph.Import(Scene.Instances.Packed, "changed instances");
         _gTargets = graph.Import(Scene.Instances.Targets, "changed instances' slots");

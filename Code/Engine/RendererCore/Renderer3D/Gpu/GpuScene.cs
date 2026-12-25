@@ -101,15 +101,15 @@ internal sealed class GpuScene : IDisposable
     private const int SlotsPerChunk = 64;
     private int _maxSkinChunks, _maxBoundsChunks;
 
-    public GpuScene(Device device, GeometryPool pool, MaterialTable materials, ResourceManager resources)
+    public GpuScene(Device device, GeometryPool pool, MaterialTable materials, ResourceManager resources, BufferCopy3D copy)
     {
         (_pool, _materials, _resources) = (pool, materials, resources);
-        Instances = new(device, "3D instances", FirstInstances, scatters: true);
-        Bones = new(device, "3D bones", 1);
-        MorphWeights = new(device, "3D morph weights", 1);
-        SkinJobs = new(device, "3D skin jobs", 1);
-        BoundsJobs = new(device, "3D bounds jobs", 1);
-        Bounds = new(device, "3D bent bounds", 1);
+        Instances = new(device, "3D instances", FirstInstances, scatters: true, copy: copy);
+        Bones = new(device, "3D bones", 1, copy: copy);
+        MorphWeights = new(device, "3D morph weights", 1, copy: copy);
+        SkinJobs = new(device, "3D skin jobs", 1, copy: copy);
+        BoundsJobs = new(device, "3D bounds jobs", 1, copy: copy);
+        Bounds = new(device, "3D bent bounds", 1, copy: copy);
     }
 
     public GpuList<GpuInstance> Instances { get; }
@@ -613,6 +613,8 @@ internal sealed class GpuScene : IDisposable
                 MorphBase = mesh.MorphCount > 0 ? _pool.Meshes[entry.Index].MorphBase : GpuConstants.NoMorphs,
                 WeightBase = (uint)kept.WeightBase,
             });
+            _pool.Vertices.WrittenByPass(target, mesh.VertexCount);
+            Bounds.WrittenByPass(kept.BoundsBase, entry.MeshletCount);
             BoundsJobs.Add(new GpuBoundsJob
             {
                 BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet)), FirstMeshlet = (uint)entry.FirstMeshlet,

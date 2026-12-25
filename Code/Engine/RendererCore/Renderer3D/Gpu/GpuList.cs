@@ -4,13 +4,14 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>A list of <typeparamref name="T"/> kept on the CPU and in a GPU buffer, made again twice the size when the
-/// list outgrows it. What changed is written before the next frame: a few items each where it goes; in a list that
+/// <summary>A list of <typeparamref name="T"/> kept on the CPU and in a GPU buffer. Before the list outgrows the buffer a larger
+/// one is made beside the frames and filled by the GPU from it (<see cref="GrowingStore"/>), if there is what copies one; a list
+/// without has one made and filled at once. What changed is written before the next frame: a few items each where it goes; in a list that
 /// scatters, more handed over packed, with the slot of each, for a compute pass to put in place; else, or when most of
 /// the list changed, one span from the first changed to the last. What was added or given many at once is written in spans
 /// of its own, however far apart they are.</summary>
 internal sealed class GpuList<T>(Device device, string label, int capacity, BufferKind kind = BufferKind.Storage,
-                                 BufferUsage usage = BufferUsage.None, bool scatters = false) : IGivesRoom, IDisposable
+                                 BufferUsage usage = BufferUsage.None, bool scatters = false, BufferCopy3D? copy = null) : IGivesRoom, IDisposable
     where T : unmanaged
 {
     /// <summary>The most groups a dispatch has across, and the threads in one.</summary>
@@ -28,21 +29,36 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private static int MostScattered => MostGroups * GroupThreads * sizeof(uint) / Unsafe.SizeOf<T>();
     private const int PackedAtLeast = 256;
 
-    private T[] _items = new T[Math.Max(capacity, 1)];
-    private uint[] _stamps = new uint[Math.Max(capacity, 1)];
-    private int[] _changed = new int[Math.Max(capacity, 1)];
+    /// <summary>A buffer grows to such a part more than it holds, up to so many bytes at once.</summary>
+    private const int GrownPart = 2, MostGrownBytes = 64 << 20;
+    /// <summary>A buffer with less than such a part of its room free grows.</summary>
+    private const int FreePart = 8;
+
+    private readonly RoomThatGrows<T> _items = new(Math.Max(capacity, 1));
+    private readonly RoomThatGrows<uint> _stamps = new(Math.Max(capacity, 1));
+    private readonly RoomThatGrows<int> _changed = new(Math.Max(capacity, 1));
+    private readonly GrowingBuffer _buffer = new(device, copy, kind, usage, label, Unsafe.SizeOf<T>());
+    /// <summary>How many items the list was said to come to.</summary>
+    private int _expected;
+    /// <summary>The stamp of the frame the larger buffer was begun in: what the scatter pass put in place since is only in the one in use.</summary>
+    private uint _grownSince;
     private int _changedCount;
     private uint _stamp = 1;
     /// <summary>The spans to write, in the order they changed.</summary>
     private readonly List<(int From, int To)> _spans = [];
-    private int _gpuCapacity;
     private T[] _packed = [];
     private uint[] _targets = [];
     /// <summary>Room given back, from the start of the list to its end, no two pieces touching.</summary>
     private readonly List<(int At, int Count)> _free = [];
 
-    public GpuBuffer Buffer { get; private set; }
+    public GpuBuffer Buffer => _buffer.Buffer;
     public int Count { get; private set; }
+
+    /// <summary>Whether room asked for by <see cref="MakeRoom"/> is still on its way: what is added before is waited for in a frame.</summary>
+    public bool MakesRoom => _expected > _buffer.Room && _buffer.Coming > 0;
+
+    /// <summary>The room of a larger buffer on its way, or nought.</summary>
+    internal uint Coming => _buffer.Coming;
 
     /// <summary>In a list that scatters, the items handed over packed this frame, the slot of each, and how many.</summary>
     public GpuBuffer Packed { get; private set; }
@@ -50,7 +66,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     public int ScatteredCount { get; private set; }
     /// <summary>How many items the last upload wrote where they go.</summary>
     public int WrittenCount { get; private set; }
-    public Span<T> Items => _items.AsSpan(0, Count);
+    public Span<T> Items => _items.Slice(0, Count);
 
     public ref T this[int index] => ref _items[index];
 
@@ -59,7 +75,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     {
         var at = Count;
         Grow(Count + values.Length);
-        values.CopyTo(_items.AsSpan(at));
+        values.CopyTo(_items.Slice(at, values.Length));
         Count += values.Length;
         Changed(at, values.Length);
         return at;
@@ -90,9 +106,16 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         return at;
     }
 
-    /// <summary>Has the list and its buffer grow at once to hold <paramref name="count"/> more items, where they would
-    /// otherwise grow several times as those are added.</summary>
-    public void MakeRoom(int count) => Grow(Count + count);
+    /// <summary>Says that the list comes to hold <paramref name="count"/> more items, for the buffer to grow once to so many and not
+    /// several times as they are added.</summary>
+    public void MakeRoom(int count)
+    {
+        _expected = Math.Max(_expected, Count + count);
+        Grow(_expected);
+    }
+
+    /// <summary>Says that a pass of this frame writes these items, for a larger buffer on its way to have them too.</summary>
+    public void WrittenByPass(int from, int count) => _buffer.WrittenByPass(from, count);
 
     /// <summary>Room no longer used, for <see cref="Reserve"/> to give again.</summary>
     public void GiveBack(int at, int count)
@@ -126,8 +149,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     public void WriteThrough(int from, int count)
     {
         if (count <= 0) return;
-        if (Buffer.IsNone || from + count > _gpuCapacity) Changed(from, count);
-        else device.UpdateBuffer(Buffer, (nuint)(from * Unsafe.SizeOf<T>()), new ReadOnlySpan<T>(_items, from, count));
+        if (Buffer.IsNone || from + count > _buffer.Room) Changed(from, count);
+        else _buffer.Write<T>(from, _items.Slice(from, count));
     }
 
     public void Set(int index, in T value)
@@ -181,11 +204,42 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
 
     private void Grow(int needed)
     {
-        if (needed <= _items.Length) return;
-        var size = Math.Max(needed, _items.Length * 2);
-        Array.Resize(ref _items, size);
-        Array.Resize(ref _stamps, size);
-        Array.Resize(ref _changed, size);
+        _items.Grow(needed);
+        _stamps.Grow(needed);
+        _changed.Grow(needed);
+    }
+
+    /// <summary>The room a buffer of <paramref name="room"/> items is to have for so many: its own while enough of it is free.</summary>
+    private static int RoomFor(int wanted, int room)
+    {
+        var most = MostGrownBytes / Unsafe.SizeOf<T>();
+        return room - wanted < Math.Min(room / FreePart, most / 2) ? wanted + Math.Clamp(wanted / GrownPart, 1, most) : room;
+    }
+
+    /// <summary>Has the buffer hold the list, making it larger ahead of what comes; true when it is another.</summary>
+    private bool GrowBuffer()
+    {
+        var wanted = Math.Max(Count, _expected);
+        var room = _buffer.Room;
+        if (room == 0 || copy is null && Count > room)
+        {
+            _buffer.MakeAnew(RoomFor(wanted, Math.Max(capacity, 1)));
+            _spans.Clear();
+            _spans.Add((0, Count));
+            _changedCount = 0;
+            return true;
+        }
+        if (copy is null) return false;
+        if (wanted > _buffer.Coming && RoomFor(wanted, room) is var larger && larger > room)
+        {
+            _grownSince = _stamp;
+            _buffer.Grow((uint)larger);
+        }
+        if (!_buffer.Step((uint)Math.Min(Count, room), Count > room || SceneRenderer3D.Repeatable)) return false;
+        if (!scatters) return true;
+        for (var item = 0; item < Math.Min(Count, room); item++)
+            if (_stamps[item] >= _grownSince) Changed(item, 1);
+        return true;
     }
 
     /// <summary>Writes what changed to the GPU; true when a buffer was made again, and what binds it must take the new
@@ -193,16 +247,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     public bool Upload()
     {
         (ScatteredCount, WrittenCount) = (0, 0);
-        var remade = false;
-        if (Buffer.IsNone || Count > _gpuCapacity)
-        {
-            if (!Buffer.IsNone) device.Destroy(Buffer);
-            _gpuCapacity = Math.Max(_items.Length, 1);
-            Buffer = device.CreateBuffer(kind, (nuint)(_gpuCapacity * Unsafe.SizeOf<T>()), false, label, usage | BufferUsage.Storage);
-            _spans.Clear();
-            _spans.Add((0, Count));
-            (_changedCount, remade) = (0, true);
-        }
+        var remade = GrowBuffer();
         if (scatters && Packed.IsNone) remade |= MakePacked(PackedAtLeast);
         var alone = _changedCount <= WrittenAlone;
         if (!alone && (!scatters || _changedCount > Count / SpanPart || _changedCount > MostScattered))
@@ -221,8 +266,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         _changedCount = 0;
         if (++_stamp == 0)
         {
-            Array.Clear(_stamps);
-            _stamp = 1;
+            _stamps.Slice(0, _stamps.Length).Clear();
+            (_stamp, _grownSince) = (1, 0);
         }
         return remade;
     }
@@ -261,15 +306,19 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     {
         to = Math.Min(to, Count);
         if (from >= to) return;
-        device.UpdateBuffer(Buffer, (nuint)(from * Unsafe.SizeOf<T>()), new ReadOnlySpan<T>(_items, from, to - from));
+        _buffer.Write<T>(from, _items.Slice(from, to - from));
         WrittenCount += to - from;
     }
 
     public void Dispose()
     {
-        if (!Buffer.IsNone) device.Destroy(Buffer);
+        _buffer.Dispose();
+        _items.Dispose();
+        _stamps.Dispose();
+        _changed.Dispose();
+        Count = 0;
         if (!Packed.IsNone) device.Destroy(Packed);
         if (!Targets.IsNone) device.Destroy(Targets);
-        (Buffer, Packed, Targets) = (default, default, default);
+        (Packed, Targets) = (default, default);
     }
 }
