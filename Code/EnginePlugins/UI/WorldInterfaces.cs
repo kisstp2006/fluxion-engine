@@ -12,7 +12,7 @@ namespace Fluxion.Plugins.UI;
 
 /// <summary>Renders the interfaces of separate 2D worlds before the main view.</summary>
 internal sealed class WorldInterfaces(
-    GameApplication application, GraphicsDevice graphics, InterfaceRenderer renderer, InterfaceAssets assets, Func<SceneThemes> themes, IReadOnlyList<ControlKind> kinds) : IDisposable
+    GameApplication application, GraphicsDevice graphics, InterfaceRenderer renderer, InterfaceAssets assets, Func<SceneThemes> themes, List<ControlKind> kinds) : IDisposable
 {
     private sealed class Surface(Ui layout, ControlTree controls, Texture texture, uint width, uint height)
     {

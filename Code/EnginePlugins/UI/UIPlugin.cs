@@ -186,7 +186,7 @@ public sealed class UserInterface : GameService
     internal void Forget(GameWorld world) => _worldInterfaces?.Forget(world);
 
     private readonly List<ControlKind> _kinds = [];
-    internal IReadOnlyList<ControlKind> Kinds => _kinds;
+    internal List<ControlKind> Kinds => _kinds;
 
     /// <summary>Adds a kind of control for every world's interface, for as long as the program runs: called once, by the constructor of the
     /// service that has it. One whose component has the name of another's takes that one's place, as when its code was read again.</summary>
