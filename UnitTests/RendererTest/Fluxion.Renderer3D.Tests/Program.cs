@@ -14,7 +14,7 @@
 // decals alone; with "toon [backend] [part]", the toon surfaces alone, or one part of them; with "toonbench [backend]",
 // the toon passes timed alone; with "particlesbench [backend] [low]", 100 000 particles timed; with "mergebench [backend]", the grid as instances and merged; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
 // written beside it; with "fog [backend] [low] [part]", the fog alone, on the low-power GPU after "low", or one part of
-// it. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
+// it; with "xr [backend] [part]", a headset's eyes alone, or one part of them. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
 // its cost at 1080p. With "windowbench [hall|room]", whole frames in a window of their own. With "xrbench [backend]", both eyes through the simulated headset at the VR preset, timed in Sponza
 // and Bistro at a Quest 2's and a Quest 3's eye size. With "quick", every group on the first GPU of each backend along
 // its compute path alone; FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
@@ -139,6 +139,14 @@ if (mode == "fog")
         Fog.Run(gpu, files, path, run.Say, part);
     return;
 }
+if (mode == "xr")
+{
+    // A headset's two eyes alone, on the first GPU through Direct3D 12 or the backend named: all of it, or the one part named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    Xr.Run(gpu, files, GeometryPath3D.Compute, run.Say, args.Length > 2 ? args[2] : null);
+    return;
+}
 if (mode == "toon")
 {
     // Toon surfaces alone, on the first GPU through Direct3D 12 or the backend named, on each path it has.
@@ -205,6 +213,18 @@ if (mode == "windowbench")
 {
     // Whole frames in a window that does not wait for the screen: of a hall, of a room, or of the one named.
     WindowBench.Run(files, folder, args.Length > 1 ? args[1] : null);
+    return;
+}
+if (mode == "growbench")
+{
+    // What making and filling the renderer's growing stores costs, on the first GPU through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var part = args.Length > 2 ? args[2] : "stores";
+    if (part == "stores") GrowingBench.Stores(gpu, files);
+    if (part == "beside") GrowingBench.Beside(gpu, files);
+    if (part == "world") GrowingBench.World(gpu, files);
+    if (part == "fields") GrowingBench.Fields(gpu, files);
     return;
 }
 if (mode == "composebench")
@@ -549,7 +569,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "placing", "editor-view", "letting-go", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -644,6 +664,7 @@ foreach (var (name, _, open) in setups)
             run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
             run.Run("placing", place, "instances placed only where something changed, as if all of them were", () => Placing.Run(graphics, files, path, Check));
             run.Run("letting-go", place, "meshes and pictures let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
+            run.Run("growing", place, "stores that grow beside the frames", () => GrowingStores.Run(graphics, files, path, Check));
             run.Run("read-again", place, "a picture whose file changes while it is drawn", () => PicturesReadAgain.Run(graphics, files, path, Check));
             run.Run("readying", place, "a scene's meshes, materials and shaders taken in before it opens", () => Readying.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));

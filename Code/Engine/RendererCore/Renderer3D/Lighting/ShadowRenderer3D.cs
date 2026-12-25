@@ -69,7 +69,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     private const uint ItemLimit = 1 << 22, ClusterLimit = 1 << 21, VertexLimit = 1 << 23, IndexLimit = 1 << 25;
     /// <summary>Frames between asking the counters back: each ask costs the device a buffer and a submission, and what
     /// it tells (the depth seen, whether a list ran out, what was drawn) keeps on the GPU until read.</summary>
-    private const int HizShift = 3, MomentShift = 2, ReadBackEvery = 8;
+    private const int HizShift = ShadowAtlas3D.HizShift, MomentShift = ShadowAtlas3D.MomentShift, ReadBackEvery = 8;
     private const float CountedPerUnit = 256, SlopeBias = -1.5f;
     private const double GoldenTurn = 0.6180339887498949;
     private const uint SolidKind = 0, MaskedKind = 1;
@@ -90,8 +90,12 @@ internal sealed class ShadowRenderer3D : IDisposable
     private readonly Sampler _point, _compare;
     private readonly GpuBuffer _uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces;
     private GpuBuffer _items, _sorted, _clusters, _vertices, _indices, _moving;
-    private Texture _still, _live, _hizTexture, _momentTexture, _frameDepth;
-    private uint _itemCapacity, _clusterCapacity, _vertexCapacity, _indexCapacity, _movingWords, _hizLevels;
+    /// <summary>Its own, or the lender's.</summary>
+    private ShadowAtlas3D _atlas = null!;
+    /// <summary>The shadows the graph knows.</summary>
+    private Texture _liveInGraph;
+    private Texture _frameDepth;
+    private uint _itemCapacity, _clusterCapacity, _vertexCapacity, _indexCapacity, _movingWords;
     private readonly byte[] _uniformBytes = new byte[UniformBytes];
     private readonly float[] _shadowsBlock = new float[ShadowsBlockFloats];
     private readonly GpuShadowJob[] _jobList = new GpuShadowJob[MostJobs];
@@ -183,7 +187,8 @@ internal sealed class ShadowRenderer3D : IDisposable
     private void MakeOwn()
     {
         _owns = true;
-        MakeAtlas(SideWithoutShadows);
+        _atlas = new ShadowAtlas3D(_device, SideWithoutShadows);
+        _hizHolds = _momentsValid = false;
         MakeLists(ItemsAtFirst, ClustersAtFirst, VerticesAtFirst, IndicesAtFirst);
     }
 
@@ -192,7 +197,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     {
         var lender = _lender!;
         DestroyOwn();
-        (_still, _live, _hizTexture, _momentTexture, _hizLevels) = (lender._still, lender._live, lender._hizTexture, lender._momentTexture, lender._hizLevels);
+        _atlas = lender._atlas;
         (_items, _sorted, _clusters, _vertices, _indices) = (lender._items, lender._sorted, lender._clusters, lender._vertices, lender._indices);
     }
 
@@ -200,16 +205,8 @@ internal sealed class ShadowRenderer3D : IDisposable
     {
         if (!_owns) return;
         _owns = false;
-        DestroyAtlas();
+        _atlas.Dispose();
         DestroyLists();
-    }
-
-    private void DestroyAtlas()
-    {
-        _device.Release(ref _still);
-        _device.Release(ref _live);
-        _device.Release(ref _hizTexture);
-        _device.Release(ref _momentTexture);
     }
 
     private void DestroyLists()
@@ -240,8 +237,8 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>The nearest along the view the camera saw a surface, a frame or two ago, in metres; nought before it was
     /// measured.</summary>
     public float NearestSeen => _seenNearest;
-    public Texture Live => _live;
-    public Texture Moments => _momentTexture;
+    public Texture Live => _atlas.Live;
+    public Texture Moments => _atlas.Moments;
 
     private Pipeline Raster(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes)
     {
@@ -263,30 +260,6 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     /// <summary>The side of an atlas with no shadow in it yet.</summary>
     private const int SideWithoutShadows = 64;
-    /// <summary>The side the atlas is made at, <see cref="AtlasSide"/> once a light cast a shadow.</summary>
-    private int _madeSide;
-
-    private void MakeAtlas(int side)
-    {
-        _madeSide = side;
-        var atlas = new TextureDesc { Width = (uint)side, Height = (uint)side, Format = Format.Depth32Float, Usage = Usage.RenderTarget | Usage.Sampled };
-        _still = _device.CreateTexture(atlas, default, "3D still shadows");
-        _live = _device.CreateTexture(atlas, default, "3D shadows");
-        var coarse = (uint)side >> HizShift;
-        _hizLevels = (uint)System.Numerics.BitOperations.Log2(coarse) + 1;
-        _hizTexture = _device.CreateTexture(new TextureDesc
-        {
-            // The farthest of what stands still in the left half, the nearest in the right.
-            Width = coarse * 2, Height = coarse, MipLevels = _hizLevels, Format = Format.R32Float, Usage = Usage.Storage | Usage.Sampled,
-        }, default, "3D still shadows' coarse depth");
-        var moments = (uint)side >> MomentShift;
-        _momentTexture = _device.CreateTexture(new TextureDesc
-        {
-            Width = moments, Height = moments, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
-        }, default, "3D shadow moments");
-        _hizHolds = _momentsValid = false;
-    }
-
     private Texture MakeFrameDepth(uint width, uint height) => _device.CreateTexture(new TextureDesc
     {
         Width = width, Height = height, Format = Format.R32Float, Usage = Usage.Storage | Usage.Sampled,
@@ -321,19 +294,31 @@ internal sealed class ShadowRenderer3D : IDisposable
         _planner = new ShadowPlanner(side);
     }
 
-    private void RemakeAtlas()
+    /// <summary>Has the atlas made at its size beside the frames, before a light casts the first shadow; called until
+    /// <see cref="IsReadied"/>.</summary>
+    public void Prepare()
     {
-        DestroyAtlas();
-        MakeAtlas(_planner.AtlasSide);
+        if (!_owns) return;
+        _atlas.Ask(_planner.AtlasSide);
+        if (_atlas.Step(0, now: false)) TakeAtlas();
+    }
+
+    public bool IsReadied => !_owns || _atlas.Side == _planner.AtlasSide;
+
+    /// <summary>An atlas in place of another, with nothing drawn in it yet.</summary>
+    private void TakeAtlas()
+    {
+        _hizHolds = _momentsValid = false;
         if (_graph is not null) ReplaceAtlas(_graph);
     }
 
     private void ReplaceAtlas(RenderGraph graph)
     {
-        graph.Replace(_gStill, _still);
-        graph.Replace(_gLive, _live);
-        graph.Replace(_gHiz, _hizTexture);
-        graph.Replace(_gMoments, _momentTexture);
+        _liveInGraph = _atlas.Live;
+        graph.Replace(_gStill, _atlas.Still);
+        graph.Replace(_gLive, _atlas.Live);
+        graph.Replace(_gHiz, _atlas.Hiz);
+        graph.Replace(_gMoments, _atlas.Moments);
     }
 
     // --- The frame's plan ------------------------------------------------------
@@ -383,12 +368,14 @@ internal sealed class ShadowRenderer3D : IDisposable
             _warnedWithout = true;
             Log.Warning($"{_planner.LampsWithout} lamps in view got no shadow and light what is behind walls: MostShadowedLights is {MostShadowedLights}");
         }
+        // On its way as soon as a light would cast a shadow, wherever it is, and made at once where one falls in view first.
+        if (Active || !lights.ShadowRequests.IsEmpty) _atlas.Ask(_planner.AtlasSide);
+        if (_atlas.Step(0, now: Active || SceneRenderer3D.Repeatable)) TakeAtlas();
         if (!Active)
         {
             DrawNone();
             return;
         }
-        if (_madeSide != _planner.AtlasSide) RemakeAtlas();
         lights.MarkShadows();
         var views = _planner.Views;
         WriteShadowsBlock(views, camera, temporal, frame);
@@ -452,7 +439,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _planned++;
         TakeReadBack();
         var lender = _lender!;
-        if (_owns || _live != lender._live || _items != lender._items)
+        if (_owns || _liveInGraph != lender._atlas.Live || _items != lender._items)
         {
             TakeLent();
             if (_graph is not null)
@@ -550,7 +537,7 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     private void WriteRounds(GpuScene scene, int jobs)
     {
-        var hiz = new Vector4(_planner.AtlasSide >> HizShift, _planner.AtlasSide >> HizShift, _hizLevels, _hizHolds ? 1 : 0);
+        var hiz = new Vector4(_planner.AtlasSide >> HizShift, _planner.AtlasSide >> HizShift, _atlas.HizLevels, _hizHolds ? 1 : 0);
         for (uint round = 0; round < RoundCount; round++)
         {
             var block = Round(scene, round, hiz);
@@ -623,10 +610,11 @@ internal sealed class ShadowRenderer3D : IDisposable
     {
         _graph = graph;
         _inputs = inputs;
-        _gStill = graph.Import(_still, "still shadows");
-        _gLive = graph.Import(_live, "shadows");
-        _gHiz = graph.Import(_hizTexture, "still shadows' coarse depth", storage: true);
-        _gMoments = graph.Import(_momentTexture, "shadow moments", storage: true);
+        _liveInGraph = _atlas.Live;
+        _gStill = graph.Import(_atlas.Still, "still shadows");
+        _gLive = graph.Import(_atlas.Live, "shadows");
+        _gHiz = graph.Import(_atlas.Hiz, "still shadows' coarse depth", storage: true);
+        _gMoments = graph.Import(_atlas.Moments, "shadow moments", storage: true);
         _gFrameDepth = graph.Import(_frameDepth, "frame depth", storage: true);
         _gCounters = graph.Import(_counters, "shadow counters");
         _gArguments = graph.Import(_argumentBuffer, "shadow arguments");
@@ -715,7 +703,7 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     /// <summary>What reads the still casters' coarse depth, and the texture.</summary>
     public void CoarseReadBy(RenderGraph.PassBuilder pass) => pass.Reads(_gHiz);
-    public Texture Coarse => _hizTexture;
+    public Texture Coarse => _atlas.Hiz;
     /// <summary>The views as the shaders know them, without the atlas.</summary>
     public void BindViews(CommandList list) => list.SetUniformBuffer(ShadowsSlot, _uniforms, 0, ShadowsBlockBytes);
 
@@ -737,9 +725,9 @@ internal sealed class ShadowRenderer3D : IDisposable
     public void Bind(CommandList list)
     {
         BindViews(list);
-        list.SetTexture(10, _live, _compare);
-        list.SetTexture(11, _live, _point);
-        list.SetTexture(12, _momentTexture, _point);
+        list.SetTexture(10, _atlas.Live, _compare);
+        list.SetTexture(11, _atlas.Live, _point);
+        list.SetTexture(12, _atlas.Moments, _point);
         list.SetTexture(13, _frameDepth, _point);
     }
 
@@ -787,7 +775,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetStorageBuffer(4, _inputs.Geometry.Levels.Buffer);
         list.SetStorageBuffer(5, _jobs);
         list.SetStorageBuffer(6, _moving);
-        list.SetTexture(0, _hizTexture, _point);
+        list.SetTexture(0, _atlas.Hiz, _point);
         var count = round == 0 ? scene.Count : _casters.Moving.Count;
         var (across, down) = Groups(ThreadGroups.For((uint)count, GroupSize));
         list.Dispatch(across, down, (uint)(round == 0 ? _stillJobs : _moverJobs));
@@ -813,7 +801,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetStorageBuffer(4, _clusters);
         list.SetStorageBuffer(5, _inputs.Scene.Bounds.Buffer);
         list.SetStorageBuffer(6, _jobs);
-        list.SetTexture(0, _hizTexture, _point);
+        list.SetTexture(0, _atlas.Hiz, _point);
         list.DispatchIndirect(_argumentBuffer, Slot(round * 2));
     }
 
@@ -861,7 +849,7 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     private void RecordStill(CommandList list)
     {
-        list.BeginPass(AtlasPass(_still));
+        list.BeginPass(AtlasPass(_atlas.Still));
         list.SetPipeline(_clear);
         for (var at = 0; at < _clearCount; at++)
         {
@@ -875,9 +863,9 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     private void RecordLive(CommandList list)
     {
-        list.BeginPass(AtlasPass(_live));
+        list.BeginPass(AtlasPass(_atlas.Live));
         list.SetPipeline(_copy);
-        list.SetTexture(0, _still, _point);
+        list.SetTexture(0, _atlas.Still, _point);
         for (var at = 0; at < _copyCount; at++)
         {
             Place(list, _copyRects[at]);
@@ -915,7 +903,7 @@ internal sealed class ShadowRenderer3D : IDisposable
                 list.SetStorageBuffer(5, _counters);
                 list.SetStorageBuffer(6, _inputs.Scene.Bounds.Buffer);
                 list.SetStorageBuffer(7, _jobs);
-                list.SetTexture(0, _hizTexture, _point);
+                list.SetTexture(0, _atlas.Hiz, _point);
             }
             for (var job = first; job < first + count; job++)
             {
@@ -931,19 +919,19 @@ internal sealed class ShadowRenderer3D : IDisposable
     private void RecordHiz(CommandList list)
     {
         list.SetPipeline(_hiz);
-        list.SetTexture(0, _still, _point);
-        list.SetStorageTexture(0, _hizTexture, 0);
+        list.SetTexture(0, _atlas.Still, _point);
+        list.SetStorageTexture(0, _atlas.Hiz, 0);
         list.SetStorageBuffer(0, _hizPieces);
         var most = 1u;
         for (var at = 0; at < _hizCount; at++) most = Math.Max(most, (uint)Math.Max(_hizPieceList[at].Z, _hizPieceList[at].W));
         list.Dispatch(ThreadGroups.For(most, ImageGroup), ThreadGroups.For(most, ImageGroup), (uint)_hizCount);
         var side = (uint)_planner.AtlasSide >> HizShift;
-        for (uint level = 1; level < _hizLevels; level++)
+        for (uint level = 1; level < _atlas.HizLevels; level++)
         {
-            list.Barrier(_hizTexture, Access.Storage);
+            list.Barrier(_atlas.Hiz, Access.Storage);
             list.SetPipeline(_reduce);
-            list.SetStorageTexture(0, _hizTexture, level - 1);
-            list.SetStorageTexture(1, _hizTexture, level);
+            list.SetStorageTexture(0, _atlas.Hiz, level - 1);
+            list.SetStorageTexture(1, _atlas.Hiz, level);
             var size = Math.Max(side >> (int)level, 1);
             list.Dispatch(ThreadGroups.For(size * 2, ImageGroup), ThreadGroups.For(size, ImageGroup));
         }
@@ -952,8 +940,8 @@ internal sealed class ShadowRenderer3D : IDisposable
     private void RecordMoments(CommandList list)
     {
         list.SetPipeline(_moments);
-        list.SetTexture(0, _live, _point);
-        list.SetStorageTexture(0, _momentTexture, 0);
+        list.SetTexture(0, _atlas.Live, _point);
+        list.SetStorageTexture(0, _atlas.Moments, 0);
         list.SetStorageBuffer(0, _momentPieces);
         var most = 1u;
         for (var at = 0; at < _momentCount; at++)
