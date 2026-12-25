@@ -144,6 +144,18 @@ public sealed partial class SceneRenderer3D
     /// being the suns': an indoor game without a sun gives them all of it.</summary>
     public float LampShadowShare { get => _shadows.LampsShare; set => _shadows.LampsShare = Math.Clamp(value, 0, 1); }
 
+    /// <summary>The texels across a <see cref="ReflectionProbe3D"/>'s map of the light round it, a power of two from 32 to 256, and how many probes keep
+    /// theirs at most, the nearest: 64 and 160 take ten megabytes with the sky's, and twice as wide four times as much. Either said anew has
+    /// every probe captured again.</summary>
+    public int ReflectionProbeSize { get => (int)ProbesKept.Side; set => ProbesKept.Resize((uint)Math.Max(value, 0), ProbesKept.Most); }
+    public int MostReflectionProbes { get => (int)ProbesKept.Most; set => ProbesKept.Resize(ProbesKept.Side, (uint)Math.Max(value, 0)); }
+
+    /// <summary>How many of a realtime probe's six faces are drawn a frame, from 1 to 6: more follow what moves sooner, each a picture of the world
+    /// to draw.</summary>
+    public int ProbeFacesPerFrame { get => ProbesKept.FacesAFrame; set => ProbesKept.FacesAFrame = Math.Clamp(value, 1, (int)ProbeRenderer3D.FaceCount); }
+
+    private ProbeRenderer3D ProbesKept => _probes ?? _owner!.ProbesKept;
+
     /// <summary>The texels across a sheet of the decals on characters, of which each has one for every material they fall on, three megabytes at
     /// 512 and four times as much at twice the side. A power of two from 64 to 4096. Set before the first decal is laid on a character: the
     /// sheets there are keep their size.</summary>

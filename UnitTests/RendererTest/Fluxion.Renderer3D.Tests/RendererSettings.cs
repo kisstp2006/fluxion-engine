@@ -62,7 +62,10 @@ static class RendererSettings
             "screen_light_steps": 6,
             "reflection_steps": 40,
             "subsurface_samples": 24,
-            "sky_steps": 20
+            "sky_steps": 20,
+            "reflection_probe_size": 128,
+            "most_reflection_probes": 40,
+            "probe_faces_per_frame": 2
           }
         }
         """;
@@ -112,7 +115,7 @@ static class RendererSettings
     {
         using var stage = new Stage(graphics, files, path);
         var renderer = stage.Renderer;
-        check(renderer.Preset == QualityPreset3D.Default && renderer is { PresetName: null, Quality: null, FsrSharpness: 0.2f, PictureLayerSize: 256, LampShadowShare: 0.5f, CharacterDecalSize: 512, TextureBudget: 0 },
+        check(renderer.Preset == QualityPreset3D.Default && renderer is { PresetName: null, Quality: null, FsrSharpness: 0.2f, PictureLayerSize: 256, LampShadowShare: 0.5f, CharacterDecalSize: 512, ReflectionProbeSize: 64, MostReflectionProbes: 160, ProbeFacesPerFrame: 1, TextureBudget: 0 },
               $"{path}: a renderer starts as it always did ({renderer.Preset})");
         using (var nothing = ProjectFile.FromText("""{ "fluxion_project": 2 }"""))
         {
@@ -130,7 +133,7 @@ static class RendererSettings
         };
         check(renderer.Preset == expected && renderer.PresetName == "handheld" && renderer.Quality is null, $"{path}: the project's preset is used and its other settings over it ({renderer.Preset})");
         check(renderer is { Antialiasing: Antialiasing3D.Fsr, FsrSharpness: 0.7f, PaperWhite: 150, Peak: 600, GeometryBudget: 100_000_000, GeometryPerFrame: 3_000_000,
-                            TextureBudget: 200_000_000, TexturePerFrame: 4_000_000, PictureLayerSize: 512, LampShadowShare: 0.8f, CharacterDecalSize: 1024, ShadowAtlasSize: 1024 }, $"{path}: and what no preset holds");
+                            TextureBudget: 200_000_000, TexturePerFrame: 4_000_000, PictureLayerSize: 512, LampShadowShare: 0.8f, CharacterDecalSize: 1024, ReflectionProbeSize: 128, MostReflectionProbes: 40, ProbeFacesPerFrame: 2, ShadowAtlasSize: 1024 }, $"{path}: and what no preset holds");
         check(renderer.Presets["plainer"] == QualityPreset3D.Of(Quality3D.Medium) with { RenderScale = 0.5f, MostShadowedLights = 5, ContactShadows = false },
               $"{path}: a preset of the project's may begin with another of its own");
         renderer.Use("plainer");

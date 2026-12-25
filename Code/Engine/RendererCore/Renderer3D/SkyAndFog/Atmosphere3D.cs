@@ -131,7 +131,7 @@ internal static class MoonDisc
 [StructLayout(LayoutKind.Sequential)]
 internal struct SkyBlock
 {
-    public const int Size = 336;
+    public const int Size = 352;
 
     /// <summary>The planet's radius, the air's top, the camera's distance from the planet's middle and how far aerial
     /// perspective reaches, in kilometres.</summary>
@@ -156,6 +156,8 @@ internal struct SkyBlock
     public Vector4 CloudLayer, CloudWind, CloudMarch;
     /// <summary>What the clouds throw on of each colour of the light.</summary>
     public Vector4 CloudColour;
+    /// <summary>The sky's atlas's height in texels, the side of a probe's block in it, and how many probes a row has.</summary>
+    public Vector4 ProbeLayout;
     /// <summary>The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is
     /// up the world's y axis, in metres.</summary>
     public Vector4 Clock;

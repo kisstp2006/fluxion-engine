@@ -65,7 +65,7 @@ void aerial_perspective(vec2 uv, float kilometres) {
     float low = clamp(floor(between), 0.0, aerial_slices - 1.0);
     float high = min(low + 1.0, aerial_slices - 1.0);
     float across = clamp(between - low, 0.0, 1.0);
-    vec2 atlas_size = vec2(atlas_width, atlas_height);
+    vec2 atlas_size = vec2(atlas_width, sky_probe_layout.x);
     float top = float(sky_aerial_top);
     vec4 first = sample_level(sky_atlas, (vec2(aerial_origin_x + low * aerial_side, top) + inside) / atlas_size, 0.0);
     vec4 second = sample_level(sky_atlas, (vec2(aerial_origin_x + high * aerial_side, top) + inside) / atlas_size, 0.0);

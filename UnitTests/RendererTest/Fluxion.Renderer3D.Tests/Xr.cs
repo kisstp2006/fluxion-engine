@@ -428,6 +428,12 @@ static class Xr
             if (update is { } given) stage.World.Spawn(Transform3D.At(Vector3.Zero), new ReflectionProbe3D { Extents = ProbeHalf, Update = given, BlendDistance = 0 });
             using var eyes = new Eyes(graphics.Device);
             Draw(stage, eyes, AgreeingFrames, out _, out _);
+            if (!shared)
+            {
+                // Another size takes the place of what both eyes read, while they are drawn.
+                (stage.Renderer.ReflectionProbeSize, stage.Renderer.MostReflectionProbes) = (128, 20);
+                Draw(stage, eyes, AgreeingFrames, out _, out _);
+            }
             var (left, right) = (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
             var (leftAt, rightAt) = (RedMiddle(left, EyeSide), RedMiddle(right, EyeSide));
             var what = $"{path}, a probe captured {update?.ToString() ?? "never"}, shadows {(shared ? "shared" : "of each eye")}";

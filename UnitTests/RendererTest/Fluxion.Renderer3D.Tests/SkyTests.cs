@@ -438,10 +438,10 @@ static class SkyTests
             using var stage = Room(graphics, files, path, _ => [RoomProbe()], out _);
             stage.DrawInto(texture, 4, 1);
             var strip = Read(stage, stage.Renderer.Probes!.Strip);
-            var stripWidth = (int)(ProbeRenderer3D.FaceSide * 6);
+            var stripWidth = (int)(ProbeRenderer3D.UsualSide * 2 * 6);
             for (var face = 0; face < 6; face++)
             {
-                var (x, y) = ((int)ProbeRenderer3D.FaceSide * face + 64, 64);
+                var (x, y) = ((int)ProbeRenderer3D.UsualSide * 2 * face + 64, 64);
                 var at = (y * stripWidth + x) * 4;
                 Console.WriteLine($"face {face}: {strip[at]:0.0} {strip[at + 1]:0.0} {strip[at + 2]:0.0} {strip[at + 3]:0.0}");
             }
@@ -468,6 +468,44 @@ static class SkyTests
         var with = Seen(One, 8, "once");
         check(Limit.Above(Greenness(with.Top), 2.5f) && Limit.Below(Greenness(without.Top), 1.5f),
             $"{what}: a probe shows the room in the mirror ball where the sky stood in ({Greenness(without.Top):0.0} green without it, {Greenness(with.Top):0.0} with)");
+
+        // A larger map shows a sharper picture: the patch's edge in the mirror ball is steeper; and a map's size and the probes' number change
+        // while the game runs, which takes every probe's light anew.
+        using (var stage = Room(graphics, files, path, One, out _))
+        {
+            var renderer = stage.Renderer;
+            // The ball fills the picture: a texel of its map is many pixels wide.
+            stage.Camera.Get<Camera3D>().Value.FieldOfView = 0.2f;
+            float Steepest(string name)
+            {
+                var picture = stage.DrawInto(texture, 12, 1);
+                SkyCycles.Save(picture, graphics.Width, graphics.Height, 0.6f, Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-probes-{name}.png"));
+                var (from, to) = (stage.PixelOf(BallPlace - new Vector3(0, 0, 0.4f * BallRadius)), stage.PixelOf(BallPlace + new Vector3(0, 0, 0.4f * BallRadius)));
+                var steepest = 0f;
+                for (var x = Math.Min(from.X, to.X); x < Math.Max(from.X, to.X); x++)
+                {
+                    var at = (int)(from.Y * graphics.Width + x) * 4;
+                    steepest = MathF.Max(steepest, MathF.Abs(picture[at + 4] - picture[at]));
+                }
+                return steepest;
+            }
+            var usual = Steepest("side-64");
+            renderer.ReflectionProbeSize = 256;
+            var sharp = Steepest("side-256");
+            check(renderer.ReflectionProbeSize == 256 && Limit.Above(sharp / usual, 1.5f),
+                $"{what}: a reflection probe four times as wide shows an edge sharper ({usual:0.000} a pixel at its steepest, {sharp:0.000} with 256 texels)");
+            renderer.ReflectionProbeSize = 32;
+            renderer.MostReflectionProbes = 3;
+            var coarse = Steepest("side-32");
+            check(renderer.MostReflectionProbes == 3 && Limit.Below(coarse / usual, 1) && coarse > 0, $"{what}: one half as wide shows it softer ({coarse:0.000})");
+            (renderer.ReflectionProbeSize, renderer.MostReflectionProbes) = (64, 160);
+            var again = Steepest("side-64-again");
+            check(MathF.Abs(again / usual - 1) < 0.02f, $"{what}: and the usual size gives the usual picture again ({again:0.000})");
+            renderer.ReflectionProbeSize = 200;
+            renderer.MostReflectionProbes = 100_000;
+            check(renderer.ReflectionProbeSize == 256 && renderer.MostReflectionProbes == SkyRenderer3D.MostProbes(256),
+                $"{what}: a size between two powers of two is the larger, and there are as many probes as the atlas holds ({renderer.MostReflectionProbes})");
+        }
 
         // The ball's middle mirrors the patch on the wall behind the camera, where the reflection is bent to the box.
         var bent = Seen(One, 8, "bent");
