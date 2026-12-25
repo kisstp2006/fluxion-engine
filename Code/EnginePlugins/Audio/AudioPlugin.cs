@@ -131,10 +131,14 @@ public struct AudioPlayer
 [Component(Name = "AudioSpatial2D", SnakeCaseFields = true)]
 public struct AudioSpatial2D
 {
+    internal const float LeastSideReach = 0.01f;
+
     /// <summary>Past this far from the listener it is not heard at all.</summary>
     public float MaxDistance = 2000;
     /// <summary>How it falls off: 1 evenly with the distance, more sooner, less later.</summary>
     public float Attenuation = 1;
+    /// <summary>The part of <see cref="MaxDistance"/> to a side at which it is panned all the way there.</summary>
+    [Range(LeastSideReach, 1)] public float SideReach = 0.5f;
     /// <summary>How far to the side it is panned, from none to all the way.</summary>
     [Range(0, 1)] public float Panning = 1;
 
@@ -514,7 +518,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         float dx = at.X - listener.X, dy = at.Y - listener.Y;
         var near = Math.Clamp(1 - MathF.Sqrt(dx * dx + dy * dy) / reach, 0, 1);
         gain *= MathF.Pow(near, MathF.Max(spatial.Attenuation, 0.01f));
-        var pan = Math.Clamp(dx / (reach * 0.5f), -1, 1) * Math.Clamp(spatial.Panning, 0, 1);
+        var pan = Math.Clamp(dx / (reach * MathF.Max(spatial.SideReach, AudioSpatial2D.LeastSideReach)), -1, 1) * Math.Clamp(spatial.Panning, 0, 1);
         return (gain, pan);
     }
 }
