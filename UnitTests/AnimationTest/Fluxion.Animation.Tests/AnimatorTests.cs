@@ -566,6 +566,17 @@ internal static class AnimatorTests
         for (; steps < 4 && it.Animator.CurrentState().NormalizedTime == before; steps++) it.World.Step();
         Check(steps > 1, "far away, it is not updated every frame");
         Near(before + steps * 0.25f, it.Animator.CurrentState().NormalizedTime, "and catches up when it is");
+        // What hangs from something far off is as far as that.
+        var here = it.Animator.Entity.Get<Transform2D>().Value.Position;
+        var far = it.World.Spawn(Transform2D.At(1000, 0));
+        it.Animator.Entity.SetParent(far);
+        animators.Viewer = new Vector3(here + new Vector2(1000, 0), 0);
+        for (var step = 0; step < 2; step++)
+        {
+            before = it.Animator.CurrentState().NormalizedTime;
+            it.World.Step();
+            Near(before + 0.25f, it.Animator.CurrentState().NormalizedTime, "seen from beside it, one that hangs from another is updated every frame");
+        }
         animators.Viewer = null;
     }
 

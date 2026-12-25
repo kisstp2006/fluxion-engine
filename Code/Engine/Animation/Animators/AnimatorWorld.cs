@@ -7,6 +7,7 @@ using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Renderer2D;
 
 namespace Fluxion.Animation.Animators;
 
@@ -24,7 +25,6 @@ public sealed class AnimatorWorld : WorldModule
     private const int QuarterRate = 4;
     internal const float UsualFullRateDistance = 20, UsualHalfRateDistance = 40;
     private const string VelocityProperty = "CharacterBody3D.velocity";
-    private const string FlatPlaceProperty = "Transform2D.x,y";
 
     private enum Turn : byte { Skipped, Owed, Stepped, Posed }
 
@@ -36,13 +36,12 @@ public sealed class AnimatorWorld : WorldModule
     private readonly StepWork _work;
     private SkeletonPoses _poses = null!;
     private Transforms3D _transforms = null!;
+    private Transforms2D _transforms2D = null!;
     private AvatarBones _bones = null!;
     private ushort _animatorId;
     private int _frame;
     private PropertyField? _velocity;
     private bool _velocityLooked;
-    private PropertyField? _flatPlace;
-    private bool _flatPlaceLooked;
 
     public AnimatorWorld() => _work = new StepWork(this);
 
@@ -65,6 +64,7 @@ public sealed class AnimatorWorld : WorldModule
     {
         _poses = World.ModuleOrAdd<SkeletonPoses>();
         _transforms = World.ModuleOrAdd<Transforms3D>();
+        _transforms2D = World.ModuleOrAdd<Transforms2D>();
         _bones = new AvatarBones(World, World.ModuleOrAdd<AvatarWorld>(), _transforms, _poses);
         _animatorId = World.Entities.Id<Animator>();
     }
@@ -134,7 +134,7 @@ public sealed class AnimatorWorld : WorldModule
         return (_frame + instance.Slot) % rate == 0 ? Turn.Posed : Turn.Owed;
     }
 
-    /// <summary>Where an entity is: in the world for a 3D one, on its parent for a 2D one, at a depth of nought.</summary>
+    /// <summary>Where an entity is in the world, a 2D one at a depth of nought.</summary>
     private bool TryPlace(EntityId entity, out Vector3 place)
     {
         if (_transforms.TryWorldTransform(entity, out var placed))
@@ -142,15 +142,9 @@ public sealed class AnimatorWorld : WorldModule
             place = placed.Position;
             return true;
         }
-        if (!_flatPlaceLooked)
-        {
-            _flatPlaceLooked = true;
-            _flatPlace = PropertyField.Resolve(FlatPlaceProperty);
-        }
-        place = default;
-        if (_flatPlace == null || !_flatPlace.TryRead(World.Entities, entity, out var flat) || flat.Kind != ValueKind.Vector2) return false;
-        place = new Vector3(flat.Vector2, 0);
-        return true;
+        var found = _transforms2D.TryWorldTransform(entity, out var flat);
+        place = new Vector3(flat.Position, 0);
+        return found;
     }
 
     private AnimatorInstance? InstanceFor(EntityId entity, ref Animator animator)
