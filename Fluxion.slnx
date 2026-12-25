@@ -9,6 +9,7 @@
   <Folder Name="/EnginePlugins/">
     <Project Path="Code/EnginePlugins/Audio/Fluxion.Sound.csproj" />
     <Project Path="Code/EnginePlugins/DebugDraw/Fluxion.DebugDrawing.csproj" />
+    <Project Path="Code/EnginePlugins/Graphs/Fluxion.GraphsPlugin.csproj" />
     <Project Path="Code/EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
     <Project Path="Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
     <Project Path="Code/EnginePlugins/Navigation/Fluxion.Navigation.csproj" />
