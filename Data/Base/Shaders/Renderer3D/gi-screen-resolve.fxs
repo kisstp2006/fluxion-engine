@@ -19,7 +19,7 @@ image2d rgba16f gi_atlas_out : 0;
 readonly buffer vec4 reflection_rays : 0;
 
 // How much of the frame before a texel with a whole history keeps: of the light from nearby; of a mirror's reflections; and of
-// a rough surface's, once the view has held still for so many frames.
+// a rough surface's, once neither the view nor what is lit in it changed for so many frames.
 const float light_kept = 0.9;
 const float reflections_kept = 0.85;
 const float rough_kept = 0.95;
@@ -157,7 +157,7 @@ compute(8, 8) {
                 if (held > 0.05) {
                     float kept = min(held * 1.5, 1.0);
                     light_then = light_then / held;
-                    float settled = spread * clamp(temporal.x / still_frames, 0.0, 1.0);
+                    float settled = spread * clamp(clock.y / still_frames, 0.0, 1.0);
                     reflection_then = reflection_then / held;
                     vec4 kept_within = clamp(reflection_then, least - vec4(0.02), most + vec4(0.02));
                     reflection_then = mix(kept_within, reflection_then, settled * rough_beyond);
