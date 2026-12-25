@@ -94,9 +94,20 @@ public static class PluginCalls
         own?.Throw();
     }
 
+    /// <summary>Puts a fault that was caught, and is shown where it happened, among the problems of the plugin in whose code it was thrown.</summary>
+    /// <returns>False where none of a plugin's code was on the way.</returns>
+    public static bool Note(Exception fault, string doing)
+    {
+        if (CodeIn(fault) is not { Host: { } host } code) return false;
+        host.Blame(code.Name!, doing, fault);
+        return true;
+    }
+
     /// <summary>The id of the plugin in whose code something was thrown; null where none of a plugin's code was on the way.</summary>
-    public static string? PluginIn(Exception fault) =>
-        new StackTrace(fault).GetFrames().Select(frame => frame.GetMethod()?.Module.Assembly).Select(CodeOf).FirstOrDefault(code => code is not null)?.Name;
+    public static string? PluginIn(Exception fault) => CodeIn(fault)?.Name;
+
+    private static PluginCode? CodeIn(Exception fault) =>
+        new StackTrace(fault).GetFrames().Select(frame => frame.GetMethod()?.Module.Assembly).Select(CodeOf).FirstOrDefault(code => code is not null);
 
     /// <summary>The id of the plugin that an object or a delegate is of; null for one of the program's.</summary>
     public static string? PluginOf(object thing) => CodeOf(AssemblyOf(thing))?.Name;

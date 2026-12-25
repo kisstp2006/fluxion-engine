@@ -23,6 +23,7 @@ static class CallTests
         Places(check);
         Thrown(check);
         Told(check);
+        Noted(check);
         WhenReady(check);
     }
 
@@ -71,6 +72,21 @@ static class CallTests
         check.That(PluginCalls.IsGone(made), "and is gone with it");
         host.SwitchOn("acme.giver");
         check.That(PluginCalls.IsGone(made) && !PluginCalls.IsGone(host.Context.Make<Panel>(row)!), "also once the plugin is on again, which makes a new one");
+    }
+
+    /// <summary>What was caught by whoever called stands among the problems of the plugin that threw it.</summary>
+    private static void Noted(Checks check)
+    {
+        var folder = Folder();
+        Toys.Plugin("Burst", """
+            [EditorPlugin("acme.burst")] public sealed class Plugin : EditorPlugin { }
+            [Panel("burst")] public sealed class Burst : Panel { public override string Draw() => throw new InvalidOperationException("it burst"); }
+            """, folder);
+        using var host = Start(folder);
+        try { Draw(host, "acme.burst.burst"); }
+        catch (InvalidOperationException fault) { check.That(PluginCalls.Note(fault, "drawing"), "it is of a plugin"); }
+        check.Same(string.Join("; ", host.Problems.Select(problem => $"{problem.PluginId}, {problem.Doing}: {problem.Fault.Message}")), "acme.burst, drawing: it burst", "a fault that was caught");
+        check.That(!PluginCalls.Note(new InvalidOperationException("own"), "drawing") && host.Problems.Count == 1, "one of the program has no plugin");
     }
 
     private sealed class Other : ISelection { public string Name => "other"; }
