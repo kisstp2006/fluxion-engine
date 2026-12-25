@@ -39,6 +39,12 @@ public sealed class SceneJournal : IDisposable
     /// and the person should be told.</summary>
     public IOException? Fault { get; private set; }
 
+    /// <summary>Whether all it needs to give the work back is on the disk: the text it began with, and every step since.</summary>
+    public bool IsWhole
+    {
+        get { lock (_gate) return _isOpen && _waiting.Count == 0 && Fault is null; }
+    }
+
     /// <summary>Begins to write down the steps of a scene. After a save the journal is closed and another begun.</summary>
     public static SceneJournal Begin(string folder, SceneFile file)
     {
@@ -147,6 +153,19 @@ public sealed class SceneJournal : IDisposable
         if (lines.Skip(1).Select(PlaceIn).OfType<string>().LastOrDefault() is { } moved) file.MovedTo(moved);
         foreach (var line in lines.Skip(1).Where(line => PlaceIn(line) is null).SkipLast(withoutLast ? 1 : 0)) Replay(file, JsonSerializer.Deserialize(line, JournalJson.Default.JournalStep)!);
         return file;
+    }
+
+    /// <summary>Notes behind the last whole line of a journal that no program holds where the scene's file is by now.</summary>
+    internal static void NoteMove(string path, string movedTo)
+    {
+        // Behind a damaged line nothing is read, and what is there may be of worth to somebody.
+        if (Lines(path) is not var (lines, isDamaged) || isDamaged || lines.Count == 0) return;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+        var end = lines.Sum(line => (long)LineOf(line).Length);
+        stream.SetLength(end);
+        stream.Position = end;
+        stream.Write(LineOf(JsonSerializer.SerializeToUtf8Bytes(new JournalMove(Path.GetFullPath(movedTo)), JournalJson.Default.JournalMove)));
+        stream.Flush(flushToDisk: true);
     }
 
     internal static void Delete(string path)
@@ -283,6 +302,9 @@ public sealed record LostWork(string Journal, string ScenePath, int Steps, DateT
     public SceneFile Restore(bool withoutLast = false) => SceneJournal.Restore(Journal, withoutLast);
 
     public void Discard() => SceneJournal.Delete(Journal);
+
+    /// <summary>The scene's file is at another path by now, where this work is to be found with it.</summary>
+    public void MovedTo(string path) => SceneJournal.NoteMove(Journal, path);
 }
 
 /// <summary>A journal's first line: the scene's path, the hash of the text beside the journal, and that of the scene's
