@@ -74,6 +74,13 @@ internal sealed partial class ControlTree
             if (ui.TextSubmitted(id)) entity.Send(new LineEdit.Submitted());
         }
 
+        if (KindOf(entity) is { TakesInput: true } kind && !kind.Disabled(entity))
+        {
+            var pointer = ui.BoxOf(id, out var place) && place is { Width: > 0, Height: > 0 }
+                ? (ui.PointerState().Position - new Vector2(place.X, place.Y)) / new Vector2(place.Width, place.Height) : default;
+            kind.HearOn(new ControlInput(ui, entity, clicked, held, wasHeld, focused, pointer));
+        }
+
         if (entity.TryGet<TabContainer>(out var tabs) && _tabCounts.TryGetValue(entity.Id, out var count))
         {
             Span<byte> tabId = stackalloc byte[TabIdLength];
@@ -174,6 +181,10 @@ internal sealed partial class ControlTree
     private SceneThemes.Style PartStyle(Entity entity, string theme, string part, byte state, bool focused = false) =>
         _themes is not null && _themes.ActiveFor(theme) ? _themes.Resolve(theme, part,
             _text.Get(entity.Id, ControlTexts.Member.Variation), state, focused) : default;
+
+    /// <summary>The background that the theme gives a part of a plugin's own kind of control; null for none.</summary>
+    internal Fluxion.Core.Graphics.Color? PartColor(Entity entity, string theme, string part, byte state) =>
+        PartStyle(entity, theme, part, state).Background is { } color ? new(color.R, color.G, color.B, color.A) : null;
 
     private unsafe void DrawBar(Ui ui, float min, float max, float value, bool vertical, bool caption, TextStyle style, SceneThemes.Style fill)
     {
