@@ -273,7 +273,7 @@ static class JournalTests
         using (SceneJournal.Begin(folder, file))
         {
             using var edit = file.Edit("another ball");
-            edit.Delete(new(Ball));
+            edit.Delete(new Guid(Ball));
             edit.Add($$"""{ "uuid": "{{Ball}}", "name": "Other" }""", null, null);
             edit.Commit();
         }
