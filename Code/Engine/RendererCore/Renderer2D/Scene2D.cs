@@ -54,11 +54,10 @@ public sealed class Scene2D : WorldModule
             middle = found ? lens.Target(placed) : default;
             return found;
         };
-        seen.Places = (EntityId entity, out Vector2 position, out float rotation, out Vector2 scale) =>
+        seen.Shown = () =>
         {
-            var found = _transforms.TryWorldTransform(entity, out var placed);
-            (position, rotation, scale) = (new(placed.X, placed.Y), placed.Rotation, new(placed.ScaleX, placed.ScaleY));
-            return found;
+            var view = View;
+            return new(view.X, view.Y);
         };
     }
 
