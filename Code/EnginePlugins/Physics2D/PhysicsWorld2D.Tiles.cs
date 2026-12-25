@@ -47,7 +47,7 @@ public sealed partial class PhysicsWorld2D
                 if (Unsafe.IsNullRef(ref held)) continue;
                 ref var local = ref _entities.Find<Transform2D>(map, _transformId);
                 if (Unsafe.IsNullRef(ref local) || !TryPlace(map, local, out var at)) continue;
-                var tiles = _scene.Library?.Resources.Get(held.TileSet);
+                var tiles = Drawings?.Resources.Get(held.TileSet);
                 var settings = new TileSettings(held.TileSet, tiles?.Revision ?? 0, held.CollisionLayer, held.CollisionMask, held.Friction, held.Bounce);
                 foreach (var chunk in maps.ChunksOf(map))
                 {
