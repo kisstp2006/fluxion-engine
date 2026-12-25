@@ -46,6 +46,7 @@ static class Shadows
         Moving(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
         SeenClose(graphics, files, path, check);
+        FittedAfterTheFirst(graphics, files, path, check);
         ComeIntoView(graphics, files, path, check);
         CutOut(graphics, files, path, check);
         foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Hard]) RoundBall(graphics, files, path, check, filter);
@@ -625,6 +626,26 @@ static class Shadows
             most = MathF.Max(most, At(stage, picture, SunTarget));
         }
         check(Limit.AtMost(most, open * Shadowed), $"{path}, a board taken from before the camera: what is behind it is in shadow from the first frame on ({most / open:P0} let through at most)");
+    }
+
+    /// <summary>A sun that was there from the first frame on, of which nobody knew yet how far the camera sees, has shadows as sharp as one
+    /// that comes once that is known: also where the camera sees nearly as far as the sun shadows.</summary>
+    private static void FittedAfterTheFirst(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000, wall = 15.5f, nearer = 8, reach = 25;
+        using var stage = Lit(graphics, files, path, new Vector3(0, 0, wall), Vector3.Zero, lux * Grey / MathF.PI);
+        Box(stage, new Vector3(40, 40, 0.1f), Vector3.Zero, "wall");
+        Box(stage, Vector3.One, new Vector3(0, 0, wall - nearer));
+        var way = Vector3.Normalize(new Vector3(-1, -1, -1));
+        var shadow = new Shadow3D { Cascades = 2, MaxDistance = reach };
+        Sun(stage, lux, way).Add(shadow);
+        stage.Draw(StillFrames);
+        var first = stage.Renderer.ShadowViewTexels;
+        Sun(stage, lux, way).Add(shadow);
+        stage.Draw(FirstFrames);
+        var both = stage.Renderer.ShadowViewTexels;
+        check(both.Length == first.Length * 2 && both.AsSpan(0, first.Length).SequenceEqual(both.AsSpan(first.Length)),
+            $"{path}, a sun there from the first frame has shadows as sharp as one that came later: texels of {string.Join(", ", both)} metres");
     }
 
     /// <summary>The camera sliding sideways over a box under the sun: the cascades scroll and draw only what comes in,
