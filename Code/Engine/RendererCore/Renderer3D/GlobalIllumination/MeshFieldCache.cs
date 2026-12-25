@@ -22,7 +22,7 @@ internal static class MeshFieldCache
         public float Deepest;
     }
 
-    internal static DiskCache Disk { get; } = new(DiskCache.SharedFolder("MeshFieldCache"));
+    internal static DiskCache Disk { get; } = DiskCache.Shared("MeshFieldCache");
 
     /// <summary>The field of <paramref name="mesh"/>, as <see cref="MeshDistanceField3D.Make"/> makes it: an earlier
     /// run's, or made now.</summary>

@@ -34,10 +34,17 @@ public class GameApplication : IDisposable
         IsGuest = options.Host is not null;
         options.ProjectRoot ??= GameApplicationOptions.FindProjectRoot();
         if (!IsGuest) options.RaiseStarting();
+        if (options.CacheRoot is { } caches) DiskCache.Root = caches;
+        if (options.MakeAheadFolder is { } made)
+        {
+            _makesAhead = true;
+            DiskCache.CopyUsedTo = Directory.CreateDirectory(made).FullName;
+        }
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
         Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
+        Console.Add(new ConsoleCommand("memory", "Says where the memory is, the computer's and the graphics card's", (console, _) => { foreach (var line in MemoryNow().Lines()) console.Print(line); }));
         _frameLimit = options.FrameLimit;
         var root = options.ProjectRoot;
         using var project = ReadProject(root, out var unreadable);
@@ -96,7 +103,7 @@ public class GameApplication : IDisposable
             else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
             // With no window, the null interface runs every layer and draws nothing.
             else if (backend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(width, height, backend: Fluxion.Rhi.Backend.None);
-            else if (options.CapturePath is not null)
+            else if (options.CapturePath is not null || _makesAhead)
                 Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture,
                     backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
             if (Graphics is not null)
@@ -370,6 +377,12 @@ public class GameApplication : IDisposable
     /// renderers add themselves.</summary>
     public List<Scenes.ISceneReadier> SceneReadiers { get; } = [];
 
+    /// <summary>What says how much memory it holds: the renderers and other plugins' services add themselves.</summary>
+    public List<IMemoryHolder> MemoryHolders { get; } = [];
+
+    /// <summary>Where the memory is now; the game stands still a moment for it.</summary>
+    public MemoryReport MemoryNow() => MemoryReport.Of(MemoryHolders, Graphics);
+
     private readonly List<ScenePreload> _preloads = [];
 
     /// <summary>Gets the files of a scene ready while the one there is plays on, whatever state plays, so that it opens
@@ -459,6 +472,7 @@ public class GameApplication : IDisposable
     /// for the end of the frame, which still draws that world; the last one asked for is moved to.</summary>
     public void SetState(GameState? state)
     {
+        if (_makesAhead && state is not (null or MakingAhead.Showing)) return;
         if (State is { Updating: true })
         {
             (_next, _moves) = (state, true);
@@ -483,6 +497,11 @@ public class GameApplication : IDisposable
     {
         try
         {
+            if (_makesAhead)
+            {
+                MakingAhead.Run(this);
+                return;
+            }
             if (State is null && MainScene is not null) SetState(new MainSceneState());
             for (var frame = 0; (_frameLimit is not { } limit || frame < limit) && RunFrame(); frame++) { }
         }
@@ -513,6 +532,7 @@ public class GameApplication : IDisposable
         Log.Info("The program that joined the game is gone: the game plays on alone.");
     }
 
+    private readonly bool _makesAhead;
     private readonly bool _supervised;
     private readonly SupervisorLink? _supervisor;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _commands = new();
@@ -707,7 +727,7 @@ public class GameApplication : IDisposable
         if (_disposed) return;
         try
         {
-            _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none");
+            _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none", MemoryNow());
             SetState(null);
         }
         finally

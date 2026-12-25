@@ -105,6 +105,9 @@ public sealed partial class SpriteFramesLibrary
         return Share(SpriteFramesFile.Read(_files.ReadBytes(path), path, _textures), asset);
     }
 
+    /// <summary>Whether a scene that names the file needs its pictures decoded: not where it is held already.</summary>
+    internal bool IsWantedAhead(string path) => !_files.Assets.TryFindId(path, out var asset) || !_byAsset.ContainsKey(asset);
+
     /// <summary>Writes the animations as a <c>.frames</c> file at <paramref name="path"/>, which takes one where the game
     /// may write: <c>user://</c>, or a project being edited.</summary>
     public void Save(SpriteFramesId frames, string path) =>

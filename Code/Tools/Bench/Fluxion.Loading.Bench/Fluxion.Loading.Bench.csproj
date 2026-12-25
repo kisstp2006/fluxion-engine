@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PublishAot>true</PublishAot>
+    <IlcInstructionSet>x86-64-v3</IlcInstructionSet>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
+    <ProjectReference Include="../../../Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+    <ProjectReference Include="../../Export/Fluxion.Export.csproj" />
+    <ProjectReference Include="../../../Tools/Generators/Fluxion.Core.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+</Project>

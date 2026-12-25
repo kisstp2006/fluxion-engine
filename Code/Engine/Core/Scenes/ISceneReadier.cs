@@ -10,4 +10,8 @@ public interface ISceneReadier
     /// has been read of it, for about <paramref name="time"/>, and says how much of that is in, nought to one. The scene
     /// opens once its files are read and every readier says one.</summary>
     float Ready(SceneContents scene, TimeSpan time);
+
+    /// <summary>Makes, before it returns, all that the scene just drawn is drawn with here and on computers of another kind, for an
+    /// export to keep it (<see cref="Application.GameApplicationOptions.MakeAheadFolder"/>). It takes as long as it takes.</summary>
+    void MakeAhead() { }
 }

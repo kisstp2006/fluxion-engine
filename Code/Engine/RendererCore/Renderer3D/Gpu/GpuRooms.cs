@@ -5,6 +5,8 @@ namespace Fluxion.Renderer3D;
 internal interface IGivesRoom
 {
     void GiveBack(int at, int count);
+    /// <summary>The computer's memory it takes.</summary>
+    long ComputerBytes { get; }
 }
 
 /// <summary>The room something took in GPU lists, given back all at once when it goes.</summary>

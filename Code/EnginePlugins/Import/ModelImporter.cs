@@ -27,13 +27,16 @@ public static class ModelImporter
     /// of them, to be given back once the renderer has its own.</summary>
     public static ModelResource Import(byte[] bytes, ModelImportSettings? settings = null, Func<string, byte[]?>? readBeside = null, string source = "model",
                                        bool forRenderer = false) =>
-        Import(bytes, settings ?? new ModelImportSettings(), readBeside, source, forRenderer, default, null, null);
+        Import(bytes, settings ?? new ModelImportSettings(), readBeside, source, forRenderer, default, null, null, null);
 
     /// <param name="limits">What the project says of its pictures where the settings do not.</param>
     /// <param name="given">Which of its pictures are files' in place of its own, which are not decoded then.</param>
+    /// <param name="keptFor">What finds the pictures an earlier run made, which are not decoded then either; it is given the model and
+    /// what its pictures are asked to be.</param>
     /// <param name="clips">The <c>.anim</c> library its root plays instead of its own animations, if any.</param>
     internal static ModelResource Import(byte[] bytes, ModelImportSettings settings, Func<string, byte[]?>? readBeside, string source,
-                                         bool forRenderer, PictureLimits limits, Func<ImportedModel, bool[]>? given, string? clips)
+                                         bool forRenderer, PictureLimits limits, Func<ImportedModel, bool[]>? given,
+                                         Func<ImportedModel, PictureLimits, ModelPictures>? keptFor, string? clips)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         var options = new ImportOptions
@@ -49,9 +52,10 @@ public static class ModelImporter
             var shown = ModelMeshes3D.ImagesOf(model, material => settings.MaterialFor(material.Name) is null);
             var isGiven = given?.Invoke(model);
             var asked = limits.With(settings.TextureCompression, settings.MaxImageSize);
+            var kept = keptFor?.Invoke(model, asked);
             Parallel.For(0, model.Images.Count, BackgroundWork.SharedAlike, index =>
             {
-                if ((settings.Materials.Length == 0 || shown[index]) && isGiven?[index] != true)
+                if ((settings.Materials.Length == 0 || shown[index]) && isGiven?[index] != true && kept?.Find(index) != true)
                     model.ProcessImage(index, asked.Uncompressed ? ImportFlags.DecodeImages : ImageWork, asked.MaxSize);
             });
             model.FinishToon();

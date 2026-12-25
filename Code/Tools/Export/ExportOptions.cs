@@ -19,10 +19,14 @@ public sealed class ExportOptions
     public IReadOnlyList<string> BuildArguments { get; init; } = [];
     /// <summary>A folder with the game's program already published, taken as it is; null publishes it.</summary>
     public string? ProgramFolder { get; init; }
+    /// <summary>Whether what a player's first start would wait for goes with the game: its shaders compiled, for the graphics interfaces
+    /// the project's <c>export.graphics</c> names, and its pictures and meshes as they are drawn. The copy is larger for it
+    /// (<see cref="ExportResult.MadeAheadBytes"/>).</summary>
+    public bool WithMadeAhead { get; init; } = true;
 }
 
 /// <summary>What an export is doing, in this order.</summary>
-public enum ExportStep { Reading, Publishing, Copying, Checking }
+public enum ExportStep { Reading, Publishing, MakingAhead, Copying, Checking }
 
 /// <summary>How far an export is.</summary>
 /// <param name="Done">How many of the step's files are done; nought where <paramref name="Count"/> is.</param>
@@ -59,6 +63,10 @@ public sealed record ExportResult(ExportOutcome Outcome)
     /// <summary>All files of the copy, and their size.</summary>
     public int Files { get; init; }
     public long Bytes { get; init; }
+    /// <summary>How much of it is what was made ahead for the first start, and why some of that is not there: a line for each
+    /// graphics interface it could not be made for.</summary>
+    public long MadeAheadBytes { get; init; }
+    public IReadOnlyList<string> NotMadeAhead { get; init; } = [];
     /// <summary>How many of them this export wrote, and how many it took away as the game has them no more.</summary>
     public int Copied { get; init; }
     public int Removed { get; init; }

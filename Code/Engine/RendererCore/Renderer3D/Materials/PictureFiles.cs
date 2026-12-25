@@ -14,13 +14,14 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>What the project says of the pictures surfaces are drawn with, where a picture's own <c>.import</c> does not.</summary>
 /// <param name="MaxSize">The longest side one is kept at; nought for as large as it is.</param>
-public readonly record struct PictureLimits(int MaxSize = 0, bool Uncompressed = false)
+/// <param name="InMemory">Whether its texels stay in the program's own memory beside the graphics card's.</param>
+public readonly record struct PictureLimits(int MaxSize = 0, bool Uncompressed = false, bool InMemory = false)
 {
-    public static PictureLimits Of(RenderingSettings settings) => new(settings.TextureMaxSize, !settings.TextureCompression);
+    public static PictureLimits Of(RenderingSettings settings) => new(settings.TextureMaxSize, !settings.TextureCompression, settings.KeepPicturesInMemory);
 
     /// <summary>What a picture is kept at that says this of itself.</summary>
     public PictureLimits With(PictureCompression compression, int maxSize) =>
-        new(maxSize > 0 ? maxSize : MaxSize, compression == PictureCompression.Project ? Uncompressed : compression == PictureCompression.Uncompressed);
+        new(maxSize > 0 ? maxSize : MaxSize, compression == PictureCompression.Project ? Uncompressed : compression == PictureCompression.Uncompressed, InMemory);
 }
 
 /// <summary>Reads the project's pictures (PNG, JPEG, TGA and the rest fluxion-image decodes) for the 3D renderer, on any
@@ -77,11 +78,11 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
         var import = ImportFile.Read<PictureImport>(files, name);
         var sampling = SamplingOf(filter == PictureFilter.Project ? import.Filter : filter, import.Wrap);
         var asked = limits.With(import.Compression, import.MaxSize);
-        var made = PictureCache.Of(bytes, MadeAs(bytes, use, asked), () => Made(bytes, name, use, sampling, asked));
-        return new Picture(made.Width, made.Height, made.Format, made.Levels)
+        var made = PictureCache.Of(bytes, MadeAs(bytes, use, asked), asked.InMemory, () => Made(bytes, name, use, sampling, asked));
+        return new Picture(made.Width, made.Height, made.Format, made.Kept)
         {
             Name = name, Sampling = sampling, IsOfFile = true, Source = ForArray ? bytes : null,
-            Layer = ForArray ? PictureCache.Of(bytes, MaterialTable.LayerName, () => MaterialTable.LayerOf(bytes, name)).Levels : null,
+            Layer = ForArray ? PictureCache.Of(bytes, MaterialTable.LayerName, inMemory: true, () => MaterialTable.LayerOf(bytes, name)).Levels : null,
         };
     }
 
@@ -119,7 +120,7 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
         var plain = Picture.FromRgba(decoded.Width, decoded.Height, decoded.Pixels, sampling, linear: use != PictureUse.Colour).AtMost(limits.MaxSize);
         var (width, height) = (plain.Width, plain.Height);
         if (limits.Uncompressed || ((width | height) & (BlockSide - 1)) != 0 || Math.Min(width, height) < SmallestCompressed)
-            return new Picture(width, height, plain.Format, plain.Levels) { Name = name, Sampling = sampling };
+            return new Picture(width, height, plain.Format, plain.Kept) { Name = name, Sampling = sampling };
         var (blocks, format) = use switch
         {
             PictureUse.Colour => (TextureFormat.Bc7Srgb, Format.Bc7RgbaUnormSrgb),

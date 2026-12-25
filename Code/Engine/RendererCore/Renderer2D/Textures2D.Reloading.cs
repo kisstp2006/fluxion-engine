@@ -88,7 +88,7 @@ public sealed partial class Textures2D : IReloader
             var (width, height) = ((uint)picture.Width, (uint)picture.Height);
             if (_made.IsNone)
             {
-                _made = device.CreateTexture(DescOf(width, height), label: path);
+                _made = device.CreateTexture(DescOf(width, height), label: CardLabel + path);
                 _rowsWritten = 0;
                 // Room for a large one takes its own time.
                 if (Stopwatch.GetTimestamp() >= until) return false;

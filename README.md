@@ -87,7 +87,7 @@ dotnet run --project Code/Samples/VrRoom -c Release -- --frames 300 --capture ro
 ```
 
 A game takes `--backend d3d11|d3d12|vulkan`, `--size WxH`, `--frames N`,
-`--capture FILE.png`, `--stats FILE.json`, `--headless` and `--plugin NAME`.
+`--capture FILE.png`, `--stats FILE.json`, `--cache FOLDER`, `--headless` and `--plugin NAME`.
 Direct3D 11 is the default, and Direct3D 12 for Sponza and Bistro.
 
 ### 🧪 Tests
@@ -153,8 +153,8 @@ from the terminal, `new --list` naming the starters and modules. Both make the g
 main scene, solution, and Game and Plugins projects built against this engine. A starter is a scene
 with short scripts on the things in it, whose values and connections are changed in the editor. `run` builds and
 runs it, reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
-compiled ahead where this computer has the package for it, the scenes and assets, and the licences, in a
-folder of its own.
+compiled ahead where this computer has the package for it, the scenes and assets, what a first start would wait for
+(shaders, pictures and meshes made ahead), and the licences, in a folder of its own.
 
 ### 🧰 Libraries for tools
 

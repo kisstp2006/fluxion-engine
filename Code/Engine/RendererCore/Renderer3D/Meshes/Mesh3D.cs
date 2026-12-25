@@ -170,6 +170,10 @@ public sealed partial class Mesh3D
     private Meshlet3D[]? _meshlets;
     private uint[]? _meshletVertices, _meshletTriangles;
 
+    /// <summary>The computer's memory its meshlets take, where they are cut already.</summary>
+    internal long MeshletBytes => (_meshlets?.Length ?? 0) * (long)System.Runtime.CompilerServices.Unsafe.SizeOf<Meshlet3D>()
+        + ((_meshletVertices?.Length ?? 0) + (_meshletTriangles?.Length ?? 0)) * (long)sizeof(uint);
+
     /// <summary>Its meshlets of every level, cut from its triangles when first asked if it was not given them.</summary>
     public ReadOnlySpan<Meshlet3D> Meshlets
     {
