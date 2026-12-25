@@ -27,7 +27,9 @@ void probes_start() {
 
 // Where in the atlas a probe's block is, as its slot says.
 ivec2 probe_block_corner(uint slot) {
-    return ivec2(int((slot % uint(probe_slots_across)) * uint(probe_slot_width)), int(uint(probe_region_y) + (slot / uint(probe_slots_across)) * uint(probe_slot_height)));
+    uint side = uint(sky_probe_layout.y);
+    uint across = uint(sky_probe_layout.z);
+    return ivec2(int(slot % across * (side + side / 2u)), int(uint(probe_region_y) + slot / across * side));
 }
 
 // The way a probe saw what a surface at p reflects along `way`: bent to its box when it bends, else the way itself.
@@ -57,7 +59,7 @@ void probe_take(uint index, vec3 p, vec3 n, vec3 mirrored, vec3 coated, float ro
         vec4 look = light_at(index, light_texel_right);
         float weight = fade * light_at(index, light_texel_up).x;
         ivec2 corner = probe_block_corner(uint(captured.w + 0.5));
-        int side = int(probe_block_side);
+        int side = int(sky_probe_layout.y);
         probe_specular_sum = probe_specular_sum + environment_specular(corner, side, probe_lookup(mirrored, p, middle, captured, box, look), roughness) * (look.xyz * weight);
         if ((gi_flags & gi_has_probes) == 0u) {
             probe_diffuse_sum = probe_diffuse_sum + environment_diffuse(corner, side, n) * (look.xyz * weight);

@@ -40,6 +40,8 @@ uniform Sky : 5 {
     vec4 sky_cloud_march;
     // How much of each colour of the light the clouds throw on (rgb).
     vec4 sky_cloud_colour;
+    // The atlas's height in texels, the side of a probe's block in it, and how many of them a row has.
+    vec4 sky_probe_layout;
     // The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is up the
     // world's y axis, in metres (w).
     vec4 sky_clock;
@@ -60,8 +62,8 @@ const uint sky_moon_pictured = 16u;
 
 const float sky_pi = 3.14159265;
 
-// The atlas the lit passes read the sky and the probes from, in texels. It is 2048 across: the sky's own block at the
-// corner; aerial perspective's thirty-two slices of thirty-two by thirty-two, side by side, and a second eye's and
+// The atlas the lit passes read the sky and the probes from, in texels. It is 2048 across, and as high as the project's
+// probes need: the sky's own block at the corner; aerial perspective's thirty-two slices of thirty-two by thirty-two, side by side, and a second eye's and
 // the mirrors' pictures' under them; and below them the probes' blocks, each a slot of its own.
 //
 // A block holds a map of the light round a point, octahedral (Engelhardt and Dachsbacher's folding, +y its pole), its
@@ -69,9 +71,7 @@ const float sky_pi = 3.14159265;
 //   level 0 at the block's corner, level 1 right of it, level 2 under level 1, levels 3 and 4 right of level 2, and
 //   the irradiance map under them. A block is one and a half of its side across and its side down.
 const float atlas_width = 2048.0;
-const float atlas_height = 640.0;
 const float sky_block_side = 128.0;
-const float probe_block_side = 64.0;
 const float sky_block_origin_x = 0.0;
 const float sky_block_origin_y = 0.0;
 const float aerial_origin_x = 192.0;
@@ -82,9 +82,6 @@ const float cloud_map_origin_x = 1216.0;
 const float cloud_map_origin_y = 0.0;
 const float cloud_map_side = 128.0;
 const float probe_region_y = 128.0;
-const float probe_slot_width = 96.0;
-const float probe_slot_height = 64.0;
-const float probe_slots_across = 20.0;
 const float roughness_levels = 5.0;
 
 // How much light a column of cloud takes from a beam through it, as an optical depth: its coverage's square times what a

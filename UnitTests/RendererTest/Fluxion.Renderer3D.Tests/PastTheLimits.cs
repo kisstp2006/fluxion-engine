@@ -100,7 +100,7 @@ static class PastTheLimits
         stage.Place(stage.Mesh("box", Mesh3D.Box(Vector3.One, stage.Colour("white", Vector4.One))), Vector3.Zero);
         var asked = QualityPreset3D.Of(Quality3D.Low) with { ShadowAtlasSize = 1024, MostShadowedLights = 3 };
         stage.Renderer.Use(asked);
-        for (var at = 0; at < ProbeRenderer3D.MostProbes; at++) stage.World.Spawn(Transform3D.At(FarPlace(at)), new ReflectionProbe3D { Extents = Vector3.One / 2 });
+        for (var at = 0; at < ProbeRenderer3D.UsualMost; at++) stage.World.Spawn(Transform3D.At(FarPlace(at)), new ReflectionProbe3D { Extents = Vector3.One / 2 });
         var said = Log.WarningCount;
         stage.Draw();
         check(stage.Renderer.Probes!.CapturedWith is { ShadowAtlasSize: 1024, MostShadowedLights: 3, ContactShadows: false, MostSunCascades: 2, FogCellPixels: 8 },

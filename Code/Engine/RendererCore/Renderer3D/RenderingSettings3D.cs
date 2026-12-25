@@ -93,6 +93,14 @@ public sealed class RenderingSettings3D
     /// each takes a third of a megabyte at 256, and four times as much at twice the side.</summary>
     [Range(16, 4096), Unit("px")] public int? PictureLayerSize;
 
+    /// <summary>The side of a reflection probe's map of the light round it, a power of two: 64 is for rough floors and walls, and mirrors want
+    /// more, each step up taking four times the memory.</summary>
+    [Range(32, 256), Unit("px")] public int? ReflectionProbeSize;
+    /// <summary>How many reflection probes keep their light at most: the nearest.</summary>
+    [Usual(8, 1024)] public int? MostReflectionProbes;
+    /// <summary>How many of a realtime probe's six faces are drawn a frame: more follow what moves sooner, and take longer.</summary>
+    [Range(1, 6)] public int? ProbeFacesPerFrame;
+
     /// <summary>The side of a sheet of the decals on characters, a power of two: one takes three megabytes at 512, and four times as much at
     /// twice the side.</summary>
     [Range(64, 4096), Unit("px")] public int? CharacterDecalSize;
@@ -120,6 +128,9 @@ public sealed class RenderingSettings3D
         if (TexturePerFrame is { } texturePerFrame) renderer.TexturePerFrame = texturePerFrame;
         if (LampShadowShare is { } lamps) renderer.LampShadowShare = lamps;
         if (CharacterDecalSize is { } decals) renderer.CharacterDecalSize = decals;
+        if (ReflectionProbeSize is { } side) renderer.ReflectionProbeSize = side;
+        if (MostReflectionProbes is { } most) renderer.MostReflectionProbes = most;
+        if (ProbeFacesPerFrame is { } faces) renderer.ProbeFacesPerFrame = faces;
         if (PictureLayerSize is { } layer) renderer.PictureLayerSize = layer;
         renderer.Disturb();
     }

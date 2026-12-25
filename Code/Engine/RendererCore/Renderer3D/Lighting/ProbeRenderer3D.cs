@@ -18,14 +18,17 @@ internal readonly record struct ProbeRecord(Vector3 Middle, Vector3 HalfSize, Ve
 internal sealed record ProbeCapture3D(Camera3D Lens, Transform3D Placed, float Ev100, bool Shadows, Action<CommandList, Texture> Copy);
 
 /// <summary>The reflection probes of a world: each one's capture (six faces drawn by a second renderer in capture mode, a probe at a
-/// time, or a face a frame for the realtime ones), folded into an octahedral map, blurred into the roughness levels and the
+/// time, or a few faces a frame for the realtime ones), folded into an octahedral map, blurred into the roughness levels and the
 /// irradiance map, and kept in its own slot of the sky's atlas. The renderer calls <see cref="Update"/> once a frame before it
 /// gathers its lights, <see cref="Enable"/> before its graph runs, <see cref="FrameDone"/> after, and then <see cref="Capture"/>:
 /// the faces are drawn once the frame is, from the scene it has gathered, and folded by the next frame's graph.</summary>
 internal sealed class ProbeRenderer3D : IDisposable
 {
-    public const uint FaceSide = 128, MostProbes = 160, SlotsAcross = 20, SlotWidth = 96, SlotHeight = 64, FirstRowY = SkyRenderer3D.SkyBlockSide;
-    private const uint ImageGroup = 8, JobStride = 256, FaceCount = 6, AllFaces = (1u << (int)FaceCount) - 1;
+    /// <summary>The side of a probe's block and how many probes there may be until the game or its project says otherwise, and the sides
+    /// there can be.</summary>
+    public const uint UsualSide = 64, UsualMost = 160, LeastSide = 32, MostSide = 256;
+    public const uint FaceCount = 6;
+    private const uint ImageGroup = 8, JobStride = 256, AllFaces = (1u << (int)FaceCount) - 1;
     /// <summary>The exposure a capture's light is kept at: a fixed one, so that it is the same whatever the camera does.</summary>
     private const float CaptureEv100 = 0;
     /// <summary>How much a step of priority weighs, as a power of two, and the steps of it counted.</summary>
@@ -54,7 +57,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     private readonly SceneRenderer3D _owner;
     private readonly SkyRenderer3D _sky;
     private readonly Pipeline _copy, _fold;
-    private readonly Texture _strip;
+    private Texture _strip, _stripInGraph;
     private readonly GpuBuffer _uniform;
     private readonly Sampler _point, _linear;
     private readonly Action<CommandList, Texture>[] _copies = new Action<CommandList, Texture>[FaceCount];
@@ -65,7 +68,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     private readonly NearestFew<Found> _near = new(static places => $"the 3D renderer keeps at most {places} reflection probes: the nearest have their light");
     private readonly List<EntityId> _gone = [];
     private readonly List<ProbeRecord> _ready = [];
-    private readonly Camera3D _faceLens;
+    private Camera3D _faceLens;
     private SceneRenderer3D? _capture;
     private GraphResource _gStrip;
     private int _foldPass, _mipsPass, _filterPass;
@@ -80,14 +83,6 @@ internal sealed class ProbeRenderer3D : IDisposable
         _fold = shaders.CreateCompute("probe-fold");
         _point = device.CreateSampler(Samplers3D.Nearest);
         _linear = device.CreateSampler(Samplers3D.Linear);
-        _strip = device.CreateTexture(new TextureDesc
-        {
-            Width = FaceSide * FaceCount, Height = FaceSide, Format = Format.Rgba16Float, Usage = Usage.Storage | Usage.Sampled,
-        }, label: "3D reflection probe faces");
-        for (var slot = (int)MostProbes - 1; slot >= 0; slot--) _free.Push(slot);
-        // A face sees a texel past its quarter turn on each side, so that reading it bilinearly does not meet the next face.
-        var tangent = FaceSide / (float)(FaceSide - 2);
-        _faceLens = Camera3D.Perspective(2 * MathF.Atan(tangent));
         for (var face = 0; face < FaceCount; face++)
         {
             var (forward, up) = FaceWays[face];
@@ -96,6 +91,42 @@ internal sealed class ProbeRenderer3D : IDisposable
             _copies[face] = (list, light) => CopyFace(list, light, captured);
         }
         _uniform = device.CreateBuffer(BufferKind.Uniform, FoldOffset + FoldBytes, true, "3D reflection probe jobs");
+        LayOut(UsualSide, UsualMost);
+    }
+
+    /// <summary>The side of a probe's map of the light round it, in texels, and that of a face it is folded from.</summary>
+    public uint Side { get; private set; }
+    private uint FaceSide => Side * 2;
+    /// <summary>How many probes keep their light at most.</summary>
+    public uint Most { get; private set; }
+    /// <summary>How many faces of a realtime probe are drawn a frame.</summary>
+    public int FacesAFrame { get; set; } = 1;
+
+    /// <summary>Makes room for <paramref name="most"/> probes <paramref name="side"/> texels across, or as many as the atlas can hold: every one is
+    /// captured again.</summary>
+    public void Resize(uint side, uint most)
+    {
+        side = BitOperations.RoundUpToPowerOf2(Math.Clamp(side, LeastSide, MostSide));
+        most = Math.Clamp(most, 1, SkyRenderer3D.MostProbes(side));
+        if (side == Side && most == Most) return;
+        _sky.LayOutProbes(side, most);
+        LayOut(side, most);
+    }
+
+    private void LayOut(uint side, uint most)
+    {
+        (Side, Most) = (side, most);
+        if (!_strip.IsNone) _device.Destroy(_strip);
+        _strip = _device.CreateTexture(new TextureDesc
+        {
+            Width = FaceSide * FaceCount, Height = FaceSide, Format = Format.Rgba16Float, Usage = Usage.Storage | Usage.Sampled,
+        }, label: "3D reflection probe faces");
+        _slots.Clear();
+        _free.Clear();
+        for (var slot = (int)most - 1; slot >= 0; slot--) _free.Push(slot);
+        (_gathering, _folding, _folded, _processing) = (null, null, null, -1);
+        // A face sees a texel past its quarter turn on each side, so that reading it bilinearly does not meet the next face.
+        _faceLens = Camera3D.Perspective(2 * MathF.Atan(FaceSide / (float)(FaceSide - 2)));
         WriteJobs();
     }
 
@@ -112,7 +143,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     internal QualityPreset3D? CapturedWith => _capture?.Preset;
     internal bool HasSlot(EntityId probe) => _slots.ContainsKey(probe);
 
-    /// <summary>The faces' copy jobs and the fold's numbers, which never change: the faces' turns are fixed, and a direction (with no
+    /// <summary>The faces' copy jobs and the fold's numbers, the same for every probe of a size: the faces' turns are fixed, and a direction (with no
     /// place of its own) reads the same from wherever a probe saw.</summary>
     private void WriteJobs()
     {
@@ -132,7 +163,7 @@ internal sealed class ProbeRenderer3D : IDisposable
             fold[face * 4 + 2] = new Vector4(view.M31, view.M32, view.M33, view.M34);
             fold[face * 4 + 3] = new Vector4(view.M41, view.M42, view.M43, view.M44);
         }
-        fold[(int)FaceCount * 4] = new Vector4(FaceSide, SkyRenderer3D.ProbeBlockSide, 0, 0);
+        fold[(int)FaceCount * 4] = new Vector4(FaceSide, Side, 0, 0);
         _device.UpdateBuffer<Vector4>(_uniform, FoldOffset, fold);
     }
 
@@ -153,7 +184,7 @@ internal sealed class ProbeRenderer3D : IDisposable
             for (var row = 0; row < probes.Length; row++)
                 if (transforms.TryResolve(entities[row], places[row], alpha, out var placed)) _found.Add(new Found(entities[row], probes[row], placed));
         }
-        if (_found.Count > MostProbes) KeepNearest(eye);
+        if (_found.Count > Most) KeepNearest(eye);
         KeepSlots();
         // The probe whose six faces the last frame drew is folded by this frame's graph.
         (_folded, _folding) = (_folding, null);
@@ -183,7 +214,7 @@ internal sealed class ProbeRenderer3D : IDisposable
             _near.Add(found, past.Length(), hasPlace: _slots.ContainsKey(found.Entity));
         }
         _found.Clear();
-        _found.AddRange(_near.Take((int)MostProbes));
+        _found.AddRange(_near.Take((int)Most));
     }
 
     private bool AnyRealtime()
@@ -242,8 +273,8 @@ internal sealed class ProbeRenderer3D : IDisposable
         _folded = null;
     }
 
-    /// <summary>Draws this frame's faces, from the scene the frame has gathered: a probe not captured yet, all six; else a face of the next
-    /// realtime probe. The probe whose last face is drawn is folded by the next frame's graph.</summary>
+    /// <summary>Draws this frame's faces, from the scene the frame has gathered: a probe not captured yet, all six; else as many faces of the
+    /// next realtime probe as are asked for. The probe whose last face is drawn is folded by the next frame's graph.</summary>
     public void Capture(GraphicsDevice graphics, GameWorld world)
     {
         var worked = false;
@@ -251,8 +282,9 @@ internal sealed class ProbeRenderer3D : IDisposable
         {
             worked = true;
             var whole = found.Probe.Update == ProbeUpdate3D.Once;
+            var faces = whole ? (int)FaceCount : FacesAFrame;
             do DrawFace(graphics, world, found, slot);
-            while (whole && slot.Faces != AllFaces);
+            while (--faces > 0 && slot.Faces != AllFaces);
             if (slot.Faces == AllFaces)
             {
                 (slot.Faces, _folding, _gathering, _turn) = (0, slot, null, at + 1);
@@ -323,6 +355,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     public void Build(RenderGraph graph)
     {
         _gStrip = graph.Import(_strip, "reflection probe faces", storage: true);
+        _stripInGraph = _strip;
         _foldPass = graph.AddPass("probe fold", Fold).Reads(_gStrip).Writes(_sky.ScratchResource).Index;
         _mipsPass = graph.AddPass("probe mips", Mips).Writes(_sky.ScratchResource).Index;
         _filterPass = graph.AddPass("probe filter", FilterProbe).Reads(_sky.ScratchResource).Writes(_sky.AtlasResource).Index;
@@ -330,6 +363,7 @@ internal sealed class ProbeRenderer3D : IDisposable
 
     public void Enable(RenderGraph graph)
     {
+        if (_stripInGraph != _strip) graph.Replace(_gStrip, _stripInGraph = _strip);
         var on = _processing >= 0;
         graph.SetEnabled(_foldPass, on);
         graph.SetEnabled(_mipsPass, on);
@@ -344,12 +378,12 @@ internal sealed class ProbeRenderer3D : IDisposable
         list.SetUniformBuffer(1, _uniform, FoldOffset, FoldBytes);
         list.SetTexture(0, _strip, _linear);
         list.SetStorageTexture(0, _sky.Scratch);
-        list.Dispatch(SkyRenderer3D.ProbeBlockSide / ImageGroup, SkyRenderer3D.ProbeBlockSide / ImageGroup);
+        list.Dispatch(Side / ImageGroup, Side / ImageGroup);
     }
 
-    private void Mips(CommandList list) => _sky.MipsOf(list, Job, SkyRenderer3D.ProbeBlockSide);
+    private void Mips(CommandList list) => _sky.MipsOf(list, Job, Side);
 
-    private void FilterProbe(CommandList list) => _sky.FilterInto(list, Job, SkyRenderer3D.ProbeBlockSide, _sky.Atlas);
+    private void FilterProbe(CommandList list) => _sky.FilterInto(list, Job, Side, _sky.Atlas);
 
     /// <summary>What a capturing renderer does with its frame's light, in the frame: the light as nits into the face's square.</summary>
     private void CopyFace(CommandList list, Texture light, int face)

@@ -22,13 +22,15 @@ internal sealed class SkyRenderer3D : IDisposable
     private const int SecondsPerDay = 86_400;
     public const uint UniformSlot = 5, AtlasSlot = 0;
     public const uint TransmittanceWidth = 256, TransmittanceHeight = 64, MultiscatterSide = 32, SkyViewWidth = 192, SkyViewHeight = 108;
-    public const uint AtlasWidth = 2048, AtlasHeight = 640, AerialSide = 32;
-    /// <summary>A block of the atlas as a probe's or the sky's holds its environment: the side of its level 0, its width and
-    /// height in texels (one and a half sides, one side), the levels of roughness it keeps and the roughness filter's samples.</summary>
-    public const uint SkyBlockSide = 128, ProbeBlockSide = 64, FilterSamples = 32, EnvironmentLevels = 6;
-    /// <summary>The atlas's probe slots: how many, how many a row and how wide each is (a block is one and a half of its side across).</summary>
-    public const uint ProbeSlots = 160, ProbeSlotsAcross = 20, ProbeSlotWidth = ProbeBlockSide * 3 / 2;
-    private const uint ImageGroup = 8, MultiscatterDirections = 64, JobStride = 256, MipLevels = 4, ScratchWidth = SkyBlockSide * 3 / 2;
+    public const uint AtlasWidth = 2048, AerialSide = 32;
+    /// <summary>A block of the atlas as a probe's or the sky's holds its environment: the side of its level 0 (a block is one and a half
+    /// of it across and one down), the levels of roughness it keeps and the roughness filter's samples.</summary>
+    public const uint SkyBlockSide = 128, FilterSamples = 32, EnvironmentLevels = 6;
+    /// <summary>The probes' sides next to each other in the atlas, whose width their blocks fit in then.</summary>
+    private const uint ProbeSidesAcross = 1280;
+    /// <summary>The most texels a texture may have down.</summary>
+    private const uint MostAtlasHeight = 16384;
+    private const uint ImageGroup = 8, MultiscatterDirections = 64, JobStride = 256, MipLevels = 4;
     /// <summary>The clouds' noise picture's side, how many cells of a cloud's width the coverage picture spans, and how many
     /// of its tiles the wind's offset is kept within so that it never loses precision however long the game runs.</summary>
     private const uint NoiseSide = 256;
@@ -58,9 +60,12 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The first eye's sky, whose lookups, environment and atlas this one reads; none for a sky of its own.</summary>
     private readonly SkyRenderer3D? _leader;
     private readonly Pipeline _transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch;
-    private readonly Texture _transmittanceLut, _multiscatterLut, _skyViewLut, _scratch, _noise;
+    private readonly Texture _transmittanceLut, _multiscatterLut, _skyViewLut, _noise;
+    private Texture _ownAtlas, _ownScratch, _atlasInGraph;
     private readonly Texture[] _clouds = new Texture[2];
-    private readonly GpuBuffer _uniform, _jobs;
+    private readonly GpuBuffer _uniform;
+    private GpuBuffer _jobs;
+    private Vector4 _probeLayout;
     private readonly Sampler _linear, _point, _repeat, _smooth;
     private readonly NamedPicture3D _moonPicture;
     private SkyBlock _block;
@@ -121,8 +126,7 @@ internal sealed class SkyRenderer3D : IDisposable
         _uniform = device.CreateBuffer(BufferKind.Uniform, SkyBlock.Size, true, "3D sky");
         if (leader is not null)
         {
-            (_noise, _transmittanceLut, _multiscatterLut, _skyViewLut, Atlas, _scratch, _jobs) =
-                (leader._noise, leader._transmittanceLut, leader._multiscatterLut, leader._skyViewLut, leader.Atlas, leader._scratch, leader._jobs);
+            (_noise, _transmittanceLut, _multiscatterLut, _skyViewLut) = (leader._noise, leader._transmittanceLut, leader._multiscatterLut, leader._skyViewLut);
             return;
         }
         // What only a sky of its own runs: the lookups, the environment and the clouds' noise.
@@ -137,25 +141,51 @@ internal sealed class SkyRenderer3D : IDisposable
         _transmittanceLut = Lookup(TransmittanceWidth, TransmittanceHeight, "3D sky transmittance");
         _multiscatterLut = Lookup(MultiscatterSide, MultiscatterSide, "3D sky multiple scattering");
         _skyViewLut = Lookup(SkyViewWidth, SkyViewHeight * 2, "3D sky view");
-        Atlas = Lookup(AtlasWidth, AtlasHeight, "3D sky atlas");
-        _scratch = Lookup(ScratchWidth, SkyBlockSide, "3D sky environment scratch");
-        // Job 0 makes the sky's block; the next ones each a probe slot's, in the order the atlas lays them out.
-        _jobs = device.CreateBuffer(BufferKind.Uniform, JobStride * (1 + ProbeSlots), true, "3D sky jobs");
-        Span<Vector4> job = [new Vector4(0, 0, SkyBlockSide, FilterSamples)];
-        device.UpdateBuffer<Vector4>(_jobs, 0, job);
-        for (var slot = 0u; slot < ProbeSlots; slot++)
-        {
-            job[0] = new Vector4(slot % ProbeSlotsAcross * ProbeSlotWidth, SkyBlockSide + slot / ProbeSlotsAcross * ProbeBlockSide, ProbeBlockSide, FilterSamples);
-            device.UpdateBuffer<Vector4>(_jobs, (nuint)((1 + slot) * JobStride), job);
-        }
+        LayOutProbes(ProbeRenderer3D.UsualSide, ProbeRenderer3D.UsualMost);
     }
 
+    /// <summary>How many probes of a side the atlas can hold at most.</summary>
+    public static uint MostProbes(uint side) => ProbeSidesAcross / side * ((MostAtlasHeight - SkyBlockSide) / side);
+
+    /// <summary>Makes the atlas with room for <paramref name="most"/> probes whose blocks are <paramref name="side"/> across, a power of two from 32 to
+    /// 256, under the sky's: empty, so that the sky's part of it is made again too.</summary>
+    public void LayOutProbes(uint side, uint most)
+    {
+        ProbeSide = side;
+        var across = ProbeSidesAcross / side;
+        var height = SkyBlockSide + (most + across - 1) / across * side;
+        _probeLayout = new Vector4(height, side, across, 0);
+        if (!_ownAtlas.IsNone)
+        {
+            _device.Destroy(_ownAtlas);
+            _device.Destroy(_ownScratch);
+            _device.Destroy(_jobs);
+        }
+        _ownAtlas = Lookup(AtlasWidth, height, "3D sky atlas");
+        // A block is folded and blurred here before it goes to its place.
+        var largest = Math.Max(SkyBlockSide, side);
+        _ownScratch = Lookup(largest * 3 / 2, largest, "3D sky environment scratch");
+        // Job 0 makes the sky's block; the next ones each a probe slot's, in the order the atlas lays them out.
+        _jobs = _device.CreateBuffer(BufferKind.Uniform, JobStride * (1 + most), true, "3D sky jobs");
+        Span<Vector4> job = [new Vector4(0, 0, SkyBlockSide, FilterSamples)];
+        _device.UpdateBuffer<Vector4>(_jobs, 0, job);
+        for (var slot = 0u; slot < most; slot++)
+        {
+            job[0] = new Vector4(slot % across * (side * 3 / 2), SkyBlockSide + slot / across * side, side, FilterSamples);
+            _device.UpdateBuffer<Vector4>(_jobs, (nuint)((1 + slot) * JobStride), job);
+        }
+        (_noiseMade, _environmentAge, _lastEnvironment) = (false, int.MaxValue, default);
+    }
+
+    /// <summary>The side of a probe's block.</summary>
+    public uint ProbeSide { get; private set; }
+
     /// <summary>What the lit passes read the sky, the aerial perspective and the probes from: sky.fxs lays it out.</summary>
-    public Texture Atlas { get; }
+    public Texture Atlas => _leader?.Atlas ?? _ownAtlas;
     public GraphResource AtlasResource { get; private set; }
     /// <summary>The scratch map the environment is folded and blurred in, for what makes the same of a probe's capture.</summary>
     public GraphResource ScratchResource => _gScratch;
-    internal Texture Scratch => _scratch;
+    internal Texture Scratch => _leader?.Scratch ?? _ownScratch;
     /// <summary>What the sky's drawing reads.</summary>
     public GraphResource SkyViewResource => _gSkyView;
     public GraphResource CloudsResource(int index) => _gClouds[index];
@@ -341,7 +371,8 @@ internal sealed class SkyRenderer3D : IDisposable
         _gMultiscatter = graph.Import(_multiscatterLut, "sky multiple scattering", storage: true);
         _gSkyView = graph.Import(_skyViewLut, "sky view", storage: true);
         AtlasResource = graph.Import(Atlas, "sky atlas", storage: true);
-        _gScratch = graph.Import(_scratch, "sky environment scratch", storage: true);
+        _atlasInGraph = Atlas;
+        _gScratch = graph.Import(Scratch, "sky environment scratch", storage: true);
         _transmittancePass = graph.AddPass("sky transmittance", Transmittance).Writes(_gTransmittance).Index;
         _multiscatterPass = graph.AddPass("sky multiple scattering", Multiscatter).Reads(_gTransmittance).Writes(_gMultiscatter).Index;
         _skyViewPass = graph.AddPass("sky view", SkyView).Reads(_gTransmittance).Reads(_gMultiscatter).Writes(_gSkyView).Index;
@@ -371,6 +402,12 @@ internal sealed class SkyRenderer3D : IDisposable
     public void Enable(RenderGraph graph)
     {
         var leads = _leader is null;
+        if (_atlasInGraph != Atlas)
+        {
+            graph.Replace(AtlasResource, Atlas);
+            graph.Replace(_gScratch, Scratch);
+            _atlasInGraph = Atlas;
+        }
         graph.SetEnabled(_transmittancePass, leads && _active && _airChanged);
         graph.SetEnabled(_multiscatterPass, leads && _active && _airChanged);
         graph.SetEnabled(_skyViewPass, leads && _active);
@@ -421,7 +458,7 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The sky's numbers to the GPU: before the frame's passes run.</summary>
     public void Upload()
     {
-        var block = _block;
+        var block = _block with { ProbeLayout = _leader?._probeLayout ?? _probeLayout };
         _device.UpdateBuffer<SkyBlock>(_uniform, 0, MemoryMarshal.CreateReadOnlySpan(ref block, 1));
     }
 
@@ -496,7 +533,7 @@ internal sealed class SkyRenderer3D : IDisposable
         list.SetTexture(1, _transmittanceLut, _linear);
         list.SetTexture(2, Atlas, _linear);
         list.SetTexture(3, _noise, _repeat);
-        list.SetStorageTexture(0, _scratch);
+        list.SetStorageTexture(0, _ownScratch);
         list.Dispatch(SkyBlockSide / ImageGroup, SkyBlockSide / ImageGroup);
     }
 
@@ -535,7 +572,7 @@ internal sealed class SkyRenderer3D : IDisposable
     {
         list.SetPipeline(_mips);
         list.SetUniformBuffer(1, _jobs, job * JobStride, JobStride);
-        list.SetStorageTexture(0, _scratch);
+        list.SetStorageTexture(0, _ownScratch);
         list.Dispatch(side / 2 / ImageGroup, side / 2 / ImageGroup, MipLevels);
     }
 
@@ -544,7 +581,7 @@ internal sealed class SkyRenderer3D : IDisposable
     {
         list.SetPipeline(_filter);
         list.SetUniformBuffer(1, _jobs, job * JobStride, JobStride);
-        list.SetTexture(0, _scratch, _linear);
+        list.SetTexture(0, _ownScratch, _linear);
         list.SetStorageTexture(0, target);
         list.Dispatch(side / ImageGroup, side / ImageGroup, EnvironmentLevels);
     }
@@ -557,7 +594,7 @@ internal sealed class SkyRenderer3D : IDisposable
         if (_leader is null)
         {
             foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_transmittance, _multiscatter, _skyView, _capture, _mips, _filter, _cloudNoiseMaker]) _device.Destroy(pipeline);
-            foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, Atlas, _scratch, _noise]) _device.Destroy(texture);
+            foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, _ownAtlas, _ownScratch, _noise]) _device.Destroy(texture);
             _device.Destroy(_jobs);
         }
         _device.Destroy(_linear);

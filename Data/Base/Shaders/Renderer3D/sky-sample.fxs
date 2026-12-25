@@ -34,7 +34,7 @@ vec3 scattered_sky(float body_row, vec3 toward, vec3 dir, bool meets_ground) {
 // straight-up texel as the frame before left it.
 vec3 sky_light_up() {
     vec2 up_texel = vec2(sky_block_side * 1.4375, sky_block_side * 0.5625);
-    return sample_level(sky_atlas, up_texel / vec2(atlas_width, atlas_height), 0.0).rgb;
+    return sample_level(sky_atlas, up_texel / vec2(atlas_width, sky_probe_layout.x), 0.0).rgb;
 }
 
 vec3 ground_bounce(bool meets_ground) {
