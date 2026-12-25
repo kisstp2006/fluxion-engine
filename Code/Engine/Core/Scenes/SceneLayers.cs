@@ -10,6 +10,7 @@ using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Renderer2D;
 using Fluxion.Id;
 using GameEntity = Fluxion.Core.World.Entity;
 
@@ -38,6 +39,7 @@ public sealed class SceneLayers : WorldModule
     private Transforms3D _transforms = null!;
     private Viewpoint3D _seen3D = null!;
     private Viewpoint2D _seen2D = null!;
+    private Transforms2D _transforms2D = null!;
 
     /// <summary>For how long each frame may take in what was read and make entities. At least one step is made, however short
     /// it is. As the project says, until it is set.</summary>
@@ -81,6 +83,7 @@ public sealed class SceneLayers : WorldModule
         _transforms = World.ModuleOrAdd<Transforms3D>();
         _seen3D = World.ModuleOrAdd<Viewpoint3D>();
         _seen2D = World.ModuleOrAdd<Viewpoint2D>();
+        _transforms2D = World.ModuleOrAdd<Transforms2D>();
         World.AddSystem(new ComingAndGoing(this));
     }
 
@@ -365,7 +368,7 @@ public sealed class SceneLayers : WorldModule
         _viewpoints.RemoveAll(static entity => !entity.IsAlive);
         foreach (var entity in _viewpoints)
             if (_transforms.TryWorldTransform(entity.Id, out var placed)) _at3D.Add(placed.Position);
-            else if (_seen2D.TryPlace(entity.Id, out var position, out _, out _)) _at2D.Add(position);
+            else if (_transforms2D.TryWorldTransform(entity.Id, out var flat)) _at2D.Add(flat.Position);
         foreach (var readying in _readying)
         {
             _at3D.Add(readying.Place);
@@ -392,8 +395,8 @@ public sealed class SceneLayers : WorldModule
 
     private LayerStanding StandingOf(EntityId entity)
     {
-        if (_seen2D.TryPlace(entity, out var position, out var rotation, out var scale))
-            return new(true, new(position, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, rotation), new(scale, 1));
+        if (_transforms2D.TryWorldTransform(entity, out var flat))
+            return new(true, new(flat.Position, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, flat.Rotation), new(flat.ScaleX, flat.ScaleY, 1));
         return _transforms.TryWorldTransform(entity, out var placed) ? new(false, placed.Position, placed.Rotation, placed.Scale)
             : new(false, Vector3.Zero, Quaternion.Identity, Vector3.One);
     }
