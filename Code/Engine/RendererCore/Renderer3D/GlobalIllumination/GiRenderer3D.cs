@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
@@ -11,7 +12,7 @@ namespace Fluxion.Renderer3D;
 
 [InlineArray(4)] internal struct GiVectors4 { private Vector4 _first; }
 [InlineArray(8)] internal struct GiVectors8 { private Vector4 _first; }
-[InlineArray(4)] internal struct GiWordRows { private GiWords _first; }
+[InlineArray(16)] internal struct GiWordRows { private GiWords _first; }
 
 [StructLayout(LayoutKind.Sequential)]
 internal record struct GiWords(uint X, uint Y, uint Z, uint W);
@@ -20,7 +21,7 @@ internal record struct GiWords(uint X, uint Y, uint Z, uint W);
 [StructLayout(LayoutKind.Sequential)]
 internal struct GiBlock
 {
-    public const int Size = 1040;
+    public const int Size = 1232;
 
     public Vector4 AtlasSize, Settings;
     public GiVectors4 ProbeCascades;
@@ -69,10 +70,10 @@ internal sealed class GiRenderer3D : IDisposable
     public const float AtlasUnit = 16;
     /// <summary>The brightest a ray's light is let be, in nits: what keeps a small bright thing from speckling the probes.</summary>
     public const float MostRayNits = 64000;
-    /// <summary>The most lights beside the suns that light what a probe's ray meets: the brightest near the camera.</summary>
-    public const int MostHitLights = 16;
+    /// <summary>The most lights beside the suns that may light what a probe's ray meets: as many as the block has places for.</summary>
+    public const int MostHitLights = 64;
     private const float FieldVoxelsPerSpacing = 8, StopVoxels = 0.2f, MostSteps = 96;
-    private const float NormalBias = 0.15f, ViewBias = 0.6f, VisibilityReach = 2, EdgeProbes = 1;
+    private const float VisibilityReach = 2, EdgeProbes = 1, MostNormalBias = 1, MostViewBias = 2;
 
     private readonly Device _device;
     /// <summary>The block as the world's own camera reads it, and as another one does, to which the light found on the
@@ -111,6 +112,7 @@ internal sealed class GiRenderer3D : IDisposable
     private readonly MovingRoomRide _ride = new();
     private readonly int[] _hitLights = new int[MostHitLights];
     private readonly float[] _hitScores = new float[MostHitLights];
+    private bool _toldOfLamps;
 
     public GiRenderer3D(Device device, ShaderLibrary3D shaders, ResourceManager resources, bool bindless)
     {
@@ -359,13 +361,14 @@ internal sealed class GiRenderer3D : IDisposable
         var spacing = MathF.Max(settings.ProbeSpacing, LeastSpacing);
         remade |= Fields.Update(scene, pool, materials, eye, spacing / FieldVoxelsPerSpacing);
         _ride.Update(world, eye);
-        Probes.Update(eye, _ride.Gone, spacing, Fields.LeftOut, NormalBias);
+        var normalBias = Math.Clamp(settings.ProbeNormalBias, 0, MostNormalBias);
+        Probes.Update(eye, _ride.Gone, spacing, Fields.LeftOut, normalBias);
         BeginBlock();
         var hysteresis = Math.Clamp(settings.Hysteresis, 0, MostHysteresis);
         _block.Settings = new Vector4(MathF.Max(settings.Intensity, 0), AtlasUnit, MostRayNits / AtlasUnit, hysteresis);
         _stir.Update(world, Fields);
         _stir.Fill(ref _block, hysteresis);
-        Probes.Fill(ref _block, 0, NormalBias, ViewBias, VisibilityReach, EdgeProbes);
+        Probes.Fill(ref _block, 0, normalBias, Math.Clamp(settings.ProbeViewBias, 0, MostViewBias), VisibilityReach, EdgeProbes);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) _block.FieldCascades[cascade] = Fields.CascadeCorner(cascade);
         _block.FieldGrid = new Vector4(DistanceFields3D.Side, DistanceFields3D.Cascades, StopVoxels, MostSteps);
         _block.FieldAtlas = Fields.AtlasScale;
@@ -398,7 +401,8 @@ internal sealed class GiRenderer3D : IDisposable
     /// probe's ray is lit by where it meets something.</summary>
     internal void ChooseHitLights(ref GiBlock block, LightList lights, Vector3 eye)
     {
-        var count = 0;
+        var (count, met) = (0, 0);
+        var most = Math.Clamp(Settings.BounceLights, 0, MostHitLights);
         var far = Fields.VoxelOf(DistanceFields3D.Cascades - 1) * DistanceFields3D.Side * 0.5f;
         for (var index = lights.DirectionalCount; index < lights.DirectionalCount + lights.BinnedCount; index++)
         {
@@ -414,10 +418,11 @@ internal sealed class GiRenderer3D : IDisposable
                 strength *= 4 * record.Get(LightTexel.Right).AsVector3().Length() * record.Get(LightTexel.Up).AsVector3().Length();
             var past = MathF.Max(distance - reach * 0.5f, 1);
             var score = strength / (past * past);
-            if (score <= 0) continue;
+            if (score <= 0 || most == 0) continue;
+            met++;
             int at;
-            if (count < MostHitLights) at = count++;
-            else if (score > _hitScores[MostHitLights - 1]) at = MostHitLights - 1;
+            if (count < most) at = count++;
+            else if (score > _hitScores[most - 1]) at = most - 1;
             else continue;
             _hitScores[at] = score;
             _hitLights[at] = index;
@@ -427,6 +432,11 @@ internal sealed class GiRenderer3D : IDisposable
                 (_hitScores[at], _hitScores[at - 1]) = (_hitScores[at - 1], _hitScores[at]);
                 (_hitLights[at], _hitLights[at - 1]) = (_hitLights[at - 1], _hitLights[at]);
             }
+        }
+        if (met > most && !_toldOfLamps)
+        {
+            _toldOfLamps = true;
+            Log.Warning($"the light from everywhere bounces the light of the {most} strongest lamps near the eye of {met}: GlobalIllumination3D's bounce_lights has it take up to {MostHitLights}");
         }
         for (var at = 0; at < count; at++)
         {
