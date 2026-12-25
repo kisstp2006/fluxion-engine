@@ -111,6 +111,7 @@ public sealed partial class PluginHost
     {
         if (!_beingMade.Add(row.Card.Id)) throw new InvalidOperationException($"making {row.Card.Id} asks for {row.Card.Id} itself: {string.Join(", ", _beingMade)}");
         object? made = null;
+        using var timed = _options.Timed?.Invoke(row.Card.Id);
         Guard(scope, "making " + row.Card.Id, () =>
         {
             var part = make();
