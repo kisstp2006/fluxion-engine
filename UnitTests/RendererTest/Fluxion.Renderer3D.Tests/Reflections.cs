@@ -48,11 +48,56 @@ static class Reflections
         check(Limit.Above(rough, 0) && Limit.Below(rough, GlowNits) && Limit.AtMost(brightest, GlowNits * 1.05f),
             $"{what}: a rough floor takes the probes' light, with no sparks ({rough:0.00} nits under the box, the brightest {brightest:0.0})");
 
+        foreach (var roughness in (ReadOnlySpan<float>)[Satin, HalfRough])
+            foreach (var way in Enum.GetValues<Leaving>())
+            {
+                var left = Gone(graphics, files, path, roughness, way);
+                check(Limit.AtMost(left, MostLeft), $"{what}: under a still camera nothing trails on a floor of roughness {roughness} when the light is {way} ({left:0.000} of it left after {FramesAfter} frames)");
+            }
+
         var grain = Bars(graphics, files, path, folder);
         check(Limit.AtMost(grain, MostGrain), $"{what}: a half rough floor under bright bars shows no grain ({grain:0.000} of its light between neighbours)");
 
         var dots = Steps(graphics, files, path, folder);
         check(Limit.AtMost(dots, MostDots), $"{what}: the edges of boards standing a little before each other are even along their length ({dots:0.000} of their light from pixel to pixel)");
+    }
+
+    /// <summary>How rough a satin floor is; the frames after which what is gone is looked for; and the most of it that may be left.</summary>
+    private const float Satin = 0.25f, MostLeft = 0.05f;
+    private const int FramesAfter = 4;
+
+    private enum Leaving { MovedAway, PutOut, TakenOut }
+
+    /// <summary>The share of a glowing box's reflection that is left a few frames after it is gone, seen by a camera that never moved.</summary>
+    private static float Gone(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, float roughness, Leaving way)
+    {
+        using var stage = Scene(graphics, files, path);
+        stage.Place(stage.Mesh("floor", Mesh3D.Plane(40, Smooth(stage, roughness))), Vector3.Zero);
+        var glow = Glow(stage);
+        var box = stage.Place(stage.Mesh("box", Mesh3D.Box(Vector3.One, glow)), Box);
+        Vector3 eye = new(0, 1, 3), seen = new(0, 0.5f, -3);
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(eye) with { Rotation = DarkAndBright.Facing(seen - eye) };
+        var target = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled },
+            label: "reflections");
+        try
+        {
+            GlobalIllumination.AwaitFields(stage);
+            var mirrored = stage.PixelOf(Box with { Y = -Box.Y });
+            var before = Around(stage, stage.DrawInto(target, Settling), mirrored);
+            if (way == Leaving.MovedAway) box.Get<Transform3D>().Value.Position = new Vector3(0, 1, 100);
+            else if (way == Leaving.TakenOut) box.Despawn();
+            else
+            {
+                var material = stage.Resources.Get(glow)!;
+                material.Emission = Vector3.Zero;
+                material.Changed();
+            }
+            return Around(stage, stage.DrawInto(target, FramesAfter), mirrored) / before;
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
     }
 
     /// <summary>A half rough floor that reflects bars in the sun before a wall in the dark: how far its pixels are from

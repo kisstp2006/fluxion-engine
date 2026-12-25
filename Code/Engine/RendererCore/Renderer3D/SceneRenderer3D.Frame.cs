@@ -295,6 +295,7 @@ public sealed partial class SceneRenderer3D
         if (!_temporalOn) _temporalFrames = 0;
         if (_temporalOn) _parity ^= 1;
         _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
+        CountUnchangedFrames();
         var environment = EnvironmentOf(world);
         var smooths = isPicture && Antialiasing == Antialiasing3D.Smaa;
         if (smooths) _post.TonedFor(ToneFormat());
@@ -435,7 +436,7 @@ public sealed partial class SceneRenderer3D
     private void ForgetFrames()
     {
         (_hasPrevious, _pyramidHolds, _meteredBefore, _fsrBefore) = (false, false, false, false);
-        (_temporalFrames, _stillFrames, _quietFrames) = (0, 0, 0);
+        (_temporalFrames, _stillFrames, _unchangedFrames, _quietFrames) = (0, 0, 0, 0);
     }
 
     /// <summary>The lux a white wall facing the camera needs to be as bright as the exposure of <paramref name="looksLike"/> is
@@ -536,7 +537,7 @@ public sealed partial class SceneRenderer3D
             PictureSettings = new Vector4((float)environment.Tonemap, ToneOutput(), PaperWhite, MathF.Max(Peak, PaperWhite)),
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
-            Clock = new Vector4(ClockOf(world), 0, 0, 0),
+            Clock = new Vector4(ClockOf(world), _unchangedFrames, 0, 0),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };

@@ -176,6 +176,8 @@ internal sealed class GpuScene : IDisposable
     internal Matrix4x4 WorldAt(int slot) => _slots[slot].World;
     /// <summary>The mesh a slot draws; null while it has none.</summary>
     internal Mesh3D? MeshOf(int slot) => _slots[slot].Mesh < 0 ? null : _pool.Entries[_slots[slot].Mesh]!.Mesh;
+    /// <summary>Whether anything of it is another than last frame: an instance came, went, moved, was bent or looks otherwise.</summary>
+    internal bool ChangedThisFrame => Written > 0 || RestyledThisFrame.Count > 0 || BendsThisFrame;
     /// <summary>Whether an instance was bent this frame.</summary>
     internal bool BendsThisFrame => SkinJobs.Count > 0;
     /// <summary>The place of a slot's mesh in the pool, or below nought while it has none.</summary>
