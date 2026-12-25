@@ -85,6 +85,11 @@ compute(8, 8) {
                     probes_share = (gi_flags & gi_bounces) != 0u ? hit_colour : vec3(0.0);
                     without_probes = vec4(0.0);
                 }
+            } else if (ended.w < 2.5) {
+                // Inside something: what the surface rests against, as a beam against a wall, and what is seen of that is
+                // the side turned to the ray.
+                facing = -dir;
+                probes_share = hit_albedo(ended.y, p);
             }
             if (max(probes_share.r, max(probes_share.g, probes_share.b)) > 0.0) {
                 gi_probes_read(place, placed_n, voxel);
