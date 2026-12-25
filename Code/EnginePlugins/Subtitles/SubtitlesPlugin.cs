@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
@@ -31,6 +32,9 @@ public enum SubtitleLevel
     SpeechAndSounds,
 }
 
+/// <summary>Where the lines stand on the screen.</summary>
+public enum SubtitlePlace { Bottom, Top }
+
 /// <summary>The project's settings for subtitles, in the project file's <c>subtitles</c> section. Sizes are in the
 /// interface's units.</summary>
 [ProjectSettings("subtitles", Label = "Subtitles")]
@@ -45,12 +49,23 @@ public sealed class SubtitleSettings
     [Usual(8, 72)] public ushort FontSize = 22;
     /// <summary>The widest a line is before it goes on under itself.</summary>
     [Usual(100, 2000)] public float LineWidth = 760;
+    public SubtitlePlace Place = SubtitlePlace.Bottom;
     /// <summary>How far above the bottom of the screen they stand.</summary>
-    [Usual(0, 400)] public float FromBottom = 48;
+    [Usual(0, 400), UsedWhen(nameof(Place), nameof(SubtitlePlace.Bottom))] public float FromBottom = 48;
+    /// <summary>How far below the top of the screen they stand.</summary>
+    [Usual(0, 400), UsedWhen(nameof(Place), nameof(SubtitlePlace.Top))] public float FromTop = 48;
+    /// <summary>What they are set in; without one, as the interface.</summary>
+    [AssetFilter(".ttf", ".otf")] public AssetId Font;
+    /// <summary>The colour of what is said, and of the sounds that are put in words.</summary>
+    public Color TextColor = new(1, 1, 1);
+    public Color SoundColor = new(0.78f, 0.78f, 0.78f);
     /// <summary>How dark the back of a line is, nought to one.</summary>
     [Range(0, 1)] public float BackDarkness = 0.7f;
-    /// <summary>The colours of those who speak. One who is not here has one of the engine's own, always the same.</summary>
+    /// <summary>The colours of those who speak. One who is not here has one of <see cref="OtherSpeakers"/>,
+    /// always the same.</summary>
     public SpeakerColor[] Speakers = [];
+    /// <summary>The colours of all other speakers, light enough for a dark back; with none they have the text's.</summary>
+    public Color[] OtherSpeakers = [new(1, 0.85f, 0.4f), new(0.55f, 0.85f, 1), new(0.65f, 1, 0.6f), new(1, 0.65f, 0.6f), new(0.85f, 0.7f, 1), new(0.5f, 0.95f, 0.85f)];
 }
 
 /// <summary>The colour a speaker's name is shown in: <c>{ "name": "Guard", "color": "#ffcc66" }</c>.</summary>

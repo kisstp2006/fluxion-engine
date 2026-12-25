@@ -43,6 +43,18 @@ public sealed class UISettings
     [Usual(0, 72)] public ushort LeastHeadsetFontSize;
     /// <summary>A theme file of the game's, or empty for the kit's own.</summary>
     public string Theme = "";
+    /// <summary>How long the pointer rests on a control before its tooltip shows.</summary>
+    [Usual(0, 3), Unit("s")] public float TooltipDelay = 0.6f;
+    /// <summary>The widest a tooltip is before its words go on under themselves.</summary>
+    [Usual(100, 1000), Unit("px")] public float TooltipWidth = 360;
+    /// <summary>Where a tooltip stands from the tip of the pointer: clear of the arrow.</summary>
+    [Unit("px")] public Vector2 TooltipOffset = new(12, 18);
+    /// <summary>How far a wheel's notch scrolls, times what the system says.</summary>
+    [Usual(0.25, 4), Unit("x")] public float ScrollSpeed = 1;
+    /// <summary>How long a direction is held before the focus goes on to the next control, and the next after that.</summary>
+    [Usual(0.1, 1), Unit("s")] public float RepeatDelay = 0.35f;
+    /// <summary>How long the focus stays on each control while a direction is held on.</summary>
+    [Usual(0.02, 0.5), Unit("s")] public float RepeatInterval = 0.08f;
 }
 
 [ProjectSettings("gui", Label = "Legacy game interface")]
@@ -86,6 +98,10 @@ public sealed class Interface : WorldModule
     /// <summary>The smallest letters are to be now: <see cref="UISettings.LeastHeadsetFontSize"/> while a headset shows the game,
     /// and else nought. Controls keep to it by themselves, and what lays itself out on <see cref="Ui"/> asks.</summary>
     public ushort LeastFontSize => Service?.LeastFontSize ?? 0;
+
+    /// <summary>A font of the project's as a <see cref="TextStyle.Font"/> of what is laid out on <see cref="Ui"/>; nought, the interface's
+    /// own, for one that is not there.</summary>
+    public ushort FontOf(AssetId font) => Service?.FontOf(font) ?? 0;
 
     /// <summary>Whether the pointer is over the interface, rather than the game behind it: a game's click there is
     /// the interface's.</summary>
@@ -239,11 +255,18 @@ public sealed class UserInterface : GameService
         return null;
     }
 
+    internal ushort FontOf(AssetId font) => font.IsNone ? (ushort)0 : _assets?.LoadFont(_application.Files.Assets.PathOf(font)) ?? 0;
+
     internal ushort LeastFontSize { get; private set; }
     /// <summary>How many pixels one unit of the interface is.</summary>
     internal float Scale => _scale;
 
-    protected override void WorldMade(GameWorld world) => world.ModuleOrAdd<Interface>().Service = this;
+    protected override void WorldMade(GameWorld world)
+    {
+        var layer = world.ModuleOrAdd<Interface>();
+        layer.Service = this;
+        layer.Controls!.Settings = _settings;
+    }
 
     protected override void Update()
     {
@@ -295,6 +318,7 @@ public sealed class UserInterface : GameService
         Ui.SetShift((modifiers & Mods.Shift) != 0);
         Ui.SetControl((modifiers & Mods.Control) != 0);
         Ui.SetTouch(fromTouch);
+        Ui.SetRepeat(_settings.RepeatDelay, _settings.RepeatInterval);
         Ui.SetPointer(pointer.X, pointer.Y, down);
         if (mouse.Wheel != Vector2.Zero && (modifiers & Mods.Control) == 0) Scroll(mouse, modifiers, height, scale);
         _activeControls?.ProcessTouch(Ui);
@@ -315,7 +339,7 @@ public sealed class UserInterface : GameService
     /// held is left for whoever zooms.</summary>
     private void Scroll(Mouse mouse, Mods modifiers, float height, float scale)
     {
-        var distance = WheelScroll(mouse.Wheel, modifiers, _application.Context.ScrollLines, scale, height);
+        var distance = WheelScroll(mouse.Wheel, modifiers, _application.Context.ScrollLines, scale, height) * _settings.ScrollSpeed;
         if (Ui.ScrollHovered(distance.X, distance.Y)) mouse.TakeWheel();
     }
 
