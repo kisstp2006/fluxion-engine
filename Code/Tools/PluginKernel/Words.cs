@@ -14,7 +14,11 @@ public sealed class Words
     private const string English = "en", FileEnd = ".json", RowKind = "words", Title = "title", Count = "count";
 
     /// <summary>A text by its forms; one that has no number in it has only <see cref="PluralRules.Other"/>.</summary>
-    private sealed record Word(string Language, IReadOnlyDictionary<string, string> Forms);
+    private sealed record Word(string Language, IReadOnlyDictionary<string, string> Forms)
+    {
+        /// <summary>What is said where nothing is counted.</summary>
+        public string Usual { get; } = Forms[PluralRules.Other];
+    }
 
     private readonly PluginOrder _order;
     private readonly string _language;
@@ -37,17 +41,21 @@ public sealed class Words
     /// <summary>The files that could not be read. Their texts are taken from what comes after them.</summary>
     public IReadOnlyList<PluginProblem> Problems => _problems;
 
-    public string this[string id] => Say(id);
+    /// <summary>A text as it stands in its file, the same object each time: asking for it costs nothing worth a thought.</summary>
+    public string this[string id] => WordOf(id)?.Usual ?? id;
+
+    private Word? WordOf(string id) => _words.GetValueOrDefault(id) ?? _english.GetValueOrDefault(id);
 
     /// <summary>A text with values put in where it names them in braces. The one called "count" also chooses the form: one
     /// file, two files. A name without a value stays as it is, to be seen and mended.</summary>
     public string Say(string id, params ReadOnlySpan<(string Name, object Value)> values)
     {
-        if (!_words.TryGetValue(id, out var word) && !_english.TryGetValue(id, out word)) return id;
+        if (WordOf(id) is not { } word) return id;
+        if (values.Length == 0) return word.Usual;
         var form = PluralRules.Other;
         foreach (var (name, value) in values)
             if (name == Count) form = PluralRules.Form(word.Language, Convert.ToDouble(value, CultureInfo.InvariantCulture));
-        var text = new StringBuilder(word.Forms.GetValueOrDefault(form) ?? word.Forms[PluralRules.Other]);
+        var text = new StringBuilder(word.Forms.GetValueOrDefault(form) ?? word.Usual);
         foreach (var (name, value) in values) text.Replace("{" + name + "}", Convert.ToString(value, CultureInfo.InvariantCulture));
         return text.ToString();
     }
@@ -116,7 +124,7 @@ public sealed class Words
         if (member.Value.ValueKind == JsonValueKind.String) return Plain(language, member.Value.GetString()!);
         var forms = new Dictionary<string, string>();
         foreach (var form in JsonFile.Members(member.Value, member.Name + ", where it is no text,")) forms[form.Name] = JsonFile.Text(form.Value, form.Name);
-        return forms.ContainsKey(PluralRules.Other) ? new(language, forms) : throw new FormatException($"{member.Name} needs a form \"{PluralRules.Other}\"");
+        return forms.ContainsKey(PluralRules.Other) ? new Word(language, forms) : throw new FormatException($"{member.Name} needs a form \"{PluralRules.Other}\"");
     }
 
     private static Word Plain(string language, string text) => new(language, new Dictionary<string, string> { [PluralRules.Other] = text });
