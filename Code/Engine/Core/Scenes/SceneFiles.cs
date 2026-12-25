@@ -26,7 +26,7 @@ internal sealed class SceneFiles
     public SceneFiles(SceneNames names, ResourceManager resources)
     {
         (_resources, _names) = (resources, names);
-        foreach (var name in names.ToLoad) Start(name);
+        foreach (var (name, component) in names.ToLoad) Start(name, component);
         Contents = ContentsOf(names);
     }
 
@@ -78,9 +78,9 @@ internal sealed class SceneFiles
         foreach (var file in _loading) file.LetGo(onlyIfShared: false);
     }
 
-    private void Start(string name)
+    private void Start(string name, string component)
     {
-        if (_resources.LoadFile(name) is { } loading) _loading.Add(loading);
+        if (_resources.LoadFile(name, component) is { } loading) _loading.Add(loading);
     }
 
     private SceneContents ContentsOf(SceneNames names)
