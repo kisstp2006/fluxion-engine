@@ -303,40 +303,48 @@ internal sealed class FogRenderer3D : IDisposable
 
     private uint CellsFor(uint pixels) => ThreadGroups.For(pixels, CellPixels);
 
-    /// <summary>The volumes within the fog's reach of the eye, the first <see cref="MostVolumes"/> of them, into the block.</summary>
+    private readonly record struct NearVolume(FogVolume3D Volume, Transform3D Placed, Vector3 Half);
+
+    private readonly NearestFew<NearVolume> _volumesNear = new(static places => $"the 3D renderer shows at most {places} fog volumes a frame: the nearest are kept");
+
+    /// <summary>The volumes within the fog's reach of the eye, the nearest <see cref="MostVolumes"/> of them, into the block.</summary>
     private uint GatherVolumes(GameWorld world, Transforms3D transforms, Vector3 eye, float far, float alpha, double seconds)
     {
-        var count = 0u;
+        _volumesNear.Clear();
         var drift = (float)(seconds % DriftSeconds);
         foreach (var chunk in world.Entities.Query<Transform3D, FogVolume3D>())
         {
             var places = chunk.Column<Transform3D>(0);
             var volumes = chunk.Column<FogVolume3D>(1);
             var entities = chunk.Entities;
-            for (var row = 0; row < volumes.Length && count < MostVolumes; row++)
+            for (var row = 0; row < volumes.Length; row++)
             {
                 ref readonly var volume = ref volumes[row];
                 if (volume.Density <= 0 || !transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
                 var half = Vector3.Max(volume.Size * at.Scale * 0.5f, new Vector3(Least.Size));
-                var radius = half.Length();
-                if (Vector3.Distance(at.Position, eye) - radius > far) continue;
-                var x = Vector3.Transform(Vector3.UnitX, at.Rotation) / half.X;
-                var y = Vector3.Transform(Vector3.UnitY, at.Rotation) / half.Y;
-                var z = Vector3.Transform(Vector3.UnitZ, at.Rotation) / half.Z;
-                var vectors = _block.Volumes[(int)(count * FogBlock.VolumeVectors)..];
-                vectors[0] = new Vector4(x, -Vector3.Dot(x, at.Position));
-                vectors[1] = new Vector4(y, -Vector3.Dot(y, at.Position));
-                vectors[2] = new Vector4(z, -Vector3.Dot(z, at.Position));
-                vectors[3] = new Vector4(at.Position, radius);
-                vectors[4] = new Vector4(volume.Color.LinearRgb, volume.Density);
-                vectors[5] = new Vector4(volume.EmissionColor.LinearRgb * MathF.Max(volume.EmissionIntensity, 0), MathF.Max(volume.Scattering, 0));
-                vectors[6] = new Vector4(volume.Shape == FogShape3D.Ellipsoid ? 1 : 0, Math.Clamp(volume.EdgeFade, 0, 1),
-                    volume.NoiseScale > 0 ? 1 / volume.NoiseScale : 0, Math.Clamp(volume.NoiseStrength, 0, 1));
-                vectors[7] = new Vector4(-volume.Wind * drift, 0);
-                count++;
+                var distance = Vector3.Distance(at.Position, eye) - half.Length();
+                if (distance <= far) _volumesNear.Add(new NearVolume(volume, at, half), distance);
             }
         }
-        return count;
+        var count = 0;
+        foreach (ref readonly var near in _volumesNear.Take((int)MostVolumes))
+        {
+            var (volume, placed, half) = near;
+            var x = Vector3.Transform(Vector3.UnitX, placed.Rotation) / half.X;
+            var y = Vector3.Transform(Vector3.UnitY, placed.Rotation) / half.Y;
+            var z = Vector3.Transform(Vector3.UnitZ, placed.Rotation) / half.Z;
+            var vectors = _block.Volumes[(count++ * (int)FogBlock.VolumeVectors)..];
+            vectors[0] = new Vector4(x, -Vector3.Dot(x, placed.Position));
+            vectors[1] = new Vector4(y, -Vector3.Dot(y, placed.Position));
+            vectors[2] = new Vector4(z, -Vector3.Dot(z, placed.Position));
+            vectors[3] = new Vector4(placed.Position, half.Length());
+            vectors[4] = new Vector4(volume.Color.LinearRgb, volume.Density);
+            vectors[5] = new Vector4(volume.EmissionColor.LinearRgb * MathF.Max(volume.EmissionIntensity, 0), MathF.Max(volume.Scattering, 0));
+            vectors[6] = new Vector4(volume.Shape == FogShape3D.Ellipsoid ? 1 : 0, Math.Clamp(volume.EdgeFade, 0, 1),
+                volume.NoiseScale > 0 ? 1 / volume.NoiseScale : 0, Math.Clamp(volume.NoiseStrength, 0, 1));
+            vectors[7] = new Vector4(-volume.Wind * drift, 0);
+        }
+        return (uint)count;
     }
 
     /// <summary>The grid for a picture <paramref name="width"/> by <paramref name="height"/>, its cells and their

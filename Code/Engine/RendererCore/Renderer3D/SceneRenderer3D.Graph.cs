@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
@@ -16,18 +17,55 @@ namespace Fluxion.Renderer3D;
 // The frame's buffers and pictures by its size, and its passes: what each reads and writes, for the graph to order.
 public sealed partial class SceneRenderer3D
 {
+    /// <summary>What a frame's lists may hold at most: the clusters it draws and, where it draws them without mesh shaders, their vertices and
+    /// indices. What is past them is not drawn. Set apart from these by the tests alone.</summary>
+    internal (uint Clusters, uint Vertices, uint Indices) MostListed { get; set; } = (1 << 21, 1 << 22, 1 << 23);
+
+    /// <summary>The words of the counters the lists' lengths are among, and every how many frames they are read back.</summary>
+    private const int ListWords = Counter.Indices + (int)KindCount, ListsReadEvery = 8;
+    private readonly uint[] _listLengths = new uint[ListWords];
+    private Readback _listsRead;
+    private bool _readingLists, _toldOfLists;
+    private long _listsAskedAt = -ListsReadEvery;
+    /// <summary>The most clusters a frame was seen to have: more than its meshes' meshlets, where many instances are near.</summary>
+    private uint _clustersSeen;
+
+    /// <summary>After a frame, how long its lists would have to be, a few frames behind it: the next ones are, and what is past the most they
+    /// may hold is said once.</summary>
+    private void ReadLists()
+    {
+        if (_readingLists)
+        {
+            if (!TryTake(_device, _listsRead, _listLengths)) return;
+            _readingLists = false;
+            var clusters = _listLengths[Counter.Clusters];
+            _clustersSeen = Math.Max(_clustersSeen, clusters);
+            var most = MostListed;
+            var (vertices, indices) = (_listLengths[Counter.ClusterVertices], Math.Max(_listLengths[Counter.Indices], _listLengths[Counter.Indices + 1]));
+            if (!_toldOfLists && (clusters > most.Clusters || Path == GeometryPath3D.Compute && (vertices > most.Vertices || indices > most.Indices)))
+            {
+                _toldOfLists = true;
+                Log.Warning($"a frame has more geometry than the 3D renderer draws, and some of it is missing: {clusters} meshlets of {most.Clusters}, {vertices} vertices of {most.Vertices}, {indices} indices of {most.Indices}; a larger LodErrorPixels has fewer");
+            }
+        }
+        if (_frame - _listsAskedAt < ListsReadEvery) return;
+        _listsRead = _device.ReadBufferLater(_counters, 0, ListWords * sizeof(uint));
+        (_readingLists, _listsAskedAt) = (true, _frame);
+    }
+
     /// <summary>The frame's lists made large enough for so many instances, meshlets and work items; true when one was
     /// made again.</summary>
     private bool Size(int instances, int meshlets, uint items)
     {
+        var most = MostListed;
         var instanceCapacity = Math.Max((uint)instances, InstancesAtLeast);
         var itemCapacity = Math.Max(items, ItemsAtLeast);
-        var clusterCapacity = (uint)Math.Clamp(Math.Max((long)meshlets * 2, instances), ClustersAtLeast, ClusterLimit);
-        var remade = _items.Hold(itemCapacity, MostItems) | _retests.Hold(instanceCapacity, int.MaxValue) | _clusters.Hold(clusterCapacity, ClusterLimit);
+        var clusterCapacity = (uint)Math.Clamp(Math.Max(Math.Max((long)meshlets * 2, instances), _clustersSeen), Math.Min(ClustersAtLeast, most.Clusters), most.Clusters);
+        var remade = _items.Hold(itemCapacity, MostItems) | _retests.Hold(instanceCapacity, int.MaxValue) | _clusters.Hold(clusterCapacity, most.Clusters);
         if (Path == GeometryPath3D.Compute)
         {
-            remade |= _clusterVertices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletVertexLimit, VertexLimit), VertexLimit);
-            remade |= _clusterIndices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletTriangleLimit * 3, IndexLimit), IndexLimit);
+            remade |= _clusterVertices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletVertexLimit, most.Vertices), most.Vertices);
+            remade |= _clusterIndices.Hold((uint)Math.Min((long)clusterCapacity * GpuConstants.MeshletTriangleLimit * 3, most.Indices), most.Indices);
         }
         return remade;
     }

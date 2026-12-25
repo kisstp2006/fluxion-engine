@@ -103,7 +103,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     private readonly Vector4[] _hizPieceList = new Vector4[MostPieces], _momentPieceList = new Vector4[MostPieces * 2];
     private readonly TexelRect[] _copyRects = new TexelRect[MostPieces], _clearRects = new TexelRect[MostPieces];
     private Readback _readBack;
-    private bool _reading, _forgetOverflow;
+    private bool _toldOfLists, _reading, _forgetOverflow;
     private long _askedAt = -ReadBackEvery, _grownAt = -1, _planned;
     private readonly uint[] _readWords = new uint[ReadBackWords];
     private readonly ShadowCasters _casters = new();
@@ -342,6 +342,12 @@ internal sealed class ShadowRenderer3D : IDisposable
             }
         }
         _forgetOverflow = false;
+        if (_grow && _itemCapacity >= ItemLimit && _clusterCapacity >= ClusterLimit && _vertexCapacity >= VertexLimit && _indexCapacity >= IndexLimit)
+        {
+            _grow = false;
+            if (!_toldOfLists) Log.Warning("shadows have more geometry than the 3D renderer draws into them, and some of them are missing pieces: fewer MostShadowedLights have less");
+            _toldOfLists = true;
+        }
         if (_grow)
         {
             (_grow, _forgetOverflow, _grownAt) = (false, true, _planned);
