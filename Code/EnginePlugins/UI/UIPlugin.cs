@@ -334,11 +334,15 @@ public sealed class UserInterface : GameService
         _application.Input.UpdateActions();
         var actions = _application.Input.Actions;
         if (actions.Find("ui_cancel")?.JustPressed == true) Ui.PressEscape();
-        if (!Ui.Navigable() || Ui.HoldsEveryKey()) return;
+        if (Ui.HoldsEveryKey()) return;
+        // Their keys come through OnEvent, with the system's own repeat.
+        bool ActiveOffKeys(string name) => actions.Find(name) is { StrengthOffKeys: > 0 };
+        var step = ActiveOffKeys("ui_previous") ? Way.Previous : ActiveOffKeys("ui_next") ? Way.Next : Way.NoWay;
+        if (step == Way.NoWay && !Ui.Navigable()) return;
         var editing = Ui.WantsKeyboard();
         bool Active(string name) => actions.Find(name) is { } action &&
             (editing ? action.StrengthOffKeys > 0 : action.IsDown);
-        var way = Active("ui_left") ? Way.LeftWay : Active("ui_right") ? Way.RightWay :
+        var way = step != Way.NoWay ? step : Active("ui_left") ? Way.LeftWay : Active("ui_right") ? Way.RightWay :
             Active("ui_up") ? Way.Up : Active("ui_down") ? Way.Down : Way.NoWay;
         Ui.HoldNavigation((byte)way);
         Ui.SetActivate(Active("ui_accept"));
@@ -379,9 +383,9 @@ public sealed class UserInterface : GameService
                 Ui.TypeText(_typed.AsSpan(0, length));
                 return true;
             }
-            case EventKind.Key when happened.Key.Key == Key.Tab && happened.Key.Action != KeyAction.Release
-                                    && !Ui.HoldsEveryKey() && !_application.Input.IsListening:
-                return Ui.Navigate((byte)((happened.Key.Mods & Mods.Shift) != 0 ? Way.Previous : Way.Next));
+            case EventKind.Key when happened.Key.Action != KeyAction.Release && !Ui.HoldsEveryKey() && !_application.Input.IsListening
+                                    && StepOf(happened.Key) is var step && step != Way.NoWay:
+                return Ui.Navigate((byte)step);
             case EventKind.TextDone when Ui.WantsKeyboard():
                 if (happened.TextDone.Submitted) Ui.SubmitFocused();
                 Ui.ClearFocus();
@@ -391,6 +395,15 @@ public sealed class UserInterface : GameService
             default:
                 return false;
         }
+    }
+
+    /// <summary>Where a key takes the focus among the controls, by the actions ui_next and ui_previous.</summary>
+    private int StepOf(in KeyData key)
+    {
+        var actions = _application.Input.Actions;
+        if (actions.Find("ui_previous")?.HasKey(key) == true) return Way.Previous;
+        if (actions.Find("ui_next")?.HasKey(key) != true) return Way.NoWay;
+        return (key.Mods & Mods.Shift) != 0 ? Way.Previous : Way.Next;
     }
 
     private unsafe bool Edit(Key key, Mods mods)

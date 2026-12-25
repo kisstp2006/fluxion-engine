@@ -57,18 +57,6 @@ public readonly record struct TwoFingers
 /// fingers' own, which the game's pause and time scale do not touch.</summary>
 internal sealed class Gestures
 {
-    /// <summary>How far a finger may drift and still tap or press long.</summary>
-    public const float TapSlopDp = 10;
-    public const double LongPressSeconds = 0.5;
-    /// <summary>How soon after a tap, and how near, a touch makes it a double tap.</summary>
-    public const double DoubleTapSeconds = 0.3;
-    public const float DoubleTapSlopDp = 100;
-    /// <summary>How far a swipe goes, and how fast the finger is going when lifted, a second.</summary>
-    public const float SwipeDistanceDp = 30;
-    public const float SwipeSpeedDp = 300;
-    /// <summary>A notch of the wheel turned with Ctrl makes a pinch this much larger; a rest this long ends one.</summary>
-    public const float WheelPinchPerNotch = 1.1f;
-    public const double WheelPinchPauseSeconds = 0.3;
     private const int SampleCapacity = 8;
     /// <summary>Two fingers are never taken as nearer than this, so a factor never divides by nought.</summary>
     private const float LeastFingerDistance = 0.001f;
@@ -151,7 +139,8 @@ internal sealed class Gestures
             if (_hasPair || TwoFingers.Active) ForgetPair();
             return;
         }
-        var dp = input.Touch.DensityPixel;
+        var touch = input.Touch;
+        var dp = touch.DensityPixel;
         foreach (ref readonly var finger in input.Touch.Points)
         {
             if (finger.Pressed) StartTrack(finger);
@@ -159,14 +148,14 @@ internal sealed class Gestures
             if (index < 0) continue;
             ref var track = ref _tracks[index];
             track.Add(finger.Position, Time);
-            if (Vector2.Distance(finger.Position, track.Start) > TapSlopDp * dp) track.Wandered = true;
+            if (Vector2.Distance(finger.Position, track.Start) > touch.TapSlop * dp) track.Wandered = true;
             if (finger.Released)
             {
                 if (!finger.Canceled && track.Alone) Lifted(input, track, finger);
                 DropTrack(index);
                 continue;
             }
-            if (track.Alone && !track.Wandered && !track.LongPressed && Time - track.DownAt >= LongPressSeconds)
+            if (track.Alone && !track.Wandered && !track.LongPressed && Time - track.DownAt >= touch.LongPressDelay)
             {
                 track.LongPressed = true;
                 input.PushPointer(new PointerEvent { Kind = PointerEventKind.LongPress, Finger = finger.Finger, Position = finger.Position });
@@ -178,8 +167,8 @@ internal sealed class Gestures
     /// <summary>A wheel turned with Ctrl, as a pinch at the pointer. One pinch goes on until the wheel rests.</summary>
     public void WheelPinch(InputManager input, float notches)
     {
-        var factor = MathF.Pow(WheelPinchPerNotch, notches);
-        if (Time - _wheelPinchTime > WheelPinchPauseSeconds) _wheelPinchScale = 1;
+        var factor = MathF.Pow(input.Touch.PinchPerNotch, notches);
+        if (Time - _wheelPinchTime > input.Touch.WheelPinchPause) _wheelPinchScale = 1;
         _wheelPinchScale *= factor;
         _wheelPinchTime = Time;
         input.PushPointer(new PointerEvent
@@ -210,11 +199,12 @@ internal sealed class Gestures
     private void Lifted(InputManager input, in Track track, in TouchPoint finger)
     {
         if (track.LongPressed) return;
-        var dp = input.Touch.DensityPixel;
+        var touch = input.Touch;
+        var dp = touch.DensityPixel;
         if (!track.Wandered)
         {
             var count = 1;
-            if (track.DownAt - _lastTapTime <= DoubleTapSeconds && Vector2.Distance(track.Start, _lastTapPosition) <= DoubleTapSlopDp * dp)
+            if (track.DownAt - _lastTapTime <= touch.DoubleTapDelay && Vector2.Distance(track.Start, _lastTapPosition) <= touch.DoubleTapSlop * dp)
                 count = _lastTapCount + 1;
             _lastTapPosition = finger.Position;
             _lastTapTime = Time;
@@ -223,7 +213,7 @@ internal sealed class Gestures
             return;
         }
         var velocity = track.Velocity();
-        if (Vector2.Distance(finger.Position, track.Start) < SwipeDistanceDp * dp || velocity.Length() < SwipeSpeedDp * dp) return;
+        if (Vector2.Distance(finger.Position, track.Start) < touch.SwipeDistance * dp || velocity.Length() < touch.SwipeSpeed * dp) return;
         var direction = MathF.Abs(velocity.X) >= MathF.Abs(velocity.Y)
             ? velocity.X < 0 ? SwipeDirection.Left : SwipeDirection.Right
             : velocity.Y < 0 ? SwipeDirection.Up : SwipeDirection.Down;

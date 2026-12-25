@@ -54,7 +54,9 @@ public class GameApplication : IDisposable
         QuitOnClose = settings.QuitOnClose;
         MainScene = options.MainScene ?? project.MainScene;
         StartPlace = options.StartPlace;
-        InputActions = project.Settings<InputSettings>().Actions;
+        var input = project.Settings<InputSettings>();
+        InputActions = input.Actions;
+        input.ApplyTo(Input);
         project.Settings<TouchSettings>().ApplyTo(Input);
         if (!IsGuest)
         {
