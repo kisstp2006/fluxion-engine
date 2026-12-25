@@ -442,6 +442,8 @@ internal sealed class MaterialTable : IDisposable
 
     private int AddPicture(Picture picture)
     {
+        // Putting one on the card takes a while, and the first picture of a world may bring hundreds.
+        WorkInTurns.MayPause();
         int place;
         if (!picture.View.IsNone) _live.Add(new LivePicture(picture));
         if (_bindless)
