@@ -50,6 +50,33 @@ internal static partial class Program
         Check(picture.Width == 64 && picture.Height == 32 && picture.Pixels[0] == 255 && picture.Pixels[1] == 0 && picture.Pixels[3] == 255, "the last frame saved as a PNG");
     }
 
+    /// <summary>A pointer the game locks is held by its window, and free again while the game is held still and once it is
+    /// unlocked. A cursor mode set on the window itself is left alone.</summary>
+    private static void PointerLocked()
+    {
+        using var application = new GameApplication(new GameApplicationOptions
+        {
+            GraphicsBackend = Fluxion.Rhi.Backend.None, Width = 64, Height = 32, UserRoot = TestUserFolder, ProjectRoot = NewFolder("pointer-project"),
+        });
+        if (application.Window is not { } window) return;
+        void Expect(CursorMode mode, string what)
+        {
+            application.RunFrame();
+            Check(window.CursorMode == mode, what);
+        }
+        Expect(CursorMode.Normal, "a pointer is free at first");
+        application.Input.Mouse.Locked = true;
+        Expect(CursorMode.Disabled, "a locked pointer is held by the window");
+        application.IsHeld = true;
+        Expect(CursorMode.Normal, "a game held still lets go of the pointer");
+        application.IsHeld = false;
+        Expect(CursorMode.Disabled, "a game that goes on holds it again");
+        application.Input.Mouse.Locked = false;
+        Expect(CursorMode.Normal, "an unlocked pointer is free");
+        window.CursorMode = CursorMode.Hidden;
+        Expect(CursorMode.Hidden, "a mode the game set on its window stays");
+    }
+
     /// <summary>A window asked to be drawn into with what this computer has not is drawn into with what it has, and a game
     /// in a window leaves its log in the player's folder.</summary>
     private static void OtherBackendsTried()

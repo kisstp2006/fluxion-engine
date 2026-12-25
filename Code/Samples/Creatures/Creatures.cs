@@ -219,7 +219,7 @@ public sealed class CreaturesGame : GameState
 
         World.AddSystem(new WanderAbout());
         World.AddSystem(new Drive(scene));
-        World.AddSystem(new LookAround(this));
+        World.AddSystem(new LookAround());
         World.AddSystem(new FollowPlayer(scene));
         World.AddSystem(new PinHeading(scene));
     }
@@ -342,13 +342,12 @@ public sealed class CreaturesGame : GameState
     /// <summary>Drag with the right button to look around, the pointer locked while it is held; let go, and the view
     /// drifts back.</summary>
     [RunIn(Phase.Update)]
-    internal sealed class LookAround(CreaturesGame game) : GameSystem
+    internal sealed class LookAround : GameSystem
     {
         protected override void Update()
         {
             var dragging = Input.Mouse.IsDown(MouseButton.Right);
-            if (game.Application.Window is { } window && dragging != (window.CursorMode == CursorMode.Disabled))
-                window.CursorMode = dragging ? CursorMode.Disabled : CursorMode.Normal;
+            Input.Mouse.Locked = dragging;
             var camera = World.FindByName(CameraName);
             if (camera.IsNone || !camera.IsAlive) return;
             ref var follow = ref camera.Get<Follow>().Value;

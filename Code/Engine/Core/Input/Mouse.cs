@@ -38,8 +38,9 @@ public sealed class Mouse : IScriptCurrent<Mouse>
     /// <summary>In pixels a second, over at least <see cref="VelocityWindow"/>.</summary>
     public Vector2 Velocity { get; private set; }
     public bool Inside { get; internal set; } = true;
-    /// <summary>While the cursor is locked the position stays where it was and only the delta moves. Set by the
-    /// application with the cursor.</summary>
+    /// <summary>Locks the pointer to the game's window and hides it, for a game that looks round with the mouse: the
+    /// position stays where it was and only the delta moves. While another program has the keyboard, or the game is held
+    /// still, the pointer is free.</summary>
     public bool Locked { get; set; }
     /// <summary>How far the wheel turned this frame, in notches; positive y is away from the player.</summary>
     public Vector2 Wheel { get; private set; }

@@ -336,6 +336,7 @@ public class GameApplication : IDisposable
             return;
         const int WaitMilliseconds = 100;
         _diagnostics.Fatal = failure;
+        Try("The pointer stays locked", () => window.CursorMode = CursorMode.Normal);
         try
         {
             for (var open = true; open;)
@@ -601,6 +602,7 @@ public class GameApplication : IDisposable
             State?.WorldIfActive?.Time.StepOnce();
             State?.Update();
         }
+        HoldPointer();
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         // A minimised window is not drawn into, though a headset still shows the flat layers.
         var windowShown = Window?.IsIconified != true;
@@ -623,6 +625,18 @@ public class GameApplication : IDisposable
             _pacer.WaitUntil(_frameDue);
         }
         return !QuitRequested;
+    }
+
+    private bool _holdsPointer;
+
+    /// <summary>Holds the pointer in the window, unseen, for as long as the game has it locked, and lets it go while the
+    /// game is held still. The window itself lets go of it while another program has the keyboard.</summary>
+    private void HoldPointer()
+    {
+        var holds = Input.Mouse.Locked && !IsHeld;
+        if (holds == _holdsPointer) return;
+        _holdsPointer = holds;
+        if (Window is { } window) Try("The pointer is not locked", () => window.CursorMode = holds ? CursorMode.Disabled : CursorMode.Normal);
     }
 
     private static float Milliseconds(long from, long to) =>
