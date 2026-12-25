@@ -16,6 +16,7 @@ static class SaveTests
         KeepsTheNewestWhateverTheClock(folder.Make("clock"));
         SeesOtherPrograms(folder.Make("others"));
         LeavesTheOldFileWhole(folder.Make("locked"));
+        MakesNew(folder.Make("new"));
     }
 
     private static void KeepsOlderVersions(string folder)
@@ -78,8 +79,25 @@ static class SaveTests
         Expect.Equal(SceneSaver.Check(file, path), OnDisk.Same, "nor is a save");
         File.WriteAllText(path, ByHand);
         Expect.Equal(SceneSaver.Check(file, path), OnDisk.Changed, "another program's is");
+        SceneSaver.Accept(file, path);
+        Expect.Equal(SceneSaver.Check(file, path), OnDisk.Same, "once it is known here it is none");
+        File.WriteAllText(path, Plain);
+        Expect.Equal(SceneSaver.Check(file, path), OnDisk.Changed, "but the next one is");
         File.Delete(path);
+        SceneSaver.Accept(file, path);
         Expect.Equal(SceneSaver.Check(file, path), OnDisk.Gone, "a deleted file is seen");
+    }
+
+    /// <summary>A new file is there whole or not at all, and never in place of another.</summary>
+    private static void MakesNew(string folder)
+    {
+        var path = Path.Combine(folder, "deep", "new.json");
+        SceneSaver.SaveNew("one"u8.ToArray(), path);
+        var isRefused = false;
+        try { SceneSaver.SaveNew("two"u8.ToArray(), path); }
+        catch (IOException) { isRefused = true; }
+        Expect.True(isRefused && File.ReadAllText(path) == "one", "one that is there stays");
+        Expect.Equal(Directory.GetFiles(Path.GetDirectoryName(path)!).Length, 1, "and nothing is left beside it");
     }
 
     private static void LeavesTheOldFileWhole(string folder)

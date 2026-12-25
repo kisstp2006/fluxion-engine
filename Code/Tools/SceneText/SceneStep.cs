@@ -32,13 +32,16 @@ public sealed class SceneStep
     /// <summary>About what a cut takes in memory beside its bytes.</summary>
     private const int CutSize = 80;
 
-    internal SceneStep(SceneStepKind kind, string name, IReadOnlyList<SceneTextCut> texts, IReadOnlyList<SceneListCut> lists)
+    internal SceneStep(SceneStepKind kind, string name, IReadOnlyList<SceneTextCut> texts, IReadOnlyList<SceneListCut> lists, object? edit = null)
     {
+        Edit = edit ?? new object();
         (Kind, Name, Texts, Lists) = (kind, name, texts, lists);
         HeldBytes = (texts.Count + lists.Count) * CutSize + texts.Sum(cut => (long)cut.Before.Length + cut.After.Length) + lists.Sum(cut => (long)cut.Entity.Text.Length);
     }
 
     public SceneStepKind Kind { get; }
+    /// <summary>Stands for the edit it came from: the same for the edit, for each taking back of it and for each doing again.</summary>
+    public object Edit { get; }
     /// <summary>What the edit was called, for the undo menu.</summary>
     public string Name { get; }
     /// <summary>The entities whose text changed. One whose neighbour came or went may be among them for its comma alone,
@@ -50,7 +53,7 @@ public sealed class SceneStep
 
     internal SceneStep Reversed(SceneStepKind kind) => new(kind, Name,
         [.. Texts.Reverse().Select(cut => cut with { Before = cut.After, After = cut.Before })],
-        [.. Lists.Select(cut => cut with { From = cut.To, To = cut.From })]);
+        [.. Lists.Select(cut => cut with { From = cut.To, To = cut.From })], Edit);
 
     /// <summary>Takes out what goes, from the last place to the first, and puts in what comes, from the first to the last:
     /// so each place is right when it is used.</summary>
