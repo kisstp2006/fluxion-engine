@@ -109,7 +109,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
 
     protected override void WorldMade(GameWorld world)
     {
-        world.ModuleOrAdd<Scene3D>();
+        world.ModuleOrAdd<Scene3D>().Text = _application.Settings<TextSettings>();
         world.ModuleOrAdd<Deformations3D>();
         world.ModuleOrAdd<Particles3DWorld>();
     }

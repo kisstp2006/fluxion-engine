@@ -34,10 +34,9 @@ public sealed class PluginGenerator : IIncrementalGenerator
     private const string SecretName = "Fluxion.Core.Project.SecretAttribute";
     private const string ApplicationName = "Fluxion.Core.Application.GameApplication";
     private const string ContextName = "Fluxion.Core.Plugins.PluginContext";
-    private const string AssetIdName = "Fluxion.Core.Assets.AssetId";
     private const string SettingValueName = "Fluxion.Core.Project.ISettingValue<";
     /// <summary>The types SettingsValues has a TryRead and a Write of its own for.</summary>
-    private static readonly string[] ReadApart = ["System.Numerics.Vector2", "System.Numerics.Vector3", "Fluxion.Core.Graphics.Color"];
+    private static readonly string[] ReadApart = ["System.Numerics.Vector2", "System.Numerics.Vector3", "Fluxion.Core.Graphics.Color", "Fluxion.Core.Assets.AssetId"];
     private const string GeneratedNamespace = "Fluxion.Generated";
     private const string ClassPrefix = "PluginsOf_";
     private const string Plugins = "global::Fluxion.Core.Plugins.";
@@ -284,6 +283,8 @@ public sealed class PluginGenerator : IIncrementalGenerator
     private static ITypeSymbol HeldBy(ITypeSymbol type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
 
+    private static bool IsReadApart(ITypeSymbol type) => ReadApart.Contains(type.ToDisplayString());
+
     private static bool IsSettingValue(ITypeSymbol type) =>
         type.AllInterfaces.Any(implemented => implemented.OriginalDefinition.ToDisplayString().StartsWith(SettingValueName, StringComparison.Ordinal));
 
@@ -312,10 +313,10 @@ public sealed class PluginGenerator : IIncrementalGenerator
             return $"if ({Project}SettingsValues.TryReadAll<{TypeOf(element)}>(value, out var values)) {target} = values;";
         if (type is IArrayTypeSymbol { ElementType: INamedTypeSymbol { TypeKind: TypeKind.Enum } listed })
             return $"if ({Project}SettingsValues.TryReadNames<{TypeOf(listed)}>(value, static name => {MemberOf(listed, "name")}, out var members)) {target} = members;";
+        if (type is IArrayTypeSymbol { ElementType: var part } && IsReadApart(part))
+            return $"if ({Project}SettingsValues.TryReadEach(value, static (global::System.Text.Json.JsonElement item, out {TypeOf(part)} one) => {Project}SettingsValues.TryRead(item, out one), out {TypeOf(part)}[] parts)) {target} = parts;";
         if (IsSettingValue(type)) return $"if ({Project}SettingsValues.TryRead<{TypeOf(type)}>(value, out var made)) {target} = made;";
-        if (ReadApart.Contains(type.ToDisplayString())) return $"if ({Project}SettingsValues.TryRead(value, out {TypeOf(type)} part)) {target} = part;";
-        if (type.ToDisplayString() == AssetIdName)
-            return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String && (global::Fluxion.Core.Assets.AssetId.TryParse(value.GetString(), out var id) || value.GetString() is \"\")) {target} = id;";
+        if (IsReadApart(type)) return $"if ({Project}SettingsValues.TryRead(value, out {TypeOf(type)} part)) {target} = part;";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration)
             return $"if ({MemberOf(enumeration, "(value.ValueKind == global::System.Text.Json.JsonValueKind.String ? value.GetString() : null)")} is {{ }} member) {target} = member;";
         return null;
@@ -357,9 +358,10 @@ public sealed class PluginGenerator : IIncrementalGenerator
         if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String })
             return $"{Project}SettingsValues.WriteStrings(writer, {Literal(key)}, {source});";
         if (type is IArrayTypeSymbol { ElementType: var element } && IsSettingValue(element)) return $"{Project}SettingsValues.WriteAll(writer, {Literal(key)}, {source});";
+        if (type is IArrayTypeSymbol { ElementType: var part } && IsReadApart(part))
+            return $"{Project}SettingsValues.WriteEach(writer, {Literal(key)}, {source}, static (into, one) => {Project}SettingsValues.WriteOne(into, one));";
         if (IsSettingValue(type)) return $"writer.WritePropertyName({Literal(key)}); {Project}SettingsValues.WriteOne(writer, {source});";
-        if (ReadApart.Contains(type.ToDisplayString())) return $"{Project}SettingsValues.Write(writer, {Literal(key)}, {source});";
-        if (type.ToDisplayString() == AssetIdName) return $"writer.WriteString({Literal(key)}, {source}.IsNone ? \"\" : {source}.ToString());";
+        if (IsReadApart(type)) return $"writer.WritePropertyName({Literal(key)}); {Project}SettingsValues.WriteOne(writer, {source});";
         if (type is IArrayTypeSymbol { ElementType: INamedTypeSymbol { TypeKind: TypeKind.Enum } listed })
             return $"{Project}SettingsValues.WriteNames(writer, {Literal(key)}, {source}, static member => {NameOf(listed, "member")});";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration) return $"writer.WriteString({Literal(key)}, {NameOf(enumeration, source)});";

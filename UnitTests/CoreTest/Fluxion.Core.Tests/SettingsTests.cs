@@ -4,6 +4,7 @@
 // a game made at one size shown in a window of another.
 using System.Numerics;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
@@ -117,6 +118,18 @@ internal static partial class Program
         using var wrong = ProjectFile.FromText("""{ "export": { "graphics": ["d3d12", "crayons"] } }""");
         List<string> warnings = WarningsOf(() => export = wrong.Settings<ExportSettings>());
         Check(export.Graphics is null && warnings.Single().Contains("export.graphics"), "a name of none is passed over with a warning");
+
+        const string Letters = "uid://3f1b6f0a-3f3c-4f8a-9a52-0f6f3a3c1d01", More = "uid://3f1b6f0a-3f3c-4f8a-9a52-0f6f3a3c1d02";
+        using var fonts = ProjectFile.FromText($$"""{ "text": { "font": "{{Letters}}", "fallback_fonts": ["{{More}}", "{{Letters}}"] } }""");
+        var text = fonts.Settings<TextSettings>();
+        Check(text.Font == AssetId.Parse(Letters) && text.FallbackFonts.SequenceEqual([AssetId.Parse(More), AssetId.Parse(Letters)]), "assets by their ids, alone and in a list");
+        text.FallbackFonts = [AssetId.Parse(Letters)];
+        fonts.Set(text);
+        using var again = ProjectFile.FromText(fonts.Text);
+        Check(again.Settings<TextSettings>().FallbackFonts.SequenceEqual([AssetId.Parse(Letters)]), "which is written as it is read: " + fonts.Text);
+        using var spelled = ProjectFile.FromText("""{ "text": { "fallback_fonts": ["Arial"] } }""");
+        warnings = WarningsOf(() => text = spelled.Settings<TextSettings>());
+        Check(text.FallbackFonts.Length == 0 && warnings.Single().Contains("text.fallback_fonts"), "and what is no id is passed over with a warning");
     }
 
     private static void ProjectWrittenBack()

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
@@ -30,7 +31,8 @@ public sealed class UIPlugin : GamePlugin;
 [ProjectSettings("ui", Label = "User Interface")]
 public sealed class UISettings
 {
-    /// <summary>A path of the game's, or empty for the system's own.</summary>
+    /// <summary>A path of the game's, or empty for the <see cref="TextSettings.Font"/> of all words, and where that is none the system's
+    /// own.</summary>
     public string Font = "";
     /// <summary>How big everything is drawn, on top of the screen's own scale.</summary>
     [Usual(0.5, 3)] public float Scale = 1;
@@ -101,8 +103,7 @@ public sealed class UserInterface : GameService
     private const float LeastDisplayScale = 0.1f;
 
     private const float FallbackFrameSeconds = 1f / 60;
-    private const string WindowsSystemFont = "C:/Windows/Fonts/segoeui.ttf";
-    private const string WindowsEmojiFont = "C:/Windows/Fonts/seguiemj.ttf";
+    private const string WindowsEmojiFont = "seguiemj.ttf";
     /// <summary>How far one line of the system's wheel setting scrolls, in the interface's own lengths: at the usual
     /// three lines a notch, forty pixels.</summary>
     private const float PixelsPerLine = 40f / 3f;
@@ -112,6 +113,9 @@ public sealed class UserInterface : GameService
 
     private readonly GameApplication _application;
     private readonly UISettings _settings;
+    private readonly TextSettings _text;
+    /// <summary>What the interface library has room for (its FX_UI_MAX_FALLBACKS), less the fonts of emoji and of icons.</summary>
+    private const int MostFallbackFonts = 31 - 2;
     private readonly PlatformEventHandler _listener;
     private readonly Layer _layer;
     private readonly WorldLayer _worldLayer;
@@ -133,10 +137,10 @@ public sealed class UserInterface : GameService
     private byte _cursor;
     private readonly byte[] _typed = new byte[8];
 
-    public UserInterface(GameApplication application, UISettings settings, LegacyUISettings legacy)
+    public UserInterface(GameApplication application, UISettings settings, LegacyUISettings legacy, TextSettings text)
     {
         _application = application;
-        _settings = settings;
+        (_settings, _text) = (settings, text);
         if (_settings.Font.Length == 0) _settings.Font = legacy.Font;
         if (_settings.Scale == 1) _settings.Scale = legacy.Scale;
         _themePath = _settings.Theme.Length > 0 ? _settings.Theme : legacy.Theme;
@@ -188,7 +192,11 @@ public sealed class UserInterface : GameService
         if (primary is not null)
         {
             _assets = new InterfaceAssets(_application.Files, _application.Resources, primary);
-            if (OperatingSystem.IsWindows() && File.Exists(WindowsEmojiFont)) _assets.AddFallback(WindowsEmojiFont);
+            if (_text.FallbackFonts.Length > MostFallbackFonts)
+                Log.Warning($"the interface takes the first {MostFallbackFonts} of the project's {_text.FallbackFonts.Length} fallback fonts");
+            foreach (var fallback in _text.FallbackFonts.AsSpan(0, Math.Min(_text.FallbackFonts.Length, MostFallbackFonts)))
+                if (PathOf(fallback) is { } path) _assets.AddFallback(path);
+            if (OperatingSystem.IsWindows() && Fonts2D.SystemFontNamed(WindowsEmojiFont) is var emoji && File.Exists(emoji)) _assets.AddFallback(emoji);
             _assets.AddFallback(new FontFace(Icons.Font));
             Ui.SetMeasurer(&Measure, &LineHeight, (void*)_assets.Context);
             if (_application.Graphics is { } graphics)
@@ -212,14 +220,23 @@ public sealed class UserInterface : GameService
     {
         try
         {
-            if (_settings.Font.Length > 0) return new FontFace(_application.Files.ReadBytes(_settings.Font));
-            return OperatingSystem.IsWindows() && File.Exists(WindowsSystemFont) ? new FontFace(File.ReadAllBytes(WindowsSystemFont)) : null;
+            var path = _settings.Font.Length > 0 ? _settings.Font : _text.Font.IsNone ? null : PathOf(_text.Font);
+            if (path is not null) return new FontFace(_application.Files.ReadBytes(path));
+            return File.Exists(Fonts2D.SystemFontPath) ? new FontFace(File.ReadAllBytes(Fonts2D.SystemFontPath)) : null;
         }
         catch (Exception failed) when (failed is IOException or Fluxion.RendererCore.Fonts.FontException)
         {
             Log.Warning($"the interface has no font ({failed.Message}): it is laid out and not drawn");
             return null;
         }
+    }
+
+    /// <summary>Where a font of the project's is; null for one that is not there, which is said.</summary>
+    private string? PathOf(AssetId font)
+    {
+        if (_application.Files.Assets.PathOf(font) is { } path) return path;
+        Log.Warning($"the interface goes without the project's font {font}: there is none");
+        return null;
     }
 
     internal ushort LeastFontSize { get; private set; }
