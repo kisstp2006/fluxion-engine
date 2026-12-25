@@ -198,14 +198,20 @@ public sealed class Picture
 {
     public Picture(int width, int height, Format format, byte[][] levels)
     {
-        (Width, Height, Format, Levels) = (width, height, format, levels);
+        (Width, Height, Format, Kept) = (width, height, format, new PictureLevels(levels));
     }
+
+    /// <summary>A picture of levels that others may share.</summary>
+    internal Picture(int width, int height, Format format, PictureLevels levels) => (Width, Height, Format, Kept) = (width, height, format, levels);
 
     public string Name { get; init; } = "picture";
     public int Width { get; }
     public int Height { get; }
     public Format Format { get; }
-    public byte[][] Levels { get; }
+    /// <summary>Its levels' texels or blocks. Of one read from a file they are copied from the disk each time, unless the project keeps
+    /// them in memory (<see cref="Core.Project.RenderingSettings.KeepPicturesInMemory"/>): the graphics card has them.</summary>
+    public byte[][] Levels => Kept.ToArrays();
+    internal PictureLevels Kept { get; }
     public PictureSampling Sampling { get; init; }
     /// <summary>The file it was read from (a PNG, a JPEG), where a device that cannot read its format needs texels.</summary>
     public byte[]? Source { get; internal set; }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics.CodeAnalysis;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Files;
 using Fluxion.Core.Project;
 
 namespace Fluxion.Export;
@@ -63,9 +65,15 @@ public sealed class GameExport(ExportOptions options)
         }
 
         var files = new List<ExportFile>();
-        var game = ProjectFiles.Of(root, project).ToList();
+        var all = ProjectFiles.Of(root, project);
+        // The ids are in one list, which a game reads at once.
+        var game = all.Where(path => !path.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToList();
+        files.Add(new ExportFile(AssetDatabase.ListFile, null, AssetDatabase.ListOf(root, all)));
         foreach (var path in game) files.Add(new ExportFile(path, Path.Combine(root, path)));
-        files.AddRange(program.Files(name, out var start));
+        var programs = program.Files(name, out var start);
+        files.AddRange(programs);
+        var ahead = new MadeAhead(root, Path.Combine(root, WorkFolder), said => Tell(ExportStep.MakingAhead, said));
+        if (options.WithMadeAhead) files.AddRange(ahead.Files(programs.First(file => file.Path == start).Source!, project, stop));
         files.AddRange(LicenceFiles.For(files));
         var (copied, removed) = folder.Write(files, (done, path) => Progressed?.Invoke(new(ExportStep.Copying, done, files.Count, path)), stop);
 
@@ -77,10 +85,13 @@ public sealed class GameExport(ExportOptions options)
             check.Read(game[at]);
         }
         var runtime = program.RuntimeNeeded();
+        long BytesOf(IEnumerable<ExportFile> some) => some.Sum(file => new FileInfo(Path.Combine(folder.Root, file.Path)).Length);
         return new ExportResult(ExportOutcome.Done)
         {
             Program = Path.Combine(folder.Root, start), WithRuntime = runtime is null, Runtime = runtime ?? "",
-            Files = files.Count, Bytes = files.Sum(file => new FileInfo(Path.Combine(folder.Root, file.Path)).Length), Copied = copied, Removed = removed,
+            Files = files.Count, Bytes = BytesOf(files),
+            MadeAheadBytes = BytesOf(files.Where(file => file.Path.StartsWith(DiskCache.MadeFolder + "/", StringComparison.Ordinal))), NotMadeAhead = ahead.Problems,
+            Copied = copied, Removed = removed,
             Missing = check.Missing, OnlyHere = check.OnlyHere, UnusedPlugins = program.PluginsLeftOff(project.EnabledPlugins), HasSecrets = game.Contains(ProjectFiles.Secrets),
         };
     }

@@ -17,6 +17,8 @@ internal sealed unsafe class RoomThatGrows<T> : IDisposable where T : unmanaged
     /// <summary>The bytes there is memory behind.</summary>
     private nuint _bytes;
 
+    public long Bytes => (long)_bytes;
+
     public RoomThatGrows(int length)
     {
         // Elsewhere than on Windows a large room of noughts is given its memory as it is touched.

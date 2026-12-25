@@ -8,7 +8,7 @@ namespace Fluxion.Core.Files;
 /// so that a process reading the folder never sees part of one. A file read is marked as written then, and once a
 /// process, in the background, what no run has read or written for <see cref="KeptUnused"/> is deleted. Any thread calls
 /// it; what cannot be read or written is only made again.</summary>
-public sealed class DiskCache(string? folder)
+public sealed class DiskCache
 {
     private const string Extension = ".bin";
     private const string PartExtension = ".part";
@@ -18,13 +18,41 @@ public sealed class DiskCache(string? folder)
 
     private int _trimmed;
 
-    /// <summary>The folder it is in; null keeps nothing.</summary>
-    public string? Folder { get; set; } = folder;
+    /// <summary>One in a folder of its own; null keeps nothing.</summary>
+    public DiskCache(string? folder) => Folder = folder;
 
-    /// <summary>Fluxion's folder of that name in the system's for programs' local data, which every program on the
-    /// engine shares.</summary>
-    public static string SharedFolder(string name) =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fluxion", name);
+    private DiskCache(Func<string> folder) => _usualFolder = folder;
+
+    /// <summary>The one every program on the engine shares under <paramref name="name"/>, in <see cref="Root"/>.</summary>
+    public static DiskCache Shared(string name) => Shared(name, null);
+
+    /// <param name="isForAll">Which files are of use on another computer; every one, where it is not said.</param>
+    internal static DiskCache Shared(string name, Func<string, bool>? isForAll) => new(() => Path.Combine(Root, name)) { _name = name, _isForAll = isForAll };
+
+    /// <summary>The folder all shared ones are in, Fluxion's in the system's for programs' local data unless a program says another
+    /// (<see cref="Application.GameApplicationOptions.CacheRoot"/>) before anything is read of them.</summary>
+    public static string Root { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fluxion");
+
+    /// <summary>The folder an exported game has beside its program with what was made ahead for it, a folder in it for each shared
+    /// cache. It is looked in where a player's computer has not kept something itself, and never written in.</summary>
+    public const string MadeFolder = "made";
+    /// <summary>That folder's place; null looks in none.</summary>
+    internal static string? MadeRoot { get; set; } = Path.Combine(AppContext.BaseDirectory, MadeFolder);
+    /// <summary>Where a copy goes of all that is read of the shared ones and written to them from here on, for an export; null
+    /// copies nothing.</summary>
+    internal static string? CopyUsedTo { get; set; }
+    private string? _name;
+    private Func<string, bool>? _isForAll;
+    private readonly Func<string>? _usualFolder;
+    private string? _folder;
+    private bool _hasOwnFolder;
+
+    /// <summary>The folder it is in; null keeps nothing.</summary>
+    public string? Folder
+    {
+        get => _hasOwnFolder ? _folder : _usualFolder!();
+        set => (_folder, _hasOwnFolder) = (value, true);
+    }
 
     private string? PathOf(ReadOnlySpan<byte> key) => Folder is { } folder ? Path.Combine(folder, Convert.ToHexString(key) + Extension) : null;
 
@@ -47,13 +75,22 @@ public sealed class DiskCache(string? folder)
     {
         if (PathOf(key) is not { } path) return null;
         if (Interlocked.Exchange(ref _trimmed, 1) == 0) ThreadPool.QueueUserWorkItem(Trim, Folder!, preferLocal: false);
-        if (!File.Exists(path)) return null;
+        var isMade = false;
+        if (!File.Exists(path))
+        {
+            if (_name is null || _hasOwnFolder || MadeRoot is null) return null;
+            path = Path.Combine(MadeRoot, _name, Path.GetFileName(path));
+            if (!File.Exists(path)) return null;
+            isMade = true;
+        }
         try
         {
             T? made;
             // Read in one go, or in a few large parts: a buffer between would only be copied through.
             using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 0)) made = read(file);
-            if (made is not null) MarkUsed(path);
+            if (made is null) return null;
+            if (!isMade) MarkUsed(path);
+            CopyUsed(path);
             return made;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -75,10 +112,27 @@ public sealed class DiskCache(string? folder)
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using (var file = File.Create(partial)) write(file);
             Replace(path, partial);
+            CopyUsed(path);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             TryDelete(partial);
+        }
+    }
+
+    private void CopyUsed(string path)
+    {
+        if (CopyUsedTo is not { } folder || _name is null || _hasOwnFolder || _isForAll?.Invoke(path) == false) return;
+        var copy = Path.Combine(folder, _name, Path.GetFileName(path));
+        if (File.Exists(copy)) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(path, copy);
+        }
+        catch (IOException) when (File.Exists(copy))
+        {
+            // Another thread read the same and copies it.
         }
     }
 
@@ -148,7 +202,8 @@ public sealed unsafe class MappedFile : IDisposable
     private readonly MemoryMappedFile _file;
     private readonly MemoryMappedViewAccessor _view;
 
-    internal MappedFile(FileStream file)
+    /// <summary>The whole of an open file, which may be closed after.</summary>
+    public MappedFile(FileStream file)
     {
         Length = file.Length;
         _file = MemoryMappedFile.CreateFromFile(file, mapName: null, capacity: 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);

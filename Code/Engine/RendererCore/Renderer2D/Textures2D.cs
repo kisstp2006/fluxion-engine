@@ -89,6 +89,8 @@ public enum TextureWrap : byte { Clamp, Repeat, Mirror }
 /// it says, else as its <c>.import</c> does (<see cref="PictureImport"/>), else as the project does.</summary>
 public sealed partial class Textures2D : IDisposable
 {
+    /// <summary>What its textures on the graphics card are counted under (<see cref="HeldMemory"/>).</summary>
+    private const string CardLabel = "2D picture" + HeldMemory.OwnName;
     private const uint WhiteTexelSize = 1;
     private const int BytesPerPixel = 4;
     private const int FilterCount = 2;
@@ -171,16 +173,23 @@ public sealed partial class Textures2D : IDisposable
 
     /// <summary>A PNG, JPEG or other picture from the game's files, a texture of its own each time.</summary>
     public TextureId Load(GameFiles files, string path, TextureFilter? filter = null, TextureWrap? wrap = null) =>
-        Add(PictureFile.Read(files, path), filter, wrap);
+        files == _files && TakeAhead(files.Assets.PathOf(path) ?? path, filter, wrap) is { } ahead ? ahead : Add(PictureFile.Read(files, path), filter, wrap);
 
     /// <summary>A texture of a file's picture, decoded before on any thread.</summary>
     internal TextureId Add(PictureFile file, TextureFilter? filter = null, TextureWrap? wrap = null)
     {
         var (usualFilter, usualWrap) = UsualOf(file.Import);
         var made = FromPixels((uint)file.Picture.Width, (uint)file.Picture.Height, file.Picture.Pixels, filter ?? usualFilter, wrap ?? usualWrap, file.Path);
+        return Named(made, file.Path, file.Import, filter, wrap);
+    }
+
+    /// <summary>A texture just made of a file's picture, with where it is from and how it was asked for.</summary>
+    private TextureId Named(TextureId made, string path, PictureImport import, TextureFilter? filter, TextureWrap? wrap)
+    {
         ref var entry = ref _entries[made.Index];
-        (entry.File, entry.AskedFilter, entry.AskedWrap, entry.UsualFilter, entry.UsualWrap) = (file.Path, filter, wrap, usualFilter, usualWrap);
-        if (_files.Assets.TryFindId(file.Path, out var asset)) entry.Asset = asset;
+        (entry.File, entry.AskedFilter, entry.AskedWrap) = (path, filter, wrap);
+        (entry.UsualFilter, entry.UsualWrap) = UsualOf(import);
+        if (_files.Assets.TryFindId(path, out var asset)) entry.Asset = asset;
         return made;
     }
 
@@ -336,14 +345,13 @@ public sealed partial class Textures2D : IDisposable
 
     internal Sampler SamplerFor(TextureFilter filter, TextureWrap wrap) => _samplers[(int)filter * WrapCount + (int)wrap];
 
-    private uint Add(uint width, uint height, ReadOnlySpan<byte> rgba, TextureFilter filter, TextureWrap wrap, string? label)
+    private uint Add(uint width, uint height, ReadOnlySpan<byte> rgba, TextureFilter filter, TextureWrap wrap, string? label) =>
+        Keep(_device?.CreateTexture(DescOf(width, height), rgba, label is null ? null : CardLabel + label) ?? default, width, height, filter, wrap);
+
+    /// <summary>A place for a texture on the graphics card, none where there is no card.</summary>
+    private uint Keep(Texture gpu, uint width, uint height, TextureFilter filter, TextureWrap wrap)
     {
-        var entry = new Entry { Width = width, Height = height, Live = true, Filter = filter, Wrap = wrap };
-        if (_device is not null)
-        {
-            entry.Gpu = _device.CreateTexture(DescOf(width, height), rgba, label);
-            entry.Sampler = SamplerFor(filter, wrap);
-        }
+        var entry = new Entry { Gpu = gpu, Sampler = SamplerFor(filter, wrap), Width = width, Height = height, Live = true, Filter = filter, Wrap = wrap };
         uint index;
         if (_free.Count > 0) index = _free.Pop();
         else
@@ -371,6 +379,8 @@ public sealed partial class Textures2D : IDisposable
     public void Dispose()
     {
         if (_device is null) return;
+        foreach (var ahead in _ahead.Values) _device.Destroy(ahead.Gpu);
+        _ahead.Clear();
         for (var index = 0; index < _count; index++)
             if (_entries[index].Live && !_entries[index].External) _device.Destroy(_entries[index].Gpu);
         foreach (var sampler in _samplers) _device.Destroy(sampler);

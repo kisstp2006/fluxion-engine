@@ -24,17 +24,23 @@ internal static class PictureCache
         public Format Format;
     }
 
-    internal static DiskCache Disk { get; } = new(DiskCache.SharedFolder("PictureCache"));
+    internal static DiskCache Disk { get; } = DiskCache.Shared("PictureCache");
 
     /// <summary>What <paramref name="make"/> makes of a file's bytes as <paramref name="madeAs"/> says, or what an earlier
     /// run made.</summary>
-    public static Picture Of(ReadOnlySpan<byte> file, string madeAs, Func<Picture> make)
+    /// <param name="inMemory">Whether its levels are read into the program's own memory rather than left to the system
+    /// (<see cref="PictureLevels"/>).</param>
+    public static Picture Of(ReadOnlySpan<byte> file, string madeAs, bool inMemory, Func<Picture> make) => Find(file, madeAs, inMemory) ?? Keep(file, madeAs, inMemory, make());
+
+    /// <summary>What an earlier run made of a file's bytes as <paramref name="madeAs"/> says; null where none did.</summary>
+    public static Picture? Find(ReadOnlySpan<byte> file, string madeAs, bool inMemory) => Read(KeyOf(file, madeAs), inMemory);
+
+    /// <summary>Keeps <paramref name="made"/> as what is made of a file's bytes so; the picture as it is kept.</summary>
+    public static Picture Keep(ReadOnlySpan<byte> file, string madeAs, bool inMemory, Picture made)
     {
         var key = KeyOf(file, madeAs);
-        if (Read(key) is { } kept) return kept;
-        var made = make();
         Write(key, made);
-        return made;
+        return inMemory ? made : Read(key, inMemory) ?? made;
     }
 
     private static byte[] KeyOf(ReadOnlySpan<byte> file, string madeAs)
@@ -45,9 +51,8 @@ internal static class PictureCache
         return hash.GetHashAndReset();
     }
 
-    /// <summary>The levels are read straight into their own arrays; a file that is not as long as they are is not
-    /// whole.</summary>
-    private static Picture? Read(byte[] key) => Disk.Read(key, static file =>
+    /// <summary>A file that is not as long as its levels are is not whole.</summary>
+    private static Picture? Read(byte[] key, bool inMemory) => Disk.Read(key, file =>
     {
         var header = default(Header);
         file.ReadExactly(MemoryMarshal.AsBytes(new Span<Header>(ref header)));
@@ -55,17 +60,23 @@ internal static class PictureCache
         var lengths = new int[header.Levels];
         file.ReadExactly(MemoryMarshal.AsBytes(lengths.AsSpan()));
         if (lengths.Any(length => length <= 0) || lengths.Sum(length => (long)length) != file.Length - file.Position) return null;
-        var levels = new byte[lengths.Length][];
-        for (var level = 0; level < levels.Length; level++)
-            file.ReadExactly(levels[level] = GC.AllocateUninitializedArray<byte>(lengths[level]));
-        return new Picture(header.Width, header.Height, header.Format, levels);
+        if (inMemory)
+        {
+            var levels = new byte[lengths.Length][];
+            for (var level = 0; level < levels.Length; level++)
+                file.ReadExactly(levels[level] = GC.AllocateUninitializedArray<byte>(lengths[level]));
+            return new Picture(header.Width, header.Height, header.Format, levels);
+        }
+        var kept = new PictureLevels(new MappedFile(file), lengths);
+        kept.BringIn();
+        return new Picture(header.Width, header.Height, header.Format, kept);
     });
 
     private static void Write(byte[] key, Picture picture) => Disk.Write(key, file =>
     {
-        var header = new Header { Width = picture.Width, Height = picture.Height, Levels = picture.Levels.Length, Format = picture.Format };
+        var header = new Header { Width = picture.Width, Height = picture.Height, Levels = picture.Kept.Count, Format = picture.Format };
         file.Write(MemoryMarshal.AsBytes(new ReadOnlySpan<Header>(in header)));
-        file.Write(MemoryMarshal.AsBytes<int>(Array.ConvertAll(picture.Levels, level => level.Length)));
-        foreach (var level in picture.Levels) file.Write(level);
+        for (var level = 0; level < picture.Kept.Count; level++) file.Write(BitConverter.GetBytes(picture.Kept.LengthOf(level)));
+        for (var level = 0; level < picture.Kept.Count; level++) file.Write(picture.Kept[level]);
     });
 }

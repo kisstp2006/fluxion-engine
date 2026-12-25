@@ -35,8 +35,10 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private const int FreePart = 8;
 
     private readonly RoomThatGrows<T> _items = new(Math.Max(capacity, 1));
-    private readonly RoomThatGrows<uint> _stamps = new(Math.Max(capacity, 1));
-    private readonly RoomThatGrows<int> _changed = new(Math.Max(capacity, 1));
+    /// <summary>A mark for each item, of the upload it last changed before, and the changed items; there is only room for a list whose
+    /// items change one by one, as they can be larger than the items.</summary>
+    private readonly RoomThatGrows<uint> _stamps = new(0);
+    private readonly RoomThatGrows<int> _changed = new(0);
     private readonly GrowingBuffer _buffer = new(device, copy, kind, usage, label, Unsafe.SizeOf<T>());
     /// <summary>How many items the list was said to come to.</summary>
     private int _expected;
@@ -66,6 +68,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     public int ScatteredCount { get; private set; }
     /// <summary>How many items the last upload wrote where they go.</summary>
     public int WrittenCount { get; private set; }
+    public long ComputerBytes => _items.Bytes + _stamps.Bytes + _changed.Bytes + _packed.Length * (long)Unsafe.SizeOf<T>() + _targets.Length * (long)sizeof(uint);
     public Span<T> Items => _items.Slice(0, Count);
 
     public ref T this[int index] => ref _items[index];
@@ -102,7 +105,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         }
         else if (_free[free].Count == count) _free.RemoveAt(free);
         else _free[free] = (at + count, _free[free].Count - count);
-        Changed(at, count);
+        if (scatters) Changed(at, count);
+        else if (count > 0) AddSpan(at, at + count);
         return at;
     }
 
@@ -168,12 +172,19 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
             AddSpan(from, from + count);
             return;
         }
+        if (_stamps.Length < _items.Length) MakeMarks();
         for (var item = from; item < from + count; item++)
         {
             if (_stamps[item] == _stamp) continue;
             _stamps[item] = _stamp;
             _changed[_changedCount++] = item;
         }
+    }
+
+    private void MakeMarks()
+    {
+        _stamps.Grow(_items.Length);
+        _changed.Grow(_items.Length);
     }
 
     /// <summary>A span to write: one that goes on where the last ended, as items added one after another do, makes that longer.</summary>
@@ -202,12 +213,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         _spans.Clear();
     }
 
-    private void Grow(int needed)
-    {
-        _items.Grow(needed);
-        _stamps.Grow(needed);
-        _changed.Grow(needed);
-    }
+    private void Grow(int needed) => _items.Grow(needed);
 
     /// <summary>The room a buffer of <paramref name="room"/> items is to have for so many: its own while enough of it is free.</summary>
     private static int RoomFor(int wanted, int room)
@@ -237,7 +243,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         }
         if (!_buffer.Step((uint)Math.Min(Count, room), Count > room || SceneRenderer3D.Repeatable)) return false;
         if (!scatters) return true;
-        for (var item = 0; item < Math.Min(Count, room); item++)
+        for (var item = 0; item < Math.Min(Math.Min(Count, room), _stamps.Length); item++)
             if (_stamps[item] >= _grownSince) Changed(item, 1);
         return true;
     }

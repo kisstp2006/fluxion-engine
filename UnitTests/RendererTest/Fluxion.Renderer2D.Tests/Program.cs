@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
@@ -473,6 +474,52 @@ foreach (var rotation in (float[])[0f, -0f, 0.5f, -MathF.PI, float.Epsilon, floa
     Check(mine == yours && graphics.Textures.SizeOf(yours).Width == SheetWidth && graphics.Textures.Count == shared + 1, "a picture two hold stays for the other");
     graphics.Textures.Release(yours);
     Check(graphics.Textures.Count == shared, "and goes with the last");
+}
+
+// ---- A scene's pictures, decoded on the loading threads before it opens
+
+{
+    using var application = Make();
+    application.SetState(new Empty());
+    var graphics = application.Plugins.Service<Graphics2D>();
+    var assets = application.Files.Assets;
+    const int Side = 8, Texels = Side * Side * 4;
+    AssetId PictureAt(string name, byte grey)
+    {
+        var texels = new byte[Texels];
+        Array.Fill(texels, grey);
+        File.WriteAllBytes(Path.Combine(folder, name), Fluxion.Image.Image.EncodePng(texels, Side, Side));
+        return assets.EnsureId("res://" + name);
+    }
+    var (door, wall, step) = (PictureAt("door.png", 10), PictureAt("wall.png", 20), PictureAt("step.png", 30));
+    File.WriteAllText(Path.Combine(folder, "broken.png"), "no picture");
+    var broken = assets.EnsureId("res://broken.png");
+    File.WriteAllText(Path.Combine(folder, "climb.frames"), $$"""{ "fluxion_frames": 2, "animations": [ { "name": "climb", "speed": 5, "frames": [ { "texture": "{{step}}" }, { "texture": "{{step}}", "region": [0, 0, 4, 4] } ] } ] }""");
+    var climb = assets.EnsureId("res://climb.frames");
+    File.WriteAllText(Path.Combine(folder, "hall.scene"), $$"""
+        { "fluxion_scene": 3, "entities": [
+          { "name": "door", "Transform2D": {}, "Sprite": { "texture": "{{door}}" } }, { "name": "other door", "Transform2D": {}, "Sprite": { "texture": "{{door}}" } },
+          { "name": "wall", "Transform2D": {}, "Sprite": { "texture": { "file": "{{wall}}", "filter": "nearest" } } }, { "name": "broken", "Transform2D": {}, "Sprite": { "texture": "{{broken}}" } },
+          { "name": "climber", "Transform2D": {}, "Sprite": {}, "AnimatedSprite2D": { "sprite_frames": "{{climb}}" } } ] }
+        """);
+    var textures = graphics.Textures;
+    application.State!.LoadScene("res://hall.scene");
+    var world = application.State.World;
+    TextureId Shown(string name) => world.FindByName(name).Get<Sprite2D>().Value.Texture;
+    Check(textures.TakenAhead == 3 && textures.WaitingAhead == (0, 0), $"a scene's pictures and those its animations show are decoded before it opens, and none is held after: {textures.TakenAhead} {textures.WaitingAhead}");
+    Check(Shown("door") == Shown("other door") && textures.SizeOf(Shown("door")) == (Side, Side) && textures.ReadingOf(Shown("wall")).Filter == TextureFilter.Nearest
+          && textures.SizeOf(Shown("broken")) == (1, 1), "and are what they are when read one by one");
+    application.State.LoadScene("res://hall.scene");
+    Check(textures.TakenAhead == 3 && textures.WaitingAhead.Bytes == 0, $"what is held already is not decoded again: {textures.TakenAhead}");
+
+    using var narrow = Make();
+    var few = narrow.Plugins.Service<Graphics2D>().Textures;
+    few.MostAheadBytes = Texels;
+    narrow.SetState(new Empty());
+    var loading = narrow.State!.LoadSceneAsync("res://hall.scene");
+    while (!loading.Finished) narrow.RunFrame();
+    Check(loading.Error is null && few.TakenAhead is >= 1 and < 3 && few.WaitingAhead == (0, 0) && few.SizeOf(narrow.State.World.FindByName("wall").Get<Sprite2D>().Value.Texture) == (Side, Side),
+          $"in the background too, and with room for one alone the others are decoded as they are asked for: {few.TakenAhead} {few.WaitingAhead}");
 }
 
 // ---- Parts of a 2D scene that come when the camera is near

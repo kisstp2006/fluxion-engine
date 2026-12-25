@@ -93,9 +93,14 @@ static class ImportSettingsTests
               "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] }] }
             """;
         Write("sign.gltf", Encoding.UTF8.GetBytes(model));
+        // Nothing an earlier run of the test kept.
+        var kept = Path.Combine(folder, "kept");
+        if (Directory.Exists(kept)) Directory.Delete(kept, recursive: true);
+        string[] KeptPictures() => Directory.Exists(Path.Combine(kept, "PictureCache")) ? Directory.GetFiles(Path.Combine(kept, "PictureCache")) : [];
         using var application = new GameApplication(new GameApplicationOptions
         {
             Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
+            CacheRoot = kept,
             Plugins = ["Import", "Animation", "Renderer3D"],
         });
         Resources3D.MakeKeepable(application.Resources);
@@ -119,12 +124,32 @@ static class ImportSettingsTests
             resources.Reload([Name + ImportFile.Extension]);
             resources.FinishAll();
         });
+        // The picture that is shown still holds the file it was read from.
+        void Exchange(string file, byte[] bytes)
+        {
+            File.Move(file, Path.Combine(folder, Guid.NewGuid() + ".aside"));
+            File.WriteAllBytes(file, bytes);
+        }
         check(Picture() is { Format: Fluxion.Rhi.Format.Bc7RgbaUnormSrgb, Width: PictureSide } && Material() is { Toon: null, OpenPbr: null, Metallic: 0 }, "at first it is as its file has it");
         var usualLevels = Picture().Levels.Select(level => level.Length).ToArray();
+        var usualTexels = Picture().Levels[0];
+        check(KeptPictures().Length == 1, $"its picture is kept for the next run: {KeptPictures().Length}");
+        // Other blocks in the kept file show that it is read, and the picture not compressed again.
+        var marked = File.ReadAllBytes(KeptPictures()[0]);
+        marked[^1] ^= 1;
+        Exchange(KeptPictures()[0], marked);
+        Bring("{}");
+        check(Picture() is { Format: Fluxion.Rhi.Format.Bc7RgbaUnormSrgb, Width: PictureSide, Name: "Paint" } && Picture().Levels[0].AsSpan().SequenceEqual(usualTexels) && Picture().Levels[^1][^1] == marked[^1],
+              "and read again the model has the kept one");
+        check(resources.Get(handle)!.Model.Images[0].Width == 0 && KeptPictures().Length == 1, "with nothing decoded, and nothing kept twice");
+        Exchange(KeptPictures()[0], marked[..^1]);
+        Bring(null);
+        check(Picture().Levels.Select(level => level.Length).SequenceEqual(usualLevels) && Picture().Levels[0].AsSpan().SequenceEqual(usualTexels), "a kept one cut short is made again");
 
         var said = Bring("""{ "scale": 2, "texture_compression": "uncompressed", "max_image_size": 16 }""");
         check(said.Count == 0 && resources.Get(mesh)!.Positions[1] == new Vector3(2, 0, 0) && resources.Get(handle)!.DrawnMeshes[0] == mesh, "read again it is larger, under the handles it had");
         check(Picture() is { Format: Fluxion.Rhi.Format.Rgba8UnormSrgb, Width: 16 }, $"its picture smaller and not compressed: {Picture().Format} {Picture().Width}");
+        check(KeptPictures().Length == 1, "and what is not compressed is not kept");
         check(shown.IsAlive && shown.Get<MeshInstance3D>().Value.Mesh == mesh && resources.Get(resources.Get(handle)!.DrawnMeshes[0]) is not null, "what stands in the world stays");
         try
         {

@@ -38,9 +38,10 @@ public static class ModelMeshes3D
     /// <summary>The meshes and pictures of <paramref name="model"/> made for the renderer, on any thread: the slow part
     /// of <see cref="Add"/>, which <see cref="ModelDrawing3D.Keep"/> finishes on the game's. <paramref name="given"/> has
     /// the material files drawn in the places of the model's own materials, if any, and <paramref name="givenPictures"/> the
-    /// picture files in the places of its own pictures, by their names in a resource manager.</summary>
+    /// picture files in the places of its own pictures, by their names in a resource manager. <paramref name="kept"/> has those
+    /// an earlier run made, and keeps the others for the next; with none every picture is what the importer made of it.</summary>
     public static ModelDrawing3D Prepare(ImportedModel model, IReadOnlyList<MaterialFile?>? given = null, ModelShading shading = ModelShading.Project,
-                                         IReadOnlyList<(string Name, Picture Picture)?>? givenPictures = null)
+                                         IReadOnlyList<(string Name, Picture Picture)?>? givenPictures = null, ModelPictures? kept = null)
     {
         var pictures = new Picture?[model.Images.Count];
         var names = new string?[pictures.Length];
@@ -48,7 +49,7 @@ public static class ModelMeshes3D
         Parallel.For(0, pictures.Length, BackgroundWork.SharedAlike, image =>
         {
             if (givenPictures?[image] is var (name, picture)) (names[image], pictures[image]) = (name, picture);
-            else pictures[image] = PictureOf(model.Images[image], default, numbers[image]);
+            else pictures[image] = kept is not null ? kept.Of(image) : PictureOf(model.Images[image], default, numbers[image]);
         });
         var meshes = new Mesh3D[model.Meshes.Count];
         Parallel.For(0, meshes.Length, BackgroundWork.SharedAlike, mesh =>
@@ -141,7 +142,7 @@ public static class ModelMeshes3D
 
     /// <summary>Which of a model's images only its materials' numbers are read from (roughness, normals, occlusion):
     /// those are kept linear, every other as sRGB.</summary>
-    private static bool[] NumberImages(ImportedModel model)
+    internal static bool[] NumberImages(ImportedModel model)
     {
         var numbers = new bool[model.Images.Count];
         var colours = new bool[model.Images.Count];
@@ -273,7 +274,7 @@ public static class ModelMeshes3D
         // A picture file says itself how it is read.
         if (resources.Get(picture) is { } kept && !kept.IsOfFile && kept.Sampling != sampling)
             picture = resources.Add($"{pictureName}/{texture.Image}/{(int)sampling}",
-                new Picture(kept.Width, kept.Height, kept.Format, kept.Levels) { Name = kept.Name, Sampling = sampling, Source = kept.Source });
+                new Picture(kept.Width, kept.Height, kept.Format, kept.Kept) { Name = kept.Name, Sampling = sampling, Source = kept.Source });
         return picture;
     }
 
@@ -286,6 +287,11 @@ public static class ModelMeshes3D
         return sampling;
     }
 
+    /// <summary>Whether the format is one of those the importer leaves a picture's blocks in.</summary>
+    internal static bool IsCompressed(TextureFormat format) =>
+        format is TextureFormat.Bc7Srgb or TextureFormat.Bc7 or TextureFormat.Bc5 or TextureFormat.Bc1 or TextureFormat.Bc1Srgb
+            or TextureFormat.Bc3 or TextureFormat.Bc3Srgb or TextureFormat.Bc4;
+
     /// <summary>A picture of the importer's: its BC7 or BC5 levels as they are, and a DDS picture's BC1, BC3 or BC4
     /// ones, from the first level that is whole blocks, with the file it came from where that can be decoded for the
     /// Direct3D 11 picture array; its RGBA texels with levels made here, linear where only numbers are read from it; or
@@ -295,8 +301,7 @@ public static class ModelMeshes3D
         if (image.Width <= 0 || image.Height <= 0) return null;
         switch (image.Format)
         {
-            case TextureFormat.Bc7Srgb or TextureFormat.Bc7 or TextureFormat.Bc5 or TextureFormat.Bc1 or TextureFormat.Bc1Srgb
-                or TextureFormat.Bc3 or TextureFormat.Bc3Srgb or TextureFormat.Bc4:
+            case var blocks when IsCompressed(blocks):
             {
                 if (image.MipCount == 0) return null;
                 // Kept from the first level that is whole blocks of four by four, as GPUs ask of a compressed texture.
@@ -333,7 +338,7 @@ public static class ModelMeshes3D
                 if (image.Pixels.IsEmpty) return null;
                 // Its texels are what the picture array reads of it, so the file is not kept.
                 var made = Picture.FromRgba(image.Width, image.Height, image.Pixels.ToArray(), sampling, numbers);
-                return new Picture(made.Width, made.Height, made.Format, made.Levels) { Name = image.Name, Sampling = sampling };
+                return new Picture(made.Width, made.Height, made.Format, made.Kept) { Name = image.Name, Sampling = sampling };
         }
     }
 }
