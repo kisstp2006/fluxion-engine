@@ -36,7 +36,7 @@ internal sealed class PluginScope(PluginHost host, PluginCard? card, IReadOnlyLi
     /// <summary>The services of others that it holds.</summary>
     public List<ServiceUse> Used { get; } = [];
 
-    public IEnumerable<PluginRow> Rows<TKind>() where TKind : RowAttribute => Host.Rows(this, RowAttribute.KindOf(typeof(TKind).Name));
+    public IEnumerable<PluginRow> Rows<TKind>() where TKind : RowAttribute => Host.Rows(this, RowAttribute.KindOf<TKind>());
 
     public PluginRow? FindRow(string id) => Host.FindRow(this, id);
 
