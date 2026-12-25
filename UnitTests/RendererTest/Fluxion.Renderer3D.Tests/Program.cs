@@ -269,10 +269,10 @@ if (mode == "qualitybench")
 if (mode == "xrbench")
 {
     // Both eyes timed through the simulated headset at the VR preset in Sponza and Bistro, on the first GPU through
-    // Direct3D 12 or the backend named.
+    // Direct3D 12 or the backend named; with "screen", with the screen's light and reflections on over the preset.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
-    XrBench.Run(gpu, files, GeometryPath3D.Compute, $"{gpu.Device.Backend} {gpu.Device.Info.Renderer}");
+    XrBench.Run(gpu, files, GeometryPath3D.Compute, $"{gpu.Device.Backend} {gpu.Device.Info.Renderer}", args.Contains("screen"));
     using var process = Process.GetCurrentProcess();
     Console.WriteLine($"xrbench: the most the process held was {process.PeakWorkingSet64 / MemoryUse.Gigabyte:F2} GB");
     return;
