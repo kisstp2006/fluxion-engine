@@ -516,6 +516,15 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// with it wanted. The renderer makes another one for another size.</summary>
     public Texture PictureDepth => _overlayDepth;
 
+    /// <summary>Where that depth goes instead, for who draws several views and needs the depth of each: one that <see cref="CreatePictureDepth"/>
+    /// gave for the size of the picture. None has the renderer keep its own.</summary>
+    public Texture DepthInto { get; set; }
+
+    public Texture CreatePictureDepth(uint width, uint height) => _device.CreateTexture(new TextureDesc
+    {
+        Width = width, Height = height, Format = DepthFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+    }, label: "3D depth for overlays");
+
     private readonly GraphicsDevice _graphics;
     /// <summary>Whether the frame goes into a picture of <see cref="Render(GameWorld, ViewCamera3D, in RenderTarget)"/>, which
     /// nothing else is drawn over.</summary>
