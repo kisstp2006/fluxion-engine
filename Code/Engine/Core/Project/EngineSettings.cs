@@ -38,6 +38,10 @@ public sealed class ApplicationSettings
     /// <summary>What the window shows until the first frame: a colour, and a picture in the middle of it.</summary>
     public Color SplashColor = Color.Black;
     public string SplashImage = "";
+    /// <summary>Whether a minimised game goes on at its pace, as one others play in too; without it, it runs ten times a second.</summary>
+    public bool RunsMinimized;
+    /// <summary>How many runs' logs are kept in the player's folder, the newest.</summary>
+    [Usual(1, 100)] public int LogsKept = 5;
 }
 
 public enum WindowMode : byte
@@ -105,6 +109,8 @@ public sealed class DisplaySettings
     [Usual(0.5, 4)] public float StretchScale = 1;
     /// <summary>Whether it is made larger by any number or only by whole ones.</summary>
     public StretchScaling StretchScaleMode;
+    /// <summary>What the bars are beside a game that does not fill its window.</summary>
+    public Color BarColor = Color.Black;
     /// <summary>A picture for the pointer, 256 pixels a side at most, and the pixel of it that points.</summary>
     public string MouseCursor = "";
     [Unit("px")] public Vector2 MouseCursorHotspot;
@@ -126,6 +132,9 @@ public sealed class RenderingSettings
 {
     /// <summary>The GPU interface, where the program asks for none.</summary>
     public Fluxion.Rhi.Backend Backend = Fluxion.Rhi.Backend.Auto;
+    /// <summary>Which graphics card, on a computer with two: the fast one, or the one that spares the battery. OpenGL takes the
+    /// system's.</summary>
+    public Fluxion.Rhi.Adapter Adapter = Fluxion.Rhi.Adapter.HighPerformance;
     /// <summary>What a frame starts from.</summary>
     public Color ClearColor = Color.Black;
     /// <summary>The longest side a surface in 3D keeps a picture at, halved until it fits, where its <c>.import</c> does not say:
@@ -152,6 +161,24 @@ public sealed class TextSettings
     /// <summary>The fonts for letters the text's own font lacks, as of another language: the first that has a letter gives it.
     /// None shows a box for it.</summary>
     [AssetFilter(".ttf", ".otf")] public AssetId[] FallbackFonts = [];
+}
+
+/// <summary>How much of a frame loading may take, while the game goes on or shows its loading screen: more loads sooner, less keeps frames even.</summary>
+[ProjectSettings("loading", Label = "Loading")]
+public sealed class LoadingSettings
+{
+    /// <summary>For how long a frame may take in pictures, sounds and other files read in the background.</summary>
+    [Usual(0.5, 16), Unit("ms")] public float ResourceMilliseconds = 2;
+    /// <summary>For how long a frame may take in a scene that opens in the background, and make its entities.</summary>
+    [Usual(0.5, 32), Unit("ms")] public float SceneMilliseconds = 8;
+    /// <summary>For how long a frame may make the entities of a world's layers as they come near.</summary>
+    [Usual(0.5, 16), Unit("ms")] public float LayerMilliseconds = 2;
+    /// <summary>How many layers are read at a time: more fill a fast disk, and only wait for a slow one.</summary>
+    [Usual(1, 32)] public int LayersReadAtOnce = 4;
+
+    internal TimeSpan ResourceTime => TimeSpan.FromMilliseconds(ResourceMilliseconds);
+    internal TimeSpan SceneTime => TimeSpan.FromMilliseconds(SceneMilliseconds);
+    internal TimeSpan LayerTime => TimeSpan.FromMilliseconds(LayerMilliseconds);
 }
 
 /// <summary>The fixed steps physics and the fixed systems run at.</summary>
