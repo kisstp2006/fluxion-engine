@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How the colour pyramid the screen's GI reads says where a headset's lens hid part of what is under a texel, so that what
+// is not known there is not taken for black.
+
+// What such a texel holds in alpha: so far below any glow that the coarser levels are below nought too wherever they hold
+// any of it.
+const float screen_unseen = -16384.0;
+// The pyramid's level that tells how near the hidden part is.
+const float screen_unseen_level = 4.0;
+
+// How much of what is found is kept by how near the hidden part is, from the alpha of that level there: all of it a few of
+// that level's texels away, none at the edge.
+float screen_unseen_kept(float wide_alpha) {
+    return 1.0 - smoothstep(0.0, 0.5, wide_alpha / screen_unseen);
+}

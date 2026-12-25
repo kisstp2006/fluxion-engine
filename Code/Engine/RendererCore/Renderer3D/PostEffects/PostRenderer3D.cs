@@ -73,22 +73,47 @@ internal sealed class PostRenderer3D : IDisposable
     private readonly byte[] _bytes = new byte[(MirrorCopy + 1) * BlockStride];
     private PictureBlock _block;
     private readonly Texture _lookup;
+    /// <summary>What each effect works in, there while it is on; and the fields the passes name them by.</summary>
+    private readonly WorkTextures _focusTextures, _blurTextures, _glowTextures, _smaaTextures;
+    private readonly Texture _nothing;
     private Texture _focusHalf, _focusTileTexture, _behind, _inFront, _blurTileTexture, _blurred, _toned, _edges, _weights;
     private readonly Texture[] _glow = new Texture[2];
     private uint _width, _height, _outWidth, _outHeight, _glowLevels;
     private int _glowLevelsAsked, _glowStart = 1;
-    private Format _tonedFormat;
+    private Format _tonedFormat = LightFormat;
     private GraphResource _gBlurred, _gLookup, _gToned;
     private readonly GraphResource[] _gGlow = new GraphResource[2];
     private int _focusPass, _blurPass, _glowPass, _gradingPass, _smaaPass;
     private RenderGraph? _graph;
-    private bool _remade;
     private (float Saturation, float Contrast, float Temperature, Core.Graphics.Color Shadow, Core.Graphics.Color Highlight)? _gradedWith;
 
-    public PostRenderer3D(Device device, ShaderLibrary3D shaders, Sampler point, Sampler linear)
+    /// <param name="nothing">A black pixel, for what reads the glow while there is none.</param>
+    public PostRenderer3D(Device device, ShaderLibrary3D shaders, Sampler point, Sampler linear, Texture nothing)
     {
         _device = device;
-        (_point, _linear) = (point, linear);
+        (_point, _linear, _nothing) = (point, linear, nothing);
+        _focusTextures = new WorkTextures(device, () =>
+        {
+            var (halfWidth, halfHeight) = (Math.Max((_width + 1) / 2, 1), Math.Max((_height + 1) / 2, 1));
+            return
+            [
+                Storage(halfWidth, halfHeight, LightFormat, "3D depth of field, half"),
+                Storage(Tiles(halfWidth, FocusTile), Tiles(halfHeight, FocusTile), Format.Rg16Float, "3D depth of field tiles"),
+                Storage(halfWidth, halfHeight, LightFormat, "3D depth of field behind"),
+                Storage(halfWidth, halfHeight, LightFormat, "3D depth of field in front"),
+            ];
+        });
+        _blurTextures = new WorkTextures(device, () =>
+        [
+            Storage(Tiles(_width, BlurTile), Tiles(_height, BlurTile), LightFormat, "3D motion blur tiles"),
+            Storage(_outWidth, _outHeight, LightFormat, "3D motion blurred"),
+        ]);
+        _glowTextures = new WorkTextures(device, () => [GlowOf(0), GlowOf(1)]);
+        _smaaTextures = new WorkTextures(device, () =>
+        [
+            Storage(_outWidth, _outHeight, EdgeFormat, "3D SMAA edges"), Storage(_outWidth, _outHeight, EdgeFormat, "3D SMAA weights"),
+            (new TextureDesc { Width = _outWidth, Height = _outHeight, Format = _tonedFormat, Usage = Usage.RenderTarget | Usage.Sampled }, "3D toned picture"),
+        ]);
         _focusPrepare = shaders.CreateCompute("focus-prepare");
         _focusTiles = shaders.CreateCompute("focus-tiles");
         _focusGather = shaders.CreateCompute("focus-gather");
@@ -137,55 +162,67 @@ internal sealed class PostRenderer3D : IDisposable
     /// <summary>The light after motion blur, at the picture's size.</summary>
     public Texture Blurred => _blurred;
     public GraphResource BlurredResource => _gBlurred;
-    public Texture Glow => _glow[0];
+    public Texture Glow => _glow[0].IsNone ? _nothing : _glow[0];
     public GraphResource GlowResource => _gGlow[0];
     public Texture Lookup => _lookup;
     public GraphResource LookupResource => _gLookup;
     /// <summary>The picture the tone pass draws into for SMAA, in the target's format.</summary>
     public GraphResource TonedResource => _gToned;
 
-    /// <summary>The textures made for a world drawn <paramref name="width"/> by <paramref name="height"/> pixels and a
+    /// <summary>The textures of the effects that are on made for a world drawn <paramref name="width"/> by <paramref name="height"/> pixels and a
     /// picture <paramref name="outWidth"/> by <paramref name="outHeight"/>.</summary>
     public void Resize(uint width, uint height, uint outWidth, uint outHeight)
     {
         (_width, _height, _outWidth, _outHeight) = (width, height, outWidth, outHeight);
-        DestroySized();
-        var (halfWidth, halfHeight) = (Math.Max((width + 1) / 2, 1), Math.Max((height + 1) / 2, 1));
-        _focusHalf = Storage(halfWidth, halfHeight, LightFormat, "3D depth of field, half");
-        _focusTileTexture = Storage(Tiles(halfWidth, FocusTile), Tiles(halfHeight, FocusTile), Format.Rg16Float, "3D depth of field tiles");
-        _behind = Storage(halfWidth, halfHeight, LightFormat, "3D depth of field behind");
-        _inFront = Storage(halfWidth, halfHeight, LightFormat, "3D depth of field in front");
-        _blurTileTexture = Storage(Tiles(width, BlurTile), Tiles(height, BlurTile), LightFormat, "3D motion blur tiles");
-        _blurred = Storage(outWidth, outHeight, LightFormat, "3D motion blurred");
-        _glowStart = Math.Clamp(GlowStart, 1, MostGlowStart);
-        var (glowWidth, glowHeight) = (Math.Max(outWidth >> _glowStart, 1), Math.Max(outHeight >> _glowStart, 1));
-        _glowLevelsAsked = GlowLevels;
-        _glowLevels = (uint)Math.Clamp(GlowLevels, 1, Math.Min(MostGlowLevels, BitOperations.Log2(Math.Max(Math.Min(glowWidth, glowHeight), 1)) + 1));
-        for (var at = 0; at < 2; at++)
-            _glow[at] = _device.CreateTexture(new TextureDesc
-            {
-                Width = glowWidth, Height = glowHeight, MipLevels = _glowLevels, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
-            }, label: $"3D glow {at}");
-        _edges = Storage(outWidth, outHeight, EdgeFormat, "3D SMAA edges");
-        _weights = Storage(outWidth, outHeight, EdgeFormat, "3D SMAA weights");
-        MakeToned(_tonedFormat == Format.None ? LightFormat : _tonedFormat);
-        _remade = true;
+        SizeGlow();
+        foreach (var textures in (ReadOnlySpan<WorkTextures>)[_focusTextures, _blurTextures, _glowTextures, _smaaTextures]) textures.Reshape();
+        TakeTextures();
     }
+
+    /// <summary>The glow's levels, by the picture's size and what is asked of them.</summary>
+    private void SizeGlow()
+    {
+        _glowStart = Math.Clamp(GlowStart, 1, MostGlowStart);
+        var least = Math.Max(Math.Min(_outWidth >> _glowStart, _outHeight >> _glowStart), 1);
+        _glowLevelsAsked = GlowLevels;
+        _glowLevels = (uint)Math.Clamp(GlowLevels, 1, Math.Min(MostGlowLevels, BitOperations.Log2(least) + 1));
+    }
+
+    private (TextureDesc, string) GlowOf(int which) => (new TextureDesc
+    {
+        Width = Math.Max(_outWidth >> _glowStart, 1), Height = Math.Max(_outHeight >> _glowStart, 1), MipLevels = _glowLevels, Format = LightFormat,
+        Usage = Usage.Storage | Usage.Sampled,
+    }, $"3D glow {which}");
+
+    /// <summary>The effects' textures as they are now, for the passes and the graph.</summary>
+    private void TakeTextures()
+    {
+        (_focusHalf, _focusTileTexture, _behind, _inFront) = (_focusTextures[0], _focusTextures[1], _focusTextures[2], _focusTextures[3]);
+        (_blurTileTexture, _blurred) = (_blurTextures[0], _blurTextures[1]);
+        (_glow[0], _glow[1]) = (_glowTextures[0], _glowTextures[1]);
+        (_edges, _weights, _toned) = (_smaaTextures[0], _smaaTextures[1], _smaaTextures[2]);
+        if (_graph is not { } graph) return;
+        graph.Replace(_gBlurred, _blurred);
+        for (var at = 0; at < 2; at++) graph.Replace(_gGlow[at], _glow[at]);
+        graph.Replace(_gToned, _toned);
+    }
+
+    /// <summary>Has ready at once what the effects that are on in <paramref name="other"/> work in: the first eye's, for a second.</summary>
+    public void HoldAs(PostRenderer3D other)
+    {
+        TonedFor(other._tonedFormat);
+        if (_focusTextures.Hold(other._focusTextures.AreMade, now: true) | _blurTextures.Hold(other._blurTextures.AreMade, now: true)
+            | _glowTextures.Hold(other._glowTextures.AreMade, now: true) | _smaaTextures.Hold(other._smaaTextures.AreMade, now: true)) TakeTextures();
+    }
+
+    /// <summary>The effects whose textures there are, for the tests.</summary>
+    internal IEnumerable<string> Held => new[] { ("depth of field", _focusTextures), ("motion blur", _blurTextures), ("glow", _glowTextures), ("SMAA", _smaaTextures) }
+        .Where(effect => effect.Item2.AreMade).Select(effect => effect.Item1);
 
     private static uint Tiles(uint pixels, uint side) => Math.Max(ThreadGroups.For(pixels, side), 1);
 
-    private Texture Storage(uint width, uint height, Format format, string label) =>
-        _device.CreateTexture(new TextureDesc { Width = width, Height = height, Format = format, Usage = Usage.Storage | Usage.Sampled }, label: label);
-
-    private void MakeToned(Format format)
-    {
-        if (!_toned.IsNone) _device.Destroy(_toned);
-        _tonedFormat = format;
-        _toned = _device.CreateTexture(new TextureDesc
-        {
-            Width = _outWidth, Height = _outHeight, Format = format, Usage = Usage.RenderTarget | Usage.Sampled,
-        }, label: "3D toned picture");
-    }
+    private static (TextureDesc, string) Storage(uint width, uint height, Format format, string label) =>
+        (new TextureDesc { Width = width, Height = height, Format = format, Usage = Usage.Storage | Usage.Sampled }, label);
 
     /// <summary>The picture the tone pass draws into for SMAA, made again in the target's
     /// <paramref name="format"/> when it changes.</summary>
@@ -193,8 +230,9 @@ internal sealed class PostRenderer3D : IDisposable
     {
         if (format != _tonedFormat)
         {
-            MakeToned(format);
-            _graph?.Replace(_gToned, _toned);
+            _tonedFormat = format;
+            _smaaTextures.Reshape();
+            TakeTextures();
         }
         return _toned;
     }
@@ -245,12 +283,25 @@ internal sealed class PostRenderer3D : IDisposable
     {
         var lens = frame.Lens;
         var environment = frame.Environment;
+        if (GlowLevels != _glowLevelsAsked || Math.Clamp(GlowStart, 1, MostGlowStart) != _glowStart)
+        {
+            SizeGlow();
+            _glowTextures.Reshape();
+            TakeTextures();
+        }
         FocusOn = frame.Lit && frame.Focus is not null && lens.Projection == Projection3D.Perspective;
-        BlurOn = frame.Lit && frame.Blur is { Scale: > 0 } && frame.Delta > 0;
+        // Its textures are kept while the world stands still, when nothing blurs.
+        BlurOn = frame.Lit && frame.Blur is { Scale: > 0 };
         GlowOn = frame.Lit && environment.Glow && environment.GlowIntensity > 0;
         GradedOn = frame.Lit && environment.Graded;
         SmaaOn = frame.Lit && frame.Smaa;
-        if (GlowLevels != _glowLevelsAsked || Math.Clamp(GlowStart, 1, MostGlowStart) != _glowStart) Resize(_width, _height, _outWidth, _outHeight);
+        // Each begins once there is what it works in.
+        if (_focusTextures.Hold(FocusOn, frame.Now) | _blurTextures.Hold(BlurOn, frame.Now) | _glowTextures.Hold(GlowOn, frame.Now) | _smaaTextures.Hold(SmaaOn, frame.Now))
+            TakeTextures();
+        FocusOn &= _focusTextures.AreMade;
+        BlurOn &= _blurTextures.AreMade && frame.Delta > 0;
+        GlowOn &= _glowTextures.AreMade;
+        SmaaOn &= _smaaTextures.AreMade;
         _block = new PictureBlock
         {
             OutputSize = new Vector4(_outWidth, _outHeight, 1f / _outWidth, 1f / _outHeight),
@@ -305,13 +356,6 @@ internal sealed class PostRenderer3D : IDisposable
         MemoryMarshal.Write(_bytes.AsSpan(MirrorCopy * BlockStride), in mirror);
         _device.UpdateBuffer<byte>(_uniform, 0, _bytes);
         var graph = _graph!;
-        if (_remade)
-        {
-            graph.Replace(_gBlurred, _blurred);
-            for (var at = 0; at < 2; at++) graph.Replace(_gGlow[at], _glow[at]);
-            graph.Replace(_gToned, _toned);
-            _remade = false;
-        }
         graph.SetEnabled(_focusPass, FocusOn);
         graph.SetEnabled(_blurPass, BlurOn);
         graph.SetEnabled(_glowPass, GlowOn);
@@ -320,10 +364,10 @@ internal sealed class PostRenderer3D : IDisposable
     }
 
     /// <summary>What <see cref="Prepare"/> is given of a frame: with the size the window's mirror of it is toned at,
-    /// where it has one.</summary>
+    /// where it has one, and whether an effect that begins with it has its textures made <paramref name="Now"/>, and not beside the frames.</summary>
     public readonly record struct Frame(
         Camera3D Lens, DepthOfField3D? Focus, MotionBlur3D? Blur, Environment3D Environment, Vector2 Jitter, float Delta, long Number,
-        bool Lit, bool Upscaled, bool Smaa, bool LinearTarget, uint MirrorWidth = 0, uint MirrorHeight = 0);
+        bool Lit, bool Now, bool Upscaled, bool Smaa, bool LinearTarget, uint MirrorWidth = 0, uint MirrorHeight = 0);
 
     /// <summary>The Picture block, the copy for the glow's <paramref name="level"/>.</summary>
     public void Bind(CommandList list, int level = 0) =>
@@ -479,16 +523,9 @@ internal sealed class PostRenderer3D : IDisposable
     /// <summary>Made by the renderer, which knows how its raster pipelines are made.</summary>
     public required Func<Format, Pipeline> SmaaBlendFor { get; init; }
 
-    private void DestroySized()
-    {
-        foreach (var texture in (ReadOnlySpan<Texture>)[_focusHalf, _focusTileTexture, _behind, _inFront, _blurTileTexture, _blurred, _glow[0], _glow[1], _edges, _weights])
-            if (!texture.IsNone) _device.Destroy(texture);
-    }
-
     public void Dispose()
     {
-        DestroySized();
-        if (!_toned.IsNone) _device.Destroy(_toned);
+        foreach (var textures in (ReadOnlySpan<WorkTextures>)[_focusTextures, _blurTextures, _glowTextures, _smaaTextures]) textures.LetGo();
         _device.Destroy(_lookup);
         _device.Destroy(_uniform);
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)

@@ -139,6 +139,23 @@ if (mode == "fog")
         Fog.Run(gpu, files, path, run.Say, part);
     return;
 }
+if (mode == "effectmemory")
+{
+    // The graphics cards' memory a frame of 1080p takes with no effect on, and with each that has textures of its own, on the first GPU
+    // through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
+    OnlyWhileOn.Memory(gpu, files, GeometryPath3D.Compute);
+    return;
+}
+if (mode == "mirrors")
+{
+    // Flat mirrors alone, on the first GPU through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    Mirrors.Run(gpu, files, GeometryPath3D.Compute, run.Say);
+    return;
+}
 if (mode == "xr")
 {
     // A headset's two eyes alone, on the first GPU through Direct3D 12 or the backend named: all of it, or the one part named.
@@ -269,10 +286,10 @@ if (mode == "qualitybench")
 if (mode == "xrbench")
 {
     // Both eyes timed through the simulated headset at the VR preset in Sponza and Bistro, on the first GPU through
-    // Direct3D 12 or the backend named.
+    // Direct3D 12 or the backend named; with "screen", with the screen's light and reflections on over the preset.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
-    XrBench.Run(gpu, files, GeometryPath3D.Compute, $"{gpu.Device.Backend} {gpu.Device.Info.Renderer}");
+    XrBench.Run(gpu, files, GeometryPath3D.Compute, $"{gpu.Device.Backend} {gpu.Device.Info.Renderer}", args.Contains("screen"));
     using var process = Process.GetCurrentProcess();
     Console.WriteLine($"xrbench: the most the process held was {process.PeakWorkingSet64 / MemoryUse.Gigabyte:F2} GB");
     return;
@@ -568,7 +585,7 @@ setups.Add((RaysInSoftware, Fluxion.Rhi.Backend.D3D12, () => GraphicsDevice.Offs
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "only-while-on", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
     "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -627,6 +644,8 @@ foreach (var (name, _, open) in setups)
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>
                     PictureEffects.Run(graphics, files, path, Check));
+            run.Run("only-while-on", place, "an effect takes its passes and its textures only while it is on", () => OnlyWhileOn.Run(graphics, files, path, Check));
+            run.Run("mirrors", place, "flat mirrors show each eye the world mirrored, and nothing where nobody sees them", () => Mirrors.Run(graphics, files, path, Check));
             run.Run("lens", place, "a lens's vignette, grain, aberration, distortion, sharpening and flare as they reckon, and nothing where all are nought",
                     () => LensEffects.Run(graphics, files, path, folder, Check));
             run.Run("toon", place, "toon surfaces stepped, outlined, lined and shadowed as MToon and their extras say", () =>

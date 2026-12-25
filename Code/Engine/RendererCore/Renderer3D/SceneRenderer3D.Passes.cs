@@ -356,14 +356,19 @@ public sealed partial class SceneRenderer3D
     /// their owner, or an empty block for a probe's faces.</summary>
     private void BindGi(CommandList list)
     {
-        var viewing = !ViewOf.IsNone;
-        if ((_stereo || viewing ? _gi ?? _owner?._gi : _gi) is { } gi)
+        if (_eyeGi is not null)
+        {
+            _eyeGi.Bind(list);
+            return;
+        }
+        var viewing = !ViewOf.IsNone || _mirrored is not null;
+        if ((viewing ? _owner!._gi : _gi) is { } gi)
         {
             gi.Bind(list, elsewhere: viewing);
             return;
         }
         list.SetUniformBuffer(GiRenderer3D.UniformSlot, _noGiBlock, 0, GiBlock.Size);
-        list.SetTexture(GiRenderer3D.AtlasSlot, _noGiAtlas, _linear);
+        list.SetTexture(GiRenderer3D.AtlasSlot, _nothing, _linear);
     }
 
     /// <summary>What the probes' rays are shaded with: what the lit passes bind for the lights, the materials and the sky.</summary>
@@ -651,11 +656,7 @@ public sealed partial class SceneRenderer3D
         BindLighting(list);
         list.SetTexture(0, _graph.TextureOf(_gLight), _point);
         list.SetTexture(1, _graph.TextureOf(_gDepth), _point);
-        if (first == _giColourFirst)
-        {
-            list.SetTexture(2, _surfaces, _point);
-
-        }
+        if (first == _giColourFirst) list.SetTexture(2, _surfaces, _point);
         list.SetTexture(SlotExposure, _exposureState, _point);
         list.SetStorageTexture(0, _colourPyramid, 0);
         var (width, height) = ((_width + 1) / 2, (_height + 1) / 2);
@@ -712,7 +713,7 @@ public sealed partial class SceneRenderer3D
         BindLights(list, opaque: false);
         list.SetVertexBuffer(0, Pool.Vertices.Buffer);
         list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
-        list.SetTexture(SlotColourPyramid, _colourPyramid, _trilinear);
+        list.SetTexture(SlotColourPyramid, _colourPyramid.IsNone ? _nothing : _colourPyramid, _trilinear);
     }
 
     /// <summary>The sprites, labels and emitters farther along the view than <paramref name="along"/> not drawn yet, the

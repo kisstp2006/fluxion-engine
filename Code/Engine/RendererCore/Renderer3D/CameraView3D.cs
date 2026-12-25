@@ -11,6 +11,10 @@ public readonly struct CameraView3D
     /// <summary>The frames of the jitter's cycle at the picture's size, and the most when upscaling.</summary>
     private const int JitterLength = 8, MostJitterLength = 128;
 
+    /// <summary>How many times as far as the near plane a camera's far one is at least; and a mirrored viewer's, whose near plane is the
+    /// glass, so far off that what is seen past it may end sooner.</summary>
+    public const float LeastFar = 2, LeastFarMirrored = 1.001f;
+
     /// <summary>Two depths a ray is drawn through: the near plane's, and one behind it.</summary>
     private const float NearDepth = 1, FartherDepth = 0.5f;
 
@@ -43,13 +47,14 @@ public readonly struct CameraView3D
     /// <summary><paramref name="lens"/> placed at <paramref name="placed"/>, on a picture <paramref name="width"/> by
     /// <paramref name="height"/> pixels, jittered for frame <paramref name="frame"/> when it asks, through a cycle of
     /// <paramref name="jitterLength"/> frames. A perspective lens seen through <paramref name="offAxis"/>, as a headset's
-    /// eye is, takes its angles in place of the field of view and the picture's aspect.</summary>
+    /// eye is, takes its angles in place of the field of view and the picture's aspect. The far plane is at least
+    /// <paramref name="leastFar"/> times as far as the near one.</summary>
     public static CameraView3D From(in Camera3D lens, in Transform3D placed, float width, float height, long frame,
-                                    int jitterLength = JitterLength, FieldOfView3D? offAxis = null)
+                                    int jitterLength = JitterLength, FieldOfView3D? offAxis = null, float leastFar = LeastFar)
     {
         var aspect = width / MathF.Max(height, 1);
         var near = MathF.Max(lens.Near, Least.Near);
-        var far = MathF.Max(lens.Far, near * 2);
+        var far = MathF.Max(lens.Far, near * leastFar);
         var projection = lens.Projection == Projection3D.Orthographic
             ? Matrix4x4.CreateOrthographic(lens.Size * aspect, lens.Size, near, far)
             : offAxis is { } eye

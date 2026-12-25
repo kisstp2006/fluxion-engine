@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The probes' part of a GI atlas copied into the atlas made in its place when the screen's size changed it: what the
-// probes have gathered goes on as it was.
+// The probes' part of a GI atlas copied into the atlas made in its place when what is under the probes changed: what the
+// probes have gathered goes on as it was, and the rest begins at nought, whatever its memory held.
+#include "gi-block.fxs"
 
 texture2d earlier : 0;
 image2d rgba16f later : 0;
 
 compute(8, 8) {
     ivec2 at = ivec2(global_id.xy);
-    ivec2 size = texture_size(earlier, 0);
     ivec2 later_size = image_size(later);
-    if (at.x < size.x && at.y < size.y && at.x < later_size.x && at.y < later_size.y) {
-        later[at] = texel_fetch(earlier, at, 0);
+    if (at.x < later_size.x && at.y < later_size.y) {
+        ivec2 size = texture_size(earlier, 0);
+        bool held = at.x < size.x && at.y < size.y && at.y < int(gi_screen_places.y);
+        later[at] = held ? texel_fetch(earlier, at, 0) : vec4(0.0);
     }
 }

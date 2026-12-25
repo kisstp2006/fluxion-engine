@@ -99,8 +99,7 @@ public sealed partial class SceneRenderer3D
             UseLit(_owner!._lit);
             return;
         }
-        // Before the first frame there is nothing to hold up.
-        var waits = Repeatable || _frame <= 1 && !NeverWaits;
+        var waits = MakesNow;
         if (_litNext is null)
         {
             var features = _lit.Features | (Materials.Features & MaterialFeatures.Compiled);
@@ -109,6 +108,9 @@ public sealed partial class SceneRenderer3D
         }
         if (_litNext is { } next && (waits || next.IsReady)) FinishShading(next);
     }
+
+    /// <summary>Whether what the frame asks for is waited for, and not made beside the frames: before the first there is nothing to hold up.</summary>
+    private bool MakesNow => Repeatable || _frame <= 1 && !NeverWaits;
 
     /// <summary>Whether the lit passes have the custom surfaces and the transparency there are now.</summary>
     private bool ShadesAsAsked => _lit.SurfacesRevision == Materials.SurfacesRevision && (!_lit.Transparent.IsNone || Pool.AfterIndices.Count == 0);

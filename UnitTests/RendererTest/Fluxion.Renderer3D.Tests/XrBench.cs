@@ -34,7 +34,8 @@ static class XrBench
     private const uint BeforeEyes = Rhi.MaxTimestamps - 2, AfterEyes = Rhi.MaxTimestamps - 1;
     private const uint Needed = 1u << (int)BeforeEyes | 1u << (int)AfterEyes | 1u << (int)SceneRenderer3D.MarkStart;
 
-    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)
+    /// <param name="screen">Whether the light and the reflections the screen shows are on over the preset.</param>
+    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool screen)
     {
         // The table is printed once every scene is timed, apart from what reading a scene says.
         var (rows, reads) = (new List<string>(), new List<string>());
@@ -45,7 +46,7 @@ static class XrBench
                 reads.Add($"{scene.Name} in {Stopwatch.GetElapsedTime(started).TotalSeconds:0.0} s");
                 foreach (var size in Sizes)
                 {
-                    var (left, right, both, timed) = Time(graphics, files, path, scene, size);
+                    var (left, right, both, timed) = Time(graphics, files, path, scene, size, screen);
                     var held = timed == 0 ? "no GPU timings" : both <= Budget ? $"within {Budget} ms" : "OVER";
                     rows.Add($"| {scene.Name} | {size.Name} | {size.Width}x{size.Height} | {label} | {left:F2} | {right:F2} | {both:F2} | {held} |");
                 }
@@ -66,7 +67,7 @@ static class XrBench
     /// <summary>Both eyes of <paramref name="scene"/> drawn through a simulated headset of <paramref name="size"/>, settled,
     /// then timed: the medians of each eye's milliseconds and of both, and how many frames were timed.</summary>
     private static (double Left, double Right, double Both, int Timed) Time(GraphicsDevice graphics, GameFiles files, GeometryPath3D path,
-        QualityBench.Scene scene, (string Name, uint Width, uint Height) size)
+        QualityBench.Scene scene, (string Name, uint Width, uint Height) size, bool screen)
     {
         // What the timing before made of its scene is let go first, as the quality bench does.
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -83,7 +84,7 @@ static class XrBench
         stage.World.Spawn(Transform3D.At((spawned.Low + spawned.High) / 2), new FogVolume3D { Size = spawned.High - spawned.Low, Density = FogDensity });
         stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(QualityBench.Ev100);
         stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(MathF.PI / 3, NearPlane, FarPlane) with { Jitter = true };
-        stage.Renderer.Use(QualityPreset3D.Vr);
+        stage.Renderer.Use(QualityPreset3D.Vr with { ScreenLight = screen, ScreenReflections = screen });
         stage.Renderer.Antialiasing = Antialiasing3D.Temporal;
         // The play space's origin at the scene's place, the head in it as a rig would carry it.
         var (from, at) = scene.PlaceOf(spawned);

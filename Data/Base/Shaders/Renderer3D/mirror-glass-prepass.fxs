@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A flat mirror's glass in the prepass: its depth, where it faces and how far it moved, as prepass.fxs writes a surface's.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "mirror-glass-block.fxs"
+
+varying vec4 now_place;
+varying vec4 before_place;
+
+vertex {
+    vec2 corner = glass_corner(uint(vertex_index));
+    vec3 place = glass_place(corner);
+    vec3 previous_place = previous_glass_middle.xyz + previous_glass_across.xyz * (corner.x * 2.0 - 1.0) + previous_glass_up.xyz * (corner.y * 2.0 - 1.0);
+    position = view_projection * vec4(place, 1.0);
+    now_place = motion_view_projection * vec4(place, 1.0);
+    before_place = previous_view_projection * vec4(previous_place, 1.0);
+}
+
+fragment {
+    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
+    target = vec4(folded(normalize(cross(glass_across.xyz, glass_up.xyz))), motion);
+}

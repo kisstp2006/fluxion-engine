@@ -36,7 +36,7 @@ public sealed partial class SceneRenderer3D
     {
         Resizes++;
         // Drawn at another share of the same picture, the frames gathered go on.
-        var pictureChanges = (outWidth, outHeight) != (_outWidth, _outHeight) || _history[0].IsNone;
+        var pictureChanges = (outWidth, outHeight) != (_outWidth, _outHeight);
         (_width, _height) = (Math.Max(width, 1), Math.Max(height, 1));
         (_outWidth, _outHeight) = (Math.Max(outWidth, 1), Math.Max(outHeight, 1));
         _post.Resize(_width, _height, _outWidth, _outHeight);
@@ -53,72 +53,146 @@ public sealed partial class SceneRenderer3D
         if (!_subsurfaceTiles.IsNone) _device.Destroy(_subsurfaceTiles);
         var tiles = (ThreadGroups.For(_width, SubsurfaceTileSide)) * (ThreadGroups.For(_height, SubsurfaceTileSide));
         _subsurfaceTiles = _device.CreateBuffer(BufferKind.Vertex, tiles * sizeof(uint), false, "3D subsurface tiles", BufferUsage.Storage);
-        // The next frame reads both as the frame before's, so they begin at nought.
-        var (pyramidWidth, pyramidHeight) = ((_width + 1) / 2, (_height + 1) / 2);
+        // The next frame reads them as the frame before's, so they begin at nought.
         if (!_surfaces.IsNone) _device.Destroy(_surfaces);
         _surfaces = _device.CreateTexture(Attachment(ScreenGi3D.SurfaceFormat), Nought.For(_device, _width * _height * SurfaceBytes), "3D surfaces");
         _gi?.Resize((int)_width, (int)_height);
-        if (!_colourPyramid.IsNone) _device.Destroy(_colourPyramid);
-        var colourLevels = Math.Min((uint)BitOperations.Log2(Math.Max(pyramidWidth, pyramidHeight)) + 1, ColourPyramidLevels);
-        _colourPyramid = _device.CreateTexture(new TextureDesc
+        _eyeGi?.Resize((int)_width, (int)_height);
+        foreach (var textures in (ReadOnlySpan<WorkTextures>)[_fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _writableLight]) textures.Reshape();
+        ClearColourPyramid();
+        TakeEffectTextures();
+        if (pictureChanges)
         {
-            Width = pyramidWidth, Height = pyramidHeight, MipLevels = colourLevels, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
-        }, label: "3D colour pyramid");
-        for (var level = 0; level < colourLevels && !Nought.IsGiven(_device); level++)
-        {
-            var (levelWidth, levelHeight) = (Math.Max(pyramidWidth >> level, 1), Math.Max(pyramidHeight >> level, 1));
-            _device.WriteTexture(_colourPyramid, Nought.For(_device, levelWidth * levelHeight * LightBytes),
-                new TextureRegion((uint)level, 0, 0, 0, levelWidth, levelHeight, 1));
+            _gatheredTextures.Reshape();
+            TakeHistory();
+            MakeLocalExposure();
         }
-        if (pictureChanges) MakeHistory();
         if (!_built) return;
         _graph.Replace(_gPyramid, _pyramid);
-        _graph.Replace(_gColourPyramid, _colourPyramid);
         _graph.Replace(_gSurfaces, _surfaces);
         _gi?.Reimport(_graph);
         _graph.Replace(_gSubsurfaceTiles, _subsurfaceTiles);
-        _graph.Resize(_gAccumulated, Attachment(LightFormat));
-        _graph.Resize(_gRevealed, Attachment(RevealFormat));
         _graph.Resize(_gDepth, Attachment(DepthFormat));
         _graph.Resize(_gPrepass, Attachment(PrepassFormat));
         _graph.Resize(_gLight, LightDesc());
-        _graph.Resize(_gScattered, ScatteredDesc());
-        _graph.Resize(_gFsrMotion, FsrMotionDesc());
-        _graph.Resize(_gFsrLight, FsrLightDesc());
         _graph.Resize(_gTiles, TilesDesc());
-        for (var at = 0; at < 2; at++)
-        {
-            _graph.Replace(_gHistory[at], _history[at]);
-            _graph.Replace(_gHistoryDepth[at], _historyDepth[at]);
-            _graph.Replace(_gHistoryToon[at], _historyToon[at]);
-        }
         _graph.Replace(_gLocalCounts, _localCounts);
         _graph.Replace(_gLocalBlurred, _localBlurred);
     }
 
-    /// <summary>What the frame keeps for the next at the picture's size, which the world may be drawn smaller than:
-    /// temporal antialiasing's histories and local exposure's grid, started over.</summary>
-    private void MakeHistory()
+    /// <summary>What temporal antialiasing keeps of a frame for the next, at the picture's size, which the world may be drawn smaller than:
+    /// the light, the depth and the toon share, each twice, as one is written while the other is read.</summary>
+    private (TextureDesc, string)[] GatheredShapes()
     {
+        return [Kept(LightFormat, "3D history"), Kept(LightFormat, "3D history"), Kept(HistoryDepthFormat, "3D history depth"), Kept(HistoryDepthFormat, "3D history depth"),
+            Kept(HistoryToonFormat, "3D history toon share"), Kept(HistoryToonFormat, "3D history toon share")];
+
+        (TextureDesc, string) Kept(Format format, string label) =>
+            (new TextureDesc { Width = _outWidth, Height = _outHeight, Format = format, Usage = Usage.Storage | Usage.Sampled }, label);
+    }
+
+    /// <summary>Has what temporal antialiasing gathers in there or on its way while it is <paramref name="wanted"/>, and not when it is not;
+    /// whether it is there to gather in.</summary>
+    private bool HoldHistory(bool wanted, bool now)
+    {
+        if (_gatheredTextures.Hold(wanted, now)) TakeHistory();
+        return wanted && _gatheredTextures.AreMade;
+    }
+
+    /// <summary>The frames gathered begin anew in the textures there are now.</summary>
+    private void TakeHistory()
+    {
+        _temporalFrames = 0;
         for (var at = 0; at < 2; at++)
         {
-            if (!_history[at].IsNone) _device.Destroy(_history[at]);
-            if (!_historyDepth[at].IsNone) _device.Destroy(_historyDepth[at]);
-            if (!_historyToon[at].IsNone) _device.Destroy(_historyToon[at]);
-            _history[at] = _device.CreateTexture(new TextureDesc
-            {
-                Width = _outWidth, Height = _outHeight, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
-            }, label: "3D history");
-            _historyDepth[at] = _device.CreateTexture(new TextureDesc
-            {
-                Width = _outWidth, Height = _outHeight, Format = HistoryDepthFormat, Usage = Usage.Storage | Usage.Sampled,
-            }, label: "3D history depth");
-            _historyToon[at] = _device.CreateTexture(new TextureDesc
-            {
-                Width = _outWidth, Height = _outHeight, Format = HistoryToonFormat, Usage = Usage.Storage | Usage.Sampled,
-            }, label: "3D history toon share");
+            (_history[at], _historyDepth[at], _historyToon[at]) = (_gatheredTextures[at], _gatheredTextures[at + 2], _gatheredTextures[at + 4]);
+            if (!_built) continue;
+            _graph.Replace(_gHistory[at], _history[at]);
+            _graph.Replace(_gHistoryDepth[at], _historyDepth[at]);
+            _graph.Replace(_gHistoryToon[at], _historyToon[at]);
         }
-        _temporalFrames = 0;
+    }
+
+    /// <summary>The other effects' textures as they are now, for the passes and the graph.</summary>
+    private void TakeEffectTextures()
+    {
+        _colourPyramid = _colourTextures[0];
+        if (!_built) return;
+        _graph.Replace(_gColourPyramid, _colourPyramid);
+        _graph.Replace(_gFsrMotion, _fsrTextures[0]);
+        _graph.Replace(_gFsrLight, _fsrTextures[1]);
+        _graph.Replace(_gScattered, _scatteredTextures[0]);
+        _graph.Replace(_gAccumulated, _weightedTextures[0]);
+        _graph.Replace(_gRevealed, _weightedTextures[1]);
+    }
+
+    /// <summary>Has what an effect works in there or on its way while it is <paramref name="wanted"/>, and not when it is not; whether the
+    /// effect is on: wanted, and with all it works in.</summary>
+    private bool Hold(WorkTextures textures, bool wanted, bool now)
+    {
+        if (textures.Hold(wanted, now))
+        {
+            if (textures == _colourTextures) ClearColourPyramid();
+            TakeEffectTextures();
+        }
+        return wanted && textures.AreMade;
+    }
+
+    private TextureDesc ColourPyramidDesc()
+    {
+        var (width, height) = ((_width + 1) / 2, (_height + 1) / 2);
+        return new TextureDesc
+        {
+            Width = width, Height = height, MipLevels = Math.Min((uint)BitOperations.Log2(Math.Max(width, height)) + 1, ColourPyramidLevels), Format = LightFormat,
+            Usage = Usage.Storage | Usage.Sampled,
+        };
+    }
+
+    /// <summary>The colour pyramid just made begins at nought, where the device does not make it so.</summary>
+    private void ClearColourPyramid()
+    {
+        if (!_colourTextures.AreMade || Nought.IsGiven(_device)) return;
+        var shape = ColourPyramidDesc();
+        for (var level = 0; level < shape.MipLevels; level++)
+        {
+            var (width, height) = (Math.Max(shape.Width >> level, 1), Math.Max(shape.Height >> level, 1));
+            _device.WriteTexture(_colourTextures[0], Nought.For(_device, width * height * LightBytes), new TextureRegion((uint)level, 0, 0, 0, width, height, 1));
+        }
+    }
+
+    /// <summary>Has ready at once what the effects that are on in <paramref name="owner"/> work in, for a second eye's first frame.</summary>
+    private void HoldAs(SceneRenderer3D owner)
+    {
+        _post.HoldAs(owner._post);
+        Hold(_fsrTextures, owner._fsrTextures.AreMade, now: true);
+        Hold(_scatteredTextures, owner._scatteredTextures.AreMade, now: true);
+        Hold(_weightedTextures, owner._weightedTextures.AreMade, now: true);
+        Hold(_colourTextures, owner._colourTextures.AreMade, now: true);
+    }
+
+    /// <summary>Whether the frame's light can be written in place, as line art, depth of field and traced paths do: from when the texture
+    /// for it is there, which is made beside the frames unless <paramref name="now"/>. It stays so.</summary>
+    private bool MakeLightWritable(bool now)
+    {
+        if (_lightStorage) return true;
+        _writableLight.Hold(true, now);
+        if (!_writableLight.AreMade) return false;
+        _lightStorage = true;
+        _graph.Adopt(_writableLight.TakeAway()[0], LightDesc());
+        _graph.Resize(_gLight, LightDesc());
+        return true;
+    }
+
+    /// <summary>The effects whose textures there are, for the tests.</summary>
+    internal IEnumerable<string> EffectsHeld => new[]
+        {
+            ("temporal antialiasing", _gatheredTextures), ("FSR", _fsrTextures), ("subsurface", _scatteredTextures), ("weighted transparency", _weightedTextures),
+            ("colour pyramid", _colourTextures),
+        }.Where(effect => effect.Item2.AreMade).Select(effect => effect.Item1).Concat(_post.Held);
+
+    /// <summary>Local exposure's grid at the picture's size, started over.</summary>
+    private void MakeLocalExposure()
+    {
         (_localWidth, _localHeight) = (ThreadGroups.For(_outWidth, LocalCellPixels), ThreadGroups.For(_outHeight, LocalCellPixels));
         var words = _localWidth * _localHeight * LocalDepth * 2;
         if (!_localCounts.IsNone) _device.Destroy(_localCounts);
@@ -134,9 +208,11 @@ public sealed partial class SceneRenderer3D
     private TextureDesc Attachment(Format format) => new() { Width = _width, Height = _height, Format = format, Usage = Usage.RenderTarget | Usage.Sampled };
 
     /// <summary>The frame's light: drawn into, read, and written in place by line art once a material is toon.</summary>
-    private TextureDesc LightDesc() => Attachment(LightFormat) with
+    private TextureDesc LightDesc() => LightDesc(_lightStorage);
+
+    private TextureDesc LightDesc(bool writable) => Attachment(LightFormat) with
     {
-        Usage = Usage.RenderTarget | Usage.Sampled | (_lightStorage ? Usage.Storage : 0),
+        Usage = Usage.RenderTarget | Usage.Sampled | (writable ? Usage.Storage : 0),
     };
 
     private TextureDesc ScatteredDesc() => new() { Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled };
@@ -212,16 +288,16 @@ public sealed partial class SceneRenderer3D
         _gDepth = graph.Transient(Attachment(DepthFormat), "depth");
         _gPrepass = graph.Transient(Attachment(PrepassFormat), "normals and motion");
         _gLight = graph.Transient(LightDesc(), "light");
-        _gFsrMotion = graph.Transient(FsrMotionDesc(), "motion for FSR");
-        _gFsrLight = graph.Transient(FsrLightDesc(), "light FSR gathered");
+        _gFsrMotion = graph.Import(_fsrTextures[0], "motion for FSR", storage: true);
+        _gFsrLight = graph.Import(_fsrTextures[1], "light FSR gathered", storage: true);
         _gToonAtlas = graph.Import(_toon.Atlas, "toon atlas");
-        _gScattered = graph.Transient(ScatteredDesc(), "light under the surfaces");
+        _gScattered = graph.Import(_scatteredTextures[0], "light under the surfaces", storage: true);
         _gSubsurfaceDraws = graph.Import(_subsurfaceDraws, "subsurface draws");
         _gSubsurfaceTiles = graph.Import(_subsurfaceTiles, "subsurface tiles");
         _gColourPyramid = graph.Import(_colourPyramid, "colour pyramid", storage: true);
         _gSurfaces = graph.Import(_surfaces, "surfaces");
-        _gAccumulated = graph.Transient(Attachment(LightFormat), "weighted light");
-        _gRevealed = graph.Transient(Attachment(RevealFormat), "weighted revealage");
+        _gAccumulated = graph.Import(_weightedTextures[0], "weighted light");
+        _gRevealed = graph.Import(_weightedTextures[1], "weighted revealage");
         _gBins = graph.Transient(new TextureDesc { Width = DepthBins, Height = 1, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled },
             "depth bins");
         _gTiles = graph.Transient(TilesDesc(), "light tiles");
@@ -233,6 +309,7 @@ public sealed partial class SceneRenderer3D
         _sky.Build(graph);
         _probes?.Build(graph);
         _gi?.Build(graph, _sky.AtlasResource);
+        _eyeGi?.Build(graph, _sky.AtlasResource);
         for (var at = 0; at < 2; at++)
         {
             _gHistory[at] = graph.Import(_history[at], $"gathered light {at}", storage: true);
@@ -287,6 +364,8 @@ public sealed partial class SceneRenderer3D
             if (!first)
                 _outlinePrepassPass = graph.AddPass("toon outlines' prepass", list => Outlines(list, true))
                     .Reads(_gPool).Reads(_gAfterIndices).Draws(_gDepth).Draws(_gPrepass).Index;
+            if (!first && MirrorsSeen is not null)
+                _mirrorDepthPass = graph.AddPass("mirrors' glass prepass", list => DrawMirrorGlass(list, true)).Draws(_gDepth).Draws(_gPrepass).Index;
             graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
         }
         _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
@@ -312,7 +391,9 @@ public sealed partial class SceneRenderer3D
         // The decals stamped on bent meshes, into their sheets where the bend left their vertices.
         _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
             .Reads(_gPool).Draws(_gSheets).Index;
-        _gi?.BuildScreen(graph, new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame));
+        var screenInputs = new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame);
+        _gi?.BuildScreen(graph, screenInputs);
+        _eyeGi?.BuildScreen(graph, screenInputs);
         _lensFillPass = graph.AddPass("lens fill", FillLens).Draws(_gDepth).Index;
         if (Path == GeometryPath3D.Compute)
         {
@@ -347,6 +428,15 @@ public sealed partial class SceneRenderer3D
         _subsurfaceBackPass = graph.AddPass("subsurface back", SubsurfaceBack).Reads(_gScattered).Reads(_gSubsurfaceDraws).Reads(_gSubsurfaceTiles)
             .Draws(_gLight).Index;
         _fog.BuildApply(graph, _gLight, _gDepth, pass => pass.Reads(_gExposure).Reads(_sky.AtlasResource));
+        if (MirrorsSeen is { } mirrors)
+        {
+            // What a mirror shows is drawn once all it reads of this frame's is there, the shadows of the characters' own among it.
+            var views = graph.AddWorkBetween("mirrors", () => mirrors.Render(_graphics, World!)).Reads(_sky.AtlasResource).Reads(_gExposure).Reads(_gToonAtlas).Reads(_gSheets);
+            _shadows.ReadBy(views);
+            if ((_gi?.AtlasResource ?? _eyeGi?.AtlasResource) is { } lightEverywhere) views.Reads(lightEverywhere);
+            _mirrorViewsPass = views.Reads(_gLight).Index;
+            _mirrorLightPass = graph.AddPass("mirrors' glass", list => DrawMirrorGlass(list, false)).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+        }
         _colourPyramidPass = graph.AddPass("colour pyramid", list => ColourPyramid(list, _colourPyramidFirst)).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
         _colourLevelsPass = graph.AddPass("colour pyramid levels", ColourLevels).Reads(_gColourPyramid).Index;
         // The weighted surfaces first, then the sorted ones over them.
@@ -359,9 +449,9 @@ public sealed partial class SceneRenderer3D
             .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
-        if (_gi is not null)
+        if ((_gi?.AtlasResource ?? _eyeGi?.AtlasResource) is { } giAtlas)
             foreach (var pass in (ReadOnlySpan<int>)[_shadePass, _overdrawPass, _outlinePass, _accumulatePass, _revealPass, _transparentPass])
-                new RenderGraph.PassBuilder(graph, pass).Reads(_gi.AtlasResource);
+                new RenderGraph.PassBuilder(graph, pass).Reads(giAtlas);
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _outlinePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
@@ -400,6 +490,8 @@ public sealed partial class SceneRenderer3D
         _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
             .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Index;
         _post.BuildSmaa(graph, () => _target, MarkShadedIn);
+        // Nothing more is done to what a mirror shows: its light is left to be read by whom it is drawn for.
+        _mirroredPass = graph.AddPass("mirrored", _ => { }).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Index;
         _overlayDepthPass = graph.AddPass("depth for overlays", OverlayDepth).Reads(_gDepth).Index;
         graph.Compile();
         _built = true;

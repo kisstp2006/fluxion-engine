@@ -64,6 +64,7 @@ public sealed partial class SceneRenderer3D
         Tell<FogVolume3D>(ref told, world, transforms);
         Tell<Decal3D>(ref told, world, transforms);
         Tell<MeshDecal3D>(ref told, world, transforms);
+        Tell<Mirror3D>(ref told, world, transforms);
         Tell<Sprite3D>(ref told, world, transforms);
         Tell<Text3D>(ref told, world, transforms);
         return told.ToHashCode();

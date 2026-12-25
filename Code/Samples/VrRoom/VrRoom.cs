@@ -125,17 +125,13 @@ public sealed class VrRoomGame : GameState
             else PlaceBox($"toy {toy}", new Vector3(Room.ToySize), colour, at, loose: true);
         }
 
-        // The mirror: a frame a little behind the glass, and the camera that sees what the glass shows.
+        // The mirror: a frame a little behind the glass.
         var towardPlayer = Room.Eyes - Room.MirrorPlace;
         var mirrorTurn = MathF.Atan2(towardPlayer.X, towardPlayer.Z);
         var facing = Quaternion.CreateFromAxisAngle(Vector3.UnitY, mirrorTurn);
         PlaceBox("mirror frame", new Vector3(Room.Mirror.X + 2 * Room.MirrorFrame, Room.Mirror.Y + 2 * Room.MirrorFrame, Room.MirrorFrame), Surface("frame", new Vector3(0.12f), roughness: 0.4f),
             Room.MirrorPlace - Vector3.Transform(Vector3.UnitZ, facing) * Room.MirrorFrame, mirrorTurn);
-        var behind = World.Spawn(new Transform3D(), Camera3D.Perspective(Room.FieldOfView, Room.Near, Room.Far), Exposure3D.At(Room.Ev100),
-            RenderView3D.Of((uint)(Room.MirrorPixels * Room.Mirror.X / Room.Mirror.Y), Room.MirrorPixels));
-        World.Spawn(Transform3D.At(Room.MirrorPlace) with { Rotation = facing }, new Mirror { Size = Room.Mirror, Camera = behind.Id },
-            new Sprite3D { DoubleSided = false }, new ViewTexture { View = behind.Id });
-        World.AddSystem(new ReflectMirrors());
+        World.Spawn(Transform3D.At(Room.MirrorPlace) with { Rotation = facing }, Mirror3D.Of(Room.Mirror.X, Room.Mirror.Y) with { PixelsHigh = Room.MirrorPixels });
 
         World.Spawn(Sky3D.Clear);
         World.Spawn(new Transform3D { Rotation = Transform3D.Facing(Room.SunWay, Vector3.UnitY) ?? Quaternion.Identity },
