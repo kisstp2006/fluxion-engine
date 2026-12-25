@@ -34,10 +34,12 @@ public class GameApplication : IDisposable
         IsGuest = options.Host is not null;
         options.ProjectRoot ??= GameApplicationOptions.FindProjectRoot();
         if (!IsGuest) options.RaiseStarting();
+        if (options.CacheRoot is { } caches) DiskCache.Root = caches;
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
         Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
+        Console.Add(new ConsoleCommand("memory", "Says where the memory is, the computer's and the graphics card's", (console, _) => { foreach (var line in MemoryNow().Lines()) console.Print(line); }));
         _frameLimit = options.FrameLimit;
         var root = options.ProjectRoot;
         using var project = ReadProject(root, out var unreadable);
@@ -369,6 +371,12 @@ public class GameApplication : IDisposable
     /// <summary>What takes in a scene opened in the background before it opens (<see cref="GameState.LoadSceneAsync"/>): the
     /// renderers add themselves.</summary>
     public List<Scenes.ISceneReadier> SceneReadiers { get; } = [];
+
+    /// <summary>What says how much memory it holds: the renderers and other plugins' services add themselves.</summary>
+    public List<IMemoryHolder> MemoryHolders { get; } = [];
+
+    /// <summary>Where the memory is now; the game stands still a moment for it.</summary>
+    public MemoryReport MemoryNow() => MemoryReport.Of(MemoryHolders, Graphics);
 
     private readonly List<ScenePreload> _preloads = [];
 
@@ -707,7 +715,7 @@ public class GameApplication : IDisposable
         if (_disposed) return;
         try
         {
-            _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none");
+            _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none", MemoryNow());
             SetState(null);
         }
         finally

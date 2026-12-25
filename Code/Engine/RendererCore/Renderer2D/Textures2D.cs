@@ -89,6 +89,8 @@ public enum TextureWrap : byte { Clamp, Repeat, Mirror }
 /// it says, else as its <c>.import</c> does (<see cref="PictureImport"/>), else as the project does.</summary>
 public sealed partial class Textures2D : IDisposable
 {
+    /// <summary>What its textures on the graphics card are counted under (<see cref="HeldMemory"/>).</summary>
+    private const string CardLabel = "2D picture" + HeldMemory.OwnName;
     private const uint WhiteTexelSize = 1;
     private const int BytesPerPixel = 4;
     private const int FilterCount = 2;
@@ -341,7 +343,7 @@ public sealed partial class Textures2D : IDisposable
         var entry = new Entry { Width = width, Height = height, Live = true, Filter = filter, Wrap = wrap };
         if (_device is not null)
         {
-            entry.Gpu = _device.CreateTexture(DescOf(width, height), rgba, label);
+            entry.Gpu = _device.CreateTexture(DescOf(width, height), rgba, label is null ? null : CardLabel + label);
             entry.Sampler = SamplerFor(filter, wrap);
         }
         uint index;

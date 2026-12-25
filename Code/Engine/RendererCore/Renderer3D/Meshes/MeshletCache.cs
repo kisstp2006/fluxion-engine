@@ -24,7 +24,7 @@ internal static class MeshletCache
         public int Meshlets, Vertices, Triangles;
     }
 
-    internal static DiskCache Disk { get; } = new(DiskCache.SharedFolder("MeshletCache"));
+    internal static DiskCache Disk { get; } = DiskCache.Shared("MeshletCache");
 
     /// <summary>Gives <paramref name="made"/>, which is <paramref name="model"/>'s mesh <paramref name="index"/>, its
     /// meshlets of every level: an earlier run's, or cut now by the importer.</summary>

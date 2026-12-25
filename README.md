@@ -87,7 +87,7 @@ dotnet run --project Code/Samples/VrRoom -c Release -- --frames 300 --capture ro
 ```
 
 A game takes `--backend d3d11|d3d12|vulkan`, `--size WxH`, `--frames N`,
-`--capture FILE.png`, `--stats FILE.json`, `--headless` and `--plugin NAME`.
+`--capture FILE.png`, `--stats FILE.json`, `--cache FOLDER`, `--headless` and `--plugin NAME`.
 Direct3D 11 is the default, and Direct3D 12 for Sponza and Bistro.
 
 ### 🧪 Tests

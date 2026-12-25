@@ -414,6 +414,7 @@ internal static partial class Program
         PipelinesKeptOnDisk();
         UnusedShadersTrimmed();
         KeptOnDisk();
+        KeptWhereToldAndMemorySaid();
         ScriptsRun();
         ScriptsStop();
         ScriptsAddedAndHeard();

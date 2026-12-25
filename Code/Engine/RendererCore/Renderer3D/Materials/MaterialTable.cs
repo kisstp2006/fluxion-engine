@@ -509,7 +509,7 @@ internal sealed class MaterialTable : IDisposable
         if (!_bindless || picture.Places.In(this) >= 0 || Streaming.Takes(picture, ofMaterial: true)) return true;
         if (!_readied.TryGetValue(picture, out var readied))
         {
-            readied = new ReadiedPicture(_device.CreateTexture(PictureStreaming.DescOf(picture, 0), label: picture.Name));
+            readied = new ReadiedPicture(_device.CreateTexture(PictureStreaming.DescOf(picture, 0), label: PictureStreaming.CardLabel + picture.Name));
             _readied.Add(picture, readied);
             picture.LetGo += _gone.Add;
             // Room for a large one takes its own time.

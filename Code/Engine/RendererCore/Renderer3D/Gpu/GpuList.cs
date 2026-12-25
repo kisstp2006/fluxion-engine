@@ -50,6 +50,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     public int ScatteredCount { get; private set; }
     /// <summary>How many items the last upload wrote where they go.</summary>
     public int WrittenCount { get; private set; }
+    public long ComputerBytes => (_items.Length + _packed.Length) * (long)Unsafe.SizeOf<T>() + (_stamps.Length + _changed.Length + _targets.Length) * (long)sizeof(uint);
     public Span<T> Items => _items.AsSpan(0, Count);
 
     public ref T this[int index] => ref _items[index];

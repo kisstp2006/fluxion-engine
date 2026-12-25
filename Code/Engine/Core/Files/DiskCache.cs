@@ -8,7 +8,7 @@ namespace Fluxion.Core.Files;
 /// so that a process reading the folder never sees part of one. A file read is marked as written then, and once a
 /// process, in the background, what no run has read or written for <see cref="KeptUnused"/> is deleted. Any thread calls
 /// it; what cannot be read or written is only made again.</summary>
-public sealed class DiskCache(string? folder)
+public sealed class DiskCache
 {
     private const string Extension = ".bin";
     private const string PartExtension = ".part";
@@ -18,13 +18,28 @@ public sealed class DiskCache(string? folder)
 
     private int _trimmed;
 
-    /// <summary>The folder it is in; null keeps nothing.</summary>
-    public string? Folder { get; set; } = folder;
+    /// <summary>One in a folder of its own; null keeps nothing.</summary>
+    public DiskCache(string? folder) => Folder = folder;
 
-    /// <summary>Fluxion's folder of that name in the system's for programs' local data, which every program on the
-    /// engine shares.</summary>
-    public static string SharedFolder(string name) =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fluxion", name);
+    private DiskCache(Func<string> folder) => _usualFolder = folder;
+
+    /// <summary>The one every program on the engine shares under <paramref name="name"/>, in <see cref="Root"/>.</summary>
+    public static DiskCache Shared(string name) => new(() => Path.Combine(Root, name));
+
+    /// <summary>The folder all shared ones are in, Fluxion's in the system's for programs' local data unless a program says another
+    /// (<see cref="Application.GameApplicationOptions.CacheRoot"/>) before anything is read of them.</summary>
+    public static string Root { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fluxion");
+
+    private readonly Func<string>? _usualFolder;
+    private string? _folder;
+    private bool _hasOwnFolder;
+
+    /// <summary>The folder it is in; null keeps nothing.</summary>
+    public string? Folder
+    {
+        get => _hasOwnFolder ? _folder : _usualFolder!();
+        set => (_folder, _hasOwnFolder) = (value, true);
+    }
 
     private string? PathOf(ReadOnlySpan<byte> key) => Folder is { } folder ? Path.Combine(folder, Convert.ToHexString(key) + Extension) : null;
 
