@@ -261,6 +261,7 @@ public sealed partial class SceneRenderer3D
         list.SetTexture(4, _historyToon[_parity].IsNone ? _nothing : _historyToon[_parity], _point);
         list.SetTexture(5, _post.Glow, _linear);
         list.SetTexture(6, _post.Lookup, _linear);
+        list.SetTexture(8, _post.ColorLookup, _linear);
         _toon.BindBlock(list);
     }
 

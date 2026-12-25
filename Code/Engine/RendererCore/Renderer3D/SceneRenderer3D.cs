@@ -464,7 +464,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
-        _post = new PostRenderer3D(_device, _shaders, _point, _linear, _nothing)
+        _post = new PostRenderer3D(_device, _shaders, resources, _point, _linear, _nothing)
         {
             BindFrame = list => { BindView(list); BindLighting(list); },
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),

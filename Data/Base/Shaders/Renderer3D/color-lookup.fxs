@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The world's colour lookup picture made a volume: a strip of as many squares as each is texels across, red to the right in a square, green down it and blue
+// from square to square, all as an eight-bit picture keeps colours. The tone pass (tone-body.fxs) reads between its
+// texels with one sample. Made again only when another picture is named.
+#include "numbers.fxs"
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+#include "encoding.fxs"
+
+texture2d strip : 0;
+image3d rgba16f lookup : 0;
+
+compute(4, 4, 4) {
+    ivec3 at = ivec3(global_id);
+    int side = int(color_lookup.x);
+    if (at.x < side && at.y < side && at.z < side) {
+        vec3 colour = texel_fetch(strip, ivec2(at.z * side + at.x, at.y), 0).rgb;
+        // A picture of colours is read as light, one of data as it is kept.
+        lookup[at] = vec4(color_lookup.z > 0.5 ? encoded(colour) : colour, 1.0);
+    }
+}

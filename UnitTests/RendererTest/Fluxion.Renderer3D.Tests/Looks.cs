@@ -27,6 +27,7 @@ static class Looks
         looks.Cascades();
         looks.Steps();
         looks.LampShadows();
+        looks.Strips();
         looks.Room("room");
     }
 
@@ -231,6 +232,96 @@ static class Looks
 
         private static Handle<Material> Surface(Stage stage, string name, Vector3 colour, float roughness, float metallic = 0) =>
             stage.Resources.Add(name, new Material { Name = name, Color = new Vector4(colour, 1), Roughness = roughness, Metallic = metallic });
+
+        /// <summary>The finished colours looked up in a picture: a strip that says what they are changes nothing, one that turns them round
+        /// turns the picture round, and half of it goes half the way.</summary>
+        public void Strips()
+        {
+            const int Side = 32, Rounding = 3;
+            using var stage = new Stage(graphics, files, path);
+            stage.Scene.DebugView = DebugView3D.None;
+            stage.World.Spawn(Sky3D.Clear);
+            SkyTests.Body(stage, CelestialBody3D.Sun, SunLux, 28, 0.00935f).Add(new Shadow3D());
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 2);
+            stage.Camera.Add(Exposure3D.At(14));
+            var environment = stage.World.Spawn(new Environment3D());
+            Vector3[] colours = [new(0.8f, 0.1f, 0.1f), new(0.1f, 0.7f, 0.1f), new(0.1f, 0.15f, 0.8f), new(0.7f, 0.7f, 0.1f)];
+            stage.Place(stage.Mesh("ground", Mesh3D.Plane(200, Surface(stage, "ground", new Vector3(0.3f), 0.85f))), Vector3.Zero);
+            for (var at = 0; at < colours.Length; at++)
+                stage.Place(stage.Mesh($"ball {at}", Mesh3D.Sphere(0.6f, 32, 16, Surface(stage, $"ball {at}", colours[at], 0.5f))), new Vector3(at * 1.5f - 2.25f, 0.6f, -3));
+
+            Handle<Picture> Strip(string name, Func<Vector3, Vector3> look, bool linear = false, int side = Side)
+            {
+                var texels = new byte[side * side * side * 4];
+                for (var blue = 0; blue < side; blue++)
+                    for (var green = 0; green < side; green++)
+                        for (var red = 0; red < side; red++)
+                        {
+                            var shown = look(new Vector3(red, green, blue) / (side - 1));
+                            var at = (green * side * side + blue * side + red) * 4;
+                            (texels[at], texels[at + 1], texels[at + 2], texels[at + 3]) = ((byte)MathF.Round(shown.X * 255), (byte)MathF.Round(shown.Y * 255), (byte)MathF.Round(shown.Z * 255), 255);
+                        }
+                return stage.Resources.Add(name, Fluxion.Renderer3D.Picture.FromRgba(side * side, side, texels, linear: linear));
+            }
+            byte[] Seen(string name, Handle<Picture> strip, float strength = 1)
+            {
+                ref var set = ref environment.Get<Environment3D>().Value;
+                (set.ColorLookup, set.ColorLookupStrength) = (strip, strength);
+                return Drawn(stage, name, 8);
+            }
+            // The largest step between a picture and what another says it is.
+            int Furthest(byte[] picture, byte[] other, Func<int, int> says)
+            {
+                var furthest = 0;
+                for (var at = 0; at < picture.Length; at++)
+                    if (at % 4 != 3) furthest = Math.Max(furthest, Math.Abs(picture[at] - says(other[at])));
+                return furthest;
+            }
+
+            // The sky and the gathered edges come to rest first.
+            stage.Renderer.Antialiasing = Antialiasing3D.None;
+            stage.Draw(60);
+            var plain = Seen("strip-none", default);
+            var still = Furthest(Seen("strip-none-again", default), plain, value => value);
+            check(still <= Rounding, $"{path}: the scene stands still ({still} of 255 at most)");
+            var same = Strip("same", colour => colour);
+            var kept = Furthest(Seen("strip-same", same), plain, value => value);
+            var data = Furthest(Seen("strip-same-data", Strip("data", colour => colour, linear: true, side: 16)), plain, value => value);
+            check(kept <= Rounding && data <= Rounding, $"{path}: a colour lookup that says every colour is itself changes nothing, as colours or as data ({kept} and {data} of 255 at most)");
+            var turned = Strip("turned", colour => Vector3.One - colour);
+            var inverse = Seen("strip-turned", turned);
+            var off = Furthest(inverse, plain, value => 255 - value);
+            check(off <= Rounding, $"{path}: one that turns the colours round shows the picture's negative ({off} of 255 off at most)");
+            var half = Seen("strip-half", turned, 0.5f);
+            var between = 0;
+            for (var at = 0; at < half.Length; at++)
+                if (at % 4 != 3 && (half[at] < Math.Min(plain[at], inverse[at]) - Rounding || half[at] > Math.Max(plain[at], inverse[at]) + Rounding)) between++;
+            check(between == 0 && Changed(half, plain) > 1000 && Changed(half, inverse) > 1000, $"{path}: half of it is between the two");
+            check(Furthest(Seen("strip-nought", turned, 0), plain, value => value) <= still && Furthest(Seen("strip-square", stage.Resources.Add("square", Fluxion.Renderer3D.Picture.Solid(255, 0, 0))), plain, value => value) <= still,
+                $"{path}: none of it changes nothing, and neither does a picture that is no strip");
+            var warm = Seen("strip-warm", Strip("warm", colour => Vector3.Clamp(new Vector3(MathF.Pow(colour.X, 0.8f), colour.Y, colour.Z * 0.7f), Vector3.Zero, Vector3.One)));
+            check(Mean(warm, 0, 0, 1, 1).Z < Mean(plain, 0, 0, 1, 1).Z * 0.85f, $"{path}: a warm one is warm, taken while the game runs");
+
+            // On a screen that shows more than white, what is brighter stays as bright.
+            var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "wide picture");
+            stage.Renderer.Output = Output3D.ScRgb;
+            environment.Get<Environment3D>().Value.Tonemap = Tonemap3D.Clip;
+            float[] Wide(Handle<Picture> strip)
+            {
+                environment.Get<Environment3D>().Value.ColorLookup = strip;
+                return stage.DrawInto(texture, 8, 1);
+            }
+            var (wide, wideSame) = (Wide(default), Wide(same));
+            graphics.Device.Destroy(texture);
+            var (brightest, worst) = (0f, 0f);
+            for (var at = 0; at < wide.Length; at++)
+                if (at % 4 != 3)
+                {
+                    brightest = MathF.Max(brightest, wide[at]);
+                    worst = MathF.Max(worst, MathF.Abs(wide[at] - wideSame[at]) / MathF.Max(wide[at], 0.2f));
+                }
+            check(worst < 0.03f, $"{path}: and what a wide screen shows, up to {brightest:0.0} times white's {80} nits, is kept by one that changes nothing ({worst * 100:0.0} % off at most)");
+        }
 
         /// <summary>A sun, clouds, a row of posts and their shadows, decals, a lens with its vignette and flare, glow and grading, metered.</summary>
         public byte[] Day(string name, Sky3D? sky = null, Lens3D? lens = null, Decal3D? decal = null, Shadow3D? shadow = null, Exposure3D? exposure = null)

@@ -525,10 +525,10 @@ public sealed partial class SceneRenderer3D
         _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
         _post.BuildGlowAndGrading(graph, gathered);
         _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred)
-            .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource)
+            .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Reads(_post.ColorLookupResource)
             .Reads(_gDepth).Reads(_gExposure).Draws(_post.TonedResource).Index;
         _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
-            .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Index;
+            .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Reads(_post.ColorLookupResource).Index;
         _post.BuildSmaa(graph, () => _target, MarkShadedIn);
         // Nothing more is done to what a mirror shows: its light is left to be read by whom it is drawn for.
         _mirroredPass = graph.AddPass("mirrored", _ => { }).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Index;

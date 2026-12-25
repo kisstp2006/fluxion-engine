@@ -2,6 +2,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Resources;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -25,8 +27,8 @@ public enum Antialiasing3D : byte
 [StructLayout(LayoutKind.Sequential)]
 internal struct PictureBlock
 {
-    public const int Size = 208;
-    public Vector4 OutputSize, RenderSize, Jitter, Focus, Bokeh, Shutter, Glow, Grading, Balance, ShadowTint, HighlightTint, Smaa;
+    public const int Size = 224;
+    public Vector4 OutputSize, RenderSize, Jitter, Focus, Bokeh, Shutter, Glow, Grading, Balance, ShadowTint, HighlightTint, Smaa, ColorLookup;
     public uint Flags, Frame, MirrorWidth, MirrorHeight;
 }
 
@@ -53,6 +55,8 @@ internal sealed class PostRenderer3D : IDisposable
     private const Format LightFormat = Format.Rgba16Float, EdgeFormat = Format.Rgba8Unorm;
     /// <summary>The grading's lookup: texels a side, and the stops round middle grey it holds, from 2^-11 of it up.</summary>
     private const uint GradingSide = 32;
+    /// <summary>The texels a side of a colour lookup's volume may have.</summary>
+    private const int LeastColorLookupSide = 2, MostColorLookupSide = 128;
     private const float GradingLeastStops = -11, GradingStops = 18;
     /// <summary>SMAA's luma step for an edge, and the share of the largest step round a pixel its own must be.</summary>
     private const float SmaaThreshold = 0.1f, SmaaLocalContrast = 0.5f;
@@ -65,7 +69,7 @@ internal sealed class PostRenderer3D : IDisposable
 
     private readonly Device _device;
     private readonly Sampler _point, _linear;
-    private readonly Pipeline _focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading;
+    private readonly Pipeline _focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker;
     private readonly Pipeline _smaaEdges, _smaaWeights;
     private Pipeline _smaaBlend;
     private Format _smaaFormat;
@@ -73,6 +77,10 @@ internal sealed class PostRenderer3D : IDisposable
     private readonly byte[] _bytes = new byte[(MirrorCopy + 1) * BlockStride];
     private PictureBlock _block;
     private readonly Texture _lookup;
+    /// <summary>The picture the world names to look colours up in, and the volume made of it.</summary>
+    private readonly NamedPicture3D _colorPicture;
+    private Texture _colorLookup;
+    private bool _colorLookupStale;
     /// <summary>What each effect works in, there while it is on; and the fields the passes name them by.</summary>
     private readonly WorkTextures _focusTextures, _blurTextures, _glowTextures, _smaaTextures;
     private readonly Texture _nothing;
@@ -81,16 +89,17 @@ internal sealed class PostRenderer3D : IDisposable
     private uint _width, _height, _outWidth, _outHeight, _glowLevels;
     private int _glowLevelsAsked, _glowStart = 1;
     private Format _tonedFormat = LightFormat;
-    private GraphResource _gBlurred, _gLookup, _gToned;
+    private GraphResource _gBlurred, _gLookup, _gColorLookup, _gToned;
     private readonly GraphResource[] _gGlow = new GraphResource[2];
-    private int _focusPass, _blurPass, _glowPass, _gradingPass, _smaaPass;
+    private int _focusPass, _blurPass, _glowPass, _gradingPass, _colorLookupPass, _smaaPass;
     private RenderGraph? _graph;
     private (float Saturation, float Contrast, float Temperature, Core.Graphics.Color Shadow, Core.Graphics.Color Highlight)? _gradedWith;
 
     /// <param name="nothing">A black pixel, for what reads the glow while there is none.</param>
-    public PostRenderer3D(Device device, ShaderLibrary3D shaders, Sampler point, Sampler linear, Texture nothing)
+    public PostRenderer3D(Device device, ShaderLibrary3D shaders, ResourceManager resources, Sampler point, Sampler linear, Texture nothing)
     {
         _device = device;
+        _colorPicture = new NamedPicture3D(device, resources);
         (_point, _linear, _nothing) = (point, linear, nothing);
         _focusTextures = new WorkTextures(device, () =>
         {
@@ -123,6 +132,7 @@ internal sealed class PostRenderer3D : IDisposable
         _glowDown = shaders.CreateCompute("glow-down");
         _glowUp = shaders.CreateCompute("glow-up");
         _grading = shaders.CreateCompute("grading");
+        _colorLookupMaker = shaders.CreateCompute("color-lookup");
         _smaaEdges = shaders.CreateCompute("smaa-edges");
         _smaaWeights = shaders.CreateCompute("smaa-weights");
         _uniform = device.CreateBuffer(BufferKind.Uniform, (nuint)_bytes.Length, true, "3D picture");
@@ -147,6 +157,7 @@ internal sealed class PostRenderer3D : IDisposable
     public bool BlurOn { get; private set; }
     public bool GlowOn { get; private set; }
     public bool GradedOn { get; private set; }
+    public bool ColorLookupOn { get; private set; }
     public bool SmaaOn { get; private set; }
 
     /// <summary>Samples each pixel's depth of field and motion blur gather, the levels the glow is spread over, and how
@@ -166,6 +177,9 @@ internal sealed class PostRenderer3D : IDisposable
     public GraphResource GlowResource => _gGlow[0];
     public Texture Lookup => _lookup;
     public GraphResource LookupResource => _gLookup;
+    /// <summary>The volume of the world's colour lookup picture, or the grading's where there is none, for the tone pass to have one bound.</summary>
+    public Texture ColorLookup => _colorLookup.IsNone ? _lookup : _colorLookup;
+    public GraphResource ColorLookupResource => _gColorLookup;
     /// <summary>The picture the tone pass draws into for SMAA, in the target's format.</summary>
     public GraphResource TonedResource => _gToned;
 
@@ -245,6 +259,7 @@ internal sealed class PostRenderer3D : IDisposable
         _gBlurred = graph.Import(_blurred, "motion blurred light", storage: true);
         for (var at = 0; at < 2; at++) _gGlow[at] = graph.Import(_glow[at], $"glow {at}", storage: true);
         _gLookup = graph.Import(_lookup, "grading lookup", storage: true);
+        _gColorLookup = graph.Import(_colorLookup, "colour lookup", storage: true);
         _gToned = graph.Import(_toned, "toned picture");
         _focusPass = graph.AddPass("depth of field", Focus).Reads(depth).Writes(light).Index;
     }
@@ -265,6 +280,7 @@ internal sealed class PostRenderer3D : IDisposable
         foreach (var resource in gathered) glow.Reads(resource);
         _glowPass = glow.Index;
         _gradingPass = graph.AddPass("grading lookup", Grade).Writes(_gLookup).Index;
+        _colorLookupPass = graph.AddPass("colour lookup", MakeColorLookup).Writes(_gColorLookup).Index;
     }
 
     /// <summary>SMAA's pass, over what the tone pass drew, into <paramref name="target"/>'s target.</summary>
@@ -294,6 +310,8 @@ internal sealed class PostRenderer3D : IDisposable
         BlurOn = frame.Lit && frame.Blur is { Scale: > 0 };
         GlowOn = frame.Lit && environment.Glow && environment.GlowIntensity > 0;
         GradedOn = frame.Lit && environment.Graded;
+        TakeColorLookup(environment.ColorLookup);
+        ColorLookupOn = frame.Lit && !_colorLookup.IsNone && environment.ColorLookupStrength > 0;
         SmaaOn = frame.Lit && frame.Smaa;
         // Each begins once there is what it works in.
         if (_focusTextures.Hold(FocusOn, frame.Now) | _blurTextures.Hold(BlurOn, frame.Now) | _glowTextures.Hold(GlowOn, frame.Now) | _smaaTextures.Hold(SmaaOn, frame.Now))
@@ -309,8 +327,10 @@ internal sealed class PostRenderer3D : IDisposable
             Jitter = new Vector4(frame.Jitter, (float)_outWidth / _width, (float)_outHeight / _height),
             Grading = new Vector4(GradingSide, GradingLeastStops, GradingStops, 0),
             Smaa = new Vector4(SmaaThreshold, SmaaSearch, SmaaLocalContrast, 0),
+            ColorLookup = new Vector4(_colorLookup.IsNone ? 0 : _colorPicture.Picture!.Height, Math.Clamp(environment.ColorLookupStrength, 0, 1),
+                _colorPicture.Picture?.Format is Format.Rgba8UnormSrgb or Format.Bc1RgbaUnormSrgb or Format.Bc3RgbaUnormSrgb or Format.Bc7RgbaUnormSrgb ? 1 : 0, 0),
             Flags = (frame.Upscaled ? 1u : 0) | (FocusOn ? 2u : 0) | (GlowOn ? 4u : 0) | (BlurOn ? 8u : 0) | (GradedOn ? 16u : 0)
-                | (frame.LinearTarget ? 32u : 0),
+                | (frame.LinearTarget ? 32u : 0) | (ColorLookupOn ? 128u : 0),
             Frame = (uint)frame.Number,
         };
         if (FocusOn)
@@ -360,6 +380,8 @@ internal sealed class PostRenderer3D : IDisposable
         graph.SetEnabled(_blurPass, BlurOn);
         graph.SetEnabled(_glowPass, GlowOn);
         graph.SetEnabled(_gradingPass, regrade);
+        graph.SetEnabled(_colorLookupPass, _colorLookupStale);
+        _colorLookupStale = false;
         graph.SetEnabled(_smaaPass, SmaaOn);
     }
 
@@ -489,6 +511,36 @@ internal sealed class PostRenderer3D : IDisposable
         list.Dispatch(groups, groups, groups);
     }
 
+    /// <summary>Has the volume of the picture <paramref name="named"/> names: another's is made by the frame's passes.</summary>
+    private void TakeColorLookup(Handle<Picture> named)
+    {
+        if (!_colorPicture.Follow(named)) return;
+        if (!_colorLookup.IsNone) _device.Destroy(_colorLookup);
+        _colorLookup = default;
+        if (_colorPicture.Picture is { } picture)
+        {
+            if (picture.Height is >= LeastColorLookupSide and <= MostColorLookupSide && picture.Width == picture.Height * picture.Height)
+                _colorLookup = _device.CreateTexture(new TextureDesc
+                {
+                    Dimension = Dimension.D3, Width = (uint)picture.Height, Height = (uint)picture.Height, DepthOrLayers = (uint)picture.Height, Format = LightFormat,
+                    Usage = Usage.Storage | Usage.Sampled,
+                }, label: "3D colour lookup");
+            else
+                Log.Warning($"the picture {picture.Name} is no colour lookup, {picture.Width} by {picture.Height} texels: one is a strip of squares, from {LeastColorLookupSide} to {MostColorLookupSide} texels high and as many times that wide, and colours are left as they are");
+        }
+        _colorLookupStale = !_colorLookup.IsNone;
+        _graph!.Replace(_gColorLookup, _colorLookup);
+    }
+
+    private void MakeColorLookup(CommandList list)
+    {
+        Begin(list, _colorLookupMaker);
+        list.SetTexture(0, _colorPicture.TextureOr(_nothing), _point);
+        list.SetStorageTexture(0, _colorLookup);
+        var groups = Groups((uint)_colorPicture.Picture!.Height, GradingGroup);
+        list.Dispatch(groups, groups, groups);
+    }
+
     /// <summary>SMAA: the edges, their blending weights, and the picture blended by them into the target.</summary>
     private void Smaa(CommandList list, RenderTarget target)
     {
@@ -527,9 +579,11 @@ internal sealed class PostRenderer3D : IDisposable
     {
         foreach (var textures in (ReadOnlySpan<WorkTextures>)[_focusTextures, _blurTextures, _glowTextures, _smaaTextures]) textures.LetGo();
         _device.Destroy(_lookup);
+        if (!_colorLookup.IsNone) _device.Destroy(_colorLookup);
+        _colorPicture.Dispose();
         _device.Destroy(_uniform);
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)
-                 [_focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading, _smaaEdges, _smaaWeights, _smaaBlend])
+                 [_focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker, _smaaEdges, _smaaWeights, _smaaBlend])
             if (!pipeline.IsNone) _device.Destroy(pipeline);
     }
 }
