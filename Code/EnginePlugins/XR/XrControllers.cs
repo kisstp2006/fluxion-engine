@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Input;
 using Fluxion.Platform;
 using Fluxion.Xr;
@@ -26,19 +27,18 @@ public struct XrHandInput
 }
 
 /// <summary>The two hand controllers of an open headset: their poses, buttons, sticks and triggers, read once a frame
-/// while the game has the focus, and their buzz. They are bound for the Touch controllers of a Quest 2 and, where the
-/// runtime knows them, the Touch Plus of a Quest 3.</summary>
+/// while the game has the focus, and their buzz. They are bound for each
+/// <see cref="XrControllerProfile"/> the runtime knows, the engine's and the project's.</summary>
 internal sealed class XrControllers : IDisposable
 {
     public const int HandCount = 2;
     private const int PosesPerHand = 2;
-    /// <summary>How far a squeezed grip is a pressed shoulder button, and how far it must open again to let go.</summary>
-    private const float SqueezePressed = 0.6f, SqueezeReleased = 0.4f;
     private const double NanosecondsPerSecond = 1e9;
 
     private const SpaceLocationFlags Placed = SpaceLocationFlags.OrientationValid | SpaceLocationFlags.PositionValid;
 
     private readonly XrSession _session;
+    private readonly XrSettings _settings;
     private readonly XrActionSet[] _sets;
     private readonly ulong[] _hands;
     private readonly XrSpace[] _spaces = new XrSpace[HandCount * PosesPerHand];
@@ -48,45 +48,54 @@ internal sealed class XrControllers : IDisposable
     /// <summary>The player's hands without controllers, where the headset follows them.</summary>
     private readonly XrBareHands? _bare;
 
-    public XrControllers(XrInstance instance, XrSession session, bool followHands)
+    public XrControllers(XrInstance instance, XrSession session, XrSettings settings)
     {
         _session = session;
+        _settings = settings;
         var set = instance.CreateActionSet("fluxion-rig", "Fluxion rig");
         _sets = [set];
         _hands = [instance.StringToPath(XrPaths.LeftHand), instance.StringToPath(XrPaths.RightHand)];
-        var bindings = new List<ActionBinding>();
+        // An action of both hands, by the name the profiles have for it.
+        var actions = new Dictionary<string, XrAction>();
+        XrAction Bound(string input, string shown, ActionType type) => actions[input] = set.CreateAction(input.Replace('_', '-'), shown, type, _hands);
 
-        // An action of both hands, bound to each hand's input of the same name, or to its own.
-        XrAction Bound(string name, string shown, ActionType type, string left, string right)
-        {
-            var action = set.CreateAction(name, shown, type, _hands);
-            if (left != "") bindings.Add(new(action, XrPaths.LeftHand + left));
-            if (right != "") bindings.Add(new(action, XrPaths.RightHand + right));
-            return action;
-        }
-
-        XrAction BothHands(string name, string shown, ActionType type, string input) => Bound(name, shown, type, input, input);
-
-        var aim = BothHands("aim", "Aim", ActionType.PoseInput, "/input/aim/pose");
-        var grip = BothHands("grip", "Grip", ActionType.PoseInput, "/input/grip/pose");
-        _trigger = BothHands("trigger", "Trigger", ActionType.FloatInput, "/input/trigger/value");
-        _squeeze = BothHands("squeeze", "Squeeze", ActionType.FloatInput, "/input/squeeze/value");
-        _stick = BothHands("stick", "Thumbstick", ActionType.Vector2fInput, "/input/thumbstick");
-        _stickPress = BothHands("stick-press", "Thumbstick pressed", ActionType.BooleanInput, "/input/thumbstick/click");
-        _primary = Bound("primary", "A or X", ActionType.BooleanInput, "/input/x/click", "/input/a/click");
-        _secondary = Bound("secondary", "B or Y", ActionType.BooleanInput, "/input/y/click", "/input/b/click");
-        _menu = Bound("menu", "Menu", ActionType.BooleanInput, "/input/menu/click", "");
-        _buzz = BothHands("buzz", "Buzz", ActionType.VibrationOutput, "/output/haptic");
-
-        var suggested = bindings.ToArray();
-        instance.SuggestBindings(XrPaths.OculusTouch, suggested);
-        if (instance.Has(XrExtensions.TouchPlus)) instance.SuggestBindings(XrPaths.MetaTouchPlus, suggested);
+        var aim = Bound("aim", "Aim", ActionType.PoseInput);
+        var grip = Bound("grip", "Grip", ActionType.PoseInput);
+        _trigger = Bound("trigger", "Trigger", ActionType.FloatInput);
+        _squeeze = Bound("squeeze", "Squeeze", ActionType.FloatInput);
+        _stick = Bound("stick", "Thumbstick", ActionType.Vector2fInput);
+        _stickPress = Bound("stick_press", "Thumbstick pressed", ActionType.BooleanInput);
+        _primary = Bound("primary", "A or X", ActionType.BooleanInput);
+        _secondary = Bound("secondary", "B or Y", ActionType.BooleanInput);
+        _menu = Bound("menu", "Menu", ActionType.BooleanInput);
+        _buzz = Bound("buzz", "Buzz", ActionType.VibrationOutput);
+        foreach (var profile in XrControllerProfile.With(settings.Controllers)) Suggest(instance, profile, actions);
         session.AttachActionSets(_sets);
-        if (followHands && instance.Has(XrExtensions.HandTracking)) _bare = XrBareHands.TryMake(session);
+        if (settings.HandTracking && instance.Has(XrExtensions.HandTracking)) _bare = XrBareHands.TryMake(session);
         for (var hand = 0; hand < HandCount; hand++)
         {
             _spaces[hand * PosesPerHand] = session.CreateActionSpace(aim, _hands[hand], Posef.Identity);
             _spaces[hand * PosesPerHand + 1] = session.CreateActionSpace(grip, _hands[hand], Posef.Identity);
+        }
+    }
+
+    /// <summary>Says to the runtime which of the profile's inputs each action is; one it does not take is said in the log, and the others stay.</summary>
+    private static void Suggest(XrInstance instance, XrControllerProfile profile, Dictionary<string, XrAction> actions)
+    {
+        if (profile.Needs.Length > 0 && !instance.Has(profile.Needs)) return;
+        var bindings = new List<ActionBinding>();
+        foreach (var (input, (left, right)) in profile.Bound)
+        {
+            if (left.Length > 0) bindings.Add(new(actions[input], XrPaths.LeftHand + left));
+            if (right.Length > 0) bindings.Add(new(actions[input], XrPaths.RightHand + right));
+        }
+        try
+        {
+            instance.SuggestBindings(profile.Path, bindings.ToArray());
+        }
+        catch (Exception error) when (error is XrException or InvalidOperationException && !XrControllerProfile.Own.Contains(profile))
+        {
+            Log.Warning($"The headset's runtime does not take the controllers {profile.Path} as xr.controllers has them: {error.Message}");
         }
     }
 
@@ -125,9 +134,13 @@ internal sealed class XrControllers : IDisposable
         _bare?.LetGo();
     }
 
-    /// <summary>Buzzes a hand for <paramref name="seconds"/> as hard as <paramref name="strength"/> says, from 0 to 1.</summary>
-    public void Buzz(XrHand hand, float strength, float seconds) =>
-        _buzz.ApplyHaptic(_session, _hands[(int)hand], (long)(Math.Max(seconds, 0) * NanosecondsPerSecond), XrAction.UnspecifiedFrequency, Math.Clamp(strength, 0, 1));
+    /// <summary>Buzzes a hand for <paramref name="seconds"/> as hard as <paramref name="strength"/> says, from 0 to 1, and the player
+    /// bears.</summary>
+    public void Buzz(XrHand hand, float strength, float seconds)
+    {
+        if (XrComfort.Buzz.Value > 0)
+            _buzz.ApplyHaptic(_session, _hands[(int)hand], (long)(Math.Max(seconds, 0) * NanosecondsPerSecond), XrAction.UnspecifiedFrequency, Math.Clamp(strength * XrComfort.Buzz.Value, 0, 1));
+    }
 
     /// <summary>Both hands as one controller: the left hand's stick, trigger, X and Y are its left side and the right
     /// hand's its right, a squeezed grip is a shoulder button, and the menu button is Start.</summary>
@@ -156,11 +169,7 @@ internal sealed class XrControllers : IDisposable
         return pad;
     }
 
-    /// <summary>Whether a squeezed control counts as pressed, given whether it did before: it lets go later than it takes
-    /// hold, so that a hand resting on the edge does not flicker.</summary>
-    internal static bool IsPressed(float squeezed, bool before) => squeezed >= (before ? SqueezeReleased : SqueezePressed);
-
-    private bool Squeezed(XrHand hand) => _squeezed[(int)hand] = IsPressed(_held[(int)hand].Squeeze, _squeezed[(int)hand]);
+    private bool Squeezed(XrHand hand) => _squeezed[(int)hand] = _settings.IsPressed(_held[(int)hand].Squeeze, _squeezed[(int)hand]);
 
     private static bool Locate(XrSpace space, XrSpace play, long time, ref Posef pose)
     {

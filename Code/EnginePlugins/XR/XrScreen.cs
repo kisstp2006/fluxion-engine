@@ -11,10 +11,13 @@ namespace Fluxion.Plugins.XR;
 /// </summary>
 internal sealed class XrScreen(XrSettings settings)
 {
+    /// <summary>How small, large, near and far the player may drag the big screen, in metres, where the project does not have it further still.</summary>
     private const float LeastWidth = 0.5f, MostWidth = 8, LeastDistance = 0.6f, MostDistance = 8;
+    /// <summary>The most that is kept of either from run to run.</summary>
+    private const float MostSaved = 1000;
     /// <summary>How wide and how far away the player last left the big screen, kept from run to run; 0 as the project has it.</summary>
-    private static readonly FloatCVar SavedWidth = new("xr.screen_width", 0, "How wide the big screen is in a headset, in metres; 0 as the game has it", CVarFlags.Save, 0, MostWidth);
-    private static readonly FloatCVar SavedDistance = new("xr.screen_distance", 0, "How far away the big screen is in a headset, in metres; 0 as the game has it", CVarFlags.Save, 0, MostDistance);
+    private static readonly FloatCVar SavedWidth = new("xr.screen_width", 0, "How wide the big screen is in a headset, in metres; 0 as the game has it", CVarFlags.Save, 0, MostSaved);
+    private static readonly FloatCVar SavedDistance = new("xr.screen_distance", 0, "How far away the big screen is in a headset, in metres; 0 as the game has it", CVarFlags.Save, 0, MostSaved);
 
     /// <summary>How fast a stick pushed all the way moves and sizes a held screen, in shares a second.</summary>
     private const float StickRate = 0.8f;
@@ -55,13 +58,16 @@ internal sealed class XrScreen(XrSettings settings)
     {
         if (big == IsBig && _placed) return;
         IsBig = big;
-        var width = big ? SavedOr(SavedWidth, settings.ScreenWidth) : settings.InterfaceWidth;
+        var width = big ? SavedOr(SavedWidth, settings.ScreenWidth, MostWidth) : settings.InterfaceWidth;
         Size = new Vector2(width, width * settings.ScreenPixelsDown / settings.ScreenPixelsAcross);
-        Distance = big ? SavedOr(SavedDistance, settings.ScreenDistance) : settings.InterfaceDistance;
+        Distance = big ? SavedOr(SavedDistance, settings.ScreenDistance, MostDistance) : settings.InterfaceDistance;
         (_placed, _gliding, IsHeld) = (false, false, false);
     }
 
-    private static float SavedOr(FloatCVar saved, float projects) => saved.Value > 0 ? saved.Value : projects;
+    private static float SavedOr(FloatCVar saved, float projects, float most) => saved.Value > 0 ? Math.Min(saved.Value, Math.Max(most, projects)) : projects;
+
+    /// <summary><paramref name="size"/> within the bounds, or as far past them as the project has it.</summary>
+    private static float Held(float size, float least, float most, float projects) => Math.Clamp(size, Math.Min(least, projects), Math.Max(most, projects));
 
     /// <summary>Puts the screen or the panel in front of the head at the next <see cref="Follow"/>.</summary>
     public void PlaceAgain() => _placed = false;
@@ -113,8 +119,8 @@ internal sealed class XrScreen(XrSettings settings)
     {
         var angles = AnglesOf(aim) + _heldOffset;
         (_yaw, _pitch) = (angles.X, Math.Clamp(angles.Y, -SteepestPitch, SteepestPitch));
-        Distance = Math.Clamp(Distance * MathF.Exp(stick.Y * StickRate * seconds), LeastDistance, MostDistance);
-        Size *= Math.Clamp(Size.X * MathF.Exp(stick.X * StickRate * seconds), LeastWidth, MostWidth) / Size.X;
+        Distance = Held(Distance * MathF.Exp(stick.Y * StickRate * seconds), LeastDistance, MostDistance, settings.ScreenDistance);
+        Size *= Held(Size.X * MathF.Exp(stick.X * StickRate * seconds), LeastWidth, MostWidth, settings.ScreenWidth) / Size.X;
     }
 
     /// <summary>Lets go of the held screen, keeping its size and distance for the next time.</summary>

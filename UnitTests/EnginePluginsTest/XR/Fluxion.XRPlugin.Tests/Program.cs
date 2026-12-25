@@ -1090,6 +1090,190 @@ using (var run = WithHeadset(interaction))
     Check(Vector3.Distance(Placed(origin).Position, landing) < Tolerance, "and the player stays");
 }
 
+HeadsetRun WithControllers(string profile)
+{
+    var application = Make();
+    var images = new RhiSwapchainImages(application.Graphics!.Device);
+    var simulated = new SimulatedRuntime(RhiSwapchainImages.TestHeadset with { InteractionProfile = profile }, images);
+    XrService.RuntimeForTests = simulated.Runtime;
+    return new HeadsetRun(application, simulated, images);
+}
+
+// ---- AProjectHasControllersOfItsOwn --------------------------------------------------------------
+
+{
+    const string Index = "/interaction_profiles/valve/index_controller";
+    const string Section = """
+        {
+          "fluxion_project": 2,
+          "xr": {
+            "pressed_at": 0.9,
+            "released_at": 0.2,
+            "controllers": [
+              {
+                "path": "/interaction_profiles/valve/index_controller",
+                "inputs": {
+                  "aim": "/input/aim/pose",
+                  "trigger": "/input/trigger/value",
+                  "primary": "/input/a/click",
+                  "secondary": ["", "/input/b/click"]
+                }
+              },
+              { "path": "/interaction_profiles/other/one", "needs": "XR_OTHER_one", "inputs": { "aim": "/input/aim/pose" } }
+            ]
+          }
+        }
+        """;
+    var written = Path.Combine(folder, "project.fluxion");
+    File.WriteAllText(written, Section);
+    using (var run = WithControllers(Index))
+    {
+        run.Simulated.SetInput("/user/hand/right/input/trigger/value", 0.85f);
+        run.Simulated.SetInput("/user/hand/left/input/a/click", true);
+        run.Simulated.SetInput("/user/hand/left/input/b/click", true);
+        run.Simulated.SetInput("/user/hand/right/input/b/click", true);
+        RunFrames(run.Application, FocusedFrames);
+        var (left, right) = (run.Service.Headset!.Hand(XrHand.Left), run.Service.Headset!.Hand(XrHand.Right));
+        Check(right.Trigger == 0.85f && left.Primary && !right.Primary && right.Secondary && !left.Secondary, $"controllers the project tells of are read by its rows: {right.Trigger}, {left.Primary}, {right.Primary}, {right.Secondary}, {left.Secondary}");
+        Check(!run.Application.Input.Mouse.IsDown(MouseButton.Left), "and a trigger is not pulled before the project says so");
+        var settings = run.World.Module<XrTracking3D>().Settings;
+        Check(!settings.IsPressed(0.8f, false) && settings.IsPressed(0.9f, false) && settings.IsPressed(0.2f, true) && !settings.IsPressed(0.19f, true), "a trigger is pressed as far as the project says");
+        using var project = Fluxion.Core.Project.ProjectFile.FromText(Section);
+        var again = project.Settings<XrSettings>().Controllers;
+        Check(again.Length == 2 && again[0].Path == Index && again[0].Bound["secondary"] == ("", "/input/b/click") && again[1].Needs == "XR_OTHER_one", "each row is read whole");
+    }
+    File.WriteAllText(written, """{ "fluxion_project": 2, "xr": { "controllers": [{ "path": "/interaction_profiles/oculus/touch_controller", "inputs": { "trigger": "/input/trigger/value" } }] } }""");
+    using (var run = WithHeadset())
+    {
+        run.Simulated.SetInput(RightTrigger, 1f);
+        run.Simulated.SetInput("/user/hand/right/input/a/click", true);
+        RunFrames(run.Application, FocusedFrames);
+        Check(run.Service.Headset!.Hand(XrHand.Right) is { Trigger: 1, Primary: false }, "a row of the engine's path takes its place");
+    }
+    File.WriteAllText(written, Section);
+    var warned = Fluxion.Core.Diagnostics.Log.WarningCount;
+    using (var run = WithHeadset())
+    {
+        RunFrames(run.Application, FocusedFrames);
+        Check(run.Service.Headset is not null && Fluxion.Core.Diagnostics.Log.WarningCount == warned + 1, "and one the runtime does not know is said, and the headset opens all the same");
+    }
+    File.Delete(written);
+    var standard = new XrSettings();
+    Check(!standard.IsPressed(0.59f, false) && standard.IsPressed(0.6f, false) && standard.IsPressed(0.4f, true) && !standard.IsPressed(0.39f, true), "and nothing said, as it always was");
+}
+
+// ---- TheProjectsScreenMayBeLargerStill -----------------------------------------------------------
+
+{
+    var settings = new XrSettings { ScreenWidth = 20, ScreenDistance = 15 };
+    var screen = new XrScreen(settings);
+    screen.Become(big: true);
+    screen.Follow(Posef.Identity, 0);
+    var aim = AimedAt(new Vector3(0.2f, -0.3f, 0), screen.HandleMiddle);
+    Check(screen.TryHold(aim), "a cinema's screen is taken hold of");
+    screen.Drag(aim, default, 0.01f);
+    Check(screen.Size.X == 20 && screen.Distance == 15, $"and stays as large and as far as the project has it: {screen.Size.X}, {screen.Distance}");
+    screen.Drag(aim, new Vector2(1, 1), 10);
+    Check(screen.Size.X == 20 && screen.Distance == 15, "at the most");
+    screen.LetGo();
+    var again = new XrScreen(settings);
+    again.Become(big: true);
+    Check(again.Size.X == 20 && again.Distance == 15, $"in the next run too: {again.Size.X}, {again.Distance}");
+    var usual = new XrScreen(new XrSettings());
+    usual.Become(big: true);
+    Check(usual.Size.X == 8 && usual.Distance == 8, "where a game with a usual screen is back at the usual most");
+    CVars.Find("xr.screen_width")!.Reset();
+    CVars.Find("xr.screen_distance")!.Reset();
+}
+
+// ---- TheGameAndThePlayerSayHowMovingFeels --------------------------------------------------------
+
+using (var run = WithHeadset(interaction))
+{
+    var (origin, world) = Playground(run, new XrLocomotion3D
+    {
+        Moving = XrMoving.Walk, Vignette = 0.4f, VignetteOpening = 30, VignetteColor = new Color(1, 0, 0), StickRest = 0.5f, StickPushed = 0.95f, StickLetGo = 0.9f, Buzz = 2,
+    });
+    var tracking = world.Module<XrTracking3D>();
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 0.45f));
+    RunFrames(run.Application, SteadyFrames);
+    Check(Placed(origin).Position == Vector3.Zero, "a stick that rests far off its middle does not walk");
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    RunFrames(run.Application, 2 * SteadyFrames);
+    Check(Placed(origin).Position.Z < 0 && MathF.Abs(tracking.Vignette - 0.4f) < Tolerance && tracking is { VignetteOpening: 30, VignetteColor.R: 1, VignetteColor.G: 0 }, $"one pushed does, darkened as the game says: {tracking.Vignette}");
+    XrComfort.Vignette.Value = 0.9f;
+    RunFrames(run.Application, 2 * SteadyFrames);
+    Check(MathF.Abs(tracking.Vignette - 0.9f) < Tolerance, $"and as the player does, who has the last word: {tracking.Vignette}");
+    run.Simulated.SetInput(LeftStick, default(Vector2));
+    RunFrames(run.Application, SteadyFrames * 4);
+
+    run.Simulated.SetInput(RightStick, new Vector2(0.9f, 0));
+    RunFrames(run.Application, OneFrame);
+    Check(Placed(origin).Rotation == Quaternion.Identity, "a stick turns no sooner than the game has it");
+    run.Simulated.SetInput(RightStick, new Vector2(1, 0));
+    RunFrames(run.Application, OneFrame);
+    Check(run.Simulated.LastHaptic(left: false) is (_, _, 0.5f), $"and buzzes as many times harder: {run.Simulated.LastHaptic(left: false)}");
+    XrComfort.Buzz.Value = 0.5f;
+    run.Service.Buzz(XrHand.Left, 0.5f, 0.1f);
+    Check(run.Simulated.LastHaptic(left: true) is (_, _, 0.25f), "less for a player who wants less");
+    XrComfort.Buzz.Value = 0;
+    run.Service.Buzz(XrHand.Left, 1, 0.1f);
+    Check(run.Simulated.LastHaptic(left: true) is (_, _, 0.25f), "and none for one who wants none");
+    XrComfort.Vignette.Reset();
+    XrComfort.Buzz.Reset();
+}
+
+using (var run = WithHeadset(interaction))
+{
+    var gold = Color.FromLinear(1, 0.6f, 0.1f);
+    var (origin, world) = Playground(run, new XrLocomotion3D { ArcColor = gold });
+    var hand = new Posef { Position = new Vector3(-0.2f, 1.2f, -0.3f), Orientation = Quaternion.Identity };
+    run.Simulated.SetHand(left: true, hand, hand);
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    RunFrames(run.Application, FocusedFrames);
+    int Shown()
+    {
+        var shown = 0;
+        foreach (var chunk in world.Entities.Query<Material3D, MeshInstance3D>())
+            for (var row = 0; row < chunk.Length; row++)
+                if (chunk.Column<MeshInstance3D>(1)[row].Visible)
+                {
+                    shown++;
+                    Check(run.Application.Resources.TryGet(chunk.Column<Material3D>(0)[row].Material, out var made) && made.Color == gold.Linear, "an arc is of the game's colour");
+                }
+        return shown;
+    }
+    Check(Shown() == 33, "all of it");
+    origin.Get<XrLocomotion3D>().Value.ShowArc = false;
+    RunFrames(run.Application, OneFrame);
+    Check(Shown() == 0 && world.Module<TeleportAim3D>() is { Aiming: true, CanLand: true, Arc.Length: > 2 }, "and none is drawn for a game that draws its own by where it is aimed");
+}
+
+// ---- AGamesOwnControllerIsDrawn ------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    var sword = run.Application.Resources.Add("sword", Mesh3D.Box(new Vector3(0.05f, 0.05f, 1)));
+    var glove = run.Application.Resources.Add("glove", new Material { Name = "glove" });
+    var hand = run.World.Spawn(new Transform3D(), new XrController3D { Hand = XrHand.Right, Pose = XrHandPose.Grip }, new XrControllerModel3D { Mesh = sword, HandMaterial = glove });
+    hand.SetParent(camera);
+    RunFrames(run.Application, FocusedFrames);
+    MeshInstance3D[] Drawn() => [.. ChildrenOf(hand).Select(part => part.Get<MeshInstance3D>().Value).Where(mesh => mesh.Visible)];
+    Check(Drawn() is [var held] && held.Mesh == sword, "a mesh of the game's is held in place of the controller");
+    hand.Get<XrControllerModel3D>().Value.Mesh = default;
+    RunFrames(run.Application, OneFrame);
+    Check(Drawn().Length == 6 && Drawn().All(mesh => mesh.Mesh != sword), "and the engine's again without it");
+    run.Simulated.SetHandJoints(left: false, BareHand.At(left: false, Yawed(new Vector3(0.2f, 1.2f, -0.4f), 0), 0.05f));
+    run.Simulated.SetControllerHeld(left: false, false);
+    RunFrames(run.Application, FocusedFrames);
+    var skins = ChildrenOf(hand).Where(part => part.Has<XrHandPart3D>()).Select(part => part.Get<Material3D>().Value.Material).ToArray();
+    Check(skins.Length > 0 && skins.All(skin => skin == glove), "a bare hand is made of what the game says");
+    hand.Get<XrControllerModel3D>().Value.HandMaterial = default;
+    RunFrames(run.Application, OneFrame);
+    Check(ChildrenOf(hand).Where(part => part.Has<XrHandPart3D>()).All(part => part.Get<Material3D>().Value.Material is { IsNone: false } skin && skin != glove), "and the engine's grey without it");
+}
+
 // ---- AHandGrabsAndThrows -------------------------------------------------------------------------
 
 using (var run = WithHeadset(interaction))

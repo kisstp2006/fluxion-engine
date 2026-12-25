@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
@@ -30,6 +31,16 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
     /// turning without the body easier on the stomach.</summary>
     [ScriptApi]
     public float Vignette { get; set; }
+
+    /// <summary>Where the dark is full at a <see cref="Vignette"/> of 1, in degrees from straight ahead, from 12 to 60; and its colour.</summary>
+    [ScriptApi]
+    public float VignetteOpening { get; set; } = UsualVignetteOpening;
+    [ScriptApi]
+    public Color VignetteColor { get; set; } = Color.Black;
+    public const float UsualVignetteOpening = 25;
+
+    /// <summary>The project's, for how far what is squeezed counts as pressed.</summary>
+    internal XrSettings Settings = new();
 
     /// <summary>How black the whole view is, from 0 for none to 1 for nothing seen: for a head in a wall, or a cut from one
     /// place to another. An <c>XrLocomotion3D</c> with a body sets it.</summary>

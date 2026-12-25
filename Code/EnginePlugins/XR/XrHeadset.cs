@@ -63,6 +63,7 @@ public sealed class XrHeadset : IDisposable
     private readonly VisibilityMask[] _masks = [new(), new()];
     private readonly HiddenArea3D[] _hidden = [new(), new()];
     private readonly CommandList _clear = new(capacity: 2 * EyeCount);
+    private static readonly string[] OwnExtensions = [XrExtensions.Depth, XrExtensions.RefreshRate, XrExtensions.VisibilityMask, XrExtensions.TouchPlus, XrExtensions.HandTracking];
     private readonly XrSettings _settings;
     private readonly XrFrameRecord _record = new();
     private XrSession? _session;
@@ -157,7 +158,7 @@ public sealed class XrHeadset : IDisposable
             var instance = XrInstance.Create(runtime, new InstanceOptions
             {
                 RequiredExtensions = [binding.Extension],
-                Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate, XrExtensions.VisibilityMask, XrExtensions.TouchPlus, XrExtensions.HandTracking],
+                Extensions = [.. OwnExtensions.Union(settings.Controllers.Select(profile => profile.Needs).Where(needed => needed.Length > 0))],
             });
             headset = new XrHeadset(device, instance, settings);
             if (headset.Open(binding, native, sameCard) is not { } refused)
@@ -230,7 +231,7 @@ public sealed class XrHeadset : IDisposable
         _play = session.CreateReferenceSpace(ReferenceSpaceType.Local, Posef.Identity);
         _view = session.CreateReferenceSpace(ReferenceSpaceType.View, Posef.Identity);
         _blendMode = system.BlendModes[0];
-        _controllers = new XrControllers(_instance, session, _settings.HandTracking);
+        _controllers = new XrControllers(_instance, session, _settings);
         return null;
     }
 

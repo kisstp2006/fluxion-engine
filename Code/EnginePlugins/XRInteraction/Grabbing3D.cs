@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -18,6 +19,8 @@ public struct XrGrabber3D
     public float Reach = 0.1f;
     /// <summary>The layers whose things it picks up.</summary>
     public uint CollisionMask = uint.MaxValue;
+    /// <summary>What the hand's buzz as it takes hold is multiplied by: 0 for none.</summary>
+    [Usual(0, 2)] public float Buzz = 1;
 
     public XrGrabber3D() { }
 }
@@ -88,7 +91,7 @@ public sealed class GrabWithXrHands3D : GameSystem
         _reaching.Clear();
     }
 
-    private bool IsSqueezed(XrHand side, bool before) => XrControllers.IsPressed(_tracking.Squeeze(side), before);
+    private bool IsSqueezed(XrHand side, bool before) => _tracking.Settings.IsPressed(_tracking.Squeeze(side), before);
 
     /// <summary>Picks up the nearest thing in the hand's reach, out of the other hand if it is there.</summary>
     private void Reach(Entity hand, in XrGrabber3D rules, XrHand side)
@@ -115,7 +118,7 @@ public sealed class GrabWithXrHands3D : GameSystem
         {
             Controller = hand.Id, Offset = Vector3.Transform(where.Position - palm.Position, into), Turn = Quaternion.Normalize(into * where.Rotation), GravityScale = gravity,
         });
-        _tracking.Buzz(side, GrabBuzz, BuzzSeconds);
+        _tracking.Buzz(side, GrabBuzz * rules.Buzz, BuzzSeconds);
         nearest.Send(new XrGrabbable3D.Grabbed(hand.Id));
     }
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -37,8 +39,23 @@ public struct XrLocomotion3D
     [SavedAs("turn_speed")] public float TurnDegreesPerSecond = 120;
     /// <summary>How much the view's edges darken while the player walks or turns smoothly, from 0 to 1.</summary>
     public float Vignette = 0.5f;
+    /// <summary>Where that dark would be full at 1, in degrees from straight ahead: narrower is easier on the stomach. And its colour.</summary>
+    [Range(12, 60), Unit("°")] public float VignetteOpening = XrTracking3D.UsualVignetteOpening;
+    public Color VignetteColor = Color.Black;
     /// <summary>How fast a teleport's arc leaves the hand, in metres a second: how far it reaches.</summary>
     public float ArcSpeed = 7;
+    /// <summary>The arc's colour where the player can stand, and where they cannot.</summary>
+    public Color ArcColor = Color.FromLinear(0.15f, 0.85f, 1), BlockedColor = Color.FromLinear(1, 0.25f, 0.12f);
+    /// <summary>Whether the arc and the ring where it lands are drawn; off, the game draws its own by the world's <see cref="TeleportAim3D"/>.</summary>
+    public bool ShowArc = true;
+
+    /// <summary>What of a stick's way is ignored when walking or turning smoothly, for sticks that do not rest at their middle.</summary>
+    [Range(0, 0.9)] public float StickRest = 0.15f;
+    /// <summary>How far a stick is pushed before it aims or snaps, and how far it must come back before it does so again.</summary>
+    [Range(0.1, 1)] public float StickPushed = 0.7f, StickLetGo = 0.4f;
+    /// <summary>What the hands' buzzes at a turn and a landing are multiplied by: 0 for none.</summary>
+    [Usual(0, 2)] public float Buzz = 1;
+
     /// <summary>The steepest floor the player can stand on, in degrees, and the highest step they climb, in metres.</summary>
     [SavedAs("steepest_floor")] public float MaxFloorDegrees = 45;
     [SavedAs("step_height")] public float MaxStepHeight = 0.4f;
@@ -84,6 +101,13 @@ public sealed class TeleportAim3D : WorldModule
     /// <summary>The arc from the hand to where it lands.</summary>
     public ReadOnlySpan<Vector3> Arc => _points.AsSpan(0, _count);
 
+    /// <summary>How the arc is drawn, as the <see cref="XrLocomotion3D"/> that aims it says.</summary>
+    internal Color ArcColor { get; private set; }
+    internal Color BlockedColor { get; private set; }
+    internal bool IsShown { get; private set; }
+
+    internal void LookAs(in XrLocomotion3D rules) => (ArcColor, BlockedColor, IsShown) = (rules.ArcColor, rules.BlockedColor, rules.ShowArc);
+
     internal void Clear() => (_count, Aiming, CanLand) = (0, false, false);
 
     internal void Add(Vector3 point) => _points[_count++] = point;
@@ -95,9 +119,6 @@ public sealed class TeleportAim3D : WorldModule
 [RunIn(Phase.Input)]
 public sealed class MoveXrPlayer3D : GameSystem
 {
-    /// <summary>How far a stick is pushed before it turns or aims, how far it must come back before it does so again, and
-    /// what of it is ignored when walking.</summary>
-    private const float StickPushed = 0.7f, StickLetGo = 0.4f, StickRests = 0.15f;
     /// <summary>How quickly the view's edges darken and clear, in the whole of it a second.</summary>
     private const float VignetteSpeed = 5;
     /// <summary>How far below the head a floor is looked for, in metres.</summary>
@@ -107,6 +128,8 @@ public sealed class MoveXrPlayer3D : GameSystem
     private const int MostSlides = 3;
     /// <summary>How far from a wall the player is stopped, in metres.</summary>
     private const float WallGap = 0.01f;
+    /// <summary>The least way a stick has left past where it rests.</summary>
+    private const float LeastWay = 0.01f;
     private const float TurnBuzz = 0.25f, LandBuzz = 0.4f, BuzzSeconds = 0.03f;
 
     private XrTracking3D _tracking = null!;
@@ -147,6 +170,7 @@ public sealed class MoveXrPlayer3D : GameSystem
     private void Move(EntityId origin, XrLocomotion3D rules)
     {
         if (!_transforms.TryWorldTransform(origin, out var placed)) return;
+        _aim.LookAs(rules);
         var before = placed;
         var carried = _carrier.Carry(origin, rules.Body, ref placed);
         if (carried) rules = _carrier.Fitted(rules);
@@ -158,14 +182,15 @@ public sealed class MoveXrPlayer3D : GameSystem
         {
             if (carried) _carrier.StandAt(floor, ref placed);
             else placed.Position += floor - Feet(rules, placed);
-            _tracking.Buzz(rules.MoveHand, LandBuzz, BuzzSeconds);
+            _tracking.Buzz(rules.MoveHand, LandBuzz * rules.Buzz, BuzzSeconds);
             World.EntityOf(origin).Send(new XrLocomotion3D.Teleported(floor));
         }
         if (rules.Moving != XrMoving.Teleport) _aim.Clear();
         if (carried) _carrier.FollowHead(rules, ref placed);
         if (placed.Position != before.Position || placed.Rotation != before.Rotation) _transforms.TrySetWorld(origin, placed.Position, placed.Rotation);
 
-        var wanted = darkened ? rules.Vignette : 0;
+        (_tracking.VignetteOpening, _tracking.VignetteColor) = (rules.VignetteOpening, rules.VignetteColor);
+        var wanted = darkened ? XrComfort.VignetteOver(rules.Vignette) : 0;
         var change = VignetteSpeed * Time.Delta;
         _tracking.Vignette += Math.Clamp(wanted - _tracking.Vignette, -change, change);
     }
@@ -194,15 +219,15 @@ public sealed class MoveXrPlayer3D : GameSystem
         var degrees = 0f;
         if (rules.Turning == XrTurning.Snap)
         {
-            if (MathF.Abs(pushed) < StickLetGo) _snapped = false;
-            else if (!_snapped && MathF.Abs(pushed) >= StickPushed)
+            if (MathF.Abs(pushed) < rules.StickLetGo) _snapped = false;
+            else if (!_snapped && MathF.Abs(pushed) >= rules.StickPushed)
             {
                 _snapped = true;
                 degrees = MathF.Sign(pushed) * rules.SnapDegrees;
-                _tracking.Buzz(rules.TurnHand, TurnBuzz, BuzzSeconds);
+                _tracking.Buzz(rules.TurnHand, TurnBuzz * rules.Buzz, BuzzSeconds);
             }
         }
-        else if (rules.Turning == XrTurning.Smooth) degrees = Past(pushed) * rules.TurnDegreesPerSecond * Time.Delta;
+        else if (rules.Turning == XrTurning.Smooth) degrees = Past(pushed, rules.StickRest) * rules.TurnDegreesPerSecond * Time.Delta;
         if (degrees == 0) return false;
         var head = HeadIn(origin);
         // To the right is clockwise seen from above.
@@ -212,7 +237,7 @@ public sealed class MoveXrPlayer3D : GameSystem
     }
 
     /// <summary>How far a stick is pushed past where it rests, from 0 to 1 either way.</summary>
-    private static float Past(float pushed) => MathF.Sign(pushed) * MathF.Max(MathF.Abs(pushed) - StickRests, 0) / (1 - StickRests);
+    private static float Past(float pushed, float rest) => MathF.Sign(pushed) * MathF.Max(MathF.Abs(pushed) - rest, 0) / MathF.Max(1 - rest, LeastWay);
 
     // ---- Walking ------------------------------------------------------------------------------------
 
@@ -221,7 +246,7 @@ public sealed class MoveXrPlayer3D : GameSystem
     private Vector3 Walking(in XrLocomotion3D rules, in Transform3D origin, bool floats)
     {
         var stick = _tracking.Hand(rules.MoveHand).Stick;
-        var push = Past(MathF.Min(stick.Length(), 1));
+        var push = Past(MathF.Min(stick.Length(), 1), rules.StickRest);
         if (push <= 0) return Vector3.Zero;
         var looking = rules.WalkingWay == XrWalkingWay.Hand && _tracking.TryHand(rules.MoveHand, XrHandPose.Aim, out var hand) ? hand : _tracking.Head;
         var facing = origin.Rotation * looking.Orientation;
@@ -270,7 +295,7 @@ public sealed class MoveXrPlayer3D : GameSystem
     private Vector3? Aim(in XrLocomotion3D rules, in Transform3D origin, float scale)
     {
         var stick = _tracking.Hand(rules.MoveHand).Stick;
-        var held = _aim.Aiming ? stick.Length() >= StickLetGo : stick.Y >= StickPushed && stick.Y > MathF.Abs(stick.X);
+        var held = _aim.Aiming ? stick.Length() >= rules.StickLetGo : stick.Y >= rules.StickPushed && stick.Y > MathF.Abs(stick.X);
         if (!held)
         {
             Vector3? landed = _aim.Aiming && _aim.CanLand ? _aim.Target : null;
