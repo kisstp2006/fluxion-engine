@@ -12,7 +12,7 @@ using Fluxion.RendererCore.UI;
 
 namespace Fluxion.Plugins.Subtitles;
 
-/// <summary>A world's subtitles: the lines of the sounds heard now, drawn at the bottom of the screen over everything of the
+/// <summary>A world's subtitles: the lines of the sounds heard now, drawn at the bottom of the screen, or its top, over everything of the
 /// interface's. They follow each <see cref="AudioPlayer"/> as it is held, sought in and played faster, and in a headset they
 /// stand with the interface.
 /// <code>
@@ -31,10 +31,6 @@ public sealed class Subtitles : WorldModule
     private static readonly FloatCVar SavedSize = new("subtitles.size", 1, "How large the player has the subtitles, on top of what the game has",
                                                       CVarFlags.Save, LeastPlayerSize, MostPlayerSize);
 
-    /// <summary>The colours of speakers the project gives none, light enough for a dark back.</summary>
-    private static readonly Color[] OwnColors =
-        [new(1, 0.85f, 0.4f), new(0.55f, 0.85f, 1), new(0.65f, 1, 0.6f), new(1, 0.65f, 0.6f), new(0.85f, 0.7f, 1), new(0.5f, 0.95f, 0.85f)];
-    private static readonly Color TextColor = new(1, 1, 1), SoundColor = new(0.78f, 0.78f, 0.78f);
     private const float ShareOfScreen = 0.9f, Corner = 4;
     private const ushort LineGap = 4, SpeakerGap = 8, PaddingAcross = 10, PaddingDown = 4;
     /// <summary>Over the interface's own windows, under a tooltip.</summary>
@@ -123,6 +119,8 @@ public sealed class Subtitles : WorldModule
         return -1;
     }
 
+    internal ushort FontIn(Interface layer) => layer.FontOf(_settings.Font);
+
     private SoundWords? WordsOf(Sounds sounds, AudioClipId clip)
     {
         ref var words = ref CollectionsMarshal.GetValueRefOrAddDefault(_words, clip, out var known);
@@ -131,17 +129,19 @@ public sealed class Subtitles : WorldModule
         return _application.Resources.Get(words);
     }
 
-    internal unsafe void Draw(Ui ui, ushort leastFontSize)
+    internal unsafe void Draw(Ui ui, ushort leastFontSize, ushort font)
     {
         if (!Draws || _lines.Count == 0) return;
         // The first element of a frame is the whole interface's ground, over which the others stand. Where nothing else has laid one,
         // this is it; after another it is nothing.
         ui.Empty(new Declaration { Width = Sizing.Grow(), Height = Sizing.Grow(), Passthrough = true });
         var size = Math.Max((ushort)MathF.Round(_settings.FontSize * PlayerSize), leastFontSize);
+        var top = _settings.Place == SubtitlePlace.Top;
+        var edge = (byte)(top ? AlignY.Top : AlignY.Bottom);
         var floating = new Floating
         {
-            Attach = Attach.Root, ZIndex = Over, Offset = new(0, -_settings.FromBottom),
-            Anchor = new Anchor { ElementX = AlignX.CenterX, ElementY = AlignY.Bottom, ParentX = AlignX.CenterX, ParentY = AlignY.Bottom },
+            Attach = Attach.Root, ZIndex = Over, Offset = new(0, top ? _settings.FromTop : -_settings.FromBottom),
+            Anchor = new Anchor { ElementX = AlignX.CenterX, ElementY = edge, ParentX = AlignX.CenterX, ParentY = edge },
         };
         ui.Open(new Declaration
         {
@@ -155,9 +155,9 @@ public sealed class Subtitles : WorldModule
                 CornerRadius = Corners.All(Corner), BackgroundColor = new Color(0, 0, 0, _settings.BackDarkness), Passthrough = true,
             });
             if (line.Speaker.Length > 0)
-                ui.Text(line.SpeakerBytes, new TextStyle { FontSize = size, Color = ColorOf(line.Speaker), Wrap = WrapMode.None });
+                ui.Text(line.SpeakerBytes, new TextStyle { Font = font, FontSize = size, Color = ColorOf(line.Speaker), Wrap = WrapMode.None });
             var text = line.Key.Length > 0 && Translate?.Invoke(line.Key) is { } translated ? translated : line.Text;
-            ui.Text(line.BytesOf(text), new TextStyle { FontSize = size, Color = line.IsSound ? SoundColor : TextColor });
+            ui.Text(line.BytesOf(text), new TextStyle { Font = font, FontSize = size, Color = ToUi(line.IsSound ? _settings.SoundColor : _settings.TextColor) });
             ui.Close();
         }
         ui.Close();
@@ -166,12 +166,15 @@ public sealed class Subtitles : WorldModule
     private Color ColorOf(string speaker)
     {
         foreach (var (name, color) in _settings.Speakers)
-            if (name == speaker) return new Color(color.R, color.G, color.B, color.A);
+            if (name == speaker) return ToUi(color);
+        if (_settings.OtherSpeakers.Length == 0) return ToUi(_settings.TextColor);
         // The same in every run, which a string's own hash is not.
         var sum = 0u;
         foreach (var letter in speaker) sum = sum * 31 + letter;
-        return OwnColors[sum % (uint)OwnColors.Length];
+        return ToUi(_settings.OtherSpeakers[sum % (uint)_settings.OtherSpeakers.Length]);
     }
+
+    private static Color ToUi(Fluxion.Core.Graphics.Color color) => new(color.R, color.G, color.B, color.A);
 
     public override void Dispose()
     {
@@ -188,6 +191,6 @@ internal sealed class ShowSubtitles : GameSystem
     {
         var subtitles = World.Module<Subtitles>();
         subtitles.Listen();
-        if (World.TryGetModule<Interface>(out var layer) && layer.Ui is { } ui) subtitles.Draw(ui, layer.LeastFontSize);
+        if (World.TryGetModule<Interface>(out var layer) && layer.Ui is { } ui) subtitles.Draw(ui, layer.LeastFontSize, subtitles.FontIn(layer));
     }
 }

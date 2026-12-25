@@ -13,6 +13,7 @@ using Fluxion.Core.Credits;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Scripting;
+using Fluxion.Platform;
 using Fluxion.Plugins.ImmediateUI;
 using Gui = Fluxion.Gui.Gui;
 
@@ -38,7 +39,7 @@ var options = new GameApplicationOptions
 var said = new IntCVar("test_said", 0, "What the test set from the console");
 try
 {
-    using var application = new GameApplication(options);
+    using var application = new KeyedApplication(options);
     var tools = application.Plugins.Service<ToolInterface>();
     application.SetState(new Empty());
     Check(application.Graphics!.Layers.Count == 2, "the interface and the engine's own errors are layers of the frame");
@@ -69,6 +70,20 @@ try
     Check(!tools.Showing, "and no frame is made once it stops");
 
     About(application, tools);
+
+    var keys = application.Plugins.Settings<ImmediateUISettings>();
+    bool Opened(Key key)
+    {
+        application.Press(key);
+        var opened = tools.ConsoleOpen;
+        tools.ConsoleOpen = false;
+        return opened;
+    }
+    Check(Opened(Key.F1) && Opened(Key.GraveAccent), "the console opens by its two keys");
+    keys.SecondConsoleKey = Key.Unknown;
+    Check(Opened(Key.F1) && !Opened(Key.GraveAccent), "a game with something else on the second goes without it");
+    keys.SecondConsoleKey = Key.F10;
+    Check(Opened(Key.F10), "or has another");
 
     tools.Console.Open = tools.Metrics.Open = tools.Profile.Open = true;
     CommandWindow.Run(application.Console, "test_said 7");
@@ -184,6 +199,15 @@ Console.WriteLine($"Fluxion.ImmediateUI: {checks} checks passed");
 return 0;
 
 internal sealed class Empty : GameState;
+
+internal sealed class KeyedApplication(GameApplicationOptions options) : GameApplication(options)
+{
+    public void Press(Key key)
+    {
+        foreach (var action in (KeyAction[])[KeyAction.Press, KeyAction.Release])
+            HandleEvent(new Event { Kind = EventKind.Key, Key = new KeyData { Key = key, Action = action } });
+    }
+}
 
 /// <summary>Draws a window through the scripts' Gui after each world update, leaving it open.</summary>
 internal sealed class Scripted : GameState
