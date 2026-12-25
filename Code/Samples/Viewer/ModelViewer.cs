@@ -212,8 +212,7 @@ public sealed class ModelViewerGame(ViewedModel viewed, ImportedModel model) : G
         {
             var (mouse, keyboard) = (Input.Mouse, Input.Keyboard);
             var turning = mouse.IsDown(MouseButton.Right);
-            if (game.Application.Window is { } window && turning != (window.CursorMode == CursorMode.Disabled))
-                window.CursorMode = turning ? CursorMode.Disabled : CursorMode.Normal;
+            mouse.Locked = turning;
             if (turning)
             {
                 _turn -= mouse.Delta.X * Look.TurnPerPixel;

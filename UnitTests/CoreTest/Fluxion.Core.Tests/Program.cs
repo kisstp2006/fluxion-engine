@@ -411,6 +411,7 @@ internal static partial class Program
         StretchDrawn();
         WindowAsAsked();
         OtherBackendsTried();
+        PointerLocked();
         ShadersKeptOnDisk();
         PipelinesKeptOnDisk();
         UnusedShadersTrimmed();
