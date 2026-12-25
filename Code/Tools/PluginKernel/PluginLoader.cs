@@ -20,6 +20,9 @@ internal sealed class PluginCode(PluginCard card, bool reloadable) : AssemblyLoa
     private AssemblyDependencyResolver? _beside;
     private IReadOnlyList<PluginCode> _builtOn = [];
 
+    /// <summary>Who runs the plugin, and is told of what its code throws.</summary>
+    public PluginHost? Host { get; init; }
+
     /// <summary>Why its DLL could not be loaded. A plugin built on it meets that first, and is not to blame.</summary>
     public Exception? LoadFault { get; private set; }
 
