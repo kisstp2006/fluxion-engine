@@ -52,7 +52,7 @@ internal enum MaterialFeatures : uint
 
 /// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials 64 texels
 /// each in a texture of floats (look.fxs lists them), the pictures in a bindless table where the device has
-/// one, or else as the layers of one array, each its picture made 256 texels across. A picture after the base one is
+/// one, or else as the layers of one array, each its picture made <see cref="LayerSide"/> texels across. A picture after the base one is
 /// one number, its place times eight plus its sampler, or -1. Material 0 and picture 0 are white.</summary>
 internal sealed class MaterialTable : IDisposable
 {
@@ -66,7 +66,8 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The places the picture table begins with, and the most it grows to, twice as large each time it is full:
     /// a device has room for only so many in all, which the tables of several renderers share.</summary>
     private const int FirstPictures = 2048, MostPictures = 16384;
-    public const int LayerSide = 256;
+    public const int DefaultLayerSide = 256;
+    private const int LeastLayerSide = 16, MostLayerSide = 4096;
     public const Format LayerFormat = Format.Rgba8UnormSrgb;
     internal const int SamplerKinds = 8;
     private const int NotWriting = -1;
@@ -90,7 +91,7 @@ internal sealed class MaterialTable : IDisposable
     private float[] _texels = new float[MaterialsPerRow * TexelsPerMaterial * FloatsPerTexel * FirstRows];
     private int _rows = FirstRows;
     private int _changedFrom = int.MaxValue, _changedTo;
-    private readonly PictureLayers3D _pictureLayers;
+    private PictureLayers3D _pictureLayers;
     private bool _layersChanged;
     /// <summary>The layers of pictures let go of, for those that come, and those that another picture has now.</summary>
     private readonly Stack<int> _freeLayers = new();
@@ -131,7 +132,7 @@ internal sealed class MaterialTable : IDisposable
     {
         _device = device;
         _resources = resources;
-        _pictureLayers = new PictureLayers3D(device, _layers, LayerSide, LayerFormat);
+        _pictureLayers = new PictureLayers3D(device, _layers, DefaultLayerSide, LayerFormat);
         Streaming = new PictureStreaming(device, this);
         _bindless = (device.Caps.Features & Fluxion.Rhi.Features.Bindless) != 0;
         MaterialTexture = MakeMaterialTexture();
@@ -162,6 +163,46 @@ internal sealed class MaterialTable : IDisposable
 
     private float _mipBias;
 
+    /// <summary>How many times as long as wide the piece of a material's picture may be that a pixel reads. The samplers are made again when it
+    /// changes.</summary>
+    public int Anisotropy
+    {
+        get => _anisotropy;
+        set
+        {
+            if (value == _anisotropy) return;
+            _anisotropy = value;
+            MakeSamplers();
+        }
+    }
+
+    private int _anisotropy = QualityPreset3D.Default.Anisotropy;
+
+    /// <summary>How many texels a layer of the array is across and down, a power of two. The pictures there are, are made again when it
+    /// changes.</summary>
+    public int LayerSide
+    {
+        get => _layerSide;
+        set
+        {
+            var side = LayerSideFor(value);
+            if (side == _layerSide) return;
+            _layerSide = side;
+            if (_bindless) return;
+            for (var place = 0; place < _layers.Count; place++) _layers[place] = LayerOf(_pictures[place], side);
+            _pictureLayers.Dispose();
+            _pictureLayers = new PictureLayers3D(_device, _layers, (uint)side, LayerFormat);
+            _layersChanged = true;
+            // What reckons by a picture's size is reckoned again.
+            PictureMoved();
+        }
+    }
+
+    private int _layerSide = DefaultLayerSide;
+
+    /// <summary>The side a layer has where <paramref name="wanted"/> is asked for.</summary>
+    internal static int LayerSideFor(int wanted) => (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(wanted, LeastLayerSide, MostLayerSide));
+
     /// <summary>A sampler for each way a picture is read, at the mip bias, into the table where there is one.</summary>
     private void MakeSamplers()
     {
@@ -172,7 +213,7 @@ internal sealed class MaterialTable : IDisposable
             if (!_samplers[kind].IsNone) _device.Destroy(_samplers[kind]);
             _samplers[kind] = _device.CreateSampler(new SamplerDesc
             {
-                MinFilter = filter, MagFilter = filter, MipFilter = MipFilter.Linear, MaxAnisotropy = 8, LodBias = _mipBias,
+                MinFilter = filter, MagFilter = filter, MipFilter = MipFilter.Linear, MaxAnisotropy = (uint)_anisotropy, LodBias = _mipBias,
                 WrapU = (sampling & PictureSampling.ClampU) != 0 ? Wrap.Clamp : Wrap.Repeat,
                 WrapV = (sampling & PictureSampling.ClampV) != 0 ? Wrap.Clamp : Wrap.Repeat,
             });
@@ -328,7 +369,7 @@ internal sealed class MaterialTable : IDisposable
         foreach (var live in _live)
         {
             if (!views.TryGet(world.EntityOf(live.Picture.View), out var drawn)) continue;
-            var (into, layer, width, height) = _bindless ? (live.Copy, 0u, live.Width, live.Height) : (PictureArray, (uint)live.Picture.Places.In(this), LayerSide, LayerSide);
+            var (into, layer, width, height) = _bindless ? (live.Copy, 0u, live.Width, live.Height) : (PictureArray, (uint)live.Picture.Places.In(this), (uint)_layerSide, (uint)_layerSide);
             if (into.IsNone || (!_bindless && layer == WhitePlace)) continue;
             var pass = new PassDesc { ColorCount = 1 };
             pass.Colors[0] = new ColorAttachment { Texture = into, Layer = layer, Load = LoadOp.DontCare };
@@ -468,7 +509,8 @@ internal sealed class MaterialTable : IDisposable
         }
         else
         {
-            var layer = picture.Layer ?? LayerOf(picture);
+            // Made on a loading thread, unless the layers have another size by now.
+            var layer = picture.Layer is { } ready && ready[0].Length == _layerSide * _layerSide * TexelBytes ? ready : LayerOf(picture, _layerSide);
             picture.Layer = null;
             if (_freeLayers.TryPop(out place))
             {
@@ -553,20 +595,22 @@ internal sealed class MaterialTable : IDisposable
         }
         Parallel.ForEach(pictures, BackgroundWork.SharedAlike, picture =>
         {
-            if (picture is not null) picture.Layer = LayerOf(picture);
+            if (picture is not null) picture.Layer = LayerOf(picture, _layerSide);
         });
     }
 
-    /// <summary>What a layer is, for the pictures kept on disk.</summary>
-    internal static readonly string LayerName = $"layer {LayerSide}";
+    private const int TexelBytes = 4;
 
-    /// <summary>A picture as a layer of the array: its texels made 256 across, and their levels.</summary>
-    internal static byte[][] LayerOf(Picture picture) =>
-        picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height)
-        : picture.Source is { } source ? PictureCache.Of(source, LayerName, inMemory: true, () => LayerOf(source, picture.Name)).Levels : LayerOf(null, 0, 0);
+    /// <summary>What a layer is, for the pictures kept on disk.</summary>
+    internal static string LayerName(int side) => $"layer {side}";
+
+    /// <summary>A picture as a layer of the array: its texels made <paramref name="side"/> across, and their levels.</summary>
+    internal static byte[][] LayerOf(Picture picture, int side) =>
+        picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height, side)
+        : picture.Source is { } source ? PictureCache.Of(source, LayerName(side), inMemory: true, () => LayerOf(source, picture.Name, side)).Levels : LayerOf(null, 0, 0, side);
 
     /// <summary>The layer made of a picture's file.</summary>
-    internal static Picture LayerOf(byte[] file, string name)
+    internal static Picture LayerOf(byte[] file, string name, int side)
     {
         var (texels, width, height) = ((byte[]?)null, 0, 0);
         try
@@ -578,15 +622,15 @@ internal sealed class MaterialTable : IDisposable
         {
             Log.Warning($"{name} could not be read for the 3D renderer's picture array: {problem.Message}");
         }
-        return new Picture(LayerSide, LayerSide, Format.Rgba8UnormSrgb, LayerOf(texels, width, height));
+        return new Picture(side, side, Format.Rgba8UnormSrgb, LayerOf(texels, width, height, side));
     }
 
-    private static byte[][] LayerOf(byte[]? texels, int width, int height)
+    private static byte[][] LayerOf(byte[]? texels, int width, int height, int layerSide)
     {
         // A picture that could not be read, or holds fewer texels than it says, is a white one.
-        if (texels is null || texels.Length < width * height * 4) (texels, width, height) = ([255, 255, 255, 255], 1, 1);
-        var levels = new List<byte[]> { Picture.Shrunk(texels, width, height, LayerSide, LayerSide) };
-        for (var side = LayerSide / 2; side >= 1; side /= 2) levels.Add(Picture.Shrunk(levels[^1], side * 2, side * 2, side, side));
+        if (texels is null || texels.Length < width * height * TexelBytes) (texels, width, height) = ([255, 255, 255, 255], 1, 1);
+        var levels = new List<byte[]> { Picture.Shrunk(texels, width, height, layerSide, layerSide) };
+        for (var side = layerSide / 2; side >= 1; side /= 2) levels.Add(Picture.Shrunk(levels[^1], side * 2, side * 2, side, side));
         return [.. levels];
     }
 

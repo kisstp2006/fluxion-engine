@@ -7,7 +7,8 @@ public sealed partial class SceneRenderer3D
 {
     /// <summary>How the picture is written; the target given must be of the format it asks.</summary>
     public Output3D Output { get; set; }
-    /// <summary>The nits white paper is shown at on an HDR screen, and the brightest the screen shows.</summary>
+    /// <summary>The nits white paper is shown at on an HDR screen, and the brightest the screen shows: read where <see cref="Output"/> is not
+    /// <see cref="Output3D.Sdr"/>.</summary>
     public float PaperWhite { get; set; } = 200;
     public float Peak { get; set; } = 1000;
     /// <summary>How the picture's edges are smoothed: temporal antialiasing by default, for a camera that jitters.</summary>
@@ -21,76 +22,102 @@ public sealed partial class SceneRenderer3D
         set => Antialiasing = value ? Antialiasing3D.Temporal : Antialiasing3D.None;
     }
 
-    private const float LeastRenderScale = 0.25f;
+    /// <summary>What a quality preset sets, as it is now: each number the nearest there can be to the one asked for.</summary>
+    public QualityPreset3D Preset { get; private set; } = QualityPreset3D.Default;
 
-    /// <summary>The share of the picture's width and height the world is drawn at while its frames are gathered, which
-    /// upscales them to the picture: one draws it at the picture's size.</summary>
-    public float RenderScale
+    /// <summary>Sets what <paramref name="preset"/> holds, as a <see cref="Quality"/> does with its own: a game's own
+    /// preset, or one of the engine's changed. Each part of it can be set apart by the property of its name.</summary>
+    public void Use(in QualityPreset3D preset)
     {
-        get => _renderScale;
-        set => _renderScale = Math.Clamp(value, LeastRenderScale, 1);
+        var set = Preset = preset.Clamped;
+        _shadows.ResizeAtlas(set.ShadowAtlasSize);
+        (_shadows.ShadowFilter, _shadows.MostShadowedLights, _shadows.MostSunCascades, _shadows.ContactShadows) =
+            (set.ShadowFilter, set.MostShadowedLights, set.MostSunCascades, set.ContactShadows);
+        if (_gi is not null)
+            (_gi.Probes.Spread, _gi.ScreenLightAllowed, _gi.ScreenReflectionsAllowed) = (set.ProbeSpread, set.ScreenLight, set.ScreenReflections);
+        _fog.CellPixels = set.FogCellPixels;
+        (_post.FocusSamples, _post.BlurSamples, _post.SmaaSearch) = (set.FocusSamples, set.BlurSamples, set.SmaaSearch);
+        (_post.GlowLevels, _post.GlowStart) = (set.GlowLevels, set.GlowStart);
+        // The materials' pictures are the first renderer's, whose samplers those that draw its scene read them with.
+        if (_owner is null) Materials.Anisotropy = set.Anisotropy;
     }
 
-    private float _renderScale = 1;
+    /// <summary>The quality presets there are by name, for <see cref="Use(string)"/> and an options menu.</summary>
+    public QualityPresets3D Presets { get; init; } = new();
 
-    private const int DefaultShadowAtlas = 4096, LeastShadowAtlas = 512, MostShadowAtlas = 16384;
+    /// <summary>The name of the preset last used by its name; none until one is.</summary>
+    public string? PresetName { get; private set; }
 
-    /// <summary>The shadow atlas's side in texels, a power of two: every shadowed light's views share it.</summary>
-    public int ShadowAtlasSize
+    /// <summary>Uses the preset of <see cref="Presets"/> called <paramref name="name"/>; throws where there is none.</summary>
+    public void Use(string name)
     {
-        get => _shadows.AtlasSide;
-        set => _shadows.ResizeAtlas((int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, LeastShadowAtlas, MostShadowAtlas)));
+        Use(Presets[name]);
+        PresetName = name;
     }
 
-    /// <summary>How the lit passes filter a shadow's edge.</summary>
-    public ShadowFilter3D ShadowFilter { get => _shadows.ShadowFilter; set => _shadows.ShadowFilter = value; }
-
-    /// <summary>How many point, spot and area lights cast shadows at most: those lighting the most of the screen.</summary>
-    public int MostShadowedLights { get => _shadows.MostShadowedLights; set => _shadows.MostShadowedLights = Math.Max(value, 0); }
-
-    /// <summary>The most views a sun's shadow is split into, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>
-    public int MostSunCascades { get => _shadows.MostSunCascades; set => _shadows.MostSunCascades = Math.Clamp(value, 1, ShadowPlanner.MostSunCascades); }
-
-    /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas.</summary>
-    public bool ContactShadows { get => _shadows.ContactShadows; set => _shadows.ContactShadows = value; }
-
-    /// <summary>The quality preset last set, which sets the render scale, the shadows, the GI's probes and screen
+    /// <summary>The quality last set, which sets the render scale, the shadows, the GI's probes and screen
     /// passes, the fog's grid and the picture passes' samples together; none until one is set, each setting as it is.</summary>
     public Quality3D? Quality
     {
-        get => _quality;
+        get => PresetName switch { "low" => Quality3D.Low, "medium" => Quality3D.Medium, "high" => Quality3D.High, "ultra" => Quality3D.Ultra, _ => null };
         set
         {
-            _quality = value;
-            if (value is { } quality) Use(QualityPreset3D.Of(quality));
+            if (value is { } quality) Use(QualityPresets3D.NameOf(quality));
+            else PresetName = null;
         }
     }
 
-    private Quality3D? _quality;
+    /// <summary>The share of the picture's width and height the world is drawn at while its frames are gathered, which
+    /// upscales them to the picture: one draws it at the picture's size, and a quarter is the least.</summary>
+    public float RenderScale { get => Preset.RenderScale; set => Use(Preset with { RenderScale = value }); }
 
-    /// <summary>Sets what <paramref name="preset"/> holds, as a <see cref="Quality"/> does with its own: a game's own
-    /// preset, or one of the four changed.</summary>
-    public void Use(in QualityPreset3D preset)
-    {
-        RenderScale = preset.RenderScale;
-        ShadowAtlasSize = preset.ShadowAtlasSize;
-        ShadowFilter = preset.ShadowFilter;
-        MostShadowedLights = preset.MostShadowedLights;
-        MostSunCascades = preset.SunCascades;
-        ContactShadows = preset.ContactShadows;
-        if (_gi is not null)
-        {
-            _gi.Probes.Spread = preset.ProbeSpread;
-            _gi.ScreenLightAllowed = preset.ScreenLight;
-            _gi.ScreenReflectionsAllowed = preset.ScreenReflections;
-        }
-        _fog.CellPixels = preset.FogCellPixels;
-        _post.FocusSamples = preset.FocusSamples;
-        _post.BlurSamples = preset.BlurSamples;
-        _post.GlowLevels = preset.GlowLevels;
-        _post.GlowStart = preset.GlowStart;
-        _post.SmaaSearch = preset.SmaaSearch;
-    }
+    /// <summary>The shadow atlas's side in texels, a power of two from 512 to 16384: every shadowed light's views share it.</summary>
+    public int ShadowAtlasSize { get => Preset.ShadowAtlasSize; set => Use(Preset with { ShadowAtlasSize = value }); }
+
+    /// <summary>How the lit passes filter a shadow's edge.</summary>
+    public ShadowFilter3D ShadowFilter { get => Preset.ShadowFilter; set => Use(Preset with { ShadowFilter = value }); }
+
+    /// <summary>How many point, spot and area lights cast shadows at most: those lighting the most of the screen.</summary>
+    public int MostShadowedLights { get => Preset.MostShadowedLights; set => Use(Preset with { MostShadowedLights = value }); }
+
+    /// <summary>The most views a sun's shadow is split into, up to four, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>
+    public int MostSunCascades { get => Preset.MostSunCascades; set => Use(Preset with { MostSunCascades = value }); }
+
+    /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas.</summary>
+    public bool ContactShadows { get => Preset.ContactShadows; set => Use(Preset with { ContactShadows = value }); }
+
+    /// <summary>Over how many frames each probe of the light from everywhere is lit anew, 1, 2, 4 or 8: more take less time, and light
+    /// that changes is seen later.</summary>
+    public int ProbeSpread { get => Preset.ProbeSpread; set => Use(Preset with { ProbeSpread = value }); }
+
+    /// <summary>Whether the screen may add its light from nearby, and trace its reflections, where the world's
+    /// <see cref="GlobalIllumination3D"/> asks for them.</summary>
+    public bool ScreenLight { get => Preset.ScreenLight; set => Use(Preset with { ScreenLight = value }); }
+    public bool ScreenReflections { get => Preset.ScreenReflections; set => Use(Preset with { ScreenReflections = value }); }
+
+    /// <summary>How many drawn pixels a cell of the fog's grid spans across and down, a power of two from 4 to 32.</summary>
+    public uint FogCellPixels { get => Preset.FogCellPixels; set => Use(Preset with { FogCellPixels = value }); }
+
+    /// <summary>How many samples each pixel's depth of field and its motion blur gather.</summary>
+    public int FocusSamples { get => Preset.FocusSamples; set => Use(Preset with { FocusSamples = value }); }
+    public int BlurSamples { get => Preset.BlurSamples; set => Use(Preset with { BlurSamples = value }); }
+
+    /// <summary>Over how many levels the glow is spread, each twice as wide as the one before, up to seven; and how many halvings of the
+    /// picture's width and height the finest of them is, one or two.</summary>
+    public int GlowLevels { get => Preset.GlowLevels; set => Use(Preset with { GlowLevels = value }); }
+    public int GlowStart { get => Preset.GlowStart; set => Use(Preset with { GlowStart = value }); }
+
+    /// <summary>How many pixels far <see cref="Antialiasing3D.Smaa"/> follows an edge to its end.</summary>
+    public int SmaaSearch { get => Preset.SmaaSearch; set => Use(Preset with { SmaaSearch = value }); }
+
+    /// <summary>How sharp materials' pictures stay on surfaces seen at a slant, a road's to the horizon: how many times as long as wide
+    /// the piece of a picture may be that a pixel reads, from 1 to 16.</summary>
+    public int Anisotropy { get => Preset.Anisotropy; set => Use(Preset with { Anisotropy = value }); }
+
+    /// <summary>How much <see cref="Antialiasing3D.Fsr"/> sharpens what it gathers, from 0 to 1.</summary>
+    public float FsrSharpness { get => _fsrSharpness; set => _fsrSharpness = Math.Clamp(value, 0, 1); }
+
+    private float _fsrSharpness = 0.2f;
 
     /// <summary>Whether something drawn after the opaque passes reads the shadows' moments, so that they are kept. The
     /// fog keeps them while it is worked out in its grid, whatever this says.</summary>
@@ -121,6 +148,18 @@ public sealed partial class SceneRenderer3D
         get => Materials.Streaming.Budget;
         set => Materials.Streaming.Budget = value;
     }
+
+    /// <summary>Bytes of the pictures' levels brought in a frame.</summary>
+    public long TexturePerFrame
+    {
+        get => Materials.Streaming.FrameBytes;
+        set => Materials.Streaming.FrameBytes = value;
+    }
+
+    /// <summary>The side in texels materials' pictures are made on a device without a picture table, as Direct3D 11 is: there they are the
+    /// layers of one array, all of one size, and each takes about five bytes a texel of this, a third of a megabyte at 256. A power of two from 16 to
+    /// 4096. Those drawn already are made again, which takes as long as making them took.</summary>
+    public int PictureLayerSize { get => Materials.LayerSide; set => Materials.LayerSide = value; }
 
     /// <summary>Whether the second eye, when it is made, integrates this renderer's fog cells, seen around both eyes,
     /// rather than working out cells of its own: for the tests to weigh the one against the other.</summary>

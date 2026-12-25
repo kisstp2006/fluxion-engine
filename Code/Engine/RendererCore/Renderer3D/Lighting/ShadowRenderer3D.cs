@@ -220,14 +220,14 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     /// <summary>The atlas's side in texels.</summary>
     public int AtlasSide => _planner.AtlasSide;
-    public ShadowFilter3D ShadowFilter { get; set; } = ShadowFilter3D.Soft;
-    public int MostShadowedLights { get; set; } = 64;
+    public ShadowFilter3D ShadowFilter { get; set; }
+    public int MostShadowedLights { get; set; }
     private bool _warnedWithout;
     /// <summary>The most views a sun's shadow is split into, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>
-    public int MostSunCascades { get; set; } = ShadowPlanner.MostSunCascades;
+    public int MostSunCascades { get; set; }
     /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas, where a light's
     /// <see cref="Shadow3D.ContactLength"/> asks.</summary>
-    public bool ContactShadows { get; set; } = true;
+    public bool ContactShadows { get; set; }
     /// <summary>Whether a light of the frame casts a shadow.</summary>
     public bool Active => (_borrowing ? _lender!._planner : _planner).ViewCount > 0;
     /// <summary>Whether a pass besides the shadows' reads the frame's depth (texture 13), such as one refracting through

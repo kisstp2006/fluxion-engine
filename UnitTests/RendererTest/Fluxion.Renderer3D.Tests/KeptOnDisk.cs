@@ -153,7 +153,7 @@ static class KeptOnDisk
 
             var before = Kept();
             var layered = Read(PictureUse.Colour, forArray: true);
-            check(layered is { Layer: [{ Length: MaterialTable.LayerSide * MaterialTable.LayerSide * 4 }, ..], Source: not null } && Kept() == before + 1,
+            check(layered is { Layer: [{ Length: MaterialTable.DefaultLayerSide * MaterialTable.DefaultLayerSide * 4 }, ..], Source: not null } && Kept() == before + 1,
                   "for a renderer with no table its layer is kept too");
 
             foreach (var file in Directory.GetFiles(cache)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
