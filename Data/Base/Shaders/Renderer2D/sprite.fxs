@@ -10,6 +10,7 @@ attribute vec4 REGION : 4;
 
 varying vec2 UV;
 varying vec4 COLOR;
+varying vec4 WITHIN;
 
 uniform Frame : 0 {
     mat4 PROJECTION;
@@ -24,14 +25,18 @@ texture2d TEXTURE : 0;
 
 vertex {
     // A triangle folds its last corner onto the third.
-    float fold = SHAPE.z * CORNER.x * CORNER.y;
+    float fold = max(SHAPE.z, 0.0) * CORNER.x * CORNER.y;
     vec2 corner = vec2(CORNER.x - CORNER.x * fold, CORNER.y + (1.0 - CORNER.y) * fold);
     vec2 at = PLACE.xy + PLACE.zw * corner.x + SHAPE.xy * corner.y;
     UV = mix(REGION.xy, REGION.zw, corner);
     COLOR = TINT;
+    // A tile says how much of it half a texel is, across in w and down as less than nothing in z: read no nearer to its edge than that, the
+    // tile beside it on the sheet never shines in.
+    vec2 rim = abs(REGION.zw - REGION.xy) * vec2(SHAPE.w, max(-SHAPE.z, 0.0));
+    WITHIN = vec4(min(REGION.xy, REGION.zw) + rim, max(REGION.xy, REGION.zw) - rim);
     position = PROJECTION * vec4(at, 0.0, 1.0);
 }
 
 fragment {
-    target = sample(TEXTURE, UV) * COLOR;
+    target = sample(TEXTURE, clamp(UV, WITHIN.xy, WITHIN.zw)) * COLOR;
 }
