@@ -26,6 +26,8 @@ internal sealed partial class ControlTree
     private readonly List<EntityId> _removed = [];
     private readonly ControlTexts _text;
     private readonly GameWorld _world;
+    /// <summary>The kinds that plugins and the game added; the service's own list, which grows while the tree stands.</summary>
+    internal IReadOnlyList<ControlKind> Kinds = [];
     private Entity _tooltip;
     private float _rested;
     private int _frames;
@@ -135,6 +137,14 @@ internal sealed partial class ControlTree
 
         _rested = tooltip == _tooltip ? _rested + seconds : 0;
         _tooltip = tooltip;
+    }
+
+    /// <summary>The kind of a plugin's own that a control is: the first added of those it is; null for none.</summary>
+    private ControlKind? KindOf(Entity entity)
+    {
+        for (var index = 0; index < Kinds.Count; index++)
+            if (Kinds[index].IsOn(entity)) return Kinds[index];
+        return null;
     }
 
     private static bool Visible(Entity entity)
@@ -319,15 +329,16 @@ internal sealed partial class ControlTree
         var isCheck = entity.TryGet<CheckBox>(out var check);
         var isSlider = entity.TryGet<Slider>(out var slider);
         var isField = entity.TryGet<LineEdit>(out var field);
+        var kind = KindOf(entity);
         var disabled = isButton && button.Value.Disabled || isCheck && check.Value.Disabled ||
-            isSlider && slider.Value.Disabled || isField && field.Value.Disabled;
+            isSlider && slider.Value.Disabled || isField && field.Value.Disabled || kind?.Disabled(entity) == true;
         var acceptsInput = AcceptsInput(entity);
         if (!acceptsInput)
         {
             declaration.Capture = false;
             declaration.Passthrough = true;
         }
-        var pressable = acceptsInput && !disabled && value.MouseFilter != MouseFilter.Ignore && (isButton || isCheck || isSlider || isField);
+        var pressable = acceptsInput && !disabled && value.MouseFilter != MouseFilter.Ignore && (isButton || isCheck || isSlider || isField || kind is { TakesInput: true });
         UiFocus focus = default;
         var hasFocus = entity.TryGet<Focus>(out var requested);
         var focusMode = hasFocus ? requested.Value.Mode : pressable ? FocusMode.All : FocusMode.None;
@@ -336,12 +347,13 @@ internal sealed partial class ControlTree
         {
             focus.NotATabStop = focusMode == FocusMode.Click;
             var neighbors = hasFocus ? requested.Value : default;
-            var horizontalSlider = isSlider && !slider.Value.Vertical;
-            var verticalSlider = isSlider && slider.Value.Vertical;
-            focus.Left = FocusLink(horizontalSlider ? entity.Id : neighbors.Left, links);
-            focus.Right = FocusLink(horizontalSlider ? entity.Id : neighbors.Right, links + IdLength);
-            focus.Up = FocusLink(verticalSlider ? entity.Id : neighbors.Up, links + 2 * IdLength);
-            focus.Down = FocusLink(verticalSlider ? entity.Id : neighbors.Down, links + 3 * IdLength);
+            var directions = isSlider ? slider.Value.Vertical ? ControlDirections.Vertical : ControlDirections.Horizontal : kind?.DirectionsOf(entity) ?? default;
+            var keepsSideways = (directions & ControlDirections.Horizontal) != 0;
+            var keepsUpAndDown = (directions & ControlDirections.Vertical) != 0;
+            focus.Left = FocusLink(keepsSideways ? entity.Id : neighbors.Left, links);
+            focus.Right = FocusLink(keepsSideways ? entity.Id : neighbors.Right, links + IdLength);
+            focus.Up = FocusLink(keepsUpAndDown ? entity.Id : neighbors.Up, links + 2 * IdLength);
+            focus.Down = FocusLink(keepsUpAndDown ? entity.Id : neighbors.Down, links + 3 * IdLength);
             focus.Next = FocusLink(neighbors.Next, links + 4 * IdLength);
             focus.Previous = FocusLink(neighbors.Previous, links + 5 * IdLength);
             declaration.Focus = &focus;
@@ -354,18 +366,18 @@ internal sealed partial class ControlTree
         if (value.MouseFilter != MouseFilter.Ignore && entity.TryGet<MouseCursor>(out var cursor))
             declaration.Cursor = (byte)((byte)cursor.Value.Shape + 1);
 
-        var look = isButton || isCheck ? Look.Button : isField ? Look.Well : isSlider || entity.Has<ProgressBar>()
+        var look = kind is not null ? kind.Look : isButton || isCheck ? Look.Button : isField ? Look.Well : isSlider || entity.Has<ProgressBar>()
             ? Look.Groove : isPopup ? Look.Popup : entity.TryGet<PanelContainer>(out var panel) && panel.Value.Background ? Look.Panel : Look.Default;
         var themed = _themes?.ActiveFor(themePath) == true;
         byte state = look != Look.Default || themed ? Ui.StateOf(!disabled, ui.IsPointerOver(id), ui.IsElementPressed(id),
-            isButton && button.Value.Checked || isCheck && check.Value.Checked, false) : (byte)State.Normal;
+            isButton && button.Value.Checked || isCheck && check.Value.Checked || kind?.Selected(entity) == true, false) : (byte)State.Normal;
         var style = new TextStyle { FontSize = 16, Color = look == Look.Default ? ui.Ink(Inks.Text) : ui.LookText((byte)look, state) };
         if (look != Look.Default) declaration = ui.Dress(declaration, (byte)look, state);
         if (entity.TryGet<ColorRect>(out var rect)) declaration.BackgroundColor = ToColor(rect.Value.Color);
         var styled = default(SceneThemes.Style);
         if (themed)
         {
-            var role = isButton ? "Button" : isCheck ? "CheckBox" : isField ? "LineEdit" : isSlider ? "Slider" :
+            var role = kind is not null ? kind.Role : isButton ? "Button" : isCheck ? "CheckBox" : isField ? "LineEdit" : isSlider ? "Slider" :
                 entity.Has<ProgressBar>() ? "ProgressBar" : isPopup || entity.Has<PanelContainer>() ? "Panel" : "Label";
             styled = _themes!.Resolve(themePath, role, _text.Get(entity.Id, ControlTexts.Member.Variation), state, ui.IsFocused(id));
             ApplySceneTheme(styled, role != "Label", ref declaration, ref style);
@@ -431,6 +443,7 @@ internal sealed partial class ControlTree
         try
         {
             DrawContent(ui, entity, style, seconds, isButton, isCheck, isCheck && check.Value.Checked, isSlider ? slider.Value : null, themePath, state);
+            kind?.DrawOn(new ControlDrawing(this, themePath, ui, entity, style, state, seconds, ui.BoxOf(id, out var box) ? new Vector2(box.Width, box.Height) / _scale : default));
             if (entity.TryGet<TabContainer>(out var tabs)) DrawTabs(ui, entity, tabs.Value, depth, seconds, themePath);
             else foreach (var child in entity.Children) DrawNode(ui, child, depth + 1, seconds, inheritedTheme: themePath);
         }
@@ -483,6 +496,7 @@ internal sealed partial class ControlTree
         }
         else if (entity.TryGet<ColorRect>(out var plain) && !entity.Has<TextureRect>())
             shaded = new(shader, values, default, new(0, 0, 1, 1), ControlShaderValues.NumbersOf(plain.Value.Color));
+        else if (KindOf(entity) is not null) shaded = new(shader, values, default, new(0, 0, 1, 1), ControlShaderValues.NumbersOf(GameColor.White));
         else return;
         if (!CanDraw(shader)) return;
         declaration.Image = null;

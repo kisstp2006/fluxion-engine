@@ -32,7 +32,7 @@ public sealed class InterfaceView : IDisposable
         ArgumentNullException.ThrowIfNull(world);
         (_service, _world) = (service, world);
         _themes = service.ThemesOf(theme);
-        _controls = new ControlTree(world) { ViewPicture = service.PictureOf, CanDraw = service.Renderer is { } renderer ? renderer.CanDraw : null };
+        _controls = new ControlTree(world) { Kinds = service.Kinds, ViewPicture = service.PictureOf, CanDraw = service.Renderer is { } renderer ? renderer.CanDraw : null };
         if (service.Assets is { } assets) _layout.SetMeasurer(&UserInterface.Measure, &UserInterface.LineHeight, (void*)assets.Context);
     }
 
