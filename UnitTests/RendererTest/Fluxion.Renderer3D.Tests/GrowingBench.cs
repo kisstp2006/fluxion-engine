@@ -134,10 +134,10 @@ static class GrowingBench
     }
 
     /// <summary>The distance fields of so many meshes, made already, put into the atlases while the world is drawn: the frames until
-    /// all are in, beside those after.</summary>
+    /// all are in, beside those after; every other turn into atlases that had room for all from the start, for what the growing alone costs.</summary>
     public static void Fields(GraphicsDevice graphics, GameFiles files)
     {
-        const int Meshes = 480, Row = 24, Turns = 5, StillFrames = 100;
+        const int Meshes = 480, Row = 24, Turns = 6, Room = 1280, StillFrames = 100;
         SceneRenderer3D.Repeatable = false;
         // Each turn's are others, so that none is there from the turn before; the arrays of a field are let go once it is written.
         for (var turn = 0; turn < Turns; turn++)
@@ -154,16 +154,54 @@ static class GrowingBench
                 stage.Place(stage.Mesh($"mesh {at}", Mesh3D.Box(new Vector3(1, 1 + at * 0.001f, 1), white)), new Vector3(at % Row * 3 - Row * 1.5f, -4, -at / Row * 3));
             do stage.Draw(5);
             while (fields.BeingMade > 0 || stage.Renderer.Gi.Fields.Waiting > 0);
+            var hasRoom = turn % 2 == 1;
+            if (hasRoom)
+            {
+                fields.Atlases.Grow(Room);
+                fields.TakeDeeperNow();
+                stage.Draw();
+            }
             fields.HoldMade = false;
             var growing = new List<double>();
-            while (fields.Pending > 0) growing.Add(Frame(stage));
+            var (making, filling, writing) = (new List<double>(), new List<double>(), new List<double>());
+            while (fields.Pending > 0)
+            {
+                var atlases = fields.Atlases;
+                var phase = atlases.Coming == 0 ? writing : atlases.IsFilling ? filling : making;
+                phase.Add(Frame(stage));
+                growing.Add(phase[^1]);
+            }
             for (var after = 0; after < 5; after++) growing.Add(Frame(stage));
             while (fields.Waiting > 0) stage.Draw();
+            Console.WriteLine($"  while fields are written {Told(writing)}, deeper atlases made {Told(making)}, filled {Told(filling)}");
             var still = Enumerable.Range(0, StillFrames).Select(_ => Frame(stage)).ToList();
             var usual = Median(still);
-            Console.WriteLine($"{graphics.Device.Backend}: {fields.MadeCount} fields into atlases {fields.AtlasVoxels / (256 * 256)} deep in {growing.Count} frames, median {Median(growing):0.0} ms, longest "
+            Console.WriteLine($"{graphics.Device.Backend}: {fields.MadeCount} fields into atlases {fields.AtlasVoxels / (256 * 256)} {(hasRoom ? "from the start " : "")}deep in {growing.Count} frames, median {Median(growing):0.0} ms, longest "
                 + $"{string.Join(" ", growing.OrderDescending().Take(6).Select(time => $"{time:0.0}"))}; {growing.Count(time => time > usual + 8)} over 8 ms beyond the still world's {usual:0.0} ({still.Count(time => time > usual + 8)} of its {StillFrames}, its longest {still.Max():0.0})");
         }
+    }
+
+    /// <summary>What filling deeper atlases takes the graphics card, a frame's part at a time and waited for.</summary>
+    public static void Filling(GraphicsDevice graphics)
+    {
+        var device = graphics.Device;
+        var linear = device.CreateSampler(Samplers3D.LinearOfFirst);
+        using var atlases = new FieldAtlases3D(device, new ShaderLibrary3D(device), linear, 1024);
+        atlases.Grow(1280);
+        var parts = new List<double>();
+        void Wait() => device.Wait(device.SubmitTo(Queue.Graphics, new CommandList(capacity: 1)));
+        while (!atlases.IsFilling) atlases.Step(1024, now: false);
+        while (true)
+        {
+            Wait();
+            var started = Stopwatch.GetTimestamp();
+            var whole = atlases.Step(1024, now: false);
+            if (whole) break;
+            Wait();
+            parts.Add(Since(started));
+        }
+        Console.WriteLine($"{device.Backend}: a frame's part of the deeper atlases copied and waited for in {Told(parts)}, {parts.Count} parts");
+        device.Destroy(linear);
     }
 
     private static TextureDesc Volume(uint depth, Format format) => new()
@@ -188,5 +226,5 @@ static class GrowingBench
         return sorted[sorted.Length / 2];
     }
 
-    private static string Told(List<double> times) => $"{times.Min():0.0} (median {Median(times):0.0}, most {times.Max():0.0}) ms";
+    private static string Told(List<double> times) => times.Count == 0 ? "none" : $"{times.Min():0.0} (median {Median(times):0.0}, most {times.Max():0.0}) ms";
 }
