@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text;
+using Fluxion.Renderer3D;
+using Fluxion.SceneText;
+
+namespace Fluxion.MaterialGraphs.Tests;
+
+/// <summary>Changes of a graph as changes of its text.</summary>
+static class EditTests
+{
+    private const string Crate = """
+        <?xml version="1.0"?>
+        <!-- Made by hand. -->
+        <materialx version="1.39">
+          <nodegraph name="NG_crate">
+            <input name="rust" type="float" value="0.8" uiname="Rust"/>
+            <image name="picture" type="color3" xpos="0" ypos="0">
+              <input name="file" type="filename" value="crate.png" colorspace="srgb_texture"/>
+            </image>
+            <fractal3d name="spots" type="float" xpos="0" ypos="2"/>   <!-- where the rust is -->
+            <mix name="colour" type="color3" xpos="3" ypos="0">
+              <input name="bg" type="color3" nodename="picture"/>
+              <input name="fg" type="color3" value="0.2, 0.04, 0.01"/>
+              <input name="mix" type="float" nodename="spots"/>
+            </mix>
+            <output name="colour_out" type="color3" nodename="colour"/>
+          </nodegraph>
+          <open_pbr_surface name="SR_crate" type="surfaceshader" xpos="4.5" ypos="0">
+            <input name="base_color" type="color3" nodegraph="NG_crate" output="colour_out"/>
+            <input name="specular_roughness" type="float" value="0.7"/>
+          </open_pbr_surface>
+          <surfacematerial name="Crate" type="material" xpos="6" ypos="0">
+            <input name="surfaceshader" type="surfaceshader" nodename="SR_crate"/>
+          </surfacematerial>
+        </materialx>
+        """;
+
+    private static void Same(string wanted, string value, string what) => Expect.Equal(value, wanted, what);
+
+    private static MaterialGraph Read(string text) => MaterialGraph.Read(MarkupText.Read(Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\n")), "crate.mtlx"), MaterialX.Target);
+    private static MaterialGraph Again(GraphEdit edit) => MaterialGraph.Read(edit.Done(), MaterialX.Target);
+    private static string FromOf(MaterialGraph graph, string node, string input) => graph.Find(node)?.Input(input)?.From is { } wire ? wire.Node.Name + (wire.Node.Kind!.Outputs.Count > 1 ? "." + wire.Output.Name : "") : "";
+
+    private static MaterialGraph Changed(MaterialGraph graph, Action<GraphEdit> change)
+    {
+        var edit = new GraphEdit(graph);
+        change(edit);
+        var made = Again(edit);
+        Same("", Graphs.Problems(made), "nothing is wrong after a change:\n" + made.Text);
+        return made;
+    }
+
+    public static void Run()
+    {
+        var crate = Read(Crate);
+        Same("", Graphs.Problems(crate), "the crate reads");
+        Same("SR_crate", FromOf(crate, "Crate", "surfaceshader"), "a material's surface is joined to it");
+        Expect.True(ReferenceEquals(new GraphEdit(crate).Done(), crate.Text), "no change is the same text");
+        Wires(crate);
+        Nodes(crate);
+        Values(crate);
+        Copies(crate);
+        Boxes(crate);
+        AnyChanges();
+    }
+
+    private static void Wires(MaterialGraph crate)
+    {
+        // In one graph.
+        var joined = Changed(crate, static edit => edit.Join("spots", null, "colour", "fg"));
+        Same("spots", FromOf(joined, "colour", "fg"), "a wire in a graph");
+        Expect.True(joined.Text.ToString().Contains("<input name=\"fg\" type=\"float\" nodename=\"spots\"/>", StringComparison.Ordinal) && joined.Text.ToString().Contains("<!-- where the rust is -->", StringComparison.Ordinal), "only its own element is another:\n" + joined.Text);
+
+        // Out of a graph: an output is made, once for all that take the same, and gone with the last.
+        var twice = Changed(crate, static edit =>
+        {
+            edit.Join("spots", null, "SR_crate", "specular_roughness");
+            edit.Join("spots", null, "SR_crate", "base_metalness");
+        });
+        Expect.True(FromOf(twice, "SR_crate", "specular_roughness") == "spots" && FromOf(twice, "SR_crate", "base_metalness") == "spots" && Count(twice, "<output ") == 2, "two wires leave a graph by one output:\n" + twice.Text);
+        var once = Changed(twice, static edit => edit.Cut("SR_crate", "specular_roughness"));
+        Expect.True(Count(once, "<output ") == 2 && once.Find("SR_crate")!.Input("specular_roughness")!.IsUsual, "one is cut");
+        Expect.True(Count(Changed(once, static edit => edit.Cut("SR_crate", "base_metalness")), "<output ") == 1, "the last takes the output along");
+        var other = Changed(crate, static edit => edit.Join("picture", null, "SR_crate", "base_color"));
+        Expect.True(FromOf(other, "SR_crate", "base_color") == "picture" && Count(other, "<output ") == 1 && !other.Text.ToString().Contains("colour_out", StringComparison.Ordinal), "a wire takes another's place:\n" + other.Text);
+
+        // Into a graph, from a node that stands in the document.
+        var outside = Read(Crate.Replace("  <open_pbr", "  <constant name=\"red\" type=\"color3\" xpos=\"0\" ypos=\"4\"><input name=\"value\" type=\"color3\" value=\"1, 0, 0\"/></constant>\n  <open_pbr", StringComparison.Ordinal));
+        var inside = Changed(outside, static edit => edit.Join("red", null, "colour", "fg"));
+        Expect.True(FromOf(inside, "colour", "fg") == "red" && inside.Values.Count == 1 && inside.Text.ToString().Contains("nodename=\"red\"", StringComparison.Ordinal) && inside.Text.ToString().Contains("interfacename=\"red_fg\"", StringComparison.Ordinal), "a wire into a graph goes through an input of it:\n" + inside.Text);
+        Expect.True(!Changed(inside, static edit => edit.Cut("colour", "fg")).Text.ToString().Contains("red_fg", StringComparison.Ordinal), "which goes with it");
+        Expect.True(Changed(inside, static edit => edit.Remove(["red"])) is { Values: [{ Name: "rust" }] } without && !without.Text.ToString().Contains("\"red", StringComparison.Ordinal), "and with the node; the offered rust stays");
+
+        // One of several outputs.
+        var parts = Changed(crate, static edit =>
+        {
+            var split = edit.Add(NodeLibrary.Shared.Find("separate3")!, GraphType.Several, 2, 3);
+            edit.Join("picture", null, split, "in");
+            edit.Join(split, "outy", "SR_crate", "specular_roughness");
+        });
+        Expect.True(FromOf(parts, "SR_crate", "specular_roughness") == "separate3.outy" && parts.Text.ToString().Contains("output=\"outg\"", StringComparison.Ordinal), "a colour's green goes over a wire:\n" + parts.Text);
+        Expect.True(MaterialGraph.IsMadeOf(crate.Find("SR_crate")!, crate.Find("spots")!) && !MaterialGraph.IsMadeOf(crate.Find("spots")!, crate.Find("colour")!), "what is made of what");
+    }
+
+    private static int Count(MaterialGraph graph, string what) => graph.Text.ToString().Split(what).Length - 1;
+
+    private static void Nodes(MaterialGraph crate)
+    {
+        var added = Changed(crate, static edit =>
+        {
+            var noise = edit.Add(NodeLibrary.Shared.Find("noise2d")!, GraphType.Number, 1.5f, 2.25f);
+            Same("noise2d", noise, "a node is called what it is");
+            Same("noise2d2", edit.Add(NodeLibrary.Shared.Find("noise2d")!, GraphType.Number, 1.5f, 3), "and the second has a number");
+            edit.Join(noise, null, "colour", "mix");
+        });
+        Expect.True(added.Find("noise2d") is { Across: 1.5f, Down: 2.25f, Graph: not null } node && !GraphEdit.IsNamed(node) && GraphEdit.IsNamed(added.Find("spots")!), "it stands where it was put, in the graph");
+        var moved = Changed(crate, static edit => edit.Move("spots", 0.5f, -2));
+        Same(crate.Text.ToString().Replace("xpos=\"0\" ypos=\"2\"", "xpos=\"0.5\" ypos=\"-2\"", StringComparison.Ordinal), moved.Text.ToString(), "a move writes two numbers and nothing else");
+
+        var renamed = Changed(crate, static edit => Same("Rust_foltok", edit.Rename("spots", "Rust foltók"), "a name is spelled as documents have it"));
+        Same("Rust_foltok", FromOf(renamed, "colour", "mix"), "its wires follow");
+        Same("Rust_foltok", FromOf(Changed(crate, static edit =>
+        {
+            edit.Rename("spots", "Rust foltók");
+            edit.Cut("colour", "mix");
+            edit.Join("Rust_foltok", null, "colour", "mix");
+        }), "colour", "mix"), "and what comes behind speaks of the new one");
+        Same("SR", FromOf(Changed(crate, static edit => edit.Rename("SR_crate", "SR")), "Crate", "surfaceshader"), "the surface's name too");
+
+        var gone = Changed(crate, static edit => edit.Remove(["colour"]));
+        Expect.True(gone.Find("colour") is null && gone.Find("SR_crate")!.Input("base_color")!.IsUsual && Count(gone, "<output ") == 0, "a node goes with its wires and the output that it had:\n" + gone.Text);
+        Same("picture", FromOf(Changed(crate, static edit => edit.Remove(["colour"], joinsAcross: true)), "SR_crate", "base_color"), "or what was before it takes its place");
+
+        // Another type takes the numbers along, and cuts what does not fit.
+        var typed = Changed(crate, static edit => edit.MakeFor("colour", GraphType.Number));
+        Expect.True(typed.Find("colour") is { Type: GraphType.Number } mix && mix.Input("fg")!.Text == "0.2" && mix.Input("bg")!.IsUsual && FromOf(typed, "SR_crate", "base_color") == "colour", "a mix of colours is made one of numbers:\n" + typed.Text);
+        Same("0.2, 0.2, 0.2", Changed(typed, static edit => edit.MakeFor("colour", GraphType.Colour)).Find("colour")!.Input("fg")!.Text ?? "", "and back");
+    }
+
+    private static void Values(MaterialGraph crate)
+    {
+        var offered = Changed(crate, static edit => Same("Rust_colour", edit.Offer("colour", "fg", "Rust colour"), "a value has a name of its own"));
+        Expect.True(offered.Values is [{ Name: "rust" }, { Name: "Rust_colour", Title: "Rust colour", Text: "0.2, 0.04, 0.01", Type: GraphType.Colour }] && offered.Find("colour")!.Input("fg")!.Offered == offered.Values[1], "what stood in the input is offered:\n" + offered.Text);
+        var taken = Changed(offered, edit => edit.Remove(offered.Values[1]));
+        Same("0.2, 0.04, 0.01", taken.Find("colour")!.Input("fg")!.Text ?? "", "and stands there again when it is offered no more");
+
+        // The surface stands outside: a node for the value stands before it.
+        var rough = Changed(crate, static edit => edit.Offer("SR_crate", "specular_roughness", "Roughness"));
+        Expect.True(FromOf(rough, "SR_crate", "specular_roughness") == "Roughness_value" && rough.Find("Roughness_value") is { Kind.Name: "constant" } constant && constant.Input("value")!.Offered is { Text: "0.7" } value
+                    && value.Element["uimin"] == "0" && value.Element["uimax"] == "1", "a surface's input is offered over a node:\n" + rough.Text);
+        var alone = Read("<materialx version=\"1.39\">\n  <open_pbr_surface name=\"s\" type=\"surfaceshader\"/>\n</materialx>\n");
+        var first = Changed(alone, static edit => edit.Offer("s", "base_color", "Paint"));
+        Expect.True(first.Values is [{ Name: "Paint" }] && FromOf(first, "s", "base_color") == "Paint_value", "a document without a graph is given one:\n" + first.Text);
+
+        var set = Changed(crate, edit =>
+        {
+            edit.Give(crate.Values[0], "0.25");
+            edit.Say(crate.Values[0], GraphWords.Title, "Rust < more");
+            edit.Take("SR_crate", "base_metalness", crate.Values[0]);
+        });
+        Expect.True(set.Values is [{ Name: "rust", Text: "0.25", Title: "Rust < more" }] && FromOf(set, "SR_crate", "base_metalness") == "rust_value", "a value is changed, and taken once more:\n" + set.Text);
+        var two = Changed(crate, static edit => edit.AddValue("Depth", GraphType.Number));
+        Same("Depth, rust", string.Join(", ", Changed(two, edit => edit.Move(two.Values[1], two.Values[0])).Values.Select(static its => its.Name)), "values are put in another order");
+        Same("Depth, rust", string.Join(", ", Changed(two, edit => edit.Move(two.Values[0], null)).Values.Select(static its => its.Name)), "or behind the last");
+
+        var pictured = Changed(crate, static edit => edit.GivePicture("picture", "file", "../oak.png", "uid://5b0e2c44-7f10-8a21-b1c4-3d2e9a7c5501", null)).Find("picture")!.Input("file")!;
+        Expect.True(pictured is { Text: "../oak.png" } && pictured.Element![GraphWords.Asset] is not null && pictured.Element[GraphWords.Space] is null, "a picture has its path and its id");
+        Expect.True(Changed(crate, static edit => edit.Give("SR_crate", "specular_roughness", null)).Find("SR_crate")!.Input("specular_roughness")!.Element is null, "as usual again is not there again");
+        Same("scissor", Changed(crate, static edit => edit.Give("Crate", "transparency", "scissor")).Find("Crate")!.Element["fluxion_transparency"] ?? "", "what the material keeps beside its surface");
+    }
+
+    private static void Copies(MaterialGraph crate)
+    {
+        var copy = GraphEdit.Copy(crate, ["picture", "colour"], []);
+        Expect.True(GraphEdit.IsCopy(copy) && !GraphEdit.IsCopy("<crate/>") && !GraphEdit.IsCopy("materialx"), "a copy is known");
+        IReadOnlyList<string> made = [];
+        var pasted = Changed(crate, edit => made = edit.Paste(copy, 10, 20, keepsOutside: false));
+        Same("picture2, colour2", string.Join(", ", made), "each has a name of its own");
+        Expect.True(FromOf(pasted, "colour2", "bg") == "picture2" && pasted.Find("colour2")!.Input("mix")!.IsUsual && pasted.Find("picture2") is { Across: 10, Down: 20 } && pasted.Find("colour2") is { Across: 13, Down: 20 }, "wires between them come along:\n" + pasted.Text);
+        Same("spots", FromOf(Changed(crate, edit => edit.Paste(copy, 10, 20, keepsOutside: true)), "colour2", "mix"), "and those from outside where that is asked");
+        var offered = Changed(crate, static edit => edit.Offer("colour", "fg", "Rust colour"));
+        var withValue = GraphEdit.Copy(offered, ["colour"], []);
+        Expect.True(Changed(offered, edit => edit.Paste(withValue, 0, 9, keepsOutside: false)).Find("colour2")!.Input("fg")!.Offered is not null, "an offered value is taken by the copy too");
+        Same("0.2, 0.04, 0.01", Changed(crate, edit => edit.Paste(withValue, 0, 9, keepsOutside: false)).Find("colour2")!.Input("fg")!.Text ?? "", "and is a plain one where nobody offers it");
+        var whole = Changed(Read("<materialx version=\"1.39\"/>"), static edit => edit.Paste(Crate, 0, 0, keepsOutside: false));
+        Expect.True(whole.Nodes.Count == 5 && whole.Materials is [{ Name: "Crate", Surface.Name: "SR_crate" }], "a whole document can be pasted:\n" + whole.Text);
+    }
+
+    private static void Boxes(MaterialGraph crate)
+    {
+        var boxed = Changed(crate, static edit => edit.AddBox("Where the rust is", -0.25f, 1.5f, 4.5f, 2, "0.4, 0.3, 0.7"));
+        Expect.True(boxed.Boxes is [{ Title: "Where the rust is", Width: 4.5f, Colour: "0.4, 0.3, 0.7" }] && boxed.Nodes.Count == crate.Nodes.Count, "a box stands on the sheet:\n" + boxed.Text);
+        var larger = Changed(boxed, edit =>
+        {
+            edit.SetBox(boxed.Boxes[0], 0, 1, 5, 3);
+            edit.SetBox(boxed.Boxes[0], "Rust", null);
+        });
+        Expect.True(larger.Boxes is [{ Title: "Rust", Across: 0, Down: 1, Width: 5, Height: 3, Colour: null }], "it is moved, and called another name");
+        Same(crate.Text.ToString(), Changed(boxed, edit => edit.Remove(boxed.Boxes[0])).Text.ToString(), "and goes without a trace");
+    }
+
+    /// <summary>Hundreds of changes one after the other, as somebody might do them: nothing of a graph is ever left hanging.</summary>
+    private static void AnyChanges()
+    {
+        const int Rounds = 600, Seed = 5;
+        var dice = new Random(Seed);
+        var graph = Read(Crate);
+        var kinds = NodeLibrary.Shared.All.Where(static kind => MaterialX.Target.Has(kind) && !kind.IsEnd).ToArray();
+        for (var round = 0; round < Rounds; round++)
+        {
+            var before = graph;
+            var node = graph.Nodes[dice.Next(graph.Nodes.Count)];
+            var other = graph.Nodes[dice.Next(graph.Nodes.Count)];
+            var input = node.Inputs.Count > 0 ? node.Inputs[dice.Next(node.Inputs.Count)] : null;
+            var what = dice.Next(10);
+            graph = Changed(graph, edit =>
+            {
+                if (what <= 1)
+                {
+                    var kind = kinds[dice.Next(kinds.Length)];
+                    edit.Add(kind, kind.Types[dice.Next(kind.Types.Count)], dice.Next(20), dice.Next(20));
+                }
+                else if (what <= 5 && input is { About.IsAttribute: false } && other.Kind!.Outputs is { Count: > 0 } outputs && !MaterialGraph.IsMadeOf(other, node))
+                {
+                    var output = outputs[dice.Next(outputs.Count)];
+                    if (input.About.TakesAny || GraphTypes.Fits(output.TypeIn(other.Type), input.Type) == GraphFit.Yes) edit.Join(other.Name, output.Name, node.Name, input.Name);
+                }
+                else if (what == 6 && input is not null) edit.Cut(node.Name, input.Name);
+                else if (what == 7 && input is { From: null, Offered: null, About.IsAttribute: false } && input.Type.Count() > 0) edit.Offer(node.Name, input.Name, input.Name);
+                else if (what == 8 && !node.IsEnd && round % 3 == 0) edit.Remove([node.Name], joinsAcross: round % 2 == 0);
+                else if (what == 9 && node.Kind!.Types.Count > 1) edit.MakeFor(node.Name, node.Kind.Types[dice.Next(node.Kind.Types.Count)]);
+            });
+            foreach (var element in graph.Root.Children)
+                foreach (var part in element.Children)
+                    if (part.Name == GraphWords.Output) Expect.True(graph.Text.ToString().Contains($"output=\"{part["name"]}\"", StringComparison.Ordinal), $"every output of a graph is taken, after {what} of {node}: {part["name"]}\n{before.Text}\n---\n{graph.Text}");
+            Expect.True(graph.Materials is [{ Name: "Crate" }], "the material stays");
+        }
+        Console.WriteLine($"  after {Rounds} changes: {graph.Nodes.Count} nodes, {graph.Values.Count} values, {graph.Nodes.Sum(static node => node.Inputs.Count(static input => input.From is not null))} wires");
+        if (Graphs.Fault(MaterialX.Target, Graphs.Write(graph).Shader ?? MaterialX.Target.Shader.Template) is { } fault) throw new Exception($"what came of them does not compile: {fault}\n{graph.Text}");
+    }
+}

@@ -154,6 +154,9 @@ public sealed class GameFiles : IDisposable
         lock (_guard) return IsLaid(path, out _);
     }
 
+    /// <summary>The other files that what is inside the file at <paramref name="path"/> is made of (<see cref="OpenedFile.MadeOf"/>).</summary>
+    internal IReadOnlyCollection<string> MadeOfInside(string path) => _opened.MadeOf(AssetDatabase.FileOf(path));
+
     /// <summary>Has what is inside the file at <paramref name="path"/> looked for anew, as the file changed, or how it is brought in.</summary>
     internal void ForgetInside(string path) =>
         _opened.Forget(path.EndsWith(ImportFile.Extension, StringComparison.OrdinalIgnoreCase) ? path[..^ImportFile.Extension.Length] : path);

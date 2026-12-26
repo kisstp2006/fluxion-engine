@@ -31,7 +31,14 @@ internal sealed class OpenedFiles : IDisposable
         var mark = path.IndexOf(AssetDatabase.PartSeparator);
         if (mark < 0 || FileFormats.Of<InnerFiles>(path[..mark]) is not { } format) return null;
         var (file, part) = (path[..mark], path[(mark + 1)..]);
-        if (format.EndingOf(part) is null || !_files.Exists(file)) return null;
+        return format.EndingOf(part) is null || !_files.Exists(file) ? null : Ask(format, file, opened => opened.Read(part));
+    }
+
+    /// <summary>The other files that what is inside one is made of.</summary>
+    public IReadOnlyCollection<string> MadeOf(string file) => FileFormats.Of<InnerFiles>(file) is { } format && _files.Exists(file) ? Ask(format, file, static opened => opened.MadeOf) : [];
+
+    private T Ask<T>(InnerFiles format, string file, Func<OpenedFile, T> what)
+    {
         while (true)
         {
             Opened? opened;
@@ -46,7 +53,7 @@ internal sealed class OpenedFiles : IDisposable
                 if (opened.IsClosed) continue;
                 try
                 {
-                    return (opened.File ??= format.Open(_files, file)).Read(part);
+                    return what(opened.File ??= format.Open(_files, file));
                 }
                 catch (Exception problem) when (problem is not IOException)
                 {

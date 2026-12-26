@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The nodes of material graphs that lay colours and values over each other and change them.
+
+// Mixes two values: all of the background at 0, all of the foreground at 1.
+[[node("mix"), name("Mix"), group("mixing"), icon("Cubes"), also("lerp", "blend"), everyday, picture, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
+any mix_values([[input("fg"), name("Foreground"), value(1)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background,
+               [[input("mix"), name("Mix"), value(0.5), range(0, 1)]] float amount) {
+    return background + (foreground - background) * amount;
+}
+
+// Lays the foreground over the background as slides are: it only gets lighter.
+[[node("screen"), name("Lighten"), group("mixing"), icon("Sun"), also("screen"), picture, types("color3", "float", "color4")]]
+any screen_over([[input("fg"), name("Foreground"), value(0)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background,
+                [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    any lighter = any(1.0) - (any(1.0) - foreground) * (any(1.0) - background);
+    return background + (lighter - background) * amount;
+}
+
+// Darkens what is dark and lightens what is light in the background by the foreground.
+[[node("overlay"), name("Overlay"), group("mixing"), icon("Cubes"), also("contrast blend"), picture, types("color3", "float", "color4")]]
+any overlay([[input("fg"), name("Foreground"), value(0.5)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background,
+            [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    any dark = foreground * background * 2.0;
+    any light = any(1.0) - (any(1.0) - foreground) * (any(1.0) - background) * 2.0;
+    any both = mix(dark, light, step(any(0.5), background));
+    return background + (both - background) * amount;
+}
+
+// How much two values are apart.
+[[node("difference"), name("Difference"), group("mixing"), icon("Cubes"), picture, types("color3", "float", "color4")]]
+any difference([[input("fg"), name("Foreground"), value(0)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background,
+               [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    any apart = abs(foreground - background);
+    return background + (apart - background) * amount;
+}
+
+float brightness(vec3 colour) {
+    return dot(colour, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// How bright a colour is, in each of its parts.
+[[node("luminance"), name("Brightness"), group("mixing"), icon("Sun"), also("luminance", "grey", "value"), picture, types("color3")]]
+vec3 luminance([[input("in"), name("Colour"), value(0)]] vec3 value) {
+    return vec3(brightness(value));
+}
+
+// How bright a colour is, as a number.
+[[node("brightness"), name("Brightness as a number"), group("mixing"), icon("Sun"), also("luminance", "grey", "value"), everyday, picture]]
+float brightness_of([[input("in"), name("Colour"), value(0), colour]] vec3 value) {
+    return brightness(value);
+}
+
+// Takes the colour out of a colour, or makes more of it.
+[[node("saturate"), name("Colourfulness"), group("mixing"), icon("Sliders"), also("saturation", "desaturate"), picture, types("color3")]]
+vec3 saturation([[input("in"), name("Colour"), value(0)]] vec3 value, [[name("Amount"), value(1), usual(0, 2)]] float amount) {
+    return mix(vec3(brightness(value)), value, amount);
+}
+
+vec3 hsv_of(vec3 colour) {
+    float most = max(colour.x, max(colour.y, colour.z));
+    float spread = most - min(colour.x, min(colour.y, colour.z));
+    float safe = max(spread, 1e-7);
+    float hue = most == colour.x ? (colour.y - colour.z) / safe : most == colour.y ? (colour.z - colour.x) / safe + 2.0 : (colour.x - colour.y) / safe + 4.0;
+    return vec3(spread > 0.0 ? fract(hue / 6.0) : 0.0, most > 0.0 ? spread / most : 0.0, most);
+}
+
+vec3 colour_of(vec3 hsv) {
+    vec3 around = abs(fract(vec3(hsv.x) + vec3(1.0, 0.6666667, 0.3333333)) * 6.0 - vec3(3.0));
+    return mix(vec3(1.0), clamp(around - vec3(1.0), vec3(0.0), vec3(1.0)), hsv.y) * hsv.z;
+}
+
+// Turns a colour round the wheel, and changes how colourful and how bright it is.
+[[node("hsvadjust"), name("Hue, colourfulness, brightness"), group("mixing"), icon("Sliders"), also("hsv", "hsl", "recolour"), picture, types("color3")]]
+vec3 hsv_adjust([[input("in"), name("Colour"), value(0)]] vec3 value,
+                // How far it is turned (1 is once round), and what the colourfulness and the brightness are times.
+                [[name("Change"), value(0, 1, 1), usual(0, 2)]] vec3 amount) {
+    vec3 hsv = hsv_of(value);
+    return colour_of(vec3(hsv.x + amount.x, clamp(hsv.y * amount.y, 0.0, 1.0), hsv.z * amount.z));
+}
+
+// A colour made of its hue, its colourfulness and its brightness.
+[[node("hsvtorgb"), name("Colour from hue"), group("mixing"), icon("Sliders"), also("hsv"), picture, types("color3")]]
+vec3 from_hsv([[input("in"), name("Hue, colourfulness, brightness"), value(0)]] vec3 value) {
+    return colour_of(value);
+}
+
+// The hue, the colourfulness and the brightness of a colour.
+[[node("rgbtohsv"), name("Hue from a colour"), group("mixing"), icon("Sliders"), also("hsv"), picture, types("color3")]]
+vec3 to_hsv([[input("in"), name("Colour"), value(0)]] vec3 value) {
+    return hsv_of(value);
+}
+
+// Draws a value away from the middle, or closer to it.
+[[node("contrast"), name("Contrast"), group("mixing"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any contrast([[input("in"), name("Value"), value(0)]] any value, [[name("Amount"), value(1), usual(0, 4)]] any amount, [[name("Middle"), value(0.5), range(0, 1)]] any pivot) {
+    return (value - pivot) * amount + pivot;
+}
+
+// Two values, one at the left and one at the right, and all between them.
+[[node("ramplr"), name("Fade across"), group("mixing"), icon("Sliders"), also("gradient", "ramp"), picture, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
+any ramp_across([[input("valuel"), name("Left"), value(0)]] any left, [[input("valuer"), name("Right"), value(0), start(1)]] any right, [[given(place), name("Place")]] vec2 texcoord) {
+    return mix(left, right, any(clamp(texcoord.x, 0.0, 1.0)));
+}
+
+// Two values, one at the top and one at the foot, and all between them.
+[[node("ramptb"), name("Fade down"), group("mixing"), icon("Sliders"), also("gradient", "ramp"), picture, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
+any ramp_down([[input("valuet"), name("Top"), value(0), start(1)]] any top, [[input("valueb"), name("Foot"), value(0)]] any foot, [[given(place), name("Place")]] vec2 texcoord) {
+    return mix(foot, top, any(clamp(texcoord.y, 0.0, 1.0)));
+}
+
+// Four values, one at each corner, and all between them.
+[[node("ramp4"), name("Fade between corners"), group("mixing"), icon("Sliders"), also("gradient", "ramp", "four colours"), picture, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
+any ramp_corners([[input("valuetl"), name("Top left"), value(0), start(1)]] any top_left, [[input("valuetr"), name("Top right"), value(0)]] any top_right,
+                 [[input("valuebl"), name("Foot left"), value(0)]] any foot_left, [[input("valuebr"), name("Foot right"), value(0), start(1)]] any foot_right, [[given(place), name("Place")]] vec2 texcoord) {
+    vec2 at = clamp(texcoord, vec2(0.0), vec2(1.0));
+    any top = top_left + (top_right - top_left) * at.x;
+    any foot = foot_left + (foot_right - foot_left) * at.x;
+    return foot + (top - foot) * at.y;
+}
+
+// A number as a colour: four colours in a row, each where its number is, and all between them.
+[[node("gradient"), name("Colours of a number"), group("mixing"), icon("Sliders"), also("color ramp", "colorramp", "gradient map", "palette"), everyday, picture, types("color3", "color4", "float")]]
+any gradient([[input("in"), name("Number"), value(0)]] float value,
+             [[name("First"), value(0)]] any value1, [[name("Second"), value(0.35)]] any value2, [[name("Third"), value(0.7)]] any value3, [[name("Fourth"), value(1)]] any value4,
+             // The numbers that the colours stand for, each larger than the one before.
+             [[name("At"), value(0, 0.33, 0.67, 1), range(0, 1)]] vec4 stops,
+             // Each colour goes on until the next begins.
+             [[name("In steps"), value(0)]] bool steps) {
+    vec3 part = steps ? step(stops.yzw, vec3(value)) : clamp((vec3(value) - stops.xyz) / max(stops.yzw - stops.xyz, vec3(1e-6)), vec3(0.0), vec3(1.0));
+    any two = value1 + (value2 - value1) * part.x;
+    any three = two + (value3 - two) * part.y;
+    return three + (value4 - three) * part.z;
+}
+
+// Adds the foreground to the background.
+[[node("plus"), name("Lay over by adding"), group("mixing"), icon("Plus"), also("add", "additive"), picture, types("color3", "float", "color4")]]
+any plus_over([[input("fg"), name("Foreground"), value(0)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    return background + foreground * amount;
+}
+
+// Takes the foreground from the background.
+[[node("minus"), name("Lay over by taking away"), group("mixing"), icon("Plus"), also("subtract"), picture, types("color3", "float", "color4")]]
+any minus_over([[input("fg"), name("Foreground"), value(0)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    return background - foreground * amount;
+}
+
+// Darkens the background where the foreground is dark, its dark parts most.
+[[node("burn"), name("Burn"), group("mixing"), icon("Moon"), also("darken"), picture, types("color3", "float", "color4")]]
+any burn([[input("fg"), name("Foreground"), value(0), start(0.5)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    any burnt = clamp(any(1.0) - (any(1.0) - background) / max(foreground, any(1e-6)), any(0.0), any(1.0));
+    return background + (burnt - background) * amount;
+}
+
+// Lightens the background where the foreground is light, its light parts most.
+[[node("dodge"), name("Dodge"), group("mixing"), icon("Sun"), also("lighten"), picture, types("color3", "float", "color4")]]
+any dodge([[input("fg"), name("Foreground"), value(0), start(0.5)]] any foreground, [[input("bg"), name("Background"), value(0)]] any background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    any lit = background / max(any(1.0) - foreground, any(1e-6));
+    return background + (lit - background) * amount;
+}
+
+// Lays the foreground over the background by how much of it is there. Its colour is already times its own opacity.
+[[node("over"), name("Lay over"), group("mixing"), icon("Cubes"), also("composite", "alpha over"), picture]]
+vec4 laid_over([[input("fg"), name("Foreground"), value(0), colour]] vec4 foreground, [[input("bg"), name("Background"), value(0), colour]] vec4 background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    return mix(background, foreground + background * (1.0 - foreground.w), amount);
+}
+
+// Lays the foreground over the background by how much of it is there. Its colour is not times its own opacity yet.
+[[node("matte"), name("Lay over, plain colours"), group("mixing"), icon("Cubes"), also("composite", "alpha over"), picture]]
+vec4 matte([[input("fg"), name("Foreground"), value(0), colour]] vec4 foreground, [[input("bg"), name("Background"), value(0), colour]] vec4 background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    float there = foreground.w;
+    return mix(background, vec4(foreground.xyz * there + background.xyz * (1.0 - there), there + background.w * (1.0 - there)), amount);
+}
+
+// The foreground where the background is.
+[[node("in"), name("Foreground inside"), group("mixing"), icon("Cubes"), also("composite", "clip"), picture]]
+vec4 kept_in([[input("fg"), name("Foreground"), value(0), colour]] vec4 foreground, [[input("bg"), name("Background"), value(0), colour]] vec4 background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    return mix(background, foreground * background.w, amount);
+}
+
+// The foreground where the background is not.
+[[node("out"), name("Foreground outside"), group("mixing"), icon("Cubes"), also("composite", "cut out"), picture]]
+vec4 kept_out([[input("fg"), name("Foreground"), value(0), colour]] vec4 foreground, [[input("bg"), name("Background"), value(0), colour]] vec4 background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    return mix(background, foreground * (1.0 - background.w), amount);
+}
+
+// The background where the foreground is.
+[[node("mask"), name("Background inside"), group("mixing"), icon("Cubes"), also("composite", "clip"), picture]]
+vec4 masked([[input("fg"), name("Foreground"), value(0), colour]] vec4 foreground, [[input("bg"), name("Background"), value(0), colour]] vec4 background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    return mix(background, background * foreground.w, amount);
+}
+
+// Two that do not hide each other: they lie side by side in a pixel for as long as there is room.
+[[node("disjointover"), name("Lay side by side"), group("mixing"), icon("Cubes"), also("composite"), picture]]
+vec4 disjoint_over([[input("fg"), name("Foreground"), value(0), colour]] vec4 foreground, [[input("bg"), name("Background"), value(0), colour]] vec4 background, [[input("mix"), name("Mix"), value(1), range(0, 1)]] float amount) {
+    float both = foreground.w + background.w;
+    float room = both <= 1.0 ? 1.0 : (1.0 - foreground.w) / max(background.w, 1e-6);
+    return mix(background, vec4(foreground.xyz + background.xyz * room, min(both, 1.0)), amount);
+}
+
+// A value where a mask is one, nought where it is nought.
+[[node("inside"), name("Only inside"), group("mixing"), icon("Marquee"), also("mask", "clip"), picture, types("color3", "float", "color4")]]
+any only_inside([[input("in"), name("Value"), value(0)]] any value, [[name("Mask"), value(1), range(0, 1)]] float mask) {
+    return value * mask;
+}
+
+// A value where a mask is nought, nought where it is one.
+[[node("outside"), name("Only outside"), group("mixing"), icon("Marquee"), also("mask", "cut out"), picture, types("color3", "float", "color4")]]
+any only_outside([[input("in"), name("Value"), value(0)]] any value, [[name("Mask"), value(1), start(0), range(0, 1)]] float mask) {
+    return value * (1.0 - mask);
+}
+
+// A colour times its own opacity.
+[[node("premult"), name("Times its opacity"), group("mixing"), icon("Circle"), also("premultiply", "alpha"), picture]]
+vec4 times_opacity([[input("in"), name("Colour"), value(0, 0, 0, 1), colour]] vec4 value) {
+    return vec4(value.xyz * value.w, value.w);
+}
+
+// A colour that is times its opacity as it is without it.
+[[node("unpremult"), name("Without its opacity"), group("mixing"), icon("Circle"), also("unpremultiply", "alpha"), picture]]
+vec4 without_opacity([[input("in"), name("Colour"), value(0, 0, 0, 1), colour]] vec4 value) {
+    return value.w == 0.0 ? value : vec4(value.xyz / value.w, value.w);
+}
+
+// All that a colour is mostly changed by, one after the other from top to foot.
+[[node("colorcorrect"), name("Correct a colour"), group("mixing"), icon("Sliders"), also("grading", "levels", "exposure"), picture, types("color3")]]
+vec3 corrected([[input("in"), name("Colour"), value(1)]] vec3 value,
+               // How far it is turned round the wheel: 1 is once round.
+               [[name("Hue"), value(0), usual(0, 1)]] float hue, [[name("Colourfulness"), value(1), usual(0, 2)]] float saturation,
+               // More than one makes what is between lighter, less makes it darker.
+               [[name("Bend"), value(1), usual(0.2, 5, curved)]] float gamma,
+               // How far the dark is raised, and what the light is times.
+               [[name("Dark"), value(0), usual(0, 1)]] float lift, [[name("Light"), value(1), usual(0, 2)]] float gain,
+               [[name("Contrast"), value(1), usual(0, 2)]] float contrast, [[name("Middle of the contrast"), value(0.5), range(0, 1), seldom]] float contrastpivot,
+               // Each step more is twice as bright.
+               [[name("Exposure"), value(0), usual(-4, 4)]] float exposure) {
+    vec3 hsv = hsv_of(value);
+    vec3 turned = colour_of(vec3(hsv.x + hue, hsv.y, hsv.z));
+    vec3 coloured = mix(vec3(brightness(turned)), turned, saturation);
+    vec3 bent = pow(max(coloured, vec3(0.0)), vec3(1.0 / gamma));
+    vec3 lit = (bent * (1.0 - lift) + vec3(lift)) * gain;
+    return ((lit - vec3(contrastpivot)) * contrast + vec3(contrastpivot)) * exp2(exposure);
+}
+
+// The colour that a thing glows in when it is so hot, as bright as white is.
+[[node("blackbody"), name("Colour of heat"), group("mixing"), icon("Sun"), also("temperature", "kelvin", "fire", "lamp"), picture, colour]]
+vec3 heat([[name("Temperature"), value(5000), usual(1000, 12000), unit("K")]] float temperature) {
+    float kelvin = clamp(temperature, 1667.0, 25000.0);
+    float mired = 1000.0 / kelvin;
+    vec4 powers = vec4(mired * mired * mired, mired * mired, mired, 1.0);
+    // Where on the chart of colours it is, as Kim and others have worked it out.
+    float x = dot(powers, kelvin < 4000.0 ? vec4(-0.2661239, -0.2343589, 0.8776956, 0.17991) : vec4(-3.0258469, 2.1070379, 0.2226347, 0.24039));
+    vec4 along = vec4(x * x * x, x * x, x, 1.0);
+    float y = dot(along, kelvin < 2222.0 ? vec4(-1.1063814, -1.3481102, 2.1855583, -0.2021968) : kelvin < 4000.0 ? vec4(-0.9549476, -1.3741859, 2.0913702, -0.1674887) : vec4(3.081758, -5.8733867, 3.75113, -0.3700148));
+    vec3 seen = vec3(x / y, 1.0, (1.0 - x - y) / y);
+    return max(vec3(dot(seen, vec3(3.2404542, -1.5371385, -0.4985314)), dot(seen, vec3(-0.969266, 1.8760108, 0.041556)), dot(seen, vec3(0.0556434, -0.2040259, 1.0572252))), vec3(0.0));
+}

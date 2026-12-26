@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Collections.Concurrent;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
@@ -122,14 +123,25 @@ public abstract class FlatShader : IDisposable
 /// for it, and a file changed into one with a mistake leaves the last good one drawn.</summary>
 internal abstract class FlatShaderLoader<T>(GraphicsDevice? graphics) : ResourceLoader<T, T> where T : FlatShader
 {
-    public override bool Reloads(string part) => part.Length == 0;
+    /// <summary>What each file was last. One that is read again and says the same is the same shader: a graph is written anew with each change, and its
+    /// shader seldom is another.</summary>
+    private readonly ConcurrentDictionary<string, WeakReference<T>> _last = new(StringComparer.Ordinal);
+
+    /// <summary>One in a graph too, <c>water.graph2d#Water.shader2d</c>.</summary>
+    public override bool Reloads(string part) => part.Length == 0 || Endings.Any(ending => part.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>One in a graph has bytes of its own, by its whole name.</summary>
+    public override string FileOf(string name) => name;
 
     protected abstract T Read(string name, string text);
 
     protected override T Decode(byte[] bytes, string path)
     {
-        var shader = Read(path, System.Text.Encoding.UTF8.GetString(bytes));
+        var text = System.Text.Encoding.UTF8.GetString(bytes);
+        if (_last.TryGetValue(path, out var last) && last.TryGetTarget(out var before) && !before.IsLetGo && before.Text == text) return before;
+        var shader = Read(path, text);
         if (graphics is not null && shader.Problem is null) FlatShaderPipelines.CompileAhead(graphics, shader);
+        _last[path] = new(shader);
         return shader;
     }
 

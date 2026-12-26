@@ -95,7 +95,10 @@ internal abstract class FlatMaterialLoader<T, TShader>(GameFiles files, Resource
     /// <param name="Shader">The path of its shader; null for none.</param>
     internal sealed record Decoded(T Material, Dictionary<string, (AssetId Asset, PictureFile File)> Pictures, string? Shader);
 
-    public override bool Reloads(string part) => part.Length == 0;
+    public override bool Reloads(string part) => true;
+
+    /// <summary>A graph is read as what it is made into.</summary>
+    public override string FileOf(string name) => InnerFiles.PathAs(name, fields.Endings) ?? name;
 
     public override IReadOnlyList<string> MadeOf(T resource) => resource.MadeOf;
 
@@ -114,7 +117,7 @@ internal abstract class FlatMaterialLoader<T, TShader>(GameFiles files, Resource
             if (asset.Length == 0) continue;
             try
             {
-                if (!files.Assets.TryParse(asset, out var id) && !files.Assets.TryFindId(asset, out id)) throw new FileNotFoundException($"no file has the id {asset}");
+                if (!files.Assets.TryParse(asset, out var id) && !files.Assets.TryFindId(asset, out id)) throw new FileNotFoundException(files.Exists(asset) ? "it has no id yet, which it gets as soon as the project is opened in the editor" : $"no file is at {asset}, or has it as its id");
                 pictures[name] = (id, PictureFile.Read(files, asset));
             }
             catch (Exception failed) when (failed is IOException or Fluxion.Image.ImageException or UnauthorizedAccessException or Fluxion.Vfs.VfsException)
@@ -124,7 +127,7 @@ internal abstract class FlatMaterialLoader<T, TShader>(GameFiles files, Resource
             }
         }
         var shader = named.Shader.Length == 0 ? null : files.Assets.PathOf(named.Shader) ?? named.Shader;
-        if (shader is not null && !files.Exists(shader))
+        if (shader is not null && !files.Exists(AssetDatabase.FileOf(shader)))
         {
             Log.Warning($"{path}: its {ShaderKey}, {shader}, is left out: it is not there");
             madeOf.Add(named.Shader);

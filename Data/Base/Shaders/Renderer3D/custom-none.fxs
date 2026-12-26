@@ -7,6 +7,6 @@ bool runs_custom(uint flags) {
     return false;
 }
 
-void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 base, float metallic, float roughness, vec3 emitted,
+void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec3 bitangent, vec4 base, float metallic, float roughness, vec3 emitted,
                 vec3 normal_texel, float occlusion) {
 }

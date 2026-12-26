@@ -7,14 +7,15 @@ using System.Text.Json;
 namespace Fluxion.Assets;
 
 /// <summary>The files a model or a MaterialX document names from its own folder: a <c>.gltf</c> its <c>scene.bin</c> and
-/// <c>textures/wood.png</c>, a <c>.mtlx</c> its pictures. They are read as the engine reads them.</summary>
+/// <c>textures/wood.png</c>, a <c>.mtlx</c> and the other graphs of its form their pictures. They are read as the engine reads them.</summary>
 internal static class BesideNames
 {
-    private const string Model = ".gltf", Document = ".mtlx";
+    private const string Model = ".gltf";
+    private static readonly string[] Documents = [".mtlx", ".graph2d", ".graphpass"];
     private const char Separator = '/';
 
     /// <summary>Whether a file is read as a whole, as what stands over a name in it may be far away.</summary>
-    public static bool IsReadWhole(string path) => path.EndsWith(Document, StringComparison.OrdinalIgnoreCase);
+    public static bool IsReadWhole(string path) => Array.Exists(Documents, ending => path.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>As <see cref="NameFinder.Find"/>, for a file at a path of the project.</summary>
     public static void Find(ReadOnlySpan<byte> text, int from, int until, string path, List<FoundName> found)

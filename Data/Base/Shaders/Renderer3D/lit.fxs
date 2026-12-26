@@ -493,7 +493,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     bool custom = runs_custom(flags);
     if ((flags & material_unlit) != 0u) {
         if (custom) {
-            custom_run(material, uv, here, normalize(smooth_normal), vec3(0.0), base, 0.0, 1.0, vec3(0.0), vec3(0.5, 0.5, 1.0), 1.0);
+            vec3 facing = normalize(smooth_normal);
+            find_frame(facing, place_x, place_y, uv_x, uv_y);
+            custom_run(material, uv, here, facing, frame_tangent, frame_bitangent, base, 0.0, 1.0, vec3(0.0), vec3(0.5, 0.5, 1.0), 1.0);
             base = vec4(ALBEDO, ALPHA);
             surface_opacity = ALPHA;
         }
@@ -530,7 +532,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec3 emitted = emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb;
         if (custom) {
             vec3 normal_texel = metal_rough.w >= 0.0 ? picture_numbers(metal_rough.w, uv).xyz : vec3(0.5, 0.5, 1.0);
-            custom_run(material, uv, here, n, tangent, base, metallic, roughness, emitted, normal_texel, occlusion);
+            custom_run(material, uv, here, n, tangent, bitangent, base, metallic, roughness, emitted, normal_texel, occlusion);
             base = vec4(ALBEDO, ALPHA);
             surface_opacity = ALPHA;
             metallic = clamp(METALLIC, 0.0, 1.0);

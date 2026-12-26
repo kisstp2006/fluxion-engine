@@ -69,6 +69,7 @@ public sealed class SurfaceShader3D
             new(PlaceWord, ShaderWordUse.Reads, "vec3", "Where in the world the pixel is, or the corner before it is moved, in metres."),
             new("WORLD_NORMAL", ShaderWordUse.Reads, "vec3", "Which way the mesh faces there; while its shadow is drawn, which way the triangle does.", SurfaceStage),
             new("WORLD_TANGENT", ShaderWordUse.Reads, "vec3", "Which way the pictures go across there.", SurfaceStage),
+            new("WORLD_BITANGENT", ShaderWordUse.Reads, "vec3", "Which way the pictures go down there.", SurfaceStage),
             new(CameraWord, ShaderWordUse.Reads, "vec3", "Where in the world the camera is.", SurfaceStage),
             new("EMISSION_COLOR", ShaderWordUse.Reads, "vec3", "The material's emission without its picture, in nits.", SurfaceStage),
             new(TimeWord, ShaderWordUse.Reads, "float", "The seconds the world has run."),

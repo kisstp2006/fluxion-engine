@@ -9,6 +9,7 @@ using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
+using Fluxion.MaterialGraphs;
 
 namespace Fluxion.Renderer2D;
 
@@ -37,6 +38,7 @@ public sealed class Graphics2D : GameService
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
         application.Resources.AddLoader(new Shader2DLoader(application.Graphics));
         application.Resources.AddLoader(new Material2DLoader(application.Files, application.Resources, () => Textures));
+        GraphTarget.Add(Graph2D.Target);
         PicturePassLoader.AddTo(application, () => Textures);
         Picker = new Picker2D(this);
         application.Resources.AddEndings(typeof(TextureId), PictureFormats.Endings);

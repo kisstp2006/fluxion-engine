@@ -10,9 +10,10 @@ namespace Fluxion.Plugins.Scripting;
 /// shader with the same rows as all else.</summary>
 public static class ShaderFields
 {
+    /// <summary>All but those that a tool keeps for itself, <c>[[hidden]]</c>.</summary>
     /// <param name="pictureType">The type its pictures are of, as <see cref="FieldDescription.Of"/> says it.</param>
     public static IReadOnlyList<FieldDescription> Of(ShaderFile file, string pictureType) =>
-        [.. file.Values.Select(Of), .. file.Pictures.Select(picture => Of(picture.Name, FieldShape.Asset, pictureType, "null", picture.Hints))];
+        [.. file.Values.Where(static value => value.Hints.Get<HiddenAttribute>() is null).Select(Of), .. file.Pictures.Select(picture => Of(picture.Name, FieldShape.Asset, pictureType, "null", picture.Hints))];
 
     private static FieldDescription Of(ShaderFileValue value)
     {

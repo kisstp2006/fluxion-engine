@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.MaterialGraphs</RootNamespace>
+    <Description>Materials made of nodes: MaterialX documents read with the nodes that shader files describe, and written as the engine's own shaders for surfaces, sprites and picture passes.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="../../../Tools/SceneText/Fluxion.SceneText.csproj" />
+    <EmbeddedResource Include="../../../../Data/Base/MaterialNodes/*.fxs" LogicalName="Fluxion.MaterialGraphs.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Fluxion.MaterialGraphs.Tests" />
+  </ItemGroup>
+</Project>

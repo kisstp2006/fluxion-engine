@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -108,9 +109,12 @@ internal ref struct MarkupReader(byte[] text, string name)
 {
     private const string Endless = "this has no end";
 
+    private static readonly SearchValues<byte> EndsOfNames = SearchValues.Create(" \t\r\n/>=<\"'"u8);
+    private const int KeptWords = 512, LongestKept = 64;
+
     private readonly ReadOnlySpan<byte> _text = text;
-    /// <summary>A file has the same few names and types thousands of times.</summary>
-    private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _known = new HashSet<string>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
+    /// <summary>A file has the same few names and types thousands of times: each word by where it stood last, at a place that its letters give.</summary>
+    private readonly (int Start, int Length, string Word)[] _kept = new (int, int, string)[KeptWords];
     private readonly int _start = SceneSyntax.StartOf(text);
     private int _at = SceneSyntax.StartOf(text);
     private int _line = 1;
@@ -203,7 +207,7 @@ internal ref struct MarkupReader(byte[] text, string name)
     private string Value(Range inside)
     {
         var bytes = _text[inside];
-        if (bytes.IndexOfAny((byte)'&', (byte)'<') < 0) return Kept(bytes);
+        if (bytes.IndexOfAny((byte)'&', (byte)'<') < 0) return Kept(inside.Start.Value, bytes.Length);
         var made = new StringBuilder();
         for (var at = 0; at < bytes.Length;)
         {
@@ -231,24 +235,24 @@ internal ref struct MarkupReader(byte[] text, string name)
 
     private string NameHere()
     {
-        var length = _text[_at..].IndexOfAny(" \t\r\n/>=<\"'"u8);
+        var length = _text[_at..].IndexOfAny(EndsOfNames);
         if (length < 0) length = _text.Length - _at;
         if (length == 0) throw Wrong(_at, "a name is missing here");
-        var its = Kept(_text.Slice(_at, length));
+        var its = Kept(_at, length);
         _at += length;
         return its;
     }
 
-    private readonly string Kept(ReadOnlySpan<byte> bytes)
+    private readonly string Kept(int start, int length)
     {
-        const int Most = 64;
-        if (bytes.Length > Most) return Encoding.UTF8.GetString(bytes);
-        Span<char> letters = stackalloc char[Most];
-        letters = letters[..Encoding.UTF8.GetChars(bytes, letters)];
-        if (_known.TryGetValue(letters, out var known)) return known;
-        known = letters.ToString();
-        _known.Set.Add(known);
-        return known;
+        var bytes = _text.Slice(start, length);
+        if (length == 0) return "";
+        if (length > LongestKept) return Encoding.UTF8.GetString(bytes);
+        ref var kept = ref _kept[(bytes[0] * 31 + bytes[length / 2] * 17 + bytes[length - 1] * 7 + length) % KeptWords];
+        if (kept.Length == length && _text.Slice(kept.Start, length).SequenceEqual(bytes)) return kept.Word;
+        var word = Encoding.UTF8.GetString(bytes);
+        kept = (start, length, word);
+        return word;
     }
 
     private void Skip(ReadOnlySpan<byte> end)

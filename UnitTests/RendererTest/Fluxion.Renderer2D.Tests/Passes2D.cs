@@ -40,6 +40,7 @@ static class Passes2D
             Refused(stage, said, check);
             Followed(stage, said, check);
             OfTheGame(application, stage, check);
+            OfNodes(stage, check);
             Quiet(stage, check);
         }
         finally
@@ -98,6 +99,29 @@ static class Passes2D
         Scene.Load(again, saved, new SceneLoadOptions { Files = application.Files, Resources = application.Resources });
         var passes = again.FindByName("camera").Get<PicturePasses2D>().Value.Passes;
         check(passes[0].Pass == above && passes[0].Strength == 1 && passes[1].Pass.IsNone && passes[2].Pass == above && passes[2].Strength == 0.5f && passes[7].Strength == 1, "a scene keeps a camera's passes: " + text);
+    }
+
+    /// <summary>A pass made of nodes, which reads what is on the picture already.</summary>
+    private static void OfNodes(Stage stage, Action<bool, string> check)
+    {
+        string Turned(string much) => $"""
+            <materialx version="1.39">
+              <screen_picture name="seen" type="color3" />
+              <invert name="round" type="color3"><input name="in" type="color3" nodename="seen" /></invert>
+              <picture_pass name="end" type="surfaceshader"><input name="color" type="color3" nodename="round" /><input name="opacity" type="float" value="{much}" /></picture_pass>
+            </materialx>
+            """;
+        stage.Lay("turned.graphpass", Turned("1"));
+        var pass = stage.Service.LoadPass("res://turned.graphpass");
+        stage.FinishAll();
+        Seen(stage, pass);
+        stage.Show();
+        check(stage.Is(8, 8, 0, 255, 255) && stage.Is(40, 8, 255, 0, 255), $"a pass of nodes has what is drawn: {stage.At(8, 8)} {stage.At(40, 8)}");
+        stage.Lay("turned.graphpass", Turned("0.5"));
+        stage.Reload("turned.graphpass");
+        stage.Show();
+        check(stage.Is(8, 8, 128, 128, 128), $"and is followed while it is changed: {stage.At(8, 8)}");
+        stage.LayBytes("turned.graphpass", null);
     }
 
     private static void Drawn(Stage stage, Action<bool, string> check)

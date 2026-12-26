@@ -47,6 +47,6 @@ public sealed class Material2D : FlatMaterial
 internal sealed class Material2DLoader(GameFiles files, ResourceManager resources, Func<Textures2D> texturesOf)
     : FlatMaterialLoader<Material2D, Shader2D>(files, resources, texturesOf, Material2D.Fields)
 {
-    public override IReadOnlyList<string> Endings => [Material2D.Extension];
+    public override IReadOnlyList<string> Endings => [Material2D.Extension, Graph2D.Extension];
     protected override void Wear(Material2D material, Handle<Shader2D> shader) => material.Shader = shader;
 }

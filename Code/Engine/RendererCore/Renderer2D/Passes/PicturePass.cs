@@ -7,6 +7,8 @@ using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
 
+using Fluxion.MaterialGraphs;
+
 namespace Fluxion.Renderer2D;
 
 /// <summary>Where in a frame of the 3D world a pass is drawn. Over a 2D world every pass is drawn when the world is.</summary>
@@ -81,7 +83,7 @@ public struct PassList
 internal sealed class PicturePassLoader(GameFiles files, ResourceManager resources, Func<Textures2D> texturesOf)
     : FlatMaterialLoader<PicturePass, PassShader>(files, resources, texturesOf, PicturePass.Fields)
 {
-    public override IReadOnlyList<string> Endings => [PicturePass.Extension];
+    public override IReadOnlyList<string> Endings => [PicturePass.Extension, GraphPass.Extension];
     protected override void Wear(PicturePass material, Handle<PassShader> shader) => material.Shader = shader;
 
     /// <summary>Passes and their shaders are read from here on. Whichever renderer comes first adds it, as cameras of both have passes.</summary>
@@ -89,5 +91,6 @@ internal sealed class PicturePassLoader(GameFiles files, ResourceManager resourc
     {
         application.Resources.AddLoader(new PassShaderLoader(application.Graphics));
         application.Resources.AddLoader(new PicturePassLoader(application.Files, application.Resources, texturesOf));
+        GraphTarget.Add(GraphPass.Target);
     }
 }

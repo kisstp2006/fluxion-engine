@@ -18,13 +18,14 @@ private vec3 EMISSION_COLOR;
 // A corner of the thing in its own space, and which way it faces there: what a vertex stage changes.
 private vec3 VERTEX;
 private vec3 NORMAL;
-// Where it is: the material's picture place, the vertex colour (white: meshes keep none), the place, normal and
-// tangent in the world, the eye in the world, and the seconds the world has run.
+// Where it is: the material's picture place, the vertex colour (white: meshes keep none), the place, normal,
+// tangent and bitangent in the world, the eye in the world, and the seconds the world has run.
 private vec2 UV;
 private vec4 COLOR;
 private vec3 WORLD_POSITION;
 private vec3 WORLD_NORMAL;
 private vec3 WORLD_TANGENT;
+private vec3 WORLD_BITANGENT;
 private vec3 CAMERA_POSITION;
 private float TIME;
 // The material whose parameters the shader reads.

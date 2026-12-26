@@ -77,21 +77,25 @@ public sealed class MaterialFile
     private const string ShadingKey = "shading", UnlitKey = "unshaded", OpenPbrKey = "openpbr", ShaderKey = "shader", OwnPictures = Material.ShaderValuesKey + "/";
 
     /// <summary>What a picture of the material is for: as the key says, or of one of its shader's own as that reads it.</summary>
-    private PictureUse UseOf(string key, string shader, MaterialFiles files)
+    internal static PictureUse UseOf(string key, ShaderFile? shader)
     {
         if (!key.StartsWith(OwnPictures, StringComparison.Ordinal)) return Material.Fields.Find(key)?.Hints.Get<UsedAsAttribute>()?.Use ?? PictureUse.Colour;
-        if (shader.Length == 0) return PictureUse.Colour;
+        return shader?.IndexOfPicture(key[OwnPictures.Length..]) is >= 0 and var index ? shader.Pictures[index].Reading switch
+        {
+            ShaderPictureReading.Numbers => PictureUse.Data,
+            ShaderPictureReading.Normal => PictureUse.Normal,
+            _ => PictureUse.Colour,
+        } : PictureUse.Colour;
+    }
+
+    private PictureUse UseOf(string key, string shader, MaterialFiles files)
+    {
+        if (shader.Length == 0 || !key.StartsWith(OwnPictures, StringComparison.Ordinal)) return UseOf(key, null);
         // Another reading of it in the shader makes another picture of it.
-        if (!_madeOf.Contains(shader)) _madeOf.Add(files.Files.Assets.PathOf(shader) ?? shader);
+        if (AssetDatabase.FileOf(files.Files.Assets.PathOf(shader) ?? shader) is var ofShader && !_madeOf.Contains(ofShader)) _madeOf.Add(ofShader);
         try
         {
-            var file = files.Shaders.Read(shader).File;
-            return file.IndexOfPicture(key[OwnPictures.Length..]) is >= 0 and var index ? file.Pictures[index].Reading switch
-            {
-                ShaderPictureReading.Numbers => PictureUse.Data,
-                ShaderPictureReading.Normal => PictureUse.Normal,
-                _ => PictureUse.Colour,
-            } : PictureUse.Colour;
+            return UseOf(key, files.Shaders.Read(shader).File);
         }
         catch (Exception problem) when (problem is IOException or Fluxion.Vfs.VfsException)
         {

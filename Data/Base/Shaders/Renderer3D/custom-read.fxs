@@ -14,7 +14,7 @@ bool runs_custom(uint flags) {
 }
 
 // Where no shader ran, its pipeline not there yet, the surface stays as its material has it.
-void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 base, float metallic, float roughness, vec3 emitted,
+void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec3 bitangent, vec4 base, float metallic, float roughness, vec3 emitted,
                 vec3 normal_texel, float occlusion) {
     vec4 colour = sample_level(custom_layers, vec3(custom_spot, 0.0), 0.0);
     ALBEDO = base.rgb;

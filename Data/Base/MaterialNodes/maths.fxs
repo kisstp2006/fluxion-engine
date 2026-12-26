@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The nodes of material graphs that reckon with numbers, one part of a value after the other.
+
+// The sum of two values.
+[[node("add"), name("Add"), group("maths"), icon("Plus"), also("plus", "sum"), everyday, picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any add_two([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any in2) {
+    return in1 + in2;
+}
+
+// The first value without the second.
+[[node("subtract"), name("Subtract"), group("maths"), icon("Plus"), also("minus"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any subtract_two([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any in2) {
+    return in1 - in2;
+}
+
+// Two values times each other: a colour times a darker one is tinted by it.
+[[node("multiply"), name("Multiply"), group("maths"), icon("Cross"), also("times", "tint"), everyday, picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any multiply_two([[name("First"), value(0)]] any in1, [[name("Second"), value(1)]] any in2) {
+    return in1 * in2;
+}
+
+// The first value parted by the second.
+[[node("divide"), name("Divide"), group("maths"), icon("Cross"), also("over"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any divide_two([[name("First"), value(0)]] any in1, [[name("Second"), value(1)]] any in2) {
+    return in1 / in2;
+}
+
+// What is left of the first when the second is taken from it as often as it goes.
+[[node("modulo"), name("Remainder"), group("maths"), icon("Refresh"), also("mod", "repeat"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any modulo_two([[name("First"), value(0)]] any in1, [[name("Second"), value(1)]] any in2) {
+    return mod(in1, in2);
+}
+
+// The first value times itself as often as the second says.
+[[node("power"), name("Power"), group("maths"), icon("ArrowUp"), also("pow", "exponent"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any power_two([[name("First"), value(0)]] any in1, [[name("Second"), value(1)]] any in2) {
+    return pow(max(in1, any(0.0)), in2);
+}
+
+// The smaller of two values.
+[[node("min"), name("Smaller"), group("maths"), icon("ArrowDown"), also("min", "darken"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any min_two([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any in2) {
+    return min(in1, in2);
+}
+
+// The larger of two values.
+[[node("max"), name("Larger"), group("maths"), icon("ArrowUp"), also("max", "lighten"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any max_two([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any in2) {
+    return max(in1, in2);
+}
+
+// How far the value is from nought.
+[[node("absval"), name("Without sign"), group("maths"), icon("Sliders"), also("abs", "absolute"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any absval_one([[input("in"), name("Value"), value(0)]] any value) {
+    return abs(value);
+}
+
+// One for what is above nought, minus one for what is below.
+[[node("sign"), name("Sign"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any sign_one([[input("in"), name("Value"), value(0)]] any value) {
+    return sign(value);
+}
+
+// The whole number below.
+[[node("floor"), name("Round down"), group("maths"), icon("Sliders"), also("steps"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any floor_one([[input("in"), name("Value"), value(0)]] any value) {
+    return floor(value);
+}
+
+// The whole number above.
+[[node("ceil"), name("Round up"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any ceil_one([[input("in"), name("Value"), value(0)]] any value) {
+    return ceil(value);
+}
+
+// The nearest whole number.
+[[node("round"), name("Round"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any round_one([[input("in"), name("Value"), value(0)]] any value) {
+    return floor(value + any(0.5));
+}
+
+// What is behind the point: it begins again at every whole number.
+[[node("fract"), name("Behind the point"), group("maths"), icon("Sliders"), also("frac", "repeat"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any fract_one([[input("in"), name("Value"), value(0)]] any value) {
+    return fract(value);
+}
+
+// The sine of an angle in radians: it goes up and down between minus one and one.
+[[node("sin"), name("Sine"), group("maths"), icon("Sliders"), also("wave"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any sin_one([[input("in"), name("Value"), value(0)]] any value) {
+    return sin(value);
+}
+
+// The cosine of an angle in radians.
+[[node("cos"), name("Cosine"), group("maths"), icon("Sliders"), also("wave"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any cos_one([[input("in"), name("Value"), value(0)]] any value) {
+    return cos(value);
+}
+
+// The tangent of an angle in radians.
+[[node("tan"), name("Tangent of an angle"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any tan_one([[input("in"), name("Value"), value(0)]] any value) {
+    return tan(value);
+}
+
+// The angle in radians whose sine it is.
+[[node("asin"), name("Angle of a sine"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any asin_one([[input("in"), name("Value"), value(0)]] any value) {
+    return asin(clamp(value, any(-1.0), any(1.0)));
+}
+
+// The angle in radians whose cosine it is.
+[[node("acos"), name("Angle of a cosine"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any acos_one([[input("in"), name("Value"), value(0)]] any value) {
+    return acos(clamp(value, any(-1.0), any(1.0)));
+}
+
+// The value that is this one when it is times itself.
+[[node("sqrt"), name("Square root"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any sqrt_one([[input("in"), name("Value"), value(0)]] any value) {
+    return sqrt(max(value, any(0.0)));
+}
+
+// The number e times itself as often as the value says.
+[[node("exp"), name("Power of e"), group("maths"), icon("Sliders"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any exp_one([[input("in"), name("Value"), value(0)]] any value) {
+    return exp(value);
+}
+
+// How often e is times itself for the value.
+[[node("ln"), name("Logarithm"), group("maths"), icon("Sliders"), also("log"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any ln_one([[input("in"), name("Value"), value(0)]] any value) {
+    return log(max(value, any(1e-20)));
+}
+
+// The angle in radians of a way that goes so far up and so far across.
+[[node("atan2"), name("Angle of a way"), group("maths"), icon("Angle"), picture]]
+float angle_of([[name("Up"), value(0)]] float iny, [[name("Across"), value(1)]] float inx) {
+    return atan2(iny, inx);
+}
+
+// Turns a value round: what was one is nought, and what was nought is one.
+[[node("invert"), name("Turn round"), group("maths"), icon("Refresh"), also("one minus", "negative"), everyday, picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any turned_round([[input("in"), name("Value"), value(0)]] any value, [[name("Taken from"), value(1), usual(0, 1)]] any amount) {
+    return amount - value;
+}
+
+// Keeps a value between two.
+[[node("clamp"), name("Keep between"), group("maths"), icon("ScaleExtend"), also("limit"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any kept_between([[input("in"), name("Value"), value(0)]] any value, [[input("low"), name("Least"), value(0)]] any least, [[input("high"), name("Most"), value(1)]] any most) {
+    return clamp(value, least, most);
+}
+
+// Spreads a value that goes from one number to another over other ones.
+[[node("remap"), name("Other range"), group("maths"), icon("ScaleExtend"), also("map range", "fit"), everyday, picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any remapped([[input("in"), name("Value"), value(0)]] any value, [[name("From"), value(0)]] any inlow, [[name("To"), value(1)]] any inhigh,
+             [[name("New from"), value(0)]] any outlow, [[name("New to"), value(1)]] any outhigh) {
+    return outlow + (value - inlow) / (inhigh - inlow) * (outhigh - outlow);
+}
+
+// Spreads a value over another range, bends it, and keeps it there.
+[[node("range"), name("Range with a bend"), group("maths"), icon("ScaleExtend"), also("levels", "gamma"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any ranged([[input("in"), name("Value"), value(0)]] any value, [[name("From"), value(0)]] any inlow, [[name("To"), value(1)]] any inhigh,
+           // More than one makes what is between lighter, less makes it darker.
+           [[name("Bend"), value(1), usual(0.2, 5, curved)]] any gamma, [[name("New from"), value(0)]] any outlow, [[name("New to"), value(1)]] any outhigh,
+           // Whether it never leaves the new range.
+           [[name("Keep between"), value(0)]] bool doclamp) {
+    any part = (value - inlow) / (inhigh - inlow);
+    any bent = pow(max(part, any(0.0)), any(1.0) / gamma);
+    any spread = outlow + bent * (outhigh - outlow);
+    return doclamp ? clamp(spread, min(outlow, outhigh), max(outlow, outhigh)) : spread;
+}
+
+// Nought below the first number, one above the second, and a soft way between them.
+[[node("smoothstep"), name("Soft edge"), group("maths"), icon("Waves"), also("smooth step", "threshold", "s-curve"), everyday, picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any soft_edge([[input("in"), name("Value"), value(0)]] any value, [[name("From"), value(0)]] any low, [[name("To"), value(1)]] any high) {
+    return smoothstep(low, high, value);
+}
+
+// One of two values: the first where one number is greater than another.
+[[node("ifgreater"), name("If greater"), group("maths"), icon("Sliders"), also("compare", "condition", "branch"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any if_greater([[name("This"), value(1)]] float value1, [[name("Than this"), value(0)]] float value2, [[name("Then"), value(0)]] any in1, [[name("Else"), value(0)]] any in2) {
+    return value1 > value2 ? in1 : in2;
+}
+
+// One of two values: the first where one number is at least another.
+[[node("ifgreatereq"), name("If at least"), group("maths"), icon("Sliders"), also("compare", "condition"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any if_at_least([[name("This"), value(1)]] float value1, [[name("Than this"), value(0)]] float value2, [[name("Then"), value(0)]] any in1, [[name("Else"), value(0)]] any in2) {
+    return value1 >= value2 ? in1 : in2;
+}
+
+// One of two values: the first where two numbers are the same.
+[[node("ifequal"), name("If the same"), group("maths"), icon("Sliders"), also("compare", "condition"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any if_same([[name("This"), value(0)]] float value1, [[name("And this"), value(0)]] float value2, [[name("Then"), value(0)]] any in1, [[name("Else"), value(0)]] any in2) {
+    return value1 == value2 ? in1 : in2;
+}
+
+// How alike two ways are: one for the same, nought for right across, minus one for the other way.
+[[node("dotproduct"), name("How alike two ways are"), group("maths"), icon("Angle"), also("dot product"), picture, types("vector3", "vector2", "vector4")]]
+float alike([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any in2) {
+    return dot(in1, in2);
+}
+
+// The way that is right across two others.
+[[node("crossproduct"), name("Across two ways"), group("maths"), icon("Angle"), also("cross product"), picture]]
+vec3 across([[name("First"), value(0)]] vec3 in1, [[name("Second"), value(0)]] vec3 in2) {
+    return cross(in1, in2);
+}
+
+// The same way, one long.
+[[node("normalize"), name("One long"), group("maths"), icon("Angle"), also("normalize"), picture, types("vector3", "vector2", "vector4")]]
+any one_long([[input("in"), name("Way"), value(0)]] any value) {
+    return value / max(length(value), 1e-20);
+}
+
+// How long a way is.
+[[node("magnitude"), name("Length"), group("maths"), icon("ScaleExtend"), also("length"), picture, types("vector3", "vector2", "vector4")]]
+float how_long([[input("in"), name("Way"), value(0)]] any value) {
+    return length(value);
+}
+
+// How far two places are from each other.
+[[node("distance"), name("Distance of two places"), group("maths"), icon("ScaleExtend"), picture, types("vector3", "vector2", "vector4")]]
+float how_far([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any in2) {
+    return distance(in1, in2);
+}
+
+// A way as a mirror throws it back.
+[[node("reflect"), name("Thrown back"), group("maths"), icon("Angle"), also("mirror"), picture]]
+vec3 thrown_back([[input("in"), name("Way"), value(1, 0, 0)]] vec3 way, [[given(normal), name("Normal")]] vec3 normal) {
+    return reflect(way, normal);
+}
+
+// A way as it goes on in glass or in water.
+[[node("refract"), name("Bent"), group("maths"), icon("Angle"), also("glass", "water"), picture]]
+vec3 bent_way([[input("in"), name("Way"), value(1, 0, 0)]] vec3 way, [[given(normal), name("Normal")]] vec3 normal,
+              // The index of refraction where it comes from by the one where it goes.
+              [[name("Index of refraction"), value(1), start(0.67), usual(0.4, 2.5)]] float ior) {
+    float toward = dot(way, normal);
+    float left = 1.0 - ior * ior * (1.0 - toward * toward);
+    return left < 0.0 ? vec3(0.0) : way * ior - normal * (ior * toward + sqrt(left));
+}
+
+// The first value times itself as often as the second says; what is below nought stays there.
+[[node("safepower"), name("Power, sign kept"), group("maths"), icon("ArrowUp"), also("pow", "exponent"), picture, types("float", "color3", "color4", "vector2", "vector3", "vector4")]]
+any safe_power([[name("First"), value(0)]] any in1, [[name("Second"), value(1)]] any in2) {
+    return sign(in1) * pow(abs(in1), in2);
+}
+
+// Up to a half and down again to nought between two whole numbers.
+[[node("trianglewave"), name("Up and down"), group("maths"), icon("Waves"), also("triangle wave", "zigzag", "ping pong"), picture]]
+float up_and_down([[input("in"), name("Value"), value(0)]] float value) {
+    return 0.5 - abs(fract(abs(value)) - 0.5);
+}
+
+// Whether both are so.
+[[node("and"), name("And"), group("maths"), icon("Check"), also("logic", "condition")]]
+bool both_so([[name("First"), value(0)]] bool in1, [[name("Second"), value(0)]] bool in2) {
+    return in1 && in2;
+}
+
+// Whether one of them is so, or both.
+[[node("or"), name("Or"), group("maths"), icon("Check"), also("logic", "condition")]]
+bool either_so([[name("First"), value(0)]] bool in1, [[name("Second"), value(0)]] bool in2) {
+    return in1 || in2;
+}
+
+// Whether one of them is so and the other is not.
+[[node("xor"), name("One of two"), group("maths"), icon("Check"), also("logic", "exclusive or")]]
+bool one_so([[name("First"), value(0)]] bool in1, [[name("Second"), value(0)]] bool in2) {
+    return in1 != in2;
+}
+
+// Whether it is not so.
+[[node("not"), name("Not"), group("maths"), icon("Cross"), also("logic", "negate")]]
+bool not_so([[input("in"), name("Value"), value(0)]] bool value) {
+    return !value;
+}
+
+// One of several values, by its number: nought is the first.
+[[node("switch"), name("One of several"), group("maths"), icon("Sliders"), also("choose", "select", "index"), picture, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
+any one_of([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any in2, [[name("Third"), value(0)]] any in3, [[name("Fourth"), value(0)]] any in4, [[name("Fifth"), value(0)]] any in5,
+           [[name("Sixth"), value(0), seldom]] any in6, [[name("Seventh"), value(0), seldom]] any in7, [[name("Eighth"), value(0), seldom]] any in8, [[name("Ninth"), value(0), seldom]] any in9, [[name("Tenth"), value(0), seldom]] any in10,
+           [[name("Which"), value(0), usual(0, 9)]] float which) {
+    any low = which < 1.0 ? in1 : which < 2.0 ? in2 : which < 3.0 ? in3 : which < 4.0 ? in4 : in5;
+    any high = which < 6.0 ? in6 : which < 7.0 ? in7 : which < 8.0 ? in8 : which < 9.0 ? in9 : in10;
+    return which < 5.0 ? low : high;
+}

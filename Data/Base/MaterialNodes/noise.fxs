@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The nodes of material graphs that make patterns out of nothing. Each is worked out of whole numbers, and so the same on every graphics card.
+
+uint mixed_bits(uint bits) {
+    uint once = (bits ^ (bits >> 16u)) * 2246822519u;
+    uint twice = (once ^ (once >> 13u)) * 3266489917u;
+    return twice ^ (twice >> 16u);
+}
+
+uint cell_bits(ivec3 cell) {
+    return mixed_bits(uint(cell.x) * 1597334677u ^ mixed_bits(uint(cell.y) * 3812015801u ^ mixed_bits(uint(cell.z) * 2798796415u + 1013904223u)));
+}
+
+// A number from nought to one of some bits.
+float part_of(uint bits) {
+    return float(bits >> 8u) / 16777216.0;
+}
+
+// How high a slope that goes through a corner of a cell is at a place beside it: one of twelve ways, as Perlin has them.
+float slope_at(ivec3 cell, vec3 away) {
+    uint way = cell_bits(cell) % 12u;
+    float first = way < 8u ? away.x : away.y;
+    float second = way < 4u ? away.y : away.z;
+    return ((way & 1u) == 0u ? first : -first) + ((way & 2u) == 0u ? second : -second);
+}
+
+// Perlin's noise, about minus one to one.
+float gradient_noise(vec3 place) {
+    vec3 floored = floor(place);
+    ivec3 cell = ivec3(floored);
+    vec3 at = place - floored;
+    vec3 eased = at * at * at * (at * (at * 6.0 - vec3(15.0)) + vec3(10.0));
+    float low_near = mix(slope_at(cell, at), slope_at(cell + ivec3(1, 0, 0), at - vec3(1.0, 0.0, 0.0)), eased.x);
+    float low_far = mix(slope_at(cell + ivec3(0, 1, 0), at - vec3(0.0, 1.0, 0.0)), slope_at(cell + ivec3(1, 1, 0), at - vec3(1.0, 1.0, 0.0)), eased.x);
+    float high_near = mix(slope_at(cell + ivec3(0, 0, 1), at - vec3(0.0, 0.0, 1.0)), slope_at(cell + ivec3(1, 0, 1), at - vec3(1.0, 0.0, 1.0)), eased.x);
+    float high_far = mix(slope_at(cell + ivec3(0, 1, 1), at - vec3(0.0, 1.0, 1.0)), slope_at(cell + ivec3(1, 1, 1), at - vec3(1.0, 1.0, 1.0)), eased.x);
+    return mix(mix(low_near, low_far, eased.y), mix(high_near, high_far, eased.y), eased.z);
+}
+
+const vec3 second_noise = vec3(19.0, 193.0, 283.0);
+const vec3 third_noise = vec3(-61.0, 37.0, 141.0);
+
+// Noise over noise, each finer and weaker than the one before.
+float layered_noise(vec3 place, int octaves, float lacunarity, float diminish) {
+    float sum = 0.0;
+    float strength = 1.0;
+    vec3 at = place;
+    for (int octave = 0; octave < octaves && octave < 12; octave += 1) {
+        sum += gradient_noise(at) * strength;
+        strength *= diminish;
+        at = at * lacunarity;
+    }
+    return sum;
+}
+
+// Soft spots over the surface's place.
+[[node("noise2d"), name("Noise"), group("noise"), icon("Cloud"), also("perlin", "random", "clouds"), everyday, picture, types("float")]]
+float noise_2d([[name("Strength"), value(1), usual(0, 2)]] float amplitude,
+               // What it goes up and down about.
+               [[name("Middle"), value(0), usual(-1, 1)]] float pivot, [[given(place), name("Place")]] vec2 texcoord) {
+    return gradient_noise(vec3(texcoord, 0.0)) * amplitude + pivot;
+}
+
+[[node("noise2d"), types("color3", "vector3")]]
+vec3 noise_2d_three([[name("Strength"), value(1), usual(0, 2)]] vec3 amplitude, [[name("Middle"), value(0), usual(-1, 1)]] float pivot, [[given(place), name("Place")]] vec2 texcoord) {
+    vec3 at = vec3(texcoord, 0.0);
+    return vec3(gradient_noise(at), gradient_noise(at + second_noise), gradient_noise(at + third_noise)) * amplitude + vec3(pivot);
+}
+
+// Soft spots in the space round the thing: they go through it as grain goes through wood.
+[[node("noise3d"), name("Noise in space"), group("noise"), icon("Cloud"), also("perlin", "random"), picture, types("float")]]
+float noise_3d([[name("Strength"), value(1), usual(0, 2)]] float amplitude, [[name("Middle"), value(0), usual(-1, 1)]] float pivot, [[input("position"), given(position), name("Position")]] vec3 there) {
+    return gradient_noise(there) * amplitude + pivot;
+}
+
+[[node("noise3d"), types("color3", "vector3")]]
+vec3 noise_3d_three([[name("Strength"), value(1), usual(0, 2)]] vec3 amplitude, [[name("Middle"), value(0), usual(-1, 1)]] float pivot, [[input("position"), given(position), name("Position")]] vec3 there) {
+    return vec3(gradient_noise(there), gradient_noise(there + second_noise), gradient_noise(there + third_noise)) * amplitude + vec3(pivot);
+}
+
+// Clouds over the surface's place: noise in several finenesses.
+[[node("fractal2d"), name("Clouds"), group("noise"), icon("Cloud"), also("fractal", "fbm", "turbulence"), picture, types("float")]]
+float fractal_2d([[name("Strength"), value(1), usual(0, 2)]] float amplitude,
+                 // How many noises lie over each other. More is finer, and slower.
+                 [[name("Layers"), value(3), range(1, 8)]] int octaves,
+                 // How much finer each is than the one before.
+                 [[name("Finer by"), value(2), usual(1, 4)]] float lacunarity,
+                 // How strong each is beside the one before.
+                 [[name("Weaker by"), value(0.5), range(0, 1)]] float diminish, [[given(place), name("Place")]] vec2 texcoord) {
+    return layered_noise(vec3(texcoord, 0.0), octaves, lacunarity, diminish) * amplitude;
+}
+
+[[node("fractal2d"), types("color3", "vector3")]]
+vec3 fractal_2d_three([[name("Strength"), value(1), usual(0, 2)]] vec3 amplitude, [[name("Layers"), value(3), range(1, 8)]] int octaves, [[name("Finer by"), value(2), usual(1, 4)]] float lacunarity,
+                      [[name("Weaker by"), value(0.5), range(0, 1)]] float diminish, [[given(place), name("Place")]] vec2 texcoord) {
+    vec3 at = vec3(texcoord, 0.0);
+    return vec3(layered_noise(at, octaves, lacunarity, diminish), layered_noise(at + second_noise, octaves, lacunarity, diminish),
+                layered_noise(at + third_noise, octaves, lacunarity, diminish)) * amplitude;
+}
+
+// Clouds in the space round the thing: noise in several finenesses.
+[[node("fractal3d"), name("Clouds in space"), group("noise"), icon("Cloud"), also("fractal", "fbm", "turbulence"), everyday, picture, types("float")]]
+float fractal_3d([[name("Strength"), value(1), usual(0, 2)]] float amplitude,
+                 // How many noises lie over each other. More is finer, and slower.
+                 [[name("Layers"), value(3), range(1, 8)]] int octaves,
+                 // How much finer each is than the one before.
+                 [[name("Finer by"), value(2), usual(1, 4)]] float lacunarity,
+                 // How strong each is beside the one before.
+                 [[name("Weaker by"), value(0.5), range(0, 1)]] float diminish, [[input("position"), given(position), name("Position")]] vec3 there) {
+    return layered_noise(there, octaves, lacunarity, diminish) * amplitude;
+}
+
+[[node("fractal3d"), types("color3", "vector3")]]
+vec3 fractal_3d_three([[name("Strength"), value(1), usual(0, 2)]] vec3 amplitude, [[name("Layers"), value(3), range(1, 8)]] int octaves, [[name("Finer by"), value(2), usual(1, 4)]] float lacunarity,
+                      [[name("Weaker by"), value(0.5), range(0, 1)]] float diminish, [[input("position"), given(position), name("Position")]] vec3 there) {
+    return vec3(layered_noise(there, octaves, lacunarity, diminish), layered_noise(there + second_noise, octaves, lacunarity, diminish),
+                layered_noise(there + third_noise, octaves, lacunarity, diminish)) * amplitude;
+}
+
+// Squares, each of one shade.
+[[node("cellnoise2d"), name("Squares"), group("noise"), icon("GridSquares"), also("cells", "random", "mosaic"), picture]]
+float cell_noise_2d([[given(place), name("Place")]] vec2 texcoord) {
+    return part_of(cell_bits(ivec3(ivec2(floor(texcoord)), 0)));
+}
+
+// Cubes in the space round the thing, each of one shade.
+[[node("cellnoise3d"), name("Cubes in space"), group("noise"), icon("Cubes"), also("cells", "random"), picture]]
+float cell_noise_3d([[input("position"), given(position), name("Position")]] vec3 there) {
+    return part_of(cell_bits(ivec3(floor(there))));
+}
+
+// How far the nearest of points strewn over the cells is.
+float nearest_point(vec3 place, float jitter, int deep) {
+    vec3 floored = floor(place);
+    ivec3 cell = ivec3(floored);
+    vec3 at = place - floored;
+    float nearest = 1000.0;
+    for (int z = -deep; z <= deep; z += 1) {
+        for (int y = -1; y <= 1; y += 1) {
+            for (int x = -1; x <= 1; x += 1) {
+                ivec3 beside = ivec3(x, y, z);
+                uint bits = cell_bits(cell + beside);
+                vec3 strewn = vec3(part_of(bits), part_of(mixed_bits(bits + 1u)), part_of(mixed_bits(bits + 2u)));
+                vec3 away = vec3(beside) + mix(vec3(0.5), strewn, jitter) - at;
+                away.z = deep == 0 ? 0.0 : away.z;
+                nearest = min(nearest, dot(away, away));
+            }
+        }
+    }
+    return sqrt(nearest);
+}
+
+// Cells as of leather or of cracked mud: dark at their middles.
+[[node("worleynoise2d"), name("Cells"), group("noise"), icon("GridCircles"), also("voronoi", "worley", "leather"), everyday, picture]]
+float worley_noise_2d([[given(place), name("Place")]] vec2 texcoord,
+                      // How far from an even grid the cells are.
+                      [[name("Disorder"), value(1), range(0, 1)]] float jitter) {
+    return nearest_point(vec3(texcoord, 0.0), jitter, 0);
+}
+
+// Cells in the space round the thing.
+[[node("worleynoise3d"), name("Cells in space"), group("noise"), icon("GridCircles"), also("voronoi", "worley"), picture]]
+float worley_noise_3d([[input("position"), given(position), name("Position")]] vec3 there, [[name("Disorder"), value(1), range(0, 1)]] float jitter) {
+    return nearest_point(there, jitter, 1);
+}
+
+// The squares of a chessboard.
+[[node("checkerboard"), name("Chessboard"), group("noise"), icon("GridSquares"), also("checker", "tiles"), picture, types("color3")]]
+vec3 checkerboard([[name("Colour"), value(1)]] vec3 color1, [[name("Other colour"), value(0)]] vec3 color2, [[name("Repeats"), value(8), usual(1, 32)]] vec2 uvtiling,
+                  [[name("Offset"), value(0), usual(-1, 1)]] vec2 uvoffset, [[given(place), name("Place")]] vec2 texcoord) {
+    vec2 square = floor(texcoord * uvtiling - uvoffset);
+    return mix(color1, color2, mod(square.x + square.y, 2.0));
+}
+
+uint strewn_bits(float value, int seed) {
+    return cell_bits(ivec3(int(floor(value * 4096.0 + 0.5)), seed, 17));
+}
+
+// A number that nobody can guess, always the same one for the same value.
+[[node("randomfloat"), name("Random number"), group("noise"), icon("Cubes"), also("dice", "hash"), picture]]
+float random_number([[input("in"), name("Value"), value(0)]] float value, [[input("min"), name("Least"), value(0)]] float least, [[input("max"), name("Most"), value(1)]] float most,
+                    // Another number here is another row of numbers.
+                    [[name("Seed"), value(0), usual(0, 100)]] int seed) {
+    return mix(least, most, part_of(strewn_bits(value, seed)));
+}
+
+vec3 of_the_wheel(float hue, float colourful, float bright) {
+    vec3 around = clamp(abs(fract(vec3(hue) + vec3(1.0, 0.6666667, 0.3333333)) * 6.0 - vec3(3.0)) - vec3(1.0), vec3(0.0), vec3(1.0));
+    return mix(vec3(1.0), around, colourful) * bright;
+}
+
+// A colour that nobody can guess, always the same one for the same value.
+[[node("randomcolor"), name("Random colour"), group("noise"), icon("Cubes"), also("dice", "hash"), picture, colour]]
+vec3 random_colour([[input("in"), name("Value"), value(0)]] float value, [[name("Hue from"), value(0), range(0, 1)]] float huelow, [[name("Hue to"), value(1), range(0, 1)]] float huehigh,
+                   [[name("Colourfulness from"), value(0), range(0, 1)]] float saturationlow, [[name("Colourfulness to"), value(1), range(0, 1)]] float saturationhigh,
+                   [[name("Brightness from"), value(0), range(0, 1)]] float brightnesslow, [[name("Brightness to"), value(1), range(0, 1)]] float brightnesshigh, [[name("Seed"), value(0), usual(0, 100)]] int seed) {
+    uint bits = strewn_bits(value, seed);
+    return of_the_wheel(mix(huelow, huehigh, part_of(bits)), mix(saturationlow, saturationhigh, part_of(mixed_bits(bits + 1u))), mix(brightnesslow, brightnesshigh, part_of(mixed_bits(bits + 2u))));
+}
+
+// One of the noises, by its number, from nought to one.
+float any_noise(vec3 place, int kind, float jitter, int octaves, float lacunarity, float diminish, int deep) {
+    if (kind == 1) {
+        return part_of(cell_bits(ivec3(floor(place))));
+    }
+    if (kind == 2) {
+        return nearest_point(place, jitter, deep);
+    }
+    return (kind == 3 ? layered_noise(place, octaves, lacunarity, diminish) : gradient_noise(place)) * 0.5 + 0.5;
+}
+
+float noise_between(float noise, float least, float most, bool is_kept) {
+    float spread = mix(least, most, noise);
+    return is_kept ? clamp(spread, min(least, most), max(least, most)) : spread;
+}
+
+// Any of the noises over the surface's place, in one node: 0 is soft spots, 1 squares, 2 cells, 3 clouds.
+[[node("unifiednoise2d"), name("Any noise"), group("noise"), icon("Cloud"), also("perlin", "voronoi", "worley", "fractal"), picture, ignores("style")]]
+float unified_noise_2d([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value(1), start(8), usual(1, 32)]] vec2 freq, [[name("Offset"), value(0), usual(-1, 1)]] vec2 offset,
+                       [[name("Disorder"), value(1), range(0, 1)]] float jitter, [[name("New from"), value(0)]] float outmin, [[name("New to"), value(1)]] float outmax,
+                       // Whether it never leaves the new range.
+                       [[name("Keep between"), value(1)]] bool clampoutput, [[name("Layers"), value(3), range(1, 8)]] int octaves, [[name("Finer by"), value(2), usual(1, 4)]] float lacunarity,
+                       [[name("Weaker by"), value(0.5), range(0, 1)]] float diminish, [[name("Kind"), value(0), range(0, 3)]] int type) {
+    return noise_between(any_noise(vec3(texcoord * freq + offset, 0.0), type, jitter, octaves, lacunarity, diminish, 0), outmin, outmax, clampoutput);
+}
+
+// Any of the noises in the space round the thing, in one node: 0 is soft spots, 1 cubes, 2 cells, 3 clouds.
+[[node("unifiednoise3d"), name("Any noise in space"), group("noise"), icon("Cloud"), also("perlin", "voronoi", "worley", "fractal"), picture, ignores("style")]]
+float unified_noise_3d([[input("position"), given(position), name("Position")]] vec3 there, [[name("Repeats"), value(1), start(8), usual(1, 32)]] vec3 freq, [[name("Offset"), value(0), usual(-1, 1)]] vec3 offset,
+                       [[name("Disorder"), value(1), range(0, 1)]] float jitter, [[name("New from"), value(0)]] float outmin, [[name("New to"), value(1)]] float outmax,
+                       [[name("Keep between"), value(1)]] bool clampoutput, [[name("Layers"), value(3), range(1, 8)]] int octaves, [[name("Finer by"), value(2), usual(1, 4)]] float lacunarity,
+                       [[name("Weaker by"), value(0.5), range(0, 1)]] float diminish, [[name("Kind"), value(0), range(0, 3)]] int type) {
+    return noise_between(any_noise(there * freq + offset, type, jitter, octaves, lacunarity, diminish, 1), outmin, outmax, clampoutput);
+}

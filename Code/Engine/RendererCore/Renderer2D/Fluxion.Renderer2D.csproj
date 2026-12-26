@@ -18,6 +18,7 @@
   <ItemGroup>
     <Using Include="System.Numerics" />
     <ProjectReference Include="../../Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="../MaterialGraphs/Fluxion.MaterialGraphs.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-font/Code/RendererCore/Fonts/Managed/Fluxion.Font.csproj" />
     <ProjectReference Include="../../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />

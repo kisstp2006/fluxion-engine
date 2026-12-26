@@ -150,10 +150,16 @@ static class IndexTests
             </materialx>
             """);
         project.Add("paints/maps/r&d.png", "5");
-        var main = project.Add("main.json", $$"""{ "a": "{{chair}}", "b": "res://paints/red.mtlx#Red" }""");
+        // The same form, made of nodes for the 2D world and for the whole picture; what else such a file names, it names by an id.
+        var nodes = project.Add("nodes/shapes.fxs", "// none");
+        var glow = project.Add("paints/glow.graph2d", $"<materialx><image name=\"a\"><input name=\"file\" type=\"filename\" value=\"../models/kép.png\"/></image><fluxion_code fluxion_file=\"{nodes}\"/></materialx>");
+        var rain = project.Add("paints/rain.graphpass", "<materialx><image name=\"a\"><input name=\"file\" type=\"filename\" value=\"maps/r&amp;d.png\"/></image></materialx>");
+        var main = project.Add("main.json", $$"""{ "a": "{{chair}}", "b": "res://paints/red.mtlx#Red", "c": "{{glow}}", "d": "{{rain}}" }""");
         var index = project.Followed();
         Expect.Same(index.Uses(chair).Select(file => file.Path), ["models/chair/scene.bin", "models/chair/seat.png", "models/chair/textures/dark wood.png", "models/kép.png"], "what a model names");
         Expect.Same(index.Uses("paints/red.mtlx").Select(file => file.Path), ["models/chair/textures/dark wood.png", "paints/maps/r&d.png"], "what a MaterialX document names");
+        Expect.Same(index.Uses(glow).Select(file => file.Path), ["models/kép.png", "nodes/shapes.fxs"], "what a graph of the 2D world names");
+        Expect.Same(index.Uses(rain).Select(file => file.Path), ["paints/maps/r&d.png"], "and one over the whole picture");
         Expect.Same(Users(index, wood), ["models/chair/scene.gltf Beside", "paints/red.mtlx Beside"], "who names a picture so");
         Expect.Same(index.NotUsed([main]).Select(file => file.Path), ["models/chair/unused.png"], "a model's own files are used where it is");
         Expect.Same(index.Problems.Select(problem => (problem.Kind, problem.Path, problem.Name)), [(IndexProblemKind.MissingAsset, "models/chair/scene.gltf", "res://models/chair/gone.png")], "and one that is not there is told");

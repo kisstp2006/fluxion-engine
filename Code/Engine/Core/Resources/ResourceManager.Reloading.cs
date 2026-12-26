@@ -86,8 +86,8 @@ public sealed partial class ResourceManager
             if (key.EndsWith(ImportFile.PresetExtension, StringComparison.OrdinalIgnoreCase)) presets.Add(key);
             else files.Add(key.EndsWith(ImportFile.Extension, StringComparison.OrdinalIgnoreCase) ? key[..^ImportFile.Extension.Length] : key);
         }
-        foreach (var file in files) _files.ForgetInside(file);
         FollowMadeOf(files);
+        foreach (var file in files) _files.ForgetInside(file);
         foreach (var file in files) ReloadFile(file);
         if (presets.Count > 0) FollowPresets(presets, files);
     }

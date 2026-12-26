@@ -36,6 +36,14 @@ public sealed class Markup(string name)
         return made;
     }
 
+    /// <summary>As a text of its own, a line for each element.</summary>
+    public override string ToString()
+    {
+        var text = new StringBuilder();
+        Write(text, "", "  ", "\n");
+        return text.ToString();
+    }
+
     internal void Write(StringBuilder into, string indent, string step, string newLine)
     {
         into.Append('<').Append(Name);

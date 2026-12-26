@@ -42,5 +42,8 @@ public abstract class OpenedFile : IDisposable
     /// <summary>The bytes of the file that <paramref name="part"/> is; null where there is none.</summary>
     public abstract byte[]? Read(string part);
 
+    /// <summary>The project's other files that what is inside is made of, by their paths: it is another once one of them changes.</summary>
+    public virtual IReadOnlyCollection<string> MadeOf => [];
+
     public virtual void Dispose() => GC.SuppressFinalize(this);
 }

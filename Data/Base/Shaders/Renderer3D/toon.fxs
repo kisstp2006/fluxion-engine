@@ -366,7 +366,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     // own colour there, so that it shows on the shaded side as on the lit.
     float shade_share = clamp(luminance_of(toon_shade) / max(luminance_of(base.rgb), least_length), 0.0, 1.0);
     if (runs_custom(uint(details.w + 0.5))) {
-        custom_run(material, uv, here, n, frame_tangent, base, 0.0, 1.0, emitted, normal_texel, occluded);
+        custom_run(material, uv, here, n, frame_tangent, frame_bitangent, base, 0.0, 1.0, emitted, normal_texel, occluded);
         toon_shade = max(toon_shade + (ALBEDO - base.rgb) * shade_share, vec3(0.0));
         base = vec4(ALBEDO, ALPHA);
         emitted = EMISSION;

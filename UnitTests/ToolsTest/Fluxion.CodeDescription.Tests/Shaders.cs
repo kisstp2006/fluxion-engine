@@ -18,13 +18,14 @@ internal static class DescribedShaders
                 vec2 drift = vec2(0.5, -2.0);
                 [[toggle]] int snowy = 1;
                 [[used_when(snowy, 1), was("snow")]] float snow_depth = 3.0;
+                [[hidden]] float typed = 1.0;
             }
             // What is scratched off.
             [[numbers]] texture2d scratches;
 
             fragment {
                 vec4 drawn = sample(TEXTURE, UV + drift) * tint * rust;
-                target = drawn + sample(scratches, UV) * float(snowy) * snow_depth;
+                target = drawn + sample(scratches, UV) * float(snowy) * snow_depth * typed;
             }
             """);
         Program.Check(file.CanBeDrawn, string.Join("; ", file.Faults));

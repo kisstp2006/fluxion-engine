@@ -7,6 +7,7 @@ using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
+using Fluxion.MaterialGraphs;
 using Fluxion.Renderer2D;
 
 namespace Fluxion.Renderer3D;
@@ -42,6 +43,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         application.Resources.AddLoader(new MaterialLoader(Materials, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
         application.Resources.AddKind<Material>(MaterialX.Extension);
+        GraphTarget.Add(MaterialX.Target);
         PicturePassLoader.AddTo(application, () => PassPictures);
         application.MemoryHolders.Add(this);
         SayOfReservedLayers(application.Settings<LayerNames>().Render3D);

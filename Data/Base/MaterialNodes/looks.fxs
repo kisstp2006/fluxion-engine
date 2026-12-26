@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The other ends of material graphs: surfaces that no light falls on, toon surfaces, sprites, picture passes, and what moves a thing's corners.
+
+// The way a surface faces as a texel of a normal map, as surfaces.fxs has it.
+vec3 texel_of_normal(vec3 way, vec3 normal, vec3 tangent, vec3 bitangent) {
+    float along = dot(way, tangent);
+    float beside = dot(way, bitangent);
+    float tangents = dot(tangent, tangent);
+    float bitangents = dot(bitangent, bitangent);
+    float both = dot(tangent, bitangent);
+    float area = max(tangents * bitangents - both * both, 1e-12);
+    vec3 in_frame = vec3((along * bitangents - beside * both) / area, (beside * tangents - along * both) / area, max(dot(way, normal), 0.0));
+    return in_frame / max(length(in_frame), 1e-12) * 0.5 + vec3(0.5);
+}
+
+// A surface that no light falls on: its colour is seen as it is.
+[[end("surface_unlit"), name("Unlit surface"), group("ends"), icon("Lightbulb"), also("unlit", "emission", "output"), only_in("mtlx"), fixed("shading", "unlit")]]
+void surface_unlit(
+    // What its colour is times.
+    [[name("Strength"), value(1), range(0, 1)]] float emission,
+    [[name("Colour"), value(1), colour, key("albedo_color"), picture_key("albedo_texture")]] vec3 emission_color,
+    // How much of the surface is there. What is less than one is seen through.
+    [[name("Opacity"), value(1), range(0, 1)]] float opacity) {
+}
+
+[[writes("ALBEDO", "surface_unlit")]]
+vec3 unlit_colour(vec3 emission_color, float emission) {
+    return emission_color * emission;
+}
+
+// A surface as it is drawn in cartoons: it is lit in two steps, with a rim and an outline where wanted.
+[[end("toon_surface"), name("Toon surface"), group("ends"), icon("Star"), also("cel", "cartoon", "anime", "mtoon", "output"), everyday, only_in("mtlx"), fixed("shading", "toon")]]
+void toon_surface(
+    // The colour where light falls on it.
+    [[group("Base"), name("Colour"), value(1), colour, key("albedo_color"), picture_key("albedo_texture")]] vec3 base_color,
+    // The colour in the shade.
+    [[group("Shade"), name("Colour"), value(0), colour, key("toon/shade_color"), picture_key("toon/shade_multiply_texture")]] vec3 shade_color,
+    // Where the shade begins: more has more of the light side.
+    [[group("Shade"), name("Moved"), value(0), range(-1, 1), key("toon/shading_shift")]] float shading_shift,
+    // How sharp the step between light and shade is.
+    [[group("Shade"), name("Sharpness"), value(0.9), range(0, 1), key("toon/shading_toony")]] float shading_toony,
+    // How even the light from everywhere is over it.
+    [[group("Shade"), name("Even light"), value(0.9), range(0, 1), key("toon/gi_equalization"), seldom]] float gi_equalization,
+    // A picture of a ball that is laid over it as if it were lit so.
+    [[group("Rim"), name("Matcap"), value(1), colour, key("toon/matcap_color"), picture_key("toon/matcap_texture"), seldom]] vec3 matcap,
+    [[group("Rim"), name("Colour"), value(0), colour, key("toon/parametric_rim_color"), picture_key("toon/rim_multiply_texture")]] vec3 rim_color,
+    // How narrow the rim is.
+    [[group("Rim"), name("Narrowness"), value(5), usual(0, 20), key("toon/parametric_rim_fresnel_power")]] float rim_power,
+    [[group("Rim"), name("Raised"), value(0), usual(0, 1), key("toon/parametric_rim_lift"), seldom]] float rim_lift,
+    [[group("Rim"), name("Follows the light"), value(1), range(0, 1), key("toon/rim_lighting_mix"), seldom]] float rim_lighting_mix,
+    // Whether it has an outline, and whether that is as wide on the screen or in the world.
+    [[group("Outline"), name("Kind"), choice("none", "world", "screen"), key("toon/outline_width_mode")]] int outline,
+    [[group("Outline"), name("Width"), value(0), usual(0, 0.02, curved), key("toon/outline_width"), picture_key("toon/outline_width_texture")]] float outline_width,
+    [[group("Outline"), name("Colour"), value(0), colour, key("toon/outline_color")]] vec3 outline_color,
+    // The light it gives off, in cd/m².
+    [[group("Glow"), name("Brightness"), value(0), usual(0, 20000, curved), unit("cd/m²"), key("emission_luminance")]] float emission_luminance,
+    [[group("Glow"), name("Colour"), value(1), colour, key("emission"), picture_key("emission_texture")]] vec3 emission_color,
+    // How much of the surface is there. What is less than one is seen through.
+    [[group("Form"), name("Opacity"), value(1), range(0, 1)]] float opacity,
+    // The way the surface faces: a normal map, or a relief.
+    [[group("Form"), name("Normal"), given(normal), picture_key("normal_texture")]] vec3 normal) {
+}
+
+[[writes("ALBEDO", "toon_surface")]]
+vec3 toon_colour(vec3 base_color) {
+    return base_color;
+}
+
+[[writes("EMISSION", "toon_surface")]]
+vec3 toon_glow(vec3 emission_color, float emission_luminance) {
+    return emission_color * emission_luminance;
+}
+
+[[writes("NORMAL_MAP", "toon_surface")]]
+vec3 toon_normal([[input("normal")]] vec3 way, [[given(normal), engine]] vec3 normal, [[given(tangent), engine]] vec3 tangent, [[given(bitangent), engine]] vec3 bitangent) {
+    return texel_of_normal(way, normal, tangent, bitangent);
+}
+
+[[writes("ALPHA", "toon_surface", "surface_unlit")]]
+float opacity_there(float opacity) {
+    return clamp(opacity, 0.0, 1.0);
+}
+
+// Moves the thing's corners before it is drawn: its shadow and its outline move along.
+[[end("displacement"), name("Moved corners"), group("ends"), icon("Waves"), also("displacement", "vertex", "wind", "waves"), only_in("mtlx"), types("displacementshader")]]
+void displacement(
+    // How far each corner goes the way it faces.
+    [[input("displacement"), name("Outward"), value(0), usual(-1, 1), unit("m")]] float outward,
+    // What that is times.
+    [[name("Scale"), value(1), usual(0, 2)]] float scale,
+    // How far each corner goes along the thing's own axes.
+    [[name("Along the axes"), value(0), usual(-1, 1), unit("m")]] vec3 offset,
+    // How far a corner goes at most. By that the engine knows what may be in sight: say no more than is needed.
+    [[name("Reach"), value(0.25), usual(0, 2, curved), unit("m"), attribute]] float reach) {
+}
+
+[[writes("VERTEX", "displacement")]]
+vec3 moved_corner([[word("VERTEX")]] vec3 corner, [[word("NORMAL")]] vec3 normal, [[input("displacement")]] float outward, float scale, vec3 offset) {
+    return corner + normal * (outward * scale) + offset;
+}
+
+// What a sprite, a text or a tile is drawn with.
+[[end("sprite_surface"), name("Sprite"), group("ends"), icon("Picture"), also("2d", "output"), everyday, only_in("graph2d")]]
+void sprite_surface(
+    [[name("Colour"), value(1), colour]] vec3 color,
+    // How much of it is there.
+    [[name("Opacity"), value(1), range(0, 1)]] float opacity,
+    // How it is laid over what is behind it.
+    [[name("Laid over"), choice("own", "alpha", "additive", "subtractive", "multiply"), key("blend"), attribute]] int blend,
+    // How far each corner of it goes, across and down.
+    [[name("Moved"), value(0), usual(-1, 1)]] vec2 offset,
+    // How far a corner goes at most. By that the engine knows what may be in sight.
+    [[name("Reach"), value(1), usual(0, 10, curved), attribute]] float reach) {
+}
+
+[[writes("target", "sprite_surface", "picture_pass")]]
+vec4 laid_colour(vec3 color, float opacity) {
+    return vec4(color, clamp(opacity, 0.0, 1.0));
+}
+
+[[writes("VERTEX", "sprite_surface")]]
+vec2 moved_sprite([[word("VERTEX")]] vec2 corner, vec2 offset) {
+    return corner + offset;
+}
+
+// What is laid over a camera's whole picture.
+[[end("picture_pass"), name("Picture pass"), group("ends"), icon("Display"), also("post process", "effect", "output"), everyday, only_in("graphpass")]]
+void picture_pass(
+    [[name("Colour"), value(1), colour]] vec3 color,
+    // How much of the picture it hides.
+    [[name("Opacity"), value(1), range(0, 1)]] float opacity,
+    // When it is drawn: over the finished colours, over the light before it becomes colours, or over the light as the world is drawn.
+    [[name("When"), choice("after_tone", "before_tone", "light"), key("at"), attribute]] int at) {
+}
+
+// What a material says beside its surface.
+[[end("surfacematerial"), name("Material"), group("ends"), icon("Circle"), types("material"), only_in("mtlx")]]
+void material_itself(
+    // What it looks like.
+    [[input("surfaceshader"), type("surfaceshader"), name("Surface")]] float surface,
+    // What moves its corners.
+    [[input("displacementshader"), type("displacementshader"), name("Moved corners")]] float moved,
+    // How what is behind it is seen through it: not at all, by its opacity, through holes where its opacity is small, or by its opacity in no order.
+    [[name("See-through"), choice("disabled", "alpha", "scissor", "weighted"), key("transparency"), attribute]] int transparency,
+    // Where its opacity is less than this, a surface with holes has one.
+    [[name("Holes below"), value(0.5), range(0, 1), key("alpha_scissor_threshold"), attribute]] float cutoff,
+    // Which of its two sides is not seen.
+    [[name("Hidden side"), choice("back", "front", "disabled"), key("cull"), attribute]] int cull) {
+}

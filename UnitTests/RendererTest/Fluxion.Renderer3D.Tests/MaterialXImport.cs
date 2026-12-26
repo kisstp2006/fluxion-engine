@@ -175,10 +175,10 @@ static class MaterialXImport
                 <input name="iridescence_thickness" type="float" value="400" />
               </gltf_pbr>
               <UsdPreviewSurface name="usd" type="surfaceshader">
-                <input name="diffuseColor" type="color3" nodename="noisy" />
+                <input name="diffuseColor" type="color3" nodename="woody" />
                 <input name="surprise" type="float" value="1" />
               </UsdPreviewSurface>
-              <fractal3d name="noisy" type="color3" />
+              <wood3d name="woody" type="color3" />
               <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="metal" /></surfacematerial>
               <surfacematerial name="U" type="material"><input name="surfaceshader" type="surfaceshader" nodename="usd" /></surfacematerial>
             </materialx>
@@ -188,7 +188,7 @@ static class MaterialXImport
         var (gltf, usd) = (document.Surfaces[0], document.Surfaces[1]);
         check(gltf.Material.Metallic == 1 && gltf.Material.Roughness == 0.25f, "MaterialX: a gltf_pbr is metal unless it says otherwise, and as rough as it says");
         check(gltf.Material.OpenPbr!.FuzzWeight == 1 && Near(gltf.Material.OpenPbr.ThinFilmThickness, 0.4f), "MaterialX: a glTF sheen is a whole fuzz, its iridescence a thin film");
-        check(usd.Notes.Count == 2 && usd.Notes[0].Contains("fractal3d") && usd.Notes[1].Contains("surprise"),
+        check(usd.Notes.Count == 2 && usd.Notes[0].Contains("surprise") && usd.Notes[1].Contains("wood3d"),
               "MaterialX: what cannot be read is said by name" + Told(usd.Notes));
         check(document.MaterialOf("res://a/paint.mtlx#U")?.Name == "U" && document.MaterialOf("res://a/paint.mtlx")?.Name == "M"
               && document.MaterialOf("res://a/paint.mtlx#Nothing") is null, "MaterialX: a path names its material after a #, or the first without one");

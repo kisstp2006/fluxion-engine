@@ -62,6 +62,7 @@ public sealed class JsonWithBases : IDisposable
                 break;
             }
             read._files.Add((path, json));
+            read._madeOf.AddRange(files.MadeOfInside(path));
             if (!json.RootElement.TryGetProperty(BaseKey, out var given) || given.ValueKind == JsonValueKind.Null || given.ValueKind == JsonValueKind.String && given.GetString() is "") break;
             var named = given.ValueKind == JsonValueKind.String ? given.GetString()! : null;
             // By its path as well, as files said it before they said ids.

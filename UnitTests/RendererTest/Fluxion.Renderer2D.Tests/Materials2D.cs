@@ -61,6 +61,7 @@ static class Materials2D
             Corners(stage, check);
             LettersAndTiles(stage, check);
             Followed(stage, said, check);
+            OfNodes(stage, said, check);
             Quiet(stage, check);
         }
         finally
@@ -125,6 +126,13 @@ static class Materials2D
 
         public string Write(string name, string text) => Write(name, System.Text.Encoding.UTF8.GetBytes(text));
 
+        /// <summary>Lays a text over a file, as a tool does with what is not saved.</summary>
+        public void Lay(string name, string text) => LayBytes(name, System.Text.Encoding.UTF8.GetBytes(text));
+
+        public void LayBytes(string name, byte[]? bytes) => _application.Files.Lay($"res://{name}", bytes);
+
+        public bool IsSame(Handle<Shader2D> one, Handle<Shader2D> other) => ReferenceEquals(_application.Resources.Get(one), _application.Resources.Get(other));
+
         public Material2D MaterialOf(Handle<Material2D> handle) => _application.Resources.Get(handle)!;
 
         public Handle<Material2D> Load(string name)
@@ -133,6 +141,8 @@ static class Materials2D
             _application.Resources.FinishAll();
             return handle;
         }
+
+        public void FinishAll() => _application.Resources.FinishAll();
 
         public void Reload(string name)
         {
@@ -302,6 +312,66 @@ static class Materials2D
         check(green > 100, $"a shader draws letters: {green} pixels are as it says");
         check(stage.Is(8, 56, 135, 135, (int)(8.5f / 64 * 255)) && stage.Is(24, 56, 135, 135, (int)(24.5f / 64 * 255)), $"and tiles, each for itself: {stage.At(8, 56)} {stage.At(24, 56)}");
         check(stage.Is(40, 56, 255, 0, 128), $"whose tint is times the material's: {stage.At(40, 56)}");
+    }
+
+    /// <summary>Materials made of nodes: worn as those of files, their colours as an eye sees them, and a number that is dragged compiles nothing.</summary>
+    private static void OfNodes(Stage stage, Said said, Action<bool, string> check)
+    {
+        stage.Fresh();
+        stage.IdOf("halves.png");
+        string Tinted(string green) => $"""
+            <materialx version="1.39">
+              <sprite_picture name="own" type="color3" />
+              <image name="pattern" type="float"><input name="file" type="filename" value="pattern.png" /></image>
+              <multiply name="both" type="color3"><input name="in1" type="color3" nodename="own" /><input name="in2" type="float" nodename="pattern" /></multiply>
+              <add name="more" type="color3"><input name="in1" type="color3" nodename="both" /><input name="in2" type="color3" value="0, {green}, 0.5" /></add>
+              <sprite_surface name="end" type="surfaceshader"><input name="color" type="color3" nodename="more" /></sprite_surface>
+            </materialx>
+            """;
+        // Its bytes are laid over what is on the disk while somebody works on it.
+        void Lay(string text) => stage.Lay("made.graph2d", text);
+        // A half that a graph names without a colour space is half the light, 188 on the screen.
+        Lay(Tinted("0"));
+        var handle = stage.Load("made.graph2d");
+        var material = stage.MaterialOf(handle);
+        var sprite = new Sprite2D { Texture = stage.Picture("halves.png", TextureFilter.Nearest), Material = handle };
+        stage.Sprite(0, 0, 32, sprite);
+        stage.Show();
+        check(stage.Is(4, 16, 255, 0, 188) && stage.Is(28, 16, 0, 128, 188), $"a sprite wears nodes, over its own picture: {stage.At(4, 16)} {stage.At(28, 16)}: {string.Join(" | ", said.All)}");
+        var shader = material.Shader;
+        Lay(Tinted("0.25"));
+        stage.Reload("made.graph2d");
+        stage.Show();
+        check(stage.Is(4, 16, 255, 137, 188) && ReferenceEquals(stage.MaterialOf(handle), material) && stage.IsSame(material.Shader, shader), $"a number that is dragged is seen by the same shader: {stage.At(4, 16)}");
+
+        // Its top is the top, and time is there.
+        Lay("""
+            <materialx version="1.39">
+              <ramptb name="down" type="color3"><input name="valuet" type="color3" value="1, 0, 0" /><input name="valueb" type="color3" value="0, 0, 1" /></ramptb>
+              <time name="clock" type="float" />
+              <combine3 name="moved" type="vector3"><input name="in1" type="float" nodename="clock" /></combine3>
+              <clamp name="none" type="float"><input name="in" type="float" nodename="clock" /><input name="low" type="float" value="1" /><input name="high" type="float" value="1" /></clamp>
+              <multiply name="both" type="color3"><input name="in1" type="color3" nodename="down" /><input name="in2" type="float" nodename="none" /></multiply>
+              <sprite_surface name="end" type="surfaceshader"><input name="color" type="color3" nodename="both" /></sprite_surface>
+            </materialx>
+            """);
+        stage.Reload("made.graph2d");
+        stage.Show();
+        check(stage.Is(16, 4, (int)(255 * (1 - 4.5f / 32)), 0, (int)(255 * 4.5f / 32)) && stage.Is(16, 28, (int)(255 * (1 - 28.5f / 32)), 0, (int)(255 * 28.5f / 32)), $"a fade's top is the top: {stage.At(16, 4)} {stage.At(16, 28)}");
+
+        // A picture without an id, and one that is not there.
+        said.All.Clear();
+        stage.Lay("bare.graph2d", """
+            <materialx version="1.39">
+              <image name="a" type="color3"><input name="file" type="filename" value="nameless.png" /></image><image name="b" type="color3"><input name="file" type="filename" value="gone.png" /></image>
+              <add name="both" type="color3"><input name="in1" type="color3" nodename="a" /><input name="in2" type="color3" nodename="b" /></add>
+              <sprite_surface name="end" type="surfaceshader"><input name="color" type="color3" nodename="both" /></sprite_surface>
+            </materialx>
+            """);
+        stage.LayBytes("nameless.png", Fluxion.Image.Image.EncodePng([255, 0, 0, 255], 1, 1));
+        stage.Load("bare.graph2d");
+        check(said.Has("nameless.png, is left out: it has no id yet") && said.Has("gone.png, is left out: no file is at"), $"a picture that cannot be had is told with its reason: {string.Join(" | ", said.All)}");
+        foreach (var laid in (string[])["made.graph2d", "bare.graph2d", "nameless.png"]) stage.LayBytes(laid, null);
     }
 
     private static void Followed(Stage stage, Said said, Action<bool, string> check)

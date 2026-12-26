@@ -35,6 +35,9 @@ public sealed class ReachAttribute(float reach) : Attribute
 /// <summary>On a whole number: it is one for yes and nought for no.</summary>
 public sealed class ToggleAttribute : Attribute;
 
+/// <summary>On one of a shader's values or pictures: whoever makes the shader gives it, and nobody is shown a field for it.</summary>
+public sealed class HiddenAttribute : Attribute;
+
 /// <summary>One of the hints a shader file may have in <c>[[ ]]</c> before what it declares.</summary>
 /// <param name="Form">How it is written, as an example: <c>range(0, 1)</c>.</param>
 /// <param name="Read">The same as an attribute of a field in code, which an inspector knows; null where it is not told what it has to be.</param>
@@ -69,6 +72,7 @@ public static class ShaderHints
         new("white", "white", "a picture nobody gave is white", Plain(new ShaderStandInAttribute(ShaderPictureStandIn.White))),
         new("black", "black", "a picture nobody gave is black, and clear", Plain(new ShaderStandInAttribute(ShaderPictureStandIn.Black))),
         new("grey", "grey", "a picture nobody gave is half as bright as white", Plain(new ShaderStandInAttribute(ShaderPictureStandIn.Grey))),
+        new("hidden", "hidden", "it is given by who makes the shader, and no field is shown for it", Plain(new HiddenAttribute())),
         new("used_when", "used_when(snowy, 1)", "it is shown only while another of the values is this", hint =>
             hint.Arguments is [{ Kind: not ShaderArgumentKind.Number } field, .. { Length: > 0 } values] ? new UsedWhenAttribute(field.Text, [.. values.Select(value => value.Text)]) : null),
         new("was", "was(\"rust\")", "what it was called before, so that no material loses what it says",
