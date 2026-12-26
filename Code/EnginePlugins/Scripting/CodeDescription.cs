@@ -180,6 +180,8 @@ public sealed record CodeProblem(string File, int Line, int Column, string Messa
 
 [JsonSerializable(typeof(CodeDescription))]
 [JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(long))]
+[JsonSerializable(typeof(float[]))]
 internal sealed partial class CodeJson : JsonSerializerContext
 {
     /// <summary>With text as it is, rather than its accents escaped.</summary>

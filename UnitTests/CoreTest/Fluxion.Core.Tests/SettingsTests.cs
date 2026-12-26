@@ -310,6 +310,8 @@ internal static partial class Program
             var text = Encoding.UTF8.GetString(stream.ToArray());
             Check(text == written && SettingsValues.TryRead(JsonDocument.Parse(text).RootElement, out Color read) && read == colour, $"a colour is written as it is: {text}");
         }
+        foreach (var (said, expected) in ((string, Vector4?)[]) [("true", new(1, 0, 0, 0)), ("false", new(0, 0, 0, 0)), ("0.5", new(0.5f, 0, 0, 0)), ("[1, 2, 3]", new(1, 2, 3, 1)), ("null", null), ("\"true\"", null)])
+            Check(SettingsValues.TryReadAny(JsonDocument.Parse(said).RootElement, out var any) == expected.HasValue && (expected is null || any == expected), $"a value of a shader said as {said}: {any}");
         Check(SettingsValues.TryRead(JsonDocument.Parse("[0.5, 1, 0]").RootElement, out Color three) && three == new Color(0.5f, 1, 0), "a colour's alpha may be left out");
         Check(!SettingsValues.TryRead(JsonDocument.Parse("[0.5, 1]").RootElement, out Color _) && !SettingsValues.TryRead(JsonDocument.Parse("\"red\"").RootElement, out Color _), "what is no colour is none");
     }

@@ -194,9 +194,14 @@ public static class SettingsValues
         return there;
     }
 
-    /// <summary>A number, in x, or as many as there are of a vector; a fourth that is left out of one is one, as a colour's alpha.</summary>
+    /// <summary>A number, in x, one or nought for yes or no, or as many as there are of a vector; a fourth that is left out of one is one, as a colour's alpha.</summary>
     public static bool TryReadAny(JsonElement value, out Vector4 read)
     {
+        if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            read = new Vector4(value.GetBoolean() ? 1 : 0, 0, 0, 0);
+            return true;
+        }
         Span<float> parts = [0, 0, 0, 1];
         var isNumber = value.ValueKind == JsonValueKind.Number;
         if (isNumber) parts[^1] = 0;

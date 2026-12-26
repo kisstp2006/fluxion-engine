@@ -21,6 +21,7 @@ internal static class Program
             RuntimeHelpers.RunModuleConstructor(Assembly.LoadFrom(file).ManifestModule.ModuleHandle);
         EngineComponents.Run();
         DescribedCode.Run();
+        DescribedShaders.Run();
         Console.WriteLine($"Fluxion.CodeDescription: {_checks} checks passed");
     }
 }

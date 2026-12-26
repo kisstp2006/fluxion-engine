@@ -222,7 +222,7 @@ internal sealed partial class CodeDescriber(Action<string?>? making = null, IRea
         static void ISceneNamed<AnyNamed>.Write(SceneWriter writer, AnyNamed value) => writer.TextValue(null);
     }
 
-    private static string? TypeOf(FieldShape shape, Type type) => shape switch
+    internal static string? TypeOf(FieldShape shape, Type type) => shape switch
     {
         FieldShape.List => null,
         FieldShape.Asset when ResourceOf(type) is { } resource => NameOf(resource),
@@ -260,11 +260,11 @@ internal sealed partial class CodeDescriber(Action<string?>? making = null, IRea
         return choices;
     }
 
-    private static IReadOnlyList<string> FormerNamesOf(FieldHints hints) => hints.Get<FormerNameAttribute>()?.Names ?? [];
+    internal static IReadOnlyList<string> FormerNamesOf(FieldHints hints) => hints.Get<FormerNameAttribute>()?.Names ?? [];
 
     /// <summary>Each hint by its attribute's name: the value of its one property, or each of several after a dot.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = Reflects)]
-    private static IReadOnlyDictionary<string, string> HintsOf(FieldHints hints, Type? partHeld)
+    internal static IReadOnlyDictionary<string, string> HintsOf(FieldHints hints, Type? partHeld = null)
     {
         if (hints.All.Count == 0 && partHeld is null) return NoHints;
         const string Ending = "Attribute";
