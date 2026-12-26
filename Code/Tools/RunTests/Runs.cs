@@ -76,6 +76,7 @@ sealed class Runs(string engine, string libraries)
         new("Export", "Fluxion.Export.Tests", 5),
         new("Assets", "Fluxion.Assets.Tests", 60),
         new("Core", Core, 10),
+        new("Material graphs", "Fluxion.MaterialGraphs.Tests", 10),
         new("Renderer2D", "Fluxion.Renderer2D.Tests", 10),
         new("Interface", Interface, 10),
         new("Interface shaders", Interface, 10) { Arguments = ["--shaders", "pictures"] },

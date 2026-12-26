@@ -2,6 +2,7 @@
   <Folder Name="/Engine/">
     <Project Path="Code/Engine/Animation/Fluxion.Animation.csproj" />
     <Project Path="Code/Engine/Core/Fluxion.Core.csproj" />
+    <Project Path="Code/Engine/RendererCore/MaterialGraphs/Fluxion.MaterialGraphs.csproj" />
     <Project Path="Code/Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
     <Project Path="Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
   </Folder>
@@ -75,6 +76,7 @@
     <Project Path="UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests/Fluxion.Interface.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/XR/Fluxion.XRPlugin.Tests/Fluxion.XRPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Csg/Fluxion.CsgPlugin.Tests/Fluxion.CsgPlugin.Tests.csproj" />
+    <Project Path="UnitTests/RendererTest/Fluxion.MaterialGraphs.Tests/Fluxion.MaterialGraphs.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer2D.Tests/Fluxion.Renderer2D.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer3D.Tests/Fluxion.Renderer3D.Tests.csproj" />
   </Folder>

@@ -114,6 +114,8 @@ jobs:
         run: dotnet run --project UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests -c Release --no-build
       - name: XR
         run: dotnet run --project UnitTests/EnginePluginsTest/XR/Fluxion.XRPlugin.Tests -c Release --no-build
+      - name: Material graphs
+        run: dotnet run --project UnitTests/RendererTest/Fluxion.MaterialGraphs.Tests -c Release --no-build
       - name: 2D renderer
         run: dotnet run --project UnitTests/RendererTest/Fluxion.Renderer2D.Tests -c Release --no-build
       - name: 3D renderer, quick tier on WARP
