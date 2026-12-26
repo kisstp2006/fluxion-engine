@@ -20,7 +20,9 @@ internal struct PassFrame
     public float Strength;
     /// <summary>The most a colour is: what the picture can hold.</summary>
     public float Brightest;
-    private Vector2 _unused;
+    /// <summary>One where the picture's alpha is how much of a pixel is covered, and what the pass draws covers it too.</summary>
+    public float Covers;
+    private float _unused;
 }
 
 /// <summary>The pipelines passes are drawn by, for each format of a picture: shared by all that draw into such ones.</summary>
@@ -35,12 +37,18 @@ internal sealed class PassPipelines(GraphicsDevice graphics) : IDisposable
     private FlatShaderPipelines Make(Format format, bool isThrough) => new(graphics, (stages, _) => new PipelineSetup
     {
         Shader = stages.Shader, UniformBlocks = stages.Blocks, Textures = stages.Textures, ColorFormats = [format], Label = stages.Label,
-        Blend = isThrough ? default : OverThePicture,
+        Blend = isThrough ? default : format == LightFormat ? OverTheLight : OverThePicture,
     }, (shader, _) => ((PassShader)shader).SourceFor(isThrough));
 
     /// <summary>By its alpha, and the picture keeps the alpha it has.</summary>
     private static readonly BlendState OverThePicture =
         new(true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add, BlendFactor.Zero, BlendFactor.One, BlendOp.Add);
+
+    /// <summary>What a 3D world's light is kept in. Its alpha is how much of a pixel is covered, or more for a mark of the renderer's: what a pass draws
+    /// covers what was not, and takes no mark away.</summary>
+    internal const Format LightFormat = Format.Rgba16Float;
+    private static readonly BlendState OverTheLight =
+        new(true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add, BlendFactor.One, BlendFactor.One, BlendOp.Max);
 
     /// <summary>What shaders the resources let go were drawn with, given back.</summary>
     public void LetGo()
@@ -58,7 +66,9 @@ internal sealed class PassPipelines(GraphicsDevice graphics) : IDisposable
 internal struct ReadyPass
 {
     public PassShader Shader;
-    public PassPlace At;
+    /// <summary>Whether it reads the picture and writes it with itself over it into another, and is not blended over it.</summary>
+    public bool IsThrough;
+    public float Strength;
     public FlatShaderPipelines Pipelines;
     public FlatShaderPipelines.Made Made;
     public int FrameAt, ValuesAt;
@@ -84,12 +94,11 @@ internal sealed class PassesOfADrawing(GraphicsDevice graphics, ResourceManager 
         Count = 0;
     }
 
-    /// <summary>The pass that <paramref name="worn"/> names and its shader, where both are there, the shader can be drawn and something of it is
-    /// seen.</summary>
+    /// <summary>The pass that <paramref name="worn"/> names and its shader, where both are there and the shader can be drawn.</summary>
     public bool TryFind(in WornPass worn, out PicturePass pass, out PassShader shader)
     {
         (pass, shader) = (null!, null!);
-        if (!(worn.Strength > 0) || resources.Get(worn.Pass) is not { } found || resources.Get(found.Shader) is not { } drawnBy) return false;
+        if (resources.Get(worn.Pass) is not { } found || resources.Get(found.Shader) is not { } drawnBy) return false;
         (pass, shader) = (found, drawnBy);
         if (shader.Problem is null) return true;
         shader.Say();
@@ -97,22 +106,36 @@ internal sealed class PassesOfADrawing(GraphicsDevice graphics, ResourceManager 
     }
 
     /// <summary>Makes a pass ready to be drawn after those before it, into a picture of <paramref name="format"/>; false where the driver refuses its
-    /// shader.</summary>
+    /// shader, and where nothing is to be seen of it, though what draws it is made then: it may come in at any moment, and shall not halt a frame.</summary>
     public bool Add(in WornPass worn, PicturePass pass, PassShader shader, Format format, bool isThrough, in PassFrame frame)
     {
         var by = pipelines.For(format, isThrough);
         var made = by.Of(shader, SpriteBlend.Alpha);
-        if (made.Pipeline.IsNone) return false;
+        if (made.Pipeline.IsNone || !(worn.Strength > 0)) return false;
         if (Count == _ready.Length) Array.Resize(ref _ready, Math.Max(_ready.Length * 2, PassList.Most));
         ref var ready = ref _ready[Count++];
         ready = new ReadyPass
         {
-            Shader = shader, At = pass.At, Pipelines = by, Made = made, Pictures = ready.Pictures ?? new TextureId[PassShader.MostPictures],
+            Shader = shader, IsThrough = isThrough, Strength = Math.Clamp(worn.Strength, 0, 1), Pipelines = by, Made = made,
+            Pictures = ready.Pictures ?? new TextureId[PassShader.MostPictures],
             FrameAt = _blocks.Reserve(Marshal.SizeOf<PassFrame>()), ValuesAt = _blocks.Reserve(shader.Defaults.Length),
         };
-        MemoryMarshal.Write(_blocks.At(ready.FrameAt, Marshal.SizeOf<PassFrame>()), frame with { Strength = Math.Clamp(worn.Strength, 0, 1) });
+        // One that reads what is there changes it, and covers no more of it.
+        MemoryMarshal.Write(_blocks.At(ready.FrameAt, Marshal.SizeOf<PassFrame>()), frame with { Strength = ready.Strength, Covers = shader.ReadsScreen ? 0 : frame.Covers });
         pass.GiveTo(shader, _blocks.At(ready.ValuesAt, shader.Defaults.Length), ready.Pictures);
         return true;
+    }
+
+    /// <summary>Adds what the passes are drawn with to <paramref name="told"/>, which is another once a picture with them would be.</summary>
+    public void Tell(ref HashCode told, float time)
+    {
+        for (var index = 0; index < Count; index++)
+        {
+            ref readonly var ready = ref _ready[index];
+            told.Add((ready.Shader, ready.Strength, ready.Shader.ReadsTime ? time : 0));
+            told.AddBytes(_blocks.At(ready.ValuesAt, ready.Shader.Defaults.Length));
+            foreach (var picture in ready.Pictures.AsSpan(0, ready.Shader.Pictures.Count)) told.Add(picture);
+        }
     }
 
     /// <summary>The values go to the card, before the passes that read them.</summary>

@@ -203,6 +203,13 @@ public sealed class RenderGraph
         /// <summary>Read as a vertex, index or indirect buffer, or sampled.</summary>
         public PassBuilder Reads(GraphResource resource) => Add(resource, Use.Read);
 
+        /// <summary>The same of each of them.</summary>
+        public PassBuilder ReadsAll(ReadOnlySpan<GraphResource> resources)
+        {
+            foreach (var resource in resources) Reads(resource);
+            return this;
+        }
+
         /// <summary>Read through a storage slot.</summary>
         public PassBuilder Binds(GraphResource resource) => Add(resource, Use.Bind);
 

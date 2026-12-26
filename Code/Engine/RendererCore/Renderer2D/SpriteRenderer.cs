@@ -69,7 +69,7 @@ internal struct FrameBlock
 /// left out, sorted back to front by layer and order and then grouped by blend, material and texture, uploaded as one buffer of
 /// instances, and drawn with one instanced draw for each run that shares them. Only for a material whose shader reads the screen is the pass broken
 /// off, for what is drawn so far to be copied, once for all that do and are drawn one after another. Over the whole of it go the passes its camera
-/// has (<see cref="PicturePasses2D"/>), and <see cref="Passes"/>.</summary>
+/// has (<see cref="PicturePasses2D"/>), and <see cref="PicturePasses"/>.</summary>
 public sealed class SpriteRenderer : RenderLayer, IDisposable
 {
     private const string Label = "2D world";
@@ -147,7 +147,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         || _library.Resources.HoldsAny<PassShader>(static shader => shader.ReadsScreen && !shader.ReadsWorld) && HasPassThatReads(_library.World);
 
     /// <summary>What code draws over the main world, in this order and after its camera's own.</summary>
-    public List<WornPass> Passes { get; } = [];
+    public List<WornPass> PicturePasses { get; } = [];
 
     /// <summary>What the last frame drew.</summary>
     public SpriteRendererStats Stats { get; private set; }
@@ -262,13 +262,13 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private bool HasPassThatReads(GameWorld? world)
     {
         if (world is null || !world.TryGetModule<Scene2D>(out var scene)) return false;
-        foreach (ref readonly var pass in CollectionsMarshal.AsSpan(Passes))
+        foreach (ref readonly var pass in CollectionsMarshal.AsSpan(PicturePasses))
             if (Reads(pass)) return true;
         if (scene.TryFindCamera(out var camera, out _, out _) && camera.Has<PicturePasses2D>())
             foreach (ref readonly var pass in camera.Get<PicturePasses2D>().Value.Passes)
                 if (Reads(pass)) return true;
         return false;
-        bool Reads(in WornPass worn) => _passes.TryFind(worn, out _, out var shader) && shader is { ReadsScreen: true, ReadsWorld: false };
+        bool Reads(in WornPass worn) => worn.Strength > 0 && _passes.TryFind(worn, out _, out var shader) && shader is { ReadsScreen: true, ReadsWorld: false };
     }
 
     /// <summary>Finds what goes over the whole picture: the passes of <paramref name="camera"/>, then over the main world those of code.</summary>
@@ -283,7 +283,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         if (!camera.IsNone && camera.Has<PicturePasses2D>())
             foreach (ref readonly var pass in camera.Get<PicturePasses2D>().Value.Passes) Add(pass);
         if (_drawWorld.IsNone)
-            foreach (ref readonly var pass in CollectionsMarshal.AsSpan(Passes)) Add(pass);
+            foreach (ref readonly var pass in CollectionsMarshal.AsSpan(PicturePasses)) Add(pass);
         _passes.Send();
 
         void Add(in WornPass worn)

@@ -152,6 +152,8 @@ internal sealed class PostRenderer3D : IDisposable
     public required Func<Texture> MotionsOf { get; init; }
     /// <summary>The frame's light as temporal antialiasing left it, or as it was drawn where none ran.</summary>
     public required Func<Texture> GatheredOf { get; init; }
+    /// <summary>That light once motion blur and the game's passes are done with it, which glows.</summary>
+    public required Func<Texture> FrameLightOf { get; init; }
 
     public bool FocusOn { get; private set; }
     public bool BlurOn { get; private set; }
@@ -268,17 +270,13 @@ internal sealed class PostRenderer3D : IDisposable
     /// none ran), the depth and the motion.</summary>
     public void BuildBlur(RenderGraph graph, ReadOnlySpan<GraphResource> gathered, GraphResource depth, GraphResource motions)
     {
-        var pass = graph.AddPass("motion blur", Blur).Reads(depth).Reads(motions).Writes(_gBlurred);
-        foreach (var resource in gathered) pass.Reads(resource);
-        _blurPass = pass.Index;
+        _blurPass = graph.AddPass("motion blur", Blur).ReadsAll(gathered).Reads(depth).Reads(motions).Writes(_gBlurred).Index;
     }
 
-    /// <summary>The glow's and the grading's passes, before the tone pass reads them.</summary>
-    public void BuildGlowAndGrading(RenderGraph graph, ReadOnlySpan<GraphResource> gathered)
+    /// <summary>The glow's and the grading's passes, before the tone pass reads them; the light that glows is one of <paramref name="frameLight"/>.</summary>
+    public void BuildGlowAndGrading(RenderGraph graph, ReadOnlySpan<GraphResource> frameLight)
     {
-        var glow = graph.AddPass("glow", GlowPass).Reads(_gBlurred).Writes(_gGlow[0]).Writes(_gGlow[1]);
-        foreach (var resource in gathered) glow.Reads(resource);
-        _glowPass = glow.Index;
+        _glowPass = graph.AddPass("glow", GlowPass).ReadsAll(frameLight).Writes(_gGlow[0]).Writes(_gGlow[1]).Index;
         _gradingPass = graph.AddPass("grading lookup", Grade).Writes(_gLookup).Index;
         _colorLookupPass = graph.AddPass("colour lookup", MakeColorLookup).Writes(_gColorLookup).Index;
     }
@@ -470,7 +468,7 @@ internal sealed class PostRenderer3D : IDisposable
     /// mixed with the one below it.</summary>
     private void GlowPass(CommandList list)
     {
-        var source = BlurOn ? _blurred : GatheredOf();
+        var source = FrameLightOf();
         for (var level = 0; level < _glowLevels; level++)
         {
             var into = _glow[level & 1];

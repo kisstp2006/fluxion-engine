@@ -4,5 +4,6 @@ texture2d SCREEN_TEXTURE;
 
 vec4 pass_laid(vec4 drawn) {
     vec4 there = sample_level(SCREEN_TEXTURE, SCREEN_UV, 0.0);
-    return vec4(mix(there.rgb, drawn.rgb, drawn.a), there.a);
+    // More than one is a mark of the renderer's, which stays.
+    return vec4(mix(there.rgb, drawn.rgb, drawn.a), there.a < 1.0 ? mix(there.a, 1.0, drawn.a * pass_covers) : there.a);
 }

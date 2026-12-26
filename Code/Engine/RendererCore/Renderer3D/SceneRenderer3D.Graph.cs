@@ -96,6 +96,7 @@ public sealed partial class SceneRenderer3D
         (_width, _height) = (Math.Max(width, 1), Math.Max(height, 1));
         (_outWidth, _outHeight) = (Math.Max(outWidth, 1), Math.Max(outHeight, 1));
         _post.Resize(_width, _height, _outWidth, _outHeight);
+        _cameraPasses.Resize(_width, _height, _outWidth, _outHeight);
         _shadows.Resize(_width, _height);
         _pyramidWidth = Math.Max((_width + 1) / 2, 1);
         _pyramidHeight = Math.Max((_height + 1) / 2, 1);
@@ -221,6 +222,7 @@ public sealed partial class SceneRenderer3D
     private void HoldAs(SceneRenderer3D owner)
     {
         _post.HoldAs(owner._post);
+        _cameraPasses.HoldAs(owner._cameraPasses);
         Hold(_fsrTextures, owner._fsrTextures.AreMade, now: true);
         Hold(_scatteredTextures, owner._scatteredTextures.AreMade, now: true);
         Hold(_customTextures, owner._customTextures.AreMade, now: true);
@@ -246,7 +248,7 @@ public sealed partial class SceneRenderer3D
         {
             ("temporal antialiasing", _gatheredTextures), ("FSR", _fsrTextures), ("subsurface", _scatteredTextures), ("weighted transparency", _weightedTextures),
             ("colour pyramid", _colourTextures), ("custom surfaces", _customTextures),
-        }.Where(effect => effect.Item2.AreMade).Select(effect => effect.Item1).Concat(_post.Held);
+        }.Where(effect => effect.Item2.AreMade).Select(effect => effect.Item1).Concat(_post.Held).Concat(_cameraPasses.Holds ? ["picture passes"] : []);
 
     /// <summary>Local exposure's grid at the picture's size, started over.</summary>
     private void MakeLocalExposure()
@@ -530,7 +532,8 @@ public sealed partial class SceneRenderer3D
         _giColourLevelsPass = graph.AddPass("colour pyramid levels for the GI", ColourLevels).Reads(_gColourPyramid).Index;
         // A probe's face: the light as it is when the sky is on it, copied out for the probes' renderer.
         _probeCopyPass = graph.AddPass("probe capture", list => Capture?.Copy(list, _graph.TextureOf(_gLight))).Reads(_gLight).Index;
-        // Depth of field into the light before it is gathered.
+        // The game's passes that follow the edges of things, and depth of field, into the light before it is gathered.
+        _cameraPasses.BuildOverLight(graph, _gLight, _gDepth, _gPrepass);
         _post.BuildFocus(graph, _gLight, _gDepth);
         // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
         // frame; one of them runs.
@@ -544,18 +547,19 @@ public sealed partial class SceneRenderer3D
         _fsrCoveragePass = graph.AddPass("coverage after FSR", FsrCoverage).Reads(_gHistory[0]).Reads(_gHistory[1]).Writes(_gFsrLight).Index;
         ReadOnlySpan<GraphResource> gathered = [_gLight, _gHistory[0], _gHistory[1], _gFsrLight];
         _post.BuildBlur(graph, gathered, _gDepth, _gPrepass);
-        _histogramPass = graph.AddPass("exposure histogram", Histogram)
-            .Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_post.BlurredResource).Reads(_gExposure).Writes(_gHistogram).Index;
-        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_post.BlurredResource)
-            .Writes(_gLocalCounts).Index;
+        _cameraPasses.BuildOverGathered(graph, [.. gathered, _post.BlurredResource], () => BlurredLight);
+        // Whichever of them the frame's light is (FrameLight).
+        ReadOnlySpan<GraphResource> frameLight = [.. gathered, _post.BlurredResource, .. _cameraPasses.GatheredResources];
+        _histogramPass = graph.AddPass("exposure histogram", Histogram).ReadsAll(frameLight).Reads(_gExposure).Writes(_gHistogram).Index;
+        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).ReadsAll(frameLight).Writes(_gLocalCounts).Index;
         _localBlurPass = graph.AddPass("local exposure blur", LocalBlur).Binds(_gLocalCounts).Writes(_gLocalBlurred).Index;
         _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
-        _post.BuildGlowAndGrading(graph, gathered);
-        _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred)
-            .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Reads(_post.ColorLookupResource)
-            .Reads(_gDepth).Reads(_gExposure).Draws(_post.TonedResource).Index;
-        _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
-            .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Reads(_post.ColorLookupResource).Index;
+        _post.BuildGlowAndGrading(graph, frameLight);
+        ReadOnlySpan<GraphResource> toned = [.. frameLight, _gHistoryToon[0], _gHistoryToon[1], _gLocalBlurred, _post.GlowResource, _post.LookupResource, _post.ColorLookupResource];
+        _tonePass = graph.AddPass("tone", Tone).ReadsAll(toned).Reads(_gDepth).Reads(_gPrepass).Reads(_gExposure)
+            .Draws(_post.TonedResource).Draws(_cameraPasses.FinishedResources[0]).Index;
+        _cameraPasses.BuildOverFinished(graph, _post.TonedResource, DrawPassesOverPicture);
+        _mirrorPass = graph.AddPass("mirror", Mirror).ReadsAll(toned).ReadsAll(_cameraPasses.FinishedResources).Index;
         _post.BuildSmaa(graph, () => _target, MarkShadedIn);
         // Nothing more is done to what a mirror shows: its light is left to be read by whom it is drawn for.
         _mirroredPass = graph.AddPass("mirrored", _ => { }).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Index;

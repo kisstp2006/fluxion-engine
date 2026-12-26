@@ -156,7 +156,7 @@ public sealed partial class SceneRenderer3D
     {
         SizeToEye(eye, now: true);
         if (!_graph.Compiled) _graph.Compile();
-        MakeTone(format);
+        _tone.For(format);
         // The lens's hidden area placed on the eye's picture, and its pipelines.
         _lens.Ready(eye, _width, _height, DepthFormat, format);
     }

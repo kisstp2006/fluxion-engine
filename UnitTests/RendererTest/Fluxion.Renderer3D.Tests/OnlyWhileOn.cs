@@ -23,6 +23,7 @@ static class OnlyWhileOn
         ("glow", (_, environment) => environment.Get<Environment3D>().Value.Glow = true, (_, environment) => environment.Get<Environment3D>().Value.Glow = false),
         ("depth of field", (stage, _) => stage.Camera.Add(new DepthOfField3D { FocusDistance = 1 }), (stage, _) => stage.Camera.Remove<DepthOfField3D>()),
         ("motion blur", (stage, _) => stage.Camera.Add(new MotionBlur3D()), (stage, _) => stage.Camera.Remove<MotionBlur3D>()),
+        ("picture passes", (stage, _) => stage.Camera.Add(PicturePassesOver.Inverting(stage.Resources)), (stage, _) => stage.Camera.Remove<PicturePasses3D>()),
     ];
 
     /// <summary>An effect turned on in a world being drawn has its textures made beside the frames, which go on without it until then, and

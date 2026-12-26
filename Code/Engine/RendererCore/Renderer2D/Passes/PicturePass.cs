@@ -12,19 +12,21 @@ namespace Fluxion.Renderer2D;
 /// <summary>Where in a frame of the 3D world a pass is drawn. Over a 2D world every pass is drawn when the world is.</summary>
 public enum PassPlace : byte
 {
-    /// <summary>Over the light the camera gathered, before it is measured for the exposure, glows and becomes colours.</summary>
-    BeforeTone,
-    /// <summary>Over the finished colours, before their edges are smoothed: a colour there is what the screen shows.</summary>
+    /// <summary>Over the finished colours: a colour there is what the screen shows, as over a 2D world.</summary>
     AfterTone,
-    /// <summary>Over the light as the world is drawn, before it is gathered over frames: for what follows the edges of things by their depth, fog or
-    /// lines, which would flicker later on. It is as large as the world is drawn, which may be smaller than the picture.</summary>
+    /// <summary>Over the light the camera gathered, before it is measured for the exposure, glows and becomes colours: what is drawn brighter than one
+    /// glows, and what darkens the picture is made up for by an exposure that follows the light. The plain colour of a <c>Background3D</c> is no light
+    /// and comes in later: a pass there hides it, but one that reads the picture finds it black.</summary>
+    BeforeTone,
+    /// <summary>The same, over the light as the world is drawn, before it is gathered over frames: for what follows the edges of things by their depth,
+    /// fog or lines, which would flicker later on. It is as large as the world is drawn, which may be smaller than the picture.</summary>
     Light,
 }
 
 /// <summary>A pass over the whole of a camera's picture by a shader of the game's: greyness, old film, water before the lens, lines round things. It
 /// is a file of its own, <c>.matpass</c>, shared by all cameras that name it:
 /// <code>
-/// { "base": "uid://…", "shader": "uid://…", "shader_values": { "greyness": 0.4 }, "at": "after_tone" }
+/// { "base": "uid://…", "shader": "uid://…", "shader_values": { "greyness": 0.4 }, "at": "before_tone" }
 /// </code>
 /// What a file leaves out is as its <c>base</c> has it, another pass's file, and as here where none says. A camera names its passes in a
 /// <see cref="PicturePasses2D"/> or a <c>PicturePasses3D</c>. What a script changes is seen in the next frame.</summary>
@@ -45,7 +47,7 @@ public sealed class PicturePass : FlatMaterial
 public struct WornPass
 {
     public Handle<PicturePass> Pass;
-    /// <summary>How much of it is seen: all at one, none at nought, where it costs nothing.</summary>
+    /// <summary>How much of it is seen: all at one, none at nought, where it takes no time.</summary>
     [Range(0, 1)] public float Strength = 1;
 
     public WornPass() { }

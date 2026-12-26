@@ -52,7 +52,7 @@ public sealed partial class SceneRenderer3D
         var revisions = (Pool.Revision, Materials.WrittenRevision, Materials.PicturesMoved, light);
         // The first frame at a place has none before it to have stood still since.
         var moved = _stillFrames == 0 || Scene.ChangedThisFrame || revisions != _lastRevisions;
-        var coming = _litNext is not null || !ShadesAsAsked || !CustomShadersRun || !Repeatable && CustomShadersImprove || !Repeatable && _lit.Outdone || _resources.Loading.Pending > 0 || _resources.IsReloading || _sky.Settling
+        var coming = _litNext is not null || !ShadesAsAsked || !CustomShadersRun || !Repeatable && CustomShadersImprove || !Repeatable && _lit.Outdone || _resources.Loading.Pending > 0 || _resources.IsReloading || _sky.Settling || _cameraPasses.IsComing
             || Pool.Streaming.Stats.Missing > 0 || Materials.Streaming.Stats is { Missing: > 0 } or { Finer: > 0 }
             || _gi is { Active: true } && _gi.Fields.Pending > 0 || _probes is { CapturingOnce: true };
         _lastRevisions = revisions;
@@ -84,6 +84,8 @@ public sealed partial class SceneRenderer3D
         Tell<Mirror3D>(ref told, world, transforms);
         Tell<Sprite3D>(ref told, world, transforms);
         Tell<Text3D>(ref told, world, transforms);
+        Tell<PicturePasses3D>(ref told, world, transforms);
+        _cameraPasses.Tell(ref told, (float)world.Time.Elapsed);
         return told.ToHashCode();
     }
 

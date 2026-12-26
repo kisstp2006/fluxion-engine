@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Resources;
+using Fluxion.Renderer2D;
 
 namespace Fluxion.Renderer3D;
 
@@ -15,6 +16,8 @@ public static class Resources3D
         Add(new MadeInCode<Material>());
         Add(new MadeInCode<Picture>());
         Add(new MadeInCode<SurfaceShader3D>());
+        Add(new MadeInCode<PicturePass>());
+        Add(new MadeInCode<PassShader>());
         Add(new IesLoader());
         Add(new LightmapLoader());
 

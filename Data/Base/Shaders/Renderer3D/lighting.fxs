@@ -31,7 +31,7 @@ uniform Lighting : 2 {
     vec4 local_exposure;
     // Local exposure's grid: its cells across, down and deep, and the words it is counted in.
     vec4 local_grid;
-    // The picture: the tone curve, the output (0 sRGB, 1 scRGB, 2 HDR10), the paper white in nits, the peak in nits.
+    // The picture: the tone curve, what the tone pass writes (output.fxs), the paper white in nits, the peak in nits.
     vec4 picture_settings;
     // The background (linear) shown where nothing is drawn.
     vec4 background;
@@ -43,7 +43,7 @@ uniform Lighting : 2 {
     // many samples a pixel gathers the light under a surface by (w).
     vec4 clock;
     // The frames in which neither the view nor anything that a reflection shows changed (x); where the depth bins are in the
-    // light tiles' texture, their first row and how many texels a row holds (yz).
+    // light tiles' texture, their first row and how many texels a row holds (yz); and what the output keeps (w, output.fxs).
     vec4 rest;
     // The box decals binned with the lights: how many, the lights texture's row their records begin at, texels a tile
     // in their block of the tiles, and the row their order begins at (decals.fxs).

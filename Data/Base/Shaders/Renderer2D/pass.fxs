@@ -18,7 +18,9 @@ uniform PassFrame {
     // How much of the pass is seen, and the most a colour is.
     float pass_strength;
     float pass_brightest;
-    vec2 pass_unused;
+    // One where the picture's alpha is how much of a pixel is covered, and what the pass draws covers it too.
+    float pass_covers;
+    float pass_unused;
 }
 
 varying vec2 pass_view;

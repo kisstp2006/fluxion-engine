@@ -152,10 +152,10 @@ static class Passes2D
         check(stage.Is(40, 8, 0, 255, 255) && stage.Is(40, 50, 204, 153, 102), $"however many read it: {stage.At(40, 8)} {stage.At(40, 50)}");
         var camera = Seen(stage, inverted, darker);
         camera.Get<PicturePasses2D>().Value.Passes[0].Strength = 0.5f;
-        stage.Service.Renderer!.Passes.Add(new WornPass(inverted));
+        stage.Service.Renderer!.PicturePasses.Add(new WornPass(inverted));
         stage.Show();
         check(stage.Is(8, 8, 191, 191, 191), $"code's come after the camera's: {stage.At(8, 8)}");
-        stage.Service.Renderer!.Passes.Clear();
+        stage.Service.Renderer!.PicturePasses.Clear();
     }
 
     private static void Refused(Stage stage, Said said, Action<bool, string> check)

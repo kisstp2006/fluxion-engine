@@ -15,9 +15,13 @@ public sealed class ViewCamera3D
     /// <summary>Where it stands in the world.</summary>
     public Transform3D Placed = new();
 
-    /// <summary>The camera of the world whose <see cref="Exposure3D"/> the picture has; none, as it starts, is the world's
-    /// current one.</summary>
+    /// <summary>The camera of the world whose <see cref="Exposure3D"/> and <see cref="PicturePasses3D"/> the picture has; none, as it
+    /// starts, is the world's current one.</summary>
     public Entity LooksLike { get; set; }
+
+    /// <summary>Whether the picture has that camera's <see cref="PicturePasses3D"/>, and is not shown as it is without them. On, as it
+    /// starts.</summary>
+    public bool ShowsPasses { get; set; } = true;
 
     /// <summary>What it shows in place of the lit picture, whatever the world's own <see cref="Scene3D.DebugView"/>.</summary>
     public DebugView3D DebugView { get; set; }

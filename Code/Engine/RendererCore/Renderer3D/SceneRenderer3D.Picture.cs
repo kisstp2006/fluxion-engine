@@ -33,26 +33,32 @@ public sealed partial class SceneRenderer3D
     /// <summary>The frame's light as temporal antialiasing gathered it, where it ran, at the picture's size.</summary>
     internal Texture GatheredLight => _fsrOn ? _graph.TextureOf(_gFsrLight) : _temporalOn ? _history[_parity] : _graph.TextureOf(_gLight);
 
-    /// <summary>The frame's light as the metering, the glow and the tone pass read it: motion-blurred where it is.</summary>
-    private Texture FrameLight => _post.BlurOn ? _post.Blurred : GatheredLight;
+    /// <summary>The same motion-blurred, where it is.</summary>
+    private Texture BlurredLight => _post.BlurOn ? _post.Blurred : GatheredLight;
+
+    /// <summary>The frame's light as the metering, the glow and the tone pass read it: with the passes of the game's over it.</summary>
+    private Texture FrameLight => _cameraPasses.OverGathered ? _cameraPasses.Gathered : BlurredLight;
 
     /// <summary>Whether the picture's target holds linear light, which SMAA finds edges in after a square root.</summary>
     private bool LinearTarget() => Toned == Output3D.ScRgb || HoldsLight();
 
     /// <summary>Whether the eight-bit picture is handed linear values: a target that encodes sRGB itself, and an eye's
     /// linear image, which the headset reads as light.</summary>
-    private bool HoldsLight() => ToneOutput() is ToneIntoSrgb or ToneLinear;
+    private bool HoldsLight() => OutputKind() is ToneIntoSrgb or ToneLinear;
 
-    /// <summary>What tone.fxs makes of the picture: the output's kind, or for eight bits the values the target keeps.</summary>
-    private float ToneOutput() => Toned != Output3D.Sdr ? (float)Toned
-        : ToneFormat() is Format.Rgba8UnormSrgb or Format.Bgra8UnormSrgb ? ToneIntoSrgb
+    /// <summary>What the target keeps of the picture (output.fxs): the output's kind, or for eight bits which values.</summary>
+    private float OutputKind() => Toned != Output3D.Sdr ? (float)Toned
+        : OutputFormat() is Format.Rgba8UnormSrgb or Format.Bgra8UnormSrgb ? ToneIntoSrgb
         : _stereo ? ToneLinear : (float)Output3D.Sdr;
+
+    /// <summary>What the tone pass writes: the same, or what passes of the game's go over first.</summary>
+    private float ToneOutput() => _cameraPasses.IsUnfinished ? ToneUnfinished : OutputKind();
 
     /// <summary>The output the frame is toned for: an eye's, like the window's mirror of it, is eight-bit.</summary>
     private Output3D Toned => _stereo ? Output3D.Sdr : Output;
 
-    /// <summary>The format the tone pass writes: the output's, or the target's.</summary>
-    private Format ToneFormat() => Toned switch
+    /// <summary>The format the picture is finished in: the output's, or the target's.</summary>
+    private Format OutputFormat() => Toned switch
     {
         Output3D.ScRgb => Format.Rgba16Float,
         Output3D.Hdr10 => Format.Rgb10A2Unorm,
@@ -164,21 +170,17 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>The picture into the layer's target, or for SMAA into a picture of the target's format that SMAA
-    /// draws into the target: the tone pass's pipeline is made for the format the first time it is drawn into.</summary>
+    /// draws into the target; or into one that passes of the game's bring there. Those that need no picture of their own go over it here.</summary>
     private void Tone(CommandList list)
     {
-        var format = ToneFormat();
-        if (_lensEffects.On) MakeToneLens(format);
-        else MakeTone(format);
-        if (_post.SmaaOn)
+        var goesOn = _cameraPasses.TakesTone;
+        if (goesOn) _cameraPasses.BeginToned(list);
+        else
         {
-            var pass = new PassDesc { ColorCount = 1 };
-            pass.Colors[0] = new ColorAttachment { Texture = _post.TonedFor(format), Load = LoadOp.DontCare };
-            list.BeginPass(pass);
+            list.BeginPass(TargetPass());
+            list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
         }
-        else list.BeginPass(_target.Pass());
-        list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
-        list.SetPipeline(_lensEffects.On ? _toneLens : _tone);
+        list.SetPipeline((_lensEffects.On ? _toneLens : _tone).For(_cameraPasses.IsUnfinished ? LightFormat : OutputFormat()));
         BindTone(list);
         if (_lensEffects.On)
         {
@@ -188,28 +190,21 @@ public sealed partial class SceneRenderer3D
             list.SetTexture(SlotExposure, _exposureState, _point);
         }
         list.Draw(3);
-        if (_lens.On && !_post.SmaaOn) _lens.PaintColour(list, _toneFormat);
-        list.EndPass();
-        if (!_post.SmaaOn) MarkShadedIn(list);
+        if (goesOn)
+        {
+            list.EndPass();
+            return;
+        }
+        _cameraPasses.DrawIntoTarget(list);
+        EndPicture(list);
     }
 
-    /// <summary>The tone pass's pipeline for pictures of <paramref name="format"/>, made where it is not yet.</summary>
-    private void MakeTone(Format format)
+    /// <summary>What draws the shader called <paramref name="name"/> over the whole of a picture, for each format one has.</summary>
+    private PipelineOfEachFormat OverPictures(string name) => new(_device, format =>
     {
-        if (!_tone.IsNone && format == _toneFormat) return;
-        _device.Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
-        _toneFormat = format;
         OutputsMade++;
-    }
-
-    /// <summary>The same for a camera whose lens changes its picture (tone-lens.fxs).</summary>
-    private void MakeToneLens(Format format)
-    {
-        if (!_toneLens.IsNone && format == _toneLensFormat) return;
-        _device.Replace(ref _toneLens, Raster("tone-lens", format, Everything, default, [], depthTarget: false));
-        _toneLensFormat = format;
-        OutputsMade++;
-    }
+        return Raster(name, format, Everything, default, [], depthTarget: false);
+    });
 
     /// <summary>Where the frame's picture is done: for the first eye of two, also as that eye's own end. What the lens
     /// hides is left at the clear colour, painted over the picture by the tone pass, or after SMAA drew it.</summary>
@@ -221,7 +216,7 @@ public sealed partial class SceneRenderer3D
             pass.Colors[0].Load = LoadOp.Keep;
             list.BeginPass(pass);
             list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
-            _lens.PaintColour(list, _toneFormat);
+            _lens.PaintColour(list, OutputFormat());
             list.EndPass();
         }
         list.Timestamp(MarkShaded);
@@ -230,7 +225,7 @@ public sealed partial class SceneRenderer3D
 
     /// <summary>The "mirror" pass: the left eye toned again, into the picture the window shows while a headset shows
     /// the game, of the eye's format and the size the window shows it at, through the tone pass's own pipeline: the
-    /// picture holds what the eye does.</summary>
+    /// picture holds what the eye does. With passes of the game's over the eye's finished picture, that is shown.</summary>
     private void Mirror(CommandList list)
     {
         var size = _device.InfoOf(_mirrorPicture);
@@ -238,11 +233,15 @@ public sealed partial class SceneRenderer3D
         pass.Colors[0] = new ColorAttachment { Texture = _mirrorPicture, Load = LoadOp.DontCare };
         list.BeginPass(pass);
         list.SetViewport(new Viewport(0, 0, size.Width, size.Height));
-        list.SetPipeline(_tone);
-        BindTone(list, mirror: true);
-        list.Draw(3);
+        if (_cameraPasses.IsUnfinished) HandOn(list, size.Format, _linear);
+        else
+        {
+            list.SetPipeline(_tone.For(size.Format));
+            BindTone(list, mirror: true);
+            list.Draw(3);
+        }
         // The window shows what the eye does: black where the lens hides it.
-        if (_lens.On) _lens.PaintColour(list, _toneFormat);
+        if (_lens.On) _lens.PaintColour(list, size.Format);
         list.EndPass();
     }
 

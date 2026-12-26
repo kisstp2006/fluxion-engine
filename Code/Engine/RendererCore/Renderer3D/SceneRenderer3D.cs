@@ -95,9 +95,11 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// as many again to open it: by then the history keeps no trail of the move.</summary>
     private const int StillFramesBeforeOpening = 8;
     private const float StartingEv100 = 10;
-    /// <summary>tone.fxs's eight-bit outputs past <see cref="Output3D"/>'s: linear values into a target that encodes them
+    /// <summary>output.fxs's eight-bit outputs past <see cref="Output3D"/>'s: linear values into a target that encodes them
     /// as sRGB, and linear values kept as they are, in an eye's linear image.</summary>
     private const float ToneIntoSrgb = 3, ToneLinear = 4;
+    /// <summary>What the tone pass writes for passes of the game's to go over: encoded, not quantised, with what is brighter than white.</summary>
+    private const float ToneUnfinished = 5;
     /// <summary>The lighting block's flag past the kinds of light: local exposure is on; a headset's lens hides tiles of
     /// the eye drawn (LensMask3D).</summary>
     private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512, LensFlag = 1024,
@@ -152,7 +154,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale;
     private readonly Pipeline _fsrMotion, _fsrCoverage;
     private readonly Pipeline _boundDecals, _binDecalTiles;
-    private Pipeline _tone, _toneLens, _readTexels, _readVolume;
+    private readonly PipelineOfEachFormat _tone, _toneLens;
+    private Pipeline _readTexels, _readVolume;
     /// <summary>What the lit passes draw with, and what is being made to take its place, if anything is. A headset's second eye
     /// draws with its owner's.</summary>
     private LitPipelines3D _lit = null!;
@@ -204,7 +207,6 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private GpuBuffer _subsurfaceDraws, _subsurfaceTiles;
     private int _profilesRevision = -1;
     private float[] _profileFloats = [];
-    private Format _toneFormat, _toneLensFormat;
     private readonly Sampler _point, _linear, _trilinear;
     private readonly GpuBuffer _uniforms, _counters, _arguments, _histogramCounts;
     private GpuBuffer _localCounts;
@@ -492,8 +494,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         {
             BindFrame = list => { BindView(list); BindLighting(list); },
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
-            GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
+            GatheredOf = () => GatheredLight, FrameLightOf = () => FrameLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
         };
+        (_tone, _toneLens, _pictureOut) = (OverPictures("tone"), OverPictures("tone-lens"), OverPictures("picture-out"));
+        _passPipelines = owner?._passPipelines ?? new PassPipelines(graphics);
+        _cameraPasses = new CameraPasses3D(graphics, resources, _passPipelines, () => (_owner ?? this).PassPictures?.Invoke(), _point, _linear,
+            () => Raster("copy-light", LightFormat, Everything, default, [], depthTarget: false));
         _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, _cutOuts, BindView, BindLighting, QualityPreset3D.Default.ShadowAtlasSize, secondEye ? owner!._shadows : null);
         Use(QualityPreset3D.Default);
         WorkInTurns.MayPause();
@@ -635,7 +641,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
             _cullMeshlets, _emit, _prepass, _prepassMasked, _overdraw, _viewed, _meshPrepass, _meshPrepassMasked,
-            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _toneLens, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
+            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _giColourFirst, _composite, _overlayDepthCopy, _pictureLayer, _mirror,
         ];
@@ -670,6 +676,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _sky.Dispose();
         _fog.Dispose();
         _post.Dispose();
+        _cameraPasses.Dispose();
+        foreach (var each in (ReadOnlySpan<PipelineOfEachFormat>)[_tone, _toneLens, _pictureOut]) each.Dispose();
+        if (_owner is null) _passPipelines.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_linear);
         _device.Destroy(_trilinear);

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The finished picture, once passes of the game's are drawn over it, as what shows it keeps it (output.fxs): the window, a headset's eye, and the
+// window's mirror of one, which reads it smoothly at its own size.
+#include "numbers.fxs"
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+#include "lighting.fxs"
+#include "encoding.fxs"
+#include "output.fxs"
+
+texture2d finished : 0;
+
+// Where on the picture, from its top left (0, 0) to its bottom right (1, 1).
+varying vec2 finished_place;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    finished_place = vec2(corner.x, 1.0 - corner.y);
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    vec3 colour = decoded(sample_level(finished, finished_place, 0.0).rgb);
+    target = vec4(kept_as_output(colour, dither_at(ivec2(frag_coord))), 1.0);
+}

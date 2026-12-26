@@ -329,7 +329,8 @@ public sealed partial class SceneRenderer3D
         CountUnchangedFrames();
         var environment = EnvironmentOf(world);
         var smooths = isPicture && Antialiasing == Antialiasing3D.Smaa;
-        if (smooths) _post.TonedFor(ToneFormat());
+        if (smooths) _post.TonedFor(OutputFormat());
+        PreparePasses(frame);
         WriteLighting(world, environment, frame.Camera, lens);
         var blur = frame.HasOwnCamera && !_stereo && frame.Camera.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
         WorkInTurns.MayPause();
@@ -337,7 +338,7 @@ public sealed partial class SceneRenderer3D
         _lensEffects.Prepare(frame.Effects, _lights, _camera);
         // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.
         frame.Mirrored = FirstEye && Mirroring;
-        if (frame.Mirrored) MakeMirrorPicture(ToneFormat());
+        if (frame.Mirrored) MakeMirrorPicture(OutputFormat());
         var mirror = frame.Mirrored ? _device.InfoOf(_mirrorPicture) : default;
         _post.Prepare(new PostRenderer3D.Frame(lens, frame.Focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, ShowsLight && isPicture, MakesNow,
             _upscaled && _temporalOn, smooths, LinearTarget(), mirror.Width, mirror.Height));
@@ -600,7 +601,7 @@ public sealed partial class SceneRenderer3D
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
             Clock = new Vector4(ClockOf(world), darkest, 1 - brightest, SubsurfaceSamples),
-            Rest = new Vector4(_unchangedFrames, FirstBinRow, TilesWidth, 0),
+            Rest = new Vector4(_unchangedFrames, FirstBinRow, TilesWidth, OutputKind()),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };

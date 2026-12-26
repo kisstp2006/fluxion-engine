@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
+using Fluxion.Renderer2D;
 
 namespace Fluxion.Renderer3D;
 
@@ -39,6 +41,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         application.Resources.AddLoader(new SurfaceShaderLoader(Materials.Shaders));
         application.Resources.AddLoader(new MaterialLoader(Materials, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
+        PicturePassLoader.AddTo(application, () => PassPictures);
         application.MemoryHolders.Add(this);
         SayOfReservedLayers(application.Settings<LayerNames>().Render3D);
         if (application.Graphics is not { } graphics) return;
@@ -82,7 +85,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         _asked = true;
         try
         {
-            _renderer = new SceneRenderer3D(graphics, Resources) { Source = () => _application.State?.World, Presets = Presets };
+            _renderer = new SceneRenderer3D(graphics, Resources) { Source = () => _application.State?.World, Presets = Presets, PassPictures = () => PassPictures };
             _waitsForPresets = !_hasEveryPreset && !_settings.FindsItsPresets(Presets);
             if (!_waitsForPresets) _settings.ApplyTo(_renderer);
             var renderer = _renderer;
@@ -125,6 +128,30 @@ public sealed class Graphics3D : GameService, IMemoryHolder
 
     public Handle<Picture> AddPicture(string name, Picture picture) => Resources.Add(name, picture);
 
+    /// <summary>A <c>.matpass</c> with its shader and pictures, read now, for a camera's <see cref="PicturePasses3D"/>: see <see cref="PicturePass"/>.</summary>
+    public Handle<PicturePass> LoadPass(AssetId id) => Resources.Load<PicturePass>(id);
+
+    public Handle<PicturePass> LoadPass(string path) => Resources.Load<PicturePass>(path);
+
+    /// <summary>A pass made in code, kept under <paramref name="name"/>. A name kept already takes the new one.</summary>
+    public Handle<PicturePass> AddPass(string name, PicturePass pass) => Resources.Add(name, pass);
+
+    /// <summary>A shader made in code, for a pass's <see cref="PicturePass.Shader"/>, kept under <paramref name="name"/>.</summary>
+    public Handle<PassShader> AddPassShader(string name, string text) => Resources.Add(name, PassShader.Read(name, text));
+
+    private Textures2D? _ownPassPictures;
+
+    /// <summary>What the passes' own pictures are kept in: the 2D renderer's textures where the game has one, whose passes are the same.</summary>
+    private Textures2D PassPictures
+    {
+        get
+        {
+            if (_application.Plugins.TryGetService<Graphics2D>(out var flat)) return flat.Textures;
+            if (_ownPassPictures is null) Resources.AddReloader(_ownPassPictures = new Textures2D(_application.Graphics?.Device, _application.Files));
+            return _ownPassPictures;
+        }
+    }
+
     protected override void Start()
     {
         _started = true;
@@ -154,5 +181,8 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         if (!disposing) return;
         _application.MemoryHolders.Remove(this);
         _renderer?.Dispose();
+        if (_ownPassPictures is null) return;
+        Resources.RemoveReloader(_ownPassPictures);
+        _ownPassPictures.Dispose();
     }
 }
