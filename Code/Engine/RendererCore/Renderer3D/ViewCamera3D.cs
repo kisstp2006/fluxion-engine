@@ -23,6 +23,10 @@ public sealed class ViewCamera3D
     /// starts.</summary>
     public bool ShowsPasses { get; set; } = true;
 
+    /// <summary>What stands behind all that is drawn, in place of the world's sky or background, which light the world as before; none, as it
+    /// starts, shows those. A picture of a thing alone: once before black and once before white tells how much of it covers what is behind.</summary>
+    public Core.Graphics.Color? Backdrop { get; set; }
+
     /// <summary>What it shows in place of the lit picture, whatever the world's own <see cref="Scene3D.DebugView"/>.</summary>
     public DebugView3D DebugView { get; set; }
 

@@ -64,7 +64,7 @@ public sealed partial class SceneRenderer3D
     private int LightOf(GameWorld world, Transforms3D transforms, ViewCamera3D through)
     {
         var told = new HashCode();
-        told.Add((through.DebugView, through.Headlamp, through.LooksLike, _outWidth, _outHeight));
+        told.Add((through.DebugView, through.Headlamp, through.LooksLike, through.Backdrop, _outWidth, _outHeight));
         Tell<DirectionalLight3D>(ref told, world, transforms);
         Tell<PointLight3D>(ref told, world, transforms);
         Tell<SpotLight3D>(ref told, world, transforms);

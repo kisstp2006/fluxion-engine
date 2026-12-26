@@ -256,6 +256,23 @@ static class EditorView
         foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudCoverage = 0.8f;
         Drawn(graphics, renderer, world, view, picture, 1);
         check(!renderer.Settled, $"{path}: until its clouds are others");
+        Backdrop(graphics, renderer, world, view, picture, path, check);
+    }
+
+    /// <summary>A colour of the tool's own behind a world with a sky, which goes on lighting it.</summary>
+    private static void Backdrop(GraphicsDevice graphics, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture, GeometryPath3D path, Action<bool, string> check)
+    {
+        (int, int) corner = (4, 4);
+        var before = Drawn(graphics, renderer, world, view, picture);
+        view.Backdrop = new Color(0.2f, 0.6f, 0.4f);
+        Drawn(graphics, renderer, world, view, picture, 1);
+        check(!renderer.Settled, $"{path}: a picture with another backdrop has not settled");
+        var alone = Drawn(graphics, renderer, world, view, picture);
+        Save(alone, "backdrop");
+        check(Pictures.At(alone, Width, corner) == (51, 153, 102), $"{path}: behind all is the tool's own colour, as it was given {Pictures.At(alone, Width, corner)}");
+        check(Near(Middle(alone), Middle(before)), $"{path}: and the sky lights what is before it as it did {Middle(alone)}, {Middle(before)}");
+        view.Backdrop = null;
+        check(Near(Pictures.At(Drawn(graphics, renderer, world, view, picture), Width, corner), Pictures.At(before, Width, corner)), $"{path}: without one the sky is there again");
     }
 
     /// <summary>More pictures than a renderer's table begins with, in a renderer and in one made after it: those

@@ -125,7 +125,7 @@ public sealed partial class SceneRenderer3D
             frame.Camera = through.LooksLike;
             if (!frame.Camera.IsAlive || frame.Camera.World != world) scene.TryFindCamera(out frame.Camera, out _, out _);
         }
-        _background = scene?.Background ?? new Background3D().Color;
+        _background = through?.Backdrop?.Linear ?? scene?.Background ?? new Background3D().Color;
         if (world is null || scene is null || !hasCamera) return false;
         (frame.Graphics, frame.World, frame.Scene) = (graphics, world, scene);
         (frame.Capturing, frame.Through, frame.InMirror, frame.IsMain) = (capturing, through, inMirror, main);
@@ -418,7 +418,7 @@ public sealed partial class SceneRenderer3D
     /// headset's lens hides filled.</summary>
     private void EnablePicturePasses(in FrameAtWork frame)
     {
-        _graph.SetEnabled(_skyDrawPass, _sky.Active && ShowsLight);
+        _graph.SetEnabled(_skyDrawPass, _sky.Active && ShowsLight && frame.Through is not { Backdrop: not null });
         _graph.SetEnabled(_tonePass, frame.IsPicture);
         _graph.SetEnabled(_mirroredPass, frame.InMirror is not null);
         _graph.SetEnabled(_mirrorPass, frame.Mirrored);
