@@ -33,8 +33,9 @@ static class DarkAndBright
     private const float MostTrailing = 0.002f;
     /// <summary>The share of a toon character's own pixels that may be so, held apart from the rest: its own tone curve
     /// draws its darks darker than the world's, where what a move left shows more. The test avatar leaves at most 0.75 %
-    /// on Direct3D 12, 0.82 % on Vulkan, 0.79 % on Direct3D 11 and 0.72 % on WARP, on both GPUs and paths.</summary>
-    private const float MostTrailingOnToon = 0.009f;
+    /// on Direct3D 12, 0.82 % on Vulkan, 0.79 % on Direct3D 11 and 0.72 % on WARP, on both GPUs and paths; the plain figure
+    /// 1.1 % on all in scRGB, where the flashlight's dust before its red coat is a hundredth of white behind.</summary>
+    private const float MostTrailingOnToon = 0.012f;
     /// <summary>The room's inside, in metres, and its walls' colour.</summary>
     private const float RoomWidth = 6, RoomHeight = 3, RoomDepth = 9;
     private static readonly Vector3 WallColour = new(0.6f, 0.58f, 0.55f);
