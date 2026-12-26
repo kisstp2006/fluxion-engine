@@ -13,7 +13,7 @@ namespace Fluxion.Core.Generators;
 /// <summary>What the assets of a project are called in code: <c>art/hero_idle-2.png</c> is <c>Art.HeroIdle2</c> in
 /// <c>GameAssets</c>. A folder is a class. Files that would have one name each have their kind added, <c>HeroPng</c> beside
 /// <c>HeroJson</c>, so a file that comes or goes can give its neighbour another name too.</summary>
-internal static class AssetNames
+internal static class GameAssetNames
 {
     public const string ClassName = "GameAssets";
 

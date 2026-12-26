@@ -266,7 +266,7 @@ static class ImportSettingsTests
         }
     }
 
-    private static List<string> WarningsOf(Action act)
+    internal static List<string> WarningsOf(Action act)
     {
         var log = new Warnings();
         Log.AddWriter(log);

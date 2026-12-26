@@ -24,8 +24,7 @@ public sealed class JsonWithBases : IDisposable
     /// <summary>The first file, then its base, and on to the furthest.</summary>
     public IReadOnlyList<(string Path, JsonDocument Json)> Files => _files;
 
-    /// <summary>What the furthest goes on from where that is an asset of another kind, as a material from a model's: whoever reads
-    /// the files knows what to make of it.</summary>
+    /// <summary>What the furthest goes on from where that is an asset of another kind: whoever reads the files knows what to make of it.</summary>
     public string? Further { get; private set; }
 
     /// <summary>The files the first goes on from by their paths, and one that is not there by its id: what is made of the first is another
@@ -36,10 +35,11 @@ public sealed class JsonWithBases : IDisposable
     public bool Says(string key) => _files.Exists(file => file.Json.RootElement.TryGetProperty(key, out _));
 
     /// <summary>What a file is read as that goes on from others.</summary>
-    /// <param name="IsOne">Whether a base at this path is a file of the same kind; it ends the row otherwise.</param>
+    /// <param name="PathAs">Where the files have the bytes of a base as one of the same kind: at its path, or as <see cref="InnerFiles.PathAs"/>
+    /// says; null for one of another kind, which ends the row.</param>
     /// <param name="Misfit">What keeps a base from being read here, or null.</param>
     /// <param name="IsNeeded">Whether there is nothing to go by without the first file, which then throws where it cannot be read.</param>
-    public readonly record struct Kind(Func<string, bool> IsOne, Func<JsonElement, string?> Misfit, bool IsNeeded = false);
+    public readonly record struct Kind(Func<string, string?> PathAs, Func<JsonElement, string?> Misfit, bool IsNeeded = false);
 
     /// <param name="bytes">The first file's.</param>
     /// <param name="quiet">Says nothing in the log, for who only asks which files there are.</param>
@@ -66,8 +66,9 @@ public sealed class JsonWithBases : IDisposable
             var named = given.ValueKind == JsonValueKind.String ? given.GetString()! : null;
             // By its path as well, as files said it before they said ids.
             var from = named is null ? null : files.Assets.PathOf(named) ?? (named.StartsWith(AssetDatabase.ProjectScheme, StringComparison.Ordinal) ? named : null);
-            if (named is not null) read._madeOf.Add(from ?? named);
-            if (from is not null && !kind.IsOne(from))
+            if (named is not null) read._madeOf.Add(from is null ? named : AssetDatabase.FileOf(from));
+            var at = from is null ? null : kind.PathAs(from);
+            if (from is not null && at is null)
             {
                 read.Further = from;
                 break;
@@ -75,7 +76,7 @@ public sealed class JsonWithBases : IDisposable
             var problem = from is null ? "is no asset of the project"
                 : read._files.Any(file => file.Path == from) ? $"goes round in a circle, {read.WayTo(from)}"
                 : read._files.Count > MostBases ? $"is one more than the {MostBases} a file may go on from"
-                : !files.TryReadBytes(from, out bytes) ? "is not there" : null;
+                : Fetch(files, at!, out bytes);
             if (problem is not null)
             {
                 if (!quiet) Log.Warning($"{path}: its base {from ?? given.GetRawText()} {problem}, and is passed over");
@@ -84,6 +85,20 @@ public sealed class JsonWithBases : IDisposable
             path = from!;
         }
         return read;
+    }
+
+    /// <summary>What keeps a file from being read, or null.</summary>
+    private static string? Fetch(GameFiles files, string path, out byte[] bytes)
+    {
+        try
+        {
+            return files.TryReadBytes(path, out bytes) ? null : "is not there";
+        }
+        catch (IOException problem)
+        {
+            bytes = [];
+            return $"cannot be read ({problem.Message})";
+        }
     }
 
     /// <summary>Reads a whole file as JSON; null, and said in the log, where it is no JSON object.</summary>

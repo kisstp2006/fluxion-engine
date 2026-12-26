@@ -60,7 +60,7 @@ public sealed class PictureFiles
     public Picture Read(string path, PictureUse use, PictureFilter filter = PictureFilter.Project) => _read.Of((_files.Assets.PathOf(path) ?? path, use, filter));
 
     /// <summary>Forgets what was read of a file that changed: who asks next has it read again.</summary>
-    internal void Forget(string path) => _read.Forget(asked => asked.Path == path);
+    internal void Forget(string path) => _read.Forget(asked => AssetDatabase.FileOf(asked.Path) == path);
 
     /// <summary>A picture from a file's bytes, as this or an earlier run made it.</summary>
     private Picture Kept(byte[] bytes, string name, PictureUse use, PictureFilter filter)
@@ -79,7 +79,16 @@ public sealed class PictureFiles
 
     private static PictureSampling SamplingOf(PictureFilter filter, PictureWrap wrap) =>
         (filter == PictureFilter.Nearest ? PictureSampling.Nearest : PictureSampling.Smooth)
-        | (wrap == PictureWrap.Clamp ? PictureSampling.ClampU | PictureSampling.ClampV : PictureSampling.Smooth);
+        | (wrap is PictureWrap.Clamp or PictureWrap.ClampU ? PictureSampling.ClampU : PictureSampling.Smooth)
+        | (wrap is PictureWrap.Clamp or PictureWrap.ClampV ? PictureSampling.ClampV : PictureSampling.Smooth);
+
+    /// <summary>The <c>.import</c> file of a picture that is read as <paramref name="sampling"/> says.</summary>
+    public static byte[] ImportOf(PictureSampling sampling)
+    {
+        var (across, down) = (sampling.HasFlag(PictureSampling.ClampU), sampling.HasFlag(PictureSampling.ClampV));
+        var wrap = across && down ? "clamp" : across ? "clamp_u" : down ? "clamp_v" : "repeat";
+        return System.Text.Encoding.UTF8.GetBytes($$"""{ "filter": "{{(sampling.HasFlag(PictureSampling.Nearest) ? "nearest" : "linear")}}", "wrap": "{{wrap}}" }""");
+    }
 
     /// <summary>What decides, beside its file, how a picture is made: its use alone, as it always was, unless it is made smaller
     /// or not compressed, or its file is of a format that is not the engine's.</summary>
@@ -91,16 +100,21 @@ public sealed class PictureFiles
         return madeAs + PictureFormats.MarkOf(name);
     }
 
-    /// <summary>The name a picture is kept by in a resource manager: its path, and what else it is read as.</summary>
+    /// <summary>The name a picture is kept by in a resource manager: its path, and what else it is read as. One inside a file always says that,
+    /// as the bare name is what the file's own importer keeps it by.</summary>
     public static string NameOf(string path, PictureUse use, PictureFilter filter = PictureFilter.Project) =>
-        use == PictureUse.Colour && filter == PictureFilter.Project ? path : $"{path}{UseMark}{use}{(int)filter}";
+        use == PictureUse.Colour && filter == PictureFilter.Project && !path.Contains(UseMark) ? path : $"{path}{UseMark}{use}{(int)filter}";
 
-    /// <summary>What a name's part after its path says a picture is read as; false for a picture that was not read from a file of
-    /// its own, as a model's.</summary>
-    internal static bool TryParse(string part, out PictureUse use, out PictureFilter filter)
+    /// <summary>A name's path, and what it says a picture is read as; false for a picture that was not read here, as one a model's importer
+    /// made.</summary>
+    internal static bool TryParse(string name, out string path, out PictureUse use, out PictureFilter filter)
     {
-        (use, filter) = (PictureUse.Colour, PictureFilter.Project);
-        return part.Length == 0 || Enum.TryParse(part[..^1], out use) && Enum.TryParse(part[^1..], out filter);
+        (path, use, filter) = (name, PictureUse.Colour, PictureFilter.Project);
+        var mark = name.LastIndexOf(UseMark);
+        if (mark < 0) return true;
+        path = name[..mark];
+        var said = name.AsSpan(mark + 1);
+        return said.Length > 1 && char.IsLetter(said[0]) && Enum.TryParse(said[..^1], out use) && Enum.TryParse(said[^1..], out filter);
     }
 
     /// <summary>A picture from a file's bytes.</summary>
@@ -134,7 +148,9 @@ internal sealed class PictureLoader(PictureFiles pictures) : ResourceLoader<Pict
 {
     public override IReadOnlyList<string> Endings => PictureFormats.Endings;
 
-    public override bool Reloads(string part) => PictureFiles.TryParse(part, out _, out _);
+    public override bool Reloads(string part) => part.Length == 0 || PictureFiles.TryParse(PictureFiles.UseMark + part, out _, out _, out _);
+
+    public override string FileOf(string name) => PictureFiles.TryParse(name, out var path, out _, out _) ? path : name;
 
     public override void Reloading(string path) => pictures.Forget(path);
 
@@ -147,10 +163,7 @@ internal sealed class PictureLoader(PictureFiles pictures) : ResourceLoader<Pict
 
     protected override Picture Decode(byte[] bytes, string path)
     {
-        var split = path.IndexOf(PictureFiles.UseMark);
-        if (split < 0) return pictures.Read(path, PictureUse.Colour);
-        PictureFiles.TryParse(path[(split + 1)..], out var use, out var filter);
-        return pictures.Read(path[..split], use, filter);
+        return PictureFiles.TryParse(path, out var file, out var use, out var filter) ? pictures.Read(file, use, filter) : pictures.Read(path, PictureUse.Colour);
     }
 
     protected override Picture Create(Picture decoded, string path) => decoded;

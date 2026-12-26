@@ -17,7 +17,7 @@ public static class AssetFile
         var fields = DescriptorOf(typeof(T));
         ArgumentNullException.ThrowIfNull(files);
         var read = fields.Create();
-        using var chain = Open(files, path, files.ReadBytes(path), fields);
+        using var chain = Open(files, path, files.ReadBytes(PathAs(files, path, fields)), fields);
         ReadInto(read, chain, fields, reader ?? new AssetFieldsReader());
         return (T)read;
     }
@@ -28,7 +28,17 @@ public static class AssetFile
     public static JsonWithBases Open(GameFiles files, string path, byte[] bytes, AssetFieldsDescriptor fields, bool quiet = false)
     {
         ArgumentNullException.ThrowIfNull(files);
-        return JsonWithBases.Read(files, files.Assets.PathOf(path) ?? path, bytes, new(one => AssetFieldsCatalog.For(one) == fields, static _ => null, IsNeeded: !quiet), quiet);
+        return JsonWithBases.Read(files, files.Assets.PathOf(path) ?? path, bytes, new(one => InnerFiles.PathAs(one, fields.Endings), static _ => null, IsNeeded: !quiet), quiet);
+    }
+
+    /// <summary>Where the files have the bytes of the one at <paramref name="path"/>, which may be of another kind that is read as this
+    /// (<see cref="InnerFiles"/>).</summary>
+    public static string PathAs(GameFiles files, string path, AssetFieldsDescriptor fields)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(fields);
+        var file = files.Assets.PathOf(path) ?? path;
+        return InnerFiles.PathAs(file, fields.Endings) ?? file;
     }
 
     /// <summary>What the files say, into <paramref name="target"/>, which keeps what none of them says.</summary>
@@ -51,7 +61,7 @@ public static class AssetFile
         ArgumentNullException.ThrowIfNull(files);
         if (AssetFieldsCatalog.For(path) is not { } fields || !files.TryReadBytes(path, out var bytes)) return [path];
         using var chain = Open(files, path, bytes, fields, quiet: true);
-        var paths = chain.Files.Select(file => file.Path).DefaultIfEmpty(path);
+        var paths = chain.Files.Select(file => AssetDatabase.FileOf(file.Path)).DefaultIfEmpty(path);
         return [.. chain.Further is { } further ? paths.Append(further) : paths];
     }
 

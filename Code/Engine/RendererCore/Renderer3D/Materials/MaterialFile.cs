@@ -19,8 +19,8 @@ namespace Fluxion.Renderer3D;
 /// </code>
 /// There is a key for each field of <see cref="Material"/>, <see cref="ToonSurface"/> and <see cref="OpenPbrSurface"/>. Colours are linear,
 /// <c>[r, g, b, a]</c> or <c>{ "r": …, "g": …, "b": …, "a": … }</c>. What a file leaves out is as its <c>base</c> has it, another material's
-/// file, and as the class has it where none says; <c>null</c> takes a picture of the base away. A value that cannot be is said in the log, and
-/// costs no other.</summary>
+/// file, a MaterialX document's or a model's (<c>uid://…#material/2</c>), and as the class has it where none says; <c>null</c> takes a picture of
+/// the base away. A value that cannot be is said in the log, and costs no other.</summary>
 public sealed class MaterialFile
 {
     public const string Extension = ".mat3d";
@@ -50,11 +50,19 @@ public sealed class MaterialFile
         });
     }
 
+    /// <summary>The file of a material that was made in code, its pictures by what <paramref name="names"/> calls them. What it gives a shader of its
+    /// own is not in it.</summary>
+    public static byte[] Written(Material material, AssetNames names) => Material.Fields.ChangesOf(material, names, ShadingKey);
+
+    /// <summary>What the material at a path is called: by its file, or by its own name inside one.</summary>
+    private static string NameOf(string path) =>
+        path.IndexOf(AssetDatabase.PartSeparator) is >= 0 and var mark ? path[(mark + 1)..] : Path.GetFileNameWithoutExtension(path);
+
     /// <summary>The material of the file at <paramref name="path"/> and those it goes on from. A picture or a shader that cannot be had is said in
     /// the log and left out.</summary>
     internal static MaterialFile Read(ReadOnlySpan<byte> json, string path, MaterialFiles files)
     {
-        var file = new MaterialFile(Path.GetFileNameWithoutExtension(path));
+        var file = new MaterialFile(NameOf(path));
         using var chain = AssetFile.Open(files.Files, path, json.ToArray(), Material.Fields);
         var named = new NamedAssets(file._material);
         AssetFile.ReadInto(file._material, chain, Material.Fields, named);
@@ -145,8 +153,9 @@ public sealed class MaterialFiles(GameFiles files, PictureFiles pictures)
     public PictureFiles Pictures => pictures;
     public SurfaceShaderFiles Shaders { get; } = new(files);
 
-    /// <summary>The material at <paramref name="path"/>; throws for a file that is not there.</summary>
-    public MaterialFile Read(string path) => Read(files.ReadBytes(path), files.Assets.PathOf(path) ?? path);
+    /// <summary>The material at <paramref name="path"/>: a <c>.mat3d</c> file's, or one inside another, a MaterialX document's or a model's. Throws
+    /// for one that is not there.</summary>
+    public MaterialFile Read(string path) => Read(files.ReadBytes(AssetFile.PathAs(files, path, Material.Fields)), files.Assets.PathOf(path) ?? path);
 
     /// <param name="json">The file's own bytes; those of what it goes on from are read.</param>
     public MaterialFile Read(ReadOnlySpan<byte> json, string path) => MaterialFile.Read(json, path, this);
@@ -155,7 +164,12 @@ public sealed class MaterialFiles(GameFiles files, PictureFiles pictures)
 /// <summary>Reads the material files a scene, a script or a model's import names.</summary>
 internal sealed class MaterialLoader(MaterialFiles materials, ResourceManager resources) : ResourceLoader<Material, MaterialFile>
 {
-    public override bool Reloads(string part) => part.Length == 0;
+    public override IReadOnlyList<string> Endings => [MaterialFile.Extension, MaterialX.Extension];
+
+    /// <summary>A material by its name in a document too; a model's own, <c>material/2</c>, is made with the model.</summary>
+    public override bool Reloads(string part) => !part.Contains('/');
+
+    public override string FileOf(string name) => InnerFiles.PathAs(name, Material.Fields.Endings) ?? name;
 
     public override IReadOnlyList<string> MadeOf(Material resource) => resource.MadeOf;
 

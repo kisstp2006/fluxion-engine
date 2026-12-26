@@ -79,7 +79,7 @@ public static class ModelMeshes3D
     }
 
     /// <summary>A model's material made to be drawn by <paramref name="shading"/> where that is not its own.</summary>
-    internal static void Shade(Material made, ModelMaterial read, ModelShading shading)
+    private static void Shade(Material made, ModelMaterial read, ModelShading shading)
     {
         if (shading == ModelShading.Project) return;
         if (shading == ModelShading.Toon) made.Toon ??= ToonSurface.Of(made);
@@ -187,10 +187,25 @@ public static class ModelMeshes3D
         return colours;
     }
 
+    /// <summary>The materials of a model as the renderer's, drawn by <paramref name="shading"/>, each toon one with the part of a character that it
+    /// is; their pictures are asked of <paramref name="picture"/>.</summary>
+    public static Material[] MaterialsOf(ImportedModel model, ModelShading shading, Func<TextureRef, Handle<Picture>> picture)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(picture);
+        var made = new Material[model.Materials.Count];
+        for (var material = 0; material < made.Length; material++)
+        {
+            made[material] = MaterialOf(model.Materials[material], picture);
+            Shade(made[material], model.Materials[material], shading);
+        }
+        MarkToonParts(model, made);
+        return made;
+    }
+
     /// <summary>A material of the importer's as the renderer's, with every extension the renderer draws. Every picture
     /// is read where the base colour's transform puts it.</summary>
-    public static Material MaterialOf(ImportedModel model, ModelMaterial material, ReadOnlySpan<Handle<Picture>> pictures, ResourceManager resources,
-                                      string pictureName)
+    private static Material MaterialOf(ModelMaterial material, Func<TextureRef, Handle<Picture>> picture)
     {
         ref readonly var pbr = ref material.Pbr;
         var extensions = pbr.Extensions;
@@ -198,69 +213,69 @@ public static class ModelMeshes3D
         var has = (MaterialExtensions extension) => (extensions & extension) != 0;
         return new Material
         {
-            Name = material.Name, Color = pbr.BaseColor, Picture = PictureFor(pbr.BaseColorTexture, pictures, resources, pictureName),
+            Name = material.Name, Color = pbr.BaseColor, Picture = picture(pbr.BaseColorTexture),
             AlphaMode = pbr.AlphaMode switch { AlphaMode.Mask => AlphaMode3D.Mask, AlphaMode.Blend => AlphaMode3D.Blend, _ => AlphaMode3D.Opaque },
             AlphaCutoff = pbr.AlphaCutoff, DoubleSided = pbr.DoubleSided != 0, Unlit = has(MaterialExtensions.Unlit) && !material.HasMtoon,
             Metallic = pbr.Metallic, Roughness = pbr.Roughness,
-            MetalRoughPicture = PictureFor(pbr.MetallicRoughnessTexture, pictures, resources, pictureName),
-            NormalPicture = PictureFor(pbr.NormalTexture, pictures, resources, pictureName), NormalScale = pbr.NormalScale,
-            OcclusionPicture = PictureFor(pbr.OcclusionTexture, pictures, resources, pictureName), OcclusionStrength = pbr.OcclusionStrength,
+            MetalRoughPicture = picture(pbr.MetallicRoughnessTexture),
+            NormalPicture = picture(pbr.NormalTexture), NormalScale = pbr.NormalScale,
+            OcclusionPicture = picture(pbr.OcclusionTexture), OcclusionStrength = pbr.OcclusionStrength,
             // Import reads a missing KHR_materials_emissive_strength as one, so a strength of nought turns the emission off.
-            Emission = pbr.Emissive * pbr.EmissiveStrength,
-            EmissionPicture = PictureFor(pbr.EmissiveTexture, pictures, resources, pictureName),
+            EmissionColor = pbr.Emissive, EmissionLuminance = pbr.EmissiveStrength,
+            EmissionPicture = picture(pbr.EmissiveTexture),
             Ior = pbr.Ior > 0 ? pbr.Ior : UsualIor,
             Specular = has(MaterialExtensions.Specular) ? pbr.Specular : 1,
             SpecularColor = has(MaterialExtensions.Specular) ? pbr.SpecularColor : Vector3.One,
-            SpecularPicture = PictureFor(pbr.SpecularTexture, pictures, resources, pictureName),
-            SpecularColorPicture = PictureFor(pbr.SpecularColorTexture, pictures, resources, pictureName),
+            SpecularPicture = picture(pbr.SpecularTexture),
+            SpecularColorPicture = picture(pbr.SpecularColorTexture),
             Clearcoat = has(MaterialExtensions.Clearcoat) ? pbr.Clearcoat : 0, ClearcoatRoughness = pbr.ClearcoatRoughness,
-            ClearcoatPicture = PictureFor(pbr.ClearcoatTexture, pictures, resources, pictureName),
-            ClearcoatRoughnessPicture = PictureFor(pbr.ClearcoatRoughnessTexture, pictures, resources, pictureName),
-            ClearcoatNormalPicture = PictureFor(pbr.ClearcoatNormalTexture, pictures, resources, pictureName),
+            ClearcoatPicture = picture(pbr.ClearcoatTexture),
+            ClearcoatRoughnessPicture = picture(pbr.ClearcoatRoughnessTexture),
+            ClearcoatNormalPicture = picture(pbr.ClearcoatNormalTexture),
             SheenColor = has(MaterialExtensions.Sheen) ? pbr.SheenColor : Vector3.Zero, SheenRoughness = pbr.SheenRoughness,
-            SheenColorPicture = PictureFor(pbr.SheenColorTexture, pictures, resources, pictureName),
-            SheenRoughnessPicture = PictureFor(pbr.SheenRoughnessTexture, pictures, resources, pictureName),
+            SheenColorPicture = picture(pbr.SheenColorTexture),
+            SheenRoughnessPicture = picture(pbr.SheenRoughnessTexture),
             Transmission = has(MaterialExtensions.Transmission) ? pbr.Transmission : 0,
-            TransmissionPicture = PictureFor(pbr.TransmissionTexture, pictures, resources, pictureName),
-            Thickness = has(MaterialExtensions.Volume) ? pbr.Thickness : 0, ThicknessPicture = PictureFor(pbr.ThicknessTexture, pictures, resources, pictureName),
+            TransmissionPicture = picture(pbr.TransmissionTexture),
+            Thickness = has(MaterialExtensions.Volume) ? pbr.Thickness : 0, ThicknessPicture = picture(pbr.ThicknessTexture),
             AttenuationColor = has(MaterialExtensions.Volume) ? pbr.AttenuationColor : Vector3.One, AttenuationDistance = pbr.AttenuationDistance,
             Iridescence = has(MaterialExtensions.Iridescence) ? pbr.Iridescence : 0, IridescenceIor = pbr.IridescenceIor > 0 ? pbr.IridescenceIor : UsualFilmIor,
             IridescenceThicknessMinimum = pbr.IridescenceThicknessMin, IridescenceThicknessMaximum = pbr.IridescenceThicknessMax,
-            IridescencePicture = PictureFor(pbr.IridescenceTexture, pictures, resources, pictureName),
-            IridescenceThicknessPicture = PictureFor(pbr.IridescenceThicknessTexture, pictures, resources, pictureName),
+            IridescencePicture = picture(pbr.IridescenceTexture),
+            IridescenceThicknessPicture = picture(pbr.IridescenceThicknessTexture),
             Anisotropy = has(MaterialExtensions.Anisotropy) ? pbr.Anisotropy : 0, AnisotropyRotation = pbr.AnisotropyRotation,
-            AnisotropyPicture = PictureFor(pbr.AnisotropyTexture, pictures, resources, pictureName),
+            AnisotropyPicture = picture(pbr.AnisotropyTexture),
             Dispersion = has(MaterialExtensions.Dispersion) ? pbr.Dispersion : 0,
             PictureOffset = placing.IsNone ? Vector2.Zero : placing.Offset,
             PictureScale = placing.IsNone || placing.Scale == Vector2.Zero ? Vector2.One : placing.Scale,
             PictureRotation = placing.IsNone ? 0 : placing.Rotation,
-            Toon = material.HasMtoon ? ToonOf(material.Mtoon, pictures, resources, pictureName) : null,
+            Toon = material.HasMtoon ? ToonOf(material.Mtoon, picture) : null,
         };
     }
 
     /// <summary>An avatar's MToon as the toon model draws it; a 0.x's numbers the importer has made a 1.0's.</summary>
-    private static ToonSurface ToonOf(in MtoonMaterial toon, ReadOnlySpan<Handle<Picture>> pictures, ResourceManager resources, string pictureName) => new()
+    private static ToonSurface ToonOf(in MtoonMaterial toon, Func<TextureRef, Handle<Picture>> picture) => new()
     {
-        ShadeColor = toon.ShadeColor, ShadeMultiplyPicture = PictureFor(toon.ShadeMultiplyTexture, pictures, resources, pictureName),
-        ShadingShift = toon.ShadingShift, ShadingShiftPicture = PictureFor(toon.ShadingShiftTexture, pictures, resources, pictureName),
+        ShadeColor = toon.ShadeColor, ShadeMultiplyPicture = picture(toon.ShadeMultiplyTexture),
+        ShadingShift = toon.ShadingShift, ShadingShiftPicture = picture(toon.ShadingShiftTexture),
         ShadingShiftPictureScale = toon.ShadingShiftTextureScale, ShadingToony = toon.ShadingToony, GiEqualization = toon.GiEqualization,
-        MatcapColor = toon.MatcapColor, MatcapPicture = PictureFor(toon.MatcapTexture, pictures, resources, pictureName),
+        MatcapColor = toon.MatcapColor, MatcapPicture = picture(toon.MatcapTexture),
         ParametricRimColor = toon.RimColor, ParametricRimFresnelPower = toon.RimFresnelPower, ParametricRimLift = toon.RimLift,
-        RimLightingMix = toon.RimLightingMix, RimMultiplyPicture = PictureFor(toon.RimMultiplyTexture, pictures, resources, pictureName),
+        RimLightingMix = toon.RimLightingMix, RimMultiplyPicture = picture(toon.RimMultiplyTexture),
         OutlineWidthMode = toon.OutlineMode switch { OutlineMode.World => OutlineWidth3D.World, OutlineMode.Screen => OutlineWidth3D.Screen, _ => OutlineWidth3D.None },
-        OutlineWidth = toon.OutlineWidth, OutlineWidthPicture = PictureFor(toon.OutlineWidthTexture, pictures, resources, pictureName),
+        OutlineWidth = toon.OutlineWidth, OutlineWidthPicture = picture(toon.OutlineWidthTexture),
         OutlineColor = toon.OutlineColor, OutlineLightingMix = toon.OutlineLightingMix,
-        UvAnimationMaskPicture = PictureFor(toon.UvAnimationMaskTexture, pictures, resources, pictureName),
+        UvAnimationMaskPicture = picture(toon.UvAnimationMaskTexture),
         UvAnimationScrollXSpeed = toon.UvScroll.X, UvAnimationScrollYSpeed = toon.UvScroll.Y, UvAnimationRotationSpeed = toon.UvRotation,
     };
 
     /// <summary>The toon part of each toon material, from the first surface that draws it with one.</summary>
-    internal static void MarkToonParts(ImportedModel model, Material?[] materials)
+    private static void MarkToonParts(ImportedModel model, Material[] materials)
     {
         foreach (var mesh in model.Meshes)
             foreach (var surface in mesh.Surfaces)
                 if (surface.ToonPart != ToonPart.None && surface.Material >= 0 && surface.Material < materials.Length
-                    && materials[surface.Material]?.Toon is { Part: ToonPart3D.Body } toon)
+                    && materials[surface.Material].Toon is { Part: ToonPart3D.Body } toon)
                     toon.Part = surface.ToonPart switch
                     {
                         ToonPart.Face => ToonPart3D.Face, ToonPart.FaceDetail => ToonPart3D.FaceDetail, ToonPart.Hair => ToonPart3D.Hair, _ => ToonPart3D.Body,
@@ -269,7 +284,7 @@ public static class ModelMeshes3D
 
     /// <summary>A texture's picture as the material reads it; a picture sampled otherwise than as it was first kept is
     /// kept again, sharing its levels.</summary>
-    private static Handle<Picture> PictureFor(in TextureRef texture, ReadOnlySpan<Handle<Picture>> pictures, ResourceManager resources, string pictureName)
+    internal static Handle<Picture> PictureFor(TextureRef texture, ReadOnlySpan<Handle<Picture>> pictures, ResourceManager resources, string pictureName)
     {
         if (texture.IsNone || texture.Image >= pictures.Length || pictures[texture.Image].IsNone) return default;
         var sampling = SamplingOf(texture.Sampler);
@@ -281,7 +296,8 @@ public static class ModelMeshes3D
         return picture;
     }
 
-    private static PictureSampling SamplingOf(SamplerFlags flags)
+    /// <summary>How a model has a picture read.</summary>
+    public static PictureSampling SamplingOf(SamplerFlags flags)
     {
         var sampling = PictureSampling.Smooth;
         if ((flags & SamplerFlags.MagNearest) != 0) sampling |= PictureSampling.Nearest;
@@ -371,17 +387,10 @@ public sealed class ModelDrawing3D
         var pictures = new Handle<Picture>[_pictures.Length];
         for (var image = 0; image < pictures.Length; image++)
             pictures[image] = _pictures[image] is { } picture ? resources.Add(_names[image] ?? $"{prefix}image/{image}", picture) : default;
-        var made = new Material?[model.Materials.Count];
-        for (var material = 0; material < made.Length; material++)
-        {
-            var one = ModelMeshes3D.MaterialOf(model, model.Materials[material], pictures, resources, $"{prefix}image");
-            ModelMeshes3D.Shade(one, model.Materials[material], _shading);
-            made[material] = one;
-        }
-        ModelMeshes3D.MarkToonParts(model, made);
+        var made = ModelMeshes3D.MaterialsOf(model, _shading, texture => ModelMeshes3D.PictureFor(texture, pictures, resources, $"{prefix}image"));
         var materials = new Handle<Material>[made.Length];
         for (var material = 0; material < materials.Length; material++)
-            materials[material] = material < given.Length && !given[material].IsNone ? given[material] : resources.Add($"{prefix}material/{material}", made[material]!);
+            materials[material] = material < given.Length && !given[material].IsNone ? given[material] : resources.Add($"{prefix}material/{material}", made[material]);
         var meshes = new Handle<Mesh3D>[_meshes.Length];
         for (var mesh = 0; mesh < meshes.Length; mesh++)
         {

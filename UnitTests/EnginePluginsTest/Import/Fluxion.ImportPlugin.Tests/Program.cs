@@ -374,6 +374,7 @@ AssetId animationsId;
 }
 
 ImportSettingsTests.Run(folder, Check);
+InsideModelsTests.Run(folder, Check);
 Directory.Delete(folder, recursive: true);
 {
     // However they are added: an animation's word on a sprite's frame is the last.

@@ -183,7 +183,9 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         if (_sceneKinds.Count > 0 && Scenes.SceneComponents.Find(component) is { } known)
             foreach (var field in known.Fields)
                 if (_sceneKinds.TryGetValue(field.Type, out var ahead) && EndingsOf(field.Type).Contains(Path.GetExtension(key), StringComparer.OrdinalIgnoreCase)) return ahead(key);
-        return _kinds.TryGetValue(Path.GetExtension(key), out var load) ? load(key) : null;
+        // One inside a file is of the kind it is read as; what is made of a whole file comes with it.
+        var ending = _wholes.ContainsKey(Path.GetExtension(AssetDatabase.FileOf(key))) ? Path.GetExtension(key) : InnerFiles.EndingAt(key);
+        return ending is not null && _kinds.TryGetValue(ending, out var load) ? load(key) : null;
     }
 
     /// <summary>Every resource of the type that is here, for what looks over all of them, as a count of the memory.</summary>
@@ -212,8 +214,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         for (var slot = 0; slot < store.Slots; slot++)
         {
             if (store.At(slot) is not { Resource: { } resource, Path: var path }) continue;
-            var part = path.IndexOf(AssetDatabase.PartSeparator);
-            if (files.Contains(part < 0 ? path : path[..part])) yield return resource;
+            if (files.Contains(AssetDatabase.FileOf(path))) yield return resource;
         }
     }
 
@@ -250,8 +251,14 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     }
 
     /// <summary>The asset a key is: by its file, or by the id it names when no file has that id here.</summary>
-    private AssetId IdOfKey(string key) =>
-        _files.Assets.TryFindId(key, out var id) || AssetId.TryParse(key, out id) ? id : AssetId.None;
+    private AssetId IdOfKey(string key)
+    {
+        if (_files.Assets.TryFindId(key, out var id) || AssetId.TryParse(key, out id)) return id;
+        // What is read out of a file as an asset of its own has an id before it was ever read.
+        var file = AssetDatabase.FileOf(key);
+        return file.Length < key.Length && InnerFiles.EndingAt(key) is { } ending && AssetFieldsCatalog.For(ending) is not null && _files.Assets.TryFindId(file, out var owner)
+            ? _files.Assets.AddPart(owner, key[(file.Length + 1)..]) : AssetId.None;
+    }
 
     public Handle<T> Load<T>(AssetId id) where T : class => Load<T>(id.ToString());
 
@@ -321,13 +328,21 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         var path = store.At(slot).Path;
         try
         {
-            var decoded = store.Loader.DecodeFile(_files.ReadBytes(path), path);
+            var decoded = store.Loader.DecodeFile(_files.ReadBytes(FileOf(store.Loader, path)), path);
             store.Made(slot, store.Loader.CreateFrom(decoded, path));
         }
         catch (Exception failure)
         {
             store.Fail(slot, failure.Message);
         }
+    }
+
+    /// <summary>The file a resource is read from: a part that its loader does not know is a file only where something finds it inside
+    /// (<see cref="InnerFiles"/>).</summary>
+    private static string FileOf<T>(ResourceLoader<T> loader, string key) where T : class
+    {
+        var split = key.IndexOf(AssetDatabase.PartSeparator);
+        return loader.Reloads(split < 0 ? "" : key[(split + 1)..]) ? loader.FileOf(key) : key;
     }
 
     /// <summary>A resource made in code rather than read from a file, kept under <paramref name="name"/> as a file's
@@ -648,7 +663,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             if (Interlocked.Exchange(ref _begun, 1) != 0) return;
             try
             {
-                _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(path), path);
+                _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(FileOf(store.Loader, path)), path);
             }
             catch (Exception failure)
             {

@@ -244,7 +244,7 @@ public sealed partial class Textures2D : IDisposable
     /// <summary>How a picture is read where who loads it does not say.</summary>
     private (TextureFilter Filter, TextureWrap Wrap) UsualOf(PictureImport import) =>
         (import.Filter switch { PictureFilter.Linear => TextureFilter.Linear, PictureFilter.Nearest => TextureFilter.Nearest, _ => DefaultFilter },
-         import.Wrap switch { PictureWrap.Repeat => TextureWrap.Repeat, PictureWrap.Mirror => TextureWrap.Mirror, _ => TextureWrap.Clamp });
+         import.Wrap switch { PictureWrap.Repeat or PictureWrap.ClampU or PictureWrap.ClampV => TextureWrap.Repeat, PictureWrap.Mirror => TextureWrap.Mirror, _ => TextureWrap.Clamp });
 
     /// <summary>The texture a scene names. One that cannot be had is said once, is drawn as the white texel, and keeps
     /// its name for the scene to be saved with.</summary>

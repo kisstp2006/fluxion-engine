@@ -20,6 +20,10 @@ public abstract class ResourceLoader<T> where T : class
     /// resources nothing holds but by their handles says so.</summary>
     public virtual bool Reloads(string part) => false;
 
+    /// <summary>The file whose bytes the resource named <paramref name="name"/> is made of, where the name has a part that
+    /// <see cref="Reloads"/> knows, or none.</summary>
+    public virtual string FileOf(string name) => Assets.AssetDatabase.FileOf(name);
+
     /// <summary>On the game's thread, before the file at <paramref name="path"/> is read again: forgets what was kept of it.</summary>
     public virtual void Reloading(string path) { }
 

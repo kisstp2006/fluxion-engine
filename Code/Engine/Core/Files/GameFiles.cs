@@ -12,6 +12,8 @@ namespace Fluxion.Core.Files;
 /// <item><c>program://</c>, beside the running program: what a launcher put there, only read;</item>
 /// <item><c>uid://</c>, an asset by its id, wherever its file is now.</item>
 /// </list>
+/// What is inside a file is read by its path, a <c>#</c> and its name, where something knows such files (<see cref="InnerFiles"/>):
+/// <c>res://robot.glb#image/1</c>.
 /// Any other path is the system's own. Which source answers a name is the mount table's business, so a shipped game,
 /// a patched one and one being worked on read with the same calls. Any thread may call it: the mount table is used by
 /// one at a time.
@@ -39,6 +41,7 @@ public sealed class GameFiles : IDisposable
     private bool _userMounted;
     /// <summary>What is read in the place of the files on the disk, by their <c>res://</c> paths.</summary>
     private readonly Dictionary<string, byte[]> _laid = new(StringComparer.Ordinal);
+    private readonly OpenedFiles _opened;
 
     /// <summary>The project at <paramref name="projectRoot"/>, the player's files under <paramref name="userRoot"/>,
     /// and the program's folder, the running program's own when none is given. The project is written to only when
@@ -50,6 +53,7 @@ public sealed class GameFiles : IDisposable
         UserRoot = Path.GetFullPath(userRoot);
         ProgramRoot = Path.GetFullPath(programRoot ?? AppContext.BaseDirectory);
         Assets = new AssetDatabase(ProjectRoot, overlayRoot);
+        _opened = new OpenedFiles(this);
         try
         {
             _files.MountDirectory(ProjectMount, ProjectRoot, projectWritable);
@@ -59,6 +63,7 @@ public sealed class GameFiles : IDisposable
         }
         catch
         {
+            _opened.Dispose();
             _files.Dispose();
             throw;
         }
@@ -133,14 +138,19 @@ public sealed class GameFiles : IDisposable
     /// is read again by <see cref="Resources.ResourceManager.Reload"/>.</summary>
     public void Lay(string path, byte[]? bytes)
     {
+        var file = Assets.PathOf(path) ?? path;
+        if (!file.StartsWith(ProjectScheme, StringComparison.Ordinal)) throw new ArgumentException($"{path} is no file of the project", nameof(path));
         lock (_guard)
         {
-            var file = Assets.PathOf(path) ?? path;
-            if (!file.StartsWith(ProjectScheme, StringComparison.Ordinal)) throw new ArgumentException($"{path} is no file of the project", nameof(path));
             if (bytes is null) _laid.Remove(file);
             else _laid[file] = [.. bytes];
         }
+        ForgetInside(file);
     }
+
+    /// <summary>Has what is inside the file at <paramref name="path"/> looked for anew, as the file changed, or how it is brought in.</summary>
+    internal void ForgetInside(string path) =>
+        _opened.Forget(path.EndsWith(ImportFile.Extension, StringComparison.OrdinalIgnoreCase) ? path[..^ImportFile.Extension.Length] : path);
 
     private bool IsLaid(string path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out byte[]? bytes)
     {
@@ -157,6 +167,14 @@ public sealed class GameFiles : IDisposable
 
     /// <summary>The whole file; false when there is none.</summary>
     public bool TryReadBytes(string path, out byte[] bytes)
+    {
+        if (TryReadFile(path, out bytes)) return true;
+        if (!path.Contains(AssetDatabase.PartSeparator) || _opened.Read(Assets.PathOf(path) ?? path) is not { } found) return false;
+        bytes = found;
+        return true;
+    }
+
+    private bool TryReadFile(string path, out byte[] bytes)
     {
         string? inside;
         bool system;
@@ -258,6 +276,7 @@ public sealed class GameFiles : IDisposable
 
     public void Dispose()
     {
+        _opened.Dispose();
         lock (_guard) _files.Dispose();
     }
 }

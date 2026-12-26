@@ -78,8 +78,8 @@ public interface IReadsOwnKeys
     /// <returns>False for a key that it does not know either.</returns>
     bool TryRead(string key, JsonElement value, string path, AssetFieldsReader reader);
 
-    /// <summary>Writes those that an editor asks the usual values of.</summary>
-    void WriteOwn(Utf8JsonWriter writer) { }
+    /// <summary>Writes those that an editor asks the usual values of, their assets by what <paramref name="names"/> calls them.</summary>
+    void WriteOwn(Utf8JsonWriter writer, AssetNames names) { }
 
     /// <summary>Takes over what another of the same class has of them.</summary>
     void CopyOwn(object from) { }
@@ -129,7 +129,7 @@ public class AssetFieldsReader
 
 /// <summary>An <see cref="AssetFieldsAttribute"/> class as the generator wrote it down.</summary>
 public sealed class AssetFieldsDescriptor(Type type, string kind, string[] endings, string? plugin, FieldHints hints, IReadOnlyList<AssetField> fields,
-    Func<object> create, Action<object, JsonElement, AssetFieldsReader> read, Action<object, Utf8JsonWriter> write, Action<object, object> copy)
+    Func<object> create, Action<object, JsonElement, AssetFieldsReader> read, Action<object, Utf8JsonWriter, AssetNames> write, Action<object, object> copy)
 {
     public Type Type { get; } = type;
     public string Kind { get; } = kind;
@@ -159,16 +159,43 @@ public sealed class AssetFieldsDescriptor(Type type, string kind, string[] endin
     public void Copy(object from, object to) => copy(from, to);
 
     /// <summary>Every key as a JSON object: of a new one (<see cref="Create"/>), what each is where no file says.</summary>
-    public string TextOf(object target)
+    /// <param name="names">What its assets are called; each is <c>null</c> without.</param>
+    public string TextOf(object target, AssetNames? names = null) => Encoding.UTF8.GetString(Written(writer =>
+    {
+        writer.WriteStartObject();
+        write(target, writer, names ?? new AssetNames());
+        writer.WriteEndObject();
+    }));
+
+    /// <summary>The file that <paramref name="target"/> would be read from, its assets by what <paramref name="names"/> calls them: it says only
+    /// what is otherwise than in a new one, and <paramref name="always"/>, the keys that are said in any case.</summary>
+    public byte[] ChangesOf(object target, AssetNames names, params string[] always)
+    {
+        using var said = JsonDocument.Parse(TextOf(target, names));
+        using var usual = JsonDocument.Parse(TextOf(create()));
+        return Written(writer => WriteChanges(writer, said.RootElement, usual.RootElement, always));
+    }
+
+    private static void WriteChanges(Utf8JsonWriter writer, JsonElement said, JsonElement usual, string[] always)
+    {
+        writer.WriteStartObject();
+        foreach (var key in said.EnumerateObject())
+        {
+            if (!usual.TryGetProperty(key.Name, out var before)) before = default;
+            else if (JsonElement.DeepEquals(key.Value, before) && !always.Contains(key.Name)) continue;
+            writer.WritePropertyName(key.Name);
+            // A group says those of its keys that differ.
+            if (key.Value.ValueKind == JsonValueKind.Object && before.ValueKind == JsonValueKind.Object) WriteChanges(writer, key.Value, before, []);
+            else key.Value.WriteTo(writer);
+        }
+        writer.WriteEndObject();
+    }
+
+    private static byte[] Written(Action<Utf8JsonWriter> write)
     {
         var text = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(text))
-        {
-            writer.WriteStartObject();
-            write(target, writer);
-            writer.WriteEndObject();
-        }
-        return Encoding.UTF8.GetString(text.WrittenSpan);
+        using (var writer = new Utf8JsonWriter(text)) write(writer);
+        return text.WrittenSpan.ToArray();
     }
 }
 

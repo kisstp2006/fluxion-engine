@@ -41,6 +41,10 @@ public enum PictureWrap : byte
     Repeat,
     /// <summary>Itself mirrored, in 2D; in 3D itself again.</summary>
     Mirror,
+    /// <summary>In 3D its edge to the left and the right, and itself again above and below. In 2D itself again.</summary>
+    ClampU,
+    /// <summary>In 3D its edge above and below, and itself again to the left and the right. In 2D itself again.</summary>
+    ClampV,
 }
 
 public enum PictureCompression : byte

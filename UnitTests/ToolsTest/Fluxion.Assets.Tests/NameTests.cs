@@ -18,7 +18,7 @@ static class NameTests
 
     private static void Rule()
     {
-        var names = AssetNames.Of(["art/hero.png", "art/hero.json", "art/hero_idle-2.png", "art/3d.txt", "art/art.png", "art.png", "door/door/a.glb", "a-b/one.png", "a_b/two.png", "x/a.b.png", "x/a_b.png", "x/ab.png", "x/a/1.png", "é/ő.png"]);
+        var names = GameAssetNames.Of(["art/hero.png", "art/hero.json", "art/hero_idle-2.png", "art/3d.txt", "art/art.png", "art.png", "door/door/a.glb", "a-b/one.png", "a_b/two.png", "x/a.b.png", "x/a_b.png", "x/ab.png", "x/a/1.png", "é/ő.png"]);
         Expect.Same(names.OrderBy(name => name.Key, StringComparer.Ordinal).Select(name => $"{name.Key} {name.Value}"),
         [
             "a-b/one.png AB.One", "a_b/two.png AB.Two", "art.png ArtPng", "art/3d.txt Art._3d", "art/art.png Art.ArtPng", "art/hero.json Art.HeroJson", "art/hero.png Art.HeroPng",

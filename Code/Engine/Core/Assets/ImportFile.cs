@@ -72,7 +72,7 @@ public static class ImportFile
     {
         ArgumentNullException.ThrowIfNull(files);
         var path = (files.Assets.PathOf(asset) ?? asset) + Extension;
-        return files.TryReadBytes(path, out var bytes) ? JsonWithBases.Read(files, path, bytes, new(static _ => true, MisfitFor), quiet) : null;
+        return files.TryReadBytes(path, out var bytes) ? JsonWithBases.Read(files, path, bytes, new(static path => path, MisfitFor), quiet) : null;
 
         string? MisfitFor(JsonElement preset) =>
             kind is not null && preset.TryGetProperty(ForKey, out var named) && named.ValueKind == JsonValueKind.String && named.GetString() is { } other && other != kind

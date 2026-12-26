@@ -16,6 +16,8 @@ public sealed partial class ResourceManager
         public readonly string Path = path;
         public int Left;
         public bool WasTaken;
+        /// <summary>Why something of it could not be made again, as it was last said: many are made of one file.</summary>
+        public string? Problem;
     }
 
     /// <summary>One piece of work on its way: read, then taken.</summary>
@@ -84,6 +86,7 @@ public sealed partial class ResourceManager
             if (key.EndsWith(ImportFile.PresetExtension, StringComparison.OrdinalIgnoreCase)) presets.Add(key);
             else files.Add(key.EndsWith(ImportFile.Extension, StringComparison.OrdinalIgnoreCase) ? key[..^ImportFile.Extension.Length] : key);
         }
+        foreach (var file in files) _files.ForgetInside(file);
         FollowMadeOf(files);
         foreach (var file in files) ReloadFile(file);
         if (presets.Count > 0) FollowPresets(presets, files);
@@ -176,6 +179,8 @@ public sealed partial class ResourceManager
                 reloading.Error = failure.Message;
             }
         reloading.Work.LetGo();
+        if (reloading.File.Problem == reloading.Error) return true;
+        reloading.File.Problem = reloading.Error;
         Log.Warning($"{reloading.File.Path} cannot be read again ({reloading.Error}): what was read of it before stays");
         return true;
     }
@@ -201,7 +206,7 @@ public sealed partial class ResourceManager
                 ref var entry = ref _entries[slot];
                 if (entry.State == ResourceState.None || !IsOf(entry.Path, path, out var part) || !Loader.Reloads(part)) continue;
                 Loader.Reloading(path);
-                work.Add(new ReloadedResource<T>(owner, this, HandleAt(slot), ++entry.Reloads, path, entry.Path));
+                work.Add(new ReloadedResource<T>(owner, this, HandleAt(slot), ++entry.Reloads, entry.Path));
             }
         }
 
@@ -238,12 +243,12 @@ public sealed partial class ResourceManager
     /// <summary>A resource made of its file again, under the handle it has.</summary>
     /// <param name="number">Which reading of the resource this is: one that a later one overtook is thrown away.</param>
     private sealed class ReloadedResource<T>(ResourceManager owner, Store<T> store,
-        Handle<T> handle, int number, string file, string key) : ReloadWork where T : class
+        Handle<T> handle, int number, string key) : ReloadWork where T : class
     {
         private object? _decoded;
         private T? _made;
 
-        public override void Read() => _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(file), key);
+        public override void Read() => _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(store.Loader.FileOf(key)), key);
 
         public override bool Take(long until)
         {

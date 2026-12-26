@@ -44,7 +44,7 @@ public sealed partial class PluginGenerator
         var keys = KeysClass(type);
         var code = $"new {Assets}AssetFieldsDescriptor(typeof({typeName}), {Literal(kind)}, {Array("string", endings.Select(Literal))}, __FLUXION_PLUGIN__, {HintsOf(type)}, "
                  + $"{keys}.All, static () => new {typeName}(), static (target, json, reader) => {keys}.Read(({typeName})target, json, \"\", reader), "
-                 + $"static (target, writer) => {keys}.Write(({typeName})target, writer), static (from, to) => {keys}.Copy(({typeName})from, ({typeName})to))";
+                 + $"static (target, writer, names) => {keys}.Write(({typeName})target, writer, names), static (from, to) => {keys}.Copy(({typeName})from, ({typeName})to))";
         return new(Kind.Asset, typeName, space, code, null, where) { Classes = classes };
     }
 
@@ -97,24 +97,27 @@ public sealed partial class PluginGenerator
                 if (DescribeKeys(group, classes) is { } problem) return problem;
                 inside = $"{KeysClass(group)}.All";
                 read = $"if (value.ValueKind == {JsonKind}.Object) {KeysClass(group)}.Read({target}, value, {path} + \"/\", reader); else {passedOver}";
-                write = $"writer.WriteStartObject({key}); {KeysClass(group)}.Write({target}, writer); writer.WriteEndObject();";
+                write = $"writer.WriteStartObject({key}); {KeysClass(group)}.Write({target}, writer, names); writer.WriteEndObject();";
                 copies.AppendLine($"            {KeysClass(group)}.Copy(from.{member.Name}, to.{member.Name});");
             }
             else if (member.Asset is { } asset)
             {
                 var take = $"reader.Take<{TypeOf(asset)}>({path}, asset, made => {target} = made);";
-                write = $"writer.WriteNull({key});";
+                write = $"writer.WriteString({key}, names.NameOf({target}));";
                 var saidWith = AttributeOf(member.Symbol, SavedWithName)?.ConstructorArguments.Select(argument => argument.Value as string ?? "").ToList();
                 if (saidWith == null) read = $"var asset = value; {take}";
                 else
                 {
                     var (with, holder) = (saidWith[0], saidWith[1]);
                     var beside = type.GetMembers(holder).FirstOrDefault();
-                    if ((beside as IPropertySymbol)?.Type is not { } besideType || TakeOf(besideType, "target." + holder) is not { } takeBeside) return $"{type.Name}.{member.Name} is saved with {holder}, which is no property of a kind that files hold";
+                    if ((beside as IPropertySymbol)?.Type is not { } besideType || TakeOf(besideType, "target." + holder) is not { } takeBeside || WriteOf(besideType, "target." + holder, with) is not { } writeBeside)
+                        return $"{type.Name}.{member.Name} is saved with {holder}, which is no property of a kind that files hold";
                     var named = SnakeCase(asset.Name);
                     needsUsual = true;
                     copies.AppendLine($"            to.{holder} = from.{holder};");
                     inside = $"new {Assets}AssetField[] {{ new({Literal(with)}, {Literal(holder)}, typeof({TypeOf(besideType)}), {HintsOf(beside!)}) }}";
+                    write = $"var name = names.NameOf({target}); if (name is null || target.{holder} == Usual.{holder}) writer.WriteString({key}, name); "
+                          + $"else {{ writer.WriteStartObject({key}); writer.WriteString({Literal(named)}, name); {writeBeside} writer.WriteEndObject(); }}";
                     read = $"if (!{Assets}AssetFieldsReader.TrySplit(value, {Literal(named)}, {Literal(with)}, out var asset, out var said)) {passedOver} "
                          + $"else {{ target.{holder} = Usual.{holder}; if (said is {{ }} more) {{ value = more; {takeBeside} else reader.PassedOver({path} + {Literal("/" + with)}, value); }} {take} }}";
                 }
@@ -155,9 +158,9 @@ public sealed partial class PluginGenerator
                         }
                     }
 
-                    internal static void Write({{typeName}} target, global::System.Text.Json.Utf8JsonWriter writer)
+                    internal static void Write({{typeName}} target, global::System.Text.Json.Utf8JsonWriter writer, {{Assets}}AssetNames names)
                     {
-            {{writes}}{{(readsOwn ? $"            (({Assets}IReadsOwnKeys)target).WriteOwn(writer);\n" : "")}}        }
+            {{writes}}{{(readsOwn ? $"            (({Assets}IReadsOwnKeys)target).WriteOwn(writer, names);\n" : "")}}        }
 
                     internal static void Copy({{typeName}} from, {{typeName}} to)
                     {

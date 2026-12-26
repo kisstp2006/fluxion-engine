@@ -41,6 +41,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         application.Resources.AddLoader(new SurfaceShaderLoader(Materials.Shaders));
         application.Resources.AddLoader(new MaterialLoader(Materials, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
+        application.Resources.AddKind<Material>(MaterialX.Extension);
         PicturePassLoader.AddTo(application, () => PassPictures);
         application.MemoryHolders.Add(this);
         SayOfReservedLayers(application.Settings<LayerNames>().Render3D);

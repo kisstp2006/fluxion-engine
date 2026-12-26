@@ -34,7 +34,6 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
                                 SceneRenderer3D? renderer = null, MaterialFiles? materials = null, bool meshletsInMemory = false)
     : ResourceLoader<ModelResource, ModelResource>
 {
-    private const char Folder = '/';
     private readonly PictureFiles? pictures = materials?.Pictures;
 
     /// <summary>A model is read again when its file changes or how it is brought in; its parts, which are named in it, with it.</summary>
@@ -43,7 +42,6 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
     protected override ModelResource Decode(byte[] bytes, string path)
     {
         var settings = ImportFile.Read<ModelImportSettings>(files, path);
-        var folder = path.LastIndexOf(Folder) is var slash and >= 0 ? path[..(slash + 1)] : "";
         var given = new (string Name, Picture Picture)?[0];
         bool[] GiveTo(ImportedModel read)
         {
@@ -51,7 +49,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
             return Array.ConvertAll(given, picture => picture is not null);
         }
         ModelPictures? kept = null;
-        var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path, forRenderer: drawn, pictures?.Limits ?? default, GiveTo,
+        var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(files, path, uri), path, forRenderer: drawn, pictures?.Limits ?? default, GiveTo,
             drawn ? (read, asked) => kept = new ModelPictures(read, asked) : null, ClipsOf(settings, path));
         if (!drawn) return model;
         if (materials is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, materials, path);
@@ -107,18 +105,26 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         for (var material = 0; material < given.Length; material++)
         {
             if (settings.MaterialFor(model.Materials[material].Name) is not { } named) continue;
-            if (files.TryReadBytes(named, out var bytes)) given[material] = (named, materials.Read(bytes, named));
-            else Log.Warning($"{path}: the material {named} its import gives {model.Materials[material].Name} is not there");
+            try
+            {
+                given[material] = (named, materials.Read(named));
+            }
+            catch (Exception problem) when (problem is IOException or InvalidDataException or Fluxion.Vfs.VfsException)
+            {
+                Log.Warning($"{path}: the material {files.Assets.PathOf(named) ?? named} its import gives {model.Materials[material].Name} is left out, and its own is drawn: {problem.Message}");
+            }
         }
         return given;
     }
 
-    /// <summary>A file the model names, beside it in the project; a path from the machine it was made on is looked
-    /// for by its name alone.</summary>
-    private byte[]? ReadBeside(string folder, string uri)
+    /// <summary>A file that the model at <paramref name="path"/> names, beside it in the project.</summary>
+    internal static byte[]? ReadBeside(GameFiles files, string path, string uri) => files.TryReadBytes(PathBeside(path, uri), out var bytes) ? bytes : null;
+
+    /// <summary>The path of such a file; one from the machine the model was made on is looked for by its name alone.</summary>
+    internal static string PathBeside(string path, string uri)
     {
-        var relative = Path.IsPathRooted(uri) ? Path.GetFileName(uri) : uri.Replace('\\', Folder);
-        return files.TryReadBytes(folder + relative, out var bytes) ? bytes : null;
+        const char Folder = '/';
+        return path[..(path.LastIndexOf(Folder) + 1)] + (Path.IsPathRooted(uri) ? Path.GetFileName(uri) : uri.Replace('\\', Folder));
     }
 
     protected override ModelResource Create(ModelResource decoded, string path) => decoded.Parts.While(resources, () => Kept(decoded, path));

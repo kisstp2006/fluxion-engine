@@ -281,7 +281,7 @@ internal sealed class MaterialXTranslation
     /// <summary>The material, its emission worked out, and the notes of the whole surface.</summary>
     public MaterialXSurface Finished()
     {
-        Material.Emission = EmissionColour * EmissionLuminance;
+        (Material.EmissionColor, Material.EmissionLuminance) = (EmissionColour, EmissionLuminance);
         return new MaterialXSurface(Material, _notes);
     }
 

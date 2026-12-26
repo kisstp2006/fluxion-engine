@@ -35,7 +35,7 @@ internal readonly record struct AssetName(UseKind Kind, AssetId Id, string Text)
     {
         UseKind.Link or UseKind.Instance => Id.ToString(),
         UseKind.Path or UseKind.Beside => NameFinder.PathScheme + Text,
-        _ => AssetNames.ClassName + "." + Text,
+        _ => GameAssetNames.ClassName + "." + Text,
     };
 }
 

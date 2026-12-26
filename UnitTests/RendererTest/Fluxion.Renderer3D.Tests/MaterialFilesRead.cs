@@ -15,7 +15,26 @@ using Fluxion.Renderer3D;
 static class MaterialFilesRead
 {
     private const string Crate = "res://crate.mat3d", Rusty = "res://rusty.mat3d", Shader = "res://rust.shader3d", PictureName = "res://planks.png";
+    private const string Paint = "res://paint.mtlx";
     private const float Close = 0.0001f;
+    /// <summary>Two materials of one document, one with a picture beside it.</summary>
+    private const string PaintDocument = """
+        <materialx version="1.39">
+          <image name="planks" type="color3"><input name="file" type="filename" value="planks.png" colorspace="srgb_texture" /></image>
+          <open_pbr_surface name="red_shader" type="surfaceshader">
+            <input name="base_color" type="color3" value="1, 0, 0" />
+            <input name="specular_roughness" type="float" value="0.25" />
+            <input name="emission_luminance" type="float" value="300" />
+            <input name="emission_color" type="color3" value="1, 0.5, 0" />
+          </open_pbr_surface>
+          <open_pbr_surface name="wood_shader" type="surfaceshader">
+            <input name="base_color" type="color3" nodename="planks" />
+            <input name="coat_weight" type="float" value="0.5" />
+          </open_pbr_surface>
+          <surfacematerial name="Red" type="material"><input name="surfaceshader" type="surfaceshader" nodename="red_shader" /></surfacematerial>
+          <surfacematerial name="Wood" type="material"><input name="surfaceshader" type="surfaceshader" nodename="wood_shader" /></surfacematerial>
+        </materialx>
+        """;
     private const string RustShader = """
         uniform Look {
             float rust = 0.4;
@@ -53,11 +72,12 @@ static class MaterialFilesRead
             EveryFieldHasAKey(files, check);
             All(files, heard.Said, check);
             Followed(files, heard.Said, check);
+            InADocument(files, heard.Said, check);
         }
         finally
         {
             Log.RemoveWriter(heard);
-            foreach (var name in (string[])[Crate, Rusty, Shader, PictureName, "res://a.mat3d", "res://b.mat3d"]) files.Lay(name, null);
+            foreach (var name in (string[])[Crate, Rusty, Shader, PictureName, "res://a.mat3d", "res://b.mat3d", Paint]) files.Lay(name, null);
         }
     }
 
@@ -95,6 +115,46 @@ static class MaterialFilesRead
             .Concat(Settable(typeof(ToonSurface)).Where(each => !Same(each.GetValue(toon), each.GetValue(copy.Toon))).Select(each => each.Name))
             .Concat(Settable(typeof(OpenPbrSurface)).Where(each => !Same(each.GetValue(layers), each.GetValue(copy.OpenPbrKept))).Select(each => each.Name)).ToList();
         check(lost.Count == 0 && !ReferenceEquals(copy.Toon, toon) && copy.SurfaceValues["rust"].X == 0.7f, $"a copy of a material has all it has: not {string.Join(", ", lost)}");
+
+        // Written down, and read again.
+        files.Lay(PictureName, Fluxion.Image.Image.EncodePng([200, 100, 50, 255], 1, 1));
+        files.Lay(Shader, Encoding.UTF8.GetBytes(RustShader));
+        var names = new AssetNames();
+        (picture, shader) = (names.Give<Picture>(PictureName), names.Give<SurfaceShader3D>(Shader));
+        Fill(toon, Settable(typeof(ToonSurface)));
+        Fill(layers, Settable(typeof(OpenPbrSurface)));
+        foreach (var input in Enum.GetValues<OpenPbrInput>()) layers[input] = new(picture, input < OpenPbrInput.SpecularColor ? PictureChannel.Alpha : PictureChannel.Red);
+        foreach (var shading in Enum.GetValues<Shading3D>())
+        {
+            var written = new Material();
+            Fill(written, Settable(typeof(Material)));
+            (written.OpenPbr, written.Toon, written.Shading, written.AlphaMode) = (layers, toon, shading, AlphaMode3D.Blend);
+            var text = MaterialFile.Written(written, names);
+            var read = new MaterialFiles(files, new PictureFiles(files)).Read(text, Rusty).Make(resources);
+            var other = OtherThan(written, read);
+            check(other.Count == 0, $"a material that was written reads as it was, {shading}: not {string.Join(", ", other)}\n{Encoding.UTF8.GetString(text)}");
+        }
+        check(Encoding.UTF8.GetString(MaterialFile.Written(new Material(), names)) == """{"shading":"standard"}""", "and a plain one says no more than how it is lit");
+        foreach (var name in (string[])[PictureName, Shader]) files.Lay(name, null);
+    }
+
+    /// <summary>What is otherwise in one material than in another, by its names: of a picture and a shader whether there is one.</summary>
+    private static List<string> OtherThan(Material one, Material other)
+    {
+        static IEnumerable<string> Of([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type, object? one, object? other) =>
+            (one is null) != (other is null) ? [type.Name]
+            : one is null ? []
+            : type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(each => each.SetMethod is { IsPublic: true } && each.GetIndexParameters().Length == 0 && each.Name != nameof(Material.Name))
+                .Where(each => !Alike(each.GetValue(one), each.GetValue(other))).Select(each => $"{type.Name}.{each.Name}: {each.GetValue(one)} is {each.GetValue(other)}");
+        static bool Alike(object? one, object? other) => (one, other) switch
+        {
+            (Handle<Picture> picture, Handle<Picture> second) => picture.IsNone == second.IsNone,
+            (Handle<SurfaceShader3D> shader, Handle<SurfaceShader3D> second) => shader.IsNone == second.IsNone,
+            _ => Same(one, other),
+        };
+        return [.. Of(typeof(Material), one, other), .. Of(typeof(ToonSurface), one.ToonKept, other.ToonKept), .. Of(typeof(OpenPbrSurface), one.OpenPbrKept, other.OpenPbrKept),
+                .. Enum.GetValues<OpenPbrInput>().Where(input => one.OpenPbrKept is { } layers && other.OpenPbrKept is { } second
+                    && (layers[input].Picture.IsNone != second[input].Picture.IsNone || layers[input].Channel != second[input].Channel)).Select(input => $"the map of {input}")];
     }
 
     private static bool Same(object? one, object? other) => one is ToonSurface or OpenPbrSurface or Dictionary<string, Vector4> or Dictionary<string, Handle<Picture>> || Equals(one, other);
@@ -219,6 +279,59 @@ static class MaterialFilesRead
         resources.AddLoader(new SurfaceShaderLoader(materials.Shaders));
         resources.AddLoader(new MaterialLoader(materials, resources));
         return resources;
+    }
+
+    /// <summary>The materials of a MaterialX document: read as every other material's file, gone on from, and followed.</summary>
+    private static void InADocument(GameFiles files, List<string> said, Action<bool, string> check)
+    {
+        files.Lay(PictureName, Fluxion.Image.Image.EncodePng([200, 100, 50, 255], 1, 1));
+        files.Lay(Paint, Encoding.UTF8.GetBytes(PaintDocument));
+        var materials = new MaterialFiles(files, new PictureFiles(files));
+        using var resources = Resources(files, materials);
+        void Change(string path, string text)
+        {
+            said.Clear();
+            files.Lay(path, Encoding.UTF8.GetBytes(text));
+            resources.Reload([path]);
+            resources.FinishAll();
+        }
+        Material Get(string path, out Handle<Material> handle)
+        {
+            handle = resources.Load<Material>(path);
+            resources.FinishAll();
+            check(resources.StateOf(handle) == ResourceState.Ready, $"{path} is read: {resources.ErrorOf(handle)}");
+            return resources.Get(handle)!;
+        }
+        said.Clear();
+        var document = MaterialX.Read(PaintDocument, "res://", (path, use) => resources.Load<Picture>(PictureFiles.NameOf(path, use)));
+        var (red, wood) = (Get(Paint + "#Red", out _), Get(Paint + "#Wood", out var woodHandle));
+        check(said.Count == 0 && red is { Name: "Red", Shading: Shading3D.Openpbr, Color.X: 1, Color.Y: 0 } && Vector3.Distance(red.Emission, new Vector3(300, 150, 0)) < Close && !wood.Picture.IsNone && wood.OpenPbr!.CoatWeight == 0.5f,
+              $"a document's materials by their names: {string.Join("; ", said)}");
+        foreach (var (read, name) in ((Material, string)[])[(red, "Red"), (wood, "Wood")])
+            check(OtherThan(document.Find(name)!.Material, read) is { Count: 0 } none, $"and each is as the document's reader makes it: {string.Join(", ", OtherThan(document.Find(name)!.Material, read))}");
+        check(resources.PathOf(wood.Picture) is { } picture && picture.StartsWith(PictureName, StringComparison.Ordinal), $"with the pictures beside it: {resources.PathOf(wood.Picture)}");
+        check(OtherThan(Get(Paint, out _), red).Count == 0, "the document alone is its first");
+        var missing = resources.Load<Material>(Paint + "#Green");
+        resources.FinishAll();
+        check(resources.StateOf(missing) == ResourceState.Failed, "one that is not in it is not there");
+
+        // Gone on from.
+        files.Lay(Rusty, """{ "base": "res://paint.mtlx#Wood", "roughness": 0.9 }"""u8.ToArray());
+        files.Lay(Crate, """{ "base": "res://paint.mtlx", "albedo_color": [0, 1, 0, 1] }"""u8.ToArray());
+        said.Clear();
+        var (rusty, crate) = (Get(Rusty, out _), Get(Crate, out _));
+        check(said.Count == 0 && rusty is { Roughness: 0.9f, Picture.IsNone: false, OpenPbr.CoatWeight: 0.5f } && crate is { Color.Y: 1, Roughness: 0.25f }, $"a material's file goes on from one: {string.Join("; ", said)}");
+
+        // Followed.
+        var isTold = new List<string>();
+        resources.Reloaded += paths => isTold.AddRange(paths);
+        Change(Paint, PaintDocument.Replace("0.5\" />\n  </open", "0.75\" />\n  </open", StringComparison.Ordinal).Replace("0.25", "0.125", StringComparison.Ordinal));
+        check(ReferenceEquals(resources.Get(woodHandle), wood) && wood.OpenPbr!.CoatWeight == 0.75f && red.Roughness == 0.125f && rusty is { Roughness: 0.9f, OpenPbr.CoatWeight: 0.75f } && crate.Roughness == 0.125f
+              && ((string[])[Paint, Rusty, Crate]).All(isTold.Contains), $"the document changed: all that is of it is as it says now, {wood.OpenPbr!.CoatWeight} {red.Roughness} {crate.Roughness}: {string.Join(", ", isTold)}");
+        Change(Paint, "<materialx version=");
+        check(wood.OpenPbr!.CoatWeight == 0.75f && resources.StateOf(woodHandle) == ResourceState.Ready && said.Count > 0 && said.TrueForAll(line => line.Contains("paint.mtlx")), $"and one that is none any more leaves them: {string.Join("; ", said)}");
+        Change(Paint, PaintDocument);
+        check(wood.OpenPbr!.CoatWeight == 0.5f && crate.Roughness == 0.25f, "until it is one again");
     }
 
     private static void Followed(GameFiles files, List<string> said, Action<bool, string> check)

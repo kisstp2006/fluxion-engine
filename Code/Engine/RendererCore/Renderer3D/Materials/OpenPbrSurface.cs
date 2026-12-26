@@ -188,9 +188,21 @@ public sealed class OpenPbrSurface : IReadsOwnKeys
         return true;
     }
 
-    void IReadsOwnKeys.WriteOwn(Utf8JsonWriter writer)
+    void IReadsOwnKeys.WriteOwn(Utf8JsonWriter writer, AssetNames names)
     {
-        foreach (var field in MapFields) writer.WriteNull(field.Key);
+        for (var input = 0; input < MapFields.Length; input++)
+        {
+            var (key, map) = (MapFields[input].Key, Maps[input]);
+            var name = names.NameOf(map.Picture);
+            if (name is null || map.Channel == PictureChannel.Red || MapFields[input].Fields.Count == 0) writer.WriteString(key, name);
+            else
+            {
+                writer.WriteStartObject(key);
+                writer.WriteString(PictureKey, name);
+                writer.WriteString(ChannelKey, JsonNamingPolicy.SnakeCaseLower.ConvertName(map.Channel.ToString()));
+                writer.WriteEndObject();
+            }
+        }
     }
 
     void IReadsOwnKeys.CopyOwn(object from) => ((OpenPbrSurface)from).Maps.CopyTo(Maps, 0);

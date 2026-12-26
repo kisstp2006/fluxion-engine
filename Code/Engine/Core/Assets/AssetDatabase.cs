@@ -262,6 +262,14 @@ public sealed class AssetDatabase
         lock (_guard) return _pathById.GetValueOrDefault(id);
     }
 
+    /// <summary>The file of a path that may name a part of it: <c>res://robot.glb</c> of <c>res://robot.glb#mesh/0</c>.</summary>
+    public static string FileOf(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var split = path.IndexOf(PartSeparator);
+        return split < 0 ? path : path[..split];
+    }
+
     /// <summary>Keeps a part of <paramref name="owner"/> an importer made, and gives its id: the same for the same
     /// file and name, every time.</summary>
     public AssetId AddPart(AssetId owner, string name)

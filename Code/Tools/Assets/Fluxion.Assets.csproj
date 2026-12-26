@@ -12,7 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <!-- The rule by which GameAssets is written, so that its names are found as they are made. -->
-    <Compile Include="../Generators/AssetNames.cs" />
+    <Compile Include="../Generators/GameAssetNames.cs" />
     <InternalsVisibleTo Include="Fluxion.Assets.Tests" />
   </ItemGroup>
 </Project>

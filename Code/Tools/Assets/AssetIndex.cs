@@ -374,7 +374,7 @@ public sealed partial class AssetIndex
         get
         {
             if (_names is not null) return _names;
-            var byPath = AssetNames.Of(_entries.Values.Where(entry => !entry.Id.IsNone).Select(entry => entry.Path));
+            var byPath = GameAssetNames.Of(_entries.Values.Where(entry => !entry.Id.IsNone).Select(entry => entry.Path));
             return _names = new(new Dictionary<string, string>(byPath, StringComparer.OrdinalIgnoreCase), byPath.ToDictionary(name => name.Value, name => name.Key, StringComparer.Ordinal));
         }
     }

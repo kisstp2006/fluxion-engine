@@ -58,7 +58,7 @@ public sealed class NameChanges
         var plain = moves.Select(move => new PathMove(index.Inside(move.From), AssetFiles.AsOnDisk(index.Root, index.Inside(move.To)))).ToList();
         var (pathOf, users) = index.NamesForMove(path => Moved(path) != path);
         var before = pathOf.ToDictionary(name => name.Value, name => name.Key, StringComparer.Ordinal);
-        var now = AssetNames.Of(index.PathsWithId().Select(Moved));
+        var now = GameAssetNames.Of(index.PathsWithId().Select(Moved));
         var changed = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var (path, name) in before)
             if (now.GetValueOrDefault(Moved(path)) is var after && after != name) changed.Add(name, after);

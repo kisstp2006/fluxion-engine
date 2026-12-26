@@ -193,7 +193,7 @@ internal static partial class Program
             resources.Reload(["res://one.level"]);
             resources.FinishAll();
         });
-        Check(TextOf(one) == "uno" && resources.StateOf(one) == ResourceState.Ready && told.Count == 0 && said.Count == 2 && said[0].Contains("this file says bad"), "a broken file leaves the old: " + string.Join("; ", said));
+        Check(TextOf(one) == "uno" && resources.StateOf(one) == ResourceState.Ready && told.Count == 0 && said is [var fault] && fault.Contains("this file says bad"), "a broken file leaves the old, and is told of once however much is made of it: " + string.Join("; ", said));
         File.Delete(Path.Combine(files.ProjectRoot, "one.level"));
         WarningsOf(() =>
         {
