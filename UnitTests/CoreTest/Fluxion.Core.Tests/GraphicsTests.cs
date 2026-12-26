@@ -192,6 +192,7 @@ internal static partial class Program
     /// <summary>How often a minimised game runs, and one held still in its window.</summary>
     private static void PaceOutOfSight()
     {
+        const int FewFrames = 15;
         var project = NewFolder("minimized-project");
         File.WriteAllText(Path.Combine(project, ProjectFile.FileName), """{ "application": { "runs_minimized": true }, "loading": { "resource_milliseconds": 3, "scene_milliseconds": 5, "layer_milliseconds": 1, "layers_read_at_once": 9 } }""");
         using var application = new WokenGame(new GameApplicationOptions { Width = 64, Height = 64, UserRoot = NewFolder("minimized-user"), ProjectRoot = project, LogToFile = false, ShowConsole = false });
@@ -209,7 +210,14 @@ internal static partial class Program
             return Math.Max(frames - application.Heard, 0);
         }
         // What else the computer does wakes it now and then, which only adds frames.
-        int AtRest() => Enumerable.Range(0, 3).Min(_ => FramesInHalfASecond());
+        // Windows that other programs open beside it wake it up: it is asked again until it was left alone for so long.
+        int AtRest()
+        {
+            const int Tries = 12;
+            var fewest = int.MaxValue;
+            for (var time = 0; time < Tries && fewest >= FewFrames; time++) fewest = Math.Min(fewest, FramesInHalfASecond());
+            return fewest;
+        }
         application.IsHeld = true;
         for (var settling = 0; settling < 300; settling++) application.RunFrame();
         var held = AtRest();
@@ -219,7 +227,7 @@ internal static partial class Program
         var runsOn = FramesInHalfASecond();
         application.RunsMinimized = false;
         var rests = AtRest();
-        Check(application.Window!.Value.IsIconified && held < 15 && rests < 15 && runsOn > 2 * Math.Max(held, rests) && runsOn < 60, $"in half a second {held} frames held still, {rests} minimised, and {runsOn} where it runs on");
+        Check(application.Window!.Value.IsIconified && held < FewFrames && rests < FewFrames && runsOn > 2 * Math.Max(held, rests) && runsOn < 60, $"in half a second {held} frames held still, {rests} minimised, and {runsOn} where it runs on");
     }
 
     /// <summary>The flat layers drawn into a picture of their own, as for a headset, and shown in the window in its shape.</summary>

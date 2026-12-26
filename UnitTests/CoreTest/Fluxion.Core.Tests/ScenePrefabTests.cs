@@ -64,6 +64,9 @@ internal static partial class Program
         Check(In(night, itsSwitch) == Switch && In(plain, itsSwitch) is null, "what the variant adds is not in the base");
         Check(In(night, spare) == SpareLamp && In(night, spareBulb) == InsideOf(SpareLamp, Bulb) && In(plain, spareBulb) is null, "nor what an instance in the variant has");
         Check(kept.UuidInFileOf(spare.Id, spareBulb.Id)?.ToString() == Bulb, "an instance in an instance has its own file");
+        Check(kept.InstancesOf("res://lamp.json").ToDictionary(each => each.Root, each => each.File) is { Count: 2 } ofLamp && ofLamp[lamp.Id] == plain && ofLamp[spare.Id] == kept.FileOf(spare.Id)
+            && kept.InstancesOf("res://night-lamp.json").Single().Root == lamp.Id && !kept.InstancesOf("res://desk.json").Any(), "all that are made of a file, by a variant too");
+        Check(kept.FileOf(lamp.Id, bulb.Id) == plain && kept.FileOf(lamp.Id, itsSwitch.Id) == night && kept.FileOf(lamp.Id, spareBulb.Id) == night && kept.FileOf(lamp.Id, lamp.Id) == plain && kept.FileOf(spare.Id, bulb.Id) is null, "which file brought a part");
         Check(kept.PathIn(lamp.Id, spareBulb.Id) == "Spare/Bulb" && kept.PathIn(lamp.Id, itsSwitch.Id) == "Bulb/Switch" && kept.PathIn(lamp.Id, lamp.Id) == "", "the way to a part, for people");
     }
 
