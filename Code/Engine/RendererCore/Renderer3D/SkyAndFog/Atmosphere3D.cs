@@ -131,7 +131,7 @@ internal static class MoonDisc
 [StructLayout(LayoutKind.Sequential)]
 internal struct SkyBlock
 {
-    public const int Size = 352;
+    public const int Size = 384;
 
     /// <summary>The planet's radius, the air's top, the camera's distance from the planet's middle and how far aerial
     /// perspective reaches, in kilometres.</summary>
@@ -161,10 +161,13 @@ internal struct SkyBlock
     /// <summary>The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is
     /// up the world's y axis, in metres.</summary>
     public Vector4 Clock;
+    /// <summary>The picture that is the sky: the light of a one of it in nits, and how bright any part of it lights at most, in nits; and its turn (the
+    /// cosine and the sine) and its width in texels.</summary>
+    public Vector4 PictureLight, PictureTurn;
     /// <summary>The frame's flags and number, the atlas's row the camera's aerial perspective is in, and which stars there are.</summary>
     public uint Flags, Frame, AerialTop, StarSeed;
 
-    /// <summary>Whether the world has a sky at all, the sun's disc is drawn, the moon's is, clouds are, and the moon has a
-    /// picture.</summary>
-    public const uint HasSky = 1, SunDrawn = 2, MoonDrawn = 4, HasClouds = 8, MoonPictured = 16;
+    /// <summary>Whether the world has a sky at all, the sun's disc is drawn, the moon's is, clouds are, the moon has a
+    /// picture, the sky is one, and it is held to what it lights with.</summary>
+    public const uint HasSky = 1, SunDrawn = 2, MoonDrawn = 4, HasClouds = 8, MoonPictured = 16, IsPicture = 32, IsPictureHeld = 64;
 }

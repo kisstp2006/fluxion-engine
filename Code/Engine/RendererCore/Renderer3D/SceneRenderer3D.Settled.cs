@@ -76,6 +76,7 @@ public sealed partial class SceneRenderer3D
         Tell<AreaLight3D>(ref told, world, transforms);
         Tell<Shadow3D>(ref told, world, transforms);
         Tell<Sky3D>(ref told, world, transforms);
+        Tell<SkyPicture3D>(ref told, world, transforms);
         Tell<Environment3D>(ref told, world, transforms);
         Tell<Background3D>(ref told, world, transforms);
         Tell<Exposure3D>(ref told, world, transforms);

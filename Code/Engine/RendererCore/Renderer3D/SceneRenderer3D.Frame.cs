@@ -237,7 +237,7 @@ public sealed partial class SceneRenderer3D
         var (world, transforms, alpha) = (frame.World, frame.Scene.Transforms, frame.World.Time.Alpha);
         ref readonly var lens = ref frame.Lens;
         WriteView(frame.Scene);
-        _sky.Update(world, transforms, _camera, alpha, _frame, world.Time.Elapsed, _width, _height);
+        _sky.Update(world, transforms, _camera, alpha, _frame, world.Time.Elapsed, _width, _height, isForLight: frame.Capturing is not null);
         WorkInTurns.MayPause();
         _probes?.Update(world, transforms, _camera.Eye, alpha);
         WorkInTurns.MayPause();

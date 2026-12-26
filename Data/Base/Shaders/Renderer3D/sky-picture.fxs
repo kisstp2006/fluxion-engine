@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The sky that is a picture of all that is seen from one place, its middle along -z and its height from straight up to
+// straight down. The includer declares the picture as `texture2d sky_picture : <slot>;` first, read with its sides joined.
+
+// Its light toward dir, in nits, averaged over so many radians.
+vec3 sky_pictured(vec3 dir, float across) {
+    float right = dir.x * sky_picture_turn.x - dir.z * sky_picture_turn.y;
+    float back = dir.x * sky_picture_turn.y + dir.z * sky_picture_turn.x;
+    vec2 uv = vec2(atan2(right, -back) / (2.0 * sky_pi) + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / sky_pi);
+    float level = log2(max(across * sky_picture_turn.z / (2.0 * sky_pi), 1.0));
+    return sample_level(sky_picture, uv, level).rgb * sky_picture_light.rgb;
+}
+
+// Light held to what the picture lights with at most, of the same colour.
+vec3 sky_picture_held(vec3 light) {
+    return light * min(1.0, sky_picture_light.w / max(max(light.r, max(light.g, light.b)), 0.000001));
+}

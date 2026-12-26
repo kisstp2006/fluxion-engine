@@ -7,7 +7,7 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>The sky of the world's <see cref="Sky3D"/>, kept for the frames of a <see cref="SceneRenderer3D"/>: the
+/// <summary>The sky of the world's <see cref="Sky3D"/> or <see cref="SkyPicture3D"/>, kept for the frames of a <see cref="SceneRenderer3D"/>: the
 /// atmosphere's lookups (made when the air changes), the sky-view lookup (made when the sun, the moon or the eye's height
 /// change), aerial perspective (made each frame), the sun and the moon as the lights that say they are, and the atlas that lights the lit
 /// passes. The renderer calls <see cref="Update"/> once a frame, then <see cref="Build"/>'s passes run, and the lit
@@ -69,8 +69,10 @@ internal sealed class SkyRenderer3D : IDisposable
     private readonly GpuBuffer _uniform;
     private GpuBuffer _jobs;
     private Vector4 _probeLayout;
-    private readonly Sampler _linear, _point, _repeat, _smooth;
-    private readonly NamedPicture3D _moonPicture;
+    private readonly Sampler _linear, _point, _repeat, _smooth, _allRound;
+    private readonly NamedPicture3D _moonPicture, _skyPicture;
+    /// <summary>Whether the sky is a picture, and whether it is another than the environment was made of.</summary>
+    private bool _isPicture, _pictureChanged;
     private SkyBlock _block;
     private SkyBlock _lastAir;
     private AtmosphereModel _model;
@@ -111,7 +113,7 @@ internal sealed class SkyRenderer3D : IDisposable
         _aerialTop = leader is null ? 0 : aerialTop;
         _device = device;
         _leader = leader;
-        _moonPicture = new NamedPicture3D(device, resources);
+        (_moonPicture, _skyPicture) = (new NamedPicture3D(device, resources), new NamedPicture3D(device, resources));
         _aerial = shaders.CreateCompute("sky-aerial");
         _cloudMarch = shaders.CreateCompute("cloud-march");
         var (drawShader, _) = shaders.Create("sky-draw");
@@ -124,6 +126,7 @@ internal sealed class SkyRenderer3D : IDisposable
         _linear = device.CreateSampler(Samplers3D.Linear);
         _point = device.CreateSampler(Samplers3D.Nearest);
         _smooth = device.CreateSampler(Samplers3D.Trilinear);
+        _allRound = device.CreateSampler(Samplers3D.Trilinear with { WrapU = Wrap.Repeat });
         _repeat = device.CreateSampler(new SamplerDesc
         {
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat,
@@ -213,17 +216,18 @@ internal sealed class SkyRenderer3D : IDisposable
     }, label: label);
 
     /// <summary>Finds the world's sky and the bodies in it, and says what the frame's passes have to make.</summary>
-    public void Update(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, long frame, double seconds, uint width, uint height)
+    /// <param name="isForLight">Whether the picture is one that lights things, as a probe's: the sun and the moon, which are lights of their own, are
+    /// left out of it, as they are of the environment.</param>
+    public void Update(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, long frame, double seconds, uint width, uint height, bool isForLight)
     {
-        Sky3D sky = default;
-        _active = _cloudsOn = false;
-        foreach (var chunk in world.Entities.Query<Sky3D>())
-            if (chunk.Length > 0)
-            {
-                sky = chunk.Column<Sky3D>(0)[0];
-                _active = true;
-                break;
-            }
+        _cloudsOn = false;
+        _active = _isPicture = TryFind(world, out SkyPicture3D pictured) & PictureOf(pictured) is not null;
+        if (_isPicture)
+        {
+            _block = PicturedBlock(pictured, camera, frame, isForLight);
+            return;
+        }
+        _active = TryFind(world, out Sky3D sky);
         if (!_active)
         {
             _environmentAge = int.MaxValue;
@@ -232,9 +236,8 @@ internal sealed class SkyRenderer3D : IDisposable
         }
         _model = new AtmosphereModel(sky);
         var moonPicture = MoonPicture(sky.MoonPicture);
-        // An eye under the ground is taken as just over it, and the ground as just under the eye.
+        // An eye under the ground is taken as just over it.
         var eyeHeight = camera.Eye.Y + sky.Altitude;
-        var groundHeight = eyeHeight > 0 ? -sky.Altitude : camera.Eye.Y - LeastEyeHeight;
         var eyeRadius = _model.Bottom + MathF.Max(eyeHeight, LeastEyeHeight) / MetresPerKilometre;
         var block = new SkyBlock
         {
@@ -250,7 +253,7 @@ internal sealed class SkyRenderer3D : IDisposable
             StarsTurn = StarsTurn(sky),
             StarSeed = (uint)sky.StarSeed,
             CloudColour = new Vector4(sky.CloudColor.LinearRgb, 0),
-            Clock = new Vector4((float)(seconds % SecondsPerDay), 0, 0, groundHeight),
+            Clock = new Vector4((float)(seconds % SecondsPerDay), 0, 0, GroundHeight(camera, sky.Altitude)),
             Flags = SkyBlock.HasSky | (moonPicture is null ? 0 : SkyBlock.MoonPictured),
             Frame = (uint)frame,
             AerialTop = _aerialTop,
@@ -268,7 +271,7 @@ internal sealed class SkyRenderer3D : IDisposable
                 ref readonly var light = ref lights[row];
                 if (light.Body == CelestialBody3D.None || !transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
                 var toward = -at.Forward;
-                var lux = new Vector4(light.Color.LinearRgb * MathF.Max(light.Illuminance, 0), sky.SunDisc ? 1 : 0);
+                var lux = new Vector4(light.Color.LinearRgb * MathF.Max(light.Illuminance, 0), sky.SunDisc && !isForLight ? 1 : 0);
                 var radius = MathF.Max(light.AngularSize, 0) * 0.5f;
                 if (light.Body == CelestialBody3D.Sun && !sunSeen)
                 {
@@ -280,7 +283,7 @@ internal sealed class SkyRenderer3D : IDisposable
                 {
                     (moonToward, moonSeen) = (toward, true);
                     block.MoonToward = new Vector4(toward, radius);
-                    block.MoonLux = new Vector4(new Vector3(lux.X, lux.Y, lux.Z), sky.MoonDisc ? 1 : 0);
+                    block.MoonLux = new Vector4(new Vector3(lux.X, lux.Y, lux.Z), sky.MoonDisc && !isForLight ? 1 : 0);
                 }
             }
         }
@@ -293,11 +296,48 @@ internal sealed class SkyRenderer3D : IDisposable
         _lastAir = block;
     }
 
+    private static bool TryFind<TSky>(GameWorld world, out TSky sky) where TSky : unmanaged
+    {
+        foreach (var chunk in world.Entities.Query<TSky>())
+            if (chunk.Length > 0)
+            {
+                sky = chunk.Column<TSky>(0)[0];
+                return true;
+            }
+        sky = default;
+        return false;
+    }
+
+    /// <summary>How high the ground is that nothing below is lit through: just under an eye that is under it.</summary>
+    private static float GroundHeight(in CameraView3D camera, float altitude) => camera.Eye.Y + altitude > 0 ? -altitude : camera.Eye.Y - LeastEyeHeight;
+
+    /// <summary>The picture that is the sky, the first eye's for what reads its sky; null where none is named, or it has yet to load.</summary>
+    private Picture? PictureOf(in SkyPicture3D sky)
+    {
+        if (_leader is null) _pictureChanged |= _skyPicture.Follow(sky.Picture);
+        return SkyPictureNow.Picture;
+    }
+
+    private NamedPicture3D SkyPictureNow => _leader is null ? _skyPicture : _leader.SkyPictureNow;
+
+    private SkyBlock PicturedBlock(in SkyPicture3D sky, in CameraView3D camera, long frame, bool isForLight)
+    {
+        var luminance = MathF.Max(sky.Luminance, 0);
+        return new SkyBlock
+        {
+            Clock = new Vector4(0, 0, 0, GroundHeight(camera, 0)),
+            PictureLight = new Vector4(sky.Tint.LinearRgb * luminance, sky.BrightestLight > 0 ? sky.BrightestLight * luminance : float.MaxValue),
+            PictureTurn = new Vector4(MathF.Cos(sky.Turn), MathF.Sin(sky.Turn), SkyPictureNow.Picture!.Width, 0),
+            Flags = SkyBlock.HasSky | SkyBlock.IsPicture | (isForLight ? SkyBlock.IsPictureHeld : 0),
+            Frame = (uint)frame,
+        };
+    }
+
     /// <summary>What reaches the camera of the light of a body of the sky: its colour and its light above the air, as the
-    /// air leaves it. White without a sky.</summary>
+    /// air leaves it. White without a sky, and where it is a picture, which has no air.</summary>
     public Vector3 Tint(in DirectionalLight3D light, Vector3 forward)
     {
-        if (!_active || light.Body == CelestialBody3D.None) return Vector3.One;
+        if (!_active || _isPicture || light.Body == CelestialBody3D.None) return Vector3.One;
         var eyeRadius = _block.Planet.Z;
         return _model.BodyTransmittance(-forward, MathF.Max(light.AngularSize, 0) * 0.5f, eyeRadius) * (light.Body == CelestialBody3D.Moon ? _moonPhase : 1);
     }
@@ -406,18 +446,19 @@ internal sealed class SkyRenderer3D : IDisposable
     public void Enable(RenderGraph graph)
     {
         var leads = _leader is null;
+        var hasAir = _active && !_isPicture;
         if (_atlasInGraph != Atlas)
         {
             graph.Replace(AtlasResource, Atlas);
             graph.Replace(_gScratch, Scratch);
             _atlasInGraph = Atlas;
         }
-        graph.SetEnabled(_transmittancePass, leads && _active && _airChanged);
-        graph.SetEnabled(_multiscatterPass, leads && _active && _airChanged);
-        var viewChanged = leads && _active && (_airChanged || !ViewIs(_block));
+        graph.SetEnabled(_transmittancePass, leads && hasAir && _airChanged);
+        graph.SetEnabled(_multiscatterPass, leads && hasAir && _airChanged);
+        var viewChanged = leads && hasAir && (_airChanged || !ViewIs(_block));
         if (viewChanged) _lastView = _block;
         graph.SetEnabled(_skyViewPass, viewChanged);
-        graph.SetEnabled(_aerialPass, _active);
+        graph.SetEnabled(_aerialPass, hasAir);
         if (_cloudsResized)
         {
             for (var at = 0; at < 2; at++) graph.Replace(_gClouds[at], _clouds[at]);
@@ -431,7 +472,7 @@ internal sealed class SkyRenderer3D : IDisposable
         graph.SetEnabled(_capturePass, environment);
         graph.SetEnabled(_mipsPass, environment);
         graph.SetEnabled(_filterPass, environment);
-        if (_active) _airChanged = false;
+        if (hasAir) _airChanged = false;
     }
 
     /// <summary>Whether the environment map is made again this frame: when the air, the bodies, the eye's height or the clouds changed
@@ -439,7 +480,8 @@ internal sealed class SkyRenderer3D : IDisposable
     /// smaller steps up and down: under a clear sky no more once it is as it will stay.</summary>
     private bool RefreshEnvironment()
     {
-        var changed = _airChanged || !EnvironmentIs(_block);
+        var changed = (_isPicture ? _pictureChanged : _airChanged) || !EnvironmentIs(_block);
+        _pictureChanged = false;
         if (changed || _environmentAge >= EnvironmentEveryFrames)
         {
             var wind = new Vector2(_block.CloudWind.X, _block.CloudWind.Y);
@@ -472,7 +514,8 @@ internal sealed class SkyRenderer3D : IDisposable
         && other.MoonLux == _lastEnvironment.MoonLux && other.Night == _lastEnvironment.Night && other.Galaxy == _lastEnvironment.Galaxy
         && MathF.Abs(other.Planet.Z - _lastEnvironment.Planet.Z) < EnvironmentHeightStep && other.Flags == _lastEnvironment.Flags
         && other.CloudLayer == _lastEnvironment.CloudLayer && other.CloudWind.Z == _lastEnvironment.CloudWind.Z && other.CloudWind.W == _lastEnvironment.CloudWind.W
-        && other.CloudColour == _lastEnvironment.CloudColour;
+        && other.CloudColour == _lastEnvironment.CloudColour && other.PictureLight == _lastEnvironment.PictureLight
+        && other.PictureTurn == _lastEnvironment.PictureTurn;
 
     /// <summary>The sky's numbers to the GPU: before the frame's passes run.</summary>
     public void Upload()
@@ -499,6 +542,7 @@ internal sealed class SkyRenderer3D : IDisposable
         list.SetTexture(2, Atlas, _linear);
         list.SetTexture(3, _clouds[_cloudNow], _linear);
         list.SetTexture(4, MoonPictures.TextureOr(_transmittanceLut), _smooth);
+        list.SetTexture(5, SkyPictureNow.TextureOr(_transmittanceLut), _allRound);
         list.Draw(3);
     }
 
@@ -552,6 +596,7 @@ internal sealed class SkyRenderer3D : IDisposable
         list.SetTexture(1, _transmittanceLut, _linear);
         list.SetTexture(2, Atlas, _linear);
         list.SetTexture(3, _noise, _repeat);
+        list.SetTexture(4, SkyPictureNow.TextureOr(_transmittanceLut), _allRound);
         list.SetStorageTexture(0, _ownScratch);
         list.Dispatch(SkyBlockSide / ImageGroup, SkyBlockSide / ImageGroup);
     }
@@ -620,6 +665,8 @@ internal sealed class SkyRenderer3D : IDisposable
         _device.Destroy(_point);
         _device.Destroy(_repeat);
         _device.Destroy(_smooth);
+        _device.Destroy(_allRound);
         _moonPicture.Dispose();
+        _skyPicture.Dispose();
     }
 }

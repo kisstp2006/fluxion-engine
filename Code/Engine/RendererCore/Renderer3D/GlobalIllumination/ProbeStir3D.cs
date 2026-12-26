@@ -124,13 +124,17 @@ internal sealed class ProbeStir3D
         if (!relit.IsNone) _glow.Happens(new Box(relit.Low - new Vector3(GlowReach), relit.High + new Vector3(GlowReach)));
         LookAtLights(world);
         var sky = new HashCode();
-        foreach (var chunk in world.Entities.Query<Environment3D>())
-            foreach (var environment in chunk.Column<Environment3D>(0)) sky.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Environment3D>(in environment)));
-        foreach (var chunk in world.Entities.Query<Sky3D>())
-            foreach (var air in chunk.Column<Sky3D>(0)) sky.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Sky3D>(in air)));
+        Tell<Environment3D>(ref sky, world);
+        Tell<Sky3D>(ref sky, world);
+        Tell<SkyPicture3D>(ref sky, world);
         var skyPrint = sky.ToHashCode();
         if (skyPrint != _skyPrint) _sky.Happens(Whole);
         _skyPrint = skyPrint;
+    }
+
+    private static void Tell<TSky>(ref HashCode told, GameWorld world) where TSky : unmanaged
+    {
+        foreach (var chunk in world.Entities.Query<TSky>()) told.AddBytes(MemoryMarshal.AsBytes(chunk.Column<TSky>(0)));
     }
 
     private static Box Whole => new(new Vector3(-Everywhere), new Vector3(Everywhere));

@@ -418,12 +418,32 @@ static class SkyTests
         var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "probes");
         try
         {
+            SunOnce(graphics, files, path, check, texture);
             ProbeChecks(graphics, files, path, folder, check, texture);
         }
         finally
         {
             graphics.Device.Destroy(texture);
         }
+    }
+
+    /// <summary>The sun lights what a probe is round once, as its own light: the disc that is drawn of it is not in what the probe takes.</summary>
+    private static void SunOnce(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, Texture texture)
+    {
+        float Floor(bool hasProbe)
+        {
+            using var stage = Sky(graphics, files, path, elevation: 60);
+            stage.Camera.Get<Camera3D>().Value.Jitter = false;
+            stage.Place(stage.Mesh("floor", Mesh3D.Plane(40, stage.Resources.Add("floor", new Material { Color = new Vector4(0.2f, 0.2f, 0.2f, 1), Roughness = 1, Specular = 0 }))), Vector3.Zero);
+            if (hasProbe) stage.World.Spawn(Transform3D.At(0, 2, 0), new ReflectionProbe3D { Extents = new Vector3(30, 10, 30), BoxProjection = false });
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(-Vector3.UnitY) };
+            stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(15);
+            stage.Renderer.Output = Output3D.ScRgb;
+            return Mean(stage.DrawInto(texture, 24, 1), graphics.Width, ((int)graphics.Width / 2, (int)graphics.Height / 2)).Y;
+        }
+
+        var (open, probed) = (Floor(hasProbe: false), Floor(hasProbe: true));
+        check(MathF.Abs(probed / open - 1) < 0.03f, $"{path} on {graphics.Device.Backend}: in the open a floor is as bright with a probe round it as without ({probed:0.####} for {open:0.####})");
     }
 
     private static void ProbeChecks(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, Texture texture)

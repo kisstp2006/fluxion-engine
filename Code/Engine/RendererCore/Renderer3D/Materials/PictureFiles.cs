@@ -24,8 +24,8 @@ public readonly record struct PictureLimits(int MaxSize = 0, bool Uncompressed =
 }
 
 /// <summary>Reads the project's pictures (PNG, JPEG, TGA and every other there is a <see cref="PictureFormat"/> for) for the 3D renderer, on any
-/// thread: decoded, their smaller levels made and compressed as an imported model's are, BC7 for colours and numbers and
-/// BC5 for normal maps, as each one's <c>.import</c> says (<see cref="PictureImport"/>) and the project where that does not, and
+/// thread: decoded, their smaller levels made and compressed as an imported model's are, BC7 for colours and numbers,
+/// BC5 for normal maps and BC6H for light past white (<see cref="PictureFormat.HoldsLight"/>, a <c>.hdr</c>), as each one's <c>.import</c> says (<see cref="PictureImport"/>) and the project where that does not, and
 /// kept so on disk for the next run (<see cref="PictureCache"/>). One asked for by many at once - a hundred models of one
 /// room - is read once and shared for as long as anything holds it.</summary>
 public sealed class PictureFiles
@@ -95,6 +95,7 @@ public sealed class PictureFiles
     private static string MadeAs(string name, byte[] bytes, PictureUse use, PictureLimits asked)
     {
         var madeAs = use.ToString();
+        if (IsLight(name, bytes, use)) madeAs += " light";
         if (asked.Uncompressed) madeAs += " uncompressed";
         if (asked.MaxSize > 0 && PictureFormats.SizeOf(name, bytes) is var (width, height) && Math.Max(width, height) > asked.MaxSize) madeAs += $" at most {asked.MaxSize}";
         return madeAs + PictureFormats.MarkOf(name);
@@ -117,10 +118,22 @@ public sealed class PictureFiles
         return said.Length > 1 && char.IsLetter(said[0]) && Enum.TryParse(said[..^1], out use) && Enum.TryParse(said[^1..], out filter);
     }
 
+    /// <summary>Whether a colour is light past white; of numbers and normals there is none.</summary>
+    private static bool IsLight(string name, byte[] bytes, PictureUse use) => use == PictureUse.Colour && PictureFormats.HoldsLight(name, bytes);
+
+    private static Picture OfLight(byte[] bytes, string name, PictureSampling sampling, PictureLimits limits)
+    {
+        var decoded = PictureFormats.DecodeLight(name, bytes);
+        var isWholeBlocks = ((decoded.Width | decoded.Height) & (BlockSide - 1)) == 0 && Math.Min(decoded.Width, decoded.Height) >= SmallestCompressed;
+        var (width, height, format, levels) = LightPictures.Made(decoded, limits.MaxSize, !limits.Uncompressed && isWholeBlocks);
+        return new Picture(width, height, format, levels) { Name = name, Sampling = sampling, Source = bytes };
+    }
+
     /// <summary>A picture from a file's bytes.</summary>
     public static Picture Made(byte[] bytes, string name, PictureUse use, PictureSampling sampling = PictureSampling.Smooth, PictureLimits limits = default)
     {
         ArgumentNullException.ThrowIfNull(bytes);
+        if (IsLight(name, bytes, use)) return OfLight(bytes, name, sampling, limits);
         var decoded = PictureFormats.Decode(name, bytes);
         var plain = Picture.FromRgba(decoded.Width, decoded.Height, decoded.Pixels, sampling, linear: use != PictureUse.Colour).AtMost(limits.MaxSize);
         var (width, height) = (plain.Width, plain.Height);

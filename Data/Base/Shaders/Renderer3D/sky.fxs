@@ -45,6 +45,10 @@ uniform Sky : 5 {
     // The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is up the
     // world's y axis, in metres (w).
     vec4 sky_clock;
+    // The picture that is the sky, where one is: the light of a one of it in nits (rgb) and how bright any part of it
+    // lights at most, in nits (w); its turn about the world's up, as a cosine and a sine, and its width in texels (z).
+    vec4 sky_picture_light;
+    vec4 sky_picture_turn;
     uint sky_flags;
     uint sky_frame;
     // The atlas's row the camera's aerial perspective is in: a headset's second eye keeps its own under the first's,
@@ -59,6 +63,8 @@ const uint sky_sun_drawn = 2u;
 const uint sky_moon_drawn = 4u;
 const uint sky_has_clouds = 8u;
 const uint sky_moon_pictured = 16u;
+const uint sky_is_picture = 32u;
+const uint sky_picture_is_held = 64u;
 
 const float sky_pi = 3.14159265;
 

@@ -15,7 +15,7 @@ public enum PictureSampling : byte
 }
 
 /// <summary>A picture surfaces are drawn with: its levels, finest first, in RGBA8 or BC7 (sRGB for colours, linear for
-/// numbers) or BC5 (a normal map's x and y).</summary>
+/// numbers), BC5 (a normal map's x and y), or BC6H or half floats (light past white, linear).</summary>
 public sealed class Picture
 {
     public Picture(int width, int height, Format format, byte[][] levels)

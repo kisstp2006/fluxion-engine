@@ -20,6 +20,13 @@ public abstract class PictureFormat : FileFormat
     /// <summary>The picture a file holds; what it throws is said in the log with the file's path.</summary>
     public abstract DecodedImage Decode(ReadOnlySpan<byte> file);
 
+    /// <summary>Whether the file holds light as it is, linear and past one where it is brighter than white, as a picture of a real sky does.
+    /// <see cref="DecodeLight"/> reads it then; what <see cref="Decode"/> gives of it ends at white.</summary>
+    public virtual bool HoldsLight(ReadOnlySpan<byte> file) => false;
+
+    /// <summary>The light of a file that holds it.</summary>
+    public virtual DecodedFloatImage DecodeLight(ReadOnlySpan<byte> file) => throw new NotSupportedException($"{GetType().Name} says it holds light, and does not read it");
+
     /// <summary>How large the picture is, asked where it may not be decoded at all: worth a way of its own where the file says it at its
     /// start.</summary>
     public virtual (int Width, int Height) SizeOf(ReadOnlySpan<byte> file)
@@ -34,8 +41,10 @@ internal sealed class LibraryPictures : PictureFormat
 {
     public static readonly LibraryPictures Shared = new();
 
-    public override IReadOnlyList<string> Endings { get; } = [".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi"];
+    public override IReadOnlyList<string> Endings { get; } = [".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi", ".hdr"];
     public override DecodedImage Decode(ReadOnlySpan<byte> file) => Image.Image.Decode(file);
+    public override bool HoldsLight(ReadOnlySpan<byte> file) => Image.Image.KindOf(file) == ImageKind.Hdr;
+    public override DecodedFloatImage DecodeLight(ReadOnlySpan<byte> file) => Image.Image.DecodeFloat(file);
     public override (int Width, int Height) SizeOf(ReadOnlySpan<byte> file) => Image.Image.SizeOf(file);
 }
 
@@ -49,26 +58,25 @@ public static class PictureFormats
 
     /// <summary>The picture in <paramref name="file"/>, the bytes of what is at <paramref name="path"/>. Throws an
     /// <see cref="ImageException"/> or an <see cref="IOException"/> where it is none.</summary>
-    public static DecodedImage Decode(string path, ReadOnlySpan<byte> file)
-    {
-        var format = Of(path);
-        try
-        {
-            return format.Decode(file);
-        }
-        catch (Exception problem) when (problem is not (ImageException or IOException))
-        {
-            throw Unread(path, format, problem);
-        }
-    }
+    public static DecodedImage Decode(string path, ReadOnlySpan<byte> file) => Asked(path, file, static (format, file) => format.Decode(file));
+
+    /// <summary>Whether that picture holds light past white; throws as <see cref="Decode"/> does.</summary>
+    public static bool HoldsLight(string path, ReadOnlySpan<byte> file) => Asked(path, file, static (format, file) => format.HoldsLight(file));
+
+    /// <summary>The light of a picture that holds it; throws as <see cref="Decode"/> does.</summary>
+    public static DecodedFloatImage DecodeLight(string path, ReadOnlySpan<byte> file) => Asked(path, file, static (format, file) => format.DecodeLight(file));
 
     /// <summary>How large that picture is; throws as <see cref="Decode"/> does.</summary>
-    public static (int Width, int Height) SizeOf(string path, ReadOnlySpan<byte> file)
+    public static (int Width, int Height) SizeOf(string path, ReadOnlySpan<byte> file) => Asked(path, file, static (format, file) => format.SizeOf(file));
+
+    private delegate TAnswer Question<out TAnswer>(PictureFormat format, ReadOnlySpan<byte> file);
+
+    private static TAnswer Asked<TAnswer>(string path, ReadOnlySpan<byte> file, Question<TAnswer> question)
     {
         var format = Of(path);
         try
         {
-            return format.SizeOf(file);
+            return question(format, file);
         }
         catch (Exception problem) when (problem is not (ImageException or IOException))
         {

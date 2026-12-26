@@ -42,7 +42,7 @@ internal static partial class Program
         Check(PictureFormats.Read(files, files.Assets.EnsureId("res://one.letter").ToString()).Width == 4, "found by its id too");
         Check(PictureFormats.SizeOf("res://one.letter", "7 B"u8) == (7, 7), "its size where the format has no quicker way to it");
         Check(PictureFormats.Read(files, "res://two.ltr").Height == 2 && FileFormats.Of<PictureFormat>("res://two.LTR") is NewerLetterPictures, "of two that read an ending, the one handed in last does");
-        Check(PictureFormats.Endings.SequenceEqual([".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi", ".letter", ".LTR"]), "all the endings, each once: " + string.Join(' ', PictureFormats.Endings));
+        Check(PictureFormats.Endings.SequenceEqual([".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi", ".hdr", ".letter", ".LTR"]), "all the endings, each once: " + string.Join(' ', PictureFormats.Endings));
         Check(ImportSettingsCatalog.For("res://one.LETTER").Single() == ImportSettingsCatalog.For("res://hero.png").Single(), "it is brought in by the settings of every picture");
         Check(PictureFormats.MarkOf("one.letter") == " by LetterPictures 0" && PictureFormats.MarkOf("two.ltr") == " by NewerLetterPictures 3" && PictureFormats.MarkOf("hero.png") == "",
               "what is kept on disk of it is kept as made by it: " + PictureFormats.MarkOf("one.letter"));

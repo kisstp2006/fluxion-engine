@@ -682,7 +682,11 @@ foreach (var (name, _, open) in setups)
                 run.Run("matrix", place, "the dark and bright scenes without NaNs, fireflies, banding, flicker or trails", () => DarkAndBright.Run(graphics, files, path, folder, Check));
                 run.Run("fog", place, "fog, its volumes and the lights' dust as reckoned in closed form, over glass and toon, without flicker or trails",
                         () => Fog.Run(graphics, files, path, Check));
-                run.Run("sky", place, "the sky's lookups, its sun and moon, and the sky drawn as Cycles draws it", () => SkyTests.Run(graphics, files, path, folder, Check));
+                run.Run("sky", place, "the sky's lookups, its sun and moon, and the sky drawn as Cycles draws it", () =>
+                {
+                    SkyPictureTests.Run(graphics, path, folder, Check);
+                    SkyTests.Run(graphics, files, path, folder, Check);
+                });
                 run.Run("shadows", place, "shadows without acne or peter-panning, kept still, scrolled and moving", () => Shadows.Run(graphics, files, path, Check));
                 run.Run("gi", place, "the light from everywhere: rooms lit as reckoned and closed ones without leaks, reflections, lightmaps", () =>
                 {
