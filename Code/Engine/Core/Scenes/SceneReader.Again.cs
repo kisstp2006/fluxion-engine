@@ -33,8 +33,13 @@ public sealed partial class SceneReader
             var old = was?.FindLast(other => other.Name == member.Name) ?? default;
             var had = old.Name is not null;
             if (had && before[old.Value].SequenceEqual(now[member.Value])) continue;
+            if (member.Name is Scene.UuidKey or Scene.InstanceKey)
+            {
+                if (was is not null) return null;
+                // Neither is read again: it is the same thing, made of the same file.
+                continue;
+            }
             changed.Add(member.Name);
-            if (member.Name is Scene.UuidKey or Scene.InstanceKey && was is not null) return null;
             // What an instance has otherwise than its own scene, inside it too, is done as the instance is made.
             if (isInstance && was is not null && member.Name is (Scene.ChangesKey or Scene.RemovedKey or Scene.RemovedGroupsKey)) return null;
             if (had && !CanReadOver(member.Name, before[old.Value], now[member.Value], isInstance)) return null;

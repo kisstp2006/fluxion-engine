@@ -95,11 +95,19 @@ public sealed partial class SceneKept
     /// <summary>The UUID that an entity of a scene opened by itself has in an instance of that scene.</summary>
     /// <param name="root">What the rest of the scene hangs from, which is the instance itself there.</param>
     /// <param name="instance">The UUID of the instance.</param>
-    public Uuid UuidInInstance(EntityId entity, EntityId root, Uuid instance)
+    public Uuid UuidInInstance(EntityId entity, EntityId root, Uuid instance) => NameInInstances(entity, root)(instance);
+
+    /// <summary>As <see cref="UuidInInstance"/>, for many instances: what is given is asked with the UUID of each, also when the scene is there no
+    /// more.</summary>
+    public Func<Uuid, Uuid> NameInInstances(EntityId entity, EntityId root)
     {
-        if (entity == root) return instance;
-        if (TryPlaceOf(entity, out var place) && place.Steps is { } steps) return steps.From(UuidInInstance(place.Entity, root, instance));
-        return InstanceSteps.Of(World.Tree.UuidOrNew(entity), null).From(instance);
+        if (entity == root) return static instance => instance;
+        if (TryPlaceOf(entity, out var place) && place.Steps is { } steps)
+        {
+            var outer = NameInInstances(place.Entity, root);
+            return instance => steps.From(outer(instance));
+        }
+        return InstanceSteps.Of(World.Tree.UuidOrNew(entity), null).From;
     }
 
     /// <summary>The UUID <paramref name="part"/> has in a file that <paramref name="instance"/> is made from, as that file sees it when it is

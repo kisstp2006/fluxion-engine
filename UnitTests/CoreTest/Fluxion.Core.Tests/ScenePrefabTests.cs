@@ -36,6 +36,8 @@ internal static partial class Program
         var options = new SceneLoadOptions { Files = files, Resources = resources, Problems = [] };
         var saving = new SceneSaveOptions { Resources = resources, Indent = 0 };
         FilesOfVariant(options);
+        CalledInTheirTurn(options);
+        StandInTheirOrder(options);
         MadeOwn(options, saving);
         SpawnedWhileRunning(files, resources, options, saving);
     }
@@ -68,6 +70,22 @@ internal static partial class Program
             && kept.InstancesOf("res://night-lamp.json").Single().Root == lamp.Id && !kept.InstancesOf("res://desk.json").Any(), "all that are made of a file, by a variant too");
         Check(kept.FileOf(lamp.Id, bulb.Id) == plain && kept.FileOf(lamp.Id, itsSwitch.Id) == night && kept.FileOf(lamp.Id, spareBulb.Id) == night && kept.FileOf(lamp.Id, lamp.Id) == plain && kept.FileOf(spare.Id, bulb.Id) is null, "which file brought a part");
         Check(kept.PathIn(lamp.Id, spareBulb.Id) == "Spare/Bulb" && kept.PathIn(lamp.Id, itsSwitch.Id) == "Bulb/Switch" && kept.PathIn(lamp.Id, lamp.Id) == "", "the way to a part, for people");
+    }
+
+    /// <summary>What a file calls its first thing takes no name from what stands before the instance in the scene.</summary>
+    private static void CalledInTheirTurn(SceneLoadOptions options)
+    {
+        const string Plain = """{ "name": "Lamp" }""", PlainNight = """{ "name": "Night lamp" }""";
+        using var world = Opened($$"""{{Plain}}, {{PlainNight}}, { "name": "Other", "instance": "res://lamp.json" }, { "instance": "res://night-lamp.json" }, { "instance": "res://lamp.json" }, { "name": "Night lamp" }""", options);
+        Check(string.Join('|', ((Entity[])[.. world.Roots]).Select(static root => root.Name)) is "Lamp|Night lamp|Other|Night lamp 2|Lamp 2|Night lamp 3", $"names are given in the order of the list, not {string.Join('|', ((Entity[])[.. world.Roots]).Select(static root => root.Name))}");
+    }
+
+    /// <summary>What an instance is without leaves its room to others, and still they stand in the order of the list.</summary>
+    private static void StandInTheirOrder(SceneLoadOptions options)
+    {
+        var withoutBulb = $$"""{ "uuid": "{{FirstDesk}}", "name": "First", "instance": "res://lamp.json", "changes": [ { "uuid": "{{InsideOf(FirstDesk, Bulb)}}", "path": "Bulb", "deleted": true } ] }""";
+        using var world = Opened($$"""{{withoutBulb}}, { "name": "Second", "instance": "res://lamp.json" }, { "name": "Third", "instance": "res://lamp.json" }, { "name": "Fourth" }""", options);
+        Check(string.Join('|', ((Entity[])[.. world.Roots]).Select(static root => root.Name)) is "First|Second|Third|Fourth", "what hangs from nothing stands as the scene has it");
     }
 
     /// <summary>Everything the entities of a world have, by their UUIDs: what an instance is made of is no part of it.</summary>

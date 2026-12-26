@@ -251,7 +251,10 @@ public sealed partial class SceneReader
 
     /// <summary>What the first reading finds of an entity: where its object starts and ends, its UUID, its parent's (nil for
     /// none) and the scene it is an instance of; and its place in the list.</summary>
-    private record struct Found(int Index, int Start, int End, Uuid Uuid, Uuid Parent, string? Instance);
+    /// <param name="HasName">Whether it says what it is called.</param>
+    /// <param name="NameInFile">What the file of an instance calls it, for one that does not say it: it is given when its turn comes, as it may be
+    /// that of one before it.</param>
+    private record struct Found(int Index, int Start, int End, Uuid Uuid, Uuid Parent, string? Instance, bool HasName, string? NameInFile);
 
     /// <summary>The root and the parts of an instance, as they are made.</summary>
     private sealed class InstanceMade
@@ -370,6 +373,21 @@ public sealed partial class SceneReader
         }
         _entityIndex = -1;
         if (_layers.Count > 0) HandOverLayers(places, layerScenes);
+        if (_instance is null && parent.IsNone) StandInOrder();
+    }
+
+    /// <summary>Has what hangs from nothing stand as the list has it. It does so by itself, but where an instance without some of its parts left room
+    /// for what came after it.</summary>
+    private void StandInOrder()
+    {
+        var isInOrder = true;
+        for (var index = 1; isInOrder && index < Roots.Count; index++) isInOrder = Roots[index - 1].Index < Roots[index].Index;
+        if (isInOrder) return;
+        var mine = Roots.ToHashSet();
+        var all = new List<EntityId>();
+        foreach (var root in World.Tree.ChildrenOf(default))
+            if (!mine.Contains(root.Id)) all.Add(root.Id);
+        World.Tree.PlaceInOrder([.. all, .. Roots]);
     }
 
     /// <summary>Makes the entity at <paramref name="index"/> with its UUID and nothing else, at once; an instance step by step, by
@@ -389,10 +407,16 @@ public sealed partial class SceneReader
 
     private IEnumerable<float> MakeInstanceAt(int index, string path, Uuid wanted, EntityId into, bool isRoot, EntityId[] places)
     {
+        var found = _found[index];
         var made = new InstanceMade { Root = into };
         foreach (var step in ListsProblems ? ReadInstanceOrNone(path, wanted, made) : ReadInstance(path, wanted, made)) yield return step;
         places[index] = made.Root;
-        var fileUuid = _found[index].Uuid;
+        if (into.IsNone && World.Tree.NameOf(made.Root) is { } name)
+        {
+            World.Tree.Rename(made.Root, null);
+            if (!found.HasName) _found[index] = found with { NameInFile = name };
+        }
+        var fileUuid = found.Uuid;
         AddParts(made.Parts, fileUuid, isRoot);
         if (!fileUuid.IsNil) _scope.Entities[fileUuid] = made.Root;
     }
@@ -489,6 +513,11 @@ public sealed partial class SceneReader
         {
             json.Read();
             entity.Parent = json.TokenType == JsonTokenType.Null ? default : UuidOf(ref json, Scene.ParentKey);
+        }
+        else if (json.ValueTextEquals("name"u8))
+        {
+            json.Read();
+            entity.HasName = json.TokenType == JsonTokenType.String;
         }
         else if (json.ValueTextEquals("instance"u8))
         {
@@ -687,6 +716,7 @@ public sealed partial class SceneReader
         if (_instance is null && !found.Parent.IsNil && EntityOf(found.Parent).IsNone) World.ModuleOrAdd<SceneKept>().KeepParent(entity, found.Parent);
         if (!above.IsNone) tree.SetParent(entity, above);
         else if (!parent.IsNone) tree.SetParent(entity, parent);
+        if (found.NameInFile is { } name) tree.Rename(entity, name);
         ReadKeys(ref json, entity, found.Instance is not null);
         return !above.IsNone || _instance is not null && !parent.IsNone;
     }

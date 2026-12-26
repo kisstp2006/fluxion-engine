@@ -36,6 +36,9 @@ public static class SceneParts
         return names;
     }
 
+    /// <summary>Whether an entity has a component, on or off, by the name scenes have for it.</summary>
+    public static bool Has(Entity entity, string component) => entity.IsAlive && SceneComponents.Find(component)?.IsEnabled(entity.World.Entities, entity.Id) is not null;
+
     /// <summary>All that an entity has, as the object a scene would have for it if it stood there by itself: its name, whether it is on, its
     /// groups, each component with all its fields, its scripts and what is kept beside them. What an instance is made of is told so, as no
     /// scene's text has it. A script kept as its text names others as its own file does.</summary>
