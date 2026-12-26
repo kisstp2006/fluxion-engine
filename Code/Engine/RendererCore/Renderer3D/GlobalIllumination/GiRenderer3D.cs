@@ -129,8 +129,7 @@ internal sealed class GiRenderer3D : IDisposable
         _elsewhere = device.CreateBuffer(BufferKind.Uniform, GiBlock.Size, true, "3D global illumination elsewhere");
         _linear = device.CreateSampler(Samplers3D.LinearOfFirst);
         _point = device.CreateSampler(Samplers3D.NearestOfFirst);
-        // Nought to begin with: a probe not yet lit weighs nothing.
-        Atlas = device.CreateTexture(AtlasOf(_plan), Nought.For(device, _plan.Width * _plan.Height * 8), AtlasLabel);
+        Atlas = MakeAtlas(_plan);
         Fields.BindBlock = Probes.BindBlock = Screen.BindBlock = Baker.BindBlock = BindBlock;
         UploadBlock();
     }
@@ -219,19 +218,20 @@ internal sealed class GiRenderer3D : IDisposable
     private const string AtlasLabel = "3D GI atlas";
 
     /// <summary>Where the atlas's parts are, one under another: the probes, the screen's pictures and a second eye's while they are
-    /// asked for, and the lightmap's planes.</summary>
-    private readonly record struct AtlasPlan((int Width, int Height) Screen, (int Width, int Height) SecondEye, (int Width, int Height) Lightmap)
+    /// asked for, and the lightmap's planes. It is one texel until a world has this light or a lightmap.</summary>
+    private readonly record struct AtlasPlan(bool IsUsed, (int Width, int Height) Screen, (int Width, int Height) SecondEye, (int Width, int Height) Lightmap)
     {
         public int SecondEyeTop => ProbeGi3D.Height + Screen.Height;
         public int LightmapTop => SecondEyeTop + SecondEye.Height;
-        public int Width => Math.Max(Math.Max(ProbeGi3D.Width, Screen.Width), Math.Max(SecondEye.Width, Lightmap.Width));
-        public int Height => LightmapTop + Lightmap.Height;
+        public int Width => IsUsed ? Math.Max(Math.Max(ProbeGi3D.Width, Screen.Width), Math.Max(SecondEye.Width, Lightmap.Width)) : 1;
+        public int Height => IsUsed ? LightmapTop + Lightmap.Height : 1;
     }
 
     private AtlasPlan _plan, _planComing;
     private TexturesInMaking? _atlasComing;
 
     private AtlasPlan Planned() => new(
+        _plan.IsUsed || Active || _lightmap is not null,
         ScreenWanted ? (Screen.AtlasWidth, Screen.AtlasHeight) : default,
         ScreenWanted && SecondEye?.Screen is { } other ? (other.AtlasWidth, other.AtlasHeight) : default,
         _lightmap is { } lightmap ? (lightmap.Width, lightmap.Height * Lightmap3D.Planes) : default);
@@ -251,6 +251,13 @@ internal sealed class GiRenderer3D : IDisposable
             _atlasComing = null;
         }
         if (plan == _plan) return false;
+        if (!_plan.IsUsed)
+        {
+            // Nothing was in the one texel: there is nothing to keep, nor a frame to go on with meanwhile.
+            _device.Destroy(Atlas);
+            (Atlas, _plan, _lightmapCopying) = (MakeAtlas(plan), plan, _lightmap is not null);
+            return true;
+        }
         if (_atlasComing is null) (_atlasComing, _planComing) = (new TexturesInMaking(_device, (AtlasOf(plan), AtlasLabel)), plan);
         if (!_atlasComing.Continue(now)) return false;
         // Made again after the copy, the frame before: the one between holds the probes, and the first goes.
@@ -267,6 +274,11 @@ internal sealed class GiRenderer3D : IDisposable
         _lightmapCopying = _lightmap is not null;
         return true;
     }
+
+    /// <summary>One of nought to begin with: a probe not yet lit weighs nothing.</summary>
+    private Texture MakeAtlas(in AtlasPlan plan) => _device.CreateTexture(AtlasOf(plan), Nought.For(_device, plan.Width * plan.Height * AtlasTexelBytes), AtlasLabel);
+
+    private const int AtlasTexelBytes = 8;
 
     private static TextureDesc AtlasOf(in AtlasPlan plan) => new()
     {
@@ -329,7 +341,7 @@ internal sealed class GiRenderer3D : IDisposable
             _copied = false;
             remade = true;
         }
-        remade |= _lightmapChanged;
+        remade |= _lightmapChanged | Fields.TakeRemade();
         Active = false;
         ScreenLight = ScreenReflections = ScreenWanted = false;
         foreach (var chunk in world.Entities.Query<GlobalIllumination3D>())
@@ -359,6 +371,7 @@ internal sealed class GiRenderer3D : IDisposable
         }
         var settings = Settings;
         var spacing = MathF.Max(settings.ProbeSpacing, LeastSpacing);
+        remade |= Probes.MakeWhole();
         remade |= Fields.Update(scene, pool, materials, eye, spacing / FieldVoxelsPerSpacing);
         _ride.Update(world, eye);
         var normalBias = Math.Clamp(settings.ProbeNormalBias, 0, MostNormalBias);

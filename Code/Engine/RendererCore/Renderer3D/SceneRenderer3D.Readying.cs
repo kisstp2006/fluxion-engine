@@ -31,7 +31,7 @@ public sealed partial class SceneRenderer3D : ISceneReadier
         var (wanted, waiting) = (meshes.Count + Materials.MaterialCount + 1, left + (shaded ? 0 : 1));
         if (_gi is not null && scene.Has(GlobalIlluminationName))
         {
-            wanted += Pool.Entries.Count;
+            wanted += Pool.Entries.Count + 1;
             waiting += _gi.Fields.Ready(Pool, Materials, until);
         }
         if (scene.Has(nameof(Shadow3D)))

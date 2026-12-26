@@ -28,8 +28,22 @@ internal sealed class FieldAtlases3D : GrowingStore, IDisposable
         (_device, _linear, Depth) = (device, linear, depth);
         _copy = shaders.CreateCompute("gi-mesh-field-grow");
         _slices = device.CreateBuffer(BufferKind.Uniform, SlicesBytes, true, "3D mesh field slices");
-        var ((distances, distancesLabel), (surfaces, surfacesLabel)) = (OfDistances(depth), OfSurfaces(depth));
-        (Distances, Surfaces) = (device.CreateTexture(distances, label: distancesLabel), device.CreateTexture(surfaces, label: surfacesLabel));
+        (Distances, Surfaces) = (device.CreateTexture(OneVoxel(Format.R16Float)), device.CreateTexture(OneVoxel(Format.Rgba8Unorm)));
+    }
+
+    /// <summary>What stands for a texture of voxels that nothing needs yet.</summary>
+    internal static TextureDesc OneVoxel(Format format) => new()
+    {
+        Dimension = Dimension.D3, Width = 1, Height = 1, DepthOrLayers = 1, MipLevels = 1, Format = format, Usage = Usage.Sampled | Usage.Storage,
+    };
+
+    /// <summary>Makes them as deep as they begin. Until then they are a voxel each, and no field is put in.</summary>
+    public void MakeFirst()
+    {
+        _device.Destroy(Distances);
+        _device.Destroy(Surfaces);
+        var ((distances, distancesLabel), (surfaces, surfacesLabel)) = (OfDistances(Depth), OfSurfaces(Depth));
+        (Distances, Surfaces) = (_device.CreateTexture(distances, label: distancesLabel), _device.CreateTexture(surfaces, label: surfacesLabel));
     }
 
     private const int SlicesBytes = 16;

@@ -168,6 +168,8 @@ internal sealed class DistanceFields3D : IDisposable
 
     /// <summary>What a voxel not yet composed holds: farther than any window.</summary>
     private static readonly Half Unbuilt = (Half)60000f;
+    /// <summary>The owner of a voxel that is nobody's.</summary>
+    private const float NoOne = -1;
 
     public DistanceFields3D(Device device, ShaderLibrary3D shaders)
     {
@@ -175,29 +177,15 @@ internal sealed class DistanceFields3D : IDisposable
         _compose = shaders.CreateCompute("gi-field-compose");
         _bufferCopy = new BufferCopy3D(device, shaders);
         _linear = device.CreateSampler(Samplers3D.LinearOfFirst);
-        // Far and no one's until composed: a ray through a brick not yet composed goes on as through empty air.
-        var far = new Half[Side * Side * Side];
-        Array.Fill(far, Unbuilt);
-        var noOne = new float[Side * Side * Side];
-        Array.Fill(noOne, -1f);
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
-            WorkInTurns.MayPause();
-            Distances[cascade] = device.CreateTexture(new TextureDesc
-            {
-                Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = Format.R16Float, Usage = Usage.Sampled | Usage.Storage,
-            }, MemoryMarshal.AsBytes(far.AsSpan()), $"3D distance field {cascade}");
-            WorkInTurns.MayPause();
-            Owners[cascade] = device.CreateTexture(new TextureDesc
-            {
-                Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = Format.R32Float, Usage = Usage.Sampled | Usage.Storage,
-            }, MemoryMarshal.AsBytes(noOne.AsSpan()), $"3D distance field owners {cascade}");
+            Distances[cascade] = device.CreateTexture(FieldAtlases3D.OneVoxel(Format.R16Float));
+            Owners[cascade] = device.CreateTexture(FieldAtlases3D.OneVoxel(Format.R32Float));
             _dirty[cascade] = new bool[BricksPerCascade];
             _followed[cascade] = new bool[BricksPerCascade];
             _jobOf[cascade] = new int[BricksPerCascade];
             Array.Fill(_jobOf[cascade], -1);
         }
-        WorkInTurns.MayPause();
         _atlases = new FieldAtlases3D(device, shaders, _linear, FirstAtlasDepth);
         Instances = new GpuList<GpuFieldInstance>(device, "3D field instances", FirstInstances, copy: _bufferCopy);
         MeshFields = new GpuList<GpuMeshField>(device, "3D mesh fields", 256, copy: _bufferCopy);
@@ -206,6 +194,49 @@ internal sealed class DistanceFields3D : IDisposable
         _jobBuffer = device.CreateBuffer(BufferKind.Storage, _jobCapacity * JobBytes, false, "3D field jobs");
         _jobInstanceBuffer = device.CreateBuffer(BufferKind.Storage, _jobInstanceCapacity * sizeof(uint), false, "3D field job instances");
         _passes = device.CreateBuffer(BufferKind.Uniform, Cascades * PassBytes, true, "3D field passes");
+    }
+
+    /// <summary>What the fields are put and composed in: each cascade's two textures, and the atlases. They take 75 megabytes, and are a voxel each until a
+    /// world has this light.</summary>
+    private const int Parts = Cascades + 1;
+    private int _partsMade;
+
+    /// <summary>Whether all is there that the fields are put and composed in.</summary>
+    public bool IsWhole => _partsMade == Parts;
+
+    /// <summary>Goes on with making what the fields are put and composed in, until the time <paramref name="until"/> and never less than one
+    /// part; whether it is all there.</summary>
+    public bool MakeWhole(long until)
+    {
+        while (!IsWhole)
+        {
+            if (_partsMade < Cascades) MakeCascade(_partsMade);
+            else _atlases.MakeFirst();
+            _partsMade++;
+            _remadeBetween = true;
+            WorkInTurns.MayPause();
+            if (Stopwatch.GetTimestamp() >= until) break;
+        }
+        return IsWhole;
+    }
+
+    private void MakeCascade(int cascade)
+    {
+        _device.Destroy(Distances[cascade]);
+        _device.Destroy(Owners[cascade]);
+        // Far and no one's until composed: a ray through a brick not yet composed goes on as through empty air.
+        Distances[cascade] = MakeVoxels(Format.R16Float, Unbuilt, $"3D distance field {cascade}");
+        Owners[cascade] = MakeVoxels(Format.R32Float, NoOne, $"3D distance field owners {cascade}");
+    }
+
+    private Texture MakeVoxels<T>(Format format, T each, string label) where T : unmanaged
+    {
+        var voxels = new T[Side * Side * Side];
+        Array.Fill(voxels, each);
+        return _device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = format, Usage = Usage.Sampled | Usage.Storage,
+        }, MemoryMarshal.AsBytes(voxels.AsSpan()), label);
     }
 
     public Texture[] Distances { get; } = new Texture[Cascades];
@@ -291,9 +322,9 @@ internal sealed class DistanceFields3D : IDisposable
     /// voxels are <paramref name="firstVoxel"/> across. Returns whether a texture or buffer was made again.</summary>
     public bool Update(GpuScene scene, GeometryPool pool, MaterialTable materials, Vector3 eye, float firstVoxel)
     {
+        MakeWhole(long.MaxValue);
         // In this order a new mesh in the place of one that left is without a field for a frame, and so is composed anew.
-        var remade = PutMadeFields(pool, Stopwatch.GetTimestamp() + PuttingTicks) | _remadeBetween;
-        _remadeBetween = false;
+        var remade = PutMadeFields(pool, Stopwatch.GetTimestamp() + PuttingTicks) | TakeRemade();
         foreach (var at in _joining)
             if (_sharedOf[at]?.Field is not null && _fields[at] is null) Have(at);
         _joining.Clear();
@@ -320,9 +351,18 @@ internal sealed class DistanceFields3D : IDisposable
     /// the time <paramref name="until"/>. How many are not in yet.</summary>
     public int Ready(GeometryPool pool, MaterialTable materials, long until)
     {
-        _remadeBetween |= PutMadeFields(pool, until);
         StartFields(pool, materials);
+        if (!MakeWhole(until)) return Pending + 1;
+        _remadeBetween |= PutMadeFields(pool, until);
         return Pending;
+    }
+
+    /// <summary>Whether a texture or buffer was made again between the frames, which the graph is told of once.</summary>
+    public bool TakeRemade()
+    {
+        var remade = _remadeBetween;
+        _remadeBetween = false;
+        return remade;
     }
 
     /// <summary>From here on the mesh at a place in the pool has its field, which is whole in the atlases.</summary>
@@ -933,6 +973,11 @@ internal sealed class DistanceFields3D : IDisposable
         graph.Replace(_gMaterials, Materials.Buffer);
         graph.Replace(_gJobs, _jobBuffer);
         graph.Replace(_gJobInstances, _jobInstanceBuffer);
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            graph.Replace(_gDistances[cascade], Distances[cascade]);
+            graph.Replace(_gOwners[cascade], Owners[cascade]);
+        }
     }
 
     public void Enable(RenderGraph graph, bool on)

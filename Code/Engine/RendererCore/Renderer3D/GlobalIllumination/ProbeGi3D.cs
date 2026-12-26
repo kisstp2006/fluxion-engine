@@ -44,7 +44,11 @@ internal sealed class ProbeGi3D : IDisposable
     private readonly Device _device;
     private readonly Pipeline _reset, _wake, _trace, _shade, _lightGlows, _askGlows, _blend, _publish;
     private readonly Sampler _repeat, _point;
-    private readonly GpuBuffer _states, _rays, _irradiance, _moments, _echoes, _list, _arguments, _held, _read, _rayWays, _glowLight, _glowGiven;
+    private readonly GpuBuffer _states, _echoes, _list, _arguments, _held, _read, _rayWays, _glowLight;
+    /// <summary>The large ones, twenty megabytes: only as large as one answer until a world has this light.</summary>
+    private GpuBuffer _rays, _irradiance, _moments, _glowGiven;
+    private const int AnswerBytes = 16;
+    private bool _isWhole;
     /// <summary>The probes' states, rays and irradiance, the frame's probes to light and the indirect dispatch they are
     /// lit by, whose first word is how many were lit, for the tests to look into.</summary>
     internal GpuBuffer States => _states;
@@ -86,17 +90,31 @@ internal sealed class ProbeGi3D : IDisposable
         _point = device.CreateSampler(Samplers3D.NearestOfFirst);
         // Nought everywhere: no probe has been anywhere yet.
         _states = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * StateBytes], label: "3D probe states");
-        _rays = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * AllRays * RayBytes), label: "3D probe rays");
-        _irradiance = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * IrradianceTexels * IrradianceBytes], label: "3D probe irradiance");
-        _moments = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * MomentTexels * MomentBytes], label: "3D probe distances");
+        _rays = device.CreateBuffer(BufferKind.Storage, AnswerBytes);
+        _irradiance = device.CreateBuffer(BufferKind.Storage, AnswerBytes);
+        _moments = device.CreateBuffer(BufferKind.Storage, AnswerBytes);
+        _glowGiven = device.CreateBuffer(BufferKind.Storage, AnswerBytes);
         _echoes = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * EchoBytes], label: "3D probe echoes");
         _list = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * sizeof(uint)), label: "3D probes to light");
         _arguments = device.CreateBuffer<uint>(BufferKind.Storage, [0, 1, 1, 0], label: "3D probes to light, counted", usage: BufferUsage.Indirect);
         _held = device.CreateBuffer<uint>(BufferKind.Storage, _heldWords, label: "3D probes held awake");
         _read = device.CreateBuffer<uint>(BufferKind.Storage, new uint[Count], label: "3D probes read in the open");
         _glowLight = device.CreateBuffer(BufferKind.Storage, Glows3D.Most * 16, label: "3D glows' light");
-        _glowGiven = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * GlowAnswers * 16), label: "3D glows' light at the probes");
         _rayWays = device.CreateBuffer(BufferKind.Uniform, RayWaysBytes, true, "3D probe rays' ways");
+    }
+
+    /// <summary>Makes what the probes are lit in, for the first world with this light; true where it did.</summary>
+    public bool MakeWhole()
+    {
+        if (_isWhole) return false;
+        _isWhole = true;
+        foreach (var small in (ReadOnlySpan<GpuBuffer>)[_rays, _irradiance, _moments, _glowGiven]) _device.Destroy(small);
+        _rays = _device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * AllRays * RayBytes), label: "3D probe rays");
+        // Nought everywhere, as the states are.
+        _irradiance = _device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * IrradianceTexels * IrradianceBytes], label: "3D probe irradiance");
+        _moments = _device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * MomentTexels * MomentBytes], label: "3D probe distances");
+        _glowGiven = _device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * GlowAnswers * AnswerBytes), label: "3D glows' light at the probes");
+        return true;
     }
 
     /// <summary>The ways of a cascade's rays for its turn this frame, and after them those of its last turn it repeats.</summary>
@@ -338,7 +356,14 @@ internal sealed class ProbeGi3D : IDisposable
     }
 
     /// <summary>What glows made again this frame, put in the graph in place of the old.</summary>
-    public void Reimport(RenderGraph graph) => graph.Replace(_gGlows, Fields!.Glows.Parts.Buffer);
+    public void Reimport(RenderGraph graph)
+    {
+        graph.Replace(_gGlows, Fields!.Glows.Parts.Buffer);
+        graph.Replace(_gRays, _rays);
+        graph.Replace(_gIrradiance, _irradiance);
+        graph.Replace(_gMoments, _moments);
+        graph.Replace(_gGlowGiven, _glowGiven);
+    }
 
     private void LightGlows(CommandList list)
     {

@@ -65,5 +65,10 @@ internal sealed class GiSources3D
         graph.Replace(Materials, gi.Fields.Materials.Buffer);
         graph.Replace(MeshSurfaces, gi.Fields.MeshSurfaces);
         graph.Replace(Glows, gi.Fields.Glows.Parts.Buffer);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++)
+        {
+            graph.Replace(Distances[cascade], gi.Fields.Distances[cascade]);
+            graph.Replace(Owners[cascade], gi.Fields.Owners[cascade]);
+        }
     }
 }

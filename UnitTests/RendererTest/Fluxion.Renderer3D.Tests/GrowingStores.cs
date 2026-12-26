@@ -101,6 +101,7 @@ static class GrowingStores
         var shaders = new ShaderLibrary3D(device);
         var linear = device.CreateSampler(Samplers3D.LinearOfFirst);
         using var atlases = new FieldAtlases3D(device, shaders, linear, Depth);
+        atlases.MakeFirst();
         var random = new Random(2);
         var (distances, surfaces) = (new Half[SliceVoxels * Depth], new uint[SliceVoxels * Depth]);
         void Write(uint field, uint layer)

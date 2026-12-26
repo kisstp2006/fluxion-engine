@@ -277,7 +277,14 @@ static class GlobalIllumination
             check(on ? light > 100 : light < 40, $"{what}: a second camera sees the ceiling as {(on ? "bright" : "dark")} as it is ({light} of 255)");
             check(Lighting.Finite(picture), $"{what}: no NaN and nothing infinite");
             if (on) check(Limit.Below(MathF.Abs(measured / expected - 1), LampTolerance), $"{what}: the ceiling takes the room's light ({measured:0.000} nits, {expected:0.000} reckoned)");
-            else check(Limit.Below(measured, expected * 0.02f), $"{what}: the ceiling is dark ({measured:0.0000} nits)");
+            else
+            {
+                check(Limit.Below(measured, expected * 0.02f), $"{what}: the ceiling is dark ({measured:0.0000} nits)");
+                check(!stage.Renderer.Gi!.Fields.IsWhole, $"{what}: nothing of what the light from everywhere works in was made");
+                stage.World.Spawn(new GlobalIllumination3D());
+                var late = Measure(stage, ceiling, out _, folder, "gi-lamp-later");
+                check(Limit.Below(MathF.Abs(late / expected - 1), LampTolerance), $"{what}, on later: the ceiling takes the room's light ({late:0.000} nits, {expected:0.000} reckoned)");
+            }
         }
     }
 
