@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What sprites, letters and tiles are drawn from: a unit square drawn once for each instance, placed by its first corner and the ways to the next
+// two, tinted and showing a region of its picture. What stands after it draws with that.
+
+attribute vec2 sprite_corner : 0;
+attribute vec4 sprite_place : 1;
+// The way down, and in z one for a triangle; or less than nothing for a tile: how much of it half a texel is, down in z and across in w.
+attribute vec4 sprite_shape : 2;
+attribute vec4 sprite_tint : 3;
+attribute vec4 sprite_region : 4;
+
+varying vec2 sprite_uv;
+varying vec4 sprite_colour;
+varying vec4 sprite_within;
+
+uniform SpriteFrame : 0 {
+    mat4 sprite_projection;
+    // One over the picture's width and height.
+    vec2 SCREEN_PIXEL_SIZE;
+    // Seconds since the game started.
+    float TIME;
+    // Which way SCREEN_UV counts down: -1 where a texture's first row is its top, 1 where it is its bottom.
+    float sprite_flip;
+}
+
+// Farther than any picture is repeated.
+const float sprite_far = 1000000.0;
+
+// Which corner of its box this is: a triangle folds its last one onto the third.
+vec2 folded_corner(vec2 corner, vec4 shape) {
+    float fold = max(shape.z, 0.0) * corner.x * corner.y;
+    return vec2(corner.x - corner.x * fold, corner.y + (1.0 - corner.y) * fold);
+}
+
+// The part of its picture a tile is read in: no nearer to its edge than half a texel, the tile beside it on the sheet never shines in. All of it for
+// anything else.
+vec4 region_read_in(vec4 region, vec4 shape) {
+    if (shape.z >= 0.0) {
+        return vec4(-sprite_far, -sprite_far, sprite_far, sprite_far);
+    }
+    vec2 rim = abs(region.zw - region.xy) * vec2(shape.w, -shape.z);
+    return vec4(min(region.xy, region.zw) + rim, max(region.xy, region.zw) - rim);
+}

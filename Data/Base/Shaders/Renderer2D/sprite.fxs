@@ -1,42 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Sprites, glyphs and tiles: a unit square drawn once for each instance, placed by its first corner and the ways to
-// the next two, tinted and showing a region of its texture.
-
-attribute vec2 CORNER : 0;
-attribute vec4 PLACE : 1;
-attribute vec4 SHAPE : 2;
-attribute vec4 TINT : 3;
-attribute vec4 REGION : 4;
-
-varying vec2 UV;
-varying vec4 COLOR;
-varying vec4 WITHIN;
-
-uniform Frame : 0 {
-    mat4 PROJECTION;
-    // One over the picture's width and height.
-    vec2 SCREEN_PIXEL_SIZE;
-    // Seconds since the game started.
-    float TIME;
-    float SCREEN_FLIP;
-}
+// Sprites, letters and tiles with no shader of their own: their picture, tinted. After sprite-box.fxs.
 
 texture2d TEXTURE : 0;
 
 vertex {
-    // A triangle folds its last corner onto the third.
-    float fold = max(SHAPE.z, 0.0) * CORNER.x * CORNER.y;
-    vec2 corner = vec2(CORNER.x - CORNER.x * fold, CORNER.y + (1.0 - CORNER.y) * fold);
-    vec2 at = PLACE.xy + PLACE.zw * corner.x + SHAPE.xy * corner.y;
-    UV = mix(REGION.xy, REGION.zw, corner);
-    COLOR = TINT;
-    // A tile says how much of it half a texel is, across in w and down as less than nothing in z: read no nearer to its edge than that, the
-    // tile beside it on the sheet never shines in.
-    vec2 rim = abs(REGION.zw - REGION.xy) * vec2(SHAPE.w, max(-SHAPE.z, 0.0));
-    WITHIN = vec4(min(REGION.xy, REGION.zw) + rim, max(REGION.xy, REGION.zw) - rim);
-    position = PROJECTION * vec4(at, 0.0, 1.0);
+    vec2 corner = folded_corner(sprite_corner, sprite_shape);
+    vec2 at = sprite_place.xy + sprite_place.zw * corner.x + sprite_shape.xy * corner.y;
+    sprite_uv = mix(sprite_region.xy, sprite_region.zw, corner);
+    sprite_colour = sprite_tint;
+    sprite_within = region_read_in(sprite_region, sprite_shape);
+    position = sprite_projection * vec4(at, 0.0, 1.0);
 }
 
 fragment {
-    target = sample(TEXTURE, clamp(UV, WITHIN.xy, WITHIN.zw)) * COLOR;
+    target = laid_over(sample(TEXTURE, clamp(sprite_uv, sprite_within.xy, sprite_within.zw)) * sprite_colour);
 }

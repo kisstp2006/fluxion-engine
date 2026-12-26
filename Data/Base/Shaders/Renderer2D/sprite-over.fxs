@@ -1,0 +1,5 @@
+
+// How the pixel goes over what is there: by its alpha.
+vec4 laid_over(vec4 drawn) {
+    return drawn;
+}

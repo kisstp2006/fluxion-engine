@@ -37,6 +37,8 @@ Directory.CreateDirectory(folder);
 
 GameApplication Make(bool capture = false) => new(new GameApplicationOptions
 {
+    // Vulkan has no device on the CPU.
+    SoftwareCapture = !string.Equals(Environment.GetEnvironmentVariable("FLUXION_TEST_BACKEND"), nameof(Fluxion.Rhi.Backend.Vulkan), StringComparison.OrdinalIgnoreCase),
     Backend = Fluxion.Platform.Backend.None, CapturePath = capture ? Path.Combine(folder, "tiles.png") : null, Width = 320, Height = 240,
     GraphicsBackend = Enum.Parse<Fluxion.Rhi.Backend>(Environment.GetEnvironmentVariable("FLUXION_TEST_BACKEND") ?? "Auto", ignoreCase: true),
     ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Physics2D"], FixedFrameSeconds = FixedStep,
@@ -620,6 +622,7 @@ ManyLetters.Run(() => Make(capture: true), Check);
     FramesOnTheirFeet.Run(application, Check);
     AnyWorld.Run(application, Check);
     DeepTrees.Run(application, Check);
+    Materials2D.Run(application, Check);
 }
 
 Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");

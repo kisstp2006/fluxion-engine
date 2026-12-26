@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -28,6 +29,8 @@ public struct Text2D
     [SavedAs("layer")] public short SortLayer;
     [SavedAs("order")] public float SortOrder;
     public bool Visible = true;
+    /// <summary>What draws its letters otherwise than plainly: a shader of the game's, which has each letter for itself, a tint, a blend.</summary>
+    public Handle<Material2D> Material;
 
     public Text2D() { }
 }

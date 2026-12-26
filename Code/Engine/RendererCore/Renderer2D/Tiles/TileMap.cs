@@ -91,6 +91,8 @@ public struct TileMap2D
     [SavedAs("layer")] public short SortLayer;
     [SavedAs("order")] public float SortOrder;
     public bool Visible = true;
+    /// <summary>What draws its tiles otherwise than plainly: a shader of the game's, which has each tile for itself, a tint, a blend.</summary>
+    public Handle<Material2D> Material;
     /// <summary>The layers its solid tiles are on, and those they stop: the map's own, not each tile's.</summary>
     public uint CollisionLayer = 1, CollisionMask = 1;
     /// <summary>How much its solid tiles grip what slides on them.</summary>

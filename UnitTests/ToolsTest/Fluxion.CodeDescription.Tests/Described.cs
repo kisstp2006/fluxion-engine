@@ -287,7 +287,7 @@ internal static class DescribedCode
         var toon = Of("toon");
         Program.Check(toon is { Shape: FieldShape.Group, Fields.Count: > 10 } && toon.Fields.All(field => field.Default is not null), "a group of keys with their defaults: " + toon);
         foreach (var (key, field) in code.Assets.SelectMany(asset => asset.Fields.SelectMany(field => Within(field, $"{asset.Kind}/{field.Key}"))))
-            Program.Check((field.Shape != FieldShape.Other || key == "material3d/shader_values") && field.Doc is { Length: > 0 }, $"{key} has a shape and a word on what it is: {field}");
+            Program.Check((field.Shape != FieldShape.Other || key.EndsWith("/shader_values", StringComparison.Ordinal)) && field.Doc is { Length: > 0 }, $"{key} has a shape and a word on what it is: {field}");
 
         static IEnumerable<(string Key, FieldDescription Field)> Within(FieldDescription field, string key) =>
             field.Fields.SelectMany(inner => Within(inner, $"{key}/{inner.Key}")).Prepend((key, field));

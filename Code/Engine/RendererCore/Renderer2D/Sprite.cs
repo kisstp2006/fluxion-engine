@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer2D;
@@ -45,7 +46,7 @@ public enum SpriteBlend : byte { Alpha, Additive, Subtractive, Multiply }
 
 /// <summary>A picture on a <see cref="Transform2D"/>: a region of a texture, or of the white texel for none, tinted,
 /// sized in world units and turned about its pivot. Sorted back to front by <see cref="SortLayer"/>, then
-/// <see cref="SortOrder"/>; what shares a layer, an order, a blend and a texture is one draw.</summary>
+/// <see cref="SortOrder"/>; what shares a layer, an order, a blend, a material and a texture is one draw.</summary>
 [Component(Name = "Sprite", SnakeCaseFields = true)]
 public struct Sprite2D
 {
@@ -61,6 +62,8 @@ public struct Sprite2D
     [SavedAs("layer")] public short SortLayer;
     public bool Visible = true;
     public SpriteBlend Blend;
+    /// <summary>What draws it otherwise than plainly: a shader of the game's, a tint, a blend that goes before its own.</summary>
+    public Handle<Material2D> Material;
     /// <summary>Mirrored left to right.</summary>
     [SavedAs("flip_h")] public bool FlipX;
     /// <summary>Mirrored top to bottom.</summary>

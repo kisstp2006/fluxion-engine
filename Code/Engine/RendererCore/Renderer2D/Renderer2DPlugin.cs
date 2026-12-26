@@ -35,6 +35,8 @@ public sealed class Graphics2D : GameService
         SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
         application.Resources.AddReloader(SpriteFrames);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
+        application.Resources.AddLoader(new Shader2DLoader(application.Graphics));
+        application.Resources.AddLoader(new Material2DLoader(this, application.Files));
         Picker = new Picker2D(this);
         application.Resources.AddEndings(typeof(TextureId), PictureFormats.Endings);
         application.Resources.AddEndings(typeof(FontId), [".ttf", ".otf"]);
@@ -68,6 +70,17 @@ public sealed class Graphics2D : GameService
         Resources.Add(name, TileSet.Parse(name, System.Text.Encoding.UTF8.GetBytes(json), static problem => Log.Warning(problem)));
 
     public TileSet? TileSetOf(Handle<TileSet> tiles) => Resources.Get(tiles);
+
+    /// <summary>A <c>.mat2d</c> with its shader and pictures, read now: see <see cref="Material2D"/>.</summary>
+    public Handle<Material2D> LoadMaterial(AssetId id) => Resources.Load<Material2D>(id);
+
+    public Handle<Material2D> LoadMaterial(string path) => Resources.Load<Material2D>(path);
+
+    /// <summary>A material made in code, kept under <paramref name="name"/>. A name kept already takes the new one.</summary>
+    public Handle<Material2D> AddMaterial(string name, Material2D material) => Resources.Add(name, material);
+
+    /// <summary>A shader made in code, for a material's <see cref="Material2D.Shader"/>, kept under <paramref name="name"/>.</summary>
+    public Handle<Shader2D> AddShader(string name, string text) => Resources.Add(name, Shader2D.Read(name, text));
 
     /// <summary>What <paramref name="world"/>'s 2D things are drawn from; null in one no application with the plugin made.</summary>
     internal static Graphics2D? Of(GameWorld world) => world.TryGetModule<Scene2D>(out var scene) ? scene.Library : null;

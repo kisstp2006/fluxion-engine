@@ -1,0 +1,52 @@
+
+// The engine's part of a 2D shader: added after a game's .shader2d file, so that the file's lines keep their numbers, and after sprite-box.fxs. The
+// file's stages have become the functions sprite_moved and sprite_drawn, and what it writes into its target is in sprite_target.
+
+varying vec2 sprite_box;
+varying vec2 sprite_world;
+varying vec2 sprite_view;
+varying vec4 sprite_shown;
+
+private vec4 sprite_target;
+private vec2 UV;
+private vec2 BOX_UV;
+private vec4 REGION;
+private vec4 COLOR;
+private vec2 WORLD_POSITION;
+private vec2 VERTEX;
+private vec2 VIEW_UV;
+private vec2 SCREEN_UV;
+
+vertex {
+    BOX_UV = folded_corner(sprite_corner, sprite_shape);
+    vec2 size = max(vec2(length(sprite_place.zw), length(sprite_shape.xy)), vec2(0.000001));
+    VERTEX = size * BOX_UV;
+    WORLD_POSITION = sprite_place.xy + sprite_place.zw * BOX_UV.x + sprite_shape.xy * BOX_UV.y;
+    REGION = sprite_region;
+    UV = mix(sprite_region.xy, sprite_region.zw, BOX_UV);
+    COLOR = sprite_tint;
+    sprite_moved();
+    vec2 at = sprite_place.xy + sprite_place.zw * (VERTEX.x / size.x) + sprite_shape.xy * (VERTEX.y / size.y);
+    sprite_uv = UV;
+    sprite_colour = COLOR;
+    sprite_within = region_read_in(sprite_region, sprite_shape);
+    sprite_box = BOX_UV;
+    sprite_world = at;
+    sprite_shown = sprite_region;
+    vec4 seen = sprite_projection * vec4(at, 0.0, 1.0);
+    sprite_view = vec2(seen.x * 0.5 + 0.5, 0.5 - seen.y * 0.5);
+    position = seen;
+}
+
+fragment {
+    UV = clamp(sprite_uv, sprite_within.xy, sprite_within.zw);
+    BOX_UV = sprite_box;
+    REGION = sprite_shown;
+    COLOR = sprite_colour;
+    WORLD_POSITION = sprite_world;
+    VIEW_UV = sprite_view;
+    SCREEN_UV = vec2(VIEW_UV.x, 0.5 - (VIEW_UV.y - 0.5) * sprite_flip);
+    sprite_target = vec4(0.0);
+    sprite_drawn();
+    target = laid_over(sprite_target);
+}

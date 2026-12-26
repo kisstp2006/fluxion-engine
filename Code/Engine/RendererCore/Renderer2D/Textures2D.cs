@@ -188,6 +188,10 @@ public sealed partial class Textures2D : IDisposable
         return Share(Load(_files, path, filter, wrap), asset);
     }
 
+    /// <summary>The same with its picture decoded before on any thread, which is given to the card where no other has loaded it.</summary>
+    internal TextureId Load(AssetId asset, PictureFile file) =>
+        _byAsset.ContainsKey((asset, null, null)) ? Load(asset) : Share(Add(file), asset);
+
     /// <summary>All that can be said of how a picture is read, and that nothing is.</summary>
     private static readonly TextureFilter?[] EveryFilter = [null, .. Enum.GetValues<TextureFilter>()];
     private static readonly TextureWrap?[] EveryWrap = [null, .. Enum.GetValues<TextureWrap>()];
