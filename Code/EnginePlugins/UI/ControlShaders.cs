@@ -2,12 +2,15 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Renderer2D;
 using GameColor = Fluxion.Core.Graphics.Color;
 
 namespace Fluxion.Plugins.UI;
@@ -16,8 +19,9 @@ namespace Fluxion.Plugins.UI;
 /// colour or picture; other controls are drawn as they are. The control's place, its clip, its order, its colour and its
 /// fade are as without it, and its children are drawn over it. A scene keeps the shader's own values, by name, under
 /// <c>values</c>: <c>"ControlShader": { "shader": "uid://…", "values": { "glitch": 0.5, "tint": [1, 0, 0, 1] } }</c>, a
-/// colour also as <c>"#rrggbb"</c>. A script sets one with
-/// <see cref="ControlShaderExtensions.SetShaderValue(Entity, string, float)"/>.</summary>
+/// colour also as <c>"#rrggbb"</c>, and a picture of the shader's by its id, <c>"noise": "uid://…"</c>. A script sets one with
+/// <see cref="ControlShaderExtensions.SetShaderValue(Entity, string, float)"/> and
+/// <see cref="ControlShaderExtensions.SetShaderPicture"/>.</summary>
 [Component(Name = "ControlShader", SnakeCaseFields = true)]
 public struct ControlShader { public Handle<CanvasShader> Shader; }
 
@@ -32,13 +36,16 @@ public sealed class ControlShaderValues : WorldModule
         public string Name;
         public Vector4 Value;
         public int Count;
+        /// <summary>The id or the path of a picture, for what is no number.</summary>
+        public string? Picture;
     }
 
     /// <summary>One control's: those it gives, and the shader whose names they were last looked for among.</summary>
     internal sealed class Entry
     {
         public readonly List<Given> Values = [];
-        private CanvasShader? _checked;
+        private CanvasShader? _checked, _picturesOf;
+        private Rhi.Texture[] _pictures = [];
 
         /// <summary>Writes them over the defaults in <paramref name="block"/>. A name the shader does not have is said in
         /// the log once.</summary>
@@ -46,22 +53,38 @@ public sealed class ControlShaderValues : WorldModule
         {
             foreach (ref readonly var given in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Values))
             {
-                var index = shader.IndexOf(given.Name);
-                if (index >= 0) CanvasShader.Put(block, shader.Values[index], given.Value, given.Count);
-                else if (_checked != shader) Log.Warning($"{shader.Name} has no value `{given.Name}`");
+                var isPicture = given.Picture is not null;
+                var index = isPicture ? shader.File.IndexOfPicture(given.Name) : shader.IndexOf(given.Name);
+                if (index >= 0 && !isPicture) FlatShader.Put(block, shader.Values[index], given.Value, given.Count);
+                if (index < 0 && _checked != shader) Log.Warning($"{shader.Name} has no {(isPicture ? "picture" : "value")} `{given.Name}`");
             }
             _checked = shader;
         }
 
-        public void Set(string name, Vector4 value, int count)
+        /// <summary>The picture given to the shader's own at <paramref name="index"/>; none for one that is not.</summary>
+        public Rhi.Texture PictureAt(int index) => index < _pictures.Length ? _pictures[index] : default;
+
+        /// <summary>Finds the pictures given to the shader, once for each time one is given or the shader is another.</summary>
+        public void TakePictures(CanvasShader shader, InterfaceAssets assets)
         {
+            if (_picturesOf == shader) return;
+            _picturesOf = shader;
+            _pictures = shader.Pictures.Count == 0 ? [] : new Rhi.Texture[shader.Pictures.Count];
+            foreach (var given in Values)
+                if (given.Picture is not null && shader.File.IndexOfPicture(given.Name) is >= 0 and var index && assets.LoadPicture(given.Picture) is { } picture)
+                    _pictures[index] = assets.TextureOf(picture);
+        }
+
+        public void Set(string name, Vector4 value, int count, string? picture = null)
+        {
+            if (picture is not null || _pictures.Length > 0) _picturesOf = null;
             foreach (ref var given in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Values))
             {
                 if (given.Name != name) continue;
-                (given.Value, given.Count) = (value, count);
+                (given.Value, given.Count, given.Picture) = (value, count, picture);
                 return;
             }
-            Values.Add(new Given { Name = name, Value = value, Count = count });
+            Values.Add(new Given { Name = name, Value = value, Count = count, Picture = picture });
             _checked = null;
         }
     }
@@ -73,10 +96,10 @@ public sealed class ControlShaderValues : WorldModule
 
     internal Entry? Of(EntityId entity) => _entries.GetValueOrDefault(entity);
 
-    internal void Set(EntityId entity, string name, Vector4 value, int count)
+    internal void Set(EntityId entity, string name, Vector4 value, int count, string? picture = null)
     {
         if (!_entries.TryGetValue(entity, out var entry)) _entries[entity] = entry = new Entry();
-        entry.Set(name, value, count);
+        entry.Set(name, value, count, picture);
     }
 
     internal void Sweep()
@@ -91,7 +114,7 @@ public sealed class ControlShaderValues : WorldModule
     [ModuleInitializer]
     internal static void Register() => SceneComponentMembers<ControlShader>.Register(ReadValues, WriteValues,
         static (world, entity) => { if (world.TryGetModule<ControlShaderValues>(out var values)) values._entries.Remove(entity); },
-        new SceneField(ValuesKey, "Values", typeof(IReadOnlyDictionary<string, Vector4>), new FieldHints("The shader's own values, by the names its file gives them.")));
+        new SceneField(ValuesKey, "Values", typeof(IReadOnlyDictionary<string, Vector4>), new FieldHints("The shader's own values and pictures, by the names its file gives them.")));
 #pragma warning restore CA2255
 
     private static bool ReadValues(SceneReader reader, EntityId entity, ref Utf8JsonReader json)
@@ -104,27 +127,28 @@ public sealed class ControlShaderValues : WorldModule
         {
             var name = json.GetString()!;
             json.Read();
-            var (value, count) = ReadValue(reader, name, ref json);
-            values.Set(entity, name, value, count);
+            var (value, count, picture) = ReadValue(reader, name, ref json);
+            values.Set(entity, name, value, count, picture);
         }
         return true;
     }
 
-    private static (Vector4 Value, int Count) ReadValue(SceneReader reader, string name, ref Utf8JsonReader json)
+    private static (Vector4 Value, int Count, string? Picture) ReadValue(SceneReader reader, string name, ref Utf8JsonReader json)
     {
-        const string Expected = "a number, a list of up to four, or a colour as \"#rrggbb\"";
+        const string Expected = "a number, a list of up to four, a colour as \"#rrggbb\", or a picture's id";
         var value = Vector4.Zero;
         switch (json.TokenType)
         {
             case JsonTokenType.Number:
-                return (new Vector4(reader.Single(ref json, name), 0, 0, 0), 1);
+                return (new Vector4(reader.Single(ref json, name), 0, 0, 0), 1, null);
             case JsonTokenType.String:
             {
                 var text = reader.Text(ref json, name);
+                if (AssetId.TryParse(text, out _) || text.StartsWith(GameFiles.ProjectScheme, StringComparison.Ordinal)) return (value, 0, text);
                 if (text is not ['#', ..] || text.Length is not (7 or 9)
                     || !uint.TryParse(text.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex)) reader.Fail(name, Expected);
                 else value = NumbersOf(text.Length == 7 ? GameColor.Hex(hex) : GameColor.Hexa(hex));
-                return (value, MostNumbers);
+                return (value, MostNumbers, null);
             }
             case JsonTokenType.StartArray:
             {
@@ -135,7 +159,7 @@ public sealed class ControlShaderValues : WorldModule
                     value[count++] = reader.Single(ref json, name);
                 }
                 if (count == 0) reader.Fail(name, Expected);
-                return (value, count);
+                return (value, count, null);
             }
             default:
                 reader.Fail(name, Expected);
@@ -151,6 +175,11 @@ public sealed class ControlShaderValues : WorldModule
         foreach (var given in values ?? [])
         {
             writer.Json.WritePropertyName(given.Name);
+            if (given.Picture is { } picture)
+            {
+                writer.Json.WriteStringValue(picture);
+                continue;
+            }
             if (given.Count == 1)
             {
                 writer.Json.WriteNumberValue(given.Value.X);
@@ -180,6 +209,10 @@ public static class ControlShaderExtensions
     public static void SetShaderValue(this Entity entity, string name, Vector4 value) => Set(entity, name, value, 4);
 
     public static void SetShaderValue(this Entity entity, string name, GameColor value) => Set(entity, name, ControlShaderValues.NumbersOf(value), 4);
+
+    /// <summary>Gives the shader the picture <paramref name="picture"/>, an id or a path, for its own of that name; an empty one takes it away.</summary>
+    [ScriptApi]
+    public static void SetShaderPicture(this Entity entity, string name, string picture) => entity.World.ModuleOrAdd<ControlShaderValues>().Set(entity.Id, name, default, 0, picture);
 
     /// <summary>The value the control is drawn with: its own, or the file's default where it has not been given one. A
     /// number is in X; a name the shader does not have is zero.</summary>

@@ -41,6 +41,14 @@ static class ControlShaderTests
         }
         """;
     private const string Places = "fragment {\n    target = vec4(VIEW_UV, UV.x, 1.0);\n    target.b = target.b * step(0.0, TIME) * step(SCREEN_PIXEL_SIZE.x, 0.00626);\n}\n";
+    /// <summary>A picture of its own, in the shader's own slot of old, where in the control the pixel is and what part of its picture is shown.</summary>
+    private const string Patterned = """
+        texture2d pattern : 0;
+        [[black]] texture2d absent;
+        fragment {
+            target = vec4(sample(pattern, BOX_UV * 2.0).r, REGION.z, sample(absent, UV).r + BOX_UV.x, 1.0);
+        }
+        """;
     private const string Broken = "// Not a colour.\nfragment {\n    target = vec2(1.0, 0.0);\n}\n";
 
     private sealed class Warnings : LogWriter
@@ -48,7 +56,7 @@ static class ControlShaderTests
         public readonly List<string> Said = [];
         public override void Write(in LogEntry entry)
         {
-            if (entry.Level == LogLevel.Warning) Said.Add(entry.Text);
+            if (entry.Level is LogLevel.Warning or LogLevel.Error) Said.Add(entry.Text);
         }
     }
 
@@ -76,10 +84,10 @@ static class ControlShaderTests
         Said("a mistake", Broken, "3:");
         Said("a mistake after its target on the line", "fragment { target = vec4(1.0); vec3 a = 1; }", "1:41:");
         Said("a text that is no shader", "fragment {\n    target = `;\n}\n", "2:14:");
-        Said("no fragment stage", "float one() {\n    return 1.0;\n}\n", "no");
-        Said("a vertex stage", "fragment {\n    target = vec4(1.0);\n}\nvertex {\n}\n", "4:1: `vertex`");
-        Said("a picture of its own", "texture2d noise : 0;\nfragment {\n    target = vec4(1.0);\n}\n", "1:1: `texture2d`");
-        Said("a block at another slot", "uniform Look : 3 {\n    float a = 1.0;\n}\nfragment {\n    target = vec4(a);\n}\n", "1:1: a control shader's own values");
+        Said("no fragment stage", "float one() {\n    return 1.0;\n}\n", "1:1: there is no fragment stage");
+        Said("a vertex stage", "fragment {\n    target = vec4(1.0);\n}\nvertex {\n}\n", "4:1: a control's shader has no vertex stage");
+        Check.That(CanvasShader.Read("patterned", Patterned) is { Problem: null, Pictures: [{ Name: "pattern" }, { Name: "absent" }] }, $"a control's shader has pictures of its own: {CanvasShader.Read("patterned", Patterned).Problem}");
+        Check.That(CanvasShader.Read("slot", "uniform Look : 3 {\n    float a = 1.0;\n}\nfragment {\n    target = vec4(a);\n}\n") is { Problem: null, Values.Count: 1 }, "the slot a file writes its block at means nothing");
         Said("a matrix of its own", "uniform Look : 1 {\n    mat4 turn;\n}\nfragment {\n    target = turn * vec4(1.0);\n}\n", "2:10: `turn`");
     }
 
@@ -98,8 +106,7 @@ static class ControlShaderTests
         return new TestApp(new GameApplicationOptions
         {
             Backend = Backend.None, Width = Width, Height = Height, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
-            // Vulkan has no device on the CPU.
-            CapturePath = picture, SoftwareCapture = backend != Fluxion.Rhi.Backend.Vulkan, FixedFrameSeconds = 1f / 60, ShowConsole = false,
+            CapturePath = picture, FixedFrameSeconds = 1f / 60, ShowConsole = false,
             GraphicsBackend = backend,
         });
     }
@@ -116,11 +123,14 @@ static class ControlShaderTests
         var picture = Path.Combine(pictures, "control-shaders.png");
         var warnings = new Warnings();
         Log.AddWriter(warnings);
+        // An error is shown over the picture, which is measured here.
+        ErrorDisplay.ShowErrors.Value = false;
         using var application = App(folder, picture, "UI", "Renderer2D");
         Asset(folder, "invert.shader", Encoding.UTF8.GetBytes(Invert), 1);
         Asset(folder, "paint.shader", Encoding.UTF8.GetBytes(Paint), 2);
         Asset(folder, "places.shader", Encoding.UTF8.GetBytes(Places), 3);
         Asset(folder, "broken.shader", Encoding.UTF8.GetBytes(Broken), 4);
+        Asset(folder, "patterned.shader", Encoding.UTF8.GetBytes(Patterned), 5);
         // Green on its left, red on its right.
         byte[] texels = [0, 200, 0, 255, 0, 200, 0, 255, 200, 0, 0, 255, 200, 0, 0, 255];
         File.WriteAllBytes(Path.Combine(folder, "halves.png"), Fluxion.Image.Image.EncodePng(texels, 4, 1));
@@ -151,6 +161,14 @@ static class ControlShaderTests
         Shows(50, 50, 255, 255, 0, "a shader's control has its children over it");
         Shows(60, 80, (int)(60.5f / Width * 255), (int)(80.5f / Height * 255), (int)(20.5f / 40 * 255), "a shader is told where on the screen and in its picture a pixel is");
         Shows(105, 45, 255, 255 - 128, 255, "a shader in a separate 2D world's interface reads that world's picture");
+        void ShowsPattern(string when)
+        {
+            Shows(94, 90, 0, 255, 29, $"a shader reads a picture of its own {when}");
+            Shows(106, 90, 200, 255, 105, "and that is where in the control the pixel is");
+            Shows(114, 90, 0, 255, 156, "again past its edge");
+            Shows(126, 90, 200, 255, 233, "with one that nobody gives as the shader says");
+        }
+        ShowsPattern("that the scene names");
         Check.That(warnings.Said.FindAll(static said => said.Contains("res://broken.shader:3:", StringComparison.Ordinal)).Count == 1,
             $"a broken shader is said in the log once, with its line: {string.Join(" | ", warnings.Said)}");
 
@@ -193,7 +211,26 @@ static class ControlShaderTests
         application.RunFrame();
         shown = application.Graphics.ReadPixels();
         Shows(75, 10, 128, 100, 0, "the scene's values are there after it is saved and loaded");
+        ShowsPattern("after the scene is saved and loaded");
+        stage.Root.FindByName("Patterned").SetShaderPicture("absent", "res://halves.png");
+        application.RunFrame();
+        shown = application.Graphics.ReadPixels();
+        Shows(126, 90, 200, 255, 255, "a picture given by a script is read");
+
+        // The file is changed: into another shader, then into one with a mistake, which leaves the last good one.
+        var red = "fragment {\n    target = vec4(1.0, 0.0, 0.0, 1.0);\n}\n";
+        foreach (var text in (string[])[red, Broken])
+        {
+            File.WriteAllText(Path.Combine(folder, "patterned.shader"), text);
+            application.Resources.Reload(["res://patterned.shader"]);
+            application.Resources.FinishAll();
+            application.RunFrame();
+            shown = application.Graphics.ReadPixels();
+            Shows(126, 90, 255, 0, 0, text == red ? "a shader whose file is changed is drawn as it is now" : "a mistake in its file leaves the last good one drawn");
+        }
+        Check.That(warnings.Said.Exists(static said => said.Contains("res://patterned.shader:3:", StringComparison.Ordinal)), "and is said with its line");
         Log.RemoveWriter(warnings);
+        ErrorDisplay.ShowErrors.Value = true;
     }
 
     /// <summary>A camera that looks at a red box and draws into a picture of its own, shown by a control as it is and
@@ -289,6 +326,9 @@ static class ControlShaderTests
             {"name":"Places","uuid":"10000000-0000-4000-8000-00000000000d","parent":"10000000-0000-4000-8000-000000000001",
              "Control":{"position":"anchored","offset_left":40,"offset_top":70,"width":{"mode":"fixed","value":40},"height":{"mode":"fixed","value":40}},
              "ColorRect":{},"ControlShader":{"shader":"uid://00000000-0000-4000-8000-000000000003"}},
+            {"name":"Patterned","uuid":"10000000-0000-4000-8000-000000000013","parent":"10000000-0000-4000-8000-000000000001",
+             "Control":{"position":"anchored","offset_left":90,"offset_top":80,"width":{"mode":"fixed","value":40},"height":{"mode":"fixed","value":20}},
+             "ColorRect":{},"ControlShader":{"shader":"uid://00000000-0000-4000-8000-000000000005","values":{"pattern":"res://halves.png"}}},
             {"name":"WorldScreen","uuid":"10000000-0000-4000-8000-00000000000e","parent":"10000000-0000-4000-8000-000000000001",
              "Control":{"position":"anchored","offset_left":90,"offset_top":40,"width":{"mode":"fixed","value":32},"height":{"mode":"fixed","value":32}},
              "TextureRect":{},"ViewTexture":{"view":"10000000-0000-4000-8000-00000000000f"}},

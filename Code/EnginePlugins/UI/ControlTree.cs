@@ -499,6 +499,7 @@ internal sealed partial class ControlTree
         else if (KindOf(entity) is not null) shaded = new(shader, values, default, new(0, 0, 1, 1), ControlShaderValues.NumbersOf(GameColor.White));
         else return;
         if (!CanDraw(shader)) return;
+        values?.TakePictures(shader, _assets);
         declaration.Image = null;
         declaration.BackgroundColor = default;
         declaration.Custom = ShadedControl.CommandOf(_shaded.Count);

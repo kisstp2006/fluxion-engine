@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The engine's part of a control's own shader: added after a game's .shader file, so that the file's lines keep their
-// numbers. The file's fragment stage has become the function control_stage, which leaves its colour in control_target.
+// numbers, and after the pictures it reads. The file's fragment stage has become the function control_stage, which leaves its colour in control_target.
 
-uniform ControlFrame : 0 {
+uniform ControlFrame {
     // The control's first corner in pixels, and the way from it to the next corner across.
     vec4 control_place;
     // The way from the first corner to the next one down, and the screen's size in pixels.
@@ -22,9 +22,17 @@ uniform ControlFrame : 0 {
 
 varying vec2 control_uv;
 varying vec2 control_view;
+varying vec2 control_box;
+
+// What the file writes as `target`.
+private vec4 control_target;
 
 // Where in its picture the pixel is, from its top left.
 private vec2 UV;
+// The part of its picture the control shows: its first corner and its last.
+private vec4 REGION;
+// Where in the control the pixel is, nought to one across and down.
+private vec2 BOX_UV;
 // The control's colour, its fade in it.
 private vec4 COLOR;
 // Where on the screen the pixel is, from its top left.
@@ -36,12 +44,15 @@ vertex {
     vec2 corner = vec2(float(vertex_index & 1), float(vertex_index >> 1));
     vec2 pixel = control_place.xy + control_place.zw * corner.x + control_down.xy * corner.y;
     control_uv = mix(control_region.xy, control_region.zw, corner);
+    control_box = corner;
     control_view = pixel / control_down.zw;
     position = vec4(control_view.x * 2.0 - 1.0, 1.0 - control_view.y * 2.0, 0.0, 1.0);
 }
 
 fragment {
     UV = control_uv;
+    REGION = control_region;
+    BOX_UV = control_box;
     COLOR = control_colour;
     VIEW_UV = control_view;
     SCREEN_UV = vec2(VIEW_UV.x, 0.5 - (VIEW_UV.y - 0.5) * control_flip);

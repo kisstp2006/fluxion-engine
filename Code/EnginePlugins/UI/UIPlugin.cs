@@ -165,7 +165,7 @@ public sealed class UserInterface : GameService
         _layer = new Layer(this);
         _worldLayer = new WorldLayer(this);
         Ui = new Ui();
-        application.Resources.AddLoader(new CanvasShaderLoader());
+        application.Resources.AddLoader(new CanvasShaderLoader(application.Graphics));
     }
 
     internal ResourceManager Resources => _application.Resources;

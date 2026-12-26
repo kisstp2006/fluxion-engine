@@ -321,8 +321,15 @@ ControlShaderTests.Run(Path.GetDirectoryName(picture)!);
 OwnControlTests.Run(Path.GetDirectoryName(picture)!);
 Console.WriteLine($"Passed {Check.Count} checks. Capture {picture}");
 
-sealed class TestApp(GameApplicationOptions options) : GameApplication(options)
+sealed class TestApp(GameApplicationOptions options) : GameApplication(OnADevice(options))
 {
+    /// <summary>On the CPU, or on the graphics card for Vulkan, which has no device on the CPU.</summary>
+    private static GameApplicationOptions OnADevice(GameApplicationOptions options)
+    {
+        if (options.GraphicsBackend == Fluxion.Rhi.Backend.Vulkan) options.SoftwareCapture = false;
+        return options;
+    }
+
     public void Feed(in Event e) => HandleEvent(e);
     public void Move(float x, float y) => Feed(new Event { Kind = EventKind.Cursor, Cursor = new CursorData { X = x, Y = y } });
     public void Mouse(float x, float y, KeyAction action) => Feed(new Event
