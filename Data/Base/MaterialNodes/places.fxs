@@ -8,19 +8,19 @@ vec3 surface_position([[given(position), engine]] vec3 here) {
 }
 
 // Which way the surface faces.
-[[node("normal"), name("Normal"), group("place"), icon("Angle"), also("direction"), picture, ignores("space", "index")]]
+[[node("normal"), name("Normal"), group("place"), icon("Angle"), also("direction"), picture("direction"), ignores("space", "index")]]
 vec3 surface_normal([[given(normal), engine]] vec3 way) {
     return way;
 }
 
 // Which way the surface's pictures go across.
-[[node("tangent"), name("Tangent"), group("place"), icon("Angle"), picture, ignores("space", "index")]]
+[[node("tangent"), name("Tangent"), group("place"), icon("Angle"), picture("direction"), ignores("space", "index")]]
 vec3 surface_tangent([[given(tangent), engine]] vec3 way) {
     return way;
 }
 
 // Which way the surface's pictures go up.
-[[node("bitangent"), name("Bitangent"), group("place"), icon("Angle"), picture, ignores("space", "index")]]
+[[node("bitangent"), name("Bitangent"), group("place"), icon("Angle"), picture("direction"), ignores("space", "index")]]
 vec3 surface_bitangent([[given(bitangent), engine]] vec3 way) {
     return way;
 }
@@ -32,7 +32,7 @@ any corner_colour([[word("COLOR")]] vec4 colour) {
 }
 
 // The way from the camera to the pixel.
-[[node("viewdirection"), name("View direction"), group("place"), icon("Eye"), also("camera", "eye"), picture, ignores("space", "index")]]
+[[node("viewdirection"), name("View direction"), group("place"), icon("Eye"), also("camera", "eye"), picture("direction"), ignores("space", "index")]]
 vec3 view_direction([[given(view), engine]] vec3 way) {
     return way;
 }

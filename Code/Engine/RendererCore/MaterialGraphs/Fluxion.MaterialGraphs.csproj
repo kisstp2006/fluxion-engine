@@ -12,7 +12,8 @@
   <ItemGroup>
     <ProjectReference Include="../../Core/Fluxion.Core.csproj" />
     <ProjectReference Include="../../../Tools/SceneText/Fluxion.SceneText.csproj" />
-    <EmbeddedResource Include="../../../../Data/Base/MaterialNodes/*.fxs" LogicalName="Fluxion.MaterialGraphs.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../../Data/Base/MaterialNodes/*.fxs" LogicalName="Fluxion.MaterialGraphs.Nodes.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../../Data/Base/Shaders/MaterialGraphs/*.fxs" LogicalName="Fluxion.MaterialGraphs.Shaders.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Fluxion.MaterialGraphs.Tests" />
   </ItemGroup>
 </Project>

@@ -16,7 +16,7 @@ vec3 normal_texel(vec3 way, vec3 normal, vec3 tangent, vec3 bitangent) {
 }
 
 // The surface that most materials are made with: OpenPBR, which other programs know too. It is a metal or not, clear or not, and may have a coat, a fuzz and a thin film.
-[[end("open_pbr_surface"), name("Surface"), group("ends"), icon("Circle"), also("openpbr", "output", "pbr"), everyday, only_in("mtlx")]]
+[[end("open_pbr_surface"), name("Surface"), group("surface"), icon("Circle"), also("openpbr", "output", "pbr"), everyday, only_in("mtlx")]]
 void open_pbr_surface(
     // How much of the colour under the shine there is.
     [[group("Base"), name("Amount"), value(1), range(0, 1), seldom]] float base_weight,
@@ -119,7 +119,7 @@ vec3 open_normal(vec3 geometry_normal, [[given(normal), engine]] vec3 normal, [[
 }
 
 // Autodesk's standard surface, as older documents have it. It is read as OpenPBR.
-[[end("standard_surface"), name("Standard surface"), group("ends"), icon("Circle"), also("arnold", "output"), only_in("mtlx")]]
+[[end("standard_surface"), name("Standard surface"), group("surface"), icon("Circle"), also("arnold", "output"), only_in("mtlx")]]
 void standard_surface(
     [[group("Base"), name("Amount"), value(1), range(0, 1)]] float base,
     [[group("Base"), name("Colour"), value(0.8), colour]] vec3 base_color,
@@ -195,7 +195,7 @@ vec3 standard_normal([[input("normal")]] vec3 way, [[given(normal), engine]] vec
 }
 
 // The surface of a glTF model.
-[[end("gltf_pbr"), name("glTF surface"), group("ends"), icon("Circle"), also("gltf", "output"), only_in("mtlx")]]
+[[end("gltf_pbr"), name("glTF surface"), group("surface"), icon("Circle"), also("gltf", "output"), only_in("mtlx")]]
 void gltf_pbr(
     [[group("Base"), name("Colour"), value(1), colour]] vec3 base_color,
     [[group("Base"), name("Metal"), value(1), range(0, 1)]] float metallic,
@@ -260,7 +260,7 @@ vec3 gltf_normal([[input("normal")]] vec3 way, [[given(normal), engine]] vec3 no
 }
 
 // Pixar's preview surface, which USD files have.
-[[end("UsdPreviewSurface"), name("USD preview surface"), group("ends"), icon("Circle"), also("usd", "output"), only_in("mtlx")]]
+[[end("UsdPreviewSurface"), name("USD preview surface"), group("surface"), icon("Circle"), also("usd", "output"), only_in("mtlx")]]
 void usd_preview_surface(
     [[group("Base"), name("Colour"), value(0.18), colour]] vec3 diffuseColor,
     [[group("Glow"), name("Colour"), value(0), colour]] vec3 emissiveColor,

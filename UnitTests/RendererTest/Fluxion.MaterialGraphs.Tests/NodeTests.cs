@@ -18,7 +18,7 @@ static class NodeTests
     };
 
     /// <summary>A node of a kind: as it is where somebody has just made it, or with each of its inputs joined.</summary>
-    private static string Node(NodeKind kind, GraphType type, bool isJoined)
+    internal static string Node(NodeKind kind, GraphType type, bool isJoined)
     {
         var (sources, node) = (new StringBuilder(), new StringBuilder($"<{kind.Name} name=\"tried\" type=\"{type.Word()}\">\n"));
         foreach (var input in kind.For(type).Inputs)

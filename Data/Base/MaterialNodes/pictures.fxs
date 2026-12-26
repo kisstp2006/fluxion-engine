@@ -32,7 +32,7 @@ vec2 tiled_place([[given(place), name("Place")]] vec2 texcoord,
 }
 
 // A normal map's picture as the way the surface faces.
-[[node("normalmap"), name("Normal map"), group("picture"), icon("Waves"), also("bump", "relief"), everyday, picture, ignores("space")]]
+[[node("normalmap"), name("Normal map"), group("picture"), icon("Waves"), also("bump", "relief"), everyday, picture("direction"), ignores("space")]]
 vec3 normal_map(// The picture's colours.
                 [[input("in"), value(0.5, 0.5, 1), name("Picture"), normal]] vec3 colours,
                 // How deep it looks.
@@ -46,7 +46,7 @@ vec3 normal_map(// The picture's colours.
 }
 
 // A height as the way the surface faces: lighter stands out, darker lies deeper.
-[[node("bump"), name("Relief from a height"), group("picture"), icon("Waves"), also("height", "displacement"), picture, pixels, ignores("tangent", "bitangent")]]
+[[node("bump"), name("Relief from a height"), group("picture"), icon("Waves"), also("height", "displacement"), picture("direction"), pixels, ignores("tangent", "bitangent")]]
 vec3 bump(// How high the surface is.
           [[name("Height"), value(0)]] float height,
           // How many metres one of it is.
@@ -221,7 +221,7 @@ float scene_distance([[word("DISTANCE")]] float distance_there) {
 }
 
 // Which way what the pixel shows faces, in the world.
-[[node("scene_normal"), only_in("graphpass"), name("Normal of the picture"), group("place"), icon("Angle"), also("depth normals"), picture]]
+[[node("scene_normal"), only_in("graphpass"), name("Normal of the picture"), group("place"), icon("Angle"), also("depth normals"), picture("direction")]]
 vec3 scene_normal([[word("NORMAL")]] vec3 way) {
     return way;
 }

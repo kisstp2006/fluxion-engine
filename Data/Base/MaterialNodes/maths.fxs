@@ -202,13 +202,13 @@ float alike([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] an
 }
 
 // The way that is right across two others.
-[[node("crossproduct"), name("Across two ways"), group("maths"), icon("Angle"), also("cross product"), picture]]
+[[node("crossproduct"), name("Across two ways"), group("maths"), icon("Angle"), also("cross product"), picture("direction")]]
 vec3 across([[name("First"), value(0)]] vec3 in1, [[name("Second"), value(0)]] vec3 in2) {
     return cross(in1, in2);
 }
 
 // The same way, one long.
-[[node("normalize"), name("One long"), group("maths"), icon("Angle"), also("normalize"), picture, types("vector3", "vector2", "vector4")]]
+[[node("normalize"), name("One long"), group("maths"), icon("Angle"), also("normalize"), picture("direction"), types("vector3", "vector2", "vector4")]]
 any one_long([[input("in"), name("Way"), value(0)]] any value) {
     return value / max(length(value), 1e-20);
 }
@@ -226,13 +226,13 @@ float how_far([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] 
 }
 
 // A way as a mirror throws it back.
-[[node("reflect"), name("Thrown back"), group("maths"), icon("Angle"), also("mirror"), picture]]
+[[node("reflect"), name("Thrown back"), group("maths"), icon("Angle"), also("mirror"), picture("direction")]]
 vec3 thrown_back([[input("in"), name("Way"), value(1, 0, 0)]] vec3 way, [[given(normal), name("Normal")]] vec3 normal) {
     return reflect(way, normal);
 }
 
 // A way as it goes on in glass or in water.
-[[node("refract"), name("Bent"), group("maths"), icon("Angle"), also("glass", "water"), picture]]
+[[node("refract"), name("Bent"), group("maths"), icon("Angle"), also("glass", "water"), picture("direction")]]
 vec3 bent_way([[input("in"), name("Way"), value(1, 0, 0)]] vec3 way, [[given(normal), name("Normal")]] vec3 normal,
               // The index of refraction where it comes from by the one where it goes.
               [[name("Index of refraction"), value(1), start(0.67), usual(0.4, 2.5)]] float ior) {

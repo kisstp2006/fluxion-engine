@@ -119,6 +119,8 @@ public sealed record NodeKind(string Name, FieldHints Hints)
     public bool IsEveryday { get; init; }
     /// <summary>Whether what it gives is worth being seen on it.</summary>
     public bool HasPicture { get; init; }
+    /// <summary>Whether it gives a way in space: that is seen as normal maps have it.</summary>
+    public bool IsDirection { get; init; }
     /// <summary>Whether it is what a graph is made for: nothing goes on from it.</summary>
     public bool IsEnd { get; init; }
     /// <summary>The kinds of graphs it is there in, by their endings; empty for all.</summary>

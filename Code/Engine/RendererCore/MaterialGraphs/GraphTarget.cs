@@ -32,14 +32,14 @@ public sealed record GraphTarget(string Ending, ShaderFileKind Shader, string Ma
     }
 
     /// <summary>Whether the engine has something of a name in every shader of the kind: nothing of a graph can be called so.</summary>
-    internal bool IsTaken(string name) => HasWord(name) || (_enginesNames ??= NamesOf(Shader)).Contains(name);
+    internal bool IsTaken(string name) => HasWord(name) || (_enginesNames ??= NamesOf(Shader.EnginePart(ShaderFile.Read(Shader, "", Shader.Template)))).Contains(name);
 
     private HashSet<string>? _enginesNames;
 
-    /// <summary>What stands in the engine's part of a shader outside its functions, and the values of its uniform blocks.</summary>
-    private static HashSet<string> NamesOf(ShaderFileKind kind)
+    /// <summary>What stands in a part of a shader outside its functions, and the values of its uniform blocks.</summary>
+    internal static HashSet<string> NamesOf(string part)
     {
-        var text = Encoding.UTF8.GetBytes(kind.EnginePart(ShaderFile.Read(kind, "", kind.Template)));
+        var text = Encoding.UTF8.GetBytes(part);
         var names = new HashSet<string>(StringComparer.Ordinal);
         var (depth, isBlock) = (0, false);
         foreach (var token in ShaderCompiler.ShaderCompiler.Tokenize(text))

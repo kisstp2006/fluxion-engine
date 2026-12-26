@@ -275,7 +275,7 @@ internal sealed class NodeFile
         {
             Inputs = inputs, Outputs = isEnd && types is [GraphType.Material] ? [] : isEnd ? [new(NodeOutput.Only, GraphType.None)] : outputs, Types = types.Length > 0 ? types : isEnd ? [GraphType.Surface] : outputs.Length > 1 ? [GraphType.Several] : [gives],
             Group = TextOf(about, "group") ?? (isEnd ? "surface" : isOwn ? "own" : "other"), Icon = TextOf(about, "icon"), AlsoCalled = TextsOf(about, "also"),
-            IsEveryday = Hint(about, "everyday") is not null, HasPicture = Hint(about, "picture") is not null, IsEnd = isEnd, OnlyIn = [.. TextsOf(about, "only_in").Select(static ending => "." + ending)],
+            IsEveryday = Hint(about, "everyday") is not null, HasPicture = Hint(about, "picture") is not null, IsDirection = TextsOf(about, "picture").Contains("direction"), IsEnd = isEnd, OnlyIn = [.. TextsOf(about, "only_in").Select(static ending => "." + ending)],
             File = Name, Function = function.Name, IsOwn = isOwn, Source = this, Passes = Hint(about, "passes") is not null, Ignored = TextsOf(about, "ignores"), IsForPixels = Hint(about, "pixels") is not null, Gives = gives, Arguments = arguments, Words = [.. words],
             Writes = isEnd ? [.. all.Where(other => Hint(other.About, "writes") is { Arguments: [_, .. var of] } && Array.Exists(of, end => end.Text == name))
                 .Select(other => new NodeWrite(TextOf(other.About, "writes")!, other.Name, Take(other), GraphTypes.Of(other.Returns)) { Beside = TextOf(other.About, "beside") })] : [],

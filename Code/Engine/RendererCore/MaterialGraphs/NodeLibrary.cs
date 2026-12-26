@@ -61,7 +61,7 @@ public sealed class NodeLibrary
 
     private void Add(Assembly assembly)
     {
-        var prefix = assembly.GetName().Name + ".";
+        var prefix = assembly.GetName().Name + ".Nodes.";
         foreach (var name in assembly.GetManifestResourceNames().Where(name => name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(OwnEnding, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
         {
             using var stream = assembly.GetManifestResourceStream(name)!;

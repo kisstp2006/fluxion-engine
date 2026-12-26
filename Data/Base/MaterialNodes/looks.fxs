@@ -14,7 +14,7 @@ vec3 texel_of_normal(vec3 way, vec3 normal, vec3 tangent, vec3 bitangent) {
 }
 
 // A surface that no light falls on: its colour is seen as it is.
-[[end("surface_unlit"), name("Unlit surface"), group("ends"), icon("Lightbulb"), also("unlit", "emission", "output"), only_in("mtlx"), fixed("shading", "unlit")]]
+[[end("surface_unlit"), name("Unlit surface"), group("surface"), icon("Lightbulb"), also("unlit", "emission", "output"), only_in("mtlx"), fixed("shading", "unlit")]]
 void surface_unlit(
     // What its colour is times.
     [[name("Strength"), value(1), range(0, 1)]] float emission,
@@ -29,7 +29,7 @@ vec3 unlit_colour(vec3 emission_color, float emission) {
 }
 
 // A surface as it is drawn in cartoons: it is lit in two steps, with a rim and an outline where wanted.
-[[end("toon_surface"), name("Toon surface"), group("ends"), icon("Star"), also("cel", "cartoon", "anime", "mtoon", "output"), everyday, only_in("mtlx"), fixed("shading", "toon")]]
+[[end("toon_surface"), name("Toon surface"), group("surface"), icon("Star"), also("cel", "cartoon", "anime", "mtoon", "output"), everyday, only_in("mtlx"), fixed("shading", "toon")]]
 void toon_surface(
     // The colour where light falls on it.
     [[group("Base"), name("Colour"), value(1), colour, key("albedo_color"), picture_key("albedo_texture")]] vec3 base_color,
@@ -90,7 +90,7 @@ float opacity_there(float opacity) {
 }
 
 // Moves the thing's corners before it is drawn: its shadow and its outline move along.
-[[end("displacement"), name("Moved corners"), group("ends"), icon("Waves"), also("displacement", "vertex", "wind", "waves"), only_in("mtlx"), types("displacementshader")]]
+[[end("displacement"), name("Moved corners"), group("surface"), icon("Waves"), also("displacement", "vertex", "wind", "waves"), only_in("mtlx"), types("displacementshader")]]
 void displacement(
     // How far each corner goes the way it faces.
     [[input("displacement"), name("Outward"), value(0), usual(-1, 1), unit("m")]] float outward,
@@ -108,7 +108,7 @@ vec3 moved_corner([[word("VERTEX")]] vec3 corner, [[word("NORMAL")]] vec3 normal
 }
 
 // What a sprite, a text or a tile is drawn with.
-[[end("sprite_surface"), name("Sprite"), group("ends"), icon("Picture"), also("2d", "output"), everyday, only_in("graph2d")]]
+[[end("sprite_surface"), name("Sprite"), group("surface"), icon("Picture"), also("2d", "output"), everyday, only_in("graph2d")]]
 void sprite_surface(
     [[name("Colour"), value(1), colour]] vec3 color,
     // How much of it is there.
@@ -132,7 +132,7 @@ vec2 moved_sprite([[word("VERTEX")]] vec2 corner, vec2 offset) {
 }
 
 // What is laid over a camera's whole picture.
-[[end("picture_pass"), name("Picture pass"), group("ends"), icon("Display"), also("post process", "effect", "output"), everyday, only_in("graphpass")]]
+[[end("picture_pass"), name("Picture pass"), group("surface"), icon("Display"), also("post process", "effect", "output"), everyday, only_in("graphpass")]]
 void picture_pass(
     [[name("Colour"), value(1), colour]] vec3 color,
     // How much of the picture it hides.
@@ -142,7 +142,7 @@ void picture_pass(
 }
 
 // What a material says beside its surface.
-[[end("surfacematerial"), name("Material"), group("ends"), icon("Circle"), types("material"), only_in("mtlx")]]
+[[end("surfacematerial"), name("Material"), group("surface"), icon("Circle"), types("material"), only_in("mtlx")]]
 void material_itself(
     // What it looks like.
     [[input("surfaceshader"), type("surfaceshader"), name("Surface")]] float surface,

@@ -21,11 +21,13 @@ namespace Fluxion.MaterialGraphs;
 /// }
 /// </code>
 /// </summary>
-public sealed class GraphWriter
+public sealed partial class GraphWriter
 {
     /// <summary>How deep functions that are made of nodes may be made of others.</summary>
     private const int DeepestFunctions = 16;
     private const int LanesOfSlot = 4;
+    /// <summary>What every API has room for in one block of uniforms.</summary>
+    private const int MostSlotsOfPictures = 1000;
     private const string Lanes = "xyzw", Fragment = "fragment", SlotName = "typed", FileSuffix = "_file", Indent = "    ";
 
     /// <summary>A value as the shader has it.</summary>
@@ -64,20 +66,23 @@ public sealed class GraphWriter
     private readonly List<GraphProblem> _problems = [];
     private readonly Dictionary<GraphValue, string> _names = [];
     private readonly List<GraphValue> _values = [];
-    private readonly Dictionary<(Frame?, GraphInput), string> _numbers = [];
+    private readonly Dictionary<(Frame?, object), string> _numbers = [];
     private readonly List<(Vector4 Numbers, int Used)> _slots = [];
     private readonly List<string> _slotNames = [];
-    private readonly List<(string Name, string Hints, string? File)> _pictures = [];
+    private readonly List<(string Name, string Reading, string Hints, string? File)> _pictures = [];
     private readonly Dictionary<string, string> _pictureOf = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Stage> _stages = new(StringComparer.Ordinal);
     private Dictionary<GraphNode, bool>? _isReadAsNormal;
     private int _picturesLeftOut;
     private bool _isEncoded;
 
-    private GraphWriter(MaterialGraph graph, WriteOptions options) => (_graph, _target, _options, _shaderNames) = (graph, graph.Target, options, new(graph.Target.IsTaken));
+    private readonly Func<string, bool> _isTaken;
+
+    /// <param name="isTaken">Whether the engine has something of a name in every such shader.</param>
+    private GraphWriter(MaterialGraph graph, WriteOptions options, Func<string, bool> isTaken) => (_graph, _target, _options, _isTaken, _shaderNames) = (graph, graph.Target, options, isTaken, new(isTaken));
 
     /// <summary>One of the graph's materials as a shader and as what its file says. What is wrong with the graph costs what hangs from it.</summary>
-    public static WrittenMaterial Write(MaterialGraph graph, GraphMaterial material, WriteOptions? options = null) => new GraphWriter(graph, options ?? new()).Write(material);
+    public static WrittenMaterial Write(MaterialGraph graph, GraphMaterial material, WriteOptions? options = null) => new GraphWriter(graph, options ?? new(), graph.Target.IsTaken).Write(material);
 
     // ---- The whole
 
@@ -372,7 +377,7 @@ public sealed class GraphWriter
             return null;
         }
         var name = _shaderNames.Take(node.Name + FileSuffix);
-        _pictures.Add((name, $"[[{reading}, black, hidden]]", picture));
+        _pictures.Add((name, reading, $"[[{reading}, black, hidden]]", picture));
         return _pictureOf[key] = name;
     }
 
@@ -385,8 +390,10 @@ public sealed class GraphWriter
     {
         if (space is not null && !ColourSpaces.IsKnown(space)) Tell(GraphFault.UnknownSpace, node, null, space);
         if (IsReadAsNormal(node)) return "normal";
-        return node.Type.IsColour() && (space is null || ColourSpaces.IsEncoded(space)) ? "colour" : "numbers";
+        return node.Type.IsColour() && (space is null || ColourSpaces.IsEncoded(space)) ? ColourReading : "numbers";
     }
+
+    private const string ColourReading = "colour";
 
     private bool IsReadAsNormal(GraphNode node)
     {
@@ -434,12 +441,20 @@ public sealed class GraphWriter
     {
         var numbers = NumbersOf(input);
         var type = input.Type;
-        if (!_options.IsBeingEdited || type is GraphType.Whole or GraphType.YesNo || input.About.IsAttribute || type.Count() == 0) return new(GraphTypes.Literal(numbers, type), type);
-        if (_numbers.TryGetValue((frame, input), out var known)) return new(known, type);
+        return !_options.IsBeingEdited || input.About.IsAttribute ? new(GraphTypes.Literal(numbers, type), type) : Given(numbers, type, (frame, input));
+    }
+
+    /// <summary>Numbers that the shader is given, and does not have in its text: another one compiles nothing. Those that say how something is worked out
+    /// are written there all the same.</summary>
+    /// <param name="of">What they are the numbers of.</param>
+    private Got Given(float[] numbers, GraphType type, (Frame?, object) of)
+    {
+        if (type is GraphType.Whole or GraphType.YesNo || type.Count() == 0) return new(GraphTypes.Literal(numbers, type), type);
+        if (_numbers.TryGetValue(of, out var known)) return new(known, type);
         var slot = _slots.FindIndex(slot => LanesOfSlot - slot.Used >= numbers.Length);
         if (slot < 0)
         {
-            if (_values.Count + _slots.Count >= _target.Shader.MostValues) return new(GraphTypes.Literal(numbers, type), type);
+            if (_values.Count + _slots.Count >= (_isForPictures ? MostSlotsOfPictures : _target.Shader.MostValues)) return new(GraphTypes.Literal(numbers, type), type);
             slot = _slots.Count;
             _slots.Add(default);
             _slotNames.Add(_shaderNames.Take($"{SlotName}_{slot}"));
@@ -448,7 +463,7 @@ public sealed class GraphWriter
         for (var lane = 0; lane < numbers.Length; lane++) kept[used + lane] = numbers[lane];
         _slots[slot] = (kept, used + numbers.Length);
         var words = numbers.Length == LanesOfSlot ? _slotNames[slot] : $"{_slotNames[slot]}.{Lanes.AsSpan(used, numbers.Length)}";
-        _numbers.Add((frame, input), words);
+        _numbers.Add(of, words);
         return new(words, type);
     }
 
@@ -464,7 +479,7 @@ public sealed class GraphWriter
                 return null;
             }
             var picture = _shaderNames.Take(value.Name);
-            _pictures.Add((picture, $"[[{string.Join(", ", (string[])[reading ?? "colour", "black", .. HintsOf(value)])}]]", Found(value.Element, value.Text, null, null)));
+            _pictures.Add((picture, reading ?? ColourReading, $"[[{string.Join(", ", (string[])[reading ?? ColourReading, "black", .. HintsOf(value)])}]]", Found(value.Element, value.Text, null, null)));
             return _names[value] = picture;
         }
         if (_values.Count + _slots.Count >= _target.Shader.MostValues)
@@ -505,7 +520,7 @@ public sealed class GraphWriter
     {
         var stage = StageFor(StageOf(write.Word)!);
         var arguments = Arguments(end, write.Arguments, null, stage);
-        var function = end.Kind!.Source!.Take(write.Function, write.Gives, _shaderNames.Taken, _target.IsTaken, _functions);
+        var function = end.Kind!.Source!.Take(write.Function, write.Gives, _shaderNames.Taken, _isTaken, _functions);
         stage.Lines.Add(($"{write.Word} = {function}({arguments});", end));
         stage.Written.Add(write.Word);
         if (!stage.About.NeedsReach) return;
@@ -549,8 +564,9 @@ public sealed class GraphWriter
         else
         {
             var arguments = Arguments(node, picture.PlaceArguments, frame, stage);
-            place = $"{node.Kind!.For(node.Type).Source!.Take(picture.Place, GraphType.Vector2, _shaderNames.Taken, _target.IsTaken, _functions)}({arguments})";
+            place = $"{node.Kind!.For(node.Type).Source!.Take(picture.Place, GraphType.Vector2, _shaderNames.Taken, _isTaken, _functions)}({arguments})";
         }
+        if (picture.IsEngines && _isForPictures) return $"sheet_stand_in({place})";
         // A corner has no size on the screen to choose a small copy by.
         return stage.IsCorners ? $"sample_level({name}, {place}, 0.0)" : $"sample({name}, {place})";
     }
@@ -579,6 +595,7 @@ public sealed class GraphWriter
             if (wire.Node.Kind is null) return new(GraphTypes.Literal(new float[type.Count()], type), type);
             return new(ResultOf(wire, frame, stage).As(type), type);
         }
+        if (input.Offered is { Type: not GraphType.Picture } own && _isForPictures) return new(Given(NumbersOf(own, own.Type), own.Type, (null, own)).As(type), type);
         if (input.Offered is { } offered)
             return ValueName(offered, null) is { } name ? new(new Got(name, offered.Type == GraphType.YesNo ? GraphType.Whole : offered.Type).As(type), type) : new(GraphTypes.Literal(NumbersOf(offered, type), type), type);
         if (input.Argument is { } argument && frame is not null)
@@ -640,7 +657,7 @@ public sealed class GraphWriter
         }
         if (kind.Passes) return new(ValueOf(node.Inputs[0], frame, stage).As(node.Type), node.Type);
         var arguments = Arguments(node, kind.Arguments, frame, stage);
-        var function = kind.Source!.Take(kind.Function, node.Type, _shaderNames.Taken, _target.IsTaken, _functions);
+        var function = kind.Source!.Take(kind.Function, node.Type, _shaderNames.Taken, _isTaken, _functions);
         var name = _shaderNames.Take(node.Element[GraphWords.Name] ?? node.Name);
         stage.Lines.Add(($"{type.InShader()} {name} = {function}({arguments});", node));
         // A colour with another type of three numbers is the same to a shader, and to a wire it is what the node says.
@@ -677,7 +694,7 @@ public sealed class GraphWriter
             Line("}");
         }
         if (_pictures.Count > 0) Line("");
-        foreach (var (name, hints, _) in _pictures) Line($"{hints} texture2d {name};");
+        foreach (var (name, _, hints, _) in _pictures) Line($"{hints} texture2d {name};");
         foreach (var function in _functions)
         {
             Line("");
@@ -704,7 +721,7 @@ public sealed class GraphWriter
             foreach (var value in _values) given.Add((_names[value], Json(NumbersOf(value, value.Type), value.Type)));
             for (var slot = 0; slot < _slots.Count; slot++) given.Add((_slotNames[slot], Json([_slots[slot].Numbers.X, _slots[slot].Numbers.Y, _slots[slot].Numbers.Z, _slots[slot].Numbers.W], GraphType.Vector4)));
         }
-        foreach (var (name, _, file) in _pictures)
+        foreach (var (name, _, _, file) in _pictures)
             if (file is not null) given.Add((name, file));
         return given;
     }

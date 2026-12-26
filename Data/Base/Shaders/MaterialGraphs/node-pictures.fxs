@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The small pictures of a graph's nodes. All of them are drawn into one sheet, each into a cell of its own: a flat square thing is seen in it, its whole
+// width and the middle of its height. What the nodes give is written behind this by the graph's writer.
+
+uniform Sheet : 0 {
+    vec2 sheet_cells;       // How many there are across and down.
+    float sheet_shape;      // The height of a cell, its width being one.
+    float sheet_seconds;
+}
+
+varying vec2 sheet_place;   // On the thing, from its upper left corner.
+varying float sheet_cell;
+
+const float SHEET_SQUARES = 16.0;
+
+// Light as an eye sees it, which is how the interface shows its pictures.
+vec3 sheet_seen(vec3 light) {
+    vec3 kept = saturate(light);
+    return mix(kept * 12.92, pow(kept, vec3(1.0 / 2.4)) * 1.055 - 0.055, step(vec3(0.0031308), kept));
+}
+
+// What can be seen through lies on squares.
+vec4 sheet_open(vec3 colour, float opacity, vec2 place) {
+    vec2 square = floor(place * SHEET_SQUARES);
+    float under = mix(0.30, 0.42, mod(square.x + square.y, 2.0));
+    return vec4(mix(vec3(under), saturate(colour), saturate(opacity)), 1.0);
+}
+
+// What a node reads that takes the picture of a sprite, or what is drawn so far: a ball before a sky, with nothing beside the ball for a sprite.
+vec4 sheet_stand_in(vec2 place) {
+    vec2 from_middle = (place - 0.5) * 2.6;
+    float beside = length(from_middle);
+    float light = saturate(1.0 - length(from_middle + vec2(0.35, 0.35)) * 0.55);
+    vec3 ball = vec3(0.86, 0.42, 0.22) * (0.25 + 0.9 * light);
+    vec3 sky = mix(vec3(0.36, 0.55, 0.74), vec3(0.72, 0.80, 0.84), place.y);
+    float covered = 1.0 - smoothstep(0.96, 1.0, beside);
+    return vec4(mix(sky, ball, covered), covered);
+}
+
+vertex {
+    vec2 corner = vec2(float(vertex_index & 1), float(vertex_index >> 1));
+    float index = float(instance_index);
+    float row = floor((index + 0.5) / sheet_cells.x);
+    vec2 at = (vec2(index - row * sheet_cells.x, row) + corner) / sheet_cells;
+    sheet_cell = index;
+    sheet_place = vec2(corner.x, 0.5 + (corner.y - 0.5) * sheet_shape);
+    position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+}
