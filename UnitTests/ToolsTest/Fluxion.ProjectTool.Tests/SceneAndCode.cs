@@ -84,7 +84,11 @@ static class SceneAndCode
             else if (PartOf(partName)?.Answers.FirstOrDefault(answer => answer.Name == method) is not { } answer) faults.Add($"{partName} has no {method} that may be connected");
             else
                 foreach (var parameter in answer.Parameters)
-                    if (!connection.TryGetProperty("with", out var with) || !with.TryGetProperty(parameter.Key, out var given)) faults.Add($"{call} is not given its {parameter.Key}");
+                    if (!connection.TryGetProperty("with", out var with) || !with.TryGetProperty(parameter.Key, out var given))
+                    {
+                        // One with a value of its own need not be given.
+                        if (parameter.Default is null) faults.Add($"{call} is not given its {parameter.Key}");
+                    }
                     else if (given.ValueKind == JsonValueKind.Object && given.TryGetProperty("from", out var from) && message?.Fields.Any(field => field.Key == from.GetString()) != true)
                         faults.Add($"{on} has no {from}");
         }
