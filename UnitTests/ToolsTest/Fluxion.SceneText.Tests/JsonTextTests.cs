@@ -35,6 +35,7 @@ static class JsonTextTests
         var read = Read(Settings);
         Expect.True(read.Json("materials/1/to") == "2" && read.Json("bones/~0") == "\"x\"" && read.Json("none/at/all") is null, "values by their paths");
         Expect.True(read.Keys.SequenceEqual(["base", "wrap", "materials", "bones"]) && JsonText.PathOf("a/b~") == "a~1b~0", "its keys, and one as a path has it");
+        Expect.True(read.LineOf("base") == 3 && read.LineOf("materials/1") == 7 && read.LineOf("materials/1/to") == 7 && read.LineOf("none") == 1, "the lines they stand on");
         Expect.True(ReferenceEquals(read.With("wrap", "\"repeat\""), read) && read.CutTo(read) is null, "nothing changed is the same text");
         Becomes("{}", json => json.With("wrap", "\"repeat\"").With("filter", "1"), "{\n  \"wrap\": \"repeat\",\n  \"filter\": 1\n}");
         Becomes("\uFEFF{ }\n", json => json.With("one/two", "true"), "\uFEFF{\n  \"one\": { \"two\": true }\n}\n");

@@ -68,6 +68,9 @@ public sealed class JsonText
     public string? Json(string path) =>
         SceneSyntax.TryFind(_text, _start, SceneSyntax.Split(path), out var found) ? Encoding.UTF8.GetString(_text.AsSpan(found.ValueStart..found.ValueEnd)) : null;
 
+    /// <summary>The line on which the key or the item at a path begins, from one; the first where it is not there.</summary>
+    public int LineOf(string path) => SceneSyntax.TryFind(_text, _start, SceneSyntax.Split(path), out var found) ? 1 + _text.AsSpan(..found.Start).Count((byte)'\n') : 1;
+
     /// <summary>The text with a value at a path, or without it where <paramref name="json"/> is null. What is missing on the way is made,
     /// and the number behind a list's last item adds one. The same text when it says so already.</summary>
     /// <exception cref="ArgumentException">The path or the JSON is wrong.</exception>
