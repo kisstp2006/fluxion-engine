@@ -28,6 +28,7 @@ static class MaterialsFollowed
             Outlined(graphics, files, path, worn, check);
         }
         Holes(graphics, files, path, check);
+        PicturedHoles(graphics, files, path, check);
         Late(graphics, files, path, check);
     }
 
@@ -113,6 +114,44 @@ static class MaterialsFollowed
         material.Changed();
         var again = Floor(3);
         check(Limit.AtMost(shaded, lit * Shadowed) && Limit.AtMost(again, lit * Shadowed), $"{path}: what stands still casts the shadow of the holes it has now ({shaded}, {lit}, {again})");
+    }
+
+    /// <summary>A sheet that stands still over a floor, cut out by a picture that comes late and changes: its shadow is that of the picture there is.</summary>
+    private static void PicturedHoles(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const string HolesName = "res://holes.png";
+        const float Lux = 100_000, Grey = 0.8f;
+        const int Side = 4;
+        static byte[] OfAlpha(byte alpha)
+        {
+            var pixels = new byte[Side * Side * 4];
+            Array.Fill(pixels, alpha);
+            return Fluxion.Image.Image.EncodePng(pixels, Side, Side, new Fluxion.Image.PngOptions { KeepAlpha = true });
+        }
+        using var stage = Shadows.Lit(graphics, files, path, new Vector3(0, 4, 6), new Vector3(0, 0, 0.5f), Lux * Grey / MathF.PI);
+        stage.Resources.AddLoader(new PictureLoader(new PictureFiles(files) { ForArray = !stage.Renderer.Materials.Bindless }));
+        files.Lay(HolesName, OfAlpha(0));
+        try
+        {
+            Shadows.Sun(stage, Lux, -Vector3.UnitY).Add(new Shadow3D());
+            stage.Place(stage.Mesh("floor", Mesh3D.Plane(20, Lighting.Matte(stage, "floor", new Vector4(Grey, Grey, Grey, 1)))), Vector3.Zero);
+            var picture = stage.Resources.LoadAsync<Picture>(HolesName);
+            stage.Place(stage.Mesh("sheet", Mesh3D.Plane(2, stage.Resources.Add("sheet", new Material { Picture = picture, AlphaMode = AlphaMode3D.Mask, DoubleSided = true }))), new Vector3(0, 3, 0));
+            float Floor(int frames) => Shadows.At(stage, stage.Draw(frames), Vector3.Zero);
+            var before = Floor(StillFrames);
+            stage.Resources.FinishAll();
+            var clear = Floor(3);
+            files.Lay(HolesName, OfAlpha(byte.MaxValue));
+            stage.Resources.Reload([HolesName]);
+            stage.Resources.FinishAll();
+            var whole = Floor(3);
+            check(Limit.AtMost(before, clear * Shadowed) && Limit.AtMost(whole, clear * Shadowed),
+                $"{path}: what stands still casts the shadow of the picture it is cut out by, come late and changed ({before}, {clear}, {whole})");
+        }
+        finally
+        {
+            files.Lay(HolesName, null);
+        }
     }
 
     /// <summary>What is drawn before its picture, its shader or its material is there is drawn as those say once they are, with nobody telling it.</summary>

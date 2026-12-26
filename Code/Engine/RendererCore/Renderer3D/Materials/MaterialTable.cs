@@ -81,6 +81,9 @@ internal sealed class MaterialTable : IDisposable
     private readonly List<int> _revisions = [];
     /// <summary>What the meshes are laid out by for each material and where its holes are, as they were found last, and at which of its revisions.</summary>
     private readonly List<(int Revision, MaterialLayout Layout, MaterialHoles Holes)> _laidOut = [];
+    /// <summary>The picture each alpha-tested material was last written with, and those whose holes are elsewhere as it is another or finer now.</summary>
+    private readonly List<Picture?> _cutBy = [];
+    private readonly HashSet<int> _cutAnew = [];
     /// <summary>The custom shader each material was last written with.</summary>
     private readonly List<SurfaceShader3D?> _shaders = [];
     /// <summary>The materials written while a picture of theirs was still on its way or not there, to be written again with it.</summary>
@@ -273,6 +276,7 @@ internal sealed class MaterialTable : IDisposable
         _revisions.Add(material.Revision - 1);
         _meetings.Add((material.AlphaMode, material.Cull));
         _laidOut.Add((material.Revision, material.Layout, material.Holes));
+        _cutBy.Add(null);
         _shaders.Add(null);
         if (_materials.Count > _rows * MaterialsPerRow)
         {
@@ -291,6 +295,8 @@ internal sealed class MaterialTable : IDisposable
     {
         laidOut.Clear();
         cut.Clear();
+        cut.UnionWith(_cutAnew);
+        _cutAnew.Clear();
         var known = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_laidOut);
         for (var index = 0; index < known.Length; index++)
         {
@@ -522,6 +528,12 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>A material written again in the next upload: one of its pictures has moved.</summary>
     internal void Rewrite(int material) => _revisions[material] = _materials[material].Revision - 1;
 
+    /// <summary>A picture of a material is read finer than before: so are the holes it cuts.</summary>
+    internal void ReadFiner(int material, Picture picture)
+    {
+        if (_cutBy[material] == picture) _cutAnew.Add(material);
+    }
+
     private int AddPicture(Picture picture)
     {
         // Putting one on the card takes a while, and the first picture of a world may bring hundreds.
@@ -729,6 +741,10 @@ internal sealed class MaterialTable : IDisposable
         _shaders[index] = ShaderOf(material);
         Write(index, material);
         _writing = NotWriting;
+        var cutBy = material.AlphaMode == AlphaMode3D.Mask ? _resources.Get(material.Picture) : null;
+        if (cutBy == _cutBy[index]) return;
+        _cutBy[index] = cutBy;
+        if (material.AlphaMode == AlphaMode3D.Mask) _cutAnew.Add(index);
     }
 
     /// <summary>The pictures let go of since the last frame leave the GPU, once no frame in flight reads them; what drew

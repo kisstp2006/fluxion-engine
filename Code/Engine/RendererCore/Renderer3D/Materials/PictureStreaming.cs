@@ -227,12 +227,17 @@ internal sealed class PictureStreaming : IDisposable
         }
         _retiring.Add((streamed.Texture, picture.Places.In(_table), _frame));
         picture.Places.Put(_table, place);
+        var isFiner = first < streamed.First;
         (streamed.Texture, streamed.First) = (texture, first);
         _table.PictureMoved();
         var bytes = BytesFrom(picture, first);
         _keptBytes += bytes - streamed.Bytes;
         streamed.Bytes = bytes;
-        foreach (var material in streamed.Materials) _table.Rewrite(material);
+        foreach (var material in streamed.Materials)
+        {
+            _table.Rewrite(material);
+            if (isFiner) _table.ReadFiner(material, picture);
+        }
         return true;
     }
 
