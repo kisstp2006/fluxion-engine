@@ -31,13 +31,17 @@ internal static partial class Program
 
     private static void Prefabs()
     {
-        using var files = new GameFiles(VariantProject(), TestUserFolder);
+        var project = VariantProject();
+        using var files = new GameFiles(project, TestUserFolder);
         using var resources = new ResourceManager(files);
         var options = new SceneLoadOptions { Files = files, Resources = resources, Problems = [] };
         var saving = new SceneSaveOptions { Resources = resources, Indent = 0 };
         FilesOfVariant(options);
         CalledInTheirTurn(options);
+        CalledInTheirFamily(options);
+        CalledWhateverTheOrder(options);
         StandInTheirOrder(options);
+        MissingInside(project, options, saving);
         MadeOwn(options, saving);
         SpawnedWhileRunning(files, resources, options, saving);
     }
@@ -56,7 +60,7 @@ internal static partial class Program
         Entity Of(params string[] steps) => world.FindUuid(Uuid.Parse(InsideOf(FirstDesk, steps)));
         var (lamp, bulb, itsSwitch, spare, spareBulb) = (Of(), Of(Bulb), Of(Switch), Of(SpareLamp), Of(SpareLamp, Bulb));
         var (night, plain) = (kept.FileOf(lamp.Id)!, kept.FileOf(lamp.Id)!.Inner!);
-        Check(night is { Path: "res://night-lamp.json" } && plain is { Path: "res://lamp.json", Inner: null } && night.Root == Uuid.Parse(NightLamp) && plain.Root == Uuid.Parse(LampRoot),
+        Check(night is { Path: "res://night-lamp.json" } && plain is { Path: "res://lamp.json", Inner: null } && night.Root == Uuid.Parse(NightLamp) && plain.Root == Uuid.Parse(LampRoot) && (night.Name, plain.Name) == ("Night lamp", "Lamp"),
             "an instance of a variant is one of both files, and what each calls it");
         Check(kept.FileOf(spare.Id) is { Path: "res://lamp.json", Inner: null } && kept.FileOf(bulb.Id) is null, "one inside another is of its own file, and a part of none");
 
@@ -80,12 +84,65 @@ internal static partial class Program
         Check(string.Join('|', ((Entity[])[.. world.Roots]).Select(static root => root.Name)) is "Lamp|Night lamp|Other|Night lamp 2|Lamp 2|Night lamp 3", $"names are given in the order of the list, not {string.Join('|', ((Entity[])[.. world.Roots]).Select(static root => root.Name))}");
     }
 
+    /// <summary>Only what has the same parent can take a name from it: nothing does that stands elsewhere in a world that runs, whatever waits there for its parent.</summary>
+    private static void CalledInTheirFamily(SceneLoadOptions options)
+    {
+        using var world = Opened("""{ "name": "Lamp" }, { "name": "Night lamp" }, { "name": "Spare" }""", options);
+        var shelf = Scene.Load(world, Encoding.UTF8.GetBytes($$"""
+            { "fluxion_scene": 3, "entities": [ { "uuid": "{{FirstDesk}}", "name": "Shelf" }, { "parent": "{{FirstDesk}}", "instance": "res://lamp.json" }, { "parent": "{{FirstDesk}}", "instance": "res://night-lamp.json" },
+              { "parent": "{{FirstDesk}}", "instance": "res://night-lamp.json" } ] }
+            """), options, "shelf.json")[0];
+        Check(string.Join('|', ((Entity[])[.. shelf.Children]).Select(static child => child.Name)) is "Lamp|Night lamp|Night lamp 2", $"names of instances in a family: {string.Join('|', ((Entity[])[.. shelf.Children]).Select(static child => child.Name))}");
+        Check(shelf.Children[1].FindPath("Spare").IsAlive && world.Roots[0].Name == "Lamp", "and of what is in them");
+        var alone = Scene.Load(world, options.Files!.ReadBytes("res://night-lamp.json"), new SceneLoadOptions { Files = options.Files, Resources = options.Resources, Instance = Uuid.Parse(SecondDesk) }, "res://night-lamp.json")[0];
+        Check(alone.Name == "Night lamp 2", "one that is read by itself has its name among the roots");
+    }
+
+    /// <summary>What the scene hangs in an instance is called as it says, where the part that was called so is taken out or has another name, also when the
+    /// instance comes later in the list.</summary>
+    private static void CalledWhateverTheOrder(SceneLoadOptions options)
+    {
+        const string First = "13131313-1313-4313-8313-131313131313", Inner = "14141414-1414-4414-8414-141414141414", Innermost = "15151515-1515-4515-8515-151515151515";
+        string[] things =
+        [
+            $$"""{ "uuid": "{{First}}", "parent": "{{FirstDesk}}", "name": "Bulb" }""",
+            $$"""{ "uuid": "{{Innermost}}", "parent": "{{Inner}}", "name": "Bulb" }""",
+            $$"""{ "uuid": "{{Inner}}", "parent": "{{InsideOf(SecondDesk, Bulb)}}", "instance": "res://lamp.json", "changes": [ { "uuid": "{{InsideOf(Inner, Bulb)}}", "path": "Bulb", "deleted": true } ] }""",
+            $$"""{ "uuid": "{{FirstDesk}}", "name": "One", "instance": "res://lamp.json", "changes": [ { "uuid": "{{InsideOf(FirstDesk, Bulb)}}", "path": "Bulb", "deleted": true } ] }""",
+            $$"""{ "uuid": "{{SecondDesk}}", "name": "Two", "instance": "res://lamp.json", "changes": [ { "uuid": "{{InsideOf(SecondDesk, Bulb)}}", "path": "Bulb", "name": "Glow" } ] }""",
+            $$"""{ "parent": "{{SecondDesk}}", "name": "Bulb" }""",
+        ];
+        foreach (var order in new[] { things, [.. things.Reverse()] })
+        {
+            using var world = Opened(string.Join(',', order), options);
+            Check(world.FindUuid(Uuid.Parse(First)).Name == "Bulb" && world.FindUuid(Uuid.Parse(Innermost)).Name == "Bulb" && world.FindByName("Two").FindPath("Bulb").IsAlive
+                && world.FindByName("Two").FindPath("Glow/Lamp/Bulb") is { IsAlive: true } found && found.Uuid == Uuid.Parse(Innermost), "a name that is free is given, whatever comes first in the list");
+        }
+    }
+
     /// <summary>What an instance is without leaves its room to others, and still they stand in the order of the list.</summary>
     private static void StandInTheirOrder(SceneLoadOptions options)
     {
         var withoutBulb = $$"""{ "uuid": "{{FirstDesk}}", "name": "First", "instance": "res://lamp.json", "changes": [ { "uuid": "{{InsideOf(FirstDesk, Bulb)}}", "path": "Bulb", "deleted": true } ] }""";
         using var world = Opened($$"""{{withoutBulb}}, { "name": "Second", "instance": "res://lamp.json" }, { "name": "Third", "instance": "res://lamp.json" }, { "name": "Fourth" }""", options);
         Check(string.Join('|', ((Entity[])[.. world.Roots]).Select(static root => root.Name)) is "First|Second|Third|Fourth", "what hangs from nothing stands as the scene has it");
+    }
+
+    /// <summary>What stands in for an instance whose file is not there is a part of the instance around it like any other: a scene that has this
+    /// says nothing of it.</summary>
+    private static void MissingInside(string project, SceneLoadOptions options, SceneSaveOptions saving)
+    {
+        const string Hook = "12121212-1212-4212-8212-121212121212";
+        File.WriteAllText(Path.Combine(project, "wall.json"), $$"""{ "fluxion_scene": 3, "entities": [ { "uuid": "{{NightLamp}}", "name": "Wall" }, { "uuid": "{{Hook}}", "parent": "{{NightLamp}}", "name": "Hook", "instance": "res://nothing.json" } ] }""");
+        using var world = Opened($$"""{ "uuid": "{{FirstDesk}}", "instance": "res://wall.json" }""", options);
+        var (wall, hook) = (world.Roots[0], world.Roots[0].Children[0]);
+        Check(hook.Uuid.ToString() == InsideOf(FirstDesk, Hook) && world.Module<SceneKept>().InstanceAround(hook.Id) == wall.Id, "what stands in for a missing file is a part of the instance around it");
+        var saved = Encoding.UTF8.GetString(Scene.Save(world, saving));
+        Check(!saved.Contains("Hook") && !saved.Contains("changes"), $"and it is saved as nothing that differs: {saved}");
+        Check(options.Problems!.Any(static problem => problem.Kind == SceneProblemKind.MissingFile), "it is told of");
+        options.Problems!.Clear();
+        using var without = Opened($$"""{ "uuid": "{{SecondDesk}}", "instance": "res://wall.json", "changes": [ { "uuid": "{{InsideOf(SecondDesk, Hook)}}", "path": "Hook", "deleted": true } ] }""", options);
+        Check(options.Problems.Count == 0 && without.Roots[0].Children.Count == 0, "but not where the scene has taken it out");
     }
 
     /// <summary>Everything the entities of a world have, by their UUIDs: what an instance is made of is no part of it.</summary>

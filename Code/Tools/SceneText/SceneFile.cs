@@ -181,11 +181,12 @@ public sealed class SceneFile
         _byKey[entity.Key] = entity;
     }
 
-    /// <summary>Has it hold these, in this order: all that it holds already, and more.</summary>
+    /// <summary>Has it hold these, in this order, and nothing else.</summary>
     internal void PutAll(List<SceneEntity> entities)
     {
         _entities.Clear();
         _entities.AddRange(entities);
+        _byKey.Clear();
         foreach (var entity in entities) _byKey[entity.Key] = entity;
     }
 

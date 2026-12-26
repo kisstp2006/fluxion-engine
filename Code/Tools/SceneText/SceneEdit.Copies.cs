@@ -57,6 +57,29 @@ public sealed partial class SceneEdit
         }
     }
 
+    /// <summary>Gives entities other UUIDs, which all that the scene says of them follows to, as when something else is to be called what they are.</summary>
+    /// <param name="partOf">As for <see cref="Add"/>.</param>
+    /// <returns>What each is called now.</returns>
+    public IReadOnlyDictionary<Guid, Guid> Renew(IReadOnlyCollection<Guid> entities, Func<Guid, Guid, Guid, Guid?>? partOf = null)
+    {
+        var keys = entities.Select(Target).ToDictionary(static entity => entity.Key, static _ => Guid.NewGuid());
+        if (keys.Count == 0) return keys;
+        var instances = partOf is null ? [] : keys.Where(renewed => _file.Find(renewed.Key)!.Instance is not null).ToList();
+        _listBefore ??= [.. _file.Entities];
+        _file.PutAll([.. _file.Entities.Select(entity => keys.TryGetValue(entity.Key, out var key)
+            ? new SceneEntity(key, _rewriter.Set(entity.Text.ToArray(), entity.Start, SceneSyntax.Uuid, Quoted(key))) : entity)]);
+        Rename(NowOf);
+        return keys;
+
+        Guid? NowOf(Guid uuid)
+        {
+            if (keys.TryGetValue(uuid, out var now)) return now;
+            foreach (var (from, to) in instances)
+                if (partOf!(from, to, uuid) is { } part) return part;
+            return null;
+        }
+    }
+
     /// <summary>What hangs from each of these, itself first and in the file's order. Those that hang from another of them are left to that one.</summary>
     private Dictionary<SceneEntity, List<SceneEntity>> BranchesOf(HashSet<SceneEntity> entities)
     {

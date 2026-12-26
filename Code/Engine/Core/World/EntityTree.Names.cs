@@ -9,11 +9,29 @@ namespace Fluxion.Core.World;
 // What entities are called, and finding them by it: alone, among siblings and along a path.
 public sealed partial class EntityTree
 {
+    /// <summary>What those are to be called whose parent is not there yet: nobody else's name is in their way until it is.</summary>
+    private readonly Dictionary<EntityId, string?> _namedLater = [];
+
+    /// <summary>Has the name an entity is given from now on only noted, until <see cref="TakeLaterName"/> asks for it.</summary>
+    internal void NameLater(EntityId entity) => _namedLater[entity] = null;
+
+    /// <summary>The name that was noted. The next one is given again.</summary>
+    internal string? TakeLaterName(EntityId entity) => _namedLater.Remove(entity, out var name) ? name : null;
+
+    /// <summary>Whether a name was only noted.</summary>
+    private bool IsNamedLater(EntityId entity, string? name)
+    {
+        if (_namedLater.Count == 0 || !_namedLater.ContainsKey(entity)) return false;
+        _namedLater[entity] = string.IsNullOrEmpty(name) ? null : name;
+        return true;
+    }
+
     /// <summary>What an entity is called, or null.</summary>
     public string? NameOf(EntityId entity)
     {
         ref var node = ref NodeOf(entity);
-        return Unsafe.IsNullRef(ref node) ? null : node.Named?.Key;
+        if (!Unsafe.IsNullRef(ref node) && node.Named is { } named) return named.Key;
+        return _namedLater.Count == 0 ? null : _namedLater.GetValueOrDefault(entity);
     }
 
     /// <summary>Calls an entity <paramref name="name"/> unless a sibling is called that; null or empty takes its name
@@ -21,6 +39,7 @@ public sealed partial class EntityTree
     public bool TryRename(EntityId entity, string? name)
     {
         RequireAlive(entity);
+        if (IsNamedLater(entity, name)) return true;
         if (string.IsNullOrEmpty(name))
         {
             GiveName(entity, null);
@@ -36,6 +55,7 @@ public sealed partial class EntityTree
     public void Rename(EntityId entity, string? name)
     {
         RequireAlive(entity);
+        if (IsNamedLater(entity, name)) return;
         GiveName(entity, string.IsNullOrEmpty(name) ? null : FreeName(ParentOf(entity), name, entity));
     }
 

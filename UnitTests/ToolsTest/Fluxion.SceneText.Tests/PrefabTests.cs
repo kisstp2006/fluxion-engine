@@ -73,6 +73,7 @@ static class PrefabTests
         MakesAVariant(project);
         Unpacks(project);
         Swaps(project);
+        Renews(project);
     }
 
     private static void MakesOne(Project project)
@@ -160,6 +161,22 @@ static class PrefabTests
         project.IsSame(room, before, new() { [new(In(DeskLamp, Bulb))] = new(In(DeskLamp, OtherBulb)) }, "a lamp of the same parts");
         room.History.Undo();
         Expect.SameBytes(room.ToBytes(), first, "a swap undone");
+    }
+
+    private static void Renews(Project project)
+    {
+        var room = SceneFile.Read(Encoding.UTF8.GetBytes(RoomScene), "room.json");
+        var (first, before) = (room.ToBytes(), project.WorldOf(room));
+        IReadOnlyDictionary<Guid, Guid> now;
+        using (var edit = room.Edit("Renew"))
+        {
+            now = edit.Renew([new(DeskLamp)], static (from, to, part) => part == InInstance(from, new(Bulb)) ? InInstance(to, new(Bulb)) : null);
+            edit.Commit();
+        }
+        Expect.True(room.Find(new(DeskLamp)) is null && room.Find(now[new(DeskLamp)]) is not null, "it is called otherwise");
+        project.IsSame(room, before, new(now) { [new(In(DeskLamp, Bulb))] = InInstance(now[new(DeskLamp)], new(Bulb)) }, "an instance of another name");
+        room.History.Undo();
+        Expect.SameBytes(room.ToBytes(), first, "other names undone");
     }
 
     private static Dictionary<Guid, Guid> Inside(string instance, params string[] parts)
