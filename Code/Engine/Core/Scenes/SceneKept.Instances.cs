@@ -66,6 +66,20 @@ public sealed partial class SceneKept
     /// <summary>The file an entity is an instance of, with those that one is made around; null for none.</summary>
     public InstanceFile? FileOf(EntityId entity) => _instanceRoots.TryGetValue(entity, out var file) && World.Entities.IsAlive(entity) ? file : null;
 
+    /// <summary>All that are instances of a file, those inside others too, and of files that are made around that one: with what that file
+    /// is to each.</summary>
+    /// <param name="path">As <see cref="InstanceFile.Path"/>.</param>
+    public IEnumerable<(EntityId Root, InstanceFile File)> InstancesOf(string path)
+    {
+        foreach (var (root, outermost) in _instanceRoots)
+            for (var file = outermost; file is not null; file = file.Inner)
+                if (file.Path == path && World.Entities.IsAlive(root))
+                {
+                    yield return (root, file);
+                    break;
+                }
+    }
+
     internal bool IsInsideInstance(EntityId entity) => _insideInstances.ContainsKey(entity);
 
     /// <summary>The outermost instance an entity is a part of, and its steps from there.</summary>
@@ -98,14 +112,23 @@ public sealed partial class SceneKept
         file ??= outermost;
         if (part == instance) return file.Root.IsNil ? null : file.Root;
         if (StepsIn(instance, part) is not { } steps) return null;
-        var maker = _addedBy.GetValueOrDefault((instance, part));
-        for (var at = file; maker is null && at is not null; at = at.Inner)
-            if (at.Inner is null) maker = at;
+        var maker = FileOf(instance, part);
         if (maker == file) return steps.InFile;
         for (var at = file; at is not null; at = at.Inner)
             if (at == maker) return file.Root.IsNil ? null : steps.From(file.Root);
         // One that a file around this one adds.
         return null;
+    }
+
+    /// <summary>Which of the files that <paramref name="instance"/> is made from brought <paramref name="part"/>: a variant adds things to what the
+    /// file has that it is a variant of. Null for what is not in the instance.</summary>
+    public InstanceFile? FileOf(EntityId instance, EntityId part)
+    {
+        var file = FileOf(instance);
+        if (file is null || part != instance && StepsIn(instance, part) is null) return null;
+        if (part != instance && _addedBy.TryGetValue((instance, part), out var added)) return added;
+        while (file.Inner is not null) file = file.Inner;
+        return file;
     }
 
     /// <summary>The steps from an instance, which may be one inside another, to a part of it; null for what is not in it.</summary>
