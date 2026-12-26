@@ -39,7 +39,7 @@ public sealed class SceneInstancers : WorldModule
 
     /// <summary>What a child is called in the path of <see cref="UuidOf"/>; <paramref name="taken"/> has the names of the
     /// children before it.</summary>
-    internal static string StepOf(string? name, HashSet<string> taken)
+    public static string StepOf(string? name, HashSet<string> taken)
     {
         name ??= "";
         if (name.Length > 0 && taken.Add(name)) return name;
@@ -47,5 +47,6 @@ public sealed class SceneInstancers : WorldModule
             if ($"{name}{NumberMark}{number}" is var numbered && taken.Add(numbered)) return numbered;
     }
 
-    internal static string Join(string path, string step) => path.Length == 0 ? step : $"{path}{PathSeparator}{step}";
+    /// <summary>The path of what is called <paramref name="step"/> under what is at <paramref name="path"/>, which is empty for the root.</summary>
+    public static string Join(string path, string step) => path.Length == 0 ? step : $"{path}{PathSeparator}{step}";
 }
