@@ -49,7 +49,7 @@ internal sealed class Glows3D(Device device) : IDisposable
     /// <summary>A bit for each slot in the field that has a surface that glows.</summary>
     private ulong[] _glows = [];
     /// <summary>What each material gave off when last asked, and which give off otherwise since.</summary>
-    private (Vector3 Emission, bool DoubleSided)[] _given = [];
+    private (Vector3 Emission, Cull3D Cull)[] _given = [];
     private bool[] _relit = [];
     private Vector3 _chosenFrom;
     private bool _tooMany;
@@ -115,7 +115,7 @@ internal sealed class Glows3D(Device device) : IDisposable
         for (var at = 0; at < _given.Length; at++)
         {
             var material = materials.At(at);
-            var given = (material.Emission, material.DoubleSided);
+            var given = (material.Emission, material.Cull);
             _relit[at] = material.Emission != _given[at].Emission && at < known;
             changed |= given != _given[at];
             _given[at] = given;
@@ -220,14 +220,15 @@ internal sealed class Glows3D(Device device) : IDisposable
             var material = MaterialOf(fields, instance, surface);
             if (!(Color.Luminance(_given[material].Emission) > 0)) continue;
             var shape = ShapeOf(mesh, surface, scale);
-            // What shows both its faces glows on both.
-            var bothSides = _given[material].DoubleSided;
+            // It glows on the sides it shows.
+            var cull = _given[material].Cull;
+            var (front, back) = (cull == Cull3D.Front ? 0 : 1, cull == Cull3D.Back ? 0 : 1);
             var each = shape.Area / Math.Max(shape.Parts.Length, 1);
-            area += shape.Area * (bothSides ? 2 : 1);
+            area += shape.Area * (front + back);
             foreach (var part in shape.Parts)
             {
-                var along = (bothSides ? part.Along + part.Against : part.Along) * each;
-                var against = (bothSides ? part.Along + part.Against : part.Against) * each;
+                var along = (part.Along * front + part.Against * back) * each;
+                var against = (part.Against * front + part.Along * back) * each;
                 Parts.Add(new GpuGlow
                 {
                     Place = new Vector4(Vector3.Transform(part.Middle, placed), part.Round),

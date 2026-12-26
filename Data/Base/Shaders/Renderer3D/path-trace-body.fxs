@@ -87,7 +87,7 @@ bool goes_through(uint material, vec2 picture_place) {
     if (details.z <= 0.0 && !blended) {
         return false;
     }
-    float alpha = material_colour(material).a * picture_level(picture_code(details.x, details.y), material_uv(material, animated_place(material, picture_place)), 0.0).a;
+    float alpha = material_colour(material).a * picture_level(details.x, material_uv(material, animated_place(material, picture_place)), 0.0).a;
     return blended ? chance() >= alpha : alpha < details.z;
 }
 
@@ -336,20 +336,13 @@ vec3 surface_met(vec3 v) {
     vec4 metal_rough = material_at(material, material_texel_metal);
     vec4 maps = material_at(material, material_texel_maps);
     vec4 emission = material_at(material, material_texel_emission);
-    vec3 base = material_colour(material).rgb * picture_level(picture_code(details.x, details.y), uv, 0.0).rgb;
+    vec3 base = material_colour(material).rgb * picture_level(details.x, uv, 0.0).rgb;
     vec3 emitted = emission.rgb;
     if (maps.w >= 0.0) {
         emitted = emitted * picture_level(maps.w, uv, 0.0).rgb;
     }
-    float metallic = metal_rough.x;
-    float roughness = metal_rough.y;
-    if (metal_rough.z >= 0.0) {
-        vec4 read = picture_numbers_level(metal_rough.z, uv, 0.0);
-        metallic = metallic * read.b;
-        roughness = roughness * read.g;
-    }
-    metallic = clamp(metallic, 0.0, 1.0);
-    roughness = clamp(roughness, least_roughness, 1.0);
+    float metallic = clamp(metal_rough.x * number_level_or(metal_rough.z, uv, 0.0, 1.0), 0.0, 1.0);
+    float roughness = clamp(metal_rough.y * number_level_or(details.y, uv, 0.0, 1.0), least_roughness, 1.0);
     if (metal_rough.w >= 0.0) {
         // The ways the picture's u and v grow over the triangle.
         vec2 corner_uv = material_uv(material, met_first_uv);

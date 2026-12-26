@@ -332,7 +332,7 @@ internal sealed class DistanceFields3D : IDisposable
             for (var surface = 0; surface < surfaceMaterials.Length; surface++)
             {
                 var (index, material) = materials.Resolve(mesh.Surfaces[surface].Material);
-                (surfaceMaterials[surface], surfaceTwoSided[surface]) = (index, material.DoubleSided);
+                (surfaceMaterials[surface], surfaceTwoSided[surface]) = (index, material.ShowsBack);
             }
             _pending++;
             BackgroundWork.Run(() =>

@@ -52,7 +52,7 @@ internal sealed class PathTracer3D : IDisposable
     /// <summary>Where the show pass's numbers are, after the dispatches': path-trace-show.fxs's ShownPaths.</summary>
     private const uint ShownAt = MostPieces * BlockStride;
     /// <summary>A triangle seen from both sides, whatever its material says (path-trace.fxs's traced_both_sides).</summary>
-    private const uint BothSides = 1;
+    private const uint BackSeen = 1, FrontHidden = 2;
     private const uint NodesSlot = 0, TrianglesSlot = 1, LooksSlot = 2, SumsSlot = 4;
 
     private readonly Device _device;
@@ -209,7 +209,8 @@ internal sealed class PathTracer3D : IDisposable
             foreach (var surface in mesh.Surfaces)
             {
                 var number = instance.Material != GpuConstants.NoMaterial ? instance.Material : (uint)materials.Resolve(surface.Material).Index;
-                var flags = materials.At((int)number).DoubleSided ? BothSides : 0;
+                var material = materials.At((int)number);
+                var flags = (material.ShowsBack ? BackSeen : 0) | (material.ShowsFront ? 0 : FrontHidden);
                 for (var at = surface.FirstIndex; at < surface.FirstIndex + surface.IndexCount; at += Corners)
                 {
                     var (a, b, c) = ((int)mesh.Indices[at], (int)mesh.Indices[at + second], (int)mesh.Indices[at + third]);

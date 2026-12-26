@@ -85,15 +85,15 @@ vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place
         n = back_face ? -n : n;
         vec4 details = material_details(chosen);
         vec2 uv = material_uv(chosen, picture_place);
-        vec4 unlit = material_colour(chosen) * picture_colour(picture_code(details.x, details.y), uv);
+        vec4 unlit = material_colour(chosen) * picture_colour(details.x, uv);
         vec4 shown = debug_look(vec4(unlit.rgb, 1.0), number & cluster_bits, (number & late_bit) != 0u, n, motion);
         if (debug_view == view_light_count) {
             float count = lights_reaching(here, pixel);
             shown = vec4(count > 0.0 ? heat(count / most_lights_shown) : vec3(0.02), 1.0);
         } else if (debug_view == view_roughness || debug_view == view_metallic) {
             vec4 metal_rough = material_at(chosen, material_texel_metal);
-            vec4 metal_rough_map = numbers_or(metal_rough.z, uv, vec4(1.0));
-            float shown_number = debug_view == view_roughness ? metal_rough.y * metal_rough_map.g : metal_rough.x * metal_rough_map.b;
+            vec2 pictured = metal_and_rough(metal_rough.z, details.y, uv);
+            float shown_number = debug_view == view_roughness ? metal_rough.y * pictured.y : metal_rough.x * pictured.x;
             shown = vec4(vec3(clamp(shown_number, 0.0, 1.0)), 1.0);
         } else if (debug_view == view_albedo) {
             shown = vec4(unlit.rgb, 1.0);

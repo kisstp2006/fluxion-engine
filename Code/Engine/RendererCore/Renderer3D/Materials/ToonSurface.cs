@@ -58,11 +58,14 @@ public sealed class ToonSurface
     [Category(ShadeSection), LinearColor] public Vector3 ShadeColor { get; set; }
     /// <summary>Times the shade colour.</summary>
     [Category(ShadeSection), SavedAs("shade_multiply_texture"), UsedAs(PictureUse.Colour)] public Handle<Picture> ShadeMultiplyPicture { get; set; }
-    /// <summary>Moves where light turns to shade, from minus one to one, plus the red of
+    /// <summary>Moves where light turns to shade, from minus one to one, plus
     /// <see cref="ShadingShiftPicture"/> times <see cref="ShadingShiftPictureScale"/>.</summary>
     [Category(ShadeSection), Range(-1, 1)] public float ShadingShift { get; set; }
-    /// <summary>Moves the line from light to shade where it is not black, in red.</summary>
-    [Category(ShadeSection), SavedAs("shading_shift_texture"), UsedAs(PictureUse.Data)] public Handle<Picture> ShadingShiftPicture { get; set; }
+    /// <summary>Moves the line from light to shade where it is not black.</summary>
+    [Category(ShadeSection), SavedAs("shading_shift_texture"), UsedAs(PictureUse.Data), SavedWith(Material.ChannelKey, nameof(ShadingShiftChannel))]
+    public Handle<Picture> ShadingShiftPicture { get; set; }
+    /// <summary>Which of the picture's channels it is read from.</summary>
+    [NotInFiles] public PictureChannel ShadingShiftChannel { get; set; }
     /// <summary>How far its picture moves that line.</summary>
     [Category(ShadeSection), SavedAs("shading_shift_texture_scale"), Usual(0, 1)] public float ShadingShiftPictureScale { get; set; } = 1;
     /// <summary>How sharp the step from light to shade is: nought as smooth as Lambert's, one a hard line.</summary>
@@ -88,21 +91,27 @@ public sealed class ToonSurface
 
     /// <summary>Whether it has an outline, and how its width is said.</summary>
     [Category(OutlineSection)] public OutlineWidth3D OutlineWidthMode { get; set; }
-    /// <summary>Metres, or a share of the screen's height, times the green of <see cref="OutlineWidthPicture"/>. A
+    /// <summary>Metres, or a share of the screen's height, times <see cref="OutlineWidthPicture"/>. A
     /// screen outline widens with the distance only until the view is two metres tall there, as UniVRM draws it.</summary>
     [Category(OutlineSection), Usual(0, 0.02, IsCurved = true), UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))] public float OutlineWidth { get; set; }
-    /// <summary>Times the outline's width, in green.</summary>
-    [Category(OutlineSection), SavedAs("outline_width_texture"), UsedAs(PictureUse.Data), UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))] public Handle<Picture> OutlineWidthPicture { get; set; }
+    /// <summary>Times the outline's width.</summary>
+    [Category(OutlineSection), SavedAs("outline_width_texture"), UsedAs(PictureUse.Data), SavedWith(Material.ChannelKey, nameof(OutlineWidthChannel)), UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))]
+    public Handle<Picture> OutlineWidthPicture { get; set; }
+    /// <summary>Which of the picture's channels it is read from.</summary>
+    [NotInFiles] public PictureChannel OutlineWidthChannel { get; set; } = PictureChannel.Green;
     /// <summary>The outline's colour. Linear.</summary>
     [Category(OutlineSection), LinearColor, UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))] public Vector3 OutlineColor { get; set; }
     /// <summary>How much the outline takes the surface's lit colour.</summary>
     [Category(OutlineSection), Range(0, 1), UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))] public float OutlineLightingMix { get; set; } = 1;
 
-    /// <summary>Where the pictures move, by the blue of the mask: turned round their middle by radians a second, then
+    /// <summary>Where the pictures move, as far as the mask says: turned round their middle by radians a second, then
     /// moved across and down by a share of the picture a second, before the texture transform, as the MToon 1.0
     /// specification orders it. UniVRM scrolls before it turns, in whole turns a second, so a picture that both scrolls
     /// and turns moves otherwise there, ever faster.</summary>
-    [Category(MovingSection), SavedAs("uv_animation_mask_texture"), UsedAs(PictureUse.Data)] public Handle<Picture> UvAnimationMaskPicture { get; set; }
+    [Category(MovingSection), SavedAs("uv_animation_mask_texture"), UsedAs(PictureUse.Data), SavedWith(Material.ChannelKey, nameof(UvAnimationMaskChannel))]
+    public Handle<Picture> UvAnimationMaskPicture { get; set; }
+    /// <summary>Which of the picture's channels it is read from.</summary>
+    [NotInFiles] public PictureChannel UvAnimationMaskChannel { get; set; } = PictureChannel.Blue;
     /// <summary>How far across the pictures move in a second, in shares of one.</summary>
     [Category(MovingSection), Usual(-1, 1)] public float UvAnimationScrollXSpeed { get; set; }
     /// <summary>How far down the pictures move in a second, in shares of one.</summary>
@@ -124,7 +133,10 @@ public sealed class ToonSurface
     /// <summary>A face's shadow painted as a distance field: each texel how far round the head from its front the light
     /// may be for it to be lit (nought only from the front, one up to the side), painted for light from the head's
     /// side axis and read mirrored for light from the other side.</summary>
-    [Category(CharacterSection), SavedAs("face_shadow_texture"), UsedAs(PictureUse.Data), UsedWhen(nameof(Part), nameof(ToonPart3D.Face))] public Handle<Picture> FaceShadowPicture { get; set; }
+    [Category(CharacterSection), SavedAs("face_shadow_texture"), UsedAs(PictureUse.Data), SavedWith(Material.ChannelKey, nameof(FaceShadowChannel)), UsedWhen(nameof(Part), nameof(ToonPart3D.Face))]
+    public Handle<Picture> FaceShadowPicture { get; set; }
+    /// <summary>Which of the picture's channels it is read from.</summary>
+    [NotInFiles] public PictureChannel FaceShadowChannel { get; set; }
     /// <summary>How soft the face shadow's edge is, in the map's units.</summary>
     [Category(CharacterSection), Range(0, 1), UsedWhen(nameof(Part), nameof(ToonPart3D.Face))] public float FaceShadowSoftness { get; set; } = 0.02f;
     /// <summary>A gloss drawn as a band: along the hair's strands (Kajiya and Kay), shifted along the normal by

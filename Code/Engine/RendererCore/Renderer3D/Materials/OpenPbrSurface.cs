@@ -140,7 +140,7 @@ public sealed class OpenPbrSurface : IReadsOwnKeys
     public OpenPbrMap[] Maps { get; } = new OpenPbrMap[MapCount];
 
     /// <summary>What a file says of a picture beside its name.</summary>
-    private const string ChannelKey = "channel", PictureKey = "picture";
+    private const string ChannelKey = Material.ChannelKey, PictureKey = "picture";
 
     /// <summary>The keys of the pictures, in the order of <see cref="OpenPbrInput"/>.</summary>
     private static readonly AssetField[] MapFields = [.. Enum.GetValues<OpenPbrInput>().Select(FieldOf)];

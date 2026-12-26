@@ -228,9 +228,10 @@ const uint instance_bent = 1u;
 // Scaled the same way along every axis and not mirrored: what a meshlet's cone still holds under.
 const uint instance_even_scale = 2u;
 const uint instance_mirrored = 4u;
-// Its own material is alpha-tested, or shows both faces.
+// The material it wears is alpha-tested, shows its triangles' backs, or hides their fronts (sides.fxs).
 const uint instance_masked = 8u;
-const uint instance_double_sided = 16u;
+const uint instance_back_drawn = 16u;
+const uint instance_front_hidden = 512u;
 // Its light from everywhere is the lightmap's, at Instance.lightmap.
 const uint instance_lightmapped = 64u;
 // It is not where it was last frame.
@@ -264,12 +265,13 @@ uint corner_number(uint word) {
 }
 
 const uint material_masked = 1u;
-const uint material_double_sided = 2u;
 const uint material_unlit = 4u;
 const uint meshlet_no_cone = 65536u;
 // A group's error where nothing coarser was made of it: too large to be drawn instead of, however far.
 const float no_coarser = 3.0e38;
-const uint meshlet_double_sided = 131072u;
+// Its own material shows its triangles' backs, or hides their fronts.
+const uint meshlet_back_drawn = 131072u;
+const uint meshlet_front_hidden = 1048576u;
 // A streamed mesh's meshlet whose words and vertices are not on the GPU, and one whose finer meshlets are not: drawn
 // coarser than the error asks for until they are.
 const uint meshlet_away = 262144u;

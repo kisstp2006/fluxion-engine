@@ -36,7 +36,8 @@ readonly buffer RayVertex ray_vertices : 2;
 readonly buffer uint ray_indices : 3;
 
 // RayScene3D's BothSides.
-const uint ray_both_sides = 1u;
+const uint ray_back_seen = 1u;
+const uint ray_front_hidden = 2u;
 const uint ray_everything = 255u;
 
 // What was met: the instance, its surface, and the triangle among the surface's.
@@ -67,11 +68,10 @@ vec3 ray_normal(uint placed_number, uint vertex_number) {
     return upright * inversesqrt(max(dot(upright, upright), least_light));
 }
 
-// Whether the ray goes on past a triangle that asks: one the eye sees the back of, where it is drawn from one side, or one
-// that lets it by.
+// Whether the ray goes on past a triangle that asks: one the eye sees the side of that is not drawn, or one that lets it by.
 bool ray_passes(uint placed_number, uint geometry, uint facet, vec2 corners, bool back, bool from_eye) {
     uint surface = ray_placed[placed_number].first_surface + geometry;
-    if (from_eye && back && (ray_surfaces[surface].flags & ray_both_sides) == 0u) {
+    if (from_eye && (back ? (ray_surfaces[surface].flags & ray_back_seen) == 0u : (ray_surfaces[surface].flags & ray_front_hidden) != 0u)) {
         return true;
     }
     vec2 at = ray_uv(ray_corner(placed_number, surface, facet, 0u)) * (1.0 - corners.x - corners.y)

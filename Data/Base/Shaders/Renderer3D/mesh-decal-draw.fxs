@@ -9,6 +9,7 @@
 //   layer 2  the roughness, the metal and the occlusion, by the alpha times the surface blend
 // Included after the picture functions by a pass that includes types.fxs, view.fxs, placing.fxs and look.fxs.
 #include "picture-code.fxs"
+#include "picture-number.fxs"
 
 attribute vec3 place : 0;
 attribute vec3 normal_in : 1;
@@ -45,7 +46,7 @@ fragment {
     uint material = draw_material;
     vec2 at = material_uv(material, uv);
     vec4 details = material_at(material, material_texel_details);
-    vec4 base = material_at(material, material_texel_colour) * picture_colour(picture_code(details.x, details.y), at);
+    vec4 base = material_at(material, material_texel_colour) * picture_colour(details.x, at);
     vec4 metal_rough = material_at(material, material_texel_metal);
     vec4 surface_maps = material_at(material, material_texel_maps);
     // The normal map's frame, from how the place and the picture change across the pixel, as lit.fxs makes it.
@@ -72,9 +73,9 @@ fragment {
             written = vec4((n * 0.5 + vec3(0.5)) * covered, covered);
         }
     } else {
-        vec4 metal_rough_map = metal_rough.z >= 0.0 ? picture_numbers(metal_rough.z, at) : vec4(1.0);
-        float occlusion = surface_maps.z >= 0.0 ? 1.0 + surface_maps.y * (picture_numbers(surface_maps.z, at).r - 1.0) : 1.0;
-        vec3 surface = vec3(clamp(metal_rough.y * metal_rough_map.g, 0.0, 1.0), clamp(metal_rough.x * metal_rough_map.b, 0.0, 1.0), occlusion);
+        vec2 pictured = metal_and_rough(metal_rough.z, details.y, at);
+        float occlusion = 1.0 + surface_maps.y * (number_or(surface_maps.z, at, 1.0) - 1.0);
+        vec3 surface = vec3(clamp(metal_rough.y * pictured.y, 0.0, 1.0), clamp(metal_rough.x * pictured.x, 0.0, 1.0), occlusion);
         written = vec4(surface * covered, covered);
     }
     target = written;

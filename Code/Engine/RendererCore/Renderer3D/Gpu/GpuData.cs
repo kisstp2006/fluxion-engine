@@ -169,7 +169,8 @@ internal enum InstanceFlags : uint
     EvenScale = 2,
     Mirrored = 4,
     Masked = 8,
-    DoubleSided = 16,
+    /// <summary>The material it wears shows its triangles' backs, and below, hides their fronts.</summary>
+    BackDrawn = 16,
     /// <summary>Its MeshInstance3D casts a shadow.</summary>
     CastsShadow = 32,
     /// <summary>Its light from everywhere is in the lightmap.</summary>
@@ -178,6 +179,7 @@ internal enum InstanceFlags : uint
     NoGi = 128,
     /// <summary>It is not where it was last frame.</summary>
     Moves = 256,
+    FrontHidden = 512,
     /// <summary>What the compute path writes full corners for: where they were, and where they are on the lightmap.</summary>
     FullCorners = Bent | Lightmapped | Moves,
 }
@@ -204,7 +206,7 @@ internal static class ArgumentSlot
 internal static class GpuConstants
 {
     public const uint NoMaterial = uint.MaxValue, NoMorphs = uint.MaxValue, NoSkin = uint.MaxValue;
-    public const uint MeshletNoCone = 1u << 16, MeshletDoubleSided = 1u << 17;
+    public const uint MeshletNoCone = 1u << 16, MeshletBackDrawn = 1u << 17, MeshletFrontHidden = 1u << 20;
     /// <summary>A streamed mesh's meshlet whose page is not on the GPU, and one whose finer meshlets' page is not.</summary>
     public const uint MeshletAway = 1u << 18, MeshletFinerAway = 1u << 19;
     public const int MeshletVertexLimit = 64, MeshletTriangleLimit = 124, MeshletLanes = 32;

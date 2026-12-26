@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// One number read from a picture. Its code is the picture's times four plus the channel it is in; MaterialTable writes them, and below
+// nought is none. Included after the pictures' functions (pictures-table.fxs or pictures-array.fxs).
+
+float number_picture_of(float code) {
+    return floor(code * 0.25);
+}
+
+float number_in(vec4 texel, float code) {
+    float channel = code - number_picture_of(code) * 4.0;
+    return channel < 0.5 ? texel.r : (channel < 1.5 ? texel.g : (channel < 2.5 ? texel.b : texel.a));
+}
+
+float number_or(float code, vec2 uv, float otherwise) {
+    float result = otherwise;
+    if (code >= 0.0) {
+        result = number_in(picture_numbers(number_picture_of(code), uv), code);
+    }
+    return result;
+}
+
+float number_level_or(float code, vec2 uv, float level, float otherwise) {
+    float result = otherwise;
+    if (code >= 0.0) {
+        result = number_in(picture_numbers_level(number_picture_of(code), uv, level), code);
+    }
+    return result;
+}
+
+// How metal and how rough a picture says, times what the material has: most often both are in one, which is then read once.
+vec2 metal_and_rough(float metal_code, float rough_code, vec2 uv) {
+    vec2 result = vec2(1.0);
+    vec4 texel = vec4(1.0);
+    if (metal_code >= 0.0) {
+        texel = picture_numbers(number_picture_of(metal_code), uv);
+        result.x = number_in(texel, metal_code);
+    }
+    if (rough_code >= 0.0) {
+        if (number_picture_of(rough_code) != number_picture_of(metal_code)) {
+            texel = picture_numbers(number_picture_of(rough_code), uv);
+        }
+        result.y = number_in(texel, rough_code);
+    }
+    return result;
+}

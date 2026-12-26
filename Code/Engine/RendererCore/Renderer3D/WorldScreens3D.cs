@@ -26,7 +26,7 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
         public Material? From;
         public int FromRevision;
         public float Energy;
-        public bool TwoSided;
+        public Cull3D Cull;
         public long Frame;
     }
 
@@ -76,7 +76,7 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
                 look.Changed();
                 if (!screen.Look.IsNone) resources.Release(screen.Look);
                 screen.Look = resources.Add($"#2d-world-screen-{materials.Number}-{id.Value:x}-{++_made}", look);
-                (screen.Named, screen.From, screen.FromRevision, screen.Energy, screen.TwoSided) = (named, from, from?.Revision ?? 0, energy, look.DoubleSided);
+                (screen.Named, screen.From, screen.FromRevision, screen.Energy, screen.Cull) = (named, from, from?.Revision ?? 0, energy, look.Cull);
                 scene.SetLook(id, screen.Look);
             }
         }
@@ -119,16 +119,16 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
                 if (!transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed) || !Matrix4x4.Invert(placed.Matrix, out var inside)) continue;
                 var from = Vector3.Transform(near, inside);
                 var along = Vector3.TransformNormal(direction, inside);
-                if (!TryHit(mesh, from, along, screen.TwoSided, out var reach, out var uv)) continue;
+                if (!TryHit(mesh, from, along, screen.Cull, out var reach, out var uv)) continue;
                 var met = Vector3.Transform(from + along * reach, placed.Matrix);
                 pointers.Offer(entities[row], new Vector2(uv.X * shown.Width, uv.Y * shown.Height), Vector3.Distance(met, near));
             }
         }
     }
 
-    /// <summary>The nearest of the mesh's triangles the ray meets ahead of its start, facing it unless
-    /// <paramref name="twoSided"/>: how far along the ray, and the UV there.</summary>
-    private static bool TryHit(Mesh3D mesh, Vector3 from, Vector3 along, bool twoSided, out float reach, out Vector2 uv)
+    /// <summary>The nearest of the mesh's triangles the ray meets ahead of its start, on a side that
+    /// <paramref name="cull"/> leaves: how far along the ray, and the UV there.</summary>
+    private static bool TryHit(Mesh3D mesh, Vector3 from, Vector3 along, Cull3D cull, out float reach, out Vector2 uv)
     {
         (reach, uv) = (float.PositiveInfinity, default);
         var (positions, uvs, indices) = (mesh.Positions, mesh.Uvs, mesh.Indices);
@@ -139,7 +139,7 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
             var side = Vector3.Cross(along, other);
             var determinant = Vector3.Dot(edge, side);
             // Counter-clockwise triangles face the ray when it comes against their normal.
-            if (determinant < Edgewise && (!twoSided || determinant > -Edgewise)) continue;
+            if (MathF.Abs(determinant) < Edgewise || cull == (determinant < 0 ? Cull3D.Back : Cull3D.Front)) continue;
             var inverse = 1 / determinant;
             var offset = from - corner;
             var u = Vector3.Dot(offset, side) * inverse;

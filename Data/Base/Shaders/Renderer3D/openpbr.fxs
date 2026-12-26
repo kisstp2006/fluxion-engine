@@ -63,22 +63,10 @@ private vec3 open_whole;
 private float open_kept_by;
 private float open_not_mirrored;
 
-// A number's picture: its code is the picture's number times four plus the channel read; one where there is none.
-float open_mapped(float code, vec2 uv) {
-    float result = 1.0;
-    if (code >= 0.0) {
-        float picture = floor(code * 0.25);
-        float channel = code - picture * 4.0;
-        vec4 texel = picture_numbers(picture, uv);
-        result = channel < 0.5 ? texel.r : (channel < 1.5 ? texel.g : (channel < 2.5 ? texel.b : texel.a));
-    }
-    return result;
-}
-
 vec3 open_mapped_colour(float code, vec2 uv) {
     vec3 result = vec3(1.0);
     if (code >= 0.0) {
-        result = picture_colour(floor(code * 0.25), uv).rgb;
+        result = picture_colour(number_picture_of(code), uv).rgb;
     }
     return result;
 }
@@ -87,7 +75,7 @@ vec3 open_mapped_colour(float code, vec2 uv) {
 vec2 open_mapped_way(float code, vec2 uv, vec2 otherwise) {
     vec2 result = otherwise;
     if (code >= 0.0) {
-        vec2 way = picture_numbers(floor(code * 0.25), uv).rg * 2.0 - vec2(1.0);
+        vec2 way = picture_numbers(number_picture_of(code), uv).rg * 2.0 - vec2(1.0);
         if (dot(way, way) > least_length) {
             result = normalize(way);
         }
@@ -122,22 +110,22 @@ void open_read_layers(uint material, vec2 uv, float grain, vec4 maps_specular, v
     vec4 maps_fuzz = material_at(material, material_texel_open_maps + 3u);
     vec4 maps_colours = material_at(material, material_texel_open_maps + 5u);
     float coat_weight = material_at(material, material_texel_open_specular).w;
-    open_base.y = grain * open_mapped(maps_specular.y, uv);
+    open_base.y = grain * number_or(maps_specular.y, uv, 1.0);
     open_base.w = scatter.w;
-    open_coat = vec4(coat.rgb * open_mapped_colour(maps_colours.y, uv), clamp(coat_weight * open_mapped(maps_coat.y, uv), 0.0, 1.0));
+    open_coat = vec4(coat.rgb * open_mapped_colour(maps_colours.y, uv), clamp(coat_weight * number_or(maps_coat.y, uv, 1.0), 0.0, 1.0));
     float coat_reflects = (coat_more.y - 1.0) / (coat_more.y + 1.0);
-    open_coat_gloss = vec4(coat.w * open_mapped(maps_coat.z, uv), coat_more.x * open_mapped(maps_coat.w, uv), coat_reflects * coat_reflects, coat_more.y);
-    open_coat_dark = vec4(coat_more.z * open_mapped(maps_fuzz.x, uv), coat_more.w, 1.0, 1.0);
-    open_fuzz = vec4(fuzz.rgb * open_mapped_colour(maps_colours.z, uv), fuzz.w * open_mapped(maps_fuzz.y, uv));
-    open_fuzz_film = vec4(max(fuzz_film.x * open_mapped(maps_fuzz.z, uv), 0.01), fuzz_film.y * open_mapped(maps_fuzz.w, uv),
-                          fuzz_film.z * open_mapped(maps_film.x, uv), fuzz_film.w);
+    open_coat_gloss = vec4(coat.w * number_or(maps_coat.z, uv, 1.0), coat_more.x * number_or(maps_coat.w, uv, 1.0), coat_reflects * coat_reflects, coat_more.y);
+    open_coat_dark = vec4(coat_more.z * number_or(maps_fuzz.x, uv, 1.0), coat_more.w, 1.0, 1.0);
+    open_fuzz = vec4(fuzz.rgb * open_mapped_colour(maps_colours.z, uv), fuzz.w * number_or(maps_fuzz.y, uv, 1.0));
+    open_fuzz_film = vec4(max(fuzz_film.x * number_or(maps_fuzz.z, uv, 1.0), 0.01), fuzz_film.y * number_or(maps_fuzz.w, uv, 1.0),
+                          fuzz_film.z * number_or(maps_film.x, uv, 1.0), fuzz_film.w);
     if (open_fuzz_film.z <= 0.0) {
         open_fuzz_film.y = 0.0;
     }
-    open_transmit = vec4(transmit.rgb * open_mapped_colour(maps_film.w, uv), transmit.w * open_mapped(maps_specular.z, uv));
+    open_transmit = vec4(transmit.rgb * open_mapped_colour(maps_film.w, uv), transmit.w * number_or(maps_specular.z, uv, 1.0));
     open_medium = material_at(material, material_texel_open_medium);
     open_scatter = scatter.rgb;
-    open_sub = vec4(subsurface_colour.rgb * open_mapped_colour(maps_colours.x, uv), subsurface.x * open_mapped(maps_specular.w, uv));
+    open_sub = vec4(subsurface_colour.rgb * open_mapped_colour(maps_colours.x, uv), subsurface.x * number_or(maps_specular.w, uv, 1.0));
 }
 
 // The material's numbers times their pictures, kept for the lights; what the base colour, the specular roughness,
@@ -150,11 +138,11 @@ vec4 open_read(uint material, vec2 uv) {
     vec4 maps_specular = material_at(material, material_texel_open_maps + 1u);
     vec4 maps_film = material_at(material, material_texel_open_maps + 4u);
     open_drawn = 1u;
-    open_base = vec4(base_values.y * open_mapped(maps_base.z, uv), 0.0, 0.0, 0.0);
-    open_specular = vec4(specular.rgb * open_mapped_colour(maps_film.z, uv), base_values.z * open_mapped(maps_base.w, uv));
+    open_base = vec4(base_values.y * number_or(maps_base.z, uv, 1.0), 0.0, 0.0, 0.0);
+    open_specular = vec4(specular.rgb * open_mapped_colour(maps_film.z, uv), base_values.z * number_or(maps_base.w, uv, 1.0));
     open_read_layers(material, uv, base_values.w, maps_specular, maps_film);
-    return vec4(base_values.x * open_mapped(maps_base.x, uv), open_mapped(maps_specular.x, uv), open_mapped(maps_base.y, uv),
-                open_mapped(maps_film.y, uv));
+    return vec4(base_values.x * number_or(maps_base.x, uv, 1.0), number_or(maps_specular.x, uv, 1.0), number_or(maps_base.y, uv, 1.0),
+                number_or(maps_film.y, uv, 1.0));
 }
 
 float open_fifth(float x) {
@@ -493,7 +481,7 @@ void open_view(uint material, vec2 uv, vec3 n, vec3 v, vec3 vertex_normal, vec3 
     if ((open_coat.w > 0.0 || grained) && dot(tangent, tangent) > 0.001) {
         vec4 maps_colours = material_at(material, material_texel_open_maps + 5u);
         if (maps_colours.w >= 0.0) {
-            open_coat_normal = mapped_normal(picture_numbers(floor(maps_colours.w * 0.25), uv).xyz, 1.0, tangent, bitangent, vertex_normal);
+            open_coat_normal = mapped_normal(picture_numbers(number_picture_of(maps_colours.w), uv).xyz, 1.0, tangent, bitangent, vertex_normal);
         }
         if (grained) {
             vec4 maps_ways = material_at(material, material_texel_open_maps + 6u);

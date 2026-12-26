@@ -23,7 +23,7 @@ internal sealed class TransparentDraws3D : IDisposable
     /// <summary>What a draw's pixels write, as transparent-draw.fxs reads it.</summary>
     public enum Mode : uint { Sorted, Accumulate, Reveal }
 
-    private const uint DoubleSidedFlag = 1, MirroredFlag = 2, ModeShift = 2;
+    private const uint BackDrawnFlag = 1, FrontHiddenFlag = 2, MirroredFlag = 4, ModeShift = 3;
 
     /// <summary>A draw: how far along the view it is, the order it was offered in, and what it draws: its instance's
     /// rows, its material, its corners and where its vertices start, and its flags.</summary>
@@ -83,8 +83,8 @@ internal sealed class TransparentDraws3D : IDisposable
     public void Offer(GeometryPool.AfterSurface[] surfaces, in Matrix4x4 world, in GpuInstance gpu)
     {
         if ((gpu.Layers & _layers) == 0 || !InView(gpu.Sphere)) return;
-        var instanceFlags = (gpu.Flags & (uint)InstanceFlags.DoubleSided) != 0 ? DoubleSidedFlag : 0;
-        if ((gpu.Flags & (uint)InstanceFlags.Mirrored) != 0) instanceFlags |= MirroredFlag;
+        var mirrored = (gpu.Flags & (uint)InstanceFlags.Mirrored) != 0 ? MirroredFlag : 0;
+        var worn = gpu.Material != GpuConstants.NoMaterial;
         foreach (var surface in surfaces)
         {
             var middle = Vector3.Transform(surface.Middle, world);
@@ -92,16 +92,18 @@ internal sealed class TransparentDraws3D : IDisposable
             {
                 Depth = Vector3.Dot(new Vector3(_depthRow.X, _depthRow.Y, _depthRow.Z), middle) + _depthRow.W,
                 WorldX = gpu.WorldX, WorldY = gpu.WorldY, WorldZ = gpu.WorldZ,
-                Material = gpu.Material != GpuConstants.NoMaterial ? gpu.Material : surface.Material,
+                Material = worn ? gpu.Material : surface.Material,
                 FirstIndex = (uint)surface.FirstIndex, IndexCount = (uint)surface.IndexCount, VertexBase = gpu.VertexBase,
-                Flags = instanceFlags | (surface.DoubleSided ? DoubleSidedFlag : 0),
             };
             Refracts |= surface.Refracts;
-            if (surface.Weighted) Add(ref _weighted, WeightedCount++, draw);
+            var back = worn ? (gpu.Flags & (uint)InstanceFlags.BackDrawn) != 0 : surface.Cull != Cull3D.Back;
+            var front = worn ? (gpu.Flags & (uint)InstanceFlags.FrontHidden) == 0 : surface.Cull != Cull3D.Front;
+            if (surface.Weighted) Add(ref _weighted, WeightedCount++, draw with { Flags = mirrored | (back ? BackDrawnFlag : 0) | (front ? 0 : FrontHiddenFlag) });
             else
             {
-                Add(ref _sorted, SortedCount, draw with { Order = SortedCount });
-                SortedCount++;
+                // Its backs are behind its fronts.
+                if (back) Add(ref _sorted, SortedCount, draw with { Order = SortedCount++, Flags = mirrored | BackDrawnFlag | FrontHiddenFlag });
+                if (front) Add(ref _sorted, SortedCount, draw with { Order = SortedCount++, Flags = mirrored });
             }
         }
     }

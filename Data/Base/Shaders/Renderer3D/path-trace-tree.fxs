@@ -47,7 +47,8 @@ readonly buffer TracedTriangle traced_triangles : 1;
 readonly buffer TracedLook traced_looks : 2;
 
 // PathTracer3D's BothSides.
-const uint traced_both_sides = 1u;
+const uint traced_back_seen = 1u;
+const uint traced_front_hidden = 2u;
 // The boxes a ray may have to come back to: TriangleTree3D's MostDepth.
 const uint tree_stack = 64u;
 // Each pixel of the group has its own part of them.
@@ -94,7 +95,9 @@ bool ray_meets(vec3 origin, vec3 dir, float most, bool any_will_do, bool from_ey
                 vec3 to_third = vec3(traced_triangles[index].third_x, traced_triangles[index].third_y, traced_triangles[index].third_z);
                 vec3 p = cross(dir, to_third);
                 float facing = dot(to_second, p);
-                if (facing != 0.0 && !(from_eye && facing < 0.0 && (traced_triangles[index].flags & traced_both_sides) == 0u)) {
+                uint seen_from = traced_triangles[index].flags;
+                bool unseen = facing < 0.0 ? (seen_from & traced_back_seen) == 0u : (seen_from & traced_front_hidden) != 0u;
+                if (facing != 0.0 && !(from_eye && unseen)) {
                     vec3 from_corner = origin - vec3(traced_triangles[index].corner_x, traced_triangles[index].corner_y, traced_triangles[index].corner_z);
                     float second = dot(from_corner, p) / facing;
                     vec3 q = cross(from_corner, to_second);

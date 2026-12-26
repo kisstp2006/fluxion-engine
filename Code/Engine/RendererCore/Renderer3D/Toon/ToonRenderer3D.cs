@@ -40,7 +40,7 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>A sun's height (the sine of its elevation) over which it is day, and under which night.</summary>
     private const float DayFrom = 0.1f, NightFrom = -0.05f;
     private const int SlotBytes = 256, FirstDraws = 64, PlaneCount = 6;
-    private const uint DoubleSidedFlag = 1, MirroredFlag = 2;
+    private const uint MirroredFlag = 1;
 
     private static readonly VertexAttribute[] DrawAttributes =
     [
@@ -424,7 +424,6 @@ internal sealed class ToonRenderer3D : IDisposable
         var seen = InView(gpu.Sphere);
         if (seen) InViewCount++;
         var flags = (gpu.Flags & (uint)InstanceFlags.Mirrored) != 0 ? MirroredFlag : 0;
-        if ((gpu.Flags & (uint)InstanceFlags.DoubleSided) != 0) flags |= DoubleSidedFlag;
         foreach (var surface in surfaces)
         {
             var outlined = surface.Outlined && seen;
@@ -435,7 +434,7 @@ internal sealed class ToonRenderer3D : IDisposable
                 WorldX = gpu.WorldX, WorldY = gpu.WorldY, WorldZ = gpu.WorldZ, PreviousX = gpu.PreviousX, PreviousY = gpu.PreviousY, PreviousZ = gpu.PreviousZ,
                 Material = gpu.Material != GpuConstants.NoMaterial ? gpu.Material : surface.Material, FirstIndex = (uint)surface.FirstIndex, IndexCount = (uint)surface.IndexCount,
                 VertexBase = gpu.VertexBase, PreviousVertexBase = gpu.PreviousVertexBase, Character = character,
-                Flags = flags | (surface.DoubleSided ? DoubleSidedFlag : 0), Outlined = outlined, Shadowed = shadowed && surface.CastsOwnShadow,
+                Flags = flags, Outlined = outlined, Shadowed = shadowed && surface.CastsOwnShadow,
             };
             if (outlined) OutlineCount++;
         }

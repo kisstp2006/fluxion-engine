@@ -303,7 +303,7 @@ static class Toon
     }
 
     /// <summary>A character whose head is a unit sphere round its root, and a toon surface under it.</summary>
-    private static (Entity Root, Entity Surface) Character(Stage stage, Handle<Mesh3D> mesh, Vector3 at, Quaternion? rotation = null, float height = 1.7f)
+    internal static (Entity Root, Entity Surface) Character(Stage stage, Handle<Mesh3D> mesh, Vector3 at, Quaternion? rotation = null, float height = 1.7f)
     {
         var head = stage.World.Spawn(new Transform3D());
         var root = stage.World.Spawn(new Transform3D(), new ToonCharacter3D { Head = head.Id, HeadRadii = Vector3.One, Height = height });

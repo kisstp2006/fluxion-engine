@@ -5,6 +5,7 @@
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
+#include "sides.fxs"
 #include "look.fxs"
 #include "features.fxs"
 #include "brdf.fxs"
@@ -52,7 +53,7 @@ mesh(32) triangles(64, 124) {
     uint vertex_count = counts & 255u;
     uint triangle_count = (counts >> 8u) & 255u;
     uint flags = instances[instance].flags;
-    bool both_faces = (counts & meshlet_double_sided) != 0u || (flags & instance_double_sided) != 0u;
+    uint sides = sides_drawn(counts, flags, instances[instance].material);
     uint drawn_material = live ? clusters[drawn].material : 0u;
     uint number = drawn | ((live ? clusters[drawn].flags >> 1u : 0u) != 0u ? late_bit : 0u) | (flags & instance_character) | cluster_asked_of(flags);
     set_mesh_outputs(vertex_count, triangle_count);
@@ -92,17 +93,7 @@ mesh(32) triangles(64, 124) {
         uint corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
         uvec3 three = uvec3(corners & 255u, (corners >> 8u) & 255u, (corners >> 16u) & 255u);
         indices[corner_set] = three;
-        vec4 a = screen_places[three.x];
-        vec4 b = screen_places[three.y];
-        vec4 c = screen_places[three.z];
-        bool away = false;
-        if (!both_faces && a.w > 0.0 && b.w > 0.0 && c.w > 0.0) {
-            vec2 ab = b.xy / b.w - a.xy / a.w;
-            vec2 ac = c.xy / c.w - a.xy / a.w;
-            float area = ab.x * ac.y - ab.y * ac.x;
-            away = (flags & instance_mirrored) != 0u ? area >= 0.0 : area <= 0.0;
-        }
-        cull_primitive[corner_set] = away;
+        cull_primitive[corner_set] = turned_away(screen_places[three.x], screen_places[three.y], screen_places[three.z], sides, flags);
     }
 }
 

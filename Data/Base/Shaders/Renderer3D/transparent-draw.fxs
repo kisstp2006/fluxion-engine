@@ -30,16 +30,17 @@ uniform TransparentDraw : 4 {
     vec4 draw_world_y;
     vec4 draw_world_z;
     uint draw_material;
-    // Bit 0: both faces are drawn; bit 1: the instance is mirrored, its front faces wound the other way; the bits
-    // above: the mode.
+    // Bit 0: its back is drawn; bit 1: its front is not; bit 2: the instance is mirrored, its front faces wound the other way; the
+    // bits above: the mode.
     uint draw_flags;
     uint draw_unused_first;
     uint draw_unused_second;
 }
 
-const uint draw_double_sided = 1u;
-const uint draw_mirrored = 2u;
-const uint draw_mode_shift = 2u;
+const uint draw_back = 1u;
+const uint draw_front_hidden = 2u;
+const uint draw_mirrored = 4u;
+const uint draw_mode_shift = 3u;
 const uint mode_sorted = 0u;
 const uint mode_accumulate = 1u;
 const uint mode_reveal = 2u;
@@ -116,7 +117,7 @@ vec3 light_behind(vec3 here, vec3 ray, float depth, float roughness) {
 float opacity_at(uint material, vec2 picture_place, vec3 here, vec3 smooth_normal) {
     vec2 at = material_uv(material, picture_place);
     vec4 details = material_details(material);
-    vec4 base = material_colour(material) * picture_colour(picture_code(details.x, details.y), at);
+    vec4 base = material_colour(material) * picture_colour(details.x, at);
     uint flags = uint(details.w + 0.5);
     if (compiled(material_openpbr) && (flags & material_openpbr) != 0u) {
         base = vec4(base.rgb, base.a * open_read(material, at).w);
@@ -163,7 +164,7 @@ fragment {
             result = vec4(light, opacity) * weight;
         }
     }
-    if (back_face && (draw_flags & draw_double_sided) == 0u) {
+    if (back_face ? (draw_flags & draw_back) == 0u : (draw_flags & draw_front_hidden) != 0u) {
         discard;
     }
     target = result;

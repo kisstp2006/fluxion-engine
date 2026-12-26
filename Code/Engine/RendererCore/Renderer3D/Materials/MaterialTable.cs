@@ -15,7 +15,6 @@ internal enum MaterialFeatures : uint
 {
     None = 0,
     Masked = 1,
-    DoubleSided = 2,
     Unlit = 4,
     Clearcoat = 8,
     Sheen = 16,
@@ -52,13 +51,13 @@ internal enum MaterialFeatures : uint
 
 /// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials 64 texels
 /// each in a texture of floats (look.fxs lists them), the pictures in a bindless table where the device has
-/// one, or else as the layers of one array, each its picture made <see cref="LayerSide"/> texels across. A picture after the base one is
-/// one number, its place times eight plus its sampler, or -1. Material 0 and picture 0 are white.</summary>
+/// one, or else as the layers of one array, each its picture made <see cref="LayerSide"/> texels across. A picture is one number, its
+/// place times eight plus its sampler, or -1. Material 0 and picture 0 are white.</summary>
 internal sealed class MaterialTable : IDisposable
 {
     public const int MaterialsPerRow = 128;
     private const int TexelsPerMaterial = 64, FloatsPerTexel = TexelRecords.FloatsPerTexel;
-    /// <summary>OpenPBR's picture codes are each a picture's code times this plus its channel.</summary>
+    /// <summary>Where one number of a picture is read, its code is the picture's times this plus the channel.</summary>
     private const int ChannelsPerCode = 4;
     /// <summary>The first micrometre of a thin film, in the nanometres the shaders take.</summary>
     private const float NanometresPerMicrometre = 1000;
@@ -87,7 +86,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The materials written while a picture of theirs was still on its way or not there, to be written again with it.</summary>
     private readonly HashSet<(int Material, Handle<Picture> Picture)> _awaiting = [];
     /// <summary>How each material was last written to meet a ray.</summary>
-    private readonly List<(AlphaMode3D Alpha, bool DoubleSided)> _meetings = [];
+    private readonly List<(AlphaMode3D Alpha, Cull3D Cull)> _meetings = [];
     private readonly List<Picture> _pictures = [];
     private readonly Sampler[] _samplers = new Sampler[SamplerKinds];
     /// <summary>The textures of the pictures kept whole.</summary>
@@ -272,7 +271,7 @@ internal sealed class MaterialTable : IDisposable
         material.Places.Put(this, place);
         _materials.Add(material);
         _revisions.Add(material.Revision - 1);
-        _meetings.Add((material.AlphaMode, material.DoubleSided));
+        _meetings.Add((material.AlphaMode, material.Cull));
         _laidOut.Add((material.Revision, material.Layout, material.Holes));
         _shaders.Add(null);
         if (_materials.Count > _rows * MaterialsPerRow)
@@ -702,7 +701,7 @@ internal sealed class MaterialTable : IDisposable
     {
         if (Streaming.Budget == 0)
             foreach (var handle in (ReadOnlySpan<Handle<Picture>>)
-                     [material.Picture, material.MetalRoughPicture, material.NormalPicture, material.OcclusionPicture, material.EmissionPicture])
+                     [material.Picture, material.MetalRoughPicture, material.MetallicPicture, material.RoughnessPicture, material.NormalPicture, material.OcclusionPicture, material.EmissionPicture])
             {
                 if (_resources.Get(handle) is not { } picture || picture.Places.In(this) >= 0) continue;
                 AddPicture(picture);
@@ -721,9 +720,9 @@ internal sealed class MaterialTable : IDisposable
         if (_revisions[index] == material.Revision && ReferenceEquals(_shaders[index], ShaderOf(material))) return;
         _revisions[index] = material.Revision;
         WrittenRevision++;
-        if (_meetings[index] != (material.AlphaMode, material.DoubleSided))
+        if (_meetings[index] != (material.AlphaMode, material.Cull))
         {
-            _meetings[index] = (material.AlphaMode, material.DoubleSided);
+            _meetings[index] = (material.AlphaMode, material.Cull);
             MeetingRevision++;
         }
         _writing = index;
@@ -809,13 +808,15 @@ internal sealed class MaterialTable : IDisposable
         return PictureOf(handle) * SamplerKinds + (int)(picture.Sampling | also);
     }
 
+    /// <summary>The code of one number of a picture, in <paramref name="channel"/> of it.</summary>
+    private float NumberCode(Handle<Picture> handle, PictureChannel channel) => PictureCode(handle) is >= 0 and var code ? code * ChannelsPerCode + (int)channel : NoPicture;
+
     private const PictureSampling Clamped = PictureSampling.ClampU | PictureSampling.ClampV;
 
     private static MaterialFeatures FeaturesOf(Material material, bool hasShader)
     {
         var features = MaterialFeatures.None;
         if (material.AlphaMode == AlphaMode3D.Mask) features |= MaterialFeatures.Masked;
-        if (material.DoubleSided) features |= MaterialFeatures.DoubleSided;
         if (material.Unlit) features |= MaterialFeatures.Unlit;
         if (material.Shading == Shading3D.Standard)
         {
@@ -852,29 +853,30 @@ internal sealed class MaterialTable : IDisposable
 
     private void Write(int index, Material material)
     {
-        var picture = PictureOf(material.Picture);
         var sampling = material.Picture.IsNone ? 0 : (int)(_resources.Get(material.Picture)?.Sampling ?? 0);
+        var metal = material.MetallicPicture.IsNone ? NumberCode(material.MetalRoughPicture, PictureChannel.Blue) : NumberCode(material.MetallicPicture, material.MetallicChannel);
+        var rough = material.RoughnessPicture.IsNone ? NumberCode(material.MetalRoughPicture, PictureChannel.Green) : NumberCode(material.RoughnessPicture, material.RoughnessChannel);
         var shader = _shaders[index];
         var features = FeaturesOf(material, shader is not null);
         Features |= features;
         var texels = new Span<float>(_texels, index * TexelsPerMaterial * FloatsPerTexel, TexelsPerMaterial * FloatsPerTexel);
         var cutoff = material.AlphaMode == AlphaMode3D.Mask ? material.AlphaCutoff : 0;
         texels.Put(MaterialTexel.Color, material.Color.X, material.Color.Y, material.Color.Z, material.Color.W);
-        texels.Put(MaterialTexel.Details, picture, sampling, cutoff, (float)features);
-        texels.Put(MaterialTexel.Metal, material.Metallic, material.Roughness, PictureCode(material.MetalRoughPicture), PictureCode(material.NormalPicture));
-        texels.Put(MaterialTexel.Maps, material.NormalScale, material.OcclusionStrength, PictureCode(material.OcclusionPicture), PictureCode(material.EmissionPicture));
+        texels.Put(MaterialTexel.Details, PictureOf(material.Picture) * SamplerKinds + sampling, rough, cutoff, (float)features);
+        texels.Put(MaterialTexel.Metal, material.Metallic, material.Roughness, metal, PictureCode(material.NormalPicture));
+        texels.Put(MaterialTexel.Maps, material.NormalScale, material.OcclusionStrength, NumberCode(material.OcclusionPicture, material.OcclusionChannel), PictureCode(material.EmissionPicture));
         texels.Put(MaterialTexel.Emission, material.Emission.X, material.Emission.Y, material.Emission.Z, material.Ior);
         texels.Put(MaterialTexel.Specular, material.Specular, material.SpecularColor.X, material.SpecularColor.Y, material.SpecularColor.Z);
-        texels.Put(MaterialTexel.Coat, PictureCode(material.SpecularPicture), PictureCode(material.SpecularColorPicture), material.Clearcoat, material.ClearcoatRoughness);
-        texels.Put(MaterialTexel.CoatMaps, PictureCode(material.ClearcoatPicture), PictureCode(material.ClearcoatRoughnessPicture), PictureCode(material.ClearcoatNormalPicture),
+        texels.Put(MaterialTexel.Coat, NumberCode(material.SpecularPicture, material.SpecularChannel), PictureCode(material.SpecularColorPicture), material.Clearcoat, material.ClearcoatRoughness);
+        texels.Put(MaterialTexel.CoatMaps, NumberCode(material.ClearcoatPicture, material.ClearcoatChannel), NumberCode(material.ClearcoatRoughnessPicture, material.ClearcoatRoughnessChannel), PictureCode(material.ClearcoatNormalPicture),
             material.ClearcoatNormalScale);
         texels.Put(MaterialTexel.Sheen, material.SheenColor.X, material.SheenColor.Y, material.SheenColor.Z, material.SheenRoughness);
-        texels.Put(MaterialTexel.SheenMaps, PictureCode(material.SheenColorPicture), PictureCode(material.SheenRoughnessPicture), material.Transmission,
-            PictureCode(material.TransmissionPicture));
+        texels.Put(MaterialTexel.SheenMaps, PictureCode(material.SheenColorPicture), NumberCode(material.SheenRoughnessPicture, material.SheenRoughnessChannel), material.Transmission,
+            NumberCode(material.TransmissionPicture, material.TransmissionChannel));
         texels.Put(MaterialTexel.Attenuation, material.AttenuationColor.X, material.AttenuationColor.Y, material.AttenuationColor.Z, material.AttenuationDistance);
-        texels.Put(MaterialTexel.Thickness, material.Thickness, PictureCode(material.ThicknessPicture), material.Iridescence, material.IridescenceIor);
-        texels.Put(MaterialTexel.Film, material.IridescenceThicknessMinimum, material.IridescenceThicknessMaximum, PictureCode(material.IridescencePicture),
-            PictureCode(material.IridescenceThicknessPicture));
+        texels.Put(MaterialTexel.Thickness, material.Thickness, NumberCode(material.ThicknessPicture, material.ThicknessChannel), material.Iridescence, material.IridescenceIor);
+        texels.Put(MaterialTexel.Film, material.IridescenceThicknessMinimum, material.IridescenceThicknessMaximum, NumberCode(material.IridescencePicture, material.IridescenceChannel),
+            NumberCode(material.IridescenceThicknessPicture, material.IridescenceThicknessChannel));
         texels.Put(MaterialTexel.Anisotropy, material.Anisotropy, material.AnisotropyRotation, PictureCode(material.AnisotropyPicture), material.Dispersion);
         texels.Put(MaterialTexel.Placing, material.PictureOffset.X, material.PictureOffset.Y, material.PictureScale.X, material.PictureScale.Y);
         texels.Put(MaterialTexel.Turn, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), Moves(material) ? 1 : 0);
@@ -937,12 +939,12 @@ internal sealed class MaterialTable : IDisposable
         texels.Put(MaterialTexel.Reach, radius.X, radius.Y, radius.Z, MathF.Max(material.Thickness, 0));
         var weight = open is null ? material.Subsurface : open.SubsurfaceWeight;
         var colour = open is null ? new Vector3(-1) : open.SubsurfaceColor;
-        texels.Put(MaterialTexel.Subsurface, weight, PictureCode(material.SubsurfacePicture), slot, open is null ? 0 : 1);
+        texels.Put(MaterialTexel.Subsurface, weight, NumberCode(material.SubsurfacePicture, material.SubsurfaceChannel), slot, open is null ? 0 : 1);
         texels.Put(MaterialTexel.SubsurfaceColor, colour.X, colour.Y, colour.Z, (float)material.Transparency);
         var through = material.DiffuseTransmissionColor;
         var translucent = open is { GeometryThinWalled: true } ? open.SubsurfaceWeight * 0.5f : material.DiffuseTransmission;
         texels.Put(MaterialTexel.Through, translucent, through.X, through.Y, through.Z);
-        texels.Put(MaterialTexel.ThroughMaps, PictureCode(material.DiffuseTransmissionPicture), PictureCode(material.DiffuseTransmissionColorPicture), -1, 0);
+        texels.Put(MaterialTexel.ThroughMaps, NumberCode(material.DiffuseTransmissionPicture, material.DiffuseTransmissionChannel), PictureCode(material.DiffuseTransmissionColorPicture), -1, 0);
     }
 
     /// <summary>The subsurface profile slot the material at <paramref name="index"/> keeps, taken the first time.</summary>
@@ -1016,8 +1018,7 @@ internal sealed class MaterialTable : IDisposable
         {
             var map = open.Maps[input];
             if (map.IsNone) continue;
-            var code = PictureCode(map.Picture);
-            if (code >= 0) codes[input] = code * ChannelsPerCode + (int)map.Channel;
+            codes[input] = NumberCode(map.Picture, map.Channel);
         }
     }
 
@@ -1028,18 +1029,18 @@ internal sealed class MaterialTable : IDisposable
         var (shade, matcap, rim, outline) = (toon.ShadeColor, toon.MatcapColor, toon.ParametricRimColor, toon.OutlineColor);
         var (highlight, ring, line) = (toon.HighlightColor, toon.AngelRingColor, toon.InnerLineColor);
         texels.Put(MaterialTexel.ToonShade, shade.X, shade.Y, shade.Z, PictureCode(toon.ShadeMultiplyPicture));
-        texels.Put(MaterialTexel.ToonShift, Math.Clamp(toon.ShadingShift, -1, 1), PictureCode(toon.ShadingShiftPicture), toon.ShadingShiftPictureScale,
+        texels.Put(MaterialTexel.ToonShift, Math.Clamp(toon.ShadingShift, -1, 1), NumberCode(toon.ShadingShiftPicture, toon.ShadingShiftChannel), toon.ShadingShiftPictureScale,
             Math.Clamp(toon.ShadingToony, 0, 1));
         texels.Put(MaterialTexel.ToonRim, Math.Clamp(toon.GiEqualization, 0, 1), PictureCode(toon.MatcapPicture), PictureCode(toon.RimMultiplyPicture),
             Math.Clamp(toon.RimLightingMix, 0, 1));
         texels.Put(MaterialTexel.ToonMatcap, matcap.X, matcap.Y, matcap.Z, MathF.Max(toon.ParametricRimFresnelPower, 0));
         texels.Put(MaterialTexel.ToonRimColor, rim.X, rim.Y, rim.Z, toon.ParametricRimLift);
-        texels.Put(MaterialTexel.ToonOutline, toon.Outlined ? (float)toon.OutlineWidthMode : 0, MathF.Max(toon.OutlineWidth, 0), PictureCode(toon.OutlineWidthPicture),
+        texels.Put(MaterialTexel.ToonOutline, toon.Outlined ? (float)toon.OutlineWidthMode : 0, MathF.Max(toon.OutlineWidth, 0), NumberCode(toon.OutlineWidthPicture, toon.OutlineWidthChannel),
             Math.Clamp(toon.OutlineLightingMix, 0, 1));
-        texels.Put(MaterialTexel.ToonOutlineColor, outline.X, outline.Y, outline.Z, PictureCode(toon.UvAnimationMaskPicture));
+        texels.Put(MaterialTexel.ToonOutlineColor, outline.X, outline.Y, outline.Z, NumberCode(toon.UvAnimationMaskPicture, toon.UvAnimationMaskChannel));
         WriteAnimation(texels, toon);
         texels.Put(MaterialTexel.ToonMaps, PictureCode(toon.RampPicture, Clamped), PictureCode(toon.NightRampPicture, Clamped), PictureCode(toon.ControlPicture),
-            PictureCode(toon.FaceShadowPicture));
+            NumberCode(toon.FaceShadowPicture, toon.FaceShadowChannel));
         texels.Put(MaterialTexel.ToonHighlight, highlight.X, highlight.Y, highlight.Z, MathF.Max(toon.HighlightGloss, 1));
         texels.Put(MaterialTexel.ToonRing, ring.X, ring.Y, ring.Z, MathF.Max(toon.AngelRingGloss, 1));
         texels.Put(MaterialTexel.ToonLine, line.X, line.Y, line.Z, toon.HairHighlightShift);

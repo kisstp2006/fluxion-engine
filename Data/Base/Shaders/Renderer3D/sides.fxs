@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Which sides of a thing's triangles are drawn, and whether one turns to the camera a side that is not. Included after types.fxs by
+// what culls and what leaves triangles out.
+const uint front_side = 1u;
+const uint back_side = 2u;
+const uint either_side = 3u;
+
+// As the material says that the instance wears over the mesh's own, or else the meshlet's own.
+uint sides_drawn(uint counts, uint flags, uint worn) {
+    bool back = worn != no_material ? (flags & instance_back_drawn) != 0u : (counts & meshlet_back_drawn) != 0u;
+    bool front = worn != no_material ? (flags & instance_front_hidden) == 0u : (counts & meshlet_front_hidden) == 0u;
+    return (front ? front_side : 0u) | (back ? back_side : 0u);
+}
+
+// Its corners are in clip space: how they go round there holds also for a triangle that reaches behind the eye (Olano and Greer 1997).
+bool turned_away(vec4 a, vec4 b, vec4 c, uint sides, uint flags) {
+    float turn = dot(a.xyw, cross(b.xyw - a.xyw, c.xyw - a.xyw));
+    bool front = (flags & instance_mirrored) != 0u ? turn < 0.0 : turn > 0.0;
+    return (sides & (front ? front_side : back_side)) == 0u;
+}

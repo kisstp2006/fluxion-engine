@@ -69,7 +69,7 @@ static class MaterialFilesRead
             type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(each => each.SetMethod is { IsPublic: true } && each.GetIndexParameters().Length == 0);
         void Known([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type, IReadOnlyList<AssetField> fields)
         {
-            var known = fields.Select(field => field.Name).ToHashSet();
+            var known = fields.Concat(fields.Where(field => field.Type == typeof(Handle<Picture>)).SelectMany(field => field.Fields)).Select(field => field.Name).ToHashSet();
             var missed = Settable(type).Select(each => each.Name).Where(name => !known.Contains(name) && !SaidOtherwise.ContainsKey(name)).ToList();
             check(missed.Count == 0, $"a material's file has a key for all of {type.Name}: not for {string.Join(", ", missed)}");
         }
@@ -149,6 +149,17 @@ static class MaterialFilesRead
                   IridescenceThicknessMaximum: 650, Subsurface: 0.5f, DiffuseTransmission: 0.25f, ClearcoatNormalScale: 2, AlphaMode: AlphaMode3D.Blend, Transparency: Transparency3D.WeightedBlended, Reactive: 0.5f }
               && layered.SpecularColor == new Vector3(1, 0.5f, 0.25f) && layered.SubsurfaceRadius == new Vector3(0.01f, 0.02f, 0.03f) && !layered.ClearcoatPicture.IsNone
               && Vector3.Distance(layered.Emission, new Vector3(300, 150, 0)) < Close && layered.PictureScale == new Vector2(2, 3), $"every layer of the standard surface: {string.Join("; ", said)}");
+
+        // One number of a picture, in the channel that is said, or in the one it is most often in.
+        var channels = Read("""
+            { "metallic_texture": { "picture": "res://planks.png", "channel": "alpha" }, "roughness_texture": "res://planks.png", "occlusion_texture": { "picture": "res://planks.png", "channel": "blue" },
+              "clearcoat_roughness_texture": { "picture": "res://planks.png" }, "toon": { "outline_width_texture": { "picture": "res://planks.png", "channel": "red" } } }
+            """);
+        check(said.Count == 0 && channels is { MetallicPicture.IsNone: false, MetallicChannel: PictureChannel.Alpha, RoughnessPicture.IsNone: false, RoughnessChannel: PictureChannel.Red, OcclusionPicture.IsNone: false,
+                  OcclusionChannel: PictureChannel.Blue, ClearcoatRoughnessPicture.IsNone: false, ClearcoatRoughnessChannel: PictureChannel.Green, SheenRoughnessChannel: PictureChannel.Alpha,
+                  ToonKept.OutlineWidthChannel: PictureChannel.Red }, $"the channels that numbers are read from: {string.Join("; ", said)}");
+        Read("""{ "occlusion_texture": { "picture": "res://planks.png", "channel": "purple" }, "albedo_texture": { "picture": "res://planks.png", "channel": "red" } }""");
+        check(said.Count == 2, $"a channel there is none of, and one of a colour, are told: {string.Join("; ", said)}");
 
         // Older files.
         check(Read("""{ "unshaded": true }""").Unlit && !Read("""{ "unshaded": false }""").Unlit && said.Count == 0, "an older file that is not shaded");

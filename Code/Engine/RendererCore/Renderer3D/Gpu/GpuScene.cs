@@ -499,10 +499,11 @@ internal sealed class GpuScene : IDisposable
         var previous = kept.Mesh < 0 ? matrix : kept.World;
         InstanceFlags styled = 0;
         if (worn is { AlphaMode: AlphaMode3D.Mask }) styled |= InstanceFlags.Masked;
-        if (worn is { DoubleSided: true }) styled |= InstanceFlags.DoubleSided;
+        if (worn is { ShowsBack: true }) styled |= InstanceFlags.BackDrawn;
+        if (worn is { ShowsFront: false }) styled |= InstanceFlags.FrontHidden;
         var casts = (instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0) | (instance.GiMode == GiMode3D.Off ? (uint)InstanceFlags.NoGi : 0);
         if (!moved && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == drawnWith
-            && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi | InstanceFlags.Masked | InstanceFlags.DoubleSided)) == (casts | (uint)styled) && (gpu.Flags & CharacterMask) == character
+            && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi | InstanceFlags.Masked | InstanceFlags.BackDrawn | InstanceFlags.FrontHidden)) == (casts | (uint)styled) && (gpu.Flags & CharacterMask) == character
             && kept.LightmapRevision == _lightmapRevision) return;
         if (moved)
         {

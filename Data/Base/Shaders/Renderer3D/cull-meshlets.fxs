@@ -65,7 +65,7 @@ compute(32) {
             vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
             vec3 apex = vec3(meshlets[meshlet].apex_x, meshlets[meshlet].apex_y, meshlets[meshlet].apex_z);
             uint result = meshlet_verdict(sphere, meshlets[meshlet].cone, apex, meshlets[meshlet].counts,
-                instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale, flags, phase);
+                instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale, flags, instances[instance].material, phase);
             atomic_add(tallies[0], 1u);
             if (result == seen) {
                 kept = true;

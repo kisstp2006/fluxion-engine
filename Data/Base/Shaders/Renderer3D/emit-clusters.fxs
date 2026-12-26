@@ -6,6 +6,7 @@
 #include "view.fxs"
 #include "pass.fxs"
 #include "placing.fxs"
+#include "sides.fxs"
 
 readonly buffer Instance instances : 0;
 readonly buffer Meshlet meshlets : 1;
@@ -46,7 +47,7 @@ compute(64) {
     uint flags = instances[instance].flags;
     uint region = index_region(clusters[cluster].flags & 1u, clusters[cluster].flags >> 2u);
     bool full = stage == numbered || (flags & instance_full_corners) != 0u;
-    bool both_faces = (counts & meshlet_double_sided) != 0u || (flags & instance_double_sided) != 0u;
+    uint sides = sides_drawn(counts, flags, instances[instance].material);
     if (lane == 0u) {
         index_count = 0u;
         vertex_base = no_room;
@@ -114,16 +115,7 @@ compute(64) {
         uint corners = 0u;
         if (room && corner_set < triangle_count) {
             corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
-            vec4 a = screen_places[corners & 255u];
-            vec4 b = screen_places[(corners >> 8u) & 255u];
-            vec4 c = screen_places[(corners >> 16u) & 255u];
-            drawn = true;
-            if (!both_faces && a.w > 0.0 && b.w > 0.0 && c.w > 0.0) {
-                vec2 ab = b.xy / b.w - a.xy / a.w;
-                vec2 ac = c.xy / c.w - a.xy / a.w;
-                float area = ab.x * ac.y - ab.y * ac.x;
-                drawn = (flags & instance_mirrored) != 0u ? area < 0.0 : area > 0.0;
-            }
+            drawn = !turned_away(screen_places[corners & 255u], screen_places[(corners >> 8u) & 255u], screen_places[(corners >> 16u) & 255u], sides, flags);
         }
         if (half_index == 0u) {
             drawn_first = drawn;

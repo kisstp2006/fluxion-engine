@@ -16,6 +16,7 @@
 //   light_behind(here, ray, depth, roughness)  the light, not exposed, that comes from behind along it.
 #include "numbers.fxs"
 #include "picture-code.fxs"
+#include "picture-number.fxs"
 #include "openpbr.fxs"
 #include "surface.fxs"
 #include "surface-pictures.fxs"
@@ -496,7 +497,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     vec3 normal_y = ddy(unit_normal);
     vec4 first = material_at(material, material_texel_colour);
     vec4 details = material_at(material, material_texel_details);
-    vec4 base = first * picture_colour(picture_code(details.x, details.y), uv);
+    vec4 base = first * picture_colour(details.x, uv);
     uint flags = uint(details.w + 0.5);
     float exposure = frame_exposure();
     vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
@@ -550,9 +551,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             tangent = tangent * frame_scale;
             bitangent = bitangent * frame_scale;
         }
-        vec4 metal_rough_map = numbers_or(metal_rough.z, uv, vec4(1.0));
-        float metallic = clamp(metal_rough.x * metal_rough_map.b, 0.0, 1.0);
-        float roughness = clamp(metal_rough.y * metal_rough_map.g, least_roughness, 1.0);
+        vec2 pictured = metal_and_rough(metal_rough.z, details.y, uv);
+        float metallic = clamp(metal_rough.x * pictured.x, 0.0, 1.0);
+        float roughness = clamp(metal_rough.y * pictured.y, least_roughness, 1.0);
         if (compiled(material_openpbr) && (flags & material_openpbr) != 0u) {
             vec4 open_times = open_read(material, uv);
             base = vec4(base.rgb * open_times.x, base.a * open_times.w);
@@ -560,10 +561,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             roughness = clamp(roughness * open_times.y, least_roughness, 1.0);
             metallic = clamp(metallic * open_times.z, 0.0, 1.0);
         }
-        float occlusion = 1.0;
-        if (surface_maps.z >= 0.0) {
-            occlusion = 1.0 + surface_maps.y * (picture_numbers(surface_maps.z, uv).r - 1.0);
-        }
+        float occlusion = 1.0 + surface_maps.y * (number_or(surface_maps.z, uv, 1.0) - 1.0);
         vec3 emitted = emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb;
         if (custom) {
             vec3 normal_texel = metal_rough.w >= 0.0 ? picture_numbers(metal_rough.w, uv).xyz : vec3(0.5, 0.5, 1.0);
@@ -615,7 +613,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (compiled(material_specular)) {
             vec4 specular = material_at(material, material_texel_specular);
             vec4 specular_maps = material_at(material, material_texel_coat);
-            specular_weight = specular.x * numbers_or(specular_maps.x, uv, vec4(1.0)).a;
+            specular_weight = specular.x * number_or(specular_maps.x, uv, 1.0);
             specular_colour = specular.yzw * colour_or(specular_maps.y, uv, vec4(1.0)).rgb;
         }
         vec3 dielectric_f0 = min(vec3(f0_of_ior(ior)) * specular_colour, vec3(1.0)) * specular_weight;
@@ -629,9 +627,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (compiled(material_iridescence)) {
             vec4 film_values = material_at(material, material_texel_thickness);
             vec4 film_range = material_at(material, material_texel_film);
-            float amount = film_values.z * numbers_or(film_range.z, uv, vec4(1.0)).r;
+            float amount = film_values.z * number_or(film_range.z, uv, 1.0);
             if (amount > 0.0) {
-                float thickness = mix(film_range.x, film_range.y, numbers_or(film_range.w, uv, vec4(1.0)).g);
+                float thickness = mix(film_range.x, film_range.y, number_or(film_range.w, uv, 1.0));
                 film = vec4(thin_film_fresnel(1.0, film_values.w, n_v, thickness, f0), amount);
                 single = mix(single, film.rgb * (table.x + table.y), amount);
             }
@@ -643,12 +641,12 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         float through_depth = 0.0;
         if (compiled(material_transmission)) {
             vec4 sheen_maps = material_at(material, material_texel_sheen_maps);
-            transmission = sheen_maps.z * numbers_or(sheen_maps.w, uv, vec4(1.0)).r;
+            transmission = sheen_maps.z * number_or(sheen_maps.w, uv, 1.0);
             transmitted = base.rgb * (transmission * (1.0 - metallic));
             if (compiled(material_volume)) {
                 vec4 attenuation = material_at(material, material_texel_attenuation);
                 vec4 thickness_values = material_at(material, material_texel_thickness);
-                float thickness = thickness_values.x * numbers_or(thickness_values.y, uv, vec4(1.0)).g;
+                float thickness = thickness_values.x * number_or(thickness_values.y, uv, 1.0);
                 if (attenuation.w > 0.0 && thickness > 0.0) {
                     transmitted = transmitted * pow(max(attenuation.rgb, vec3(least_length)), vec3(thickness / attenuation.w));
                 }
@@ -662,14 +660,14 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             vec4 subsurface = material_at(material, material_texel_subsurface);
             vec4 subsurface_tint = material_at(material, material_texel_subsurface_colour);
             vec4 reach = material_at(material, material_texel_reach);
-            float weight = subsurface.x * numbers_or(subsurface.y, uv, vec4(1.0)).r;
+            float weight = subsurface.x * number_or(subsurface.y, uv, 1.0);
             scatter_radius = reach.rgb;
             subsurface_slot = subsurface.z;
             spreads_on_screen = compiled(material_subsurface) && subsurface.z >= 0.0 && weight > 0.0 ? 1u : 0u;
             translucency.w = spreads_on_screen != 0u ? reach.w : 0.0;
             vec4 through = material_at(material, material_texel_through);
             vec4 through_maps = material_at(material, material_texel_through_maps);
-            float through_amount = through.x * numbers_or(through_maps.x, uv, vec4(1.0)).a;
+            float through_amount = through.x * number_or(through_maps.x, uv, 1.0);
             vec3 through_colour = through.yzw * colour_or(through_maps.y, uv, vec4(1.0)).rgb;
             if (open_drawn != 0u) {
                 scatter_colour = open_sub.rgb * (open_sub.w * (1.0 - metallic) * (1.0 - open_transmit.w));
@@ -706,9 +704,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (compiled(material_clearcoat)) {
             vec4 coat_values = material_at(material, material_texel_coat);
             vec4 coat_maps = material_at(material, material_texel_coat_maps);
-            float coat_factor = coat_values.z * numbers_or(coat_maps.x, uv, vec4(1.0)).r;
+            float coat_factor = coat_values.z * number_or(coat_maps.x, uv, 1.0);
             if (coat_factor > 0.0) {
-                float coat_roughness = clamp(coat_values.w * numbers_or(coat_maps.y, uv, vec4(1.0)).g, least_roughness, 1.0);
+                float coat_roughness = clamp(coat_values.w * number_or(coat_maps.y, uv, 1.0), least_roughness, 1.0);
                 float coat_alpha = coat_roughness * coat_roughness;
                 coat_roughness = sqrt(sqrt(min(coat_alpha * coat_alpha + pixel_spread, 1.0)));
                 if (coat_maps.z >= 0.0) {
@@ -726,7 +724,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             vec4 sheen_values = material_at(material, material_texel_sheen);
             vec4 sheen_maps = material_at(material, material_texel_sheen_maps);
             vec3 sheen_colour = sheen_values.rgb * colour_or(sheen_maps.x, uv, vec4(1.0)).rgb;
-            float sheen_roughness = clamp(sheen_values.w * numbers_or(sheen_maps.y, uv, vec4(1.0)).a, least_sheen_roughness, 1.0);
+            float sheen_roughness = clamp(sheen_values.w * number_or(sheen_maps.y, uv, 1.0), least_sheen_roughness, 1.0);
             float strongest = max(sheen_colour.r, max(sheen_colour.g, sheen_colour.b));
             if (strongest > 0.0) {
                 float thrown_back = sheen_albedo(n_v, sheen_roughness);

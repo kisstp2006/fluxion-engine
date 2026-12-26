@@ -9,7 +9,7 @@ bool cut_out(uint material, vec2 picture_place) {
     bool cut = false;
     if (details.z > 0.0) {
         vec2 at = material_uv(material, animated_place(material, picture_place));
-        cut = material_colour(material).a * picture_colour(picture_code(details.x, details.y), at).a < details.z;
+        cut = material_colour(material).a * picture_colour(details.x, at).a < details.z;
     }
     return cut;
 }

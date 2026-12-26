@@ -4,6 +4,7 @@
 // screen against the pixels it covers and the depth pyramid. Included after types.fxs, view.fxs and placing.fxs, by
 // every shader that culls.
 #include "numbers.fxs"
+#include "sides.fxs"
 
 // The farthest depth under each texel of the picture: level 0 is half the picture's size, each level half the last.
 texture2d depth_pyramid : 0;
@@ -63,6 +64,13 @@ bool faces_away(vec3 apex, vec3 axis, float cutoff) {
     return dot(toward, axis) >= cutoff;
 }
 
+// Whether every triangle of it faces the camera, for what shows only their backs. The apex is for the other way: the whole sphere is
+// asked instead.
+bool faces_toward(vec4 sphere, vec3 axis, float cutoff) {
+    vec3 toward = sphere.xyz - eye.xyz;
+    return eye.w > 0.5 ? dot(forward.xyz, axis) <= -cutoff : dot(toward, axis) <= -cutoff * length(toward) - sphere.w;
+}
+
 // A sphere's box on the screen, seen through seen_by: whether it covers no pixel's middle (too_small), lies wholly
 // behind what the pyramid holds (hidden, when asked), or is seen. A box that reaches behind the eye is seen.
 uint screen_test(vec4 sphere, mat4 seen_by, bool against_pyramid) {
@@ -119,13 +127,13 @@ uint screen_test(vec4 sphere, mat4 seen_by, bool against_pyramid) {
     return result;
 }
 
-// A sphere's verdict: its sphere and cone are in the world already. The first phase tests the pyramid as last frame
-// left it, through last frame's eyes; the second the one this frame's first draws made.
-uint meshlet_test(vec4 sphere, vec3 apex, vec3 axis, float cutoff, bool cone_holds, uint test_phase) {
+// A sphere's verdict: its sphere and cone are in the world already, the cone for what draws one side. The first phase tests the
+// pyramid as last frame left it, through last frame's eyes; the second the one this frame's first draws made.
+uint meshlet_test(vec4 sphere, vec3 apex, vec3 axis, float cutoff, uint sides, uint test_phase) {
     uint result = seen;
     if (!in_frustum(sphere)) {
         result = outside_frustum;
-    } else if (cone_holds && faces_away(apex, axis, cutoff)) {
+    } else if (sides == front_side && faces_away(apex, axis, cutoff) || sides == back_side && faces_toward(sphere, axis, cutoff)) {
         result = facing_away;
     } else if (test_phase == first_phase) {
         result = screen_test(sphere, culling_view_projection, false);
@@ -143,12 +151,11 @@ uint meshlet_test(vec4 sphere, vec3 apex, vec3 axis, float cutoff, bool cone_hol
 }
 
 // A meshlet of an instance, as the buffers hold them: its sphere (from its bones when bent, in the mesh's space),
-// its cone and apex, and the instance's rows, scale and flags. What both drawing paths ask of each meshlet.
-uint meshlet_verdict(vec4 sphere, vec4 cone, vec3 apex, uint counts, vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, uint test_phase) {
+// its cone and apex, and the instance's rows, scale, flags and the material it wears. What both drawing paths ask of each meshlet.
+uint meshlet_verdict(vec4 sphere, vec4 cone, vec3 apex, uint counts, vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, uint worn, uint test_phase) {
     vec4 world_sphere = vec4(placed(row_x, row_y, row_z, sphere.xyz), sphere.w * scale);
-    bool cone_holds = (counts & (meshlet_no_cone | meshlet_double_sided)) == 0u
-        && (flags & (instance_bent | instance_double_sided)) == 0u && (flags & instance_even_scale) != 0u;
+    bool cone_holds = (counts & meshlet_no_cone) == 0u && (flags & instance_bent) == 0u && (flags & instance_even_scale) != 0u;
     vec3 world_apex = placed(row_x, row_y, row_z, apex);
     vec3 world_axis = normalize(turned(row_x, row_y, row_z, cone.xyz));
-    return meshlet_test(world_sphere, world_apex, world_axis, cone.w, cone_holds, test_phase);
+    return meshlet_test(world_sphere, world_apex, world_axis, cone.w, cone_holds ? sides_drawn(counts, flags, worn) : either_side, test_phase);
 }

@@ -140,7 +140,7 @@ public sealed partial class PluginGenerator
         classes[className] = $$"""
                 private static class {{className}}
                 {
-            {{(needsUsual ? $"        private static readonly {typeName} Usual = new();\n\n" : "")}}        internal static readonly global::System.Collections.Generic.IReadOnlyList<{{Assets}}AssetField> All = {{(readsOwn ? $"[.. {all}, .. {Assets}AssetFieldsReader.OwnOf<{typeName}>()]" : all)}};
+            {{(needsUsual ? $"        private static {typeName} _usual;\n        // Made when it is first asked for: its class may ask for these keys as it starts.\n        private static {typeName} Usual => _usual ??= new();\n\n" : "")}}        internal static readonly global::System.Collections.Generic.IReadOnlyList<{{Assets}}AssetField> All = {{(readsOwn ? $"[.. {all}, .. {Assets}AssetFieldsReader.OwnOf<{typeName}>()]" : all)}};
 
                     internal static void Read({{typeName}} target, global::System.Text.Json.JsonElement json, string within, {{Assets}}AssetFieldsReader reader)
                     {

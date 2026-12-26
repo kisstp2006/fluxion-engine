@@ -600,7 +600,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "materials-followed", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -703,6 +703,8 @@ foreach (var (name, _, open) in setups)
             run.Run("growing", place, "stores that grow beside the frames", () => GrowingStores.Run(graphics, files, path, Check));
             run.Run("read-again", place, "a picture whose file changes while it is drawn", () => PicturesReadAgain.Run(graphics, files, path, Check));
             run.Run("materials-followed", place, "materials changed while they are drawn, and what comes late", () => MaterialsFollowed.Run(graphics, files, path, Check));
+            run.Run("sides-drawn", place, "which sides of its triangles a surface shows", () => SidesDrawn.Run(graphics, files, path, Check));
+            run.Run("picture-channels", place, "the channels a material's numbers are read from", () => PictureChannels.Run(graphics, files, path, Check));
             run.Run("readying", place, "a scene's meshes, materials and shaders taken in before it opens", () => Readying.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
             run.Run("streamed-pictures", place, "a picture's levels streamed as finely as the culling saw it, within a budget",

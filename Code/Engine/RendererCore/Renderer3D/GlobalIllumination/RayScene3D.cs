@@ -46,7 +46,7 @@ internal sealed class RayScene3D(Device device) : IDisposable
 
     private const uint InstancesSlot = 0, SurfacesSlot = 1, VerticesSlot = 2, IndicesSlot = 3;
     /// <summary>A surface seen from both sides (path-trace-rays.fxs's ray_both_sides).</summary>
-    private const uint BothSides = 1;
+    private const uint BackSeen = 1, FrontHidden = 2;
     private const byte Everything = byte.MaxValue;
     private const uint LeastCapacity = 256;
 
@@ -123,9 +123,11 @@ internal sealed class RayScene3D(Device device) : IDisposable
             var number = material != GpuConstants.NoMaterial ? material : (uint)materials.Resolve(surface.Material).Index;
             var drawn = materials.At((int)number);
             asks |= drawn.AlphaMode != AlphaMode3D.Opaque;
-            oneSided |= !drawn.DoubleSided;
-            twoSided |= drawn.DoubleSided;
-            _surfaces.Add(new Surface((uint)(shape.FirstIndex + surface.FirstIndex), number, drawn.DoubleSided ? BothSides : 0));
+            // An eye's ray goes on past a front that is not drawn.
+            asks |= !drawn.ShowsFront;
+            oneSided |= !drawn.ShowsBack;
+            twoSided |= drawn.ShowsBack;
+            _surfaces.Add(new Surface((uint)(shape.FirstIndex + surface.FirstIndex), number, (drawn.ShowsBack ? BackSeen : 0) | (drawn.ShowsFront ? 0 : FrontHidden)));
         }
         asks |= oneSided && twoSided;
         return (asks ? RayInstanceFlags.CutOut : RayInstanceFlags.Solid) | (twoSided ? RayInstanceFlags.BothSides : RayInstanceFlags.None);

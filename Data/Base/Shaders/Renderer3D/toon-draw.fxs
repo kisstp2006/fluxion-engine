@@ -7,6 +7,7 @@
 // that includes types.fxs, view.fxs, placing.fxs and look.fxs.
 #include "numbers.fxs"
 #include "picture-code.fxs"
+#include "picture-number.fxs"
 #include "cut-out.fxs"
 
 // A vertex of the pool, now and, for the outlines' motion, as the frame before left it.
@@ -35,15 +36,14 @@ uniform ToonDraw : 4 {
     // two metres tall (nought for an orthographic camera).
     vec4 draw_lens;
     uint draw_material;
-    // Bit 0: both faces are drawn; bit 1: the instance is mirrored, its front faces wound the other way.
+    // Bit 0: the instance is mirrored, its front faces wound the other way.
     uint draw_flags;
     // The character it belongs to, plus one; nought for none.
     uint draw_character;
     uint draw_unused;
 }
 
-const uint toon_draw_double_sided = 1u;
-const uint toon_draw_mirrored = 2u;
+const uint toon_draw_mirrored = 1u;
 const float outline_width_world = 1.0;
 const float outline_width_screen = 2.0;
 
@@ -52,16 +52,13 @@ vec3 outline_way(uint outline, uint normal, vec4 row_x, vec4 row_y, vec4 row_z) 
     return normalize(turned(row_x, row_y, row_z, unfolded(outline != 0u ? outline : normal)));
 }
 
-// Where an outline's vertex at world_place is drawn, pushed out along way by its material's outline width (times the
-// green of its picture), through seen_by: in the world, or across the screen as far as a share of its height. As UniVRM
+// Where an outline's vertex at world_place is drawn, pushed out along way by its material's outline width (times its
+// picture), through seen_by: in the world, or across the screen as far as a share of its height. As UniVRM
 // draws it, a screen outline widens with the distance only until the view is two metres tall there, past which it
 // thins, and it is pushed less where its way turns toward the camera.
 vec4 outline_position(mat4 seen_by, vec3 world_place, vec3 way, vec2 picture_place, uint material) {
     vec4 widths = material_at(material, material_texel_toon_outline);
-    float width = widths.y;
-    if (widths.z >= 0.0) {
-        width = width * picture_numbers_level(widths.z, material_uv(material, picture_place), 0.0).g;
-    }
+    float width = widths.y * number_level_or(widths.z, material_uv(material, picture_place), 0.0, 1.0);
     vec4 result = seen_by * vec4(world_place, 1.0);
     if (widths.x > 0.5 && widths.x < 1.5) {
         result = seen_by * vec4(world_place + way * width, 1.0);

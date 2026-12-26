@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The materials, 64 texels each in a texture of floats, and the colours each debug view gives a pixel. Included
 // after types.fxs, view.fxs and placing.fxs by every shader that shades or alpha-tests.
-// A picture after the first is one number, its place times eight plus its sampler; -1 for none.
+// A picture is one number, its place times eight plus its sampler, and where one number of it is read four times that plus the channel
+// (picture-number.fxs); -1 for none.
 texture2d materials : 1;
 #include "encoding.fxs"
 
@@ -9,9 +10,9 @@ texture2d materials : 1;
 // has toon.fxs's in place of OpenPBR's.
 // Base colour (linear) and alpha.
 const uint material_texel_colour = 0u;
-// Base picture, its sampler, alpha cutoff, flags.
+// Base picture, roughness's picture, alpha cutoff, flags.
 const uint material_texel_details = 1u;
-// Metallic, roughness, metal and roughness picture, normal picture.
+// Metallic, roughness, metallic's picture, normal picture.
 const uint material_texel_metal = 2u;
 // Normal scale, occlusion strength, occlusion picture, emission picture.
 const uint material_texel_maps = 3u;
@@ -180,7 +181,7 @@ vec4 material_colour(uint material) {
     return texel_fetch(materials, material_texel(material, material_texel_colour), 0);
 }
 
-// Its picture, its sampler, its alpha cutoff and its flags.
+// Its picture, its roughness's, its alpha cutoff and its flags.
 vec4 material_details(uint material) {
     return texel_fetch(materials, material_texel(material, material_texel_details), 0);
 }

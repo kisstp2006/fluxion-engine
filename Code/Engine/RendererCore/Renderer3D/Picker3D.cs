@@ -290,16 +290,16 @@ public sealed class Picker3D(ResourceManager resources)
         var distance = Vector3.Dot(other, lifted) * inverse;
         if (distance <= 0 || distance >= reach) return null;
         // Counter-clockwise triangles face the ray when it comes against their normal.
-        if (determinant < 0 && !SeenFromBehind(mesh, own, triangle * Corners)) return null;
+        if (CullOf(mesh, own, triangle * Corners) == (determinant < 0 ? Cull3D.Back : Cull3D.Front)) return null;
         reach = distance;
         return Vector3.Cross(edge, other) * MathF.Sign(determinant);
     }
 
-    private bool SeenFromBehind(Mesh3D mesh, Handle<Material> own, int index)
+    private Cull3D CullOf(Mesh3D mesh, Handle<Material> own, int index)
     {
         if (own.IsNone)
             foreach (var surface in mesh.Surfaces)
                 if (index >= surface.FirstIndex && index < surface.FirstIndex + surface.IndexCount) own = surface.Material;
-        return !own.IsNone && resources.Get(own) is { DoubleSided: true };
+        return own.IsNone ? default : resources.Get(own)?.Cull ?? default;
     }
 }

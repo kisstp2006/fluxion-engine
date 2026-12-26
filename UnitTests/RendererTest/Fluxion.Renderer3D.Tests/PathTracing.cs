@@ -93,7 +93,7 @@ static class PathTracing
     private static PathTracing3D Asked => new() { Samples = Samples, Bounces = Bounces, PathsAFrame = int.MaxValue };
 
     /// <summary>The picture once every path is gathered, in nits.</summary>
-    private static float[] Traced(Stage stage, Texture target, float nits)
+    internal static float[] Traced(Stage stage, Texture target, float nits)
     {
         PictureEffects.Expose(stage, nits, Aimed);
         // The first frame has the change, which begins the gathering again.
@@ -103,7 +103,7 @@ static class PathTracing
         return picture;
     }
 
-    private static float Around(float[] picture, uint width, (int X, int Y) at)
+    internal static float Around(float[] picture, uint width, (int X, int Y) at)
     {
         var (sum, count) = (0f, 0);
         for (var y = at.Y - Block; y <= at.Y + Block; y++)

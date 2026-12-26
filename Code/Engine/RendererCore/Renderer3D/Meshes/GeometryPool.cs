@@ -76,14 +76,14 @@ internal sealed class GeometryPool : IDisposable
     /// <summary>A toon surface drawn whole, from its triangles' corners among <see cref="AfterIndices"/>: where they
     /// start and how many, its material's place, whether it has an outline, whether it casts its character's own shadow
     /// (a face does not), and whether both its faces are drawn.</summary>
-    internal readonly record struct ToonDraw3D(int FirstIndex, int IndexCount, uint Material, bool Outlined, bool CastsOwnShadow, bool DoubleSided);
+    internal readonly record struct ToonDraw3D(int FirstIndex, int IndexCount, uint Material, bool Outlined, bool CastsOwnShadow);
 
     /// <summary>A surface drawn after the opaque ones, from its triangles' corners among <see cref="AfterIndices"/>:
     /// where they start and how many, its material's place, the middle of its corners in the mesh's space, what it is
     /// sorted by, whether it is drawn with weighted blending rather than sorted, whether it shows what is behind it bent,
     /// and whether both its faces are drawn.</summary>
     internal readonly record struct AfterSurface(int FirstIndex, int IndexCount, uint Material, Vector3 Middle, bool Weighted, bool Refracts,
-                                                 bool DoubleSided);
+                                                 Cull3D Cull);
 
     public GeometryPool(Device device, BufferCopy3D copy)
     {
@@ -347,7 +347,8 @@ internal sealed class GeometryPool : IDisposable
             }
             var counts = (uint)meshlet.VertexCount | (uint)meshlet.TriangleCount << 8;
             if (meshlet.ConeCutoff >= 1) counts |= GpuConstants.MeshletNoCone;
-            if (layouts[meshlet.Surface].TwoSided) counts |= GpuConstants.MeshletDoubleSided;
+            if (layouts[meshlet.Surface].ShowsBack) counts |= GpuConstants.MeshletBackDrawn;
+            if (!layouts[meshlet.Surface].ShowsFront) counts |= GpuConstants.MeshletFrontHidden;
             if (away) counts |= GpuConstants.MeshletAway;
             if (fromPage) counts |= GpuConstants.MeshletFinerAway;
             var skin = nextSkin;
@@ -450,7 +451,7 @@ internal sealed class GeometryPool : IDisposable
             var (low, high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
             foreach (var corner in corners) (low, high) = (Vector3.Min(low, mesh.Positions[corner]), Vector3.Max(high, mesh.Positions[corner]));
             after.Add(new AfterSurface(rooms.Take(AfterIndices, corners), indexCount, (uint)surfaceMaterials[surface], (low + high) / 2,
-                layouts[surface].Weighted, layouts[surface].Refracts, layouts[surface].TwoSided));
+                layouts[surface].Weighted, layouts[surface].Refracts, layouts[surface].Cull));
         }
         return [.. after];
     }
@@ -466,7 +467,7 @@ internal sealed class GeometryPool : IDisposable
             var layout = layouts[surface];
             if (layout is not { IsToon: true, DrawnAfter: false } || indexCount == 0) continue;
             toon.Add(new ToonDraw3D(rooms.Take(AfterIndices, mesh.Indices.AsSpan(firstIndex, indexCount)), indexCount, (uint)surfaceMaterials[surface],
-                layout.Outlined, !layout.IsFace, layout.TwoSided));
+                layout.Outlined, !layout.IsFace));
         }
         return [.. toon];
     }

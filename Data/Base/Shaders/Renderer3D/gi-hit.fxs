@@ -34,7 +34,7 @@ vec3 hit_albedo(float owner, vec3 p) {
             vec2 uv = material_uv(material, place_steps / field_picture_steps);
             vec4 first = material_at(material, material_texel_colour);
             vec4 details = material_at(material, material_texel_details);
-            vec4 base = first * picture_level(picture_code(details.x, details.y), uv, hit_picture_level);
+            vec4 base = first * picture_level(details.x, uv, hit_picture_level);
             float metallic = clamp(material_at(material, material_texel_metal).x, 0.0, 1.0);
             albedo = base.rgb * (1.0 - metallic);
             vec4 maps = material_at(material, material_texel_maps);
