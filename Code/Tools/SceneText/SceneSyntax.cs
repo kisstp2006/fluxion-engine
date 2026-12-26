@@ -34,7 +34,7 @@ internal sealed record SceneItems(bool IsList, int Open, int Close, List<SceneIt
 internal static class SceneSyntax
 {
     public const string Header = "fluxion_scene", Entities = "entities";
-    public const string Uuid = "uuid", Parent = "parent", Name = "name", Instance = "instance";
+    public const string Uuid = "uuid", Parent = "parent", Name = "name", Instance = "instance", Locked = "locked";
     public const string Removed = "removed", RemovedGroups = "removed_groups", Scripts = "scripts", Changes = "changes";
     public const string Path = "path", Deleted = "deleted", Type = "type";
     public const int Version = 3;
