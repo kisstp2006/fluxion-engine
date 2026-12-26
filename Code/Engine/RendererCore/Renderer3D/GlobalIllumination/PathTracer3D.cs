@@ -288,6 +288,8 @@ internal sealed class PathTracer3D : IDisposable
         if (_byCard) _rays!.Build(list);
         for (var piece = 0; piece < _pieces; piece++)
         {
+            // A pixel's next path adds to what the one before has left there.
+            if (piece > 0 && MemoryMarshal.Read<Block>(_blockBytes.AsSpan((int)(piece * BlockStride))).FirstRow == 0) list.Barrier(_sums, Access.Storage);
             list.SetPipeline(_byCard ? _traceByCard : _trace);
             BindShading?.Invoke(list);
             list.SetUniformBuffer(1, _blocks, (uint)piece * BlockStride, (uint)Marshal.SizeOf<Block>());
