@@ -383,6 +383,7 @@ internal static partial class Program
         ResourcesInTheBackground();
         ImportsRead();
         AssetFieldsRead();
+        ShaderFilesRead();
         FormatsRead();
         FilesLaidOver();
         ResourcesReadAgain();
