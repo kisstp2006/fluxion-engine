@@ -379,6 +379,7 @@ internal static partial class Program
         PlacesInAFlatWorld();
         ScriptsByType();
         ScenesMadeReady();
+        FilesOfFieldsReadAhead();
         ResourcesLoaded();
         ResourcesInTheBackground();
         ImportsRead();

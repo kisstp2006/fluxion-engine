@@ -49,6 +49,26 @@ internal static partial class Program
         public float Ready(SceneContents scene, TimeSpan time) => scene.AllRead ? Math.Min(++Asked / 2f, 1) : 0;
     }
 
+    /// <summary>What a component's field holds says what a file is read as where its ending does not, as a picture in 3D is another one than in 2D: it is read
+    /// before the scene opens, and not by the game's thread as the component is made.</summary>
+    private static void FilesOfFieldsReadAhead()
+    {
+        var project = ProjectWith("fields-ahead", """{ "fluxion_project": 2 }""");
+        File.WriteAllText(Path.Combine(project, "note.txt"), "a note");
+        File.WriteAllText(Path.Combine(project, "next.scene"), """{ "fluxion_scene": 3, "entities": [ { "Noted": { "note": "res://note.txt" } }, { "Noted": { "note": "res://none.odd" } } ] }""");
+        using var application = new GameApplication(Headless(project, NewFolder("fields-ahead-player")));
+        application.SetState(new Jumping());
+        var preload = application.Preload("res://next.scene");
+        for (var frame = 0; frame < 1000 && !preload.Finished; frame++)
+        {
+            application.RunFrame();
+            Thread.Sleep(1);
+        }
+        Check(preload.Finished && application.Resources.LoadedFrom<TextResource>(["res://note.txt"]).Single().Text == "a note", "a file is read ahead as what the field that names it holds");
+        Check(!application.Resources.HoldsAny<TextResource>(static text => text.Text != "a note"), "and one that is no such file is not");
+        preload.LetGo();
+    }
+
     private static void ScenesMadeReady()
     {
         var project = ProjectWith("preload", """{ "fluxion_project": 2 }""");
@@ -85,4 +105,11 @@ internal static partial class Program
         var missing = application.Preload("res://none.scene");
         Check(missing is { Finished: true, Error: not null }, "a scene that is not there says so");
     }
+}
+
+/// <summary>A component that names a file by the type of its field alone.</summary>
+[Component(Name = "Noted", SnakeCaseFields = true)]
+internal struct Noted
+{
+    public Handle<TextResource> Note;
 }

@@ -127,12 +127,14 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     {
         ArgumentException.ThrowIfNullOrEmpty(extension);
         AddEndings(typeof(T), [extension]);
-        _kinds[extension] = key =>
-        {
-            var store = StoreOf<T>();
-            if (!store.TryFind(key, out var slot)) return new LoadingFile<T>(this, LoadAsync<T>(key), held: true);
-            return store.At(slot).State == ResourceState.Loading ? new LoadingFile<T>(this, store.HandleAt(slot), held: false) : null;
-        };
+        _kinds[extension] = Ahead<T>;
+    }
+
+    private LoadingFile? Ahead<T>(string key) where T : class
+    {
+        var store = StoreOf<T>();
+        if (!store.TryFind(key, out var slot)) return new LoadingFile<T>(this, LoadAsync<T>(key), held: true);
+        return store.At(slot).State == ResourceState.Loading ? new LoadingFile<T>(this, store.HandleAt(slot), held: false) : null;
     }
 
     /// <summary>Says that a file which a component's field of type <paramref name="field"/> names in a scene, with one of that type's
@@ -175,17 +177,23 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         [.. Assets.List().Select(asset => new ProjectAsset(asset.Id, asset.Path, KindsOf(asset.Path))).Where(asset => kind is null || asset.Kinds.Contains(kind))];
 
     /// <summary>The file at <paramref name="path"/> on its way in the background, asked for now or before; null for one
-    /// that is here already, and for one neither <see cref="AddKind{T}"/> nor <see cref="AddSceneKind{T}"/> was told of.</summary>
+    /// that is here already, and for one of which nothing says what it is read as: neither the component's field that can hold it, as a <see cref="Handle{T}"/> of
+    /// what has a loader, nor <see cref="AddKind{T}"/> nor <see cref="AddSceneKind{T}"/>.</summary>
     /// <param name="component">The component that names it in a scene, by its name there.</param>
     internal LoadingFile? LoadFile(string path, string component)
     {
         var key = KeyOf(path);
-        if (_sceneKinds.Count > 0 && Scenes.SceneComponents.Find(component) is { } known)
+        if (Scenes.SceneComponents.Find(component) is { } known)
             foreach (var field in known.Fields)
-                if (_sceneKinds.TryGetValue(field.Type, out var ahead) && EndingsOf(field.Type).Contains(Path.GetExtension(key), StringComparer.OrdinalIgnoreCase)) return ahead(key);
+            {
+                if (_sceneKinds.TryGetValue(field.Type, out var ahead) && CanBe(field.Type)) return ahead(key);
+                if (Array.Find(_stores, store => store?.Handles == field.Type) is { } store && CanBe(store.Kind)) return store.Ahead(this, key);
+            }
         // One inside a file is of the kind it is read as; what is made of a whole file comes with it.
         var ending = _wholes.ContainsKey(Path.GetExtension(AssetDatabase.FileOf(key))) ? Path.GetExtension(key) : InnerFiles.EndingAt(key);
         return ending is not null && _kinds.TryGetValue(ending, out var load) ? load(key) : null;
+
+        bool CanBe(Type kind) => EndingsOf(kind).Contains(Path.GetExtension(key), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Every resource of the type that is here, for what looks over all of them, as a count of the memory.</summary>
@@ -504,6 +512,13 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
 
     private abstract partial class Store
     {
+        /// <summary>What it holds, and the type of a field that names one.</summary>
+        internal abstract Type Kind { get; }
+        internal abstract Type Handles { get; }
+
+        /// <summary>Begins to read a file as one of these; null where it is here.</summary>
+        internal abstract LoadingFile? Ahead(ResourceManager owner, string key);
+
         internal abstract void ReleaseAll();
 
         /// <summary>Its loader and resources of the older code made the newer code's. A store of a type of the older
@@ -515,6 +530,11 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
 
     private sealed partial class Store<T>(ResourceLoader<T> loader) : Store where T : class
     {
+        internal override Type Kind => typeof(T);
+        internal override Type Handles => typeof(Handle<T>);
+
+        internal override LoadingFile? Ahead(ResourceManager owner, string key) => owner.Ahead<T>(key);
+
         internal struct Entry
         {
             public T? Resource;
