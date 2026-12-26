@@ -32,6 +32,10 @@ public abstract class ResourceLoader<T> where T : class
     /// true once it is ready. Asked again the next frame until then.</summary>
     public virtual bool MakeReady(T made, T before, long until) => true;
 
+    /// <summary>On a loading thread, after code has made <paramref name="made"/> there (<see cref="ResourceManager.MakeAsync"/>): does what the frame
+    /// that uses it first would else be held up by.</summary>
+    public virtual void Prepare(T made) { }
+
     /// <summary>The other files <paramref name="resource"/> is made of, as those it goes on from: it is read again when one of them
     /// changes. By their paths; one that is not there yet by its id.</summary>
     public virtual IReadOnlyList<string> MadeOf(T resource) => [];

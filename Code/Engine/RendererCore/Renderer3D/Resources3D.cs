@@ -34,6 +34,12 @@ public static class Resources3D
 
         protected override T Create(T decoded, string path) => decoded;
 
+        public override void Prepare(T made)
+        {
+            // Its first drawing cuts it into meshlets where that is not done.
+            if (made is Mesh3D mesh) _ = mesh.Meshlets;
+        }
+
         public override void Release(T resource)
         {
             if (resource is Mesh3D mesh) mesh.OnLetGo();

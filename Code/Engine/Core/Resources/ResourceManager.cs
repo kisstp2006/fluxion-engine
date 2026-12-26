@@ -371,12 +371,23 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     /// <see cref="Update"/>; until then <see cref="Get{T}"/> finds nothing. One loaded or loading already is
     /// shared. A part of a file that is not loaded yet has the whole file loaded at once: load the file in the background
     /// first.</summary>
-    public Handle<T> LoadAsync<T>(string path) where T : class
+    public Handle<T> LoadAsync<T>(string path) where T : class => Begin<T>(path, make: null);
+
+    /// <summary>A resource that <paramref name="make"/> makes on a loading thread, kept under <paramref name="name"/> as with <see cref="Add"/>, and there
+    /// from a later <see cref="Update"/> on, as with <see cref="LoadAsync{T}(string)"/>: a mesh of many triangles or a picture worked out in code, which
+    /// a frame would be held up by. One of that name already is shared, and <paramref name="make"/> not called.</summary>
+    public Handle<T> MakeAsync<T>(string name, Func<T> make) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(make);
+        return Begin(name, make);
+    }
+
+    private Handle<T> Begin<T>(string path, Func<T>? make) where T : class
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var store = StoreOf<T>();
         var key = KeyOf(path);
-        if (store.TryFind(key, out var slot) || TryLoadWhole(key) && store.TryFind(key, out slot))
+        if (store.TryFind(key, out var slot) || make is null && TryLoadWhole(key) && store.TryFind(key, out slot))
         {
             store.At(slot).Holders++;
             return Noted(store.HandleAt(slot));
@@ -389,7 +400,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         }
         _pending++;
         var handle = Noted(store.HandleAt(slot));
-        var decoding = new Decoding<T>(this, store, handle, key);
+        var decoding = new Decoding<T>(this, store, handle, key, make);
         store.At(slot).Decoding = decoding;
         BackgroundWork.Run(decoding.Execute);
         return handle;
@@ -650,7 +661,8 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         internal abstract void FinishNow();
     }
 
-    private sealed class Decoding<T>(ResourceManager owner, Store<T> store, Handle<T> handle, string path) : Decoding where T : class
+    /// <param name="make">What makes it in code; null where it is read from its file.</param>
+    private sealed class Decoding<T>(ResourceManager owner, Store<T> store, Handle<T> handle, string path, Func<T>? make) : Decoding where T : class
     {
         private object? _decoded;
         private string? _error;
@@ -663,7 +675,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             if (Interlocked.Exchange(ref _begun, 1) != 0) return;
             try
             {
-                _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(FileOf(store.Loader, path)), path);
+                _decoded = make is null ? store.Loader.DecodeFile(owner._files.ReadBytes(FileOf(store.Loader, path)), path) : Made(make);
             }
             catch (Exception failure)
             {
@@ -671,6 +683,13 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             }
             _isDecoded.Set();
             owner._decoded.Enqueue(this);
+        }
+
+        private T Made(Func<T> make)
+        {
+            var made = make();
+            store.Loader.Prepare(made);
+            return made;
         }
 
         internal override void FinishNow()
@@ -689,14 +708,15 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             // Let go meanwhile, or something made in code took its name.
             if (slot < 0 || store.At(slot).State != ResourceState.Loading)
             {
-                (_decoded as IDisposable)?.Dispose();
+                if (make is not null && _decoded is T unwanted) store.Loader.Release(unwanted);
+                else (_decoded as IDisposable)?.Dispose();
                 owner._done++;
                 return;
             }
             if (_error is null)
                 try
                 {
-                    store.Made(slot, store.Loader.CreateFrom(_decoded!, path));
+                    store.Made(slot, make is null ? store.Loader.CreateFrom(_decoded!, path) : (T)_decoded!);
                     owner._done++;
                     return;
                 }

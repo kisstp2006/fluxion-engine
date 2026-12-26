@@ -31,6 +31,10 @@ internal static partial class Program
 
         protected override Counted Create(string decoded, string path) => new(decoded, Environment.CurrentManagedThreadId);
 
+        public int PreparedOnThread = -1;
+
+        public override void Prepare(Counted made) => PreparedOnThread = Environment.CurrentManagedThreadId;
+
         public override void Release(Counted resource) => resource.Released = true;
     }
 
@@ -103,5 +107,43 @@ internal static partial class Program
         var made = resources.Get(idle)!;
         resources.Release(idle);
         Check(made.Released, "the loader gives back what it made");
+        MadeInTheBackground(resources, loader);
+    }
+
+    /// <summary>What code makes on a loading thread, shared and failing as files do.</summary>
+    private static void MadeInTheBackground(ResourceManager resources, CountedLoader loader)
+    {
+        var (makings, here) = (0, Environment.CurrentManagedThreadId);
+        Counted? last = null;
+        Counted Make()
+        {
+            Interlocked.Increment(ref makings);
+            return last = new Counted("in code", Environment.CurrentManagedThreadId);
+        }
+
+        using ManualResetEventSlim begun = new(), held = new();
+        var made = resources.MakeAsync("made", () =>
+        {
+            begun.Set();
+            held.Wait();
+            return Make();
+        });
+        Check(resources.StateOf(made) == ResourceState.Loading && resources.Get(made) is null, "what code makes in the background is not there at once");
+        Check(resources.MakeAsync("made", Make) == made, "one of its name is shared");
+        // One that no loading thread has begun by then would be made here.
+        begun.Wait();
+        held.Set();
+        Check(resources.Load<Counted>("made") == made && resources.StateOf(made) == ResourceState.Ready, "and waited for where it is wanted at once");
+        Check(resources.Get(made) is { Text: "in code" } there && there.MadeOn != here && makings == 1, "it is made once, on a loading thread");
+        Check(loader.PreparedOnThread == last!.MadeOn, "and prepared there for its first use");
+
+        var failed = resources.MakeAsync<Counted>("never", static () => throw new FormatException("this cannot be made"));
+        resources.FinishAll();
+        Check(resources.StateOf(failed) == ResourceState.Failed && resources.ErrorOf(failed) == "this cannot be made", "one that throws has failed, and says why");
+
+        var unwanted = resources.MakeAsync("unwanted", Make);
+        resources.Release(unwanted);
+        resources.FinishAll();
+        Check(resources.Get(unwanted) is null && (makings == 1 || last!.Released), "one let go meanwhile is given back");
     }
 }

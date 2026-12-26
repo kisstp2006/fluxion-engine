@@ -24,9 +24,33 @@ static class Readying
             fresh.Draw();
             expected = Show(fresh, Given(fresh));
         }
+        MadeBeside(graphics, files, path, check);
         // One after the other: a small card has no room for two renderers' tables of pictures.
         Scene(graphics, files, path, expected, check);
         Model(graphics, files, path, expected, check);
+    }
+
+    /// <summary>A mesh that code makes in the background is cut into meshlets there, is unseen until then, and looks as one made at once.</summary>
+    private static void MadeBeside(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        static Mesh3D Ball() => Mesh3D.Sphere(1, 64, 32);
+        using var stage = Lighting.Lit(graphics, files, path, out var environment);
+        stage.Camera.Get<Camera3D>().Value.Jitter = false;
+        environment.Get<Environment3D>().Value.AmbientIntensity = 1000;
+        var empty = stage.Draw(2);
+        using var held = new ManualResetEventSlim();
+        var ball = stage.Place(stage.Resources.MakeAsync("ball beside", () =>
+        {
+            held.Wait();
+            return Ball();
+        }), Vector3.Zero);
+        check(Limit.AtMost(Pictures.Differing(stage.Draw(2), empty), 0), $"{path}: a mesh that is still being made is not drawn");
+        held.Set();
+        stage.Resources.FinishAll();
+        check(stage.Resources.Get(ball.Get<MeshInstance3D>().Value.Mesh) is { MeshletBytes: > 0 }, $"{path}: one made in the background has been cut there");
+        var beside = stage.Draw(2);
+        ball.Get<MeshInstance3D>().Value.Mesh = stage.Mesh("ball at once", Ball());
+        check(Pictures.Differing(beside, empty) > 0 && Limit.AtMost(Pictures.Differing(stage.Draw(2), beside), 0), $"{path}: and looks as one made at once");
     }
 
     private static void Scene(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, byte[] expected, Action<bool, string> check)
