@@ -3,7 +3,7 @@
 // engine's pictures from their top: what reads one turns it.
 
 // A picture of the project.
-[[node("image"), name("Picture"), group("pictures"), icon("Picture"), also("texture", "bitmap", "map"), everyday, picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "framerange", "frameoffset", "frameendaction"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
+[[node("image"), name("Picture"), group("picture"), icon("Picture"), also("texture", "bitmap", "map"), everyday, picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "framerange", "frameoffset", "frameendaction"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
 any image([[sampled("file", image_place), name("Picture")]] vec4 texel) {
     return texel.any;
 }
@@ -13,7 +13,7 @@ vec2 image_place([[given(place), name("Place")]] vec2 texcoord) {
 }
 
 // A picture that is repeated across the surface.
-[[node("tiledimage"), name("Repeated picture"), group("pictures"), icon("GridSquares"), also("tiling", "texture"), picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "framerange", "frameoffset", "frameendaction"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
+[[node("tiledimage"), name("Repeated picture"), group("picture"), icon("GridSquares"), also("tiling", "texture"), picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "framerange", "frameoffset", "frameendaction"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
 any tiled_image([[sampled("file", tiled_place), name("Picture")]] vec4 texel) {
     return texel.any;
 }
@@ -32,7 +32,7 @@ vec2 tiled_place([[given(place), name("Place")]] vec2 texcoord,
 }
 
 // A normal map's picture as the way the surface faces.
-[[node("normalmap"), name("Normal map"), group("pictures"), icon("Waves"), also("bump", "relief"), everyday, picture, ignores("space")]]
+[[node("normalmap"), name("Normal map"), group("picture"), icon("Waves"), also("bump", "relief"), everyday, picture, ignores("space")]]
 vec3 normal_map(// The picture's colours.
                 [[input("in"), value(0.5, 0.5, 1), name("Picture"), normal]] vec3 colours,
                 // How deep it looks.
@@ -46,7 +46,7 @@ vec3 normal_map(// The picture's colours.
 }
 
 // A height as the way the surface faces: lighter stands out, darker lies deeper.
-[[node("bump"), name("Relief from a height"), group("pictures"), icon("Waves"), also("height", "displacement"), picture, pixels, ignores("tangent", "bitangent")]]
+[[node("bump"), name("Relief from a height"), group("picture"), icon("Waves"), also("height", "displacement"), picture, pixels, ignores("tangent", "bitangent")]]
 vec3 bump(// How high the surface is.
           [[name("Height"), value(0)]] float height,
           // How many metres one of it is.
@@ -71,7 +71,7 @@ vec3 parts_of_sides(vec3 normal, float blend) {
 
 // Three pictures laid through the thing from its sides, from above and from the front, softly over each other: no place on the surface is needed. A metre is
 // once the picture.
-[[node("triplanarprojection"), name("Laid on from three sides"), group("pictures"), icon("Cube"), also("triplanar", "box projection", "world"), picture, ignores("layerx", "layery", "layerz", "default", "upaxis", "filtertype", "framerange", "frameoffset", "frameendaction"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
+[[node("triplanarprojection"), name("Laid on from three sides"), group("picture"), icon("Cube"), also("triplanar", "box projection", "world"), picture, ignores("layerx", "layery", "layerz", "default", "upaxis", "filtertype", "framerange", "frameoffset", "frameendaction"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
 any from_three_sides([[sampled("filex", from_the_side), name("From the side")]] vec4 side, [[sampled("filey", from_above), name("From above")]] vec4 above, [[sampled("filez", from_the_front), name("From the front")]] vec4 front,
                      [[given(normal), name("Normal")]] vec3 normal,
                      // How softly one goes over into the other.
@@ -93,7 +93,7 @@ vec2 from_the_front([[input("position"), given(position), name("Position")]] vec
 }
 
 // A picture of everything round, read by a way: what is seen there.
-[[node("latlongimage"), name("Picture of all round"), group("pictures"), icon("Globe"), also("equirectangular", "hdri", "sky", "environment"), picture, ignores("default"), types("color3")]]
+[[node("latlongimage"), name("Picture of all round"), group("picture"), icon("Globe"), also("equirectangular", "hdri", "sky", "environment"), picture, ignores("default"), types("color3")]]
 vec3 all_round([[sampled("file", place_all_round), name("Picture")]] vec4 texel) {
     return texel.xyz;
 }
@@ -104,7 +104,7 @@ vec2 place_all_round([[name("Way"), value(0, 0, 1)]] vec3 viewdir, [[name("Turn"
 }
 
 // A height as the picture of a normal map, for the node that reads one.
-[[node("heighttonormal"), name("Normal map of a height"), group("pictures"), icon("Waves"), also("bump", "relief"), picture, pixels]]
+[[node("heighttonormal"), name("Normal map of a height"), group("picture"), icon("Waves"), also("bump", "relief"), picture, pixels]]
 vec3 height_to_normal([[input("in"), name("Height"), value(0)]] float height, [[name("Strength"), value(1), usual(0, 2)]] float scale, [[given(place), name("Place")]] vec2 texcoord) {
     vec2 along_x = ddx(texcoord);
     vec2 along_y = ddy(texcoord);
@@ -117,13 +117,13 @@ vec3 height_to_normal([[input("in"), name("Height"), value(0)]] float height, [[
 }
 
 // A picture as glTF files have it, times a colour or a number.
-[[node("gltf_image"), name("glTF picture"), group("pictures"), icon("Picture"), picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "uvindex"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
+[[node("gltf_image"), name("glTF picture"), group("picture"), icon("Picture"), picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "uvindex"), types("color3", "color4", "float", "vector2", "vector3", "vector4")]]
 any gltf_picture([[sampled("file", gltf_place), name("Picture")]] vec4 texel, [[name("Times"), value(1)]] any factor) {
     return texel.any * factor;
 }
 
 // A picture of a colour as glTF files have it, times another colour.
-[[node("gltf_colorimage"), name("glTF picture of a colour"), group("pictures"), icon("Picture"), picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "uvindex"), types("color4", "color3")]]
+[[node("gltf_colorimage"), name("glTF picture of a colour"), group("picture"), icon("Picture"), picture, ignores("default", "uaddressmode", "vaddressmode", "filtertype", "uvindex"), types("color4", "color3")]]
 any gltf_colours([[sampled("file", gltf_place), name("Picture")]] vec4 texel, [[name("Times"), value(1)]] any factor) {
     return texel.any * factor;
 }
@@ -134,13 +134,13 @@ vec2 gltf_place([[given(place), name("Place")]] vec2 texcoord, [[value(1), name(
 }
 
 // The place on the surface where its pictures lie: nought to one across and up.
-[[node("texcoord"), name("Place on the surface"), group("places"), icon("Grid"), also("uv", "texture coordinate"), everyday, picture]]
-vec2 texture_place([[given(place), seldom, name("Place")]] vec2 place) {
+[[node("texcoord"), name("Place on the surface"), group("place"), icon("Grid"), also("uv", "texture coordinate"), everyday, picture]]
+vec2 texture_place([[given(place), engine]] vec2 place) {
     return place;
 }
 
 // Moves, turns and scales a place, about a point.
-[[node("place2d"), name("Move, turn, scale"), group("places"), icon("Move"), also("mapping", "transform", "uv"), picture]]
+[[node("place2d"), name("Move, turn, scale"), group("place"), icon("Move"), also("mapping", "transform", "uv"), picture]]
 vec2 place_2d([[given(place), name("Place")]] vec2 texcoord,
               // The point that stays where it is.
               [[value(0), name("Middle"), usual(0, 1)]] vec2 pivot,
@@ -159,14 +159,14 @@ vec2 place_2d([[given(place), name("Place")]] vec2 texcoord,
 }
 
 // Turns a place about the middle of nothing: nought.
-[[node("rotate2d"), name("Turn a place"), group("places"), icon("Refresh"), also("rotate"), picture]]
+[[node("rotate2d"), name("Turn a place"), group("place"), icon("Refresh"), also("rotate"), picture]]
 vec2 rotate_2d([[input("in"), given(place), name("Place")]] vec2 place, [[value(0), name("Turn"), usual(-180, 180), unit("°")]] float amount) {
     float turn = amount * 0.017453292;
     return vec2(place.x * cos(turn) + place.y * sin(turn), place.y * cos(turn) - place.x * sin(turn));
 }
 
 // Turns a way round another one, as a wheel turns round its axle.
-[[node("rotate3d"), name("Turn a way"), group("places"), icon("Refresh"), also("rotate", "axis")]]
+[[node("rotate3d"), name("Turn a way"), group("place"), icon("Refresh"), also("rotate", "axis")]]
 vec3 rotate_3d([[input("in"), value(0), name("What")]] vec3 what, [[value(0), name("Turn"), usual(-180, 180), unit("°")]] float amount, [[value(0, 1, 0), name("Round")]] vec3 axis) {
     float turn = amount * 0.017453292;
     vec3 pole = normalize(axis);
@@ -174,7 +174,7 @@ vec3 rotate_3d([[input("in"), value(0), name("What")]] vec3 what, [[value(0), na
 }
 
 // The picture that the thing itself has: a sprite's, a letter's, a tile's.
-[[node("sprite_picture"), name("Its own picture"), group("pictures"), icon("Picture"), also("texture", "sprite"), everyday, picture, types("color4", "color3", "float")]]
+[[node("sprite_picture"), name("Its own picture"), group("picture"), icon("Picture"), also("texture", "sprite"), everyday, picture, types("color4", "color3", "float")]]
 any sprite_picture([[sampled(TEXTURE, sprite_place)]] vec4 texel) {
     return texel.any;
 }
@@ -185,13 +185,13 @@ vec2 sprite_place([[given(place), name("Place")]] vec2 texcoord, [[word("REGION"
 }
 
 // The colour that the thing itself has.
-[[node("sprite_colour"), only_in("graph2d"), name("Its own colour"), group("pictures"), icon("Circle"), also("tint", "vertex color"), picture, types("color4", "color3", "float")]]
+[[node("sprite_colour"), only_in("graph2d"), name("Its own colour"), group("picture"), icon("Circle"), also("tint", "vertex color"), picture, types("color4", "color3", "float")]]
 any sprite_colour([[word("COLOR")]] vec4 colour) {
     return colour.any;
 }
 
 // What is on the screen already, there where the pixel is or a little beside it.
-[[node("screen_picture"), name("The picture so far"), group("pictures"), icon("Display"), also("screen texture", "back buffer", "grab"), everyday, picture, types("color3", "color4", "float")]]
+[[node("screen_picture"), name("The picture so far"), group("picture"), icon("Display"), also("screen texture", "back buffer", "grab"), everyday, picture, types("color3", "color4", "float")]]
 any screen_picture([[sampled(SCREEN_TEXTURE, screen_place)]] vec4 texel) {
     return texel.any;
 }
@@ -203,25 +203,25 @@ vec2 screen_place([[word("SCREEN_UV")]] vec2 at,
 }
 
 // The place on the whole picture: nought to one across and up.
-[[node("screen_place"), name("Place on the screen"), group("places"), icon("Display"), also("view", "screen uv"), picture]]
+[[node("screen_place"), name("Place on the screen"), group("place"), icon("Display"), also("view", "screen uv"), picture]]
 vec2 place_on_screen([[word("VIEW_UV")]] vec2 at) {
     return vec2(at.x, 1.0 - at.y);
 }
 
 // Where in the world what the pixel shows is, in metres.
-[[node("scene_position"), only_in("graphpass"), name("Position in the world"), group("places"), icon("Location"), also("depth", "world position"), picture]]
+[[node("scene_position"), only_in("graphpass"), name("Position in the world"), group("place"), icon("Location"), also("depth", "world position"), picture]]
 vec3 scene_position([[word("WORLD_POSITION")]] vec3 there) {
     return there;
 }
 
 // How many metres from the camera what the pixel shows is.
-[[node("scene_distance"), name("Distance"), group("places"), icon("Target"), also("depth", "fog"), picture]]
+[[node("scene_distance"), name("Distance"), group("place"), icon("Target"), also("depth", "fog"), picture]]
 float scene_distance([[word("DISTANCE")]] float distance_there) {
     return distance_there;
 }
 
 // Which way what the pixel shows faces, in the world.
-[[node("scene_normal"), only_in("graphpass"), name("Normal of the picture"), group("places"), icon("Angle"), also("depth normals"), picture]]
+[[node("scene_normal"), only_in("graphpass"), name("Normal of the picture"), group("place"), icon("Angle"), also("depth normals"), picture]]
 vec3 scene_normal([[word("NORMAL")]] vec3 way) {
     return way;
 }

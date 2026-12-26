@@ -85,8 +85,13 @@ public sealed partial class GraphEdit
         return name;
     }
 
-    /// <summary>What a value is where a material says nothing.</summary>
-    public void Give(GraphValue value, string text) => Set(ElementOf(value), GraphWords.Value, text);
+    /// <summary>What a value is where a material says nothing, a colour as light.</summary>
+    public void Give(GraphValue value, string text)
+    {
+        var element = ElementOf(value);
+        Set(element, GraphWords.Value, text);
+        SayLight(element, value.Type);
+    }
 
     public void GivePicture(GraphValue value, string path, string? id, string? space)
     {

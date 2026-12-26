@@ -50,6 +50,36 @@ static class EditTests
         return made;
     }
 
+    /// <summary>A colour is read and given as light, whatever the document has its colours in.</summary>
+    private static void Colours()
+    {
+        const string Inside = """
+            <materialx version="1.39" colorspace="srgb_texture">
+              <nodegraph name="NG">
+                <input name="rust" type="color3" value="0.5, 0.5, 0.5"/>
+                <constant name="red" type="color3"><input name="value" type="color3" value="0.5, 0, 1" colorspace="g22_rec709"/></constant>
+                <constant name="wet" type="color3"><input name="value" type="color3" value="0.5, 0.5, 0.5"/></constant>
+                <constant name="far" type="vector3"><input name="value" type="vector3" value="0.5, 0.5, 0.5"/></constant>
+              </nodegraph>
+            </materialx>
+            """;
+        static string Words(float[] numbers) => string.Join(" ", numbers.Select(static number => number.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)));
+        var graph = Read(Inside);
+        Same("0.214 0.214 0.214", Words(graph.Values[0].Numbers), "an offered colour as light");
+        Same("0.218 0.000 1.000", Words(graph.Find("red")!.Inputs[0].Numbers), "a colour by its own space");
+        Same("0.214 0.214 0.214", Words(graph.Find("wet")!.Inputs[0].Numbers), "a colour by its document's");
+        Same("0.500 0.500 0.500", Words(graph.Find("far")!.Inputs[0].Numbers), "a direction is no colour");
+        var edit = new GraphEdit(graph);
+        foreach (var node in (string[])["red", "wet", "far"]) edit.Give(node, "value", "0.25, 0.25, 0.25");
+        edit.Give(graph.Values[0], "0.25, 0.25, 0.25");
+        graph = Again(edit);
+        foreach (var node in (string[])["red", "wet", "far"]) Same("0.250 0.250 0.250", Words(graph.Find(node)!.Inputs[0].Numbers), $"{node} is what it was given");
+        Same("0.250 0.250 0.250", Words(graph.Values[0].Numbers), "an offered colour is what it was given");
+        // Where nobody says a space, light is what is meant, and nothing more is written.
+        var plain = Changed(Read(Crate), static change => change.Give("colour", "fg", "0.1, 0.2, 0.3"));
+        Expect.True(!plain.Text.TextOf(plain.Find("colour")!.Element).Contains("colorspace"), "no space is said where none is needed");
+    }
+
     public static void Run()
     {
         var crate = Read(Crate);
@@ -57,6 +87,7 @@ static class EditTests
         Same("SR_crate", FromOf(crate, "Crate", "surfaceshader"), "a material's surface is joined to it");
         Expect.True(ReferenceEquals(new GraphEdit(crate).Done(), crate.Text), "no change is the same text");
         Wires(crate);
+        Colours();
         Nodes(crate);
         Values(crate);
         Copies(crate);

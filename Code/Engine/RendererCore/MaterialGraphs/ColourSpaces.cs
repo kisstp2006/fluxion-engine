@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
 using Fluxion.Core.Graphics;
+using Fluxion.SceneText;
 
 namespace Fluxion.MaterialGraphs;
 
@@ -24,6 +25,23 @@ public static class ColourSpaces
 
     /// <summary>Whether its numbers are as an eye sees them, as a picture for a screen has them, and not as much light as there is.</summary>
     public static bool IsEncoded(string space) => Srgb.Contains(space) || Gamma.Contains(space);
+
+    /// <summary>The space of the colours of an element: its own, or the nearest that says one above it.</summary>
+    public static string Of(MarkupElement? element)
+    {
+        for (var at = element; at is not null; at = at.Parent)
+            if (at[GraphWords.Space] is { } space) return space;
+        return Usual;
+    }
+
+    /// <summary>The numbers of a value of a document as light: only those of a colour are changed.</summary>
+    internal static float[] ToLinear(float[] numbers, GraphType type, MarkupElement? element)
+    {
+        if (!type.IsColour() || element is null) return numbers;
+        var linear = ToLinear(new Vector3(numbers[0], numbers[1], numbers[2]), Of(element));
+        (numbers[0], numbers[1], numbers[2]) = (linear.X, linear.Y, linear.Z);
+        return numbers;
+    }
 
     /// <summary>A colour of a space, linear; one of a space that is not known stays as it is.</summary>
     public static Vector3 ToLinear(Vector3 colour, string space)

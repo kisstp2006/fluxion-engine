@@ -28,13 +28,13 @@ vec2 from_middle(vec2 at, vec2 staggered_cell, bool staggered) {
 const vec2 honeycomb = vec2(1.0, 1.7320508);
 
 // A disc: one inside, nought outside.
-[[node("circle"), name("Circle"), group("shapes"), icon("Circle"), also("disc", "dot", "round"), everyday, picture, pixels]]
+[[node("circle"), name("Circle"), group("shape"), icon("Circle"), also("disc", "dot", "round"), everyday, picture, pixels]]
 float circle([[given(place), name("Place")]] vec2 texcoord, [[name("Middle"), value(0), start(0.5), usual(0, 1)]] vec2 center, [[name("Radius"), value(0.5), start(0.4), usual(0, 1)]] float radius) {
     return inside_edge(radius - length(texcoord - center));
 }
 
 // A line between two points: one on it, nought beside it.
-[[node("line"), name("Line"), group("shapes"), icon("Angle"), also("segment", "stroke"), picture, pixels]]
+[[node("line"), name("Line"), group("shape"), icon("Angle"), also("segment", "stroke"), picture, pixels]]
 float stroke([[given(place), name("Place")]] vec2 texcoord,
            // How far both points are moved.
            [[name("Middle"), value(0), usual(0, 1), seldom]] vec2 center,
@@ -47,19 +47,19 @@ float stroke([[given(place), name("Place")]] vec2 texcoord,
 }
 
 // A shape with six sides: one inside, nought outside.
-[[node("hexagon"), name("Hexagon"), group("shapes"), icon("Circle"), also("honeycomb", "six"), picture, pixels]]
+[[node("hexagon"), name("Hexagon"), group("shape"), icon("Circle"), also("honeycomb", "six"), picture, pixels]]
 float hexagon([[given(place), name("Place")]] vec2 texcoord, [[name("Middle"), value(0), start(0.5), usual(0, 1)]] vec2 center, [[name("Radius"), value(0.5), start(0.4), usual(0, 1)]] float radius) {
     return in_hexagon(texcoord - center, radius * 0.8660254);
 }
 
 // A leaf of clover with four parts: one inside, nought outside.
-[[node("cloverleaf"), name("Clover leaf"), group("shapes"), icon("Circle"), also("quatrefoil", "flower"), picture, pixels]]
+[[node("cloverleaf"), name("Clover leaf"), group("shape"), icon("Circle"), also("quatrefoil", "flower"), picture, pixels]]
 float cloverleaf([[given(place), name("Place")]] vec2 texcoord, [[name("Middle"), value(0), start(0.5), usual(0, 1)]] vec2 center, [[name("Radius"), value(0.5), start(0.4), usual(0, 1)]] float radius) {
     return in_cloverleaf(texcoord - center, radius);
 }
 
 // Lines across and up, white on black. Staggered they are the joints of a brick wall.
-[[node("grid"), name("Grid"), group("shapes"), icon("Grid"), also("lines", "tiles", "bricks"), everyday, picture, pixels, types("color3", "float")]]
+[[node("grid"), name("Grid"), group("shape"), icon("Grid"), also("lines", "tiles", "bricks"), everyday, picture, pixels, types("color3", "float")]]
 any grid([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value(1), start(8), usual(1, 32)]] vec2 uvtiling, [[name("Offset"), value(0), usual(-1, 1)]] vec2 uvoffset,
          // How wide a line is, in parts of a cell.
          [[name("Thickness"), value(0.05), range(0, 1)]] float thickness,
@@ -73,7 +73,7 @@ any grid([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value
 }
 
 // Slanting lines that cross, white on black.
-[[node("crosshatch"), name("Crossed lines"), group("shapes"), icon("Cross"), also("hatch", "diamonds"), picture, pixels, types("color3", "float")]]
+[[node("crosshatch"), name("Crossed lines"), group("shape"), icon("Cross"), also("hatch", "diamonds"), picture, pixels, types("color3", "float")]]
 any crosshatch([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value(1), start(8), usual(1, 32)]] vec2 uvtiling, [[name("Offset"), value(0), usual(-1, 1)]] vec2 uvoffset,
                [[name("Thickness"), value(0.05), range(0, 1)]] float thickness, [[name("Staggered"), value(0)]] bool staggered) {
     vec2 at = texcoord * uvtiling - uvoffset;
@@ -84,7 +84,7 @@ any crosshatch([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"),
 }
 
 // Discs that repeat, white on black. Staggered each lies between two of the row below.
-[[node("tiledcircles"), name("Dots"), group("shapes"), icon("GridCircles"), also("polka dots", "circles", "halftone"), everyday, picture, pixels, types("color3", "float")]]
+[[node("tiledcircles"), name("Dots"), group("shape"), icon("GridCircles"), also("polka dots", "circles", "halftone"), everyday, picture, pixels, types("color3", "float")]]
 any dots([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value(1), start(8), usual(1, 32)]] vec2 uvtiling, [[name("Offset"), value(0), usual(-1, 1)]] vec2 uvoffset,
          // How wide a disc is. At one they touch.
          [[name("Size"), value(0.5), range(0, 1)]] float size, [[name("Staggered"), value(0)]] bool staggered) {
@@ -92,7 +92,7 @@ any dots([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value
 }
 
 // Hexagons that repeat, white on black. Staggered they are a honeycomb.
-[[node("tiledhexagons"), name("Honeycomb"), group("shapes"), icon("GridCircles"), also("hexagons", "six"), picture, pixels, types("color3", "float")]]
+[[node("tiledhexagons"), name("Honeycomb"), group("shape"), icon("GridCircles"), also("hexagons", "six"), picture, pixels, types("color3", "float")]]
 any hexagons([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value(1), start(8), usual(1, 32)]] vec2 uvtiling, [[name("Offset"), value(0), usual(-1, 1)]] vec2 uvoffset,
              // How wide one is. At one they touch.
              [[name("Size"), value(0.5), start(0.9), range(0, 1)]] float size, [[name("Staggered"), value(0), start(1)]] bool staggered) {
@@ -100,7 +100,7 @@ any hexagons([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), v
 }
 
 // Leaves of clover that repeat, white on black.
-[[node("tiledcloverleafs"), name("Clover leaves"), group("shapes"), icon("GridCircles"), also("quatrefoil", "flowers"), picture, pixels, types("color3", "float")]]
+[[node("tiledcloverleafs"), name("Clover leaves"), group("shape"), icon("GridCircles"), also("quatrefoil", "flowers"), picture, pixels, types("color3", "float")]]
 any clover_leaves([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats"), value(1), start(8), usual(1, 32)]] vec2 uvtiling, [[name("Offset"), value(0), usual(-1, 1)]] vec2 uvoffset,
                   // How wide one is. At one they touch.
                   [[name("Size"), value(0.5), range(0, 1)]] float size, [[name("Staggered"), value(0)]] bool staggered) {
@@ -108,13 +108,13 @@ any clover_leaves([[given(place), name("Place")]] vec2 texcoord, [[name("Repeats
 }
 
 // Two values, one on each side of a line that goes up.
-[[node("splitlr"), name("Halves across"), group("shapes"), icon("Sliders"), also("split"), picture, pixels, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
+[[node("splitlr"), name("Halves across"), group("shape"), icon("Sliders"), also("split"), picture, pixels, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
 any split_across([[input("valuel"), name("Left"), value(0)]] any left, [[input("valuer"), name("Right"), value(0), start(1)]] any right, [[name("Where"), value(0.5), usual(0, 1)]] float center, [[given(place), name("Place")]] vec2 texcoord) {
     return left + (right - left) * inside_edge(texcoord.x - center);
 }
 
 // Two values, one on each side of a line that goes across.
-[[node("splittb"), name("Halves down"), group("shapes"), icon("Sliders"), also("split"), picture, pixels, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
+[[node("splittb"), name("Halves down"), group("shape"), icon("Sliders"), also("split"), picture, pixels, types("color3", "float", "color4", "vector2", "vector3", "vector4")]]
 any split_down([[input("valuet"), name("Top"), value(0), start(1)]] any top, [[input("valueb"), name("Foot"), value(0)]] any foot, [[name("Where"), value(0.5), usual(0, 1)]] float center, [[given(place), name("Place")]] vec2 texcoord) {
     return foot + (top - foot) * inside_edge(texcoord.y - center);
 }

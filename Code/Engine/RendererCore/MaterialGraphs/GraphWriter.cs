@@ -419,9 +419,7 @@ public sealed class GraphWriter
     private float[] Coloured(float[] numbers, GraphType type, SceneText.MarkupElement? element)
     {
         if (!type.IsColour()) return numbers;
-        string? space = null;
-        for (var at = element; at is not null && space is null; at = at.Parent) space = at[GraphWords.Space];
-        space ??= ColourSpaces.Usual;
+        var space = ColourSpaces.Of(element);
         if (!ColourSpaces.IsKnown(space) && _unknownSpaces.Add(space)) _problems.Add(new(GraphFault.UnknownSpace, element!.Line, null, null, [space], IsFault: false));
         var linear = ColourSpaces.ToLinear(new(numbers[0], numbers[1], numbers[2]), space);
         if (_isEncoded) linear = new(Color.Encode(linear.X), Color.Encode(linear.Y), Color.Encode(linear.Z));

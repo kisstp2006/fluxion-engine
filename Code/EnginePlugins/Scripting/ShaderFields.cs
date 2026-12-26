@@ -28,6 +28,11 @@ public static class ShaderFields
 
     private static FieldDescription Of(string name, FieldShape shape, Type type, string usual, ShaderFileValue value) => Of(name, shape, CodeDescriber.TypeOf(shape, type)!, usual, value.Hints);
 
+    /// <summary>One field as a code description has it, of what is no code: so whatever has values shows them with the same rows.</summary>
+    /// <param name="type">What the code would have it as; for an asset the asset's own type.</param>
+    /// <param name="usual">What it is while nobody says anything, as a scene writes it.</param>
+    public static FieldDescription Of(string name, FieldShape shape, Type type, string usual, Core.Scripting.FieldHints hints) => Of(name, shape, shape == FieldShape.Asset ? type.FullName! : CodeDescriber.TypeOf(shape, type)!, usual, hints);
+
     private static FieldDescription Of(string name, FieldShape shape, string type, string usual, Core.Scripting.FieldHints hints) =>
         new(name, name, shape, type, usual, hints.Doc, [], CodeDescriber.HintsOf(hints), CodeDescriber.FormerNamesOf(hints), [], null);
 }

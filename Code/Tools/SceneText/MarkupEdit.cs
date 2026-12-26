@@ -84,7 +84,15 @@ public sealed class MarkupEdit
     internal MarkupEdit(MarkupText text, MarkupElement root) => (_text, _root) = (text, root);
 
     /// <summary>Gives an attribute another value, puts one behind the others that was not there, or takes it away where <paramref name="value"/> is null.</summary>
-    public void Set(MarkupElement element, string attribute, string? value) => _set[(element, attribute)] = value;
+    public void Set(MarkupElement element, string attribute, string? value) => _set[(Own(element), attribute)] = value;
+
+    /// <summary>An element knows where it stands in its own text: in another it would be put anywhere.</summary>
+    private MarkupElement Own(MarkupElement element)
+    {
+        var top = element;
+        while (top.Parent is { } above) top = above;
+        return top == _root ? element : throw new ArgumentException($"<{element.Name}> on line {element.Line} is an element of another text");
+    }
 
     /// <summary>What an attribute says once all that was set here is done.</summary>
     public string? ValueOf(MarkupElement element, string attribute) => _set.TryGetValue((element, attribute), out var value) ? value : element[attribute];
@@ -93,14 +101,14 @@ public sealed class MarkupEdit
     /// <param name="before">The child it stands before; behind the last where it is left out.</param>
     public void Add(MarkupElement parent, Markup element, MarkupElement? before = null)
     {
-        if (!_added.TryGetValue((parent, before), out var list)) _added[(parent, before)] = list = [];
+        if (!_added.TryGetValue((parent, before), out var list)) _added[(Own(parent), before)] = list = [];
         list.Add(element);
     }
 
     public void Remove(MarkupElement element)
     {
         if (element == _root) throw new ArgumentException("the element that holds all others stays");
-        _removed.Add(element);
+        _removed.Add(Own(element));
     }
 
     /// <summary>The changed text; the same where nothing is other.</summary>
@@ -196,7 +204,7 @@ public sealed class MarkupEdit
         var newLine = SceneSyntax.NewLineOf(text);
         var step = StepOf(text);
         var outer = IndentOf(parent.Start) ?? "";
-        var (indent, areOnLines) = parent.Children.Count == 0 ? (outer + step, true) : (IndentOf(parent.Children[0].Start) ?? outer + step, parent.Children.Any(child => IndentOf(child.Start) is not null));
+        var (indent, areOnLines) = parent.Children.Length == 0 ? (outer + step, true) : (IndentOf(parent.Children[0].Start) ?? outer + step, parent.Children.Any(child => IndentOf(child.Start) is not null));
         var last = new StringBuilder();
         foreach (var (index, elements) in added.Select(each => (Index: IndexOf(each.Key), each.Value)).OrderBy(static each => each.Index))
         {
@@ -212,7 +220,7 @@ public sealed class MarkupEdit
             if (previous >= 0) pieces.Add(new(BehindComment(parent.Children[previous].End), 0, Encoding.UTF8.GetBytes(made.ToString())));
             else if (!parent.IsShort)
             {
-                if (parent.Children.Count == 0 && text[parent.Opened..parent.Closes].IndexOf((byte)'\n') < 0) made.Append(newLine).Append(outer);
+                if (parent.Children.Length == 0 && text[parent.Opened..parent.Closes].IndexOf((byte)'\n') < 0) made.Append(newLine).Append(outer);
                 pieces.Add(new(parent.Opened, 0, Encoding.UTF8.GetBytes(made.ToString())));
             }
             else last.Append(made);
@@ -223,8 +231,8 @@ public sealed class MarkupEdit
         while (Blanks.Contains((char)text[slash - 1])) slash--;
         pieces.Add(new(slash, parent.End - slash, Encoding.UTF8.GetBytes($">{last}{newLine}{outer}</{parent.Name}>")));
 
-        int IndexOf(MarkupElement before) => before == parent ? parent.Children.Count
-            : parent.IndexOf(before) is >= 0 and var index ? index : throw new ArgumentException($"<{before.Name}> stands in another element than <{parent.Name}>");
+        int IndexOf(MarkupElement before) => before == parent ? parent.Children.Length
+            : parent.Children.IndexOf(before) is >= 0 and var index ? index : throw new ArgumentException($"<{before.Name}> stands in another element than <{parent.Name}>");
     }
 
     /// <summary>The blanks before what is the first on its line; null for what is not.</summary>
@@ -239,7 +247,7 @@ public sealed class MarkupEdit
     private string StepOf(ReadOnlySpan<byte> text)
     {
         const string Usual = "  ";
-        return _root.Children.Count > 0 && IndentOf(_root.Children[0].Start) is { Length: > 0 } indent && IndentOf(_root.Start) is { } outer && indent.StartsWith(outer, StringComparison.Ordinal) && indent.Length > outer.Length
+        return _root.Children.Length > 0 && IndentOf(_root.Children[0].Start) is { Length: > 0 } indent && IndentOf(_root.Start) is { } outer && indent.StartsWith(outer, StringComparison.Ordinal) && indent.Length > outer.Length
             ? indent[outer.Length..] : Usual;
     }
 }

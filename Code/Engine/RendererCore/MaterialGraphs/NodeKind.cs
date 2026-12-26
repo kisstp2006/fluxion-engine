@@ -56,6 +56,8 @@ public sealed record NodeInput(string Name, GraphType Type, FieldHints Hints)
     /// <summary>Of an end's: the key of the material's file that has it, <c>toon/shade_color</c>, where the file can say a number, and the key of a picture.</summary>
     public string? Key { get; init; }
     public string? PictureKey { get; init; }
+    /// <summary>Whether it is only ever typed: a wire to it would mean nothing.</summary>
+    public bool IsTyped { get; init; }
     /// <summary>Whether it stands beside the element's name and not in an element of its own: MaterialX knows nothing of it.</summary>
     public bool IsAttribute { get; init; }
 
@@ -145,6 +147,20 @@ public sealed record NodeKind(string Name, FieldHints Hints)
     /// <summary>Of an end: what it writes for the engine, and what its material's file always says.</summary>
     internal IReadOnlyList<NodeWrite> Writes { get; init; } = [];
     public IReadOnlyList<(string Key, string Value)> Fixed { get; init; } = [];
+
+    /// <summary>This one with the inputs that its function for a type has: what the others are for stays one kind to people.</summary>
+    internal NodeKind WithInputsFor(GraphType type) => _with is null ? this : _with[(int)type];
+
+    /// <summary>What <see cref="WithInputsFor"/> gives, by the type: made once, as each node of a graph asks.</summary>
+    private NodeKind[]? _with;
+
+    /// <summary>One name for several functions, each for types of its own.</summary>
+    internal NodeKind And(NodeKind other)
+    {
+        var both = this with { Types = [.. Types, .. other.Types], Others = [.. Others, other], _with = null };
+        both._with = [.. Enum.GetValues<GraphType>().Select(type => both.For(type) is var one && one == both ? both : both with { Inputs = one.Inputs })];
+        return both;
+    }
 
     /// <summary>The one that is made for a type; this one where none is.</summary>
     internal NodeKind For(GraphType type)

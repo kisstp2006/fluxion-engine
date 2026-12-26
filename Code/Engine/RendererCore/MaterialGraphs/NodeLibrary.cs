@@ -83,9 +83,7 @@ public sealed class NodeLibrary
             if (_byName.TryAdd(kind.Name, kind)) _all.Add(kind);
             else if (_byName[kind.Name] is { } first && first.File == kind.File)
             {
-                // One name for several functions, each for types of its own.
-                var both = first with { Types = [.. first.Types, .. kind.Types], Others = [.. first.Others, kind] };
-                _all[_all.IndexOf(first)] = _byName[kind.Name] = both;
+                _all[_all.IndexOf(first)] = _byName[kind.Name] = first.And(kind);
             }
         }
     }

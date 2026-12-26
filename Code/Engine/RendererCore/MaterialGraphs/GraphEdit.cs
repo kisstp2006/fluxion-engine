@@ -55,6 +55,9 @@ public sealed partial class GraphEdit
             }
     }
 
+    /// <summary>What it changes, as it was before: values and boxes that are spoken of are of this one.</summary>
+    public MaterialGraph Graph => _graph;
+
     /// <summary>Where new nodes go: the document's first graph that is no function, or the document where it has none.</summary>
     private Part Sheet { get; set; }
 
@@ -457,7 +460,8 @@ public sealed partial class GraphEdit
         else node.Children.Add(new(GraphWords.Input) { [GraphWords.Name] = input.Name, [GraphWords.Type] = input.TypeIn(type).Word(), [GraphWords.Value] = text });
     }
 
-    /// <summary>Gives an input a value, as a document writes it: <c>0.5, 0.2, 1</c>. Null has it as usual again. What was joined to it is cut.</summary>
+    /// <summary>Gives an input a value, as a document writes it: <c>0.5, 0.2, 1</c>, a colour as light. Null has it as usual again. What was joined to it is
+    /// cut.</summary>
     public void Give(string node, string input, string? text)
     {
         var thing = Find(node);
@@ -478,9 +482,19 @@ public sealed partial class GraphEdit
         LetGo(thing.Home, element);
         Set(element, GraphWords.Type, about.TypeIn(thing.Type).Word());
         Set(element, GraphWords.Value, text);
+        SayLight(element, about.TypeIn(thing.Type));
         if (about.TypeIn(thing.Type) != GraphType.Picture) return;
         Set(element, GraphWords.Asset, null);
         Set(element, GraphWords.Space, null);
+    }
+
+    /// <summary>A colour is given as light: where a document has its colours otherwise, the element says so.</summary>
+    private void SayLight(Part element, GraphType type)
+    {
+        if (!type.IsColour()) return;
+        if (Of(element, GraphWords.Space) is not null) Set(element, GraphWords.Space, null);
+        var above = element.Old is { } old ? old.Parent : Root.Old;
+        if (ColourSpaces.Of(above) != ColourSpaces.Usual) Set(element, GraphWords.Space, ColourSpaces.Usual);
     }
 
     /// <summary>Gives an input a picture.</summary>

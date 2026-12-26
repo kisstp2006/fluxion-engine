@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Buffers;
+using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 
@@ -17,16 +19,14 @@ public readonly record struct MarkupAttribute(string Name, string Value)
 /// <summary>An element of a <see cref="MarkupText"/>. It is of that one text: a changed text has others.</summary>
 public sealed class MarkupElement
 {
-    private readonly List<MarkupElement> _children = [];
-
     internal MarkupElement(string name, MarkupElement? parent, int line, int start) => (Name, Parent, Line, Start) = (name, parent, line, start);
 
     public string Name { get; }
     public MarkupElement? Parent { get; }
     /// <summary>The line it begins on, from one.</summary>
     public int Line { get; }
-    public IReadOnlyList<MarkupAttribute> Attributes { get; internal set; } = [];
-    public IReadOnlyList<MarkupElement> Children => _children;
+    public ImmutableArray<MarkupAttribute> Attributes { get; internal set; } = [];
+    public ImmutableArray<MarkupElement> Children { get; internal set; } = [];
 
     /// <summary>The value of an attribute; null where there is none of the name.</summary>
     public string? this[string attribute]
@@ -46,9 +46,6 @@ public sealed class MarkupElement
     internal int Opened { get; set; }
     internal int Closes { get; set; }
     internal bool IsShort => Opened == End;
-
-    internal void Add(MarkupElement child) => _children.Add(child);
-    internal int IndexOf(MarkupElement child) => _children.IndexOf(child);
 }
 
 /// <summary>Any XML file as its text, for a tool that changes some of it and leaves every other byte: comments, order, quotes, layout, and what it does not know.
@@ -66,11 +63,12 @@ public sealed class MarkupText
     private readonly byte[] _text;
     /// <summary>Held by whoever works with it: a list of steps to take back has many texts, and needs none of their elements.</summary>
     private readonly WeakReference<MarkupElement> _root;
+    private readonly KeptWords _words;
 
-    private MarkupText(byte[] text, string name)
+    private MarkupText(byte[] text, string name, KeptWords words)
     {
-        (_text, Name) = (text, name);
-        _root = new(new MarkupReader(text, name).Read());
+        (_text, Name, _words) = (text, name, words);
+        _root = new(new MarkupReader(text, name, words).Read());
     }
 
     /// <summary>The path it was read from, or the name it was given.</summary>
@@ -82,13 +80,13 @@ public sealed class MarkupText
     {
         get
         {
-            if (!_root.TryGetTarget(out var root)) _root.SetTarget(root = new MarkupReader(_text, Name).Read());
+            if (!_root.TryGetTarget(out var root)) _root.SetTarget(root = new MarkupReader(_text, Name, _words).Read());
             return root;
         }
     }
 
     /// <exception cref="SceneTextException">It is no XML.</exception>
-    public static MarkupText Read(byte[] text, string name) => new(text, name);
+    public static MarkupText Read(byte[] text, string name) => new(text, name, new());
 
     /// <summary>Changes of this text, which are done together.</summary>
     public MarkupEdit Edit() => new(this, Root);
@@ -96,25 +94,55 @@ public sealed class MarkupText
     /// <summary>The file's own text of an element.</summary>
     public string TextOf(MarkupElement element) => Encoding.UTF8.GetString(_text.AsSpan(element.Start..element.End));
 
+    /// <summary>The same as it stands in the file.</summary>
+    public ReadOnlySpan<byte> BytesOf(MarkupElement element) => _text.AsSpan(element.Start..element.End);
+
     /// <summary>What another text has in place of this one; null when they are the same.</summary>
     public JsonTextCut? CutTo(MarkupText other) => SceneTextCut.Between(Guid.Empty, _text, other._text) is { } cut ? new(cut.Place, cut.Before, cut.After) : null;
 
     public override string ToString() => Encoding.UTF8.GetString(_text);
 
-    internal MarkupText Of(byte[] text) => text.AsSpan().SequenceEqual(_text) ? this : new(text, Name);
+    internal MarkupText Of(byte[] text) => text.AsSpan().SequenceEqual(_text) ? this : new(text, Name, _words);
+}
+
+/// <summary>The words that a file says again and again, each made once: also for the texts that are made of it, which say nearly the same. Any thread asks.</summary>
+internal sealed class KeptWords
+{
+    private const int Places = 4096, Longest = 48;
+    private readonly string?[] _words = new string?[Places];
+
+    public string Of(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length is 0 or > Longest) return Encoding.UTF8.GetString(bytes);
+        ref var kept = ref _words[PlaceOf(bytes)];
+        if (kept is { } word && Ascii.Equals(bytes, word)) return word;
+        return kept = Encoding.UTF8.GetString(bytes);
+    }
+
+    private static int PlaceOf(ReadOnlySpan<byte> bytes)
+    {
+        const ulong Mixing = 0x9E3779B97F4A7C15;
+        const int UpperBits = 32;
+        var mixed = (ulong)bytes.Length;
+        for (; bytes.Length >= sizeof(ulong); bytes = bytes[sizeof(ulong)..]) mixed = (mixed ^ BinaryPrimitives.ReadUInt64LittleEndian(bytes)) * Mixing;
+        foreach (var letter in bytes) mixed = (mixed ^ letter) * Mixing;
+        return (int)((mixed >> UpperBits) % Places);
+    }
 }
 
 /// <summary>Reads XML into elements that know where they stand.</summary>
-internal ref struct MarkupReader(byte[] text, string name)
+internal ref struct MarkupReader(byte[] text, string name, KeptWords words)
 {
     private const string Endless = "this has no end";
 
     private static readonly SearchValues<byte> EndsOfNames = SearchValues.Create(" \t\r\n/>=<\"'"u8);
-    private const int KeptWords = 512, LongestKept = 64;
 
     private readonly ReadOnlySpan<byte> _text = text;
     /// <summary>A file has the same few names and types thousands of times: each word by where it stood last, at a place that its letters give.</summary>
-    private readonly (int Start, int Length, string Word)[] _kept = new (int, int, string)[KeptWords];
+    private readonly List<MarkupAttribute> _attributes = [];
+    /// <summary>What was found so far in each element that has not ended, by how deep it stands.</summary>
+    private readonly List<List<MarkupElement>> _found = [];
+    private int _depth;
     private readonly int _start = SceneSyntax.StartOf(text);
     private int _at = SceneSyntax.StartOf(text);
     private int _line = 1;
@@ -146,15 +174,20 @@ internal ref struct MarkupReader(byte[] text, string name)
                 SkipBlanks();
                 if (_at >= _text.Length || _text[_at] != '>') throw Wrong(_at, "a > is missing here");
                 inside.End = ++_at;
+                var found = _found[--_depth];
+                inside.Children = [.. found];
+                found.Clear();
                 inside = inside.Parent;
             }
             else
             {
                 var element = Element(inside);
-                if (inside is not null) inside.Add(element);
+                if (inside is not null) _found[_depth - 1].Add(element);
                 else if (root is null) root = element;
                 else throw Wrong(element.Start, "a file has one element that holds all others");
-                if (!element.IsShort) inside = element;
+                if (element.IsShort) continue;
+                inside = element;
+                if (_found.Count == _depth++) _found.Add([]);
             }
         }
         if (inside is not null) throw Wrong(inside.Start, $"<{inside.Name}> has no end");
@@ -165,7 +198,7 @@ internal ref struct MarkupReader(byte[] text, string name)
     {
         var (start, line) = (_at++, _line);
         var element = new MarkupElement(NameHere(), parent, line, start);
-        List<MarkupAttribute>? attributes = null;
+        _attributes.Clear();
         while (true)
         {
             SkipBlanks();
@@ -174,15 +207,14 @@ internal ref struct MarkupReader(byte[] text, string name)
             if (isShort || _text[_at] == '>')
             {
                 _at += isShort ? 2 : 1;
-                (element.Opened, element.Attributes) = (_at, attributes?.ToArray() ?? []);
+                (element.Opened, element.Attributes) = (_at, [.. _attributes]);
                 element.End = element.Closes = isShort ? _at : 0;
                 return element;
             }
             var attribute = Attribute();
-            attributes ??= [];
-            foreach (var other in attributes)
+            foreach (var other in _attributes)
                 if (other.Name == attribute.Name) throw Wrong(attribute.Whole.Start.Value, $"{attribute.Name} is said twice");
-            attributes.Add(attribute);
+            _attributes.Add(attribute);
         }
     }
 
@@ -207,7 +239,7 @@ internal ref struct MarkupReader(byte[] text, string name)
     private string Value(Range inside)
     {
         var bytes = _text[inside];
-        if (bytes.IndexOfAny((byte)'&', (byte)'<') < 0) return Kept(inside.Start.Value, bytes.Length);
+        if (bytes.IndexOfAny((byte)'&', (byte)'<') < 0) return words.Of(bytes);
         var made = new StringBuilder();
         for (var at = 0; at < bytes.Length;)
         {
@@ -238,21 +270,9 @@ internal ref struct MarkupReader(byte[] text, string name)
         var length = _text[_at..].IndexOfAny(EndsOfNames);
         if (length < 0) length = _text.Length - _at;
         if (length == 0) throw Wrong(_at, "a name is missing here");
-        var its = Kept(_at, length);
+        var its = words.Of(_text.Slice(_at, length));
         _at += length;
         return its;
-    }
-
-    private readonly string Kept(int start, int length)
-    {
-        var bytes = _text.Slice(start, length);
-        if (length == 0) return "";
-        if (length > LongestKept) return Encoding.UTF8.GetString(bytes);
-        ref var kept = ref _kept[(bytes[0] * 31 + bytes[length / 2] * 17 + bytes[length - 1] * 7 + length) % KeptWords];
-        if (kept.Length == length && _text.Slice(kept.Start, length).SequenceEqual(bytes)) return kept.Word;
-        var word = Encoding.UTF8.GetString(bytes);
-        kept = (start, length, word);
-        return word;
     }
 
     private void Skip(ReadOnlySpan<byte> end)

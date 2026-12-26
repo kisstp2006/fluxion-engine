@@ -40,6 +40,7 @@ public static class GraphTypes
 {
     private static readonly string[] Words = ["", "float", "integer", "boolean", "color3", "color4", "vector2", "vector3", "vector4", "filename", "string", "surfaceshader", "displacementshader", "material", "multioutput"];
     private const string Lanes = "xyzw";
+    private static readonly char[] Between = [',', ' ', '\t', '\r', '\n'];
 
     /// <summary>The type a document calls <paramref name="word"/>; <see cref="GraphType.None"/> for one that is not known.</summary>
     public static GraphType Of(string? word) => word is { Length: > 0 } && Array.IndexOf(Words, word) is > 0 and var index ? (GraphType)index : GraphType.None;
@@ -110,7 +111,7 @@ public static class GraphTypes
     public static float[]? Numbers(string text, GraphType type)
     {
         if (type == GraphType.YesNo) return [text.Trim() is "true" or "1" ? 1 : 0];
-        var words = text.Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        var words = text.Split(Between, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0 || words.Length != 1 && words.Length < type.Count()) return null;
         var numbers = new float[type.Count()];
         for (var index = 0; index < numbers.Length; index++)
@@ -118,10 +119,25 @@ public static class GraphTypes
         return numbers;
     }
 
-    /// <summary>A number, or a yes or no as one: what compares numbers compares those too.</summary>
-    private static bool TryNumber(string word, out float number)
+    /// <summary>Whether <see cref="Numbers"/> finds some.</summary>
+    public static bool AreNumbers(string text, GraphType type)
     {
-        number = word == "true" ? 1 : 0;
+        if (type == GraphType.YesNo) return true;
+        var (count, needed) = (0, type.Count());
+        for (var rest = text.AsSpan(); rest.IndexOfAnyExcept(Between) is >= 0 and var start; count++)
+        {
+            rest = rest[start..];
+            var length = rest.IndexOfAny(Between) is >= 0 and var end ? end : rest.Length;
+            if (count < needed && !TryNumber(rest[..length], out _)) return false;
+            rest = rest[length..];
+        }
+        return count == 1 || count > 0 && count >= needed;
+    }
+
+    /// <summary>A number, or a yes or no as one: what compares numbers compares those too.</summary>
+    private static bool TryNumber(ReadOnlySpan<char> word, out float number)
+    {
+        number = word is "true" ? 1 : 0;
         return word is "true" or "false" || float.TryParse(word, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && float.IsFinite(number);
     }
 

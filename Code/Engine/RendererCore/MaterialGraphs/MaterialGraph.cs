@@ -40,8 +40,15 @@ public sealed class GraphInput
     public GraphType Type { get; }
     /// <summary>What says it in the document; null while nobody did.</summary>
     public MarkupElement? Element { get; }
+    private GraphWire _wire;
+    private bool _isMisfit;
+
     /// <summary>What is joined to it.</summary>
-    public GraphWire? From { get; internal set; }
+    public GraphWire? From => _wire.Node is null || _isMisfit ? null : _wire;
+    /// <summary>What a wire brings that it cannot take, or that would lead back into itself: it counts as nothing.</summary>
+    public GraphWire? Misfit => _isMisfit ? _wire : null;
+
+    internal void Join(GraphWire wire, bool fits) => (_wire, _isMisfit) = (wire, !fits);
     /// <summary>The offered value that it takes.</summary>
     public GraphValue? Offered { get; internal set; }
     /// <summary>In a function that is made of nodes: the input of the function that it takes.</summary>
@@ -50,6 +57,9 @@ public sealed class GraphInput
     internal bool IsThroughGraph { get; set; }
     /// <summary>What is written there; null while it is as usual.</summary>
     public string? Text { get; internal set; }
+
+    /// <summary>The numbers it has while nothing is joined to it, a colour as light; as usual where it says none.</summary>
+    public float[] Numbers => Text is { } text && About.Choices.Count == 0 && GraphTypes.Numbers(text, Type) is { } numbers ? ColourSpaces.ToLinear(numbers, Type, Element) : About.UsualNumbers(Type);
 
     /// <summary>Whether nobody said anything of it.</summary>
     public bool IsUsual => Text is null && From is null && Offered is null && Argument is null;
@@ -92,6 +102,8 @@ public sealed record GraphValue(string Name, GraphType Type, MarkupElement Eleme
     public string Title => Element[GraphWords.Title] is { Length: > 0 } title ? title : Name;
     /// <summary>What it is where a material says nothing.</summary>
     public string Text => Element[GraphWords.Value] ?? "";
+    /// <summary>The numbers of that, a colour as light.</summary>
+    public float[] Numbers => GraphTypes.Numbers(Text, Type) is { } numbers ? ColourSpaces.ToLinear(numbers, Type, Element) : new float[Type.Count()];
 }
 
 /// <summary>A box that nodes stand in, with a title.</summary>
@@ -327,7 +339,7 @@ public sealed class MaterialGraph
         var said = GraphTypes.Of(element[GraphWords.Type]);
         node.Type = said is GraphType.None or GraphType.Several && node.Kind is { } known ? PartsOf(element, known) : said;
         if (node.Kind is not { } kind) return node;
-        kind = node.Kind = kind.Others.Count > 0 ? kind with { Inputs = kind.For(node.Type).Inputs } : kind;
+        kind = node.Kind = kind.WithInputsFor(node.Type);
         var inputs = new GraphInput[kind.Inputs.Count];
         for (var index = 0; index < inputs.Length; index++)
         {
@@ -389,15 +401,19 @@ public sealed class MaterialGraph
         input.Text = element[GraphWords.Value];
         if (Follow(input, element, graph, node, isFunction, depth: 0) is not { } wire)
         {
-            if (input is { Text: { } text, Type: var type, Offered: null } && type.Count() > 0 && input.About.Choices.Count == 0 && GraphTypes.Numbers(text, GraphTypes.Of(element[GraphWords.Type]) is GraphType.Number ? GraphType.Number : type) is null)
+            if (input is { Text: { } text, Type: var type, Offered: null } && type.Count() > 0 && input.About.Choices.Count == 0 && !GraphTypes.AreNumbers(text, GraphTypes.Of(element[GraphWords.Type]) is GraphType.Number ? GraphType.Number : type))
             {
                 Say(GraphFault.WrongValue, element, node, input.Name, input.Name, text, type.Word());
                 input.Text = null;
             }
             return;
         }
-        if (input.About.TakesAny || GraphTypes.Fits(wire.Type, input.Type) == GraphFit.Yes || wire.Node.Kind is null) input.From = wire;
-        else Say(GraphFault.WrongType, element, node, input.Name, input.Name, input.Type.Word(), wire.Type.Word());
+        if (input.About.TakesAny || GraphTypes.Fits(wire.Type, input.Type) == GraphFit.Yes || wire.Node.Kind is null) input.Join(wire, fits: true);
+        else
+        {
+            input.Join(wire, fits: false);
+            Say(GraphFault.WrongType, element, node, input.Name, input.Name, input.Type.Word(), wire.Type.Word());
+        }
     }
 
     private const int DeepestGraphs = 16;
@@ -449,6 +465,9 @@ public sealed class MaterialGraph
     {
         var seen = new HashSet<GraphNode>(_nodes.Count);
         var path = new List<GraphNode>();
+        // A chain may be thousands of nodes long, which would be too deep to call.
+        var open = new Stack<(GraphNode Node, int Next)>();
+        var above = new HashSet<GraphNode>();
         foreach (var node in _nodes) Look(node);
         foreach (var graph in _inGraphs.Values)
             foreach (var node in graph.Values) Look(node);
@@ -456,9 +475,7 @@ public sealed class MaterialGraph
         void Look(GraphNode start)
         {
             if (!seen.Add(start)) return;
-            // A chain may be thousands of nodes long, which would be too deep to call.
-            var open = new Stack<(GraphNode Node, int Next)>();
-            var above = new HashSet<GraphNode> { start };
+            above.Add(start);
             open.Push((start, 0));
             while (open.TryPop(out var at))
             {
@@ -479,7 +496,7 @@ public sealed class MaterialGraph
                         if (between == wire.Node) break;
                     }
                     Say(GraphFault.Circle, input.Element!, at.Node, input.Name, string.Join(", ", path.Select(static between => between.Name)));
-                    input.From = null;
+                    input.Join(wire, fits: false);
                 }
                 else if (seen.Add(wire.Node))
                 {

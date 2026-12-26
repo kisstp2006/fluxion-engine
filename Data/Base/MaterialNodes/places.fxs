@@ -2,43 +2,43 @@
 // The nodes of material graphs that say where a pixel is, which way the surface faces there, and when it is.
 
 // Where the pixel is, in metres.
-[[node("position"), name("Position"), group("places"), icon("Location"), also("world position", "coordinates"), everyday, picture, ignores("space", "index")]]
-vec3 surface_position([[given(position), seldom, name("Position")]] vec3 here) {
+[[node("position"), name("Position"), group("place"), icon("Location"), also("world position", "coordinates"), everyday, picture, ignores("space", "index")]]
+vec3 surface_position([[given(position), engine]] vec3 here) {
     return here;
 }
 
 // Which way the surface faces.
-[[node("normal"), name("Normal"), group("places"), icon("Angle"), also("direction"), picture, ignores("space", "index")]]
-vec3 surface_normal([[given(normal), seldom, name("Normal")]] vec3 way) {
+[[node("normal"), name("Normal"), group("place"), icon("Angle"), also("direction"), picture, ignores("space", "index")]]
+vec3 surface_normal([[given(normal), engine]] vec3 way) {
     return way;
 }
 
 // Which way the surface's pictures go across.
-[[node("tangent"), name("Tangent"), group("places"), icon("Angle"), picture, ignores("space", "index")]]
-vec3 surface_tangent([[given(tangent), seldom, name("Tangent")]] vec3 way) {
+[[node("tangent"), name("Tangent"), group("place"), icon("Angle"), picture, ignores("space", "index")]]
+vec3 surface_tangent([[given(tangent), engine]] vec3 way) {
     return way;
 }
 
 // Which way the surface's pictures go up.
-[[node("bitangent"), name("Bitangent"), group("places"), icon("Angle"), picture, ignores("space", "index")]]
-vec3 surface_bitangent([[given(bitangent), seldom, name("Bitangent")]] vec3 way) {
+[[node("bitangent"), name("Bitangent"), group("place"), icon("Angle"), picture, ignores("space", "index")]]
+vec3 surface_bitangent([[given(bitangent), engine]] vec3 way) {
     return way;
 }
 
 // The colour that a model's corners have there.
-[[node("geomcolor"), only_in("mtlx"), name("Colour of the corners"), group("places"), icon("Circle"), also("vertex color", "painted"), picture, types("color3", "color4", "float"), ignores("index")]]
+[[node("geomcolor"), only_in("mtlx"), name("Colour of the corners"), group("place"), icon("Circle"), also("vertex color", "painted"), picture, types("color3", "color4", "float"), ignores("index")]]
 any corner_colour([[word("COLOR")]] vec4 colour) {
     return colour.any;
 }
 
 // The way from the camera to the pixel.
-[[node("viewdirection"), name("View direction"), group("places"), icon("Eye"), also("camera", "eye"), picture, ignores("space", "index")]]
-vec3 view_direction([[given(view), seldom, name("Way")]] vec3 way) {
+[[node("viewdirection"), name("View direction"), group("place"), icon("Eye"), also("camera", "eye"), picture, ignores("space", "index")]]
+vec3 view_direction([[given(view), engine]] vec3 way) {
     return way;
 }
 
 // How much the surface faces the camera: one where it looks right at it, nought at the thing's edge.
-[[node("facingratio"), name("Faces the camera"), group("places"), icon("Eye"), also("fresnel", "rim", "edge"), everyday, picture]]
+[[node("facingratio"), name("Faces the camera"), group("place"), icon("Eye"), also("fresnel", "rim", "edge"), everyday, picture]]
 float facing_ratio([[given(view), seldom, name("View direction")]] vec3 viewdirection,
                    [[given(normal), name("Normal")]] vec3 normal,
                    // Whether the back of a thin sheet counts as its front does.
@@ -51,8 +51,8 @@ float facing_ratio([[given(view), seldom, name("View direction")]] vec3 viewdire
 }
 
 // The seconds that the world has run.
-[[node("time"), name("Time"), group("places"), icon("Clock"), also("seconds", "animate", "clock"), everyday]]
-float seconds([[given(time), seldom, name("Seconds")]] float time,
+[[node("time"), name("Time"), group("place"), icon("Clock"), also("seconds", "animate", "clock"), everyday]]
+float seconds([[given(time), engine]] float time,
               // How fast it goes: 2 is twice as fast.
               [[value(1), name("Speed"), usual(0, 4)]] float speed) {
     return time * speed;

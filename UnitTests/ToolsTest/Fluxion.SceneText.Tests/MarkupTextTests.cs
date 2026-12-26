@@ -47,7 +47,7 @@ static class MarkupTextTests
             Expect.True(root.Children[0].Children[0]["value"] == "Őszi & \"rét\" ő.png" && root.Children[0].Children[1]["value"] == "a \"b\"", "what stands for letters");
             Expect.True(read.TextOf(root.Children[2]) == "<empty />", "its own text");
         }
-        Expect.True(Of("<a/>").Root is { Children.Count: 0, Attributes.Count: 0 }, "the least there is");
+        Expect.True(Of("<a/>").Root is { Children.Length: 0, Attributes.Length: 0 }, "the least there is");
     }
 
     private static void Changes()
@@ -67,6 +67,7 @@ static class MarkupTextTests
         Same((edit, root) => { edit.Set(root.Children[0], "xpos", "1.5"); edit.Set(root.Children[0], "ypos", "2"); }, "type=\"color3\">", "type=\"color3\" xpos=\"1.5\" ypos=\"2\">", "new ones behind");
         Same((edit, root) => { edit.Set(root.Children[0], "type", null); edit.Set(root.Children[0], "doc", "a\nb"); }, " type=\"color3\">", " doc=\"a&#10;b\">", "the last is another");
         Same((edit, root) => edit.Set(root, "version", null), " version=\"1.38\"\n", "\n", "taken away with the blanks before it");
+        Expect.Throws<ArgumentException>(() => Of("<a><b/></a>").Edit().Set(Of("<a><b/></a>").Root.Children[0], "c", "1"), "an element of another text");
         Same((edit, root) => edit.Set(root.Children[2], "name", "e"), "<empty />", "<empty name=\"e\" />", "of one without any");
         Same((edit, root) => { edit.Set(root.Children[2], "none", null); edit.Set(root.Children[0], "type", "color3"); }, "<empty />", "<empty />", "what is so already");
         Expect.True(Of("<a b='1'/>") is var asked && asked.Edit() is var set && set.ValueOf(asked.Root, "b") == "1", "what it says");
@@ -157,7 +158,7 @@ static class MarkupTextTests
                     {
                         case 0: edit.Set(element, "name", $"n{round}"); break;
                         case 1: edit.Set(element, "v" + chance.Next(3), chance.Next(2) == 0 ? null : "<\"'&ő" + round); break;
-                        case 2 or 3: edit.Add(element, new("made") { ["name"] = $"m{round}" }, element.Children.Count > 0 && chance.Next(2) == 0 ? element.Children[chance.Next(element.Children.Count)] : null); break;
+                        case 2 or 3: edit.Add(element, new("made") { ["name"] = $"m{round}" }, element.Children.Length > 0 && chance.Next(2) == 0 ? element.Children[chance.Next(element.Children.Length)] : null); break;
                         default: if (element.Parent is not null) edit.Remove(element); break;
                     }
                 }
