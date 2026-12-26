@@ -144,6 +144,16 @@ internal static partial class Program
         Check(Encoding.UTF8.GetString(saved) == text, "and writing it again changes nothing");
     }
 
+    private static void MadeInMemoryIsLeftOut()
+    {
+        using var files = new GameFiles(Path.Combine(AppContext.BaseDirectory, "Project"), TestUserFolder);
+        using var resources = new ResourceManager(files);
+        using var world = new GameWorld();
+        world.Spawn(new Fluxion.Core.Tests.Scenes.Look { Words = resources.Add("made here", new TextResource("words")), Layer = 2 });
+        var text = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = resources }));
+        Check(text.Contains("\"layer\": 2") && !text.Contains("words"), "a resource made in memory, which no file can name, is left out: " + text);
+    }
+
     private static void OldScenesRead()
     {
         var project = NewFolder("old-scenes");

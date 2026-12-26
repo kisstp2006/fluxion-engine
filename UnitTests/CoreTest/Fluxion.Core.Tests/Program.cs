@@ -391,6 +391,7 @@ internal static partial class Program
         TransformChanges();
         FollowedComponents();
         ScenesWrittenAndRead();
+        MadeInMemoryIsLeftOut();
         OldScenesRead();
         ChangesInsideInstances();
         Prefabs();
