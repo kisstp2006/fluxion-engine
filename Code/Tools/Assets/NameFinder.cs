@@ -18,17 +18,22 @@ public enum UseKind
     /// <summary>From the folder of the file that names it, as a <c>.gltf</c> its pictures: <c>textures/wood.png</c>. A move of either
     /// breaks it.</summary>
     Beside,
+    /// <summary>By its id, as what an entity of a scene is an instance of: <c>"instance": "uid://…"</c>.</summary>
+    Instance,
 }
 
 /// <summary>An asset's name as a text has it.</summary>
-/// <param name="Id">For a <see cref="UseKind.Link"/>.</param>
+/// <param name="Id">Where it is named by that (<see cref="IsById"/>).</param>
 /// <param name="Text">The path from the project's root, also of what is named from another folder, or the name in <c>GameAssets</c> with all that follows it.</param>
 internal readonly record struct AssetName(UseKind Kind, AssetId Id, string Text)
 {
+    public bool IsById => HasId(Kind);
+    public static bool HasId(UseKind kind) => kind is UseKind.Link or UseKind.Instance;
+
     /// <summary>As a person knows it.</summary>
     public override string ToString() => Kind switch
     {
-        UseKind.Link => Id.ToString(),
+        UseKind.Link or UseKind.Instance => Id.ToString(),
         UseKind.Path or UseKind.Beside => NameFinder.PathScheme + Text,
         _ => AssetNames.ClassName + "." + Text,
     };
@@ -76,11 +81,19 @@ internal static class NameFinder
             if (text[word..mark].SequenceEqual("uid"u8))
             {
                 if (text.Length - start >= UuidLength && Guid.TryParseExact(Encoding.Latin1.GetString(text.Slice(start, UuidLength)), "D", out var uuid) && uuid != default)
-                    found.Add(new(new(UseKind.Link, new AssetId(Uuid.FromGuid(uuid)), ""), start, UuidLength));
+                    found.Add(new(new(IsInstance(text[..word]) ? UseKind.Instance : UseKind.Link, new AssetId(Uuid.FromGuid(uuid)), ""), start, UuidLength));
             }
             else if (text[word..mark].SequenceEqual("res"u8) && PathAt(text, word, start) is { Length: > 0 } path)
                 found.Add(new(new(UseKind.Path, default, path.Text), start, path.Length));
         }
+    }
+
+    /// <summary>Whether what stands before a name in JSON says that something is an instance of it.</summary>
+    private static bool IsInstance(ReadOnlySpan<byte> before)
+    {
+        if (!before.EndsWith("\""u8)) return false;
+        before = before[..^1].TrimEnd(" \t\r\n"u8);
+        return before.EndsWith(":"u8) && before[..^1].TrimEnd(" \t\r\n"u8).EndsWith("\"instance\""u8);
     }
 
     /// <summary>A path goes to the quote that belongs to the one before it. Without quotes it ends at the first space.</summary>

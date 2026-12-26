@@ -314,6 +314,7 @@ public sealed partial class AssetIndex
     private void EachUserList(AssetName name, bool isMade, Action<List<string>> act)
     {
         if (name.Kind == UseKind.Link) In(_linkUsers, name.Id);
+        else if (name.Kind == UseKind.Instance) In(_instanceUsers, name.Id);
         else if (name.Kind == UseKind.Path) In(_pathUsers, name.Text);
         else if (name.Kind == UseKind.Beside) In(_besideUsers, name.Text);
         else

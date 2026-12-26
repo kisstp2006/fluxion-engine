@@ -23,7 +23,7 @@ internal static class IndexFile
 {
     public const string Name = "assets.index";
     private const uint Mark = 0x49415846; // "FXAI"
-    private const int Version = 3;
+    private const int Version = 4;
     private const int IdLength = 16;
 
     public static KeptIndex? Read(string file)
@@ -153,7 +153,7 @@ internal static class IndexFile
         foreach (ref var name in names.AsSpan())
         {
             var kind = (UseKind)from.ReadByte();
-            name = kind == UseKind.Link ? new(kind, ReadId(from), "") : new(kind, default, from.ReadString());
+            name = AssetName.HasId(kind) ? new(kind, ReadId(from), "") : new(kind, default, from.ReadString());
         }
         return names;
     }
@@ -164,7 +164,7 @@ internal static class IndexFile
         foreach (var name in names)
         {
             to.Write((byte)name.Kind);
-            if (name.Kind == UseKind.Link) Write(to, name.Id);
+            if (name.IsById) Write(to, name.Id);
             else to.Write(name.Text);
         }
     }

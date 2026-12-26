@@ -13,6 +13,7 @@ static class CopyTests
     public static void Run(IReadOnlyList<TestScene> scenes)
     {
         CopiesStandBehind();
+        WhatHangsInParts();
         foreach (var scene in scenes) CopiesOf(scene);
         SameNumbers();
         Rehearses();
@@ -36,6 +37,62 @@ static class CopyTests
         Expect.Equal(file.Find(lamp)!.Json("scripts/0/Target"), $"\"{ball}\"", "in scripts too");
         Expect.Equal(file.Find(BallKey)!.Json("Follow/target"), $"\"{Lamp}\"", "and what was there still names what it named");
         Expect.True(Encoding.UTF8.GetString(file.ToBytes()).Contains($"    }},\n    {{\n      \"uuid\": \"{room}\",\n      \"name\": \"Room\",\n", StringComparison.Ordinal), "a copy looks like what it is of");
+    }
+
+    /// <summary>What hangs from a part of an instance goes with it, though the part is in no text here.</summary>
+    private static void WhatHangsInParts()
+    {
+        const string Desk = "aaaaaaaa-0000-4000-8000-000000000001", Pen = "aaaaaaaa-0000-4000-8000-000000000002", Fly = "aaaaaaaa-0000-4000-8000-000000000003";
+        // In place of the file, each instance has one part.
+        static Guid PartIn(Guid instance)
+        {
+            var bytes = instance.ToByteArray();
+            bytes[^1] ^= 0x80;
+            return new(bytes);
+        }
+        static Guid? PartOf(Guid from, Guid to, Guid part) => part == PartIn(from) ? PartIn(to) : null;
+        SceneFile Read()
+        {
+            var read = SceneFile.Read(Encoding.UTF8.GetBytes($$"""
+                { "fluxion_scene": 3, "entities": [
+                  { "uuid": "{{Desk}}", "name": "Desk", "instance": "res://desk.json" },
+                  { "uuid": "{{Pen}}", "parent": "{{PartIn(new(Desk))}}", "name": "Pen", "Follow": { "target": "{{PartIn(new(Desk))}}" } },
+                  { "uuid": "{{Fly}}", "name": "Fly", "Follow": { "target": "{{PartIn(new(Desk))}}", "others": ["{{Pen}}"] } }
+                ] }
+                """), "desk");
+            read.InstanceAround = uuid => read.Entities.FirstOrDefault(entity => entity.Instance is not null && PartIn(entity.Key) == uuid)?.Key;
+            return read;
+        }
+
+        var file = Read();
+        Expect.Equal(file.PathOf(file.Find(new(Pen))!), "Desk/Pen", "it hangs from the instance");
+        Guid desk;
+        using (var edit = file.Edit("copy"))
+        {
+            Expect.Throws<ArgumentException>(() => edit.Move(new(Desk), new(Pen), null), "an instance cannot hang from what hangs in it");
+            desk = edit.Copy([new(Desk), new(Pen)], PartOf).Single().Copy;
+            edit.Commit();
+        }
+        var pen = file.Entities.Single(entity => entity.Name == "Pen" && entity.Key != new Guid(Pen));
+        Expect.True(pen.Parent == PartIn(desk) && pen.Json("Follow/target") == $"\"{PartIn(desk)}\"", "a copy of the instance has a copy of it in the same part");
+
+        using (var edit = file.Edit("add"))
+        {
+            string TextOf(string uuid) => Encoding.UTF8.GetString(file.Find(new(uuid))!.Object.Span);
+            var added = edit.Add($"[{TextOf(Desk)}, {TextOf(Pen)}]", new(Fly), null, PartOf);
+            Expect.True(file.Find(added[0])!.Parent == new Guid(Fly) && file.Find(added[1])!.Parent == PartIn(added[0]), "so has one that is put in");
+            var part = edit.Add($$"""{ "uuid": "{{PartIn(new(Desk))}}", "Follow": { "target": "{{PartIn(new(Desk))}}" } }""", null, null);
+            Expect.True(part[0] != PartIn(new(Desk)) && file.Find(new(Fly))!.Json("Follow/target") == $"\"{PartIn(new(Desk))}\"", "what is added is not called as a part is, and the part keeps its name");
+            edit.Commit();
+        }
+
+        file = Read();
+        using (var edit = file.Edit("delete"))
+        {
+            edit.Delete(new Guid(Desk));
+            edit.Commit();
+        }
+        Expect.True(file.Entities is [var fly] && fly.Json("Follow") == """{ "target": null, "others": [null] }""", "it is deleted with it, and nobody names the part any more");
     }
 
     /// <summary>Of every scene a third of the entities, whatever hangs from what in it.</summary>
