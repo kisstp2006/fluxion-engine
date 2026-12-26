@@ -543,6 +543,7 @@ run.Run("meshlets", TestRun.NoDevice, "a mesh cut into meshlets and simplified i
 // MaterialX documents read into materials, with no GPU.
 run.Run("materialx-import", TestRun.NoDevice, "MaterialX documents read into materials", () => MaterialXImport.Run(files, folder, Check));
 run.Run("surface-reading", TestRun.NoDevice, "custom surface shaders read", () => SurfaceShaders.Reading(Check));
+run.Run("material-files", TestRun.NoDevice, "materials' files read, made from each other and followed", () => MaterialFilesRead.Run(files, Check));
 
 // ---- The render graph --------------------------------------------------------------------------
 
@@ -599,7 +600,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "materials-followed", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -701,6 +702,7 @@ foreach (var (name, _, open) in setups)
             run.Run("letting-go", place, "meshes and pictures let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
             run.Run("growing", place, "stores that grow beside the frames", () => GrowingStores.Run(graphics, files, path, Check));
             run.Run("read-again", place, "a picture whose file changes while it is drawn", () => PicturesReadAgain.Run(graphics, files, path, Check));
+            run.Run("materials-followed", place, "materials changed while they are drawn, and what comes late", () => MaterialsFollowed.Run(graphics, files, path, Check));
             run.Run("readying", place, "a scene's meshes, materials and shaders taken in before it opens", () => Readying.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
             run.Run("streamed-pictures", place, "a picture's levels streamed as finely as the culling saw it, within a budget",

@@ -84,8 +84,18 @@ public sealed partial class ResourceManager
             if (key.EndsWith(ImportFile.PresetExtension, StringComparison.OrdinalIgnoreCase)) presets.Add(key);
             else files.Add(key.EndsWith(ImportFile.Extension, StringComparison.OrdinalIgnoreCase) ? key[..^ImportFile.Extension.Length] : key);
         }
+        FollowMadeOf(files);
         foreach (var file in files) ReloadFile(file);
         if (presets.Count > 0) FollowPresets(presets, files);
+    }
+
+    /// <summary>Adds to <paramref name="files"/> those of what is held that is made of one of them besides its own file.</summary>
+    private void FollowMadeOf(HashSet<string> files)
+    {
+        var changed = new HashSet<string>(files, StringComparer.Ordinal);
+        foreach (var file in files)
+            if (_files.Assets.TryFindId(file, out var id)) changed.Add(id.ToString());
+        foreach (var store in _stores) store?.AddMadeOf(changed, files);
     }
 
     private void ReloadFile(string path)
@@ -177,6 +187,9 @@ public sealed partial class ResourceManager
 
         /// <summary>The files this has something of that could be read again.</summary>
         internal abstract void AddFiles(HashSet<string> files);
+
+        /// <summary>The files this has something of that is made of one of <paramref name="changed"/> as well.</summary>
+        internal abstract void AddMadeOf(HashSet<string> changed, HashSet<string> files);
     }
 
     private sealed partial class Store<T>
@@ -195,11 +208,20 @@ public sealed partial class ResourceManager
         internal override void AddFiles(HashSet<string> files)
         {
             for (var slot = 0; slot < _used; slot++)
-            {
-                if (_entries[slot] is not { State: not ResourceState.None, Path: var key }) continue;
-                var split = key.IndexOf(AssetDatabase.PartSeparator);
-                if (Loader.Reloads(split < 0 ? "" : key[(split + 1)..])) files.Add(split < 0 ? key : key[..split]);
-            }
+                if (_entries[slot].State != ResourceState.None) AddFile(_entries[slot].Path, files);
+        }
+
+        internal override void AddMadeOf(HashSet<string> changed, HashSet<string> files)
+        {
+            for (var slot = 0; slot < _used; slot++)
+                if (_entries[slot].Resource is { } resource && Loader.MadeOf(resource) is { Count: > 0 } madeOf && madeOf.Any(changed.Contains))
+                    AddFile(_entries[slot].Path, files);
+        }
+
+        private void AddFile(string key, HashSet<string> files)
+        {
+            var split = key.IndexOf(AssetDatabase.PartSeparator);
+            if (Loader.Reloads(split < 0 ? "" : key[(split + 1)..])) files.Add(split < 0 ? key : key[..split]);
         }
 
         /// <summary>Whether <paramref name="key"/> is the file or a part of it, and which.</summary>
@@ -240,10 +262,11 @@ public sealed partial class ResourceManager
             if (before is not null && !store.Loader.MakeReady(_made, before, until)) return false;
             var made = _made;
             _made = null;
+            var kept = before is null ? made : store.Loader.Exchange(made, before);
             // Where its first reading is still on its way, that one finds it made and is thrown away.
-            store.Made(slot, made);
+            store.Made(slot, kept);
             (store.At(slot).Error, store.At(slot).Reload) = (null, number);
-            if (before is not null && !ReferenceEquals(before, made)) store.Loader.Release(before);
+            if (before is not null && !ReferenceEquals(before, made)) store.Loader.Release(ReferenceEquals(kept, made) ? before : made);
             return true;
         }
 

@@ -194,6 +194,17 @@ public static class SettingsValues
         return there;
     }
 
+    /// <summary>A number, in x, or as many as there are of a vector; a fourth that is left out of one is one, as a colour's alpha.</summary>
+    public static bool TryReadAny(JsonElement value, out Vector4 read)
+    {
+        Span<float> parts = [0, 0, 0, 1];
+        var isNumber = value.ValueKind == JsonValueKind.Number;
+        if (isNumber) parts[^1] = 0;
+        var there = isNumber ? TryReadNumber(value, parts, place: 0) : TryReadNumbers(value, parts, least: 1);
+        read = new Vector4(parts);
+        return there;
+    }
+
     /// <summary><c>"#rrggbb"</c> or <c>"#rrggbbaa"</c>.</summary>
     public static bool TryRead(JsonElement value, out Color read)
     {

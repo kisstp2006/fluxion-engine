@@ -116,7 +116,7 @@ static class SurfaceShaders
     }
 
     /// <summary>A stage lit by nothing, its light read as it is: exposed at one, no curve, scRGB at 80 nits.</summary>
-    private static Stage Dark(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    internal static Stage Dark(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
     {
         var stage = Lighting.Lit(graphics, files, path, out _);
         stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(MathF.Log2(1 / 1.2f));
@@ -126,7 +126,7 @@ static class SurfaceShaders
         return stage;
     }
 
-    private static float[] Draw(Stage stage)
+    internal static float[] Draw(Stage stage)
     {
         var graphics = stage.Graphics;
         var target = graphics.Device.CreateTexture(new TextureDesc
@@ -143,10 +143,10 @@ static class SurfaceShaders
         }
     }
 
-    private static Entity Quad(Stage stage, string name, Handle<Material> material, Vector3 at, float size = 0.8f) =>
+    internal static Entity Quad(Stage stage, string name, Handle<Material> material, Vector3 at, float size = 0.8f) =>
         stage.Place(stage.Mesh(name, Mesh3D.Plane(size, material)), at, FacingCamera);
 
-    private static Vector3 Around(Stage stage, float[] picture, Vector3 place)
+    internal static Vector3 Around(Stage stage, float[] picture, Vector3 place)
     {
         var at = stage.PixelOf(place);
         var (sum, count) = (Vector3.Zero, 0);
@@ -159,10 +159,10 @@ static class SurfaceShaders
         return sum / count;
     }
 
-    private static bool Close(Vector3 measured, Vector3 expected) =>
+    internal static bool Close(Vector3 measured, Vector3 expected) =>
         Limit.AtMost(Vector3.Abs(measured - expected), Vector3.Max(Vector3.Abs(expected) * Share, new Vector3(Least)));
 
-    private static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
+    internal static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
 
     /// <summary>Four unlit quads of one colour: tinted by a shader as their material says, the same shader at its
     /// default, another shader whose helper has the same name, and one that cannot be drawn.</summary>
@@ -172,7 +172,7 @@ static class SurfaceShaders
         var (tinted, swapped, broken) = (SurfaceShader3D.Read("tinted", Tinted), SurfaceShader3D.Read("swapped", Swapped), SurfaceShader3D.Read("broken", Broken));
         Handle<Material> Painted(string name, SurfaceShader3D surface, Vector4? tint = null)
         {
-            var material = new Material { Name = name, Color = new Vector4(Paint, 1), Unlit = true, Surface = surface };
+            var material = new Material { Name = name, Color = new Vector4(Paint, 1), Unlit = true, Surface = stage.Resources.Add(name, surface) };
             if (tint is { } given) material.SurfaceValues["tint"] = given;
             return stage.Resources.Add(name, material);
         }
@@ -198,7 +198,7 @@ static class SurfaceShaders
     {
         using var stage = Dark(graphics, files, path);
         var glowing = SurfaceShader3D.Read("glowing", Glowing);
-        var material = stage.Resources.Add("glowing", new Material { Name = "glowing", Color = Vector4.One, Roughness = 0.8f, Surface = glowing });
+        var material = stage.Resources.Add("glowing", new Material { Name = "glowing", Color = Vector4.One, Roughness = 0.8f, Surface = stage.Resources.Add("glowing", glowing) });
         stage.Place(stage.Mesh("ball", Mesh3D.Sphere(0.8f, 48, 24, material)), Vector3.Zero);
         var picture = Draw(stage);
         var measured = Around(stage, picture, new Vector3(0, 0, 0.8f));
@@ -210,7 +210,7 @@ static class SurfaceShaders
         var halves = stage.Resources.Add("halves", Picture.FromRgba(2, 1, [255, 0, 0, 255, 0, 0, 255, 255], PictureSampling.Nearest));
         var turned = stage.Resources.Add("turned", new Material
         {
-            Name = "turned", Roughness = 1, Emission = new Vector3(0.5f), EmissionPicture = halves, Surface = SurfaceShader3D.Read("turned", Turned),
+            Name = "turned", Roughness = 1, Emission = new Vector3(0.5f), EmissionPicture = halves, Surface = stage.Resources.Add("turned", SurfaceShader3D.Read("turned", Turned)),
         });
         var left = new Vector3(-0.2f, 0, 1);
         Quad(stage, "turned", turned, new Vector3(0, 0, 1));
@@ -231,7 +231,7 @@ static class SurfaceShaders
         try
         {
             Draw(stage);
-            Quad(stage, "late", stage.Resources.Add("late", new Material { Name = "late", Color = new Vector4(Paint, 1), Unlit = true, Surface = SurfaceShader3D.Read("late", text) }), Vector3.Zero);
+            Quad(stage, "late", stage.Resources.Add("late", new Material { Name = "late", Color = new Vector4(Paint, 1), Unlit = true, Surface = stage.Resources.Add("late", SurfaceShader3D.Read("late", text)) }), Vector3.Zero);
             var plain = Around(stage, Draw(stage), Vector3.Zero);
             check(Close(plain, Paint), $"{path}: a surface whose shader is still compiled is drawn plain: {Said(Paint)} ({Said(plain)})");
             var (clock, expected, shown) = (Stopwatch.StartNew(), new Vector3(0, green, 0), plain);
@@ -257,7 +257,7 @@ static class SurfaceShaders
         var sheet = stage.Resources.Add("faded", new Material
         {
             Name = "faded", Color = new Vector4(Red, 1), Unlit = true, AlphaMode = AlphaMode3D.Blend, Transparency = transparency,
-            Surface = SurfaceShader3D.Read("faded", Faded),
+            Surface = stage.Resources.Add("faded", SurfaceShader3D.Read("faded", Faded)),
         });
         Quad(stage, "sheet", sheet, Vector3.Zero, 2);
         var picture = Draw(stage);

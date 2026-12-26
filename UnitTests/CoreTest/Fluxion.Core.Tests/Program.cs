@@ -386,6 +386,8 @@ internal static partial class Program
         FormatsRead();
         FilesLaidOver();
         ResourcesReadAgain();
+        MadeOfOthers();
+        ReadOnceForAll();
         PluginsRegistered();
         PluginsStarted();
         TransformChanges();

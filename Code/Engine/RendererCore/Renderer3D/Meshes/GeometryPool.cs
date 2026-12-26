@@ -21,6 +21,13 @@ internal sealed class GeometryPool : IDisposable
     internal sealed class Entry
     {
         public required Mesh3D Mesh;
+        /// <summary>The place of each surface's material in the table it was laid out with, the default's for one that was not there yet; none for
+        /// a mesh laid out for a material worn over them.</summary>
+        public required int[] Materials;
+        /// <summary>Whether its vertices have the way their pictures run across it.</summary>
+        public bool HasTangents;
+        /// <summary>How many instances draw it.</summary>
+        public int Users;
         public int Index, FirstMeshlet, MeshletCount, VertexBase;
         /// <summary>All it takes in the pool's lists.</summary>
         public GpuRooms Rooms { get; } = new();
@@ -116,28 +123,90 @@ internal sealed class GeometryPool : IDisposable
     public int Revision { get; private set; }
     public ClusterStreaming Streaming { get; }
     private readonly List<Mesh3D> _leaving = [];
+    /// <summary>The meshes laid out while a material of theirs was still on its way.</summary>
+    private readonly List<Entry> _incomplete = [];
+
+    /// <summary>What each mesh is drawn by where a material is worn over its own: by how that is laid out, one of its own or the mesh as it is.</summary>
+    private readonly Dictionary<Mesh3D, List<(MaterialLayout Worn, Entry Entry)>> _worn = [];
 
     private Entry? EntryOf(Mesh3D mesh) => mesh.Places.In(this) is >= 0 and var place ? Entries[place] : null;
 
     /// <summary>Whether <paramref name="mesh"/> is on the GPU already.</summary>
     public bool Holds(Mesh3D mesh) => EntryOf(mesh) is not null;
 
-    /// <summary>The meshes let go since the last time leave: <paramref name="scene"/> stops drawing each, and its room
-    /// is there for others.</summary>
-    public void Leave(GpuScene scene)
+    /// <summary>What <paramref name="mesh"/> is drawn by, with <paramref name="worn"/> over its own materials where one is given; null while it is
+    /// not on the GPU.</summary>
+    public Entry? Find(Mesh3D mesh, Material? worn)
     {
+        if (worn is null) return EntryOf(mesh);
+        if (!_worn.TryGetValue(mesh, out var known)) return null;
+        var layout = worn.Layout.Worn;
+        foreach (var (one, entry) in known)
+            if (one == layout) return entry;
+        return null;
+    }
+
+    /// <summary>The same, put on the GPU the first time. A mesh is there once for all materials that are drawn alike, and once more for each
+    /// other way: glass over a solid mesh has no meshlets, and a toon outline needs normals of its own.</summary>
+    public Entry Add(Mesh3D mesh, MaterialTable materials, Material? worn)
+    {
+        if (Find(mesh, worn) is { } there) return there;
+        if (worn is null) return Add(mesh, materials);
+        var layout = worn.Layout.Worn;
+        var entry = Suits(mesh, layout, materials) ? Add(mesh, materials) : AddAs(mesh, materials, layout);
+        if (!_worn.TryGetValue(mesh, out var known)) _worn[mesh] = known = [];
+        known.Add((layout, entry));
+        return entry;
+    }
+
+    /// <summary>Whether a mesh as its own materials have it laid out serves one worn over them too.</summary>
+    private bool Suits(Mesh3D mesh, MaterialLayout worn, MaterialTable materials)
+    {
+        if (worn.Tangents && (mesh.Tangents is null || EntryOf(mesh) is { HasTangents: false })) return false;
+        return Array.TrueForAll(mesh.Surfaces, surface => materials.LayoutOf(surface.Material).Worn with { Tangents = worn.Tangents } == worn);
+    }
+
+    /// <summary>The meshes let go since the last time leave: <paramref name="scene"/> stops drawing each, and its room
+    /// is there for others. So do those to be laid out again, which come back as they are drawn: for a material among
+    /// <paramref name="laidOut"/>, or one that has come.</summary>
+    public void Leave(GpuScene scene, MaterialTable materials, HashSet<int> laidOut)
+    {
+        if (laidOut.Count > 0)
+        {
+            foreach (var entry in Entries)
+                if (entry is not null && Array.Exists(entry.Materials, laidOut.Contains)) _leaving.Add(entry.Mesh);
+            // What was laid out for a material as it is no more.
+            foreach (var known in _worn.Values)
+                known.RemoveAll(one => one.Entry is { Users: 0, Materials.Length: 0 } && LetGo(one.Entry, scene));
+        }
+        for (var at = _incomplete.Count - 1; at >= 0; at--)
+        {
+            if (Array.TrueForAll(_incomplete[at].Mesh.Surfaces, surface => materials.IsMissing(surface.Material))) continue;
+            _leaving.Add(_incomplete[at].Mesh);
+            _incomplete.RemoveAt(at);
+        }
         foreach (var mesh in _leaving)
         {
             mesh.LetGo -= _leaving.Add;
-            if (EntryOf(mesh) is not { } entry) continue;
-            scene.Forget(entry);
-            if (entry.PageCount > 0) Streaming.Remove(entry);
-            entry.Rooms.GiveBack();
-            Entries[entry.Index] = null;
+            if (EntryOf(mesh) is { } own) LetGo(own, scene);
+            if (_worn.Remove(mesh, out var worn))
+                foreach (var (_, entry) in worn) LetGo(entry, scene);
             mesh.Places.Forget(this);
-            Revision++;
         }
         _leaving.Clear();
+    }
+
+    /// <summary>Gives an entry's room back, where that has not happened yet.</summary>
+    private bool LetGo(Entry entry, GpuScene scene)
+    {
+        if (Entries[entry.Index] != entry) return true;
+        scene.Forget(entry);
+        if (entry.PageCount > 0) Streaming.Remove(entry);
+        entry.Rooms.GiveBack();
+        _incomplete.Remove(entry);
+        Entries[entry.Index] = null;
+        Revision++;
+        return true;
     }
 
     /// <summary>Room for <paramref name="meshes"/>, which are to be added over some frames.</summary>
@@ -163,33 +232,38 @@ internal sealed class GeometryPool : IDisposable
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
     /// each kind finest level first, each with its material's place; the surfaces drawn after the opaque ones as lists of
     /// corners instead, and the mesh then kept whole.</summary>
-    // Compiled well at the first call, as PackVertices is: a scene opened brings hundreds of meshes in one frame.
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public Entry Add(Mesh3D mesh, MaterialTable materials)
     {
         if (EntryOf(mesh) is { } known) return known;
+        var entry = AddAs(mesh, materials, null);
+        mesh.Places.Put(this, entry.Index);
+        return entry;
+    }
+
+    /// <param name="worn">How a material worn over the mesh's own has it laid out; none for as its own have it.</param>
+    // Compiled well at the first call, as PackVertices is: a scene opened brings hundreds of meshes in one frame.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private Entry AddAs(Mesh3D mesh, MaterialTable materials, MaterialLayout? worn)
+    {
         var meshlets = mesh.Meshlets;
         var meshletVertices = mesh.MeshletVertices;
         var meshletTriangles = mesh.MeshletTriangles;
         var surfaceMaterials = new int[mesh.Surfaces.Length];
-        var surfaceMasked = new bool[mesh.Surfaces.Length];
-        var surfaceTwoSided = new bool[mesh.Surfaces.Length];
-        var surfaceAfter = new bool[mesh.Surfaces.Length];
+        var layouts = new MaterialLayout[mesh.Surfaces.Length];
         var anyAfter = false;
         var anyToon = false;
-        for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
+        for (var surface = 0; surface < layouts.Length; surface++)
         {
-            var (index, material) = materials.Resolve(mesh.Surfaces[surface].Material);
-            surfaceMaterials[surface] = index;
-            surfaceMasked[surface] = material.AlphaMode == AlphaMode3D.Mask;
-            surfaceTwoSided[surface] = material.DoubleSided;
-            surfaceAfter[surface] = material.DrawnAfter;
-            anyAfter |= material.DrawnAfter;
-            if (material.NeedsTangents) mesh.PrepareTangents();
-            if (material.Toon is { Outlined: true }) mesh.PrepareOutlineNormals();
-            anyToon |= material.Toon is not null && !material.DrawnAfter;
+            var (index, material) = materials.Resolve(worn is null ? mesh.Surfaces[surface].Material : default);
+            var layout = worn ?? material.Layout;
+            (surfaceMaterials[surface], layouts[surface]) = (index, layout);
+            anyAfter |= layout.DrawnAfter;
+            anyToon |= layout is { IsToon: true, DrawnAfter: false };
+            if (layout.Tangents) mesh.PrepareTangents();
+            if (layout.Outlined) mesh.PrepareOutlineNormals();
         }
-        var entry = new Entry { Mesh = mesh };
+        var entry = new Entry { Mesh = mesh, Materials = worn is null ? surfaceMaterials : [], HasTangents = mesh.Tangents is not null };
+        if (worn is null && Array.Exists(mesh.Surfaces, surface => materials.IsMissing(surface.Material))) _incomplete.Add(entry);
         var rooms = entry.Rooms;
         entry.Index = rooms.Take(Meshes, 1);
         var vertexCount = mesh.VertexCount;
@@ -216,7 +290,7 @@ internal sealed class GeometryPool : IDisposable
         foreach (ref readonly var meshlet in meshlets)
         {
             levelCount = Math.Max(levelCount, meshlet.Level + 1);
-            if (surfaceAfter[meshlet.Surface]) continue;
+            if (layouts[meshlet.Surface].DrawnAfter) continue;
             entry.MeshletCount++;
             if (!Away(meshlet)) wordCount += meshlet.VertexCount + meshlet.TriangleCount;
         }
@@ -235,12 +309,12 @@ internal sealed class GeometryPool : IDisposable
         Span<bool> jointUsed = mesh.Skinned ? new bool[JointCount(mesh)] : default;
         var finerAway = streamed ? new int[levelCount] : null;
         if (streamed) entry.PlaceOfMeshlet = new int[meshlets.Length];
-        foreach (var at in KindAndLevelOrder(meshlets, surfaceMasked, levelCount))
+        foreach (var at in KindAndLevelOrder(meshlets, layouts, levelCount))
         {
             ref readonly var meshlet = ref meshlets[at];
-            if (surfaceAfter[meshlet.Surface]) continue;
+            if (layouts[meshlet.Surface].DrawnAfter) continue;
             ref var level = ref levels[meshlet.Level];
-            if (surfaceMasked[meshlet.Surface])
+            if (layouts[meshlet.Surface].Alpha == AlphaMode3D.Mask)
             {
                 if (level.MaskedCount++ == 0) level.FirstMasked = (uint)nextMeshlet;
             }
@@ -273,7 +347,7 @@ internal sealed class GeometryPool : IDisposable
             }
             var counts = (uint)meshlet.VertexCount | (uint)meshlet.TriangleCount << 8;
             if (meshlet.ConeCutoff >= 1) counts |= GpuConstants.MeshletNoCone;
-            if (surfaceTwoSided[meshlet.Surface]) counts |= GpuConstants.MeshletDoubleSided;
+            if (layouts[meshlet.Surface].TwoSided) counts |= GpuConstants.MeshletDoubleSided;
             if (away) counts |= GpuConstants.MeshletAway;
             if (fromPage) counts |= GpuConstants.MeshletFinerAway;
             var skin = nextSkin;
@@ -312,8 +386,8 @@ internal sealed class GeometryPool : IDisposable
             entry.Runs += RunsOf(levels[level].SolidCount) + RunsOf(levels[level].MaskedCount);
         }
         if (mesh.Skinned) entry.JointSpheres = JointSpheres(mesh, entry.MorphReach);
-        if (anyAfter) entry.After = AfterSurfaces(mesh, surfaceAfter, surfaceMaterials, materials, rooms);
-        if (anyToon) entry.Toon = ToonDraws(mesh, surfaceAfter, surfaceMaterials, materials, rooms);
+        if (anyAfter) entry.After = AfterSurfaces(mesh, layouts, surfaceMaterials, rooms);
+        if (anyToon) entry.Toon = ToonDraws(mesh, layouts, surfaceMaterials, rooms);
         Meshes.Set(entry.Index, new GpuMesh
         {
             Sphere = mesh.Bounds with { W = mesh.Bounds.W + entry.MorphReach },
@@ -321,7 +395,8 @@ internal sealed class GeometryPool : IDisposable
             VertexBase = (uint)entry.VertexBase, VertexCount = (uint)vertexCount, MorphBase = morphBase, SkinBase = skinBase,
             FirstLevel = (uint)firstLevel, LevelCount = (uint)levelCount,
         });
-        mesh.Places.Put(this, entry.Index);
+        // Once, however often the mesh is here.
+        mesh.LetGo -= _leaving.Add;
         mesh.LetGo += _leaving.Add;
         while (Entries.Count <= entry.Index) Entries.Add(null);
         Entries[entry.Index] = entry;
@@ -364,37 +439,34 @@ internal sealed class GeometryPool : IDisposable
 
     /// <summary>The surfaces of <paramref name="mesh"/> drawn after the opaque ones, their corners added to
     /// <see cref="AfterIndices"/>.</summary>
-    private AfterSurface[] AfterSurfaces(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials, GpuRooms rooms)
+    private AfterSurface[] AfterSurfaces(Mesh3D mesh, MaterialLayout[] layouts, int[] surfaceMaterials, GpuRooms rooms)
     {
         var after = new List<AfterSurface>();
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
         {
-            if (!surfaceAfter[surface]) continue;
-            var (firstIndex, indexCount, handle) = mesh.Surfaces[surface];
+            if (!layouts[surface].DrawnAfter) continue;
+            var (firstIndex, indexCount, _) = mesh.Surfaces[surface];
             var corners = mesh.Indices.AsSpan(firstIndex, indexCount);
             var (low, high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
             foreach (var corner in corners) (low, high) = (Vector3.Min(low, mesh.Positions[corner]), Vector3.Max(high, mesh.Positions[corner]));
-            var material = materials.Resolve(handle).Material;
-            var refracts = material.Transmission > 0 || material.OpenPbr is { TransmissionWeight: > 0 };
             after.Add(new AfterSurface(rooms.Take(AfterIndices, corners), indexCount, (uint)surfaceMaterials[surface], (low + high) / 2,
-                material.Transparency == Transparency3D.WeightedBlended, refracts, material.DoubleSided));
+                layouts[surface].Weighted, layouts[surface].Refracts, layouts[surface].TwoSided));
         }
         return [.. after];
     }
 
     /// <summary>The toon surfaces of <paramref name="mesh"/> drawn with the opaque ones, their corners added to
     /// <see cref="AfterIndices"/> for their outlines and own shadows.</summary>
-    private ToonDraw3D[] ToonDraws(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials, GpuRooms rooms)
+    private ToonDraw3D[] ToonDraws(Mesh3D mesh, MaterialLayout[] layouts, int[] surfaceMaterials, GpuRooms rooms)
     {
         var toon = new List<ToonDraw3D>();
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
         {
-            var (firstIndex, indexCount, handle) = mesh.Surfaces[surface];
-            var material = materials.Resolve(handle).Material;
-            if (surfaceAfter[surface] || material.Toon is not { } look || indexCount == 0) continue;
-            var face = look.Part is ToonPart3D.Face or ToonPart3D.FaceDetail;
+            var (firstIndex, indexCount, _) = mesh.Surfaces[surface];
+            var layout = layouts[surface];
+            if (layout is not { IsToon: true, DrawnAfter: false } || indexCount == 0) continue;
             toon.Add(new ToonDraw3D(rooms.Take(AfterIndices, mesh.Indices.AsSpan(firstIndex, indexCount)), indexCount, (uint)surfaceMaterials[surface],
-                look.Outlined, !face, material.DoubleSided));
+                layout.Outlined, !layout.IsFace, layout.TwoSided));
         }
         return [.. toon];
     }
@@ -437,7 +509,7 @@ internal sealed class GeometryPool : IDisposable
     private static uint RunsOf(uint meshlets) => ThreadGroups.For(meshlets, GpuScene.RunLength);
 
     /// <summary>Its meshlets' places, the solid ones first and then the alpha-tested, each kind finest level first.</summary>
-    private static int[] KindAndLevelOrder(ReadOnlySpan<Meshlet3D> meshlets, bool[] surfaceMasked, int levelCount)
+    private static int[] KindAndLevelOrder(ReadOnlySpan<Meshlet3D> meshlets, MaterialLayout[] layouts, int levelCount)
     {
         var starts = new int[2 * levelCount + 1];
         foreach (ref readonly var meshlet in meshlets) starts[KeyOf(meshlet) + 1]++;
@@ -446,7 +518,7 @@ internal sealed class GeometryPool : IDisposable
         for (var at = 0; at < meshlets.Length; at++) order[starts[KeyOf(meshlets[at])]++] = at;
         return order;
 
-        int KeyOf(in Meshlet3D meshlet) => (surfaceMasked[meshlet.Surface] ? levelCount : 0) + meshlet.Level;
+        int KeyOf(in Meshlet3D meshlet) => (layouts[meshlet.Surface].Alpha == AlphaMode3D.Mask ? levelCount : 0) + meshlet.Level;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

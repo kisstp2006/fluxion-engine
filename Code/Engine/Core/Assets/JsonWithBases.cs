@@ -19,6 +19,7 @@ public sealed class JsonWithBases : IDisposable
     public const int MostBases = 8;
 
     private readonly List<(string Path, JsonDocument Json)> _files = [];
+    private readonly List<string> _madeOf = [];
 
     /// <summary>The first file, then its base, and on to the furthest.</summary>
     public IReadOnlyList<(string Path, JsonDocument Json)> Files => _files;
@@ -27,10 +28,18 @@ public sealed class JsonWithBases : IDisposable
     /// the files knows what to make of it.</summary>
     public string? Further { get; private set; }
 
+    /// <summary>The files the first goes on from by their paths, and one that is not there by its id: what is made of the first is another
+    /// once one of them changes.</summary>
+    public IReadOnlyList<string> MadeOf => _madeOf;
+
+    /// <summary>Whether one of the files has <paramref name="key"/>.</summary>
+    public bool Says(string key) => _files.Exists(file => file.Json.RootElement.TryGetProperty(key, out _));
+
     /// <summary>What a file is read as that goes on from others.</summary>
     /// <param name="IsOne">Whether a base at this path is a file of the same kind; it ends the row otherwise.</param>
     /// <param name="Misfit">What keeps a base from being read here, or null.</param>
-    public readonly record struct Kind(Func<string, bool> IsOne, Func<JsonElement, string?> Misfit);
+    /// <param name="IsNeeded">Whether there is nothing to go by without the first file, which then throws where it cannot be read.</param>
+    public readonly record struct Kind(Func<string, bool> IsOne, Func<JsonElement, string?> Misfit, bool IsNeeded = false);
 
     /// <param name="bytes">The first file's.</param>
     /// <param name="quiet">Says nothing in the log, for who only asks which files there are.</param>
@@ -38,8 +47,14 @@ public sealed class JsonWithBases : IDisposable
     {
         ArgumentNullException.ThrowIfNull(files);
         var read = new JsonWithBases();
-        while (Open(bytes, path, quiet) is { } json)
+        while (true)
         {
+            if (Parse(bytes, out var wrong) is not { } json)
+            {
+                if (kind.IsNeeded && read._files.Count == 0) throw new InvalidDataException(wrong);
+                if (!quiet) Log.Warning($"{path}: {wrong} It is passed over");
+                break;
+            }
             if (read._files.Count > 0 && kind.Misfit(json.RootElement) is { } misfit)
             {
                 if (!quiet) Log.Warning($"{read._files[^1].Path}: its base {path} {misfit}, and is passed over");
@@ -48,7 +63,10 @@ public sealed class JsonWithBases : IDisposable
             }
             read._files.Add((path, json));
             if (!json.RootElement.TryGetProperty(BaseKey, out var given) || given.ValueKind == JsonValueKind.Null || given.ValueKind == JsonValueKind.String && given.GetString() is "") break;
-            var from = given.ValueKind == JsonValueKind.String ? files.Assets.PathOf(given.GetString()!) : null;
+            var named = given.ValueKind == JsonValueKind.String ? given.GetString()! : null;
+            // By its path as well, as files said it before they said ids.
+            var from = named is null ? null : files.Assets.PathOf(named) ?? (named.StartsWith(AssetDatabase.ProjectScheme, StringComparison.Ordinal) ? named : null);
+            if (named is not null) read._madeOf.Add(from ?? named);
             if (from is not null && !kind.IsOne(from))
             {
                 read.Further = from;
@@ -71,6 +89,14 @@ public sealed class JsonWithBases : IDisposable
     /// <summary>Reads a whole file as JSON; null, and said in the log, where it is no JSON object.</summary>
     internal static JsonDocument? Open(byte[] bytes, string path, bool quiet)
     {
+        var json = Parse(bytes, out var wrong);
+        if (json is null && !quiet) Log.Warning($"{path}: {wrong} It is passed over");
+        return json;
+    }
+
+    private static JsonDocument? Parse(byte[] bytes, out string? wrong)
+    {
+        wrong = null;
         try
         {
             var text = bytes.AsMemory();
@@ -79,11 +105,11 @@ public sealed class JsonWithBases : IDisposable
             var json = JsonDocument.Parse(text, HandWrittenJson.Document);
             if (json.RootElement.ValueKind == JsonValueKind.Object) return json;
             json.Dispose();
-            if (!quiet) Log.Warning($"{path}: it is no JSON object, and is passed over");
+            wrong = "It is no JSON object.";
         }
-        catch (JsonException wrong)
+        catch (JsonException mistake)
         {
-            if (!quiet) Log.Warning($"{path}: {wrong.Message} It is passed over");
+            wrong = mistake.Message;
         }
         return null;
     }

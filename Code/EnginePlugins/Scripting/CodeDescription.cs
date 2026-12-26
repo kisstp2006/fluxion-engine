@@ -26,6 +26,9 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
     /// <summary>The settings kinds of files are imported by, by the kind.</summary>
     public IReadOnlyList<ImportDescription> Imports { get; init; } = [];
 
+    /// <summary>The kinds of files that classes of the engine, of plugins and of the game describe, by the kind: materials among them.</summary>
+    public IReadOnlyList<AssetDescription> Assets { get; init; } = [];
+
     /// <summary>The version of the file this writes and reads.</summary>
     public const int CurrentVersion = 2;
 
@@ -38,7 +41,7 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
         Of(new CodeDescriber(), problems ?? [], scripting);
 
     internal static CodeDescription Of(CodeDescriber describer, IReadOnlyList<CodeProblem> problems, ScriptingHost scripting) =>
-        new(CurrentVersion, describer.Describe(), problems, scripting.Api.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports() };
+        new(CurrentVersion, describer.Describe(), problems, scripting.Api.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports(), Assets = describer.DescribeAssets() };
 
     /// <summary>Writes it whole or not at all: another program may read the file at any time.</summary>
     public void Write(string file)
@@ -125,6 +128,17 @@ public sealed record MethodDescription(string Name, string? Doc, IReadOnlyList<F
 /// <param name="Kind">As <c>picture</c>.</param>
 /// <param name="Endings">Of the files, as <c>.png</c>.</param>
 public sealed record ImportDescription(string Kind, IReadOnlyList<string> Endings, IReadOnlyList<FieldDescription> Fields);
+
+/// <summary>A kind of files that a class describes, which may each go on from another of the kind by its <c>base</c>.</summary>
+/// <param name="Kind">As <c>material3d</c>.</param>
+/// <param name="Endings">Of the files, as <c>.mat3d</c>.</param>
+/// <param name="Fields">The keys; a group's are in its own.</param>
+public sealed record AssetDescription(string Kind, IReadOnlyList<string> Endings, IReadOnlyList<FieldDescription> Fields)
+{
+    public string? Doc { get; init; }
+    /// <summary>The class, its namespace before it: as a field says it that holds one.</summary>
+    public string Type { get; init; } = "";
+}
 
 /// <summary>A field a scene holds.</summary>
 /// <param name="Key">What a scene keys it by; the keys joined by <c>", "</c> for a vector saved under one each.</param>

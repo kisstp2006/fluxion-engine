@@ -80,6 +80,12 @@ internal sealed class MaterialTable : IDisposable
     private readonly bool _bindless;
     private readonly List<Material> _materials = [];
     private readonly List<int> _revisions = [];
+    /// <summary>What the meshes are laid out by for each material and where its holes are, as they were found last, and at which of its revisions.</summary>
+    private readonly List<(int Revision, MaterialLayout Layout, MaterialHoles Holes)> _laidOut = [];
+    /// <summary>The custom shader each material was last written with.</summary>
+    private readonly List<SurfaceShader3D?> _shaders = [];
+    /// <summary>The materials written while a picture of theirs was still on its way or not there, to be written again with it.</summary>
+    private readonly HashSet<(int Material, Handle<Picture> Picture)> _awaiting = [];
     /// <summary>How each material was last written to meet a ray.</summary>
     private readonly List<(AlphaMode3D Alpha, bool DoubleSided)> _meetings = [];
     private readonly List<Picture> _pictures = [];
@@ -267,6 +273,8 @@ internal sealed class MaterialTable : IDisposable
         _materials.Add(material);
         _revisions.Add(material.Revision - 1);
         _meetings.Add((material.AlphaMode, material.DoubleSided));
+        _laidOut.Add((material.Revision, material.Layout, material.Holes));
+        _shaders.Add(null);
         if (_materials.Count > _rows * MaterialsPerRow)
         {
             _rows *= 2;
@@ -277,6 +285,31 @@ internal sealed class MaterialTable : IDisposable
         }
         return place;
     }
+
+    /// <summary>The materials that changed since the last call so that meshes are laid out otherwise for them, by their places, and those that
+    /// have their holes elsewhere.</summary>
+    internal void FindChangedLayouts(HashSet<int> laidOut, HashSet<int> cut)
+    {
+        laidOut.Clear();
+        cut.Clear();
+        var known = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_laidOut);
+        for (var index = 0; index < known.Length; index++)
+        {
+            var material = _materials[index];
+            ref var last = ref known[index];
+            if (last.Revision == material.Revision) continue;
+            var (layout, holes) = (material.Layout, material.Holes);
+            if (layout != last.Layout) laidOut.Add(index);
+            else if (holes != last.Holes) cut.Add(index);
+            last = (material.Revision, layout, holes);
+        }
+    }
+
+    /// <summary>What a mesh is laid out by for the material <paramref name="handle"/> names, or the default one where that is not there.</summary>
+    internal MaterialLayout LayoutOf(Handle<Material> handle) => handle.IsNone ? default : _resources.Get(handle)?.Layout ?? default;
+
+    /// <summary>Whether <paramref name="handle"/> names a material that is still on its way.</summary>
+    internal bool IsMissing(Handle<Material> handle) => !handle.IsNone && _resources.Get(handle) is null;
 
     private Texture MakeMaterialTexture() => _device.CreateTexture(new TextureDesc
     {
@@ -385,11 +418,19 @@ internal sealed class MaterialTable : IDisposable
         if (drewLayer) list.GenerateMips(PictureArray);
     }
 
+    /// <summary>A picture that the material being written has; one on its way has it written again once it is there.</summary>
+    private Picture? Written(Handle<Picture> handle)
+    {
+        if (handle.IsNone) return null;
+        var picture = _resources.Get(handle);
+        if (picture is null && _writing != NotWriting && _resources.StateOf(handle) is ResourceState.Loading or ResourceState.Failed) _awaiting.Add((_writing, handle));
+        return picture;
+    }
+
     /// <summary>A picture's place, adding it the first time; white for none or one not loaded.</summary>
     private int PictureOf(Handle<Picture> handle)
     {
-        var picture = handle.IsNone ? null : _resources.Get(handle);
-        if (picture is null) return 0;
+        if (Written(handle) is not { } picture) return 0;
         var place = picture.Places.In(this);
         if (place < 0) place = AddPicture(picture);
         if (_writing != NotWriting) Streaming.Uses(_writing, picture);
@@ -671,10 +712,13 @@ internal sealed class MaterialTable : IDisposable
         return true;
     }
 
+    /// <summary>What a material is drawn plain without: its custom shader, where that is there and can be drawn.</summary>
+    private SurfaceShader3D? ShaderOf(Material material) => material.Surface.IsNone ? null : _resources.Get(material.Surface) is { Problem: null } shader ? shader : null;
+
     private void WriteChanged(int index)
     {
         var material = _materials[index];
-        if (_revisions[index] == material.Revision) return;
+        if (_revisions[index] == material.Revision && ReferenceEquals(_shaders[index], ShaderOf(material))) return;
         _revisions[index] = material.Revision;
         WrittenRevision++;
         if (_meetings[index] != (material.AlphaMode, material.DoubleSided))
@@ -683,6 +727,7 @@ internal sealed class MaterialTable : IDisposable
             MeetingRevision++;
         }
         _writing = index;
+        _shaders[index] = ShaderOf(material);
         Write(index, material);
         _writing = NotWriting;
     }
@@ -725,6 +770,13 @@ internal sealed class MaterialTable : IDisposable
         Streaming.Update();
         DropGone();
         Animate(seconds);
+        if (_awaiting.Count > 0)
+            _awaiting.RemoveWhere(late =>
+            {
+                if (_resources.StateOf(late.Picture) is ResourceState.Loading or ResourceState.Failed) return false;
+                Rewrite(late.Material);
+                return true;
+            });
         for (var index = 0; index < _materials.Count; index++) WriteChanged(index);
         if (_changedFrom < _changedTo)
         {
@@ -753,27 +805,32 @@ internal sealed class MaterialTable : IDisposable
     /// ends are never wrapped into each other.</summary>
     private float PictureCode(Handle<Picture> handle, PictureSampling also = 0)
     {
-        if (handle.IsNone || _resources.Get(handle) is not { } picture) return NoPicture;
+        if (Written(handle) is not { } picture) return NoPicture;
         return PictureOf(handle) * SamplerKinds + (int)(picture.Sampling | also);
     }
 
     private const PictureSampling Clamped = PictureSampling.ClampU | PictureSampling.ClampV;
 
-    private static MaterialFeatures FeaturesOf(Material material)
+    private static MaterialFeatures FeaturesOf(Material material, bool hasShader)
     {
         var features = MaterialFeatures.None;
         if (material.AlphaMode == AlphaMode3D.Mask) features |= MaterialFeatures.Masked;
         if (material.DoubleSided) features |= MaterialFeatures.DoubleSided;
         if (material.Unlit) features |= MaterialFeatures.Unlit;
-        if (material.Clearcoat > 0) features |= MaterialFeatures.Clearcoat;
-        if (material.SheenColor != Vector3.Zero) features |= MaterialFeatures.Sheen;
-        if (material.Transmission > 0) features |= MaterialFeatures.Transmission;
-        if (material.Transmission > 0 && material.Thickness > 0) features |= MaterialFeatures.Volume;
-        if (material.Specular != 1 || material.SpecularColor != Vector3.One || !material.SpecularPicture.IsNone || !material.SpecularColorPicture.IsNone)
-            features |= MaterialFeatures.Specular;
-        if (material.Iridescence > 0) features |= MaterialFeatures.Iridescence;
-        if (material.Anisotropy != 0) features |= MaterialFeatures.Anisotropy;
-        if (material.Dispersion != 0) features |= MaterialFeatures.Dispersion;
+        if (material.Shading == Shading3D.Standard)
+        {
+            if (material.Clearcoat > 0) features |= MaterialFeatures.Clearcoat;
+            if (material.SheenColor != Vector3.Zero) features |= MaterialFeatures.Sheen;
+            if (material.Transmission > 0) features |= MaterialFeatures.Transmission;
+            if (material.Transmission > 0 && material.Thickness > 0) features |= MaterialFeatures.Volume;
+            if (material.Specular != 1 || material.SpecularColor != Vector3.One || !material.SpecularPicture.IsNone || !material.SpecularColorPicture.IsNone)
+                features |= MaterialFeatures.Specular;
+            if (material.Iridescence > 0) features |= MaterialFeatures.Iridescence;
+            if (material.Anisotropy != 0) features |= MaterialFeatures.Anisotropy;
+            if (material.Dispersion != 0) features |= MaterialFeatures.Dispersion;
+            if (material.Subsurface > 0) features |= MaterialFeatures.Subsurface;
+        }
+        if (material.DiffuseTransmission > 0 && material.Shading is Shading3D.Standard or Shading3D.Openpbr) features |= MaterialFeatures.Translucent;
         if (material.Toon is not null) features |= MaterialFeatures.Toon;
         else if (material.OpenPbr is { } open)
         {
@@ -784,14 +841,12 @@ internal sealed class MaterialTable : IDisposable
             if (open.SubsurfaceWeight > 0 && !open.GeometryThinWalled) features |= MaterialFeatures.Subsurface;
             if (open.SubsurfaceWeight > 0 && open.GeometryThinWalled) features |= MaterialFeatures.Translucent;
         }
-        if (material.Subsurface > 0) features |= MaterialFeatures.Subsurface;
-        if (material.DiffuseTransmission > 0) features |= MaterialFeatures.Translucent;
         if (material.AlphaMode == AlphaMode3D.Blend)
             features |= material.Transparency == Transparency3D.WeightedBlended ? MaterialFeatures.WeightedBlend : MaterialFeatures.Blend;
         if (!material.NormalPicture.IsNone) features |= MaterialFeatures.NormalMap;
         if (!material.OcclusionPicture.IsNone) features |= MaterialFeatures.OcclusionMap;
         if (!material.BentNormalPicture.IsNone) features |= MaterialFeatures.BentNormals;
-        if (material.Surface is { Problem: null }) features |= MaterialFeatures.Custom;
+        if (hasShader) features |= MaterialFeatures.Custom;
         return features;
     }
 
@@ -799,7 +854,8 @@ internal sealed class MaterialTable : IDisposable
     {
         var picture = PictureOf(material.Picture);
         var sampling = material.Picture.IsNone ? 0 : (int)(_resources.Get(material.Picture)?.Sampling ?? 0);
-        var features = FeaturesOf(material);
+        var shader = _shaders[index];
+        var features = FeaturesOf(material, shader is not null);
         Features |= features;
         var texels = new Span<float>(_texels, index * TexelsPerMaterial * FloatsPerTexel, TexelsPerMaterial * FloatsPerTexel);
         var cutoff = material.AlphaMode == AlphaMode3D.Mask ? material.AlphaCutoff : 0;
@@ -826,7 +882,7 @@ internal sealed class MaterialTable : IDisposable
         WriteScattering(texels, index, material, (features & MaterialFeatures.Subsurface) != 0);
         if (material.Toon is { } toon) WriteToon(texels, toon);
         else if (material.OpenPbr is { } open) WriteOpenPbr(texels, material, open);
-        WriteSurface(texels, material, (features & MaterialFeatures.Custom) != 0);
+        WriteSurface(texels, material, shader);
         _changedFrom = Math.Min(_changedFrom, index);
         _changedTo = Math.Max(_changedTo, index + 1);
     }
@@ -910,9 +966,9 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>Which custom surface shader the material runs (nought: none) and whether it writes the
     /// normal map's texel; the shader's numbers, the material's own or else the shader's defaults, whole numbers
     /// rounded.</summary>
-    private void WriteSurface(Span<float> texels, Material material, bool runs)
+    private void WriteSurface(Span<float> texels, Material material, SurfaceShader3D? surface)
     {
-        if (!runs || material.Surface is not { } surface)
+        if (surface is null)
         {
             texels.Put(MaterialTexel.Surface, 0, 0, 0, 0);
             return;

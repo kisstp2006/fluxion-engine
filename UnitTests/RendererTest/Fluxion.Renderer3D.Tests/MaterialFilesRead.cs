@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Reflection;
+using System.Text;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Resources;
+using Fluxion.Renderer3D;
+
+/// <summary>Materials' files, on no device: a key for every field, a base and what is taken away from it, what cannot be said without
+/// costing the rest, older files, a shader and a picture read once for all that name them, and a material that follows every file it is made
+/// of while it is held.</summary>
+static class MaterialFilesRead
+{
+    private const string Crate = "res://crate.mat3d", Rusty = "res://rusty.mat3d", Shader = "res://rust.shader3d", PictureName = "res://planks.png";
+    private const float Close = 0.0001f;
+    private const string RustShader = """
+        uniform Look {
+            float rust = 0.4;
+            vec3 tint = vec3(1.0, 0.5, 0.2);
+        }
+
+        fragment {
+            ALBEDO = mix(ALBEDO, tint, rust);
+        }
+        """;
+
+    /// <summary>What a class has that no key says by its own name, and what says it instead.</summary>
+    private static readonly Dictionary<string, string> SaidOtherwise = new()
+    {
+        [nameof(Material.Name)] = "the file's own name", [nameof(Material.Emission)] = "emission", [nameof(Material.AlphaMode)] = "transparency",
+        [nameof(Material.Transparency)] = "transparency", [nameof(Material.DoubleSided)] = "cull", [nameof(Material.OpenPbr)] = "openpbr", [nameof(Material.Toon)] = "toon",
+        [nameof(Material.Unlit)] = "shading",
+    };
+
+    private sealed class Heard : LogWriter
+    {
+        public readonly List<string> Said = [];
+        public override void Write(in LogEntry entry)
+        {
+            if (entry.Level is LogLevel.Error or LogLevel.Warning or LogLevel.SeriousWarning) Said.Add(entry.Text);
+        }
+    }
+
+    public static void Run(GameFiles files, Action<bool, string> check)
+    {
+        var heard = new Heard();
+        Log.AddWriter(heard);
+        try
+        {
+            EveryFieldHasAKey(files, check);
+            All(files, heard.Said, check);
+            Followed(files, heard.Said, check);
+        }
+        finally
+        {
+            Log.RemoveWriter(heard);
+            foreach (var name in (string[])[Crate, Rusty, Shader, PictureName, "res://a.mat3d", "res://b.mat3d"]) files.Lay(name, null);
+        }
+    }
+
+    private static void EveryFieldHasAKey(GameFiles files, Action<bool, string> check)
+    {
+        using var resources = Resources(files, new MaterialFiles(files, new PictureFiles(files)));
+        var (picture, shader) = (resources.Add("any", Picture.FromRgba(1, 1, [1, 2, 3, 4])), resources.Add("any", SurfaceShader3D.Read("any", SurfaceShader3D.Plain)));
+        static IEnumerable<PropertyInfo> Settable([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type) =>
+            type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(each => each.SetMethod is { IsPublic: true } && each.GetIndexParameters().Length == 0);
+        void Known([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type, IReadOnlyList<AssetField> fields)
+        {
+            var known = fields.Select(field => field.Name).ToHashSet();
+            var missed = Settable(type).Select(each => each.Name).Where(name => !known.Contains(name) && !SaidOtherwise.ContainsKey(name)).ToList();
+            check(missed.Count == 0, $"a material's file has a key for all of {type.Name}: not for {string.Join(", ", missed)}");
+        }
+        Known(typeof(Material), Material.Fields.Fields);
+        Known(typeof(OpenPbrSurface), Material.Fields.Find("openpbr")!.Fields);
+        Known(typeof(ToonSurface), Material.Fields.Find("toon")!.Fields);
+
+        // Every field given another value, and all of them taken over.
+        var given = new Material { SurfaceValues = { ["rust"] = new Vector4(0.7f) } };
+        var (toon, layers) = (new ToonSurface(), new OpenPbrSurface());
+        void Fill(object target, IEnumerable<PropertyInfo> properties)
+        {
+            foreach (var property in properties)
+                if ((property.PropertyType == typeof(Handle<Picture>) ? picture : property.PropertyType == typeof(Handle<SurfaceShader3D>) ? shader : Another(property.PropertyType, property.GetValue(target))) is { } value && property.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Length == 0)
+                    property.SetValue(target, value);
+        }
+        Fill(given, Settable(typeof(Material)));
+        Fill(toon, Settable(typeof(ToonSurface)));
+        Fill(layers, Settable(typeof(OpenPbrSurface)));
+        (given.OpenPbr, given.Toon) = (layers, toon);
+        var copy = given.Copy();
+        var lost = Settable(typeof(Material)).Where(each => !Same(each.GetValue(given), each.GetValue(copy))).Select(each => each.Name)
+            .Concat(Settable(typeof(ToonSurface)).Where(each => !Same(each.GetValue(toon), each.GetValue(copy.Toon))).Select(each => each.Name))
+            .Concat(Settable(typeof(OpenPbrSurface)).Where(each => !Same(each.GetValue(layers), each.GetValue(copy.OpenPbrKept))).Select(each => each.Name)).ToList();
+        check(lost.Count == 0 && !ReferenceEquals(copy.Toon, toon) && copy.SurfaceValues["rust"].X == 0.7f, $"a copy of a material has all it has: not {string.Join(", ", lost)}");
+    }
+
+    private static bool Same(object? one, object? other) => one is ToonSurface or OpenPbrSurface or Dictionary<string, Vector4> || Equals(one, other);
+
+    private static object? Another(Type type, object? now) => now switch
+    {
+        float number => number + 0.25f,
+        bool flag => !flag,
+        Vector2 vector => vector + new Vector2(0.25f, 0.5f),
+        Vector3 vector => vector + new Vector3(0.25f, 0.5f, 0.75f),
+        Vector4 vector => vector + new Vector4(0.25f, 0.5f, 0.75f, -0.25f),
+        Enum => Enum.ToObject(type, 1),
+        _ => null,
+    };
+
+    private static void All(GameFiles files, List<string> said, Action<bool, string> check)
+    {
+        var materials = new MaterialFiles(files, new PictureFiles(files));
+        using var resources = Resources(files, materials);
+        files.Lay(Shader, Encoding.UTF8.GetBytes(RustShader));
+        files.Lay(PictureName, Fluxion.Image.Image.EncodePng([200, 100, 50, 255], 1, 1));
+        Material Read(string json, string path = Rusty)
+        {
+            said.Clear();
+            return materials.Read(Encoding.UTF8.GetBytes(json), path).Make(resources);
+        }
+
+        // All that a material says itself, as a file says it, is a file that reads without a word.
+        var text = Material.Fields.TextOf(new Material());
+        var plain = Read(text);
+        check(said.Count == 0 && plain.Shading == Shading3D.Standard && plain.Roughness == 0.5f && plain.Emission == Vector3.Zero, $"the text of a new material reads as one: {string.Join("; ", said)}\n{text}");
+
+        var toon = Read("""
+            { "shading": "toon", "cull": "front", "normal_scale": 0.5,
+              "toon": { "part": "face", "shade_color": [0.78, 0.5, 0.48], "shading_toony": 0.95, "ramp_texture": "res://planks.png", "outline_width_mode": "world", "outline_width": 0.002 },
+              "openpbr": { "coat_weight": 0.5 },
+              "shader": "res://rust.shader3d", "shader_values": { "rust": 0.8, "tint": [1, 0.9, 0.8] } }
+            """);
+        check(said.Count == 0 && toon is { Shading: Shading3D.Toon, Cull: Cull3D.Front, DoubleSided: false, NormalScale: 0.5f, OpenPbr: null, OpenPbrKept.CoatWeight: 0.5f }
+              && toon.Toon is { Part: ToonPart3D.Face, ShadingToony: 0.95f, OutlineWidthMode: OutlineWidth3D.World, OutlineWidth: 0.002f } face
+              && resources.Get(face.RampPicture) is not null && face.ShadeColor == new Vector3(0.78f, 0.5f, 0.48f), $"a toon surface with a face, a ramp and an outline: {string.Join("; ", said)}");
+        check(resources.Get(toon.Surface) is { Problem: null } shader && shader.Values.Count == 2 && toon.SurfaceValues["rust"].X == 0.8f
+              && toon.SurfaceValues["tint"] == new Vector4(1, 0.9f, 0.8f, 1), "and a shader with its own numbers");
+
+        var layered = Read("""
+            { "specular": 0.4, "specular_color": [1, 0.5, 0.25], "sheen_color": [0.1, 0.2, 0.3], "sheen_roughness": 0.7, "dispersion": 0.3, "transmission": 1, "thickness": 0.02,
+              "attenuation_color": [0.5, 1, 1], "attenuation_distance": 0.1, "iridescence": 0.6, "iridescence_ior": 1.8, "iridescence_thickness_max": 650,
+              "subsurface": 0.5, "subsurface_radius": [0.01, 0.02, 0.03], "diffuse_transmission": 0.25, "clearcoat_texture": "res://planks.png", "clearcoat_normal_scale": 2,
+              "transparency": "weighted", "emission": [1, 0.5, 0], "emission_luminance": 300, "uv_scale": [2, 3], "reactive": 0.5 }
+            """);
+        check(said.Count == 0 && layered is { Specular: 0.4f, SheenRoughness: 0.7f, Dispersion: 0.3f, Thickness: 0.02f, AttenuationDistance: 0.1f, Iridescence: 0.6f, IridescenceIor: 1.8f,
+                  IridescenceThicknessMaximum: 650, Subsurface: 0.5f, DiffuseTransmission: 0.25f, ClearcoatNormalScale: 2, AlphaMode: AlphaMode3D.Blend, Transparency: Transparency3D.WeightedBlended, Reactive: 0.5f }
+              && layered.SpecularColor == new Vector3(1, 0.5f, 0.25f) && layered.SubsurfaceRadius == new Vector3(0.01f, 0.02f, 0.03f) && !layered.ClearcoatPicture.IsNone
+              && Vector3.Distance(layered.Emission, new Vector3(300, 150, 0)) < Close && layered.PictureScale == new Vector2(2, 3), $"every layer of the standard surface: {string.Join("; ", said)}");
+
+        // Older files.
+        check(Read("""{ "unshaded": true }""").Unlit && !Read("""{ "unshaded": false }""").Unlit && said.Count == 0, "an older file that is not shaded");
+        check(Read("""{ "openpbr": { "coat_weight": 1 } }""") is { OpenPbr.CoatWeight: 1 } && Read("""{ "shading": "standard", "openpbr": { "coat_weight": 1 } }""") is { OpenPbr: null },
+            "OpenPBR's layers alone turn it on, unless the file says what it is lit by");
+
+        // One wrong value costs itself.
+        var wrong = Read("""{ "roughness": "0.4", "metallic": 1, "shading": "cartoon", "toon": { "part": 3, "shading_toony": 0.2 }, "colour": 3, "shader_values": { "rust": "much", "snow": 2 } }""");
+        check(wrong is { Roughness: 0.5f, Metallic: 1, Shading: Shading3D.Standard, ToonKept.ShadingToony: 0.2f } && wrong.SurfaceValues is { Count: 1 } && said.Count == 5
+              && ((string[])["roughness", "shading", "toon/part", "colour", "shader_values/rust"]).All(key => said.Exists(line => line.StartsWith(Rusty, StringComparison.Ordinal) && line.Contains(key))),
+            $"a wrong value is said by its file and key and costs no other: {string.Join("; ", said)}");
+
+        // Made from another.
+        files.Lay(Crate, """
+            { "albedo_color": [0.5, 0.4, 0.3, 1], "albedo_texture": "res://planks.png", "roughness": 0.9, "unshaded": true,
+              "toon": { "shade_color": [1, 0, 0], "shading_toony": 0.3 }, "shader": "res://rust.shader3d", "shader_values": { "rust": 0.1, "tint": [1, 1, 1] } }
+            """u8.ToArray());
+        var made = Read("""{ "base": "res://crate.mat3d", "shading": "toon", "roughness": 0.2, "toon": { "shading_toony": 0.8 }, "shader_values": { "rust": 0.6 } }""");
+        check(said.Count == 0 && made is { Shading: Shading3D.Toon, Roughness: 0.2f, Toon.ShadingToony: 0.8f } && made.Toon.ShadeColor == Vector3.UnitX && made.Color.X == 0.5f && !made.Picture.IsNone
+              && !made.Surface.IsNone && made.SurfaceValues["rust"].X == 0.6f && made.SurfaceValues["tint"] == Vector4.One, $"a material is as its base but for what it says, value by value: {string.Join("; ", said)}");
+        var without = Read("""{ "base": "res://crate.mat3d", "albedo_texture": null, "shader": null, "shader_values": { "rust": null } }""");
+        check(said.Count == 0 && without.Picture.IsNone && without.Surface.IsNone && without.Unlit && !without.SurfaceValues.ContainsKey("rust"), $"what a base has is taken away by none: {string.Join("; ", said)}");
+        files.Lay("res://a.mat3d", """{ "base": "res://b.mat3d", "roughness": 0.1 }"""u8.ToArray());
+        files.Lay("res://b.mat3d", """{ "base": "res://a.mat3d", "metallic": 0.4 }"""u8.ToArray());
+        check(Read("""{ "base": "res://b.mat3d", "roughness": 0.1 }""", "res://a.mat3d") is { Roughness: 0.1f } && said is [var ring] && ring.Contains("goes round in a circle"), $"a ring of bases is said, and what the file says itself counts: {string.Join("; ", said)}");
+        var alone = Read("""{ "base": "res://gone.mat3d", "roughness": 0.1, "normal_texture": "res://gone.png", "shader": "res://gone.shader3d" }""");
+        check(alone.Roughness == 0.1f && alone.NormalPicture.IsNone && alone.Surface.IsNone && said.Count == 3, $"what is not there is said, and costs no other: {string.Join("; ", said)}");
+
+        // Shared.
+        var others = Enumerable.Range(0, 100).Select(_ => Read("""{ "shader": "res://rust.shader3d", "albedo_texture": "res://planks.png" }""")).ToList();
+        check(others.TrueForAll(each => ReferenceEquals(resources.Get(each.Surface), resources.Get(made.Surface)) && ReferenceEquals(resources.Get(each.Picture), resources.Get(made.Picture))),
+            "a hundred materials of one shader and one picture share them");
+        foreach (var one in (Material[])[plain, toon, layered, wrong, made, without, alone, .. others]) one.Assets.LetGo();
+    }
+
+    private static ResourceManager Resources(GameFiles files, MaterialFiles materials)
+    {
+        var resources = new ResourceManager(files);
+        resources.AddLoader(new PictureLoader(materials.Pictures));
+        resources.AddLoader(new SurfaceShaderLoader(materials.Shaders));
+        resources.AddLoader(new MaterialLoader(materials, resources));
+        return resources;
+    }
+
+    private static void Followed(GameFiles files, List<string> said, Action<bool, string> check)
+    {
+        var materials = new MaterialFiles(files, new PictureFiles(files));
+        using var resources = Resources(files, materials);
+        void Lay(string path, string? text) => files.Lay(path, text is null ? null : Encoding.UTF8.GetBytes(text));
+        void Change(string path, string? text)
+        {
+            said.Clear();
+            Lay(path, text);
+            resources.Reload([path]);
+            resources.FinishAll();
+        }
+        foreach (var name in (string[])[Shader, PictureName]) files.Lay(name, null);
+        Lay(Crate, """{ "roughness": 0.9, "metallic": 0.1 }""");
+        Lay(Rusty, """{ "base": "res://crate.mat3d", "metallic": 0.8, "shader": "res://rust.shader3d", "albedo_texture": "res://planks.png" }""");
+        var handle = resources.Load<Material>(Rusty);
+        resources.FinishAll();
+        var material = resources.Get(handle)!;
+        check(material is { Roughness: 0.9f, Metallic: 0.8f } && material.Surface.IsNone && material.Picture.IsNone, "a material made from another, its shader and its picture not there yet");
+
+        var (revision, reloaded) = (material.Revision, new List<string>());
+        resources.Reloaded += paths => reloaded.AddRange(paths);
+        Change(Crate, """{ "roughness": 0.3 }""");
+        check(ReferenceEquals(resources.Get(handle), material) && material is { Roughness: 0.3f, Metallic: 0.8f } && material.Revision > revision && reloaded.Contains(Rusty),
+            "its base changed: it is as that says now, and the same material whoever has it");
+        Change(Rusty, """{ "base": "res://crate.mat3d", "shader": "res://rust.shader3d", "albedo_texture": "res://planks.png" }""");
+        check(ReferenceEquals(resources.Get(handle), material) && material.Metallic == 0, "what it no longer says is as in its base");
+        Change(Shader, RustShader);
+        check(ReferenceEquals(resources.Get(handle), material) && resources.Get(material.Surface) is { Problem: null, Values.Count: 2 }, $"the shader it names is there now: {string.Join("; ", said)}");
+        files.Lay(PictureName, Fluxion.Image.Image.EncodePng([200, 100, 50, 255], 1, 1));
+        resources.Reload([PictureName]);
+        resources.FinishAll();
+        check(resources.Get(material.Picture) is { Width: 1 }, "and the picture");
+        var (shader, before) = (material.Surface, resources.Get(material.Surface));
+        Change(Shader, "fragment {\n    ALBEDO = vec3(1.0);\n}\n");
+        check(material.Surface == shader && !ReferenceEquals(resources.Get(shader), before) && resources.Get(shader) is { Values.Count: 0 }, "its shader changed: another under the same handle");
+        Change(Shader, "fragment {\n    ALBEDO = vec2(1.0);\n}\n");
+        check(resources.Get(shader) is { Problem: { } } && said is [var fault] && fault.StartsWith(Shader + ":2:", StringComparison.Ordinal), $"a mistake in it is said once, by its file and line: {string.Join("; ", said)}");
+        Change(Crate, "{ \"roughness\": ");
+        check(material.Roughness is 0.3f or 0.5f && resources.Get(handle) == material && said.Count > 0, $"a base that is no text any more is said: {string.Join("; ", said)}");
+        Change(Rusty, "no text");
+        check(resources.Get(handle) == material && !material.Surface.IsNone && said.Count > 0, $"and a material that is none stays as it was: {string.Join("; ", said)}");
+
+        // Whoever takes a material last holds what is in it.
+        Lay(Crate, """{ "albedo_texture": "res://planks.png" }""");
+        var (first, second) = (new HeldResources(), new HeldResources());
+        var one = first.While(resources, () => resources.Load<Material>(Crate));
+        resources.FinishAll();
+        second.While(resources, () => resources.Load<Material>(Crate));
+        var picture = resources.Get(one)!.Picture;
+        resources.Release(handle);
+        first.LetGo();
+        check(resources.Get(one) is not null && resources.Get(picture) is not null, "a material two scenes have keeps its picture when the first goes");
+        second.LetGo();
+        check(resources.Get(one) is null && resources.Get(picture) is null, "and lets go of it with the last");
+    }
+}

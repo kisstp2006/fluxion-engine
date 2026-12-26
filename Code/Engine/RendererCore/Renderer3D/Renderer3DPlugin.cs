@@ -35,7 +35,9 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         Pictures = new PictureFiles(application.Files, PictureLimits.Of(rendering));
         if (settings.PictureLayerSize is { } side) Pictures.LayerSide = () => MaterialTable.LayerSideFor(side);
         application.Resources.AddLoader(new PictureLoader(Pictures));
-        application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
+        Materials = new MaterialFiles(application.Files, Pictures);
+        application.Resources.AddLoader(new SurfaceShaderLoader(Materials.Shaders));
+        application.Resources.AddLoader(new MaterialLoader(Materials, application.Resources));
         application.Resources.AddKind<Material>(MaterialFile.Extension);
         application.MemoryHolders.Add(this);
         SayOfReservedLayers(application.Settings<LayerNames>().Render3D);
@@ -113,6 +115,8 @@ public sealed class Graphics3D : GameService, IMemoryHolder
 
     /// <summary>What reads the project's pictures for materials, on any thread.</summary>
     public PictureFiles Pictures { get; }
+    /// <summary>Reads the project's materials, with the pictures and the shaders they name.</summary>
+    public MaterialFiles Materials { get; }
 
     /// <summary>A mesh made in code, kept under <paramref name="name"/>.</summary>
     public Handle<Mesh3D> AddMesh(string name, Mesh3D mesh) => Resources.Add(name, mesh);

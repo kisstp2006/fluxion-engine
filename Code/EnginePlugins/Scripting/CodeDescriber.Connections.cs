@@ -43,6 +43,32 @@ internal sealed partial class CodeDescriber
         }
     }
 
+    /// <summary>The kinds of files that classes describe, each key with what it is where no file says.</summary>
+    public List<AssetDescription> DescribeAssets() => [.. AssetFieldsCatalog.All.Select(Describe)];
+
+    private AssetDescription Describe(AssetFieldsDescriptor asset)
+    {
+        JsonElement? usual = null;
+        try
+        {
+            usual = JsonElement.Parse(asset.TextOf(asset.Create()));
+        }
+        catch (Exception)
+        {
+            // A class of the game's may throw as it is made: it is described without defaults.
+        }
+        return new(asset.Kind, asset.Endings, FieldsOf(asset.Type, asset.Fields, usual)) { Doc = asset.Hints.Doc, Type = NameOf(asset.Type) };
+    }
+
+    private List<FieldDescription> FieldsOf(Type owner, IReadOnlyList<AssetField> fields, JsonElement? usual) => [.. fields.Select(field =>
+    {
+        var described = Describe(owner, field.Key, field.Name, field.Type, field.Hints, usual, null, snakeCase: true);
+        if (field.Fields.Count == 0) return described;
+        JsonElement? within = usual is { ValueKind: JsonValueKind.Object } all && all.TryGetProperty(field.Key, out var group) ? group : null;
+        // A group is a class; an asset with something said beside it stays one.
+        return described with { Shape = described.Shape == FieldShape.Other ? FieldShape.Group : described.Shape, Fields = FieldsOf(field.Type, field.Fields, within) };
+    })];
+
     /// <summary>The messages a part sends that a connection can hear: those declared inside it, and those it says it sends.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = Reflects)]
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = Reflects)]

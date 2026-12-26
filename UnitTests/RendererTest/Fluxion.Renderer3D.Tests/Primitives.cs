@@ -72,7 +72,7 @@ static class Primitives
             world.Look();
             check(meshes.Count == 1 && application.Resources.Get(shared) is null, "the last one gone, its mesh is let go");
             check(Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources })) is var saved
-                  && saved.Contains("\"PrimitiveMesh3D\"") && saved.Contains("\"mesh\": null"), "a scene keeps the numbers and not the mesh");
+                  && saved.Contains("\"PrimitiveMesh3D\"") && !saved.Contains("\"mesh\""), "a scene keeps the numbers and not the mesh: " + saved);
             check(application.Resources.EndingsOf(typeof(Material)).Contains(".mat3d") && application.Resources.KindsOf("wall.PNG").Contains(typeof(Picture)), "what a material and a picture are read from");
             // A shadow that a game switched off by its field is one it can switch on again after the scene was saved.
             using (var lit = application.MakeStillWorld())

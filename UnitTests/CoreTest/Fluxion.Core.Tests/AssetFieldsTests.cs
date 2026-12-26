@@ -103,7 +103,9 @@ internal static partial class Program
               one => one is { Rain: 1, Changes: 0, Clouds.Height: 900 } && one.Light == Vector4.One && one.Wind == default,
               "clouds/height cannot be true", "a weather has no \"clouds/colour\"", "filter cannot be \"soft\"", "light cannot be [1, 2]", "shade cannot be 4", "wind cannot be", "cover cannot be", "has no \"changes\"");
         Wrong("""{ "cover": { "test_cloth": "uid://x", "side": "up" }, "gusts": { "slow": "no", "fast": 3 } }""", one => one.Gusts["fast"] == 3 && !one.Gusts.ContainsKey("slow"), "cover/side cannot be \"up\"", "gusts/slow cannot be \"no\"");
-        Wrong("""{ "rain": 1, """, one => one.Rain == 0.25f, "passed over");
+        files.WriteText("res://storm.weather", """{ "rain": 1, """);
+        Check(Catch<InvalidDataException>(() => AssetFile.Read<TestWeather>(files, "res://storm.weather")) is not null && AssetFile.FilesOf(files, "res://storm.weather").SequenceEqual(["res://storm.weather"]),
+              "a file that is no JSON is no asset, for what was read of it before to stay");
         files.WriteText("res://far.weather", $$"""{ "base": "{{storm}}", "rain": 0.9 }""");
         Wrong($$"""{ "base": "{{far}}", "mood": "round" }""", one => one is { Rain: 0.9f, Mood: "round" }, "storm.weather -> far.weather -> storm.weather");
 

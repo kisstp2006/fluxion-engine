@@ -54,6 +54,93 @@ internal static partial class Program
         private string ReadIt() => files.ReadText(path);
     }
 
+    /// <summary>Text of which each word is another file's, kept as the same object for whoever has it.</summary>
+    private sealed class Quote
+    {
+        public string Text = "";
+        public string[] From = [];
+    }
+
+    private sealed class QuoteLoader(GameFiles files) : ResourceLoader<Quote, Quote>
+    {
+        public readonly List<Quote> Released = [];
+
+        public override bool Reloads(string part) => part.Length == 0;
+        public override IReadOnlyList<string> MadeOf(Quote resource) => resource.From;
+
+        protected override Quote Decode(byte[] bytes, string path)
+        {
+            var from = System.Text.Encoding.UTF8.GetString(bytes).Split(' ');
+            return new Quote { From = from, Text = string.Join(' ', from.Select(word => files.TryReadText(word, out var text) ? text : "?")) };
+        }
+
+        protected override Quote Create(Quote decoded, string path) => decoded;
+
+        public override Quote Exchange(Quote made, Quote before)
+        {
+            (before.Text, before.From) = (made.Text, made.From);
+            return before;
+        }
+
+        public override void Release(Quote resource) => Released.Add(resource);
+    }
+
+    /// <summary>What is made of other files as well is made again when one of them changes, or comes; and may stay the object it is.</summary>
+    private static void MadeOfOthers()
+    {
+        using var files = ProjectOf("of-others", ("one.txt", "one"), ("late.txt.other", ""));
+        var id = files.Assets.EnsureId("res://one.txt");
+        files.WriteText("res://both.quote", $"{id} res://late.txt");
+        files.WriteText("res://none.quote", "res://other.txt");
+        using var resources = new ResourceManager(files);
+        var loader = new QuoteLoader(files);
+        resources.AddLoader(loader);
+        var told = new List<string>();
+        resources.Reloaded += told.AddRange;
+        var (both, none) = (resources.Get(resources.Load<Quote>("res://both.quote"))!, resources.Get(resources.Load<Quote>("res://none.quote"))!);
+        Check(both.Text == "one ?" && none.Text == "?", "one file is there and one is not: " + both.Text);
+        void Change(string path, string text)
+        {
+            told.Clear();
+            files.WriteText(path, text);
+            resources.Reload([path]);
+            resources.FinishAll();
+        }
+        Change("res://one.txt", "uno");
+        Check(both.Text == "uno ?" && told.SequenceEqual(["res://both.quote"]), $"a file one is made of by its id: {both.Text}; {string.Join(", ", told)}");
+        Change("res://late.txt", "due");
+        Check(both.Text == "uno due" && ReferenceEquals(resources.Get(resources.Load<Quote>("res://both.quote")), both), "one that comes later, by its path, and the object is the same: " + both.Text);
+        Check(loader.Released.Count == 2 && !loader.Released.Contains(both) && none.Text == "?", "the new one is let go of in its place");
+        Change("res://both.quote", "res://late.txt");
+        Change("res://one.txt", "tre");
+        Check(both.Text == "due" && told.Count == 0, "no longer made of it, it is left alone");
+    }
+
+    /// <summary>What many read at once is read once, for as long as one of them has it, and tried again where it could not be.</summary>
+    private static void ReadOnceForAll()
+    {
+        var reads = 0;
+        var fails = false;
+        var shared = new SharedReads<string, Counted>(key =>
+        {
+            Interlocked.Increment(ref reads);
+            Thread.Sleep(10);
+            return fails ? throw new IOException("not now") : new Counted(key, 0);
+        });
+        var got = new Counted[16];
+        Parallel.For(0, got.Length, at => got[at] = shared.Of("one"));
+        Check(reads == 1 && got.All(each => ReferenceEquals(each, got[0])), $"read once by {got.Length} at once: {reads}");
+        GC.Collect();
+        Check(ReferenceEquals(shared.Of("one"), got[0]) && reads == 1, "and kept while one has it");
+        shared.Forget(key => key == "one");
+        Check(!ReferenceEquals(shared.Of("one"), got[0]) && reads == 2, "read again once it is forgotten");
+        fails = true;
+        Check(Throws<IOException>(() => shared.Of("two")), "one that cannot be read says so");
+        fails = false;
+        Check(shared.Of("two").Text == "two" && reads == 4, "and is tried again by the next");
+        GC.KeepAlive(got);
+    }
+
     private static void FilesLaidOver()
     {
         using var files = ProjectOf("laid", ("art/one.txt", "on the disk"));

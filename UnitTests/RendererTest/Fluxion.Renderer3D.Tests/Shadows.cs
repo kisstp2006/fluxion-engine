@@ -81,7 +81,7 @@ static class Shadows
 
     /// <summary>A stage lit only by its lights, its camera at <paramref name="from"/> looking at <paramref name="at"/>,
     /// exposed so that <paramref name="nits"/> shows half white.</summary>
-    private static Stage Lit(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Vector3 from, Vector3 at, float nits)
+    internal static Stage Lit(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Vector3 from, Vector3 at, float nits)
     {
         var stage = Lighting.Lit(graphics, files, path, out _);
         stage.Camera.Get<Transform3D>().Value = Transform3D.At(from) with { Rotation = DarkAndBright.Facing(at - from) };
@@ -247,7 +247,7 @@ static class Shadows
     }
 
     /// <summary>The light at each point, a few pixels round it, as the picture shows it.</summary>
-    private static float At(Stage stage, byte[] picture, Vector3 point) =>
+    internal static float At(Stage stage, byte[] picture, Vector3 point) =>
         Lighting.Around(picture, stage.Graphics.Width, stage.PixelOf(point), 1);
 
     /// <summary>Whether each lit point is as lit as without shadows, and each shadowed one no more lit than so much of it.</summary>
@@ -266,7 +266,7 @@ static class Shadows
         check(Limit.AtMost(worstDark, most), $"{what}: the shadows where they fall ({worstDark:P0} of the light let through at most)");
     }
 
-    private static Entity Sun(Stage stage, float lux, Vector3 way) =>
+    internal static Entity Sun(Stage stage, float lux, Vector3 way) =>
         stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = DarkAndBright.Facing(way) }, new DirectionalLight3D { Illuminance = lux });
 
     /// <summary>A ball of few flat faces, its shadow on, under a sun from its side: as light all over as a ball of many

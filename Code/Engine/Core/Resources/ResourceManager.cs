@@ -283,10 +283,12 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         var key = KeyOf(path);
         if (store.TryFind(key, out var slot)) store.At(slot).Holders++;
         else slot = store.Open(key, IdOfKey(key));
-        if (store.At(slot).State == ResourceState.Loading)
+        // One that could not be read before can be now.
+        if (store.At(slot).State != ResourceState.Ready)
             try
             {
                 store.Made(slot, store.Loader.CreateFrom(decoded, key));
+                store.At(slot).Error = null;
             }
             catch (Exception failure)
             {

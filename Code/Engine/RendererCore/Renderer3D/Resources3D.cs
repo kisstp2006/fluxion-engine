@@ -3,9 +3,9 @@ using Fluxion.Core.Resources;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>Makes meshes, materials and pictures something a resource manager keeps: each made in code, by an import or
-/// a test; and IES profiles, read from their files. With <see cref="Graphics3D"/> materials and pictures are read from
-/// files too (<see cref="MaterialFile"/>, <see cref="PictureFiles"/>), and what reads them stays when a renderer asks for
+/// <summary>Makes meshes, materials, pictures and surface shaders something a resource manager keeps: each made in code, by an import or
+/// a test; and IES profiles, read from their files. With <see cref="Graphics3D"/> materials, pictures and shaders are read from
+/// files too (<see cref="MaterialFiles"/>, <see cref="PictureFiles"/>), and what reads them stays when a renderer asks for
 /// the same resources to be kept.</summary>
 public static class Resources3D
 {
@@ -14,6 +14,7 @@ public static class Resources3D
         Add(new MadeInCode<Mesh3D>());
         Add(new MadeInCode<Material>());
         Add(new MadeInCode<Picture>());
+        Add(new MadeInCode<SurfaceShader3D>());
         Add(new IesLoader());
         Add(new LightmapLoader());
 

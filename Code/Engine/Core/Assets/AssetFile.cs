@@ -22,11 +22,13 @@ public static class AssetFile
         return (T)read;
     }
 
-    /// <summary>The file with those it goes on from, for who has more to do with them than <see cref="Read"/>.</summary>
+    /// <summary>The file with those it goes on from, for who has more to do with them than <see cref="Read"/>. Throws where the file itself is
+    /// no JSON.</summary>
+    /// <param name="quiet">Says nothing in the log and throws nothing, for who only asks which files there are.</param>
     public static JsonWithBases Open(GameFiles files, string path, byte[] bytes, AssetFieldsDescriptor fields, bool quiet = false)
     {
         ArgumentNullException.ThrowIfNull(files);
-        return JsonWithBases.Read(files, files.Assets.PathOf(path) ?? path, bytes, new(one => AssetFieldsCatalog.For(one) == fields, static _ => null), quiet);
+        return JsonWithBases.Read(files, files.Assets.PathOf(path) ?? path, bytes, new(one => AssetFieldsCatalog.For(one) == fields, static _ => null, IsNeeded: !quiet), quiet);
     }
 
     /// <summary>What the files say, into <paramref name="target"/>, which keeps what none of them says.</summary>

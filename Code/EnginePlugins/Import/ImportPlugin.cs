@@ -31,10 +31,11 @@ public sealed class ImportPlugin : GamePlugin;
 /// <paramref name="drawn"/>, when the 3D renderer is on, its meshes and pictures are made for it on the loading thread
 /// and kept at their parts with their materials.</summary>
 public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool animated = false, bool drawn = false,
-                                SceneRenderer3D? renderer = null, PictureFiles? pictures = null, bool meshletsInMemory = false)
+                                SceneRenderer3D? renderer = null, MaterialFiles? materials = null, bool meshletsInMemory = false)
     : ResourceLoader<ModelResource, ModelResource>
 {
     private const char Folder = '/';
+    private readonly PictureFiles? pictures = materials?.Pictures;
 
     /// <summary>A model is read again when its file changes or how it is brought in; its parts, which are named in it, with it.</summary>
     public override bool Reloads(string part) => part.Length == 0;
@@ -53,7 +54,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path, forRenderer: drawn, pictures?.Limits ?? default, GiveTo,
             drawn ? (read, asked) => kept = new ModelPictures(read, asked) : null, ClipsOf(settings, path));
         if (!drawn) return model;
-        if (pictures is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
+        if (materials is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, materials, path);
         if (settings.Shading == ModelShading.Toon && model.Model.Materials.Count(IsMoreThanToonShows) is > 0 and var count)
             Log.Warning($"{path}: drawn as toon, the metal, the coat and what goes through {count} of its materials do not show");
         model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept, meshletsInMemory, settings.DistanceFieldDetail);
@@ -100,13 +101,13 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
 
     /// <summary>The material files the settings give the model's materials, read here with their pictures so that the
     /// game's thread finds them ready.</summary>
-    private (string? Path, MaterialFile? Read)[] GivenTo(ImportedModel model, ModelImportSettings settings, PictureFiles pictures, string path)
+    private (string? Path, MaterialFile? Read)[] GivenTo(ImportedModel model, ModelImportSettings settings, MaterialFiles materials, string path)
     {
         var given = new (string? Path, MaterialFile? Read)[model.Materials.Count];
         for (var material = 0; material < given.Length; material++)
         {
             if (settings.MaterialFor(model.Materials[material].Name) is not { } named) continue;
-            if (files.TryReadBytes(named, out var bytes)) given[material] = (named, MaterialFile.Read(bytes, named, pictures, files));
+            if (files.TryReadBytes(named, out var bytes)) given[material] = (named, materials.Read(bytes, named));
             else Log.Warning($"{path}: the material {named} its import gives {model.Materials[material].Name} is not there");
         }
         return given;
@@ -148,7 +149,7 @@ public sealed class ModelImports : GameService, IMemoryHolder
         _drawn = application.Plugins.TryGetService<Graphics3D>(out var graphics);
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
         _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.TryGetService<Fluxion.Animation.AnimationResources>(out _), _drawn,
-            _drawn ? graphics.MadeRenderer : null, _drawn ? graphics.Pictures : null,
+            _drawn ? graphics.MadeRenderer : null, _drawn ? graphics.Materials : null,
             application.Settings<RenderingSettings>().KeepMeshletsInMemory));
         foreach (var extension in ModelImporter.Extensions)
         {

@@ -44,7 +44,7 @@ public sealed partial class PluginGenerator
         var keys = KeysClass(type);
         var code = $"new {Assets}AssetFieldsDescriptor(typeof({typeName}), {Literal(kind)}, {Array("string", endings.Select(Literal))}, __FLUXION_PLUGIN__, {HintsOf(type)}, "
                  + $"{keys}.All, static () => new {typeName}(), static (target, json, reader) => {keys}.Read(({typeName})target, json, \"\", reader), "
-                 + $"static (target, writer) => {keys}.Write(({typeName})target, writer))";
+                 + $"static (target, writer) => {keys}.Write(({typeName})target, writer), static (from, to) => {keys}.Copy(({typeName})from, ({typeName})to))";
         return new(Kind.Asset, typeName, space, code, null, where) { Classes = classes };
     }
 
@@ -85,6 +85,7 @@ public sealed partial class PluginGenerator
         var fields = new List<string>();
         var reads = new StringBuilder();
         var writes = new StringBuilder();
+        var copies = new StringBuilder();
         var needsUsual = false;
         foreach (var member in members)
         {
@@ -97,6 +98,7 @@ public sealed partial class PluginGenerator
                 inside = $"{KeysClass(group)}.All";
                 read = $"if (value.ValueKind == {JsonKind}.Object) {KeysClass(group)}.Read({target}, value, {path} + \"/\", reader); else {passedOver}";
                 write = $"writer.WriteStartObject({key}); {KeysClass(group)}.Write({target}, writer); writer.WriteEndObject();";
+                copies.AppendLine($"            {KeysClass(group)}.Copy(from.{member.Name}, to.{member.Name});");
             }
             else if (member.Asset is { } asset)
             {
@@ -111,6 +113,7 @@ public sealed partial class PluginGenerator
                     if ((beside as IPropertySymbol)?.Type is not { } besideType || TakeOf(besideType, "target." + holder) is not { } takeBeside) return $"{type.Name}.{member.Name} is saved with {holder}, which is no property of a kind that files hold";
                     var named = SnakeCase(asset.Name);
                     needsUsual = true;
+                    copies.AppendLine($"            to.{holder} = from.{holder};");
                     inside = $"new {Assets}AssetField[] {{ new({Literal(with)}, {Literal(holder)}, typeof({TypeOf(besideType)}), {HintsOf(beside!)}) }}";
                     read = $"if (!{Assets}AssetFieldsReader.TrySplit(value, {Literal(named)}, {Literal(with)}, out var asset, out var said)) {passedOver} "
                          + $"else {{ target.{holder} = Usual.{holder}; if (said is {{ }} more) {{ value = more; {takeBeside} else reader.PassedOver({path} + {Literal("/" + with)}, value); }} {take} }}";
@@ -122,6 +125,7 @@ public sealed partial class PluginGenerator
                 write = WriteOf(member.Type, target, member.Key);
             }
             if (read == null || write == null) return $"{type.Name}.{member.Name} is a {member.Type.Name}, which such a file does not hold; [NotInFiles] leaves it out";
+            if (member.Group == null) copies.AppendLine($"            to.{member.Name} = from.{member.Name};");
             fields.Add($"new {Assets}AssetField({key}, {Literal(member.Name)}, typeof({TypeOf(member.Type)}), {HintsOf(member.Symbol)}){(inside == null ? "" : $" {{ Fields = {inside} }}")}");
             reads.AppendLine($"                case {key}:");
             // The key it has now goes before one it had, and a former one that is another member's by now is that member's.
@@ -154,6 +158,10 @@ public sealed partial class PluginGenerator
                     internal static void Write({{typeName}} target, global::System.Text.Json.Utf8JsonWriter writer)
                     {
             {{writes}}{{(readsOwn ? $"            (({Assets}IReadsOwnKeys)target).WriteOwn(writer);\n" : "")}}        }
+
+                    internal static void Copy({{typeName}} from, {{typeName}} to)
+                    {
+            {{copies}}{{(readsOwn ? $"            (({Assets}IReadsOwnKeys)to).CopyOwn(from);\n" : "")}}        }
                 }
             """;
         return null;

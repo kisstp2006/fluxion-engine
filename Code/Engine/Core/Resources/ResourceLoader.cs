@@ -28,6 +28,14 @@ public abstract class ResourceLoader<T> where T : class
     /// true once it is ready. Asked again the next frame until then.</summary>
     public virtual bool MakeReady(T made, T before, long until) => true;
 
+    /// <summary>The other files <paramref name="resource"/> is made of, as those it goes on from: it is read again when one of them
+    /// changes. By their paths; one that is not there yet by its id.</summary>
+    public virtual IReadOnlyList<string> MadeOf(T resource) => [];
+
+    /// <summary>What is kept of a resource and the same made again, once it is ready: <paramref name="made"/>, or
+    /// <paramref name="before"/> that took over all of the other, where more than handles hold on to it. The other is released.</summary>
+    public virtual T Exchange(T made, T before) => made;
+
     internal abstract object DecodeFile(byte[] bytes, string path);
     internal abstract T CreateFrom(object decoded, string path);
 

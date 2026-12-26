@@ -418,12 +418,13 @@ internal sealed class ToonRenderer3D : IDisposable
     /// its own shadow.</summary>
     public void Offer(GeometryPool.ToonDraw3D[] surfaces, in GpuInstance gpu)
     {
-        if ((gpu.Layers & _layers) == 0 || gpu.Material != GpuConstants.NoMaterial) return;
+        if ((gpu.Layers & _layers) == 0) return;
         var character = (gpu.Flags & GpuScene.CharacterMask) >> GpuScene.CharacterShift;
         var shadowed = character is > 0 and <= MostCharacters && _tileOf[character - 1] >= 0;
         var seen = InView(gpu.Sphere);
         if (seen) InViewCount++;
         var flags = (gpu.Flags & (uint)InstanceFlags.Mirrored) != 0 ? MirroredFlag : 0;
+        if ((gpu.Flags & (uint)InstanceFlags.DoubleSided) != 0) flags |= DoubleSidedFlag;
         foreach (var surface in surfaces)
         {
             var outlined = surface.Outlined && seen;
@@ -432,7 +433,7 @@ internal sealed class ToonRenderer3D : IDisposable
             _draws[_count++] = new Draw
             {
                 WorldX = gpu.WorldX, WorldY = gpu.WorldY, WorldZ = gpu.WorldZ, PreviousX = gpu.PreviousX, PreviousY = gpu.PreviousY, PreviousZ = gpu.PreviousZ,
-                Material = surface.Material, FirstIndex = (uint)surface.FirstIndex, IndexCount = (uint)surface.IndexCount,
+                Material = gpu.Material != GpuConstants.NoMaterial ? gpu.Material : surface.Material, FirstIndex = (uint)surface.FirstIndex, IndexCount = (uint)surface.IndexCount,
                 VertexBase = gpu.VertexBase, PreviousVertexBase = gpu.PreviousVertexBase, Character = character,
                 Flags = flags | (surface.DoubleSided ? DoubleSidedFlag : 0), Outlined = outlined, Shadowed = shadowed && surface.CastsOwnShadow,
             };

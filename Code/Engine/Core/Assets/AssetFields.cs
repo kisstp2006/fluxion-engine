@@ -80,6 +80,9 @@ public interface IReadsOwnKeys
 
     /// <summary>Writes those that an editor asks the usual values of.</summary>
     void WriteOwn(Utf8JsonWriter writer) { }
+
+    /// <summary>Takes over what another of the same class has of them.</summary>
+    void CopyOwn(object from) { }
 }
 
 /// <summary>What stands beside the reading of a file of an <see cref="AssetFieldsAttribute"/> class: it is told what could not be taken, and finds the
@@ -126,7 +129,7 @@ public class AssetFieldsReader
 
 /// <summary>An <see cref="AssetFieldsAttribute"/> class as the generator wrote it down.</summary>
 public sealed class AssetFieldsDescriptor(Type type, string kind, string[] endings, string? plugin, FieldHints hints, IReadOnlyList<AssetField> fields,
-    Func<object> create, Action<object, JsonElement, AssetFieldsReader> read, Action<object, Utf8JsonWriter> write)
+    Func<object> create, Action<object, JsonElement, AssetFieldsReader> read, Action<object, Utf8JsonWriter> write, Action<object, object> copy)
 {
     public Type Type { get; } = type;
     public string Kind { get; } = kind;
@@ -151,6 +154,9 @@ public sealed class AssetFieldsDescriptor(Type type, string kind, string[] endin
 
     /// <summary>The keys <paramref name="json"/> has, into <paramref name="target"/>; the others stay as they are.</summary>
     public void Read(object target, JsonElement json, AssetFieldsReader reader) => read(target, json, reader);
+
+    /// <summary>What <paramref name="from"/> has for each key, its assets with it, into <paramref name="to"/>.</summary>
+    public void Copy(object from, object to) => copy(from, to);
 
     /// <summary>Every key as a JSON object: of a new one (<see cref="Create"/>), what each is where no file says.</summary>
     public string TextOf(object target)

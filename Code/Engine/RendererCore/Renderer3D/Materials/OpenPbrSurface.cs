@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
+using System.Text.Json;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 
 namespace Fluxion.Renderer3D;
 
@@ -50,74 +54,146 @@ public readonly record struct OpenPbrMap(Handle<Picture> Picture, PictureChannel
 /// <summary>OpenPBR Surface 1.1's layers past what every material has, by the specification's names. The slabs are
 /// layered as it says: the fuzz over the coat over the substrate, which is the metal or the dielectric, whose light is
 /// let through, scattered under the surface or scattered off it. Diffuse is EON, metal F82-tint, the gloss and the
-/// coat GGX, the fuzz Zeltner's microfibres and the thin film Belcour and Barla's. A colour here is linear.</summary>
-public sealed class OpenPbrSurface
+/// coat GGX, the fuzz Zeltner's microfibres and the thin film Belcour and Barla's. A colour here is linear. In a file each input has its
+/// picture beside it, <c>"coat_weight_texture": { "picture": "uid://…", "channel": "alpha" }</c>.</summary>
+[AssetGroup]
+public sealed class OpenPbrSurface : IReadsOwnKeys
 {
+    private const string BaseSection = "Base", GlossSection = "Gloss", ThroughSection = "Through", UnderSection = "Under the skin", CoatSection = "Coat", FuzzSection = "Fuzz",
+        FilmSection = "Thin film", GeometrySection = "Geometry";
+
     /// <summary>How many inputs can have a picture.</summary>
     public const int MapCount = (int)OpenPbrInput.GeometryCoatTangent + 1;
 
     /// <summary>Times the base colour: the diffuse's albedo and the metal's reflectivity.</summary>
-    public float BaseWeight { get; set; } = 1;
+    [Category(BaseSection), Range(0, 1)] public float BaseWeight { get; set; } = 1;
     /// <summary>How rough the diffuse is: nought is Lambertian, more is flatter, as chalk and the moon are.</summary>
-    public float BaseDiffuseRoughness { get; set; }
+    [Category(BaseSection), Range(0, 1)] public float BaseDiffuseRoughness { get; set; }
     /// <summary>Times what the dielectric's Fresnel gives by its IOR, and the metal's reflectivity.</summary>
-    public float SpecularWeight { get; set; } = 1;
+    [Category(GlossSection), Range(0, 1)] public float SpecularWeight { get; set; } = 1;
     /// <summary>Tints what the dielectric mirrors, and the metal's edge.</summary>
-    public Vector3 SpecularColor { get; set; } = Vector3.One;
+    [Category(GlossSection), LinearColor] public Vector3 SpecularColor { get; set; } = Vector3.One;
     /// <summary>How much the gloss is drawn out along the tangent.</summary>
-    public float SpecularRoughnessAnisotropy { get; set; }
+    [Category(GlossSection), Range(0, 1)] public float SpecularRoughnessAnisotropy { get; set; }
 
     /// <summary>How much of the dielectric lets light through rather than scattering it.</summary>
-    public float TransmissionWeight { get; set; }
+    [Category(ThroughSection), Range(0, 1)] public float TransmissionWeight { get; set; }
     /// <summary>The colour light takes going through: at <see cref="TransmissionDepth"/> when it is more than nought,
     /// at the surface otherwise.</summary>
-    public Vector3 TransmissionColor { get; set; } = Vector3.One;
+    [Category(ThroughSection), LinearColor] public Vector3 TransmissionColor { get; set; } = Vector3.One;
     /// <summary>How deep, in metres, the transmission colour is reached.</summary>
-    public float TransmissionDepth { get; set; }
+    [Category(ThroughSection), Usual(0, 1, IsCurved = true), Unit("m")] public float TransmissionDepth { get; set; }
     /// <summary>The colour of what scatters inside the medium, at the transmission depth.</summary>
-    public Vector3 TransmissionScatter { get; set; }
-    public float TransmissionScatterAnisotropy { get; set; }
+    [Category(ThroughSection), LinearColor] public Vector3 TransmissionScatter { get; set; }
+    /// <summary>Whether light scattered inside goes on forward, one, or back, minus one.</summary>
+    [Category(ThroughSection), Range(-1, 1)] public float TransmissionScatterAnisotropy { get; set; }
     /// <summary>How much it splits light into colours going through, by its Abbe number.</summary>
-    public float TransmissionDispersionScale { get; set; }
-    public float TransmissionDispersionAbbeNumber { get; set; } = 20;
+    [Category(ThroughSection), Range(0, 1)] public float TransmissionDispersionScale { get; set; }
+    /// <summary>The less it is, the more colours: 20 for the strongest glass, 60 for window glass.</summary>
+    [Category(ThroughSection), Usual(9, 91)] public float TransmissionDispersionAbbeNumber { get; set; } = 20;
 
-    /// <summary>How much of the dielectric scatters light under its surface, and the colour that comes out.</summary>
-    public float SubsurfaceWeight { get; set; }
-    public Vector3 SubsurfaceColor { get; set; } = new(0.8f);
+    /// <summary>How much of the dielectric scatters light under its surface.</summary>
+    [Category(UnderSection), Range(0, 1)] public float SubsurfaceWeight { get; set; }
+    /// <summary>The colour of the light that comes out.</summary>
+    [Category(UnderSection), LinearColor] public Vector3 SubsurfaceColor { get; set; } = new(0.8f);
     /// <summary>How far light scatters under the surface, in metres, times <see cref="SubsurfaceRadiusScale"/> for
     /// red, green and blue.</summary>
-    public float SubsurfaceRadius { get; set; } = 0.001f;
-    public Vector3 SubsurfaceRadiusScale { get; set; } = new(1, 0.5f, 0.25f);
-    public float SubsurfaceScatterAnisotropy { get; set; }
+    [Category(UnderSection), Usual(0, 0.1, IsCurved = true), Unit("m")] public float SubsurfaceRadius { get; set; } = 0.001f;
+    /// <summary>How much further each of red, green and blue goes: red the furthest in skin.</summary>
+    [Category(UnderSection)] public Vector3 SubsurfaceRadiusScale { get; set; } = new(1, 0.5f, 0.25f);
+    /// <summary>Whether light under the surface goes on forward, one, or back, minus one.</summary>
+    [Category(UnderSection), Range(-1, 1)] public float SubsurfaceScatterAnisotropy { get; set; }
 
-    /// <summary>How much of the surface a clear coat covers, its colour (what passes through it straight on), its
-    /// roughness, anisotropy and IOR, and how much light bouncing inside it darkens what is under it.</summary>
-    public float CoatWeight { get; set; }
-    public Vector3 CoatColor { get; set; } = Vector3.One;
-    public float CoatRoughness { get; set; }
-    public float CoatRoughnessAnisotropy { get; set; }
-    public float CoatIor { get; set; } = 1.6f;
-    public float CoatDarkening { get; set; } = 1;
+    /// <summary>How much of the surface a clear coat covers.</summary>
+    [Category(CoatSection), Range(0, 1)] public float CoatWeight { get; set; }
+    /// <summary>What passes through the coat straight on.</summary>
+    [Category(CoatSection), LinearColor] public Vector3 CoatColor { get; set; } = Vector3.One;
+    /// <summary>How rough the coat is: nought is a mirror.</summary>
+    [Category(CoatSection), Range(0, 1)] public float CoatRoughness { get; set; }
+    /// <summary>How much the coat's gloss is drawn out along the tangent.</summary>
+    [Category(CoatSection), Range(0, 1)] public float CoatRoughnessAnisotropy { get; set; }
+    /// <summary>How much light bends going into the coat, and how much of it the coat mirrors.</summary>
+    [Category(CoatSection), Usual(1, 2.5)] public float CoatIor { get; set; } = 1.6f;
+    /// <summary>How much light bouncing inside the coat darkens what is under it.</summary>
+    [Category(CoatSection), Range(0, 1)] public float CoatDarkening { get; set; } = 1;
 
-    /// <summary>How much of the surface fine hairs cover (cloth, peach skin), the colour they throw back and their
-    /// roughness.</summary>
-    public float FuzzWeight { get; set; }
-    public Vector3 FuzzColor { get; set; } = Vector3.One;
-    public float FuzzRoughness { get; set; } = 0.5f;
+    /// <summary>How much of the surface fine hairs cover (cloth, peach skin).</summary>
+    [Category(FuzzSection), Range(0, 1)] public float FuzzWeight { get; set; }
+    /// <summary>The colour the hairs throw back.</summary>
+    [Category(FuzzSection), LinearColor] public Vector3 FuzzColor { get; set; } = Vector3.One;
+    /// <summary>How far the hairs' gloss spreads: nought only at the very edge.</summary>
+    [Category(FuzzSection), Range(0, 1)] public float FuzzRoughness { get; set; } = 0.5f;
 
-    /// <summary>How much of the surface a thin film covers (oil, soap, tempered steel), its thickness in micrometres
-    /// and its IOR.</summary>
-    public float ThinFilmWeight { get; set; }
-    public float ThinFilmThickness { get; set; } = 0.5f;
-    public float ThinFilmIor { get; set; } = 1.4f;
+    /// <summary>How much of the surface a thin film covers (oil, soap, tempered steel).</summary>
+    [Category(FilmSection), Range(0, 1)] public float ThinFilmWeight { get; set; }
+    /// <summary>How thick the film is, which says its colours.</summary>
+    [Category(FilmSection), Usual(0, 1.2), Unit("µm")] public float ThinFilmThickness { get; set; } = 0.5f;
+    /// <summary>How much light bends going into the film.</summary>
+    [Category(FilmSection), Usual(1, 2.5)] public float ThinFilmIor { get; set; } = 1.4f;
 
     /// <summary>A sheet with no inside: both its sides look alike, and what it lets through does not bend.</summary>
-    public bool GeometryThinWalled { get; set; }
+    [Category(GeometrySection)] public bool GeometryThinWalled { get; set; }
     /// <summary>How far, in radians, the way anisotropy goes is turned from the surface's tangent.</summary>
-    public float GeometryTangentRotation { get; set; }
+    [Category(GeometrySection), Usual(0, Math.PI), Unit("°")] public float GeometryTangentRotation { get; set; }
 
     /// <summary>The picture each input is times, by <see cref="OpenPbrInput"/>; none where it has none.</summary>
     public OpenPbrMap[] Maps { get; } = new OpenPbrMap[MapCount];
+
+    /// <summary>What a file says of a picture beside its name.</summary>
+    private const string ChannelKey = "channel", PictureKey = "picture";
+
+    /// <summary>The keys of the pictures, in the order of <see cref="OpenPbrInput"/>.</summary>
+    private static readonly AssetField[] MapFields = [.. Enum.GetValues<OpenPbrInput>().Select(FieldOf)];
+
+    private static AssetField FieldOf(OpenPbrInput input)
+    {
+        var name = input.ToString();
+        var use = input >= OpenPbrInput.GeometryCoatNormal ? PictureUse.Normal : input >= OpenPbrInput.SpecularColor ? PictureUse.Colour : PictureUse.Data;
+        var field = new AssetField(JsonNamingPolicy.SnakeCaseLower.ConvertName(name) + "_texture", name + "Picture", typeof(Handle<Picture>),
+            new FieldHints(WhatIs(input, name), new UsedAsAttribute(use), new CategoryAttribute(SectionOf(name))));
+        return use != PictureUse.Data ? field
+            : field with { Fields = [new(ChannelKey, name + "Channel", typeof(PictureChannel), new FieldHints("Which of the picture's channels the number is read from."))] };
+    }
+
+    private static string WhatIs(OpenPbrInput input, string name) => input switch
+    {
+        OpenPbrInput.GeometryCoatNormal => "How the coat leans at each place, its up in green: it is smooth without one, whatever is under it.",
+        OpenPbrInput.GeometryTangent => "Which way the gloss is drawn out at each place, in red and green.",
+        OpenPbrInput.GeometryCoatTangent => "Which way the coat's gloss is drawn out at each place, in red and green.",
+        _ => $"Times {JsonNamingPolicy.SnakeCaseLower.ConvertName(name)} across the surface.",
+    };
+
+    /// <summary>An input's section, by the word of the specification it begins with.</summary>
+    private static string SectionOf(string input) =>
+        input.StartsWith("Specular", StringComparison.Ordinal) ? GlossSection
+        : input.StartsWith("Transmission", StringComparison.Ordinal) ? ThroughSection
+        : input.StartsWith("Subsurface", StringComparison.Ordinal) ? UnderSection
+        : input.StartsWith("ThinFilm", StringComparison.Ordinal) ? FilmSection
+        : new[] { BaseSection, CoatSection, FuzzSection, GeometrySection }.First(section => input.StartsWith(section, StringComparison.Ordinal));
+
+    static IReadOnlyList<AssetField> IReadsOwnKeys.OwnFields => MapFields;
+
+    bool IReadsOwnKeys.TryRead(string key, JsonElement value, string path, AssetFieldsReader reader)
+    {
+        var input = Array.FindIndex(MapFields, field => field.Key == key);
+        if (input < 0) return false;
+        var channel = PictureChannel.Red;
+        if (!AssetFieldsReader.TrySplit(value, PictureKey, ChannelKey, out var picture, out var said) || MapFields[input].Fields.Count == 0 && said is not null) reader.PassedOver(path, value);
+        else
+        {
+            if (said is { } named && !(named.ValueKind == JsonValueKind.String && Enum.TryParse(named.GetString(), ignoreCase: true, out channel) && Enum.IsDefined(channel)))
+                reader.PassedOver($"{path}/{ChannelKey}", named);
+            reader.Take<Picture>(path, picture, made => Maps[input] = new OpenPbrMap(made, channel));
+        }
+        return true;
+    }
+
+    void IReadsOwnKeys.WriteOwn(Utf8JsonWriter writer)
+    {
+        foreach (var field in MapFields) writer.WriteNull(field.Key);
+    }
+
+    void IReadsOwnKeys.CopyOwn(object from) => ((OpenPbrSurface)from).Maps.CopyTo(Maps, 0);
 
     public OpenPbrMap this[OpenPbrInput input]
     {

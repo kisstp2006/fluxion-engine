@@ -140,6 +140,7 @@ internal static class DescribedCode
         Components(code);
         Connections(code);
         Imports(code);
+        Assets(code);
         EngineAgrees(code);
     }
 
@@ -273,6 +274,23 @@ internal static class DescribedCode
         var picture = code.Imports.Single(import => import.Kind == "picture");
         Program.Check(picture.Endings.Contains(".png") && picture.Fields.Single(field => field.Key == "filter") is { Shape: FieldShape.Choice, Default: "\"project\"", Choices: [_, { Name: "linear" }, _] }
                       && picture.Fields.Single(field => field.Key == "max_size") is { Shape: FieldShape.Whole, Default: "0" } most && Said(most).Contains("unit=px"), "the settings of a kind of files: " + picture);
+    }
+
+    /// <summary>The kinds of files classes describe: every key with a shape, its default and what the code says of it, groups inside groups.</summary>
+    private static void Assets(CodeDescription code)
+    {
+        var material = code.Assets.Single(asset => asset.Kind == "material3d");
+        FieldDescription Of(string key) => material.Fields.Single(field => field.Key == key);
+        Program.Check(material.Endings.SequenceEqual([".mat3d"]) && material.Type == "Fluxion.Renderer3D.Material" && material.Doc is { Length: > 0 }, "a kind of files, its class and what it is: " + material);
+        Program.Check(Of("roughness") is { Shape: FieldShape.Number, Default: "0.5" } roughness && Said(roughness).Contains("range.maximum=1"), "a number: " + Of("roughness"));
+        Program.Check(Of("albedo_texture") is { Shape: FieldShape.Asset, Of: "Fluxion.Renderer3D.Picture", Default: "null" }, "a picture: " + Of("albedo_texture"));
+        var toon = Of("toon");
+        Program.Check(toon is { Shape: FieldShape.Group, Fields.Count: > 10 } && toon.Fields.All(field => field.Default is not null), "a group of keys with their defaults: " + toon);
+        foreach (var (key, field) in code.Assets.SelectMany(asset => asset.Fields.SelectMany(field => Within(field, $"{asset.Kind}/{field.Key}"))))
+            Program.Check((field.Shape != FieldShape.Other || key == "material3d/shader_values") && field.Doc is { Length: > 0 }, $"{key} has a shape and a word on what it is: {field}");
+
+        static IEnumerable<(string Key, FieldDescription Field)> Within(FieldDescription field, string key) =>
+            field.Fields.SelectMany(inner => Within(inner, $"{key}/{inner.Key}")).Prepend((key, field));
     }
 
     /// <summary>Of every engine component: each struct's fields are the keys a scene has, and each choice is read as its

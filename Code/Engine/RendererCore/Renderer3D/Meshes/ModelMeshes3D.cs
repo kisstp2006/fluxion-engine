@@ -82,9 +82,10 @@ public static class ModelMeshes3D
     internal static void Shade(Material made, ModelMaterial read, ModelShading shading)
     {
         if (shading == ModelShading.Project) return;
-        made.Toon = shading == ModelShading.Toon ? made.Toon ?? ToonSurface.Of(made) : null;
-        made.Unlit = shading != ModelShading.Toon && (read.Pbr.Extensions & MaterialExtensions.Unlit) != 0;
-        if (shading == ModelShading.Openpbr) made.OpenPbr = OpenPbrSurface.Of(made);
+        if (shading == ModelShading.Toon) made.Toon ??= ToonSurface.Of(made);
+        else if ((read.Pbr.Extensions & MaterialExtensions.Unlit) != 0) made.Unlit = true;
+        else if (shading == ModelShading.Openpbr) made.OpenPbr = OpenPbrSurface.Of(made);
+        else made.Shading = Shading3D.Standard;
     }
 
     private static bool NeedsTangents(ImportedModel model, ModelMesh mesh, IReadOnlyList<MaterialFile?>? given)

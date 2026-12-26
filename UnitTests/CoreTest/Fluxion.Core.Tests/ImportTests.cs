@@ -111,7 +111,8 @@ internal static partial class Program
         Wrong("""{ "tile_size": 4, """, level => level.TileSize == 16, "passed over");
         Wrong("[]", level => level.TileSize == 16, "no JSON object");
         Wrong("", level => level.TileSize == 16, "passed over");
-        Wrong("""{ "base": "res://near.preset", "tile_size": 5 }""", level => level is { TileSize: 5, Loop: false }, "is no asset");
+        Wrong("""{ "base": "res://near.preset", "tile_size": 5 }""", level => level is { TileSize: 5, Loop: true }, "", warnings: 0);
+        Wrong("""{ "base": "res://nowhere.preset", "tile_size": 5 }""", level => level is { TileSize: 5, Loop: false }, "is not there");
         Wrong("""{ "base": 7, "tile_size": 5 }""", level => level is { TileSize: 5, Loop: false }, "is no asset");
         Wrong($$"""{ "base": "{{AssetId.Parse("uid://0190b8f0-0000-7000-8000-000000000001")}}", "tile_size": 5 }""", level => level.TileSize == 5, "is no asset");
 

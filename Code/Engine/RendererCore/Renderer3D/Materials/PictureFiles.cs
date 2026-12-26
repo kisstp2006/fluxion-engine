@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Collections.Concurrent;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
@@ -29,8 +28,17 @@ public readonly record struct PictureLimits(int MaxSize = 0, bool Uncompressed =
 /// BC5 for normal maps, as each one's <c>.import</c> says (<see cref="PictureImport"/>) and the project where that does not, and
 /// kept so on disk for the next run (<see cref="PictureCache"/>). One asked for by many at once - a hundred models of one
 /// room - is read once and shared for as long as anything holds it.</summary>
-public sealed class PictureFiles(GameFiles files, PictureLimits limits = default)
+public sealed class PictureFiles
 {
+    private readonly GameFiles _files;
+    private readonly SharedReads<(string Path, PictureUse Use, PictureFilter Filter), Picture> _read;
+
+    public PictureFiles(GameFiles files, PictureLimits limits = default)
+    {
+        (_files, Limits) = (files, limits);
+        _read = new(asked => Kept(files.ReadBytes(asked.Path), asked.Path, asked.Use, asked.Filter));
+    }
+
     /// <summary>What a picture read as something else than a colour is kept by, after its path.</summary>
     internal const char UseMark = '#';
     /// <summary>The texels a side of a compressed block, and the smallest side worth compressing.</summary>
@@ -42,44 +50,24 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
     /// <summary>How many texels across that array is by now (<see cref="SceneRenderer3D.PictureLayerSize"/>), asked on any thread.</summary>
     internal Func<int> LayerSide { get; set; } = static () => MaterialTable.DefaultLayerSide;
 
-    private readonly ConcurrentDictionary<(string Path, PictureUse Use, PictureFilter Filter), WeakReference<Lazy<Picture>>> _read = new();
 
     /// <summary>What the project says of every picture.</summary>
-    public PictureLimits Limits => limits;
+    public PictureLimits Limits { get; }
 
     /// <summary>The picture at <paramref name="path"/> read as <paramref name="use"/> says; throws for a file that is not
     /// there or cannot be decoded. <paramref name="filter"/> is what the material says, which goes before the picture's own
     /// <c>.import</c>.</summary>
-    public Picture Read(string path, PictureUse use, PictureFilter filter = PictureFilter.Project)
-    {
-        var key = (files.Assets.PathOf(path) ?? path, use, filter);
-        while (true)
-        {
-            var fresh = new Lazy<Picture>(() => Kept(files.ReadBytes(key.Item1), key.Item1, use, filter));
-            var held = _read.GetOrAdd(key, _ => new WeakReference<Lazy<Picture>>(fresh));
-            if (held.TryGetTarget(out var reading) || _read.TryUpdate(key, new WeakReference<Lazy<Picture>>(reading = fresh), held))
-            {
-                // The picture itself keeps what read it, so that the next to ask finds both or neither.
-                var picture = reading.Value;
-                picture.Reading = reading;
-                return picture;
-            }
-        }
-    }
+    public Picture Read(string path, PictureUse use, PictureFilter filter = PictureFilter.Project) => _read.Of((_files.Assets.PathOf(path) ?? path, use, filter));
 
     /// <summary>Forgets what was read of a file that changed: who asks next has it read again.</summary>
-    internal void Forget(string path)
-    {
-        foreach (var key in _read.Keys)
-            if (key.Path == path) _read.TryRemove(key, out _);
-    }
+    internal void Forget(string path) => _read.Forget(asked => asked.Path == path);
 
     /// <summary>A picture from a file's bytes, as this or an earlier run made it.</summary>
     private Picture Kept(byte[] bytes, string name, PictureUse use, PictureFilter filter)
     {
-        var import = ImportFile.Read<PictureImport>(files, name);
+        var import = ImportFile.Read<PictureImport>(_files, name);
         var sampling = SamplingOf(filter == PictureFilter.Project ? import.Filter : filter, import.Wrap);
-        var asked = limits.With(import.Compression, import.MaxSize);
+        var asked = Limits.With(import.Compression, import.MaxSize);
         var side = LayerSide();
         var made = PictureCache.Of(bytes, MadeAs(name, bytes, use, asked), asked.InMemory, () => Made(bytes, name, use, sampling, asked));
         return new Picture(made.Width, made.Height, made.Format, made.Kept)

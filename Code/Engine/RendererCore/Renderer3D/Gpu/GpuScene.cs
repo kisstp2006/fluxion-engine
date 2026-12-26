@@ -210,7 +210,7 @@ internal sealed class GpuScene : IDisposable
         _givenUp.Clear();
         FindDue(world.Entities, alpha);
         FindDueBent(deformations);
-        _pool.Leave(this);
+        FollowMaterials();
         foreach (var slot in _waiting) Due(slot);
         for (var at = 0; at < _due.Count; at++)
         {
@@ -234,7 +234,7 @@ internal sealed class GpuScene : IDisposable
             if (gpu.Layers == 0 || _slots[slot].Mesh < 0) continue;
             var moves = false;
             if (gpu.Material != GpuConstants.NoMaterial) moves = _materials.MovesCutOut((int)gpu.Material);
-            else foreach (var surface in _pool.Entries[_slots[slot].Mesh]!.Mesh.Surfaces) moves |= _materials.MovesCutOut(_materials.Resolve(surface.Material).Index);
+            else foreach (var material in _pool.Entries[_slots[slot].Mesh]!.Materials) moves |= _materials.MovesCutOut(material);
             if (moves) Restyle(slot);
         }
     }
@@ -295,6 +295,8 @@ internal sealed class GpuScene : IDisposable
         {
             MeshletRuns += (long)(entry?.Runs ?? 0) - (kept.Counted?.Runs ?? 0);
             Drawable += (entry?.Most ?? default) - (kept.Counted?.Most ?? default);
+            if (kept.Counted is { } before) before.Users--;
+            if (entry is not null) entry.Users++;
             kept.Counted = entry;
         }
         var full = entry is not null && (flags & (uint)InstanceFlags.FullCorners) != 0 ? entry.Most.Vertices : 0;
@@ -305,7 +307,11 @@ internal sealed class GpuScene : IDisposable
     /// <summary>Another world's instances from here on: every slot is laid out again.</summary>
     private void Enter(GameWorld world)
     {
-        for (var slot = 0; slot < Count; slot++) _slots[slot].Rooms?.GiveBack();
+        for (var slot = 0; slot < Count; slot++)
+        {
+            _slots[slot].Rooms?.GiveBack();
+            if (_slots[slot].Counted is { } counted) counted.Users--;
+        }
         Array.Clear(_slots, 0, Count);
         Array.Clear(_after);
         Array.Clear(_toon);
@@ -354,6 +360,24 @@ internal sealed class GpuScene : IDisposable
             for (var slot = 0; slot < Count; slot++) Due(slot);
         _lightmapsChanged = false;
         FindDueCharacters();
+    }
+
+    private readonly HashSet<int> _laidOut = [], _cut = [];
+
+    /// <summary>What is drawn with a material that is drawn otherwise since last frame is placed again, and what has its holes elsewhere casts its
+    /// shadow again.</summary>
+    private void FollowMaterials()
+    {
+        _materials.FindChangedLayouts(_laidOut, _cut);
+        _pool.Leave(this, _materials, _laidOut);
+        if (_laidOut.Count + _cut.Count == 0) return;
+        for (var slot = 0; slot < Count; slot++)
+        {
+            if (_slots[slot].Mesh < 0) continue;
+            var own = Instances[slot].Material;
+            if (own != GpuConstants.NoMaterial && _laidOut.Contains((int)own)) Due(slot);
+            if (own != GpuConstants.NoMaterial ? _cut.Contains((int)own) : Array.Exists(_pool.Entries[_slots[slot].Mesh]!.Materials, _cut.Contains)) Restyle(slot);
+        }
     }
 
     /// <summary>What was first bent since last frame, or no longer is: it may have stood still all along.</summary>
@@ -452,7 +476,9 @@ internal sealed class GpuScene : IDisposable
             Hide(slot, waiting: mesh is null && !instance.Mesh.IsNone);
             return;
         }
-        if (!_pool.Holds(mesh))
+        var drawnWith = MaterialOf(look);
+        var worn = drawnWith == GpuConstants.NoMaterial ? null : _materials.At((int)drawnWith);
+        if (_pool.Find(mesh, worn) is not { } entry)
         {
             if (SpreadsNewMeshes && _newVertices >= NewVerticesAFrame)
             {
@@ -460,10 +486,10 @@ internal sealed class GpuScene : IDisposable
                 return;
             }
             _newVertices += mesh.VertexCount;
+            entry = _pool.Add(mesh, _materials, worn);
         }
         // Until its material is loaded it shows the default one, and is looked at again.
         Wait(slot, !look.IsNone && _resources.Get(look) is null);
-        var entry = _pool.Add(mesh, _materials);
         _after.Set(slot, entry.After.Length != 0);
         _toon.Set(slot, entry.Toon.Length != 0);
         var character = entry.Toon.Length != 0 && CharacterOf is { } characterOf ? characterOf(_world!, entity) << CharacterShift : 0;
@@ -471,9 +497,12 @@ internal sealed class GpuScene : IDisposable
         var bent = entry.Bendable && deformations?.Find(entity) is not null;
         var moved = kept.Mesh != entry.Index || matrix != kept.World || bent != kept.Bent;
         var previous = kept.Mesh < 0 ? matrix : kept.World;
+        InstanceFlags styled = 0;
+        if (worn is { AlphaMode: AlphaMode3D.Mask }) styled |= InstanceFlags.Masked;
+        if (worn is { DoubleSided: true }) styled |= InstanceFlags.DoubleSided;
         var casts = (instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0) | (instance.GiMode == GiMode3D.Off ? (uint)InstanceFlags.NoGi : 0);
-        if (!moved && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == MaterialOf(look)
-            && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi)) == casts && (gpu.Flags & CharacterMask) == character
+        if (!moved && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == drawnWith
+            && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi | InstanceFlags.Masked | InstanceFlags.DoubleSided)) == (casts | (uint)styled) && (gpu.Flags & CharacterMask) == character
             && kept.LightmapRevision == _lightmapRevision) return;
         if (moved)
         {
@@ -486,15 +515,10 @@ internal sealed class GpuScene : IDisposable
         Rows(matrix, out gpu.WorldX, out gpu.WorldY, out gpu.WorldZ);
         if (moved) Rows(previous, out gpu.PreviousX, out gpu.PreviousY, out gpu.PreviousZ);
         var (scale, flags) = Shape(matrix);
+        flags |= styled;
         if (moved && previous != matrix) flags |= InstanceFlags.Moves;
         gpu.Mesh = (uint)entry.Index;
-        gpu.Material = MaterialOf(look);
-        if (gpu.Material != GpuConstants.NoMaterial)
-        {
-            var material = _materials.At((int)gpu.Material);
-            if (material.AlphaMode == AlphaMode3D.Mask) flags |= InstanceFlags.Masked;
-            if (material.DoubleSided) flags |= InstanceFlags.DoubleSided;
-        }
+        gpu.Material = drawnWith;
         if (instance.CastShadow) flags |= InstanceFlags.CastsShadow;
         if (instance.GiMode == GiMode3D.Off) flags |= InstanceFlags.NoGi;
         gpu.Scale = scale;
