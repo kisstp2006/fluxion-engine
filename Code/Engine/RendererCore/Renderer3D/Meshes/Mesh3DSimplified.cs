@@ -45,7 +45,7 @@ public sealed partial class Mesh3D
         for (var surface = 0; surface < ends.Length; surface++)
         {
             var first = surface == 0 ? 0 : leftEnds[surface - 1];
-            surfaces[surface] = new MeshSurface3D(first, leftEnds[surface] - first, Surfaces[surface].Material);
+            surfaces[surface] = Surfaces[surface] with { FirstIndex = first, IndexCount = leftEnds[surface] - first };
         }
         return new Mesh3D(Kept(Positions), Kept(Normals), Kept(Uvs), left, surfaces)
         {

@@ -85,24 +85,41 @@ internal sealed class DistanceFields3D : IDisposable
     private readonly FieldAtlases3D _atlases;
     private readonly BufferCopy3D _bufferCopy;
     private readonly Sampler _linear;
-    private readonly ConcurrentQueue<(GeometryPool.Entry Of, MeshDistanceField3D? Field)> _made = new();
-    /// <summary>By their places in the pool, the meshes a field was started for, the fields made, and the box of the
-    /// atlases each took.</summary>
+    /// <summary>A mesh's field in the atlases: one for all the ways the pool has the mesh laid out that show the same sides of it, as only that and the
+    /// mesh make it.</summary>
+    private sealed class Shared(Mesh3D mesh, bool[] twoSided, int number)
+    {
+        public Mesh3D Mesh => mesh;
+        public bool[] TwoSided => twoSided;
+        /// <summary>Which of all that were started it is.</summary>
+        public int Number => number;
+        /// <summary>The places in the pool it is for.</summary>
+        public List<int> Places { get; } = [];
+        public AtlasBox? Box;
+        /// <summary>Once it is whole in the atlases.</summary>
+        public MeshDistanceField3D? Field;
+    }
+
+    private readonly ConcurrentQueue<(Shared Of, MeshDistanceField3D? Field)> _made = new();
+    private readonly Dictionary<Mesh3D, List<Shared>> _shared = [];
+    /// <summary>By their places in the pool, the meshes a field was started for, which that is, and the field from the frame on it is there for them.</summary>
     private readonly List<GeometryPool.Entry?> _fieldOf = [];
+    private readonly List<Shared?> _sharedOf = [];
     private readonly List<MeshDistanceField3D?> _fields = [];
-    private readonly List<AtlasBox?> _boxes = [];
+    /// <summary>The places that came to a field already there: they have it from the next frame on, as others do that wait for theirs.</summary>
+    private readonly List<int> _joining = [];
     /// <summary>Where each mesh's surfaces' materials are in <see cref="Materials"/>, and how many.</summary>
     private readonly List<(int At, int Count)> _materials = [];
     private readonly SkylinePacker3D _packer = new(FieldAtlases3D.Side, FieldAtlases3D.Side);
-    private int _considered = -1, _pending;
+    private int _considered = -1, _pending, _started;
     /// <summary>Whether the atlases were made again since the last <see cref="Update"/>.</summary>
     private bool _remadeBetween;
     /// <summary>The fields made that the atlases have no room for yet: they wait for the deeper ones, as others do for their turn.</summary>
-    private readonly Queue<(GeometryPool.Entry Of, MeshDistanceField3D Field)> _withoutRoom = new();
+    private readonly Queue<(Shared Of, MeshDistanceField3D Field)> _withoutRoom = new();
     /// <summary>How many of those are to be tried again, as the atlases were made deeper since.</summary>
     private int _triedAgain;
     /// <summary>The field being written, its box and how many of its slices are in; the mesh has it once all are.</summary>
-    private (GeometryPool.Entry Of, MeshDistanceField3D Field, AtlasBox Box, int Slices)? _writing;
+    private (Shared Of, MeshDistanceField3D Field, AtlasBox Box, int Slices)? _writing;
     private bool _warnedFull;
 
     // What each slot was composed as: its rows, mesh and material, whether it took part, and its box in the world.
@@ -203,7 +220,7 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>What glows of the instances in the field.</summary>
     public Glows3D Glows { get; }
     /// <summary>Mesh fields still being made on the CPU.</summary>
-    public int Pending => _pending;
+    public int Pending => _pending + _joining.Count;
     /// <summary>How many meshes' fields are not made yet: the rest of the pending ones only wait for the next frame.</summary>
     internal int BeingMade => _pending - _made.Count - _withoutRoom.Count - (_writing is null ? 0 : 1);
     /// <summary>Bricks composed this frame, and those still waiting.</summary>
@@ -244,7 +261,7 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>Whether the instance in <paramref name="slot"/> is in the field; and the place in the material table of a
     /// surface's own material, of a mesh by its place in the pool.</summary>
     internal bool Takes(int slot) => _keptIn[slot];
-    internal int MaterialOf(int mesh, int surface) => _fields[mesh]!.SurfaceMaterials[surface];
+    internal int MaterialOf(int mesh, int surface) => _fieldOf[mesh]!.Materials[surface];
     internal (Vector3 Low, Vector3 High) KeptBox(int slot) => (_keptLow[slot], _keptHigh[slot]);
     /// <summary>One over the mesh atlases' width, height and depth.</summary>
     public Vector4 AtlasScale => new(1f / FieldAtlases3D.Side, 1f / FieldAtlases3D.Side, 1f / _atlases.Depth, 0);
@@ -277,6 +294,9 @@ internal sealed class DistanceFields3D : IDisposable
         // In this order a new mesh in the place of one that left is without a field for a frame, and so is composed anew.
         var remade = PutMadeFields(pool, Stopwatch.GetTimestamp() + PuttingTicks) | _remadeBetween;
         _remadeBetween = false;
+        foreach (var at in _joining)
+            if (_sharedOf[at]?.Field is not null && _fields[at] is null) Have(at);
+        _joining.Clear();
         StartFields(pool, materials);
         var everything = scene.Layout != _layout || MathF.Abs(firstVoxel - _firstVoxel) > Least.Length;
         if (everything) (_layout, _firstVoxel, _placed) = (scene.Layout, firstVoxel, false);
@@ -302,7 +322,31 @@ internal sealed class DistanceFields3D : IDisposable
     {
         _remadeBetween |= PutMadeFields(pool, until);
         StartFields(pool, materials);
-        return _pending;
+        return Pending;
+    }
+
+    /// <summary>From here on the mesh at a place in the pool has its field, which is whole in the atlases.</summary>
+    private void Have(int at)
+    {
+        var shared = _sharedOf[at]!;
+        _fields[at] = shared.Field;
+        _fieldsRevision++;
+        Describe(at, shared.Field!, shared.Box!.Value);
+    }
+
+    /// <summary>The mesh at a place in the pool left, and with the last of its layouts its field.</summary>
+    private void Leave(Shared shared, int at)
+    {
+        shared.Places.Remove(at);
+        if (shared.Places.Count > 0) return;
+        if (shared.Box is { } box) _packer.GiveBack(box);
+        Forget(shared);
+    }
+
+    /// <summary>No other layout of the mesh joins a field from here on.</summary>
+    private void Forget(Shared shared)
+    {
+        if (_shared.TryGetValue(shared.Mesh, out var others) && others.Remove(shared) && others.Count == 0) _shared.Remove(shared.Mesh);
     }
 
     private void StartFields(GeometryPool pool, MaterialTable materials)
@@ -314,38 +358,44 @@ internal sealed class DistanceFields3D : IDisposable
             if (at == _fields.Count)
             {
                 _fieldOf.Add(null);
+                _sharedOf.Add(null);
                 _fields.Add(null);
-                _boxes.Add(null);
                 _materials.Add((0, 0));
                 MeshFields.Add(new GpuMeshField());
             }
             var entry = pool.Entries[at];
             if (_fieldOf[at] == entry) continue;
-            if (_boxes[at] is { } box) _packer.GiveBack(box);
+            if (_sharedOf[at] is { } before) Leave(before, at);
             if (_fields[at] is not null) _fieldsRevision++;
             if (_materials[at].Count > 0) Materials.GiveBack(_materials[at].At, _materials[at].Count);
-            (_fieldOf[at], _fields[at], _boxes[at], _materials[at]) = (entry, null, null, (0, 0));
+            (_fieldOf[at], _sharedOf[at], _fields[at], _materials[at]) = (entry, null, null, (0, 0));
             if (entry is null || entry.Bendable) continue;
             var mesh = entry.Mesh;
-            var surfaceMaterials = new int[mesh.Surfaces.Length];
-            var surfaceTwoSided = new bool[mesh.Surfaces.Length];
-            for (var surface = 0; surface < surfaceMaterials.Length; surface++)
+            var twoSided = new bool[mesh.Surfaces.Length];
+            for (var surface = 0; surface < twoSided.Length; surface++)
+                twoSided[surface] = (entry.Materials.Length > 0 ? materials.At(entry.Materials[surface]) : materials.Resolve(mesh.Surfaces[surface].Material).Material).ShowsBack;
+            if (!_shared.TryGetValue(mesh, out var ofMesh)) _shared[mesh] = ofMesh = [];
+            if (ofMesh.Find(one => one.TwoSided.AsSpan().SequenceEqual(twoSided)) is { } there)
             {
-                var (index, material) = materials.Resolve(mesh.Surfaces[surface].Material);
-                (surfaceMaterials[surface], surfaceTwoSided[surface]) = (index, material.ShowsBack);
+                there.Places.Add(at);
+                _sharedOf[at] = there;
+                if (there.Field is not null) _joining.Add(at);
+                continue;
             }
+            var shared = _sharedOf[at] = new Shared(mesh, twoSided, _started++);
+            shared.Places.Add(at);
+            ofMesh.Add(shared);
             _pending++;
             BackgroundWork.Run(() =>
             {
                 MeshDistanceField3D? field = null;
                 try
                 {
-                    field = MeshFieldCache.FieldOf(mesh, surfaceTwoSided);
-                    if (field is not null) field.SurfaceMaterials = surfaceMaterials;
+                    field = MeshFieldCache.FieldOf(mesh, twoSided);
                 }
                 finally
                 {
-                    _made.Enqueue((entry, field));
+                    _made.Enqueue((shared, field));
                 }
             });
         }
@@ -370,9 +420,9 @@ internal sealed class DistanceFields3D : IDisposable
         if (HoldMade) return false;
         if (SceneRenderer3D.Repeatable && !_made.IsEmpty)
         {
-            // Threads end in any order, and a field's place in the atlas is the order it came in: all together, by their meshes.
+            // Threads end in any order, and a field's place in the atlas is the order it came in: all together, as they were started.
             if (_made.Count < _pending) return false;
-            var inOrder = _made.OrderBy(made => made.Of.Index).ToArray();
+            var inOrder = _made.OrderBy(made => made.Of.Number).ToArray();
             _made.Clear();
             foreach (var made in inOrder) _made.Enqueue(made);
         }
@@ -384,17 +434,18 @@ internal sealed class DistanceFields3D : IDisposable
         {
             if (_writing is null)
             {
-                (GeometryPool.Entry Of, MeshDistanceField3D? Field) made;
+                (Shared Of, MeshDistanceField3D? Field) made;
                 if (_triedAgain > 0)
                 {
                     _triedAgain--;
                     made = _withoutRoom.Dequeue();
                 }
                 else if (!_made.TryDequeue(out made)) break;
-                // The mesh may have left while its field was made.
-                if (made.Field is not { } field || _fieldOf[made.Of.Index] != made.Of || pool.Entries[made.Of.Index] != made.Of)
+                // The mesh may have left while its field was made. One that comes again starts another.
+                if (made.Field is not { } field || !made.Of.Places.Exists(at => pool.Entries[at] == _fieldOf[at]))
                 {
                     _pending--;
+                    Forget(made.Of);
                     continue;
                 }
                 if (Allot(made.Of, field)) continue;
@@ -411,7 +462,7 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>A place in the atlases for the field of mesh <paramref name="of"/>, to be written there, after which the atlases alone
     /// hold it. Where it does not fit the atlases are to be made deeper and it waits for them; when they are as deep as they go it is
     /// made coarser until it fits, and left out only where it cannot be. True when it is to be written.</summary>
-    private bool Allot(GeometryPool.Entry of, MeshDistanceField3D field)
+    private bool Allot(Shared of, MeshDistanceField3D field)
     {
         AskedVoxels += Voxels(field);
         AtlasBox box;
@@ -438,7 +489,7 @@ internal sealed class DistanceFields3D : IDisposable
             HalvedCount++;
             field = coarser;
         }
-        _boxes[of.Index] = box;
+        of.Box = box;
         _writing = (of, field, box, 0);
         return true;
     }
@@ -450,8 +501,7 @@ internal sealed class DistanceFields3D : IDisposable
     private bool WriteSlab(ref double left)
     {
         var (of, field, box, written) = _writing!.Value;
-        var mesh = of.Index;
-        if (_fieldOf[mesh] != of)
+        if (of.Places.Count == 0)
         {
             _writing = null;
             return true;
@@ -465,20 +515,20 @@ internal sealed class DistanceFields3D : IDisposable
         _writing = (of, field, box, written);
         if (written < field.Depth) return false;
         _writing = null;
-        _fields[mesh] = field;
-        _fieldsRevision++;
-        Describe(mesh, field, box);
+        of.Field = field;
+        PlacedVoxels += Voxels(field);
+        foreach (var at in of.Places) Have(at);
         field.LetGo();
         return true;
     }
 
-    /// <summary>A field whole in the atlases, for the shaders to find.</summary>
+    /// <summary>A field whole in the atlases, for the shaders to find. What is drawn with one material over all of the mesh has that said by the instance.</summary>
     private void Describe(int mesh, MeshDistanceField3D field, in AtlasBox place)
     {
-        PlacedVoxels += Voxels(field);
-        var count = Math.Min(field.SurfaceMaterials.Length, MeshDistanceField3D.MostSurfaces);
-        var first = Materials.Reserve(count);
-        for (var surface = 0; surface < count; surface++) Materials[first + surface] = (uint)field.SurfaceMaterials[surface];
+        var surfaceMaterials = _fieldOf[mesh]!.Materials;
+        var count = Math.Min(surfaceMaterials.Length, MeshDistanceField3D.MostSurfaces);
+        var first = count > 0 ? Materials.Reserve(count) : 0;
+        for (var surface = 0; surface < count; surface++) Materials[first + surface] = (uint)surfaceMaterials[surface];
         _materials[mesh] = (first, count);
         MeshFields.Set(mesh, new GpuMeshField
         {

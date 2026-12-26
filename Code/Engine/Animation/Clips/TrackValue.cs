@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.World;
+
 namespace Fluxion.Animation.Clips;
 
 /// <summary>What a key's value is.</summary>
@@ -104,32 +106,13 @@ public readonly struct TrackValue : IEquatable<TrackValue>
 /// hold one as plain data. Numbers are never reused; nought is no name.</summary>
 public static class AnimationNames
 {
-    private static readonly Lock Guard = new();
-    private static readonly Dictionary<string, int> Numbers = new(StringComparer.Ordinal) { [""] = 0 };
-    private static string[] _texts = new string[64];
-    private static int _count = 1;
-
-    static AnimationNames() => _texts[0] = "";
+    private static readonly KeptNames Kept = new();
 
     /// <summary>The number <paramref name="name"/> is kept by, kept now if it was not.</summary>
-    public static int Intern(string name)
-    {
-        lock (Guard)
-        {
-            if (Numbers.TryGetValue(name, out var known)) return known;
-            if (_count == _texts.Length) Array.Resize(ref _texts, _count * 2);
-            _texts[_count] = name;
-            Numbers[name] = _count;
-            return _count++;
-        }
-    }
+    public static int Intern(string name) => Kept.NumberOf(name);
 
     /// <summary>The name kept by <paramref name="number"/>; empty for none, or one never given.</summary>
-    public static string TextOf(int number)
-    {
-        var texts = Volatile.Read(ref _texts);
-        return (uint)number < (uint)texts.Length ? texts[number] ?? "" : "";
-    }
+    public static string TextOf(int number) => Kept.TextOf(number);
 }
 
 /// <summary>Rotations as four numbers, turned between the way the math core does: along the shorter arc.</summary>

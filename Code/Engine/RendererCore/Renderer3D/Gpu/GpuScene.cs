@@ -94,6 +94,9 @@ internal sealed class GpuScene : IDisposable
     private TransformChanges3D? _moves;
     private readonly ComponentChanges<MeshInstance3D> _meshes = new();
     private readonly ComponentChanges<Material3D> _materialsOf = new();
+    private readonly ComponentChanges<SurfaceMaterials3D> _dressOf = new();
+    /// <summary>The materials of the surfaces of the mesh being placed.</summary>
+    private int[] _dress = [];
     /// <summary>The slots to place this frame, and those waiting for a mesh or a material that is still loading.</summary>
     private readonly List<int> _due = [], _waiting = [];
     /// <summary>The slots nothing is in, and those given up this frame: free from the next, so that what follows the slots
@@ -206,6 +209,9 @@ internal sealed class GpuScene : IDisposable
     internal Matrix4x4 WorldAt(int slot) => _slots[slot].World;
     /// <summary>The mesh a slot draws; null while it has none.</summary>
     internal Mesh3D? MeshOf(int slot) => _slots[slot].Mesh < 0 ? null : _pool.Entries[_slots[slot].Mesh]!.Mesh;
+    /// <summary>The place of the material a surface of a slot's mesh is drawn with.</summary>
+    internal uint MaterialAt(int slot, int surface) =>
+        Instances[slot].Material is not GpuConstants.NoMaterial and var worn ? worn : (uint)_pool.Entries[_slots[slot].Mesh]!.Materials[surface];
     /// <summary>Whether anything of it is another than last frame: an instance came, went, moved, took another shape or looks otherwise.</summary>
     internal bool ChangedThisFrame => Written > 0 || RestyledThisFrame.Count > 0 || BendsThisFrame || Corners.ChangedThisFrame;
     /// <summary>Whether an instance was bent this frame.</summary>
@@ -320,7 +326,7 @@ internal sealed class GpuScene : IDisposable
         {
             MeshletRuns += (long)(entry?.Runs ?? 0) - (kept.Counted?.Runs ?? 0);
             Drawable += (entry?.Most ?? default) - (kept.Counted?.Most ?? default);
-            if (kept.Counted is { } before) before.Users--;
+            if (kept.Counted is { } before) _pool.Drop(before);
             if (entry is not null) entry.Users++;
             kept.Counted = entry;
         }
@@ -335,7 +341,7 @@ internal sealed class GpuScene : IDisposable
         for (var slot = 0; slot < Count; slot++)
         {
             _slots[slot].Rooms?.GiveBack();
-            if (_slots[slot].Counted is { } counted) counted.Users--;
+            if (_slots[slot].Counted is { } counted) _pool.Drop(counted);
         }
         Array.Clear(_slots, 0, Count);
         Array.Clear(_after);
@@ -365,6 +371,7 @@ internal sealed class GpuScene : IDisposable
         _meshes.Follow(entities);
         WorkInTurns.MayPause();
         _materialsOf.Follow(entities);
+        _dressOf.Follow(entities);
         WorkInTurns.MayPause();
         foreach (var gone in _meshes.Gone) GiveUp(gone);
         foreach (var gone in _moves.Gone) GiveUp(gone);
@@ -381,6 +388,8 @@ internal sealed class GpuScene : IDisposable
         }
         foreach (var entity in _materialsOf.Changed) Due(SlotOf(entity));
         foreach (var entity in _materialsOf.Gone) Due(SlotOf(entity));
+        foreach (var entity in _dressOf.Changed) Due(SlotOf(entity));
+        foreach (var entity in _dressOf.Gone) Due(SlotOf(entity));
         foreach (var entity in _looksChanged) Due(SlotOf(entity));
         _looksChanged.Clear();
         if (_lightmapsChanged)
@@ -488,16 +497,45 @@ internal sealed class GpuScene : IDisposable
         ref var instance = ref entities.Find<MeshInstance3D>(entity);
         if (Unsafe.IsNullRef(ref local) || Unsafe.IsNullRef(ref instance)) return;
         ref var look = ref entities.Find<Material3D>(entity);
-        Place(slot, local, instance, Unsafe.IsNullRef(ref look) ? default : look.Material, transforms, alpha, deformations);
+        Place(slot, local, instance, Unsafe.IsNullRef(ref look) ? default : look.Material, ref entities.Find<SurfaceMaterials3D>(entity), transforms, alpha, deformations);
+    }
+
+    /// <summary>The place of the material of each surface of a mesh where single ones are given another than the rest, all of them once they have loaded:
+    /// <paramref name="given"/>'s, and else the one over the whole mesh or its own. Empty where one is over all of them, which <paramref name="over"/> then
+    /// is, or none.</summary>
+    private ReadOnlySpan<int> Dress(Mesh3D mesh, in SurfaceMaterials3D given, ref uint over, out bool waits)
+    {
+        var surfaces = mesh.Surfaces;
+        if (_dress.Length < surfaces.Length) _dress = new int[surfaces.Length];
+        waits = false;
+        var (isDressed, isOne) = (false, true);
+        for (var surface = 0; surface < surfaces.Length; surface++)
+        {
+            var named = given.Of(mesh.NameOf(surface));
+            waits |= !named.IsNone && _resources.StateOf(named) == ResourceState.Loading;
+            if (named.IsNone || _resources.Get(named) is null) _dress[surface] = over == GpuConstants.NoMaterial ? _materials.Resolve(surfaces[surface].Material).Index : (int)over;
+            else (_dress[surface], isDressed) = (_materials.Resolve(named).Index, true);
+            isOne &= _dress[surface] == _dress[0];
+        }
+        if (waits || !isDressed) return default;
+        if (!isOne)
+        {
+            over = GpuConstants.NoMaterial;
+            return _dress.AsSpan(0, surfaces.Length);
+        }
+        over = (uint)_dress[0];
+        return default;
     }
 
     /// <summary>Writes a slot's instance where it is, or leaves it unseen while its mesh is not ready.</summary>
-    private void Place(int slot, in Transform3D local, in MeshInstance3D instance, Handle<Material> look, Transforms3D transforms, float alpha,
-                       Deformations3D? deformations)
+    /// <param name="surfaces">The materials given to single surfaces; a null reference where there are none.</param>
+    private void Place(int slot, in Transform3D local, in MeshInstance3D instance, Handle<Material> look, ref SurfaceMaterials3D surfaces, Transforms3D transforms,
+                       float alpha, Deformations3D? deformations)
     {
         ref var kept = ref _slots[slot];
         var entity = kept.Entity;
-        if (_looks.Count > 0 && _looks.TryGetValue(entity, out var given)) look = given;
+        var isGiven = false;
+        if (_looks.Count > 0 && _looks.TryGetValue(entity, out var given)) (look, isGiven) = (given, true);
         ref var gpu = ref Instances[slot];
         var mesh = instance.Mesh.IsNone ? null : _resources.Get(instance.Mesh);
         if (mesh is null || !transforms.TryResolve(entity, local, alpha, out var placed))
@@ -506,8 +544,10 @@ internal sealed class GpuScene : IDisposable
             return;
         }
         var drawnWith = MaterialOf(look);
+        var waits = false;
+        var dress = isGiven || Unsafe.IsNullRef(ref surfaces) ? default : Dress(mesh, surfaces, ref drawnWith, out waits);
         var worn = drawnWith == GpuConstants.NoMaterial ? null : _materials.At((int)drawnWith);
-        if (_pool.Find(mesh, _materials, worn) is not { } entry)
+        if (_pool.Find(mesh, _materials, worn, dress) is not { } entry)
         {
             if (SpreadsNewMeshes && _newVertices >= NewVerticesAFrame)
             {
@@ -515,10 +555,10 @@ internal sealed class GpuScene : IDisposable
                 return;
             }
             _newVertices += mesh.VertexCount;
-            entry = _pool.Add(mesh, _materials, worn);
+            entry = _pool.Add(mesh, _materials, worn, dress);
         }
         // Until its material is loaded it shows the default one, and is looked at again.
-        Wait(slot, !look.IsNone && _resources.Get(look) is null);
+        Wait(slot, waits || !look.IsNone && _resources.Get(look) is null);
         _after.Set(slot, entry.After.Length != 0);
         _toon.Set(slot, entry.Toon.Length != 0);
         var character = entry.Toon.Length != 0 && CharacterOf is { } characterOf ? characterOf(_world!, entity) << CharacterShift : 0;
@@ -697,14 +737,15 @@ internal sealed class GpuScene : IDisposable
     }
 
     /// <summary>No slot draws or bends a mesh that leaves the pool any more.</summary>
-    internal void Forget(GeometryPool.Entry entry)
+    internal void Forget(List<GeometryPool.Entry> entries)
     {
-        for (var slot = 0; slot < Count; slot++)
-        {
-            if (_slots[slot].BentMesh == entry) StopBending(slot);
-            if (_slots[slot].Mesh == entry.Index) Hide(slot, waiting: true);
-        }
-        Corners.Forget(entry);
+        if (entries.Exists(entry => entry.Users > 0 || entry.Bendable))
+            for (var slot = 0; slot < Count; slot++)
+            {
+                if (_slots[slot].BentMesh is { IsLeaving: true }) StopBending(slot);
+                if (_slots[slot].Mesh >= 0 && _pool.Entries[_slots[slot].Mesh]!.IsLeaving) Hide(slot, waiting: true);
+            }
+        foreach (var entry in entries) Corners.Forget(entry);
     }
 
     /// <summary>A bent instance's own room: two copies of its vertices, its bones, its weights and its meshlets' bounds.</summary>

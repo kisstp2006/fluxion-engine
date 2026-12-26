@@ -96,7 +96,7 @@ internal sealed class RayScene3D(Device device) : IDisposable
                 X = new(toWorld.M11, toWorld.M21, toWorld.M31, toWorld.M41), Y = new(toWorld.M12, toWorld.M22, toWorld.M32, toWorld.M42),
                 Z = new(toWorld.M13, toWorld.M23, toWorld.M33, toWorld.M43), FirstSurface = (uint)_surfaces.Count, FirstVertex = (uint)shape.FirstVertex,
             };
-            var flags = AddSurfaces(mesh, shape, scene.Instances[slot].Material, materials);
+            var flags = AddSurfaces(mesh, shape, scene, slot, materials);
             _records.Add(new RayInstance { X = instance.X, Y = instance.Y, Z = instance.Z, Number = (uint)_instances.Add(instance), Mask = Everything, Flags = flags });
             _shapeOf.Add(shape);
         }
@@ -114,13 +114,14 @@ internal sealed class RayScene3D(Device device) : IDisposable
 
     /// <summary>Adds an instance's surfaces, and says how the card treats its triangles: it asks the shader of each it meets
     /// only where one may let a ray by, or where some of them are seen from behind and others are not.</summary>
-    private RayInstanceFlags AddSurfaces(Mesh3D mesh, Shape shape, uint material, MaterialTable materials)
+    private RayInstanceFlags AddSurfaces(Mesh3D mesh, Shape shape, GpuScene scene, int slot, MaterialTable materials)
     {
         var (asks, oneSided, twoSided) = (false, false, false);
-        foreach (var surface in mesh.Surfaces)
+        for (var at = 0; at < mesh.Surfaces.Length; at++)
         {
+            var surface = mesh.Surfaces[at];
             if (!HasTriangles(surface)) continue;
-            var number = material != GpuConstants.NoMaterial ? material : (uint)materials.Resolve(surface.Material).Index;
+            var number = scene.MaterialAt(slot, at);
             var drawn = materials.At((int)number);
             asks |= drawn.AlphaMode != AlphaMode3D.Opaque;
             // An eye's ray goes on past a front that is not drawn.

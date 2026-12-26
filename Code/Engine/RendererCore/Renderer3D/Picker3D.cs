@@ -11,7 +11,11 @@ using Fluxion.Renderer2D;
 namespace Fluxion.Renderer3D;
 
 /// <summary>What a ray met: how far along it, where, and the way out of the surface there.</summary>
-public readonly record struct Picked3D(Entity Entity, float Distance, Vector3 Point, Vector3 Normal);
+public readonly record struct Picked3D(Entity Entity, float Distance, Vector3 Point, Vector3 Normal)
+{
+    /// <summary>What the surface of the mesh it met is called, for a <see cref="SurfaceMaterials3D"/> to give it a material; none for what has no mesh.</summary>
+    public SurfaceName Surface { get; init; }
+}
 
 /// <summary>The box of a mesh, from its lowest corner to its highest as the mesh has them, and where the mesh stands in the
 /// world.</summary>
@@ -139,11 +143,12 @@ public sealed class Picker3D(ResourceManager resources)
             var places = chunk.Column<Transform3D>(0);
             var meshes = chunk.Column<MeshInstance3D>(1);
             var materials = chunk.Optional<Material3D>();
+            var dresses = chunk.Optional<SurfaceMaterials3D>();
             var entities = chunk.Entities;
             for (var row = 0; row < meshes.Length; row++)
             {
                 if (transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed)
-                    && Meet(world.EntityOf(entities[row]), meshes[row], materials.IsEmpty ? default : materials[row].Material, placed, from, along, layers) is { } picked) met.Add(picked);
+                    && Meet(world.EntityOf(entities[row]), meshes[row], new Worn(materials.IsEmpty ? default : materials[row].Material, dresses.IsEmpty ? null : dresses[row]), placed, from, along, layers) is { } picked) met.Add(picked);
             }
         }
         met.Sort(static (one, other) => one.Distance.CompareTo(other.Distance));
@@ -180,16 +185,23 @@ public sealed class Picker3D(ResourceManager resources)
     {
         if (!entity.IsAlive || !entity.TryGet<Transform3D>(out var local) || !entity.TryGet<MeshInstance3D>(out var instance)) return null;
         if (!entity.World.ModuleOrAdd<Transforms3D>().TryResolve(entity.Id, local.Value, entity.World.Time.Alpha, out var placed)) return null;
-        return Meet(entity, instance.Value, entity.TryGet<Material3D>(out var own) ? own.Value.Material : default, placed, from, Vector3.Normalize(along), uint.MaxValue);
+        return Meet(entity, instance.Value, new Worn(entity.TryGet<Material3D>(out var own) ? own.Value.Material : default, entity.TryGet<SurfaceMaterials3D>(out var dress) ? dress.Value : null), placed, from, Vector3.Normalize(along), uint.MaxValue);
     }
 
-    private Picked3D? Meet(Entity entity, in MeshInstance3D instance, Handle<Material> own, in Transform3D placed, Vector3 from, Vector3 along, uint layers)
+    /// <summary>What a mesh is drawn with in place of its own materials: one over all of it, and those of single surfaces over that.</summary>
+    private readonly record struct Worn(Handle<Material> Over, SurfaceMaterials3D? Surfaces);
+
+    private Picked3D? Meet(Entity entity, in MeshInstance3D instance, in Worn worn, in Transform3D placed, Vector3 from, Vector3 along, uint layers)
     {
         if (!instance.Visible || (instance.RenderLayers & layers) == 0 || instance.Mesh.IsNone || resources.Get(instance.Mesh) is not { } mesh || !ComesNear(mesh, placed, from, along)) return null;
         if (!Matrix4x4.Invert(placed.Matrix, out var inside)) return null;
         // The way is not made one long again: how far along it is stays the world's.
-        if (Meet(mesh, own, Vector3.Transform(from, inside), Vector3.TransformNormal(along, inside)) is not var (distance, normal)) return null;
-        return new Picked3D(entity, distance, from + along * distance, Vector3.Normalize(Vector3.TransformNormal(normal, Matrix4x4.Transpose(inside))));
+        if (Meet(mesh, worn, Vector3.Transform(from, inside), Vector3.TransformNormal(along, inside)) is not var (distance, normal, triangle)) return null;
+        var surface = SurfaceOf(mesh, triangle);
+        return new Picked3D(entity, distance, from + along * distance, Vector3.Normalize(Vector3.TransformNormal(normal, Matrix4x4.Transpose(inside))))
+        {
+            Surface = surface < 0 ? default : mesh.NameOf(surface),
+        };
     }
 
     /// <summary>The first thing the ray meets, or none.</summary>
@@ -237,12 +249,12 @@ public sealed class Picker3D(ResourceManager resources)
     }
 
     /// <summary>Where the ray first meets the mesh, both as the mesh has them.</summary>
-    private (float Distance, Vector3 Normal)? Meet(Mesh3D mesh, Handle<Material> own, Vector3 from, Vector3 along)
+    private (float Distance, Vector3 Normal, int Triangle)? Meet(Mesh3D mesh, in Worn worn, Vector3 from, Vector3 along)
     {
         var tree = Sorted(mesh);
         var nodes = tree.Nodes;
         var inverse = Vector3.One / along;
-        var (reach, normal) = (float.PositiveInfinity, Vector3.Zero);
+        var (reach, normal, met) = (float.PositiveInfinity, Vector3.Zero, 0);
         Span<uint> waiting = stackalloc uint[TriangleTree3D.MostDepth];
         var count = 0;
         waiting[count++] = 0;
@@ -257,9 +269,9 @@ public sealed class Picker3D(ResourceManager resources)
                 continue;
             }
             foreach (var triangle in tree.Order.AsSpan((int)node.First, (int)node.Count))
-                if (Meet(mesh, own, triangle, from, along, ref reach) is { } way) normal = way;
+                if (Meet(mesh, worn, triangle, from, along, ref reach) is { } way) (normal, met) = (way, triangle);
         }
-        return float.IsFinite(reach) ? (reach, normal) : null;
+        return float.IsFinite(reach) ? (reach, normal, met) : null;
     }
 
     private static bool Meets(in TriangleTree3D.Node node, Vector3 from, Vector3 inverse, float reach)
@@ -272,7 +284,7 @@ public sealed class Picker3D(ResourceManager resources)
         return !(leaves < 0) && !(enters > leaves) && !(enters > reach);
     }
 
-    private Vector3? Meet(Mesh3D mesh, Handle<Material> own, int triangle, Vector3 from, Vector3 along, ref float reach)
+    private Vector3? Meet(Mesh3D mesh, in Worn worn, int triangle, Vector3 from, Vector3 along, ref float reach)
     {
         var indices = mesh.Indices.AsSpan(triangle * Corners, Corners);
         var corner = mesh.Positions[indices[0]];
@@ -290,16 +302,28 @@ public sealed class Picker3D(ResourceManager resources)
         var distance = Vector3.Dot(other, lifted) * inverse;
         if (distance <= 0 || distance >= reach) return null;
         // Counter-clockwise triangles face the ray when it comes against their normal.
-        if (CullOf(mesh, own, triangle * Corners) == (determinant < 0 ? Cull3D.Back : Cull3D.Front)) return null;
+        if (CullOf(mesh, worn, triangle) == (determinant < 0 ? Cull3D.Back : Cull3D.Front)) return null;
         reach = distance;
         return Vector3.Cross(edge, other) * MathF.Sign(determinant);
     }
 
-    private Cull3D CullOf(Mesh3D mesh, Handle<Material> own, int index)
+    private Cull3D CullOf(Mesh3D mesh, in Worn worn, int triangle)
     {
-        if (own.IsNone)
-            foreach (var surface in mesh.Surfaces)
-                if (index >= surface.FirstIndex && index < surface.FirstIndex + surface.IndexCount) own = surface.Material;
-        return own.IsNone ? default : resources.Get(own)?.Cull ?? default;
+        var material = worn.Over;
+        if ((material.IsNone || worn.Surfaces is not null) && SurfaceOf(mesh, triangle) is >= 0 and var surface)
+        {
+            if (material.IsNone) material = mesh.Surfaces[surface].Material;
+            if (worn.Surfaces?.Of(mesh.NameOf(surface)) is { IsNone: false } given && resources.Get(given) is not null) material = given;
+        }
+        return material.IsNone ? default : resources.Get(material)?.Cull ?? default;
+    }
+
+    /// <summary>The surface a triangle is of; below nought for one of none.</summary>
+    private static int SurfaceOf(Mesh3D mesh, int triangle)
+    {
+        var index = triangle * Corners;
+        for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
+            if (index >= mesh.Surfaces[surface].FirstIndex && index < mesh.Surfaces[surface].FirstIndex + mesh.Surfaces[surface].IndexCount) return surface;
+        return -1;
     }
 }

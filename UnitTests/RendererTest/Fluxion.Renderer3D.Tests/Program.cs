@@ -598,7 +598,7 @@ setups.Add((RaysInSoftware, Fluxion.Rhi.Backend.D3D12, () => GraphicsDevice.Offs
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "starting", "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "picture-passes", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "picture-passes", "surface-materials", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
     "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -657,6 +657,7 @@ foreach (var (name, _, open) in setups)
             run.Run("moved-corners", place, "things whose corners a custom surface shader moves", () => MovedCorners.Run(graphics, files, path, Check));
             run.Run("shader-holes", place, "alpha-tested surfaces whose holes a custom surface shader cuts", () => ShaderHoles.Run(graphics, files, path, Check));
             run.Run("picture-passes", place, "passes of the game's own over the picture", () => PicturePassesOver.Run(graphics, files, path, Check));
+            run.Run("surface-materials", place, "single surfaces of a mesh given materials", () => SurfacesDressed.Run(graphics, files, path, Check));
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>
                     PictureEffects.Run(graphics, files, path, Check));

@@ -388,7 +388,8 @@ public sealed class ModelDrawing3D
             var surfaces = _meshes[mesh].Surfaces;
             var read = model.Meshes[mesh].Surfaces;
             for (var at = 0; at < surfaces.Length; at++)
-                if (read[at].Material is var material and >= 0 && material < materials.Length) surfaces[at] = surfaces[at] with { Material = materials[material] };
+                if (read[at].Material is var material and >= 0 && material < materials.Length)
+                    surfaces[at] = surfaces[at] with { Material = materials[material], Name = model.Materials[material].Name };
             meshes[mesh] = resources.Add($"{prefix}mesh/{mesh}", _meshes[mesh]);
         }
         return meshes;

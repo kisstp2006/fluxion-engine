@@ -206,9 +206,10 @@ internal sealed class PathTracer3D : IDisposable
             var (positions, normals) = InWorld(mesh, scene.WorldAt(slot), bent);
             // A mirrored instance's triangles wind the other way: turned back, so that their fronts are fronts.
             var (second, third) = (instance.Flags & (uint)InstanceFlags.Mirrored) != 0 ? (2, 1) : (1, 2);
-            foreach (var surface in mesh.Surfaces)
+            for (var surfaceAt = 0; surfaceAt < mesh.Surfaces.Length; surfaceAt++)
             {
-                var number = instance.Material != GpuConstants.NoMaterial ? instance.Material : (uint)materials.Resolve(surface.Material).Index;
+                var surface = mesh.Surfaces[surfaceAt];
+                var number = scene.MaterialAt(slot, surfaceAt);
                 var material = materials.At((int)number);
                 var flags = (material.ShowsBack ? BackSeen : 0) | (material.ShowsFront ? 0 : FrontHidden);
                 for (var at = surface.FirstIndex; at < surface.FirstIndex + surface.IndexCount; at += Corners)

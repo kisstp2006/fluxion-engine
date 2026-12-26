@@ -16,30 +16,67 @@ internal sealed class GeometryPool : IDisposable
     private const int FirstVertices = 1 << 16, FirstMeshlets = 1 << 12, FirstMeshes = 64;
     private const float WeightScale = 65535;
 
-    /// <summary>What the CPU keeps of a mesh on the GPU: where its parts are, and the spheres each joint's vertices are
-    /// in, for a bent instance's bounds.</summary>
-    internal sealed class Entry
+    /// <summary>What of a mesh on the GPU is the same whatever it is drawn with: its vertices, what bends them, and the words of its meshlets. All ways
+    /// the mesh is laid out share one; a streamed mesh's, whose pages are each way's own, do not.</summary>
+    internal sealed class Body
     {
-        public required Mesh3D Mesh;
-        /// <summary>The place of each surface's material in the table it was laid out with, the default's for one that was not there yet; none for
-        /// a mesh laid out for a material worn over them.</summary>
-        public required int[] Materials;
-        /// <summary>Whether its vertices have the way their pictures run across it.</summary>
-        public bool HasTangents;
-        /// <summary>How many instances draw it.</summary>
+        /// <summary>The place of a meshlet's words where no layout has drawn it yet, or its page is away.</summary>
+        public const int NoWords = -1;
+
+        public required int MeshletCount { init => (Words, UvDensities) = (Filled(value), new float[value]); }
+        /// <summary>The layouts that share it.</summary>
         public int Users;
-        public int Index, FirstMeshlet, MeshletCount, VertexBase;
-        /// <summary>All it takes in the pool's lists.</summary>
         public GpuRooms Rooms { get; } = new();
-        /// <summary>The most work items of 32 meshlets an instance of it hands on: those of every level.</summary>
-        public uint Runs;
-        /// <summary>The most an instance of it draws: what its level with the most of each has.</summary>
-        public DrawnMost Most;
+        /// <summary>Whether its vertices have the way their pictures run across it, and which way their outline goes.</summary>
+        public required bool HasTangents, HasOutlines;
+        public int VertexBase;
+        public uint SkinBase = GpuConstants.NoSkin, MorphBase = GpuConstants.NoMorphs;
+        /// <summary>Where the bones of a bent mesh's meshlets start, one after another as the mesh has them.</summary>
+        public int FirstMeshletSkin;
+        /// <summary>By the mesh's meshlets, where each one's words start, and how much of the pictures a unit of it spans.</summary>
+        public int[] Words { get; private init; } = [];
+        public float[] UvDensities { get; private init; } = [];
         /// <summary>Each joint's vertices' sphere, in the mesh's space, grown by the morphs; a radius below nought is a
         /// joint no vertex hangs from.</summary>
         public Vector4[] JointSpheres = [];
         /// <summary>How far all its morphs at full weight move a vertex at most.</summary>
         public float MorphReach;
+
+        private static int[] Filled(int count)
+        {
+            var words = new int[count];
+            Array.Fill(words, NoWords);
+            return words;
+        }
+    }
+
+    /// <summary>What the CPU keeps of a mesh on the GPU as it is laid out for what it is drawn with: where its parts are, and the spheres each joint's
+    /// vertices are in, for a bent instance's bounds.</summary>
+    internal sealed class Entry
+    {
+        public required Mesh3D Mesh;
+        public required Body Body;
+        /// <summary>The place of each surface's material in the table it was laid out with, the default's for one that was not there yet; none for
+        /// a mesh laid out for a material worn over them.</summary>
+        public required int[] Materials;
+        /// <summary>Whether some of those are given to single surfaces by what is drawn, and are not the mesh's own.</summary>
+        public bool IsDressed;
+        public bool HasTangents => Body.HasTangents;
+        /// <summary>How many instances draw it, and the frame the last of them stopped in.</summary>
+        public int Users;
+        public long UnusedSince;
+        /// <summary>While it is being let go: what draws it is to be placed again.</summary>
+        public bool IsLeaving;
+        public int Index, FirstMeshlet, MeshletCount;
+        public int VertexBase => Body.VertexBase;
+        /// <summary>All it takes in the pool's lists besides its body.</summary>
+        public GpuRooms Rooms { get; } = new();
+        /// <summary>The most work items of 32 meshlets an instance of it hands on: those of every level.</summary>
+        public uint Runs;
+        /// <summary>The most an instance of it draws: what its level with the most of each has.</summary>
+        public DrawnMost Most;
+        public Vector4[] JointSpheres => Body.JointSpheres;
+        public float MorphReach => Body.MorphReach;
         /// <summary>Whether its instances are bent: by bones, morphs or both.</summary>
         public bool Bendable => Mesh.Skinned || Mesh.MorphCount > 0;
         public int JointCount => JointSpheres.Length;
@@ -128,6 +165,15 @@ internal sealed class GeometryPool : IDisposable
 
     /// <summary>What each mesh is drawn by where a material is worn over its own: by how that is laid out, one of its own or the mesh as it is.</summary>
     private readonly Dictionary<Mesh3D, List<(WornLayout Worn, Entry Entry)>> _worn = [];
+    /// <summary>What each mesh is drawn by where single surfaces are given materials: one for each set of them.</summary>
+    private readonly Dictionary<Mesh3D, List<Entry>> _dressed = [];
+    private readonly Dictionary<Mesh3D, List<Body>> _bodies = [];
+
+    /// <summary>A mesh laid out for a set of materials nobody wears any more is kept so many frames, for what is switched off and on again: a game may make
+    /// up as many sets as it likes.</summary>
+    private const int FramesKept = 600;
+    private readonly Queue<(Entry Entry, long Since)> _unused = new();
+    private long _frame;
 
     /// <summary>How a mesh is laid out for a material worn over its own.</summary>
     /// <param name="IsWhole">Whether it is not streamed, though it could be: a shader moves its corners, which then are all there.</param>
@@ -141,10 +187,17 @@ internal sealed class GeometryPool : IDisposable
     /// <summary>Whether <paramref name="mesh"/> is on the GPU already.</summary>
     public bool Holds(Mesh3D mesh) => EntryOf(mesh) is not null;
 
-    /// <summary>What <paramref name="mesh"/> is drawn by, with <paramref name="worn"/> over its own materials where one is given; null while it is
-    /// not on the GPU.</summary>
-    public Entry? Find(Mesh3D mesh, MaterialTable materials, Material? worn)
+    /// <summary>What <paramref name="mesh"/> is drawn by, with <paramref name="worn"/> over its own materials where one is given, or with
+    /// <paramref name="dress"/>, the place of a material for each of its surfaces; null while it is not on the GPU.</summary>
+    public Entry? Find(Mesh3D mesh, MaterialTable materials, Material? worn, ReadOnlySpan<int> dress = default)
     {
+        if (!dress.IsEmpty)
+        {
+            if (_dressed.TryGetValue(mesh, out var dressed))
+                foreach (var entry in dressed)
+                    if (dress.SequenceEqual(entry.Materials)) return entry;
+            return null;
+        }
         if (worn is null) return EntryOf(mesh);
         if (!_worn.TryGetValue(mesh, out var known)) return null;
         var layout = LayoutFor(mesh, materials, worn);
@@ -154,10 +207,18 @@ internal sealed class GeometryPool : IDisposable
     }
 
     /// <summary>The same, put on the GPU the first time. A mesh is there once for all materials that are drawn alike, and once more for each
-    /// other way: glass over a solid mesh has no meshlets, and a toon outline needs normals of its own.</summary>
-    public Entry Add(Mesh3D mesh, MaterialTable materials, Material? worn)
+    /// other way: glass over a solid mesh has no meshlets, and a toon outline needs normals of its own. For each set of its surfaces' materials it has
+    /// meshlets of its own too, over the same vertices.</summary>
+    public Entry Add(Mesh3D mesh, MaterialTable materials, Material? worn, ReadOnlySpan<int> dress = default)
     {
-        if (Find(mesh, materials, worn) is { } there) return there;
+        if (Find(mesh, materials, worn, dress) is { } there) return there;
+        if (!dress.IsEmpty)
+        {
+            var made = AddAs(mesh, materials, null, dress);
+            if (!_dressed.TryGetValue(mesh, out var dressed)) _dressed[mesh] = dressed = [];
+            dressed.Add(made);
+            return made;
+        }
         if (worn is null) return Add(mesh, materials);
         var layout = LayoutFor(mesh, materials, worn);
         var entry = !layout.IsWhole && Suits(mesh, layout.Layout, materials) ? Add(mesh, materials) : AddAs(mesh, materials, layout);
@@ -179,14 +240,24 @@ internal sealed class GeometryPool : IDisposable
     /// <paramref name="moved"/>.</summary>
     public void Leave(GpuScene scene, MaterialTable materials, HashSet<int> laidOut, HashSet<int> moved)
     {
+        _frame++;
+        while (_unused.TryPeek(out var first) && _frame - first.Since > FramesKept)
+        {
+            _unused.Dequeue();
+            if (first.Entry.Users == 0 && first.Entry.UnusedSince == first.Since) Undress(first.Entry);
+        }
         if (laidOut.Count + moved.Count > 0)
         {
             bool IsMoved(int material) => moved.Contains(material) && materials.MoverOf(material) is not null;
-            foreach (var entry in Entries)
-                if (entry is not null && (Array.Exists(entry.Materials, laidOut.Contains) || entry.PageCount > 0 && Array.Exists(entry.Materials, IsMoved))) _leaving.Add(entry.Mesh);
+            for (var at = 0; at < Entries.Count; at++)
+            {
+                if (Entries[at] is not { } entry || !Array.Exists(entry.Materials, laidOut.Contains) && !(entry.PageCount > 0 && Array.Exists(entry.Materials, IsMoved))) continue;
+                if (entry.IsDressed) Undress(entry);
+                else _leaving.Add(entry.Mesh);
+            }
             // What was laid out for a material as it is no more.
             foreach (var known in _worn.Values)
-                known.RemoveAll(one => one.Entry is { Users: 0, Materials.Length: 0 } && LetGo(one.Entry, scene));
+                known.RemoveAll(one => one.Entry is { Users: 0, Materials.Length: 0 } && LetGo(one.Entry));
         }
         for (var at = _incomplete.Count - 1; at >= 0; at--)
         {
@@ -197,25 +268,58 @@ internal sealed class GeometryPool : IDisposable
         foreach (var mesh in _leaving)
         {
             mesh.LetGo -= _leaving.Add;
-            if (EntryOf(mesh) is { } own) LetGo(own, scene);
+            if (EntryOf(mesh) is { } own) LetGo(own);
             if (_worn.Remove(mesh, out var worn))
-                foreach (var (_, entry) in worn) LetGo(entry, scene);
+                foreach (var (_, entry) in worn) LetGo(entry);
+            if (_dressed.Remove(mesh, out var dressed))
+                foreach (var entry in dressed) LetGo(entry);
             mesh.Places.Forget(this);
         }
         _leaving.Clear();
+        if (_gone.Count == 0) return;
+        scene.Forget(_gone);
+        foreach (var entry in _gone) GiveBack(entry);
+        _gone.Clear();
     }
 
-    /// <summary>Gives an entry's room back, where that has not happened yet.</summary>
-    private bool LetGo(Entry entry, GpuScene scene)
+    /// <summary>The entries let go in this frame: what draws them is found once for all of them.</summary>
+    private readonly List<Entry> _gone = [];
+
+    private bool LetGo(Entry entry)
     {
-        if (Entries[entry.Index] != entry) return true;
-        scene.Forget(entry);
+        if (Entries[entry.Index] != entry || entry.IsLeaving) return true;
+        entry.IsLeaving = true;
+        _gone.Add(entry);
+        return true;
+    }
+
+    private void GiveBack(Entry entry)
+    {
         if (entry.PageCount > 0) Streaming.Remove(entry);
         entry.Rooms.GiveBack();
+        if (--entry.Body.Users == 0)
+        {
+            entry.Body.Rooms.GiveBack();
+            if (_bodies.TryGetValue(entry.Mesh, out var bodies) && bodies.Remove(entry.Body) && bodies.Count == 0) _bodies.Remove(entry.Mesh);
+        }
         _incomplete.Remove(entry);
         Entries[entry.Index] = null;
         Revision++;
-        return true;
+    }
+
+    /// <summary>One instance fewer draws an entry. The mesh as it is stays until it is let go; laid out for a set of materials it leaves some time after its
+    /// last.</summary>
+    internal void Drop(Entry entry)
+    {
+        if (--entry.Users > 0 || !entry.IsDressed) return;
+        entry.UnusedSince = _frame;
+        _unused.Enqueue((entry, _frame));
+    }
+
+    private void Undress(Entry entry)
+    {
+        if (_dressed.TryGetValue(entry.Mesh, out var dressed) && dressed.Remove(entry) && dressed.Count == 0) _dressed.Remove(entry.Mesh);
+        LetGo(entry);
     }
 
     /// <summary>Room for <paramref name="meshes"/>, which are to be added over some frames.</summary>
@@ -250,66 +354,53 @@ internal sealed class GeometryPool : IDisposable
     }
 
     /// <param name="worn">How a material worn over the mesh's own has it laid out; none for as its own have it.</param>
+    /// <param name="dress">The place of each surface's material; none for the mesh's own.</param>
     // Compiled well at the first call, as PackVertices is: a scene opened brings hundreds of meshes in one frame.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private Entry AddAs(Mesh3D mesh, MaterialTable materials, WornLayout? worn)
+    private Entry AddAs(Mesh3D mesh, MaterialTable materials, WornLayout? worn, ReadOnlySpan<int> dress = default)
     {
         var meshlets = mesh.Meshlets;
-        var meshletVertices = mesh.MeshletVertices;
-        var meshletTriangles = mesh.MeshletTriangles;
         var surfaceMaterials = new int[mesh.Surfaces.Length];
         var layouts = new MaterialLayout[mesh.Surfaces.Length];
         var anyAfter = false;
         var anyToon = false;
         var anyMoved = worn is { IsWhole: true };
+        var (needsTangents, needsOutlines) = (false, false);
         for (var surface = 0; surface < layouts.Length; surface++)
         {
-            var (index, material) = materials.Resolve(worn is null ? mesh.Surfaces[surface].Material : default);
-            var layout = worn?.Layout ?? material.Layout;
+            var index = dress.IsEmpty ? materials.Resolve(worn is null ? mesh.Surfaces[surface].Material : default).Index : dress[surface];
+            var layout = worn?.Layout ?? materials.At(index).Layout;
             anyMoved |= worn is null && materials.MoverOf(index) is not null;
             (surfaceMaterials[surface], layouts[surface]) = (index, layout);
             anyAfter |= layout.DrawnAfter;
             anyToon |= layout is { IsToon: true, DrawnAfter: false };
-            if (layout.Tangents) mesh.PrepareTangents();
-            if (layout.Outlined) mesh.PrepareOutlineNormals();
+            needsTangents |= layout.Tangents;
+            needsOutlines |= layout.Outlined;
         }
-        var entry = new Entry { Mesh = mesh, Materials = worn is null ? surfaceMaterials : [], HasTangents = mesh.Tangents is not null };
+        if (needsTangents) mesh.PrepareTangents();
+        if (needsOutlines) mesh.PrepareOutlineNormals();
+        // A streamed mesh keeps here only the vertices of the meshlets never dropped; its pages bring the rest.
+        var streamed = !anyAfter && !anyToon && !anyMoved && Streaming.Takes(mesh);
+        var keptCount = mesh.VertexCount;
+        var keptPlace = streamed ? ClusterStreaming.KeptVertices(mesh, out keptCount) : null;
+        var body = streamed ? MakeBody(mesh, keptPlace, keptCount) : BodyOf(mesh, needsTangents, needsOutlines);
+        body.Users++;
+        AddWords(body, mesh, layouts, keptPlace);
+        var entry = new Entry { Mesh = mesh, Body = body, Materials = worn is null ? surfaceMaterials : [], IsDressed = !dress.IsEmpty };
         if (worn is null && Array.Exists(mesh.Surfaces, surface => materials.IsMissing(surface.Material))) _incomplete.Add(entry);
         var rooms = entry.Rooms;
         entry.Index = rooms.Take(Meshes, 1);
-        var vertexCount = mesh.VertexCount;
-        // A streamed mesh keeps here only the vertices of the meshlets never dropped; its pages bring the rest.
-        var streamed = !anyAfter && !anyToon && !anyMoved && Streaming.Takes(mesh);
-        int[]? keptPlace = null;
-        var keptCount = vertexCount;
-        if (streamed) keptPlace = ClusterStreaming.KeptVertices(mesh, out keptCount);
-        entry.VertexBase = rooms.Take(Vertices, keptCount);
-        OnEveryCore(vertexCount, VerticesAtOnce, (from, to) => PackVertices(mesh, entry.VertexBase, keptPlace, from, to));
-        var densities = new float[meshlets.Length];
-        OnEveryCore(meshlets.Length, MeshletsAtOnce, (from, to) => FindUvDensities(mesh, densities, from, to));
-
-        var skinBase = GpuConstants.NoSkin;
-        if (mesh.Skinned) skinBase = (uint)AddSkin(mesh, rooms);
-        var morphBase = GpuConstants.NoMorphs;
-        var vertexReach = mesh.MorphCount > 0 ? new float[vertexCount] : null;
-        if (vertexReach is not null) morphBase = (uint)AddMorphs(mesh, vertexReach, rooms);
-        entry.MorphReach = vertexReach is null ? 0 : vertexReach.Max();
 
         // A streamed mesh's meshlet in a page starts away, its words brought with the page.
         bool Away(in Meshlet3D meshlet) => streamed && meshlet.ParentError < float.MaxValue;
-        int levelCount = 1, wordCount = 0;
+        var levelCount = 1;
         foreach (ref readonly var meshlet in meshlets)
         {
             levelCount = Math.Max(levelCount, meshlet.Level + 1);
-            if (layouts[meshlet.Surface].DrawnAfter) continue;
-            entry.MeshletCount++;
-            if (!Away(meshlet)) wordCount += meshlet.VertexCount + meshlet.TriangleCount;
+            if (!layouts[meshlet.Surface].DrawnAfter) entry.MeshletCount++;
         }
         entry.FirstMeshlet = rooms.Take(Meshlets, entry.MeshletCount);
-        var (nextMeshlet, nextWord) = (entry.FirstMeshlet, rooms.Take(MeshletData, wordCount));
-        var bent = mesh.Skinned || mesh.MorphCount > 0;
-        var nextSkin = bent ? rooms.Take(MeshletSkins, entry.MeshletCount) : 0;
-        var bones = new List<uint>();
+        var nextMeshlet = entry.FirstMeshlet;
         var levels = new GpuLevel[levelCount];
         var drawnOfLevel = new DrawnMost[levelCount];
         var levelLow = new Vector3[levelCount];
@@ -317,7 +408,6 @@ internal sealed class GeometryPool : IDisposable
         for (var level = 0; level < levelCount; level++)
             (levels[level].LeastError, levelLow[level], levelHigh[level]) = (float.MaxValue, new Vector3(float.MaxValue), new Vector3(float.MinValue));
         var solid = 0;
-        Span<bool> jointUsed = mesh.Skinned ? new bool[JointCount(mesh)] : default;
         var finerAway = streamed ? new int[levelCount] : null;
         if (streamed) entry.PlaceOfMeshlet = new int[meshlets.Length];
         foreach (var at in KindAndLevelOrder(meshlets, layouts, levelCount))
@@ -347,39 +437,25 @@ internal sealed class GeometryPool : IDisposable
             var fromPage = streamed && meshlet.Source != Meshlet3D.NoGroup;
             if (streamed) entry.PlaceOfMeshlet[at] = nextMeshlet;
             if (fromPage) finerAway![meshlet.Level]++;
-            int vertexOffset = 0, triangleOffset = 0;
-            if (!away)
-            {
-                vertexOffset = nextWord;
-                foreach (var vertex in meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount))
-                    MeshletData[nextWord++] = keptPlace is null ? vertex : (uint)keptPlace[vertex];
-                triangleOffset = nextWord;
-                foreach (var triangle in meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount)) MeshletData[nextWord++] = triangle;
-            }
+            var (vertexOffset, triangleOffset) = away ? (0, 0) : (body.Words[at], body.Words[at] + meshlet.VertexCount);
             var counts = (uint)meshlet.VertexCount | (uint)meshlet.TriangleCount << 8;
             if (meshlet.ConeCutoff >= 1) counts |= GpuConstants.MeshletNoCone;
             if (layouts[meshlet.Surface].ShowsBack) counts |= GpuConstants.MeshletBackDrawn;
             if (!layouts[meshlet.Surface].ShowsFront) counts |= GpuConstants.MeshletFrontHidden;
             if (away) counts |= GpuConstants.MeshletAway;
             if (fromPage) counts |= GpuConstants.MeshletFinerAway;
-            var skin = nextSkin;
-            if (bent)
-                MeshletSkins[nextSkin++] = MeshletSkin(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount), vertexReach, jointUsed, bones);
             Meshlets[nextMeshlet++] = new GpuMeshlet
             {
                 Sphere = new Vector4(meshlet.Center, meshlet.Radius),
                 Cone = new Vector4(meshlet.ConeAxis, meshlet.ConeCutoff),
                 Apex = meshlet.ConeApex,
                 VertexOffset = (uint)vertexOffset, TriangleOffset = (uint)triangleOffset, Counts = counts,
-                Material = (uint)surfaceMaterials[meshlet.Surface], Skin = (uint)skin,
+                Material = (uint)surfaceMaterials[meshlet.Surface], Skin = entry.Bendable ? (uint)(body.FirstMeshletSkin + at) : 0,
                 LodSphere = meshlet.LodSphere, ParentSphere = meshlet.ParentSphere,
                 LodError = meshlet.LodError, ParentError = meshlet.ParentError, Level = (uint)meshlet.Level,
-                UvDensity = densities[at],
+                UvDensity = body.UvDensities[at],
             };
         }
-        var firstBone = (uint)rooms.Take(MeshletBones, CollectionsMarshal.AsSpan(bones));
-        if (bent)
-            foreach (ref var skin in MeshletSkins.Items.Slice(nextSkin - entry.MeshletCount, entry.MeshletCount)) skin.FirstBone += firstBone;
         var firstLevel = rooms.Take(Levels, levelCount);
         if (streamed) (entry.FirstLevel, entry.LeastErrors, entry.FinerAway) = (firstLevel, new float[levelCount], finerAway!);
         for (var level = 0; level < levelCount; level++)
@@ -397,14 +473,13 @@ internal sealed class GeometryPool : IDisposable
             entry.Most = entry.Most.Or(drawnOfLevel[level]);
             entry.Runs += RunsOf(levels[level].SolidCount) + RunsOf(levels[level].MaskedCount);
         }
-        if (mesh.Skinned) entry.JointSpheres = JointSpheres(mesh, entry.MorphReach);
         if (anyAfter) entry.After = AfterSurfaces(mesh, layouts, surfaceMaterials, rooms);
         if (anyToon) entry.Toon = ToonDraws(mesh, layouts, surfaceMaterials, rooms);
         Meshes.Set(entry.Index, new GpuMesh
         {
             Sphere = mesh.Bounds with { W = mesh.Bounds.W + entry.MorphReach },
             FirstMeshlet = (uint)entry.FirstMeshlet, SolidMeshlets = (uint)solid, MaskedMeshlets = (uint)(entry.MeshletCount - solid),
-            VertexBase = (uint)entry.VertexBase, VertexCount = (uint)vertexCount, MorphBase = morphBase, SkinBase = skinBase,
+            VertexBase = (uint)body.VertexBase, VertexCount = (uint)mesh.VertexCount, MorphBase = body.MorphBase, SkinBase = body.SkinBase,
             FirstLevel = (uint)firstLevel, LevelCount = (uint)levelCount,
         });
         // Once, however often the mesh is here.
@@ -415,6 +490,71 @@ internal sealed class GeometryPool : IDisposable
         Revision++;
         if (streamed) Streaming.Add(entry);
         return entry;
+    }
+
+    /// <summary>What a mesh has here for all the ways it is laid out: there already, or put there now.</summary>
+    private Body BodyOf(Mesh3D mesh, bool needsTangents, bool needsOutlines)
+    {
+        if (!_bodies.TryGetValue(mesh, out var bodies)) _bodies[mesh] = bodies = [];
+        foreach (var there in bodies)
+            if ((there.HasTangents || !needsTangents) && (there.HasOutlines || !needsOutlines)) return there;
+        var made = MakeBody(mesh, null, mesh.VertexCount);
+        bodies.Add(made);
+        return made;
+    }
+
+    /// <param name="keptPlace">The place of each vertex among the <paramref name="keptCount"/> kept, for a streamed mesh; none for all of them.</param>
+    private Body MakeBody(Mesh3D mesh, int[]? keptPlace, int keptCount)
+    {
+        var body = new Body { MeshletCount = mesh.Meshlets.Length, HasTangents = mesh.Tangents is not null, HasOutlines = mesh.OutlineNormals is not null };
+        var rooms = body.Rooms;
+        body.VertexBase = rooms.Take(Vertices, keptCount);
+        OnEveryCore(mesh.VertexCount, VerticesAtOnce, (from, to) => PackVertices(mesh, body.VertexBase, keptPlace, from, to));
+        OnEveryCore(body.UvDensities.Length, MeshletsAtOnce, (from, to) => FindUvDensities(mesh, body.UvDensities, from, to));
+        if (mesh.Skinned) body.SkinBase = (uint)AddSkin(mesh, rooms);
+        var vertexReach = mesh.MorphCount > 0 ? new float[mesh.VertexCount] : null;
+        if (vertexReach is not null)
+        {
+            body.MorphBase = (uint)AddMorphs(mesh, vertexReach, rooms);
+            body.MorphReach = vertexReach.Max();
+        }
+        if (mesh.Skinned) body.JointSpheres = JointSpheres(mesh, body.MorphReach);
+        if (mesh.Skinned || vertexReach is not null) AddMeshletSkins(body, mesh, vertexReach);
+        return body;
+    }
+
+    /// <summary>Puts the words of the meshlets there that <paramref name="layouts"/> has drawn and no layout before had.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void AddWords(Body body, Mesh3D mesh, MaterialLayout[] layouts, int[]? keptPlace)
+    {
+        var meshlets = mesh.Meshlets;
+        bool Lacks(int at, in Meshlet3D meshlet) =>
+            body.Words[at] == Body.NoWords && !layouts[meshlet.Surface].DrawnAfter && (keptPlace is null || meshlet.ParentError == float.MaxValue);
+        var count = 0;
+        for (var at = 0; at < meshlets.Length; at++)
+            if (Lacks(at, meshlets[at])) count += meshlets[at].VertexCount + meshlets[at].TriangleCount;
+        var next = body.Rooms.Take(MeshletData, count);
+        for (var at = 0; at < meshlets.Length; at++)
+        {
+            ref readonly var meshlet = ref meshlets[at];
+            if (!Lacks(at, meshlet)) continue;
+            body.Words[at] = next;
+            foreach (var vertex in mesh.MeshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount)) MeshletData[next++] = keptPlace is null ? vertex : (uint)keptPlace[vertex];
+            foreach (var triangle in mesh.MeshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount)) MeshletData[next++] = triangle;
+        }
+    }
+
+    /// <summary>The bones each of a bent mesh's meshlets hangs from, and how far its morphs reach.</summary>
+    private void AddMeshletSkins(Body body, Mesh3D mesh, float[]? vertexReach)
+    {
+        var meshlets = mesh.Meshlets;
+        body.FirstMeshletSkin = body.Rooms.Take(MeshletSkins, meshlets.Length);
+        var bones = new List<uint>();
+        Span<bool> used = mesh.Skinned ? new bool[JointCount(mesh)] : default;
+        for (var at = 0; at < meshlets.Length; at++)
+            MeshletSkins[body.FirstMeshletSkin + at] = MeshletSkin(mesh, mesh.MeshletVertices.Slice(meshlets[at].VertexOffset, meshlets[at].VertexCount), vertexReach, used, bones);
+        var firstBone = (uint)body.Rooms.Take(MeshletBones, CollectionsMarshal.AsSpan(bones));
+        foreach (ref var skin in MeshletSkins.Items.Slice(body.FirstMeshletSkin, meshlets.Length)) skin.FirstBone += firstBone;
     }
 
     /// <summary>So many vertices and meshlets are packed on one core at a time.</summary>

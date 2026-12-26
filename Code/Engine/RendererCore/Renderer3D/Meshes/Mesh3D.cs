@@ -6,7 +6,12 @@ using Fluxion.Import;
 namespace Fluxion.Renderer3D;
 
 /// <summary>A run of a mesh's triangles drawn with one material.</summary>
-public readonly record struct MeshSurface3D(int FirstIndex, int IndexCount, Handle<Material> Material);
+public readonly record struct MeshSurface3D(int FirstIndex, int IndexCount, Handle<Material> Material)
+{
+    /// <summary>What it is called, for a <see cref="SurfaceMaterials3D"/> to give it another material: as the model's file calls its own. One without a
+    /// name goes by its number (<see cref="Mesh3D.NameOf"/>).</summary>
+    public SurfaceName Name { get; init; }
+}
 
 /// <summary>What one morph moves a vertex by at full weight, and how it turns its normal.</summary>
 public readonly record struct MorphDelta3D(int Vertex, Vector3 Position, Vector3 Normal);
@@ -72,6 +77,8 @@ public sealed partial class Mesh3D
     public Vector2[] Uvs { get; }
     public uint[] Indices { get; }
     public MeshSurface3D[] Surfaces { get; }
+    /// <summary>What a surface is called: its own name, or else its number, the first being 1.</summary>
+    public SurfaceName NameOf(int surface) => Surfaces[surface].Name is { IsNone: false } name ? name : SurfaceName.Numbered(surface);
     /// <summary>Its sphere in its own space: the middle and the radius.</summary>
     public Vector4 Bounds { get; }
 

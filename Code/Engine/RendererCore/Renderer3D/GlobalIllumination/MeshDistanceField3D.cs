@@ -55,8 +55,6 @@ internal sealed class MeshDistanceField3D
     /// place's fraction (u plus v times <see cref="PictureShift"/>, each in <see cref="PictureSteps"/>); empty once the
     /// atlas holds them.</summary>
     public uint[] Surfaces { get; private set; }
-    /// <summary>Each surface's material's place in the material table.</summary>
-    public int[] SurfaceMaterials { get; set; } = [];
 
     /// <summary>Its voxels let go once the atlas holds them; its size and place stay, for its instances' boxes.</summary>
     public void LetGo() => (Distances, Surfaces) = ([], []);
@@ -163,7 +161,7 @@ internal sealed class MeshDistanceField3D
                     distances[at] = (Half)((float)Distances[from] - thickened);
                     surfaces[at] = Surfaces[from];
                 }
-        return new MeshDistanceField3D(width, height, depth, Corner, voxel, Deepest, distances, surfaces) { SurfaceMaterials = SurfaceMaterials };
+        return new MeshDistanceField3D(width, height, depth, Corner, voxel, Deepest, distances, surfaces);
     }
 
     /// <summary>A voxel's side along a side of the mesh: the cube's, or finer across a thin side.</summary>

@@ -370,7 +370,7 @@ internal sealed class CharacterDecals3D : IDisposable
             for (var surfaceAt = 0; surfaceAt < mesh.Surfaces.Length; surfaceAt++)
             {
                 var surface = mesh.Surfaces[surfaceAt];
-                var material = gpu.Material != GpuConstants.NoMaterial ? (int)gpu.Material : _materials.Resolve(surface.Material).Index;
+                var material = (int)scene.MaterialAt(slot, surfaceAt);
                 if (_materials.At(material).AlphaMode == AlphaMode3D.Blend) continue;
                 if (!Reaches(entry, facts.SurfaceJoints[surfaceAt], bent, world, middle, reach)) continue;
                 var sheet = SheetFor(entity, material);
