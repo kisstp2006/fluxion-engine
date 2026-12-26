@@ -225,7 +225,11 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>What <see cref="ForWindow(Device, nint, uint, uint, bool)"/> draws with. It takes a second, and any thread may do it while that of
     /// the window does something else.</summary>
     public static Device OpenDevice(RhiBackend backend = RhiBackend.Auto, Adapter adapter = Adapter.HighPerformance) =>
-        Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, ShaderCache = ShaderCache.Hooks });
+        Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, ShaderCache = ShaderCache.Hooks, Debug = IsWatched });
+
+    /// <summary>With <c>FLUXION_WATCH_GPU=1</c> in its surroundings a program's device is watched: the API's own checks are on where they are installed, and
+    /// should the card stop, the error says what it was drawing and whose memory it reached for. All drawing is slower for it.</summary>
+    private static bool IsWatched { get; } = Environment.GetEnvironmentVariable("FLUXION_WATCH_GPU") is { Length: > 0 } said && said != "0";
 
     /// <summary>One drawing with a device that is open already, which is its own from now on.</summary>
     public static GraphicsDevice ForWindow(Device device, nint nativeWindow, uint width, uint height, bool capture = false)
@@ -284,7 +288,7 @@ public sealed class GraphicsDevice : IDisposable
                                            Adapter adapter = Adapter.HighPerformance)
     {
         if (GlContext.IsGlBackend(backend)) return OpenGl(GlContext.Hidden(backend, width, height), backend, width, height, capture: true);
-        return ForWindow(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks }), 0, width, height, capture: true);
+        return ForWindow(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks, Debug = IsWatched }), 0, width, height, capture: true);
     }
 
     /// <summary>One that draws with the GPU of <paramref name="host"/> beside it, with layers and pictures of its own and without
