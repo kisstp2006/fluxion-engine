@@ -11,12 +11,14 @@ namespace Fluxion.Core.Scenes;
 /// <param name="path">Where it was found: <c>res://lamp.json</c>.</param>
 /// <param name="root">What the file calls the entity; nil for a model, which has no UUIDs.</param>
 /// <param name="inner">The file that the root of this one is an instance of; null for none.</param>
-public sealed class InstanceFile(string source, string path, Uuid root, InstanceFile? inner)
+public sealed class InstanceFile(string source, string path, Uuid root, InstanceFile? inner, string? name)
 {
     public string Source { get; } = source;
     public string Path { get; } = path;
     public Uuid Root { get; } = root;
     public InstanceFile? Inner { get; } = inner;
+    /// <summary>What the file calls its root, and so what an instance is called that has no name of its own; null for nothing.</summary>
+    public string? Name { get; } = name;
 }
 
 // Which entities are instances of which files, and which of their parts each of those files made.

@@ -744,6 +744,7 @@ public sealed partial class EntityTree
             DropSiblingName(entity, node.Parent, named.Key);
             MarkDead(named, _namesWithDead);
         }
+        if (_namedLater.Count > 0) _namedLater.Remove(entity);
         if (!node.Uuid.IsNil && _byUuid.TryGetValue(node.Uuid, out var holder) && holder == entity) _byUuid.Remove(node.Uuid);
         for (var group = 0; group < node.GroupCount; group++)
             if (_groups.TryGetValue(node.Groups![group], out var members)) MarkDead(members, _groupsWithDead);

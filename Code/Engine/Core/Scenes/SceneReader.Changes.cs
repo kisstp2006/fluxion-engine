@@ -92,6 +92,18 @@ public sealed partial class SceneReader
         _change = -1;
     }
 
+    /// <summary>What is wrong with something that is taken out is nobody's concern.</summary>
+    private void ForgetProblemsBelow(EntityId top)
+    {
+        var (gone, next) = (new HashSet<Uuid>(), new Stack<EntityId>([top]));
+        while (next.TryPop(out var at))
+        {
+            gone.Add(World.Tree.UuidOrNew(at));
+            foreach (var child in World.Tree.ChildrenOf(at)) next.Push(child.Id);
+        }
+        foreach (var problem in _problems!.Where(problem => gone.Contains(problem.Entity)).ToList()) _problems!.Remove(problem);
+    }
+
     private void ReadChange(ref Utf8JsonReader json, EntityId root)
     {
         if (json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a change, which is an object");
@@ -123,6 +135,7 @@ public sealed partial class SceneReader
         }
         else if (isDeleted)
         {
+            if (_problems is { Count: > 0 }) ForgetProblemsBelow(part);
             World.Tree.Destroy(part);
             json.Skip();
         }

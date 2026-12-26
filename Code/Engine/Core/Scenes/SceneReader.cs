@@ -128,6 +128,7 @@ public sealed partial class SceneReader
         if (json is null)
             foreach (var step in FindOnce()) yield return step;
         foreach (var step in json is null ? MakeAll(parent) : ReadText(json, parent)) yield return step;
+        if (_instance is not null) World.Tree.Rename(Roots[0], World.Tree.TakeLaterName(Roots[0]));
         SayMissingParts();
         if (_links is { Count: > 0 } links && World.TryGetModule<SceneLayers>(out var layers)) layers.Take(links);
     }
@@ -363,17 +364,51 @@ public sealed partial class SceneReader
             foreach (var _ in MakeLayerScenes(places, layerScenes)) yield return count / steps;
         if (root >= 0) (_scope.Root, _rootInFile) = (places[root], _found[root].Uuid);
         var rootsHangFrom = root < 0 ? parent : places[root];
-        for (var index = 0; index < count; index++)
+        var order = OrderOfReading(places);
+        for (var step = 0; step < count; step++)
         {
+            var index = order?[step] ?? step;
             if (places[index].IsNone) continue;
             var hangsFrom = index == root ? default : rootsHangFrom;
             var hangs = IsLeftOut(index) ? ReadOutline(index, places[index], hangsFrom) : ReadEntityAt(index, places[index], hangsFrom);
             if (!hangs) Roots.Add(places[index]);
-            yield return (count + index) / steps;
+            yield return (count + step) / steps;
         }
         _entityIndex = -1;
         if (_layers.Count > 0) HandOverLayers(places, layerScenes);
         if (_instance is null && parent.IsNone) StandInOrder();
+    }
+
+    /// <summary>Which entity is read when. It is as in the list, but that what hangs in an instance of the file is read after that instance: a part that is
+    /// taken out there, or has another name, is in the way of nobody's name then.</summary>
+    /// <returns>Null where the list has it so.</returns>
+    private int[]? OrderOfReading(EntityId[] places)
+    {
+        Dictionary<EntityId, int>? instances = null;
+        for (var index = 0; index < places.Length; index++)
+            if (_found[index].Instance is not null && !places[index].IsNone) (instances ??= [])[places[index]] = index;
+        if (instances is null) return null;
+
+        const int None = -1;
+        var kept = World.ModuleOrAdd<SceneKept>();
+        var (hangsIn, isOther) = (new int[places.Length], false);
+        for (var index = 0; index < places.Length; index++)
+        {
+            hangsIn[index] = None;
+            if (_found[index].Parent.IsNil || EntityOf(_found[index].Parent) is not { IsNone: false } parent) continue;
+            if (!instances.TryGetValue(parent, out var instance) && !instances.TryGetValue(kept.InstanceAround(parent), out instance)) continue;
+            hangsIn[index] = instance;
+            isOther |= instance > index;
+        }
+        return isOther ? [.. Enumerable.Range(0, places.Length).OrderBy(Depth)] : null;
+
+        // How many instances of the file are around it. A broken file may have two hang in each other.
+        int Depth(int index)
+        {
+            var depth = 0;
+            for (var at = hangsIn[index]; at != None && depth < places.Length; at = hangsIn[at]) depth++;
+            return depth;
+        }
     }
 
     /// <summary>Has what hangs from nothing stand as the list has it. It does so by itself, but where an instance without some of its parts left room
@@ -400,6 +435,7 @@ public sealed partial class SceneReader
         var wanted = WorldUuidOf(fileUuid, isRoot);
         if (_found[index].Instance is { } path && !IsLeftOut(index)) return Noted(index, MakeInstanceAt(index, path, wanted.IsNil ? EntityTree.NewUuid() : wanted, into, isRoot, places));
         places[index] = into.IsNone ? SpawnEmpty(wanted) : into;
+        if (isRoot && into.IsNone) World.Tree.NameLater(places[index]);
         if (_instance is not null) Parts.Add(new(places[index], isRoot ? null : _file.StepsTo(fileUuid, null)));
         if (!fileUuid.IsNil) _scope.Entities[fileUuid] = places[index];
         return null;
@@ -411,10 +447,12 @@ public sealed partial class SceneReader
         var made = new InstanceMade { Root = into };
         foreach (var step in ListsProblems ? ReadInstanceOrNone(path, wanted, made) : ReadInstance(path, wanted, made)) yield return step;
         places[index] = made.Root;
-        if (into.IsNone && World.Tree.NameOf(made.Root) is { } name)
+        if (into.IsNone)
         {
-            World.Tree.Rename(made.Root, null);
+            var name = World.Tree.TakeLaterName(made.Root);
             if (!found.HasName) _found[index] = found with { NameInFile = name };
+            // The first of a file that is an instance itself: whoever has that file's instance gives the name.
+            if (isRoot) World.Tree.NameLater(made.Root);
         }
         var fileUuid = found.Uuid;
         AddParts(made.Parts, fileUuid, isRoot);
@@ -548,7 +586,8 @@ public sealed partial class SceneReader
             _entity = uuid;
             var here = _source + ": ";
             AddProblem(PlaceOf(Scene.InstanceKey), wrong.Message.StartsWith(here, StringComparison.Ordinal) ? wrong.Message[here.Length..] : wrong.Message, SceneProblemKind.MissingFile);
-            (made.Root, made.Parts) = (into.IsNone ? SpawnEmpty(uuid) : into, []);
+            made.Root = into.IsNone ? SpawnEmpty(uuid) : into;
+            made.Parts = [new(made.Root, null)];
             World.ModuleOrAdd<SceneKept>().UnmarkInstance(made.Root);
             Mark(made, path);
         });
@@ -557,13 +596,13 @@ public sealed partial class SceneReader
     /// <param name="rootInFile">What the file calls its root; nil for one that has no UUIDs.</param>
     private void Mark(InstanceMade made, string source, Uuid rootInFile = default)
     {
-        var kept = World.ModuleOrAdd<SceneKept>();
-        if (_options.Files is not { } files) kept.MarkInstance(made.Root, new(source, source, rootInFile, inner: null), made.Parts);
+        var (kept, name) = (World.ModuleOrAdd<SceneKept>(), World.Tree.NameOf(made.Root));
+        if (_options.Files is not { } files) kept.MarkInstance(made.Root, new(source, source, rootInFile, inner: null, name), made.Parts);
         else
         {
             var file = FileOf(files, source);
             var inner = kept.FileOf(made.Root);
-            if (file.AsInstance is not { } same || same.Inner != inner || same.Root != rootInFile) file.AsInstance = same = new(source, file.Path, rootInFile, inner);
+            if (file.AsInstance is not { } same || same.Inner != inner || same.Root != rootInFile || same.Name != name) file.AsInstance = same = new(source, file.Path, rootInFile, inner, name);
             kept.MarkInstance(made.Root, same, made.Parts);
         }
     }
@@ -649,7 +688,11 @@ public sealed partial class SceneReader
     private IEnumerable<float> MakeInstance(SceneInstancers.Make make, string path, Uuid uuid, InstanceMade made)
     {
         var resources = _options.Resources ?? throw Wrong(Scene.InstanceKey, "an instance of a file that a scene read without a resource manager cannot load");
-        if (made.Root.IsNone) made.Root = SpawnEmpty(uuid);
+        if (made.Root.IsNone)
+        {
+            made.Root = SpawnEmpty(uuid);
+            World.Tree.NameLater(made.Root);
+        }
         using (var steps = Begun(make, World, resources, path, World.EntityOf(made.Root)).GetEnumerator())
             while (GoesOn(steps, path)) yield return steps.Current;
         made.Parts.Add(new(made.Root, null));

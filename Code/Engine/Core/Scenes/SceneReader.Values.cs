@@ -255,6 +255,8 @@ public sealed partial class SceneReader
         foreach (var missing in _missingParts!)
         {
             if (!missing.Entity.IsAlive || missing.IsThere(World.Entities, missing.Entity.Id)) continue;
+            // What pointed at it was taken out of an instance since.
+            if (!missing.On.IsNil && !World.FindUuid(missing.On).IsAlive) continue;
             var reason = $"{missing.Entity} has no {missing.Part}, which this points at";
             if (ListsProblems) _problems!.Add(new(missing.On, missing.IsInside ? missing.Where : missing.Place, reason, SceneProblemKind.MissingEntity));
             else Log.Warning($"{missing.Where}: {reason}");
