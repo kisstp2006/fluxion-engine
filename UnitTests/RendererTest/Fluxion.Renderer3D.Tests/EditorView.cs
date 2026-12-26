@@ -65,6 +65,7 @@ static class EditorView
                 SeesLight(graphics, renderer, lamp, view, picture, path, check);
                 UnderASky(graphics, renderer, lamp, view, picture, path, check);
                 Outline(graphics, resources, renderer, watched, view, picture, path, check);
+                Veil(graphics, resources, renderer, watched, view, picture, path, check);
             }
             using (var made = Make(graphics, resources, path))
                 check(Near(Middle(Drawn(graphics, made, watched, view, picture)), Middle(first)), $"{path}: a renderer made again after another was disposed draws the same meshes and materials");
@@ -362,6 +363,47 @@ static class EditorView
         check(new Picker3D(resources).PickAt(world, Vector3.UnitZ * 9, -Vector3.UnitZ) is { } met && met.Entity != nothing, $"{path}: a mesh of no triangles is neither outlined nor met");
         nothing.Despawn();
         SeveralShapes(graphics, resources, renderer, world, view, picture, outline, path, check);
+    }
+
+    /// <summary>A veil lies over all but what is worked at, and over what stands before that.</summary>
+    private static void Veil(GraphicsDevice graphics, ResourceManager resources, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture,
+                             GeometryPath3D path, Action<bool, string> check)
+    {
+        const int NearColour = 12;
+        var blue = new Vector4(0, 0, 1, 0.75f);
+        using var veil = new Veil3D(graphics, resources) { Color = blue };
+        List<Entity> worked = [];
+        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>()) worked.Add(world.EntityOf(chunk.Entities[0]));
+        var (wanted, depth) = (renderer.DepthWanted, renderer.CreatePictureDepth(Width, Height));
+        (renderer.DepthWanted, renderer.DepthInto) = (true, depth);
+        var (forward, right) = (Vector3.Transform(-Vector3.UnitZ, view.Placed.Rotation), Vector3.Transform(Vector3.UnitX, view.Placed.Rotation));
+        // It hides the right half of what is worked at.
+        var before = view.Placed.Position + forward * 1.2f + right * 0.3f;
+        var screen = world.Spawn(Transform3D.At(before) with { Rotation = view.Placed.Rotation }, MeshInstance3D.Of(resources.Add("screen", Mesh3D.Box(new Vector3(0.6f, 0.4f, 0.01f)))));
+        try
+        {
+            var plain = Drawn(graphics, renderer, world, view, picture);
+            veil.Draw(worked, view, new RenderTarget(default, picture, Width, Height, null), depth);
+            var drawn = Read(graphics, picture);
+            Save(drawn, "veil");
+            check(Same(-20, 0), $"{path}: what is worked at is seen as it is");
+            check(Veiled(20, 0) && Veiled(-150, -110), $"{path}: a veil lies over all else, and over what stands before it");
+            veil.Draw([screen], view, new RenderTarget(default, picture, Width, Height, null), depth);
+            Drawn(graphics, renderer, world, view, picture);
+            veil.Draw([], view, new RenderTarget(default, picture, Width, Height, null), depth);
+            drawn = Read(graphics, picture);
+            check(Same(-150, -110), $"{path}: with nothing to work at there is no veil");
+
+            int At(int x, int y) => (((int)Height / 2 + y) * (int)Width + (int)Width / 2 + x) * 4;
+            bool Same(int x, int y) => Enumerable.Range(At(x, y), 3).All(at => Math.Abs(drawn[at] - plain[at]) <= NearColour);
+            bool Veiled(int x, int y) => Enumerable.Range(0, 3).All(part => Math.Abs(drawn[At(x, y) + part] - (plain[At(x, y) + part] * (1 - blue.W) + blue[part] * blue.W * byte.MaxValue)) <= NearColour);
+        }
+        finally
+        {
+            screen.Despawn();
+            (renderer.DepthWanted, renderer.DepthInto) = (wanted, default);
+            graphics.Device.Destroy(depth);
+        }
     }
 
     /// <summary>Things of two shapes, each outlined where it stands, once though it is chosen twice, and ten thousand quickly.</summary>

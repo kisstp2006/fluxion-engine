@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Where the things that are worked at are seen on the picture (veil.fxs): each where nothing stands before it. All of one shape
+// are drawn at once, each with its own place on the picture.
+
+attribute vec3 position_in : 0;
+attribute vec4 place_x : 1;
+attribute vec4 place_y : 2;
+attribute vec4 place_z : 3;
+attribute vec4 place_w : 4;
+
+varying vec2 away;
+
+// Near things have the greater depth.
+texture2d depth : 0;
+
+// The picture was drawn from a fraction of a pixel beside, so that a thing is a little off its own depth.
+const float nearer_by = 1.02;
+
+vertex {
+    position = place_x * position_in.x + place_y * position_in.y + place_z * position_in.z + place_w;
+    away = position.zw;
+}
+
+fragment {
+    if (texel_fetch(depth, ivec2(frag_coord), 0).r > away.x / away.y * nearer_by) {
+        discard;
+    }
+    target = vec4(1.0);
+}

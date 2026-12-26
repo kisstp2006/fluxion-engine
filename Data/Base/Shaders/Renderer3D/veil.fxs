@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The veil over all but what veil-mask.fxs drew, softer at its edge.
+
+uniform veil : 0 {
+    vec4 veil_colour;
+}
+
+texture2d mask : 0;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    ivec2 at = ivec2(frag_coord);
+    vec2 last = vec2(texture_size(mask, 0)) - vec2(1.0);
+    float seen = 0.0;
+    for (int y = -1; y <= 1; y = y + 1) {
+        for (int x = -1; x <= 1; x = x + 1) {
+            seen += texel_fetch(mask, ivec2(clamp(vec2(at + ivec2(x, y)), vec2(0.0), last)), 0).x;
+        }
+    }
+    target = vec4(veil_colour.rgb, veil_colour.a * (1.0 - seen / 9.0));
+}
