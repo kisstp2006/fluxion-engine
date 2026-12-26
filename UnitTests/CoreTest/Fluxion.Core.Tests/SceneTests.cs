@@ -68,6 +68,56 @@ namespace Fluxion.Core.Tests.Scenes
         }
     }
 
+    public struct Task
+    {
+        public Fluxion.Core.Resources.Handle<TextResource> Words;
+        public EntityId Of;
+        public float Strength = 1;
+        public Tint Color;
+
+        public Task() { }
+    }
+
+    [InlineArray(3)]
+    public struct Tasks
+    {
+        private Task _first;
+    }
+
+    [InlineArray(3)]
+    public struct Others
+    {
+        private EntityId _first;
+    }
+
+    [InlineArray(3)]
+    public struct Texts
+    {
+        private Fluxion.Core.Resources.Handle<TextResource> _first;
+    }
+
+    [InlineArray(3)]
+    public struct Pictures
+    {
+        private AssetId _first;
+    }
+
+    [InlineArray(3)]
+    public struct Ways
+    {
+        private Facing _first;
+    }
+
+    [Component(Name = "Lists", SnakeCaseFields = true)]
+    public struct Lists
+    {
+        public Tasks Tasks;
+        public Others Others;
+        public Texts Texts;
+        public Pictures Pictures;
+        public Ways Ways;
+    }
+
     [Component(Name = "Marked")]
     public struct Marked;
 }
@@ -142,6 +192,57 @@ internal static partial class Program
             Check(secondTurret.Get<Fluxion.Core.Tests.Scenes.Follows>().Value.Target == again[0].Id, "a reference points inside its own scene first");
         }
         Check(Encoding.UTF8.GetString(saved) == text, "and writing it again changes nothing");
+    }
+
+    private static void ListsOfThingsWrittenAndRead()
+    {
+        using var files = new GameFiles(Path.Combine(AppContext.BaseDirectory, "Project"), TestUserFolder);
+        using var resources = new ResourceManager(files);
+        var hero = AssetId.Parse(HeroUid);
+        byte[] saved;
+        using (var world = new GameWorld())
+        {
+            var other = world.Spawn();
+            other.Name = "other";
+            var lists = new Fluxion.Core.Tests.Scenes.Lists();
+            lists.Tasks[1] = new() { Words = resources.Load<TextResource>(hero), Of = other.Id, Strength = 0.5f, Color = new() { G = 0.25f } };
+            lists.Others[0] = other.Id;
+            lists.Texts[2] = resources.Load<TextResource>(hero);
+            lists.Pictures[0] = hero;
+            lists.Ways[1] = Fluxion.Core.Tests.Scenes.Facing.UpAndAway;
+            world.Spawn(lists).Name = "holder";
+            saved = Scene.Save(world, new SceneSaveOptions { Resources = resources });
+        }
+        var text = Encoding.UTF8.GetString(saved);
+        using (var world = new GameWorld())
+        {
+            Scene.Load(world, saved, new SceneLoadOptions { Files = files, Resources = resources });
+            var lists = world.FindByName("holder").Get<Fluxion.Core.Tests.Scenes.Lists>().Value;
+            var other = world.FindByName("other").Id;
+            Check(resources.Get(lists.Tasks[1].Words)?.Text.TrimEnd() == "hero" && lists.Tasks[1].Of == other && lists.Tasks[1].Strength == 0.5f
+                  && lists.Tasks[1].Color.G == 0.25f && lists.Tasks[0].Words.IsNone && lists.Tasks[2].Strength == 0, "a list of structs comes back, each at its place: " + text);
+            Check(lists.Others[0] == other && resources.Get(lists.Texts[2])?.Text.TrimEnd() == "hero" && lists.Texts[0].IsNone && lists.Pictures[0] == hero
+                  && lists.Ways[1] == Fluxion.Core.Tests.Scenes.Facing.UpAndAway && lists.Ways[0] == Fluxion.Core.Tests.Scenes.Facing.Left,
+                  "and lists of entities, of resources, of assets and of enums");
+            Check(Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = resources })) == text, "and written again it is the same");
+        }
+
+        var given = """{ "fluxion_scene": 3, "entities": [ { "name": "short", "Lists": { "tasks": [ { "color": { "r": 1 } }, {}, {}, { "strength": 9 } ], "ways": [ "up_and_away" ] } } ] }""";
+        using (var world = new GameWorld())
+        {
+            Scene.Load(world, Encoding.UTF8.GetBytes(given), new SceneLoadOptions { Files = files, Resources = resources });
+            var lists = world.FindByName("short").Get<Fluxion.Core.Tests.Scenes.Lists>().Value;
+            Check(lists.Tasks[0].Strength == 1 && lists.Tasks[0].Color.R == 1 && lists.Tasks[1].Strength == 1, "what an item leaves out is as the struct's own constructor has it");
+            Check(lists.Ways[0] == Fluxion.Core.Tests.Scenes.Facing.UpAndAway && lists.Tasks[2].Strength == 1, "and more items than there is room for are passed over");
+        }
+        var wrong = """{ "fluxion_scene": 3, "entities": [ { "name": "wrong", "Lists": { "tasks": [ 5 ] } } ] }""";
+        using (var world = new GameWorld())
+        {
+            var said = "";
+            try { Scene.Load(world, Encoding.UTF8.GetBytes(wrong), new SceneLoadOptions { Files = files, Resources = resources }, "wrong.json"); }
+            catch (Exception problem) { said = problem.Message; }
+            Check(said.Contains("tasks") && said.Contains("wrong.json"), "an item that is no object is said with its list's name: " + said);
+        }
     }
 
     private static void MadeInMemoryIsLeftOut()

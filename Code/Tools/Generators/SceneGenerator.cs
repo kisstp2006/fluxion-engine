@@ -275,25 +275,24 @@ public sealed class SceneGenerator : IIncrementalGenerator
                 Guarded(write, differs, $"writer.Text({keyText}, {readSpan});");
                 return;
             }
-            if (Scalar(element) is not { } item)
-            {
-                writing.Problem = $"{key} is a list of {element.ToDisplayString()}, and a scene holds lists of numbers and booleans";
-                return;
-            }
             var items = "items" + writing.Locals++;
             var index = "index" + writing.Locals++;
+            if (ItemOf(writing, element, keyText, $"{items}[{index}]", "all[at]", snakeCase, depth) is not var (readItem, writeItem))
+            {
+                writing.Problem ??= $"{key} is a list of {element.ToDisplayString()}, which a scene does not hold";
+                return;
+            }
             read.AppendLine()
                 .Append("            var ").Append(items).Append(" = ").Append(span).AppendLine(";")
                 .Append("            var ").Append(index).AppendLine(" = 0;")
                 .Append("            reader.ExpectList(ref json, ").Append(keyText).AppendLine(");")
-                .Append("            while (").Append(Scenes).Append("SceneReader.NextItem(ref json)) if (").Append(index).Append(" < ").Append(items).Append(".Length) ")
-                .Append(items).Append('[').Append(index).Append("++] = reader.").Append(item).Append("(ref json, ").Append(keyText).AppendLine("); else json.Skip();")
+                .Append("            while (").Append(Scenes).Append("SceneReader.NextItem(ref json)) if (").Append(index).Append(" < ").Append(items).Append(".Length) { ")
+                .Append(readItem).Append(' ').Append(index).AppendLine("++; } else json.Skip();")
                 .AppendLine("            return true;")
                 .AppendLine("        }");
-            var call = item is "Single" or "Double" ? "Number" : item == "Boolean" ? "Json.WriteBooleanValue" : "Json.WriteNumberValue";
             var last = defaults == null ? $"{length}"
                 : $"{Scenes}SceneValues.End({readSpan}, global::System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref {Unsafe}.As<{TypeOf(type)}, {TypeOf(element)}>(ref {Unsafe}.AsRef(in {defaults})), {length}))";
-            Guarded(write, differs, $"{{ var all = {readSpan}; writer.Json.WriteStartArray({keyText}); for (var at = 0; at < {last}; at++) writer.{call}(all[at]); writer.Json.WriteEndArray(); }}");
+            Guarded(write, differs, $"{{ var all = {readSpan}; writer.Json.WriteStartArray({keyText}); for (var at = 0; at < {last}; at++) {writeItem} writer.Json.WriteEndArray(); }}");
             return;
         }
         if (named.SpecialType != SpecialType.None)
@@ -301,10 +300,47 @@ public sealed class SceneGenerator : IIncrementalGenerator
             writing.Problem = $"{key} is a {type.ToDisplayString()}, which a scene does not hold";
             return;
         }
-        // A nested struct: read field by field by a method of its own, written whole when any of it is not its default's.
+        // A nested struct is written whole when any of it is not its default's.
+        var method = DeclareNested(writing, named, snakeCase, depth);
+        read.Append("reader.Fields<").Append(TypeOf(type)).Append(">(ref json, ").Append(keyText).Append(", ref ").Append(target).Append(", Read").Append(method).AppendLine("); return true; }");
+        if (defaults != null) differs = $"!{Scenes}SceneValues.Same(in {source}, in {defaults})";
+        Guarded(write, differs, $"{{ writer.Json.WriteStartObject({keyText}); Write{method}(writer, in {source}); writer.Json.WriteEndObject(); }}");
+    }
+
+    /// <summary>How one item of a list is read into <paramref name="target"/> and written from <paramref name="source"/>; null for what a scene does not
+    /// hold. A struct is read over a new one, so that what the scene leaves out is as the struct's own constructor has it.</summary>
+    private static (string Read, string Write)? ItemOf(Writing writing, ITypeSymbol element, string keyText, string target, string source, bool snakeCase, int depth)
+    {
+        var name = TypeOf(element);
+        if (Scalar(element) is { } scalar)
+        {
+            var call = scalar is "Single" or "Double" ? "Number" : scalar == "Boolean" ? "Json.WriteBooleanValue" : "Json.WriteNumberValue";
+            return ($"{target} = reader.{scalar}(ref json, {keyText});", $"writer.{call}({source});");
+        }
+        if (IsSceneNamed(element)) return ($"{target} = reader.Named<{name}>(ref json, {keyText});", $"writer.NamedValue({source});");
+        if (element.ToDisplayString() == EntityName) return ($"{target} = reader.Entity(ref json, {keyText});", $"writer.EntityValue({source});");
+        if (element.ToDisplayString() == AssetIdName) return ($"{target} = reader.Asset(ref json, {keyText});", $"writer.AssetValue({source});");
+        if (element is not INamedTypeSymbol { IsValueType: true } named) return null;
+        if (element.OriginalDefinition.ToDisplayString() == HandleName)
+            return ($"{target} = reader.Resource<{TypeOf(named.TypeArguments[0])}>(ref json, {keyText});", $"writer.ResourceValue({source});");
+        if (named.TypeKind == TypeKind.Enum)
+        {
+            var names = $"Members{writing.Number}_{writing.Locals++}";
+            var others = FormerNames.DeclareMembers(writing.Extra, names, named);
+            return ($"{target} = ({name})reader.Member(ref json, {keyText}, {names}{others});", $"writer.MemberValue((long){source}, {names});");
+        }
+        if (named.SpecialType != SpecialType.None || AttributeOf(named, InlineArrayName) != null) return null;
+        var method = DeclareNested(writing, named, snakeCase, depth);
+        return ($"{target} = new {name}(); reader.Fields<{name}>(ref json, {keyText}, ref {target}, Read{method});",
+                $"{{ writer.Json.WriteStartObject(); Write{method}(writer, in {source}); writer.Json.WriteEndObject(); }}");
+    }
+
+    /// <summary>The methods that read a nested struct field by field and write it whole; what their names have in common.</summary>
+    private static string DeclareNested(Writing writing, INamedTypeSymbol type, bool snakeCase, int depth)
+    {
         var method = $"Nested{writing.Number}_{writing.Locals++}";
         var nested = new Writing(writing.Number) { Locals = writing.Locals };
-        WriteFields(nested, named, "value", "", snakeCase, compare: false, depth);
+        WriteFields(nested, type, "value", "", snakeCase, compare: false, depth);
         writing.Locals = nested.Locals;
         writing.Problem ??= nested.Problem;
         writing.Extra.Append(nested.Extra)
@@ -312,9 +348,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
                .Append(TypeOf(type)).AppendLine(" value)").AppendLine("    {").Append(nested.Read).AppendLine("        return false;").AppendLine("    }")
                .Append("    private static void Write").Append(method).Append('(').Append(Scenes).Append("SceneWriter writer, in ").Append(TypeOf(type))
                .AppendLine(" value)").AppendLine("    {").Append(nested.Write).AppendLine("    }");
-        read.Append("reader.Fields<").Append(TypeOf(type)).Append(">(ref json, ").Append(keyText).Append(", ref ").Append(target).Append(", Read").Append(method).AppendLine("); return true; }");
-        if (defaults != null) differs = $"!{Scenes}SceneValues.Same(in {source}, in {defaults})";
-        Guarded(write, differs, $"{{ writer.Json.WriteStartObject({keyText}); Write{method}(writer, in {source}); writer.Json.WriteEndObject(); }}");
+        return method;
     }
 
     private static void Guarded(StringBuilder write, string? differs, string statement)
