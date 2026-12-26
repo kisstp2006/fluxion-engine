@@ -216,7 +216,7 @@ internal sealed class NodeFile
     /// <summary>What is said for a graph alone, and is no hint of a shader's own values.</summary>
     private static readonly HashSet<string> OfGraphs = new(StringComparer.Ordinal)
     {
-        "node", "types", "icon", "also", "everyday", "picture", "outputs", "passes", "end", "only_in", "writes", "fixed", "input", "value", "start", "given", "word", "engine", "sampled", "seldom", "typed", "choice", "key", "picture_key", "attribute", "anything", "ignores", "pixels", "kept", "type",
+        "node", "types", "icon", "also", "everyday", "picture", "outputs", "passes", "end", "only_in", "writes", "beside", "fixed", "input", "value", "start", "given", "word", "engine", "sampled", "seldom", "typed", "choice", "key", "picture_key", "attribute", "anything", "ignores", "pixels", "kept", "type",
     };
 
     private FieldHints HintsOf(ShaderAbout about) => ShaderHints.Of(about with { Hints = [.. about.Hints.Where(static hint => !OfGraphs.Contains(hint.Name))] },
@@ -265,9 +265,11 @@ internal sealed class NodeFile
         var isEnd = Hint(about, "end") is not null;
         var gives = WasAny(function.Name, null) ? GraphType.None : GraphTypes.Of(function.Returns, Hint(about, "colour") is not null);
         var types = TextsOf(about, "types").Select(GraphTypes.Of).Where(static type => type != GraphType.None).ToArray();
+        // It gives what it is made for, but where that would be more or fewer numbers: how long a way is, is one.
+        var isMadeFor = types.Length > 0 && (gives == GraphType.None || types.All(type => type.Count() == gives.Count()));
         var outputs = Hint(about, "outputs") is { } named
             ? named.Arguments.Select((argument, lane) => new NodeOutput(argument.Text, GraphType.Number) { Lanes = "xyzw"[lane].ToString() }).ToArray()
-            : [new NodeOutput(NodeOutput.Only, types.Length > 0 ? GraphType.None : gives)];
+            : [new NodeOutput(NodeOutput.Only, isMadeFor ? GraphType.None : gives)];
         var name = TextOf(about, "node") ?? TextOf(about, "end") ?? function.Name;
         return new(name, HintsOf(about with { Hints = [.. about.Hints.Where(static hint => hint.Name is not "colour")] }))
         {
@@ -276,7 +278,7 @@ internal sealed class NodeFile
             IsEveryday = Hint(about, "everyday") is not null, HasPicture = Hint(about, "picture") is not null, IsEnd = isEnd, OnlyIn = [.. TextsOf(about, "only_in").Select(static ending => "." + ending)],
             File = Name, Function = function.Name, IsOwn = isOwn, Source = this, Passes = Hint(about, "passes") is not null, Ignored = TextsOf(about, "ignores"), IsForPixels = Hint(about, "pixels") is not null, Gives = gives, Arguments = arguments, Words = [.. words],
             Writes = isEnd ? [.. all.Where(other => Hint(other.About, "writes") is { Arguments: [_, .. var of] } && Array.Exists(of, end => end.Text == name))
-                .Select(other => new NodeWrite(TextOf(other.About, "writes")!, other.Name, Take(other), GraphTypes.Of(other.Returns)))] : [],
+                .Select(other => new NodeWrite(TextOf(other.About, "writes")!, other.Name, Take(other), GraphTypes.Of(other.Returns)) { Beside = TextOf(other.About, "beside") })] : [],
             Fixed = [.. about.Hints.Where(static hint => hint.Name == "fixed" && hint.Arguments.Length == 2).Select(static hint => (hint.Arguments[0].Text, hint.Arguments[1].Text))],
         };
     }

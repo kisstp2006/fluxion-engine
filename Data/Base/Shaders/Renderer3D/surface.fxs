@@ -13,6 +13,9 @@ private float ROUGHNESS;
 private vec3 EMISSION;
 private vec3 NORMAL_MAP;
 private float AO;
+// The colour in a toon surface's shade, linear, and one where the shader says it: under any other the shade follows ALBEDO.
+private vec3 SHADE;
+private float shade_is_own;
 // The emission without its picture, in nits: what emissionPicture (surface-pictures.fxs) is times.
 private vec3 EMISSION_COLOR;
 // A corner of the thing in its own space, and which way it faces there: what a vertex stage changes.

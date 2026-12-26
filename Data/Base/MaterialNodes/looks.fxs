@@ -52,6 +52,8 @@ void toon_surface(
     [[group("Outline"), name("Kind"), choice("none", "world", "screen"), key("toon/outline_width_mode")]] int outline,
     [[group("Outline"), name("Width"), value(0), usual(0, 0.02, curved), key("toon/outline_width"), picture_key("toon/outline_width_texture")]] float outline_width,
     [[group("Outline"), name("Colour"), value(0), colour, key("toon/outline_color")]] vec3 outline_color,
+    // How much of the light on the surface, and of the material's own colour, is on the outline too. Without it the outline is always as bright.
+    [[group("Outline"), name("Follows the light"), value(1), range(0, 1), key("toon/outline_lighting_mix"), seldom]] float outline_lighting_mix,
     // The light it gives off, in cd/m².
     [[group("Glow"), name("Brightness"), value(0), usual(0, 20000, curved), unit("cd/m²"), key("emission_luminance")]] float emission_luminance,
     [[group("Glow"), name("Colour"), value(1), colour, key("emission"), picture_key("emission_texture")]] vec3 emission_color,
@@ -64,6 +66,12 @@ void toon_surface(
 [[writes("ALBEDO", "toon_surface")]]
 vec3 toon_colour(vec3 base_color) {
     return base_color;
+}
+
+// The engine would have the shade follow the colour: here it is what somebody says it is.
+[[writes("SHADE", "toon_surface"), beside("ALBEDO")]]
+vec3 toon_shade_colour(vec3 shade_color) {
+    return shade_color;
 }
 
 [[writes("EMISSION", "toon_surface")]]

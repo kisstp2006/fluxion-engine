@@ -3,6 +3,7 @@
 // before (custom-surface-pixel.fxs lays the layers out), so that the shading is compiled once, whatever shaders a game
 // has. Included by lit.fxs's passes in custom-run.fxs's place.
 #include "surface.fxs"
+#include "shade-code.fxs"
 
 texture2d_array custom_layers : 5;
 
@@ -30,6 +31,8 @@ void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec3 bi
         ALBEDO = colour.rgb;
         METALLIC = shape.z;
         ROUGHNESS = shape.w;
+        shade_is_own = shape.z < shade_middle ? 1.0 : 0.0;
+        SHADE = shade_of_code(shape.zw);
         EMISSION = glow.rgb / max(frame_exposure(), least_exposure);
         NORMAL_MAP = vec3(shape.xy, 1.0);
         AO = glow.a;

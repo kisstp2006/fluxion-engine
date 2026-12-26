@@ -76,6 +76,11 @@ float toon_shading(float n_l, float shadow) {
     return linear_step(-1.0 + toon_step.y, 1.0 - toon_step.y, n_l + toon_step.x) * shadow;
 }
 
+// How dark the shade is beside the surface's colour.
+float share_of_shade(vec3 colour) {
+    return clamp(luminance_of(toon_shade) / max(luminance_of(colour), least_length), 0.0, 1.0);
+}
+
 // A colour's step from shade to lit for a shading: MToon's mix, or the ramp's colour (day or night by the sun) times
 // the lit colour.
 vec3 toon_ramped(float shading) {
@@ -362,12 +367,15 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     float occluded = 1.0 + surface_maps.y * (number_or(surface_maps.z, uv, 1.0) - 1.0);
     vec3 emitted = emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb;
     toon_shade = shade_values.rgb * colour_or(shade_values.w, uv, vec4(1.0)).rgb;
-    // What is laid on its colour, by a shader or a decal, is laid on the shade colour too, darkened as the material darkens its
-    // own colour there, so that it shows on the shaded side as on the lit.
-    float shade_share = clamp(luminance_of(toon_shade) / max(luminance_of(base.rgb), least_length), 0.0, 1.0);
+    // What is laid on its colour, by a decal or a shader that does not say what the shade is, is laid on the shade colour too,
+    // darkened as the material darkens its own colour there, so that it shows on the shaded side as on the lit.
+    float shade_share = share_of_shade(base.rgb);
     if (runs_custom(uint(details.w + 0.5))) {
+        SHADE = toon_shade;
+        shade_is_own = 0.0;
         custom_run(material, uv, here, n, frame_tangent, frame_bitangent, base, 0.0, 1.0, emitted, normal_texel, occluded);
-        toon_shade = max(toon_shade + (ALBEDO - base.rgb) * shade_share, vec3(0.0));
+        toon_shade = max(shade_is_own > 0.5 ? SHADE : toon_shade + (ALBEDO - base.rgb) * shade_share, vec3(0.0));
+        shade_share = shade_is_own > 0.5 ? share_of_shade(ALBEDO) : shade_share;
         base = vec4(ALBEDO, ALPHA);
         emitted = EMISSION;
         normal_texel = NORMAL_MAP;

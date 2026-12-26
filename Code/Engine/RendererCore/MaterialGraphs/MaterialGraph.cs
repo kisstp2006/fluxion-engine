@@ -337,7 +337,8 @@ public sealed class MaterialGraph
         (node.Kind, var why) = KindOf(element);
         if (why is not null) _problems.Add(why with { Node = node });
         var said = GraphTypes.Of(element[GraphWords.Type]);
-        node.Type = said is GraphType.None or GraphType.Several && node.Kind is { } known ? PartsOf(element, known) : said;
+        node.Type = node.Kind is { IsToldByInputs: true } told ? told.ToldBy(input => GraphTypes.Of(Child(element, input)?[GraphWords.Type]), said)
+            : said is GraphType.None or GraphType.Several && node.Kind is { } known ? PartsOf(element, known) : said;
         if (node.Kind is not { } kind) return node;
         kind = node.Kind = kind.WithInputsFor(node.Type);
         var inputs = new GraphInput[kind.Inputs.Count];
@@ -534,9 +535,12 @@ public sealed class MaterialGraph
         var said = new List<Attribute>();
         if (element[GraphWords.Title] is { Length: > 0 } title) said.Add(new System.ComponentModel.DisplayNameAttribute(title));
         if (element[GraphWords.Folder] is { Length: > 0 } folder) said.Add(new System.ComponentModel.CategoryAttribute(folder));
-        if (Number(element[GraphWords.Least]) is { } least && Number(element[GraphWords.Most]) is { } most) said.Add(new Core.Scripting.RangeAttribute(least, most) { Step = Number(element[GraphWords.Step]) ?? 0 });
-        else if (Number(element[GraphWords.UsualLeast]) is { } from && Number(element[GraphWords.UsualMost]) is { } to) said.Add(new Core.Scripting.UsualAttribute(from, to));
+        if (Bound(GraphWords.Least) is { } least && Bound(GraphWords.Most) is { } most) said.Add(new Core.Scripting.RangeAttribute(least, most) { Step = Bound(GraphWords.Step) ?? 0 });
+        else if (Bound(GraphWords.UsualLeast) is { } from && Bound(GraphWords.UsualMost) is { } to) said.Add(new Core.Scripting.UsualAttribute(from, to));
         if (GraphTypes.Of(element[GraphWords.Type]).IsColour()) said.Add(new Core.Assets.LinearColorAttribute());
         return new(element[GraphWords.Doc] is { Length: > 0 } doc ? doc : null, [.. said]);
+
+        // A direction has one for each of its numbers, and a row one for all: the first.
+        float? Bound(string attribute) => Number(element[attribute]?.Split(',')[0]);
     }
 }

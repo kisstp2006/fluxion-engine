@@ -127,10 +127,10 @@ public sealed class GraphWriter
     private IEnumerable<NodeWrite> WritesOf(GraphNode end, bool mayPlace)
     {
         foreach (var write in end.Kind!.Writes)
-        {
-            if (StageOf(write.Word) is not { } stage) continue;
-            if (stage.IsNeeded || write.Inputs.Any(name => end.Input(name) is { } input && !HasPlace(end, input, mayPlace))) yield return write;
-        }
+            if (IsNeeded(write) || write.Beside is { } other && end.Kind.Writes.Any(its => its.Word == other && IsNeeded(its))) yield return write;
+
+        bool IsNeeded(NodeWrite write) =>
+            StageOf(write.Word) is { } stage && (stage.IsNeeded || write.Inputs.Any(name => end.Input(name) is { } input && !HasPlace(end, input, mayPlace)));
     }
 
     /// <summary>Whether the material's file can say an input.</summary>

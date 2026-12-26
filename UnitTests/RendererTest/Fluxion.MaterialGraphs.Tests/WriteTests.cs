@@ -70,6 +70,9 @@ static class WriteTests
         Expect.Equal(said["toon/outline_width_mode"], "\"world\"", "its choice");
         Expect.Equal(said["transparency"], "\"scissor\"", "and what stands with the material itself");
         Expect.True(!said.ContainsKey("toon/shading_shift"), "and nothing of what nobody said");
+        var file = new System.Text.Json.Nodes.JsonObject { ["toon"] = new System.Text.Json.Nodes.JsonObject { ["part"] = "face" } };
+        written.AddTo(file, "");
+        Expect.Equal(file["toon"]!.ToJsonString(), """{"part":"face","shading_toony":0.5,"outline_width_mode":"world"}""", "its file has them where a material's file has them, beside what stood there");
         var see = Graphs.Write(Graphs.Read("<surface_unlit name=\"glass\" type=\"surfaceshader\"><input name=\"opacity\" type=\"float\" value=\"0.5\" /></surface_unlit>"));
         Expect.True(see.Shader!.Contains("ALPHA = opacity_there(0.5);") && see.Says.Any(static one => one.Key == "transparency" && one.Value!.ToString() == "alpha"), "what is half there is seen through:\n" + see.Shader);
     }

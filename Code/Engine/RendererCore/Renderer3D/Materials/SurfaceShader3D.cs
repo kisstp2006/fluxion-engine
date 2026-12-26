@@ -9,7 +9,7 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>A custom surface shader, a <c>.shader3d</c> file: Fluxion Shader with a <c>fragment { }</c> stage that says what the surface is, a
 /// <c>vertex { }</c> stage that moves it, or both, free functions and constants beside them, one uniform block of its own values, each with its default
-/// after <c>=</c>, and pictures of its own. The fragment stage starts with ALBEDO, ALPHA, METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP and AO as its material
+/// after <c>=</c>, and pictures of its own. The fragment stage starts with ALBEDO, ALPHA, METALLIC, ROUGHNESS, SHADE, EMISSION, NORMAL_MAP and AO as its material
 /// has them and changes what it likes. The engine lights what it leaves in every shading a material has. The vertex stage changes VERTEX and NORMAL, and
 /// what it leaves is what the shadows, the outlines and the motion are of too. What a material gives of its values and pictures is kept with the material
 /// (<see cref="Material.SurfaceValues"/>, <see cref="Material.SurfacePictures"/>). A file that cannot be drawn says why in <see cref="Problem"/>, at
@@ -21,7 +21,7 @@ public sealed class SurfaceShader3D
     public const string Plain = "fragment {\n}\n";
 
     private const string SurfaceStage = "fragment", SurfaceFunction = "file_surface", MovingStage = "vertex", MovingFunction = "file_moving";
-    private const string NormalMapWord = "NORMAL_MAP", AlphaWord = "ALPHA", TimeWord = "TIME", PlaceWord = "WORLD_POSITION", CameraWord = "CAMERA_POSITION";
+    private const string NormalMapWord = "NORMAL_MAP", AlphaWord = "ALPHA", ShadeWord = "SHADE", TimeWord = "TIME", PlaceWord = "WORLD_POSITION", CameraWord = "CAMERA_POSITION";
 
     /// <summary>What makes a shader of a file alone.</summary>
     private static readonly Lazy<string> WholeSource = new(() => ShaderLibrary3D.Source("surface.fxs") + ShaderLibrary3D.Source("surface-pictures-check.fxs") + $$"""
@@ -33,7 +33,7 @@ public sealed class SurfaceShader3D
         fragment {
             {{MovingFunction}}();
             {{SurfaceFunction}}();
-            target = vec4(ALBEDO + EMISSION + NORMAL_MAP + VERTEX + NORMAL, ALPHA * METALLIC * ROUGHNESS * AO);
+            target = vec4(ALBEDO + SHADE + EMISSION + NORMAL_MAP + VERTEX + NORMAL, ALPHA * METALLIC * ROUGHNESS * AO);
         }
 
         """);
@@ -59,6 +59,7 @@ public sealed class SurfaceShader3D
             new(AlphaWord, ShaderWordUse.Writes, "float", "How much of the surface is there: at first the material's, times its picture's. One that is cut out has a hole where it is less than the material's cutoff, in its shadow and outline too.", SurfaceStage),
             new("METALLIC", ShaderWordUse.Writes, "float", "How much of a metal it is, nought to one. Toon and unlit surfaces do not read it.", SurfaceStage),
             new("ROUGHNESS", ShaderWordUse.Writes, "float", "How rough it is, nought to one. Toon and unlit surfaces do not read it.", SurfaceStage),
+            new(ShadeWord, ShaderWordUse.Writes, "vec3", "The colour in the shade of a toon surface, linear: at first the material's, times its picture. Under a shader that does not name it the shade follows ALBEDO. Other surfaces do not read it.", SurfaceStage),
             new("EMISSION", ShaderWordUse.Writes, "vec3", "The light it gives off, in nits: at first the material's, times its picture. An unlit surface does not read it.", SurfaceStage),
             new(NormalMapWord, ShaderWordUse.Writes, "vec3", "Its normal map's texel, nought to one: vec3(0.5, 0.5, 1.0) is flat.", SurfaceStage),
             new("VERTEX", ShaderWordUse.Writes, "vec3", "Where the corner is in the thing's own space, before the thing is placed, turned and scaled.", MovingStage),
@@ -165,6 +166,9 @@ public sealed class SurfaceShader3D
     }
 
     /// <summary>The function a pass runs what it says of the surface by.</summary>
+    /// <summary>Whether it says what colour a toon surface has in its shade.</summary>
+    internal bool SaysShade => File.Has(SurfaceStage, ShadeWord);
+
     internal string FunctionName => $"custom_surface_{Number}";
 
     /// <summary>What it says of the surface as a pass compiles it in beside others: its names made its own, its values and pictures read from its

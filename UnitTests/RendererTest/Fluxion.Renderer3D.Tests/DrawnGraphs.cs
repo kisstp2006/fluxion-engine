@@ -32,6 +32,7 @@ static class DrawnGraphs
         {
             Lies(graphics, files, path, check);
             StandsOut(graphics, files, path, check);
+            Looks(graphics, files, path, check);
             AtEachPlace(graphics, files, path, check);
             Moves(graphics, files, path, check);
             Dragged(graphics, files, path, check);
@@ -134,6 +135,40 @@ static class DrawnGraphs
         check(Apart(plain, graph) <= Rounding, $"{path}: relief that goes through nodes stands out as a material's own ({Apart(plain, graph)} of 255 apart)");
 
         static byte Byte(float value) => (byte)MathF.Round((value / 2 + 0.5f) * 255);
+    }
+
+    /// <summary>What only the material's file says, and no shader: the shade and the outline of a drawn one, and the coat of a real one.</summary>
+    private static void Looks(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const string Coloured = One + """<multiply name="both" type="color3"><input name="in1" type="color3" value="0.8, 0.3, 0.2" /><input name="in2" type="float" nodename="one" /></multiply>""";
+        var (plain, graph) = Both(graphics, files, path, """
+            { "shading": "toon", "albedo_color": [0.8, 0.3, 0.2, 1], "toon": { "shade_color": [0.1, 0.1, 0.6], "shading_toony": 0.95, "outline_width_mode": "world", "outline_width": 0.03, "outline_color": [0, 0.5, 0], "outline_lighting_mix": 0 } }
+            """, Coloured + """
+            <toon_surface name="skin" type="surfaceshader">
+              <input name="base_color" type="color3" nodename="both" /><input name="shade_color" type="color3" value="0.1, 0.1, 0.6" /><input name="shading_toony" type="float" value="0.95" />
+              <input name="outline" type="string" value="world" /><input name="outline_width" type="float" value="0.03" /><input name="outline_color" type="color3" value="0, 0.5, 0" /><input name="outline_lighting_mix" type="float" value="0" />
+            </toon_surface>
+            """, check);
+        check(Apart(plain, graph) <= Rounding, $"{path}: a drawn surface has the shade and the outline that the graph says ({Apart(plain, graph)} of 255 apart)");
+        // The shade is worked out too, and the colour is not.
+        (plain, graph) = Both(graphics, files, path, """
+            { "shading": "toon", "albedo_color": [0.9, 0.9, 0.2, 1], "toon": { "shade_color": [0.4, 0.15, 0.1], "shading_toony": 0.95 } }
+            """, Coloured + """
+            <multiply name="darker" type="color3"><input name="in1" type="color3" nodename="both" /><input name="in2" type="float" value="0.5" /></multiply>
+            <toon_surface name="skin" type="surfaceshader">
+              <input name="base_color" type="color3" value="0.9, 0.9, 0.2" /><input name="shade_color" type="color3" nodename="darker" /><input name="shading_toony" type="float" value="0.95" />
+            </toon_surface>
+            """, check);
+        check(Apart(plain, graph) <= Rounding, $"{path}: the colour in the shade is worked out as well ({Apart(plain, graph)} of 255 apart)");
+        (plain, graph) = Both(graphics, files, path, """
+            { "shading": "openpbr", "albedo_color": [0.8, 0.3, 0.2, 1], "roughness": 0.7, "openpbr": { "coat_weight": 1, "coat_color": [0.4, 0.9, 0.4], "coat_roughness": 0.3 } }
+            """, Coloured + """
+            <open_pbr_surface name="skin" type="surfaceshader">
+              <input name="base_color" type="color3" nodename="both" /><input name="specular_roughness" type="float" value="0.7" />
+              <input name="coat_weight" type="float" value="1" /><input name="coat_color" type="color3" value="0.4, 0.9, 0.4" /><input name="coat_roughness" type="float" value="0.3" />
+            </open_pbr_surface>
+            """, check);
+        check(Apart(plain, graph) <= Rounding, $"{path}: a coat lies over what nodes work out ({Apart(plain, graph)} of 255 apart)");
     }
 
     private static void AtEachPlace(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)

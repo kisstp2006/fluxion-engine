@@ -34,13 +34,24 @@ public sealed class WrittenMaterial
     /// <param name="shaderPath">What the shader is found by.</param>
     public void AddTo(JsonObject material, string shaderPath)
     {
-        foreach (var (key, value) in Says) material[key] = value?.DeepClone();
+        foreach (var (key, value) in Says) Put(material, key, value?.DeepClone());
         if (Shader is null) return;
         material[ShaderKey] = shaderPath;
         if (ShaderValues.Count == 0) return;
         var values = new JsonObject();
         foreach (var (name, value) in ShaderValues) values[name] = value?.DeepClone();
         material[ShaderValuesKey] = values;
+    }
+
+    /// <summary>Puts a value where its key says: <c>toon/shade_color</c> is the <c>shade_color</c> of what stands under <c>toon</c>.</summary>
+    private static void Put(JsonObject thing, string key, JsonNode? value)
+    {
+        for (var end = key.IndexOf('/'); end >= 0; end = key.IndexOf('/'))
+        {
+            if (thing[key[..end]] is not JsonObject inner) thing[key[..end]] = inner = [];
+            (thing, key) = (inner, key[(end + 1)..]);
+        }
+        thing[key] = value;
     }
 }
 

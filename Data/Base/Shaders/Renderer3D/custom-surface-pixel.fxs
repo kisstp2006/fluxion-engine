@@ -3,9 +3,11 @@
 // which reads it from three layers of the picture's size (custom-read.fxs):
 //   the surface's colour, linear, and one where a shader ran;
 //   the light it gives off, exposed so that it fits a small number, and how much of the light from everywhere reaches it;
-//   its normal map's texel across and down (its third number follows from them), how metal and how rough it is.
+//   its normal map's texel across and down (its third number follows from them), how metal and how rough it is, or what
+//   colour a toon surface has in its shade (shade-code.fxs).
 // Included by the passes as custom-surface-values.fxs is.
 #include "custom-surface-values.fxs"
+#include "shade-code.fxs"
 
 // The most a layer's small number holds is a little more.
 const float most_kept = 60000.0;
@@ -23,5 +25,9 @@ void run_custom_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint ma
     run_custom_surface(here, smooth_normal, picture_place, material, back_face);
     custom_colour = vec4(clamp(ALBEDO, vec3(-most_kept), vec3(most_kept)), 1.0);
     custom_glow = vec4(min(EMISSION * frame_exposure(), vec3(most_kept)), AO);
-    custom_shape = vec4(NORMAL_MAP.xy, METALLIC, ROUGHNESS);
+    vec2 last = vec2(METALLIC, ROUGHNESS);
+    if ((uint(material_details(material).w + 0.5) & material_toon) != 0u) {
+        last = shade_is_own > 0.5 ? code_of_shade(SHADE) : vec2(no_shade);
+    }
+    custom_shape = vec4(NORMAL_MAP.xy, last);
 }

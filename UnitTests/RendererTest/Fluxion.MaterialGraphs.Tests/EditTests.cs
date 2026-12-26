@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text;
+using Fluxion.Core.Scripting;
 using Fluxion.Renderer3D;
 using Fluxion.SceneText;
 
@@ -89,6 +90,8 @@ static class EditTests
         Wires(crate);
         Colours();
         Nodes(crate);
+        ToldByInputs();
+        Mended();
         Values(crate);
         Copies(crate);
         Boxes(crate);
@@ -166,6 +169,41 @@ static class EditTests
         var typed = Changed(crate, static edit => edit.MakeFor("colour", GraphType.Number));
         Expect.True(typed.Find("colour") is { Type: GraphType.Number } mix && mix.Input("fg")!.Text == "0.2" && mix.Input("bg")!.IsUsual && FromOf(typed, "SR_crate", "base_color") == "colour", "a mix of colours is made one of numbers:\n" + typed.Text);
         Same("0.2, 0.2, 0.2", Changed(typed, static edit => edit.MakeFor("colour", GraphType.Colour)).Find("colour")!.Input("fg")!.Text ?? "", "and back");
+    }
+
+    /// <summary>A distance gives a number, whether it is that of two places on a picture or in space: which one stands at its inputs, as other programs have it.</summary>
+    private static void ToldByInputs()
+    {
+        const string Far = """<distance name="far" type="float"><input name="in1" type="vector2" value="0.5, 0.5"/></distance><surface_unlit name="end" type="surfaceshader"/>""";
+        var read = Graphs.Read(Far);
+        Expect.True(read.Find("far") is { Type: GraphType.Vector2 } far && far.Input("in2")!.Type == GraphType.Vector2 && read.Problems.Count == 0, "made for what its inputs are:\n" + Graphs.Problems(read));
+        Expect.True(Graphs.Read("""<distance name="far" type="float"/>""").Find("far")!.Type == GraphType.Vector3 && Graphs.Read("""<distance name="far" type="vector2"/>""").Find("far")!.Type == GraphType.Vector2, "and for places in space where nobody says");
+        var added = Changed(read, static edit => { var name = edit.Add(edit.Graph.KindOfWord("distance")!, GraphType.Vector2, 0, 0); Same("distance", name, "a new one"); });
+        Expect.True(added.Find("distance") is { Type: GraphType.Vector2, Element: var element } && element["type"] == "float" && added.Problems.Count == 0, "a new one says what it gives, and its inputs what it is made for:\n" + added.Text);
+        var usual = Changed(read, static edit => edit.Give("far", "in1", null));
+        Expect.True(usual.Find("far")!.Type == GraphType.Vector2, "it stays so when nothing is typed any more:\n" + usual.Text);
+        var other = Changed(read, static edit => edit.MakeFor("far", GraphType.Vector4));
+        Expect.True(other.Find("far") is { Type: GraphType.Vector4, Element: var its } && its["type"] == "float" && other.Problems.Count == 0, "made for another:\n" + other.Text);
+        // What it gives goes on to what took it.
+        var joined = Changed(Graphs.Read(Far + """<power name="more" type="float"><input name="in1" type="float" nodename="far"/></power>"""), static edit => edit.MakeFor("far", GraphType.Vector3));
+        Same("far", FromOf(joined, "more", "in1"), "what it gives is a number still");
+    }
+
+    /// <summary>What is wrong with a document and hangs on no node's name: two of one name, and a word that means nothing.</summary>
+    private static void Mended()
+    {
+        const string End = """<surface_unlit name="end" type="surfaceshader"><input name="emission" type="float" nodename="one"/></surface_unlit>""";
+        var twice = Graphs.Read("""<power name="one" type="float"/><power name="one" type="float"/>""" + End);
+        var same = twice.Problems.Single(static problem => problem.Fault == GraphFault.SameName);
+        var apart = Changed(twice, edit => Same("one2", edit.TellApart(same.Node!), "the second has a name of its own"));
+        Expect.True(apart.Problems.Count == 0 && apart.Nodes.Count == 3 && FromOf(apart, "end", "emission") == "one", "and what was joined to the first still is:\n" + apart.Text);
+        var odd = Graphs.Read("""<power name="one" type="float"><input name="in1" type="float" value="2"/><input name="in9" type="float" value="1"/></power>""" + End);
+        var said = odd.Problems.Single(static problem => problem.Fault == GraphFault.LostInput);
+        var without = Changed(odd, edit => edit.Forget(said.Node!, said.Input!));
+        Expect.True(without.Problems.Count == 0 && !without.Text.ToString().Contains("in9") && without.Find("one")!.Input("in1")!.Text == "2", "what nobody knows is said no more:\n" + without.Text);
+        // The bounds of a value of several numbers are given for each of them: a field has the first.
+        var moved = Graphs.Read("""<nodegraph name="n"><input name="way" type="vector2" value="0, 0" uimin="-1, -1" uimax="2, 2"/></nodegraph>""" + End);
+        Expect.True(MaterialGraph.HintsOf(moved.Values[0].Element).Get<RangeAttribute>() is { Minimum: -1, Maximum: 2 }, "bounds of several numbers");
     }
 
     private static void Values(MaterialGraph crate)

@@ -28,6 +28,9 @@ internal abstract record NodeArgument
 /// <summary>What an end writes: a word of the engine's, by a function of the end's inputs.</summary>
 internal sealed record NodeWrite(string Word, string Function, IReadOnlyList<NodeArgument> Arguments, GraphType Gives)
 {
+    /// <summary>The word that it is always written with, as the engine would work it out of that one otherwise.</summary>
+    public string? Beside { get; init; }
+
     /// <summary>The end's inputs that it is made of.</summary>
     public IEnumerable<string> Inputs => Arguments.OfType<NodeArgument.OfInput>().Where(static argument => !argument.IsKept).Select(static argument => argument.Input);
 }
@@ -160,6 +163,22 @@ public sealed record NodeKind(string Name, FieldHints Hints)
         var both = this with { Types = [.. Types, .. other.Types], Others = [.. Others, other], _with = null };
         both._with = [.. Enum.GetValues<GraphType>().Select(type => both.For(type) is var one && one == both ? both : both with { Inputs = one.Inputs })];
         return both;
+    }
+
+    /// <summary>Whether what it is made for stands at its inputs: a distance is a number, whether it is that of two places on a picture or in space.</summary>
+    internal bool IsToldByInputs => !IsEnd && Outputs is [{ Type: not GraphType.None }] && Types is not [GraphType.Several] && Inputs.Any(static input => input is { Type: GraphType.None, TakesAny: false });
+
+    /// <summary>What a document calls the type of a node that is made for one: the type of what it gives.</summary>
+    internal GraphType Written(GraphType made) => IsToldByInputs ? Outputs[0].Type : made;
+
+    /// <summary>What a node is made for whose inputs tell it.</summary>
+    /// <param name="typeOf">What a document says of the type of an input; none where it does not say anything of that input.</param>
+    /// <param name="said">What it calls the type of the node.</param>
+    internal GraphType ToldBy(Func<string, GraphType> typeOf, GraphType said)
+    {
+        foreach (var input in Inputs)
+            if (input.Type == GraphType.None && typeOf(input.Name) is var type && Types.Contains(type)) return type;
+        return Types.Contains(said) ? said : Types[0];
     }
 
     /// <summary>The one that is made for a type; this one where none is.</summary>

@@ -29,6 +29,12 @@ void run_custom_surface(vec3 here, vec3 smooth_normal, vec2 picture_place, uint 
             vec2 pictured = metal_and_rough(metal_rough.z, details.y, uv);
             metallic = clamp(metal_rough.x * pictured.x, 0.0, 1.0);
             roughness = clamp(metal_rough.y * pictured.y, least_roughness, 1.0);
+        } else {
+            vec4 shade = material_at(material, material_texel_toon_shade);
+            SHADE = shade.rgb;
+            if (shade.w >= 0.0) {
+                SHADE = SHADE * picture_colour(shade.w, uv).rgb;
+            }
         }
         if ((flags & material_openpbr) != 0u) {
             vec4 open_times = open_pictures(material, uv);

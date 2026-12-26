@@ -340,7 +340,7 @@ internal sealed class ShaderLibrary3D(Device device)
         foreach (var surface in surfaces) text.Append(surface.SurfacePart());
         text.Append("\nvoid custom_surface(uint number) {\n    ");
         for (var index = 0; index < surfaces.Count; index++)
-            text.Append(index == 0 ? "" : " else ").Append($"if (number == {surfaces[index].Number}u) {{\n        {surfaces[index].FunctionName}();\n    }}");
+            text.Append(index == 0 ? "" : " else ").Append($"if (number == {surfaces[index].Number}u) {{\n        {surfaces[index].FunctionName}();\n        {(surfaces[index].SaysShade ? "shade_is_own = 1.0;\n    " : "")}}}");
         return text.Append("\n}\n").ToString();
     }
 

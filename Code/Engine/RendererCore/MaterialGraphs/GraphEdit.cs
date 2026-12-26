@@ -64,6 +64,7 @@ public sealed partial class GraphEdit
     /// <summary>The document as it is after all of them.</summary>
     public MarkupText Done()
     {
+        foreach (var thing in _things.Values.ToArray()) KeepType(thing);
         foreach (var (element, attributes) in _set)
             foreach (var (attribute, value) in attributes) _text.Set(element, attribute, value);
         foreach (var (parent, elements) in _added)
@@ -209,6 +210,22 @@ public sealed partial class GraphEdit
 
     // ---- Nodes
 
+    /// <summary>Gives a node a name of its own that has the one of another, and says what it is: the wires that name them come from the other.</summary>
+    public string TellApart(GraphNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        var name = Free(node.Name);
+        Set(node.Element, GraphWords.Name, name);
+        return name;
+    }
+
+    /// <summary>Takes away what is said of an input that the node's kind does not have.</summary>
+    public void Forget(GraphNode node, string input)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (Child(node.Element, GraphWords.Input, input) is { } element) Take(node.Element, element);
+    }
+
     /// <summary>Puts a node on the sheet, and says what it is called.</summary>
     /// <param name="type">What it is made for, of its kind's types.</param>
     /// <param name="own">For a function of the project's own: what its file is found by, <c>uid://…</c>.</param>
@@ -218,7 +235,7 @@ public sealed partial class GraphEdit
         kind = kind.For(type);
         if (!kind.Types.Contains(type)) type = kind.Types[0];
         var name = Free(kind.IsOwn ? kind.Function : kind.Name);
-        var element = new Markup(kind.IsOwn ? GraphWords.OwnNode : kind.Name) { [GraphWords.Name] = name, [GraphWords.Type] = type.Word() };
+        var element = new Markup(kind.IsOwn ? GraphWords.OwnNode : kind.Name) { [GraphWords.Name] = name, [GraphWords.Type] = kind.Written(type).Word() };
         if (kind.IsOwn)
         {
             element[GraphWords.OwnFile] = own ?? kind.File;
@@ -517,7 +534,7 @@ public sealed partial class GraphEdit
         var before = thing.Type;
         kind = _graph.KindFor(kind, type);
         thing.Type = type;
-        Set(thing.Element, GraphWords.Type, type.Word());
+        Set(thing.Element, GraphWords.Type, kind.Written(type).Word());
         foreach (var input in kind.Inputs)
         {
             if (input.Type != GraphType.None || Child(thing.Element, GraphWords.Input, input.Name) is not { } element) continue;
@@ -531,6 +548,8 @@ public sealed partial class GraphEdit
             }
             else if (GraphTypes.Of(Of(element, GraphWords.Type)) is var given && given != GraphType.None && GraphTypes.Fits(given, type) != GraphFit.Yes) Loosen(thing.Element, element, thing.Home);
         }
+        // It gives what it did.
+        if (kind.IsToldByInputs) return;
         // What hangs from it is told, and cut where it cannot take the other type.
         foreach (var (holder, element) in WiresFrom(thing.Home, LocalName(thing)).ToList())
         {
@@ -544,11 +563,26 @@ public sealed partial class GraphEdit
         }
     }
 
+    private GraphType ToldBy(NodeKind kind, Part node) =>
+        kind.ToldBy(input => Child(node, GraphWords.Input, input) is { } element ? GraphTypes.Of(Of(element, GraphWords.Type)) : GraphType.None, GraphTypes.Of(Of(node, GraphWords.Type)));
+
+    /// <summary>Has the first input of a node say what the node is made for, where that stands nowhere else.</summary>
+    private void KeepType(Thing thing)
+    {
+        if (thing.Kind is not { IsToldByInputs: true } kind || thing.Element.Old is { } old && _removed.Contains(old) || ToldBy(kind, thing.Element) == thing.Type) return;
+        foreach (var input in kind.Inputs)
+        {
+            if (input.Type != GraphType.None || Child(thing.Element, GraphWords.Input, input.Name) is not null) continue;
+            Give(thing.Name, input.Name, input.UsualText(thing.Type));
+            return;
+        }
+    }
+
     /// <summary>What an input of a node takes; null where that is not known.</summary>
     private GraphType? TakenAs(Part holder, string? input)
     {
         if (input is null || holder.Word is GraphWords.Graph) return null;
         var kind = _graph.KindOfWord(holder.Word);
-        return kind?.Input(input) is { } about ? about.TypeIn(GraphTypes.Of(Of(holder, GraphWords.Type))) : null;
+        return kind?.Input(input) is { } about ? about.TypeIn(kind.IsToldByInputs ? ToldBy(kind, holder) : GraphTypes.Of(Of(holder, GraphWords.Type))) : null;
     }
 }

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The colour in a toon surface's shade in two of a layer's small numbers, where another surface has how metal and how rough it
+// is (custom-surface-pixel.fxs lays them out, custom-read.fxs reads them): three times eight bits, as a picture keeps a
+// colour, in two whole numbers of twelve bits. A small number holds each of those exactly.
+const float shade_steps = 255.0;
+// Half of the twelve bits' range: the numbers lie on both sides of nought.
+const float shade_middle = 2048.0;
+// What stands there while the shader says nothing of the shade: more than any colour comes to.
+const float no_shade = 8192.0;
+
+vec2 code_of_shade(vec3 shade) {
+    vec3 steps = floor(sqrt(clamp(shade, vec3(0.0), vec3(1.0))) * shade_steps + vec3(0.5));
+    float upper_green = floor(steps.g / 16.0);
+    return vec2(steps.r * 16.0 + upper_green, (steps.g - upper_green * 16.0) * 256.0 + steps.b) - vec2(shade_middle);
+}
+
+vec3 shade_of_code(vec2 code) {
+    vec2 whole = floor(code + vec2(shade_middle + 0.5));
+    float red = floor(whole.x / 16.0);
+    float lower_green = floor(whole.y / 256.0);
+    vec3 parts = vec3(red, (whole.x - red * 16.0) * 16.0 + lower_green, whole.y - lower_green * 256.0) / shade_steps;
+    return parts * parts;
+}
