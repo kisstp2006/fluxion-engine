@@ -40,17 +40,18 @@ static class IndexTests
         project.Write("bin/built.json", hero.ToString());
         project.Write(".hidden/x.json", hero.ToString());
         project.Write("binary.dat", "\0" + hero);
+        project.Write("street.json", $$"""{ "entities": [ { "instance" : "{{main}}" }, { "instance": "{{door}}", "changes": [ { "Lamp": { "of": "{{door}}", "instances": "{{hero}}", "is": "instance" } } ] } ] }""");
         var index = project.Followed();
 
-        Expect.Same(Users(index, hero), ["Game/A.cs Code", "scenes/escaped.json Path", "scenes/main.json Link", "unknown.kind Link"], "who uses a picture");
+        Expect.Same(Users(index, hero), ["Game/A.cs Code", "scenes/escaped.json Path", "scenes/main.json Link", "street.json Link", "unknown.kind Link"], "who uses a picture");
         Expect.Same(Users(index, metal), ["models/door.glb Link", "scenes/main.json Path", "scenes/other.txt Path"], "an import file's uses are the asset's beside it");
-        Expect.Same(Users(index, door), ["scenes/main.json Link"], "a part counts for its file, and a longer word is not GameAssets");
-        Expect.Same(Users(index, main), ["scenes/other.txt Path"], "a path at the end of a sentence");
+        Expect.Same(Users(index, door), ["scenes/main.json Link", "street.json Link", "street.json Instance"], "a part counts for its file, and a longer word is not GameAssets");
+        Expect.Same(Users(index, main), ["scenes/other.txt Path", "street.json Instance"], "a path at the end of a sentence, and an instance");
         Expect.Same(Users(index, strange), ["scenes/escaped.json Path"], "a path with letters written as numbers");
         Expect.Same(index.Uses(main).Select(file => file.Path), ["art/hero idle.png", "art/metal.mat3d", "models/door.glb"], "what a scene uses");
         Expect.Same(index.Uses("Game/A.cs").Select(file => file.Id), [hero], "what code uses");
         Expect.Equal(index.CodeNameOf("art/hero idle.png"), "Art.HeroIdle", "its name in code");
-        Expect.Equal(index.Files.Count, 10, "files without those beside them, hidden ones and built ones");
+        Expect.Equal(index.Files.Count, 11, "files without those beside them, hidden ones and built ones");
         Expect.Equal(index.Find("res://models/door.glb")!.Id, door, "a file by its path");
         var database = new AssetDatabase(project.Root);
         database.Take(index.Assets);

@@ -138,6 +138,16 @@ public sealed class SceneFile
         return found;
     }
 
+    /// <summary>The instance of the scene that a UUID is a part of, which only those can tell who read the files of the instances; null for what is
+    /// none. By it, what hangs from a part goes with the instance, and nothing that is added is called as a part is.</summary>
+    public Func<Guid, Guid?>? InstanceAround { get; set; }
+
+    /// <summary>What has a UUID here: an entity, or the instance that has the part of that name. Null for what is neither.</summary>
+    public SceneEntity? HolderOf(Guid uuid) => Find(uuid) ?? (InstanceAround?.Invoke(uuid) is { } instance ? Find(instance) : null);
+
+    /// <summary>What an entity hangs from, which is the instance where it hangs from a part of one; null for nothing, and for what is not there.</summary>
+    public SceneEntity? ParentOf(SceneEntity entity) => entity.Parent is { } parent ? HolderOf(parent) : null;
+
     /// <summary>The names from the root to the entity: <c>House/Room/Lamp</c>. One without a name is a question mark.</summary>
     public string PathOf(SceneEntity entity)
     {
@@ -158,8 +168,6 @@ public sealed class SceneFile
     /// <summary>The keys of all entities, and of what stands before and after them.</summary>
     internal IEnumerable<Guid> Keys => _byKey.Keys;
     internal bool HasKey(Guid key) => _byKey.ContainsKey(key);
-
-    internal SceneEntity? ParentOf(SceneEntity entity) => entity.Parent is { } parent ? Find(parent) : null;
 
     internal int IndexOf(SceneEntity entity)
     {

@@ -56,6 +56,7 @@ public sealed partial class SceneWriter
             _kept = kept;
             kept.Prune();
         }
+        using var asOwn = _kept is not null && _kept.IsInsideInstance(_options.Root) ? _kept.OwnForNow(_options.Root) : null;
         try
         {
             MakeTemplates();

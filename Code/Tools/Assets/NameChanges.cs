@@ -90,7 +90,7 @@ public sealed class NameChanges
         (int Length, string? Text)? Now(string file, FoundName found)
         {
             var text = found.Name.Text;
-            if (found.Name.Kind == UseKind.Link) return null;
+            if (found.Name.IsById) return null;
             if (found.Name.Kind == UseKind.Path) return Moved(text) is var moved && moved != text ? (found.Length, moved) : null;
             if (found.Name.Kind == UseKind.Beside)
             {

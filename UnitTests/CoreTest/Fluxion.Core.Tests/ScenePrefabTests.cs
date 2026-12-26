@@ -181,6 +181,19 @@ internal static partial class Program
         Check(Throws<InvalidOperationException>(() => kept.MakeOwn(world.FindUuid(Uuid.Parse(InsideOf(FirstDesk, SpareLamp))).Id)), "an instance inside another is of that one's file");
         Check(Throws<InvalidOperationException>(() => kept.MakeOwn(world.FindUuid(Uuid.Parse(Hand)).Id)), "what is no instance cannot be made the scene's own");
 
+        // A part is written by itself with all it has here, and nothing of the world is otherwise for it.
+        var untouched = Encoding.UTF8.GetString(Scene.Save(world, saving));
+        foreach (var part in (string[])[bulbHere, InsideOf(FirstDesk, SpareLamp), InsideOf(FirstDesk, SpareLamp, Bulb)])
+        {
+            var alone = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = world.FindUuid(Uuid.Parse(part)).Id, Indent = saving.Indent, Resources = saving.Resources }));
+            using var other = new GameWorld();
+            Scene.Load(other, Encoding.UTF8.GetBytes(alone), new SceneLoadOptions { Files = options.Files, Resources = options.Resources, Problems = [] }, "part.json");
+            var found = AllIn(other);
+            Check(found.ContainsKey(part) && found.All(each => before[each.Key].Replace("\"here\"", "") == each.Value.Replace("\"here\"", "") || each.Value.Contains("Follows")), $"a part written by itself is what it is here: {alone}");
+            Check(part != InsideOf(FirstDesk, SpareLamp) || alone.Contains("\"instance\""), "and one that is an instance stays one");
+        }
+        Same(untouched, Encoding.UTF8.GetString(Scene.Save(world, saving)), "what is written after it is what was written before");
+
         // The variant's own things become the scene's, and it is an instance of what the variant was one of.
         kept.MakeOwn(lamp.Id);
         var once = Encoding.UTF8.GetString(Scene.Save(world, saving));

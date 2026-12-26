@@ -20,7 +20,7 @@ public sealed partial class AssetIndex
             if (TryReadText(file) is not { } text) continue;
             var found = new List<FoundName>();
             NameFinder.Find(text, 0, text.Length, file, found);
-            lock (_guard) found.RemoveAll(name => name.Name.Kind == UseKind.Link ? name.Name.Id != used : Meant(name.Name)?.AssetId != used);
+            lock (_guard) found.RemoveAll(name => name.Name.IsById ? name.Name.Id != used : Meant(name.Name)?.AssetId != used);
             if (found.Count == 0) continue;
             var entities = EntitiesOf(text);
             var lines = new LineCounter(text);

@@ -44,7 +44,7 @@ public sealed class SceneLoadOptions
 public sealed class SceneSaveOptions
 {
     /// <summary>Only this entity and what hangs from it, with no parent written for it: a branch saved as a scene of its
-    /// own, to make instances of. None writes the whole world.</summary>
+    /// own, to make instances of. A part of an instance is written whole, as if it were made the scene's own before. None writes the whole world.</summary>
     public EntityId Root { get; init; }
     /// <summary>Spaces per level; 0 writes it on one line.</summary>
     public int Indent { get; init; } = 2;

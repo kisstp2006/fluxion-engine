@@ -172,6 +172,10 @@ public sealed class SceneLayers : WorldModule
         public EntityId Made;
     }
 
+    /// <summary>Whether a scene changes a part of an instance that a layer inside it is still to bring.</summary>
+    /// <param name="part">As the scene names it.</param>
+    public bool IsAwaited(EntityId instance, Uuid part) => _changes.Exists(change => change.Made.IsNone && change.Root == instance && change.Part == part);
+
     /// <summary>Takes a change to a part that is not there; false when no layer that is away hangs from the instance.</summary>
     internal bool TakeChange(EntityId root, Uuid part, string json, SceneScope scope)
     {

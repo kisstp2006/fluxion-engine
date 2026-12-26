@@ -36,7 +36,7 @@ public sealed partial class AssetIndex
     /// <summary>The other files with the same id.</summary>
     private readonly Dictionary<AssetId, SortedSet<string>> _doubled = [];
     private readonly HashSet<AssetId> _undecided = [];
-    private readonly Dictionary<AssetId, List<string>> _linkUsers = [];
+    private readonly Dictionary<AssetId, List<string>> _linkUsers = [], _instanceUsers = [];
     private readonly Dictionary<string, List<string>> _pathUsers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<string>> _besideUsers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<string>> _codeUsers = new(StringComparer.Ordinal);
@@ -177,6 +177,7 @@ public sealed partial class AssetIndex
         {
             var users = new List<AssetUser>();
             Add(_linkUsers.GetValueOrDefault(id), UseKind.Link);
+            Add(_instanceUsers.GetValueOrDefault(id), UseKind.Instance);
             if (path is not null)
             {
                 Add(_pathUsers.GetValueOrDefault(path), UseKind.Path);
@@ -381,7 +382,7 @@ public sealed partial class AssetIndex
     /// <summary>The file a name means, which may be gone.</summary>
     private IndexEntry? Meant(AssetName name)
     {
-        if (name.Kind == UseKind.Link) return _keeper.TryGetValue(name.Id, out var keeper) ? _entries[keeper] : null;
+        if (name.IsById) return _keeper.TryGetValue(name.Id, out var keeper) ? _entries[keeper] : null;
         if (name.Kind is UseKind.Path or UseKind.Beside) return _entries.GetValueOrDefault(name.Text);
         return PathOfCode(name.Text, Names.PathOf) is { } path ? _entries[path.Path] : null;
     }

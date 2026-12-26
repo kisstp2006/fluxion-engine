@@ -108,18 +108,19 @@ public sealed partial class SceneEdit : IDisposable
         foreach (var body in bodies)
         {
             var written = new SceneEntity(Guid.Empty, body).Uuid;
-            var isFree = written is { } own && !_file.HasKey(own) && !_writtenTwice.Contains(own) && taken.Add(own);
+            var isFree = written is { } own && _file.HolderOf(own) is null && !_file.HasKey(own) && !_writtenTwice.Contains(own) && taken.Add(own);
             var key = isFree ? written!.Value : Guid.NewGuid();
             if (written is { } uuid) newUuids.TryAdd(uuid, key);
             added.Add(key, new(key, isFree ? body : _rewriter.Set(body, 0, SceneSyntax.Uuid, Quoted(key))));
         }
-        var copies = partOf is null ? [] : newUuids.Where(copy => copy.Key != copy.Value && added[copy.Value].Instance is not null).ToList();
+        var instances = partOf is null ? [] : newUuids.Where(each => added[each.Value].Instance is not null).ToList();
         // They come one behind the other, which keeps their order below each parent.
         var place = PlaceBehind(parent, after);
         foreach (var entity in added.Values)
         {
+            var hangsFromAdded = entity.Parent is { } above && NewOf(above) is { } now && now != entity.Key;
             entity.Text = WithReferences(entity, uuid => NewOf(uuid) is { } changed && changed != uuid ? Quoted(changed) : null);
-            if (entity.Parent is not { } above || above == entity.Key || !added.ContainsKey(above)) entity.Text = WithParent(entity, parent);
+            if (!hangsFromAdded) entity.Text = WithParent(entity, parent);
             PutIn(place++, entity);
         }
         return [.. added.Keys];
@@ -127,7 +128,7 @@ public sealed partial class SceneEdit : IDisposable
         Guid? NewOf(Guid uuid)
         {
             if (newUuids.TryGetValue(uuid, out var changed)) return changed;
-            foreach (var (from, to) in copies)
+            foreach (var (from, to) in instances)
                 if (partOf!(from, to, uuid) is { } part) return part;
             return null;
         }
@@ -143,7 +144,7 @@ public sealed partial class SceneEdit : IDisposable
         SceneEntity[] first = [.. entities.Select(Target)];
         // A UUID two entities have still names the one that stays.
         var owners = _file.Entities.Where(each => each.Uuid is not null).GroupBy(each => each.Uuid!.Value).ToDictionary(group => group.Key, group => group.Count());
-        var children = _file.Entities.ToLookup(each => each.Parent);
+        var children = _file.Entities.ToLookup(each => _file.ParentOf(each)?.Uuid);
         var (deleted, gone) = (first.ToHashSet(), new HashSet<Guid>());
         var waiting = new Queue<SceneEntity>(deleted);
         while (waiting.TryDequeue(out var next))
@@ -153,10 +154,19 @@ public sealed partial class SceneEdit : IDisposable
             foreach (var child in children[uuid])
                 if (deleted.Add(child)) waiting.Enqueue(child);
         }
+        foreach (var each in _file.Entities)
+            if (!deleted.Contains(each)) AddPartsNamedBy(each);
         for (var index = _file.Entities.Count - 1; index >= 0; index--)
             if (deleted.Contains(_file.Entities[index])) TakeOut(index);
         foreach (var each in _file.Entities)
             if (each.Names(gone) || each.Parent is { } parent && gone.Contains(parent)) Rewrite(each, WithReferences(each, uuid => gone.Contains(uuid) ? "null"u8.ToArray() : null));
+
+        // The parts of an instance go with it. They are known by it, and so while it is there.
+        void AddPartsNamedBy(SceneEntity entity) => entity.Names(uuid =>
+        {
+            if (!_file.HasKey(uuid) && _file.InstanceAround?.Invoke(uuid) is { } instance && gone.Contains(instance)) gone.Add(uuid);
+            return false;
+        });
     }
 
     /// <summary>Hangs an entity from another, or from nothing, behind its child <paramref name="after"/>, or first when
@@ -167,7 +177,7 @@ public sealed partial class SceneEdit : IDisposable
         CheckPlace(parent, after);
         if (after == entity) throw new ArgumentException($"{_file.PathOf(target)} cannot stand behind itself");
         var met = new HashSet<SceneEntity>();
-        for (var holder = parent is { } key ? _file.Find(key) : null; holder is not null && met.Add(holder); holder = _file.ParentOf(holder))
+        for (var holder = parent is { } key ? _file.HolderOf(key) : null; holder is not null && met.Add(holder); holder = _file.ParentOf(holder))
             if (holder == target) throw new ArgumentException($"{_file.PathOf(target)} cannot hang from itself or from what hangs from it");
         Rewrite(target, WithParent(target, parent));
         // Its place in the list only says which child comes before which, so it moves only when that is wrong.

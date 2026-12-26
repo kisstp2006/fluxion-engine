@@ -201,6 +201,44 @@ public sealed partial class SceneKept
         else _instanceRoots.Remove(instance);
     }
 
+    /// <summary>Has a part of an instance be the world's own with all below it, so that it can be written by itself, until what is given is let go of.</summary>
+    internal IDisposable OwnForNow(EntityId part)
+    {
+        var before = new Before(this);
+        while (TryPlaceOf(part, out var place) && FileOf(place.Entity) is not null) MakeOwn(place.Entity);
+        return before;
+    }
+
+    /// <summary>All that <see cref="MakeOwn"/> changes as it was, which it is again in the end.</summary>
+    private sealed class Before(SceneKept kept) : IDisposable
+    {
+        private readonly Dictionary<EntityId, InstanceFile> _roots = new(kept._instanceRoots);
+        private readonly Dictionary<EntityId, InstancePart> _inside = new(kept._insideInstances);
+        private readonly Dictionary<(EntityId, EntityId), InstanceFile> _addedBy = new(kept._addedBy);
+        private readonly Dictionary<EntityId, List<string>> _lostChanges = new(kept._lostChanges);
+        private readonly Dictionary<(EntityId, string), string> _asRead = new(kept._asRead);
+        // The texts are changed in their lists.
+        private readonly Dictionary<EntityId, List<KeyValuePair<string, string>>> _unknown = kept._unknown.ToDictionary(static each => each.Key, static each => each.Value.ToList());
+        private readonly Dictionary<EntityId, List<string>> _unknownScripts = kept._unknownScripts.ToDictionary(static each => each.Key, static each => each.Value.ToList());
+
+        public void Dispose()
+        {
+            Give(_roots, kept._instanceRoots);
+            Give(_inside, kept._insideInstances);
+            Give(_addedBy, kept._addedBy);
+            Give(_lostChanges, kept._lostChanges);
+            Give(_asRead, kept._asRead);
+            Give(_unknown, kept._unknown);
+            Give(_unknownScripts, kept._unknownScripts);
+        }
+
+        private static void Give<TKey, TValue>(Dictionary<TKey, TValue> was, Dictionary<TKey, TValue> now) where TKey : notnull
+        {
+            now.Clear();
+            foreach (var (key, value) in was) now[key] = value;
+        }
+    }
+
     /// <summary>What is kept as a file's text names others as that file does: it is given the names they have here.</summary>
     private void NameTextsAsHere(EntityId instance, InstanceFile file, List<EntityId> parts)
     {
