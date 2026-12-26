@@ -128,13 +128,15 @@ public sealed partial class SceneEdit
     }
 
     /// <summary>The type of each item of a list of scripts; null for one that says none.</summary>
-    private List<string?> ScriptTypesIn(Guid instance, string list) => ItemsOf(instance, list, "scripts", item =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(SceneSyntax.Type, out var type) && type.ValueKind == JsonValueKind.String ? type.GetString() : null);
+    private List<string?> ScriptTypesIn(Guid instance, string list) => ItemsOf(Target(instance), list, "scripts", TypeOf);
+
+    private static string? TypeOf(JsonElement script) =>
+        script.ValueKind == JsonValueKind.Object && script.TryGetProperty(SceneSyntax.Type, out var type) && type.ValueKind == JsonValueKind.String ? type.GetString() : null;
 
     /// <summary>What is made of each item of a list; none when there is no list.</summary>
-    private List<string?> ItemsOf(Guid instance, string list, string what, Func<JsonElement, string?> read)
+    private static List<string?> ItemsOf(SceneEntity entity, string list, string what, Func<JsonElement, string?> read)
     {
-        if (Target(instance).Json(list) is not { } json) return [];
+        if (entity.Json(list) is not { } json) return [];
         using var items = JsonDocument.Parse(json, SceneSyntax.ReadingValues);
         if (items.RootElement.ValueKind != JsonValueKind.Array) throw new ArgumentException($"{list} is no list of {what}");
         return [.. items.RootElement.EnumerateArray().Select(read)];

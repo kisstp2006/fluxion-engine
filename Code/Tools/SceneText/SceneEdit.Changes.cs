@@ -130,7 +130,7 @@ public sealed partial class SceneEdit
 
     /// <summary>The names in a list of them; null for an item that is none.</summary>
     private List<string?> NamesIn(Guid instance, string list) =>
-        ItemsOf(instance, list, "names", item => item.ValueKind == JsonValueKind.String ? item.GetString() : null);
+        ItemsOf(Target(instance), list, "names", item => item.ValueKind == JsonValueKind.String ? item.GetString() : null);
 
     private static string Text(string text) => $"\"{JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\"";
 }
