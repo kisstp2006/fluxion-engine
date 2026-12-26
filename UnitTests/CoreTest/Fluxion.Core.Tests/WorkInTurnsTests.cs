@@ -46,6 +46,14 @@ internal static partial class Program
             waiting = false;
             Check(work.Continue(TimeSpan.Zero), "and goes on once they are done");
         }
+        var beside = new TaskCompletionSource();
+        using (var work = new WorkInTurns(() => WorkInTurns.Await(beside.Task)))
+        {
+            Check(!work.Continue(TimeSpan.FromSeconds(1)) && !work.Continue(TimeSpan.FromSeconds(1)), "what waits for a task gives its turn away");
+            beside.SetResult();
+            Check(work.Continue(TimeSpan.FromSeconds(1)), "and goes on once the task is done");
+        }
+        WorkInTurns.Await(Task.Run(static () => Thread.Sleep(1)));
         using (var work = new WorkInTurns(() => { WorkInTurns.MayPause(); throw new InvalidDataException("no such picture"); }))
         {
             Check(!work.Continue(TimeSpan.Zero), "a fault comes when it comes");

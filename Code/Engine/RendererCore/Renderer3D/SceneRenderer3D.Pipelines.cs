@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Collections.Concurrent;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
 
@@ -56,7 +57,7 @@ public sealed partial class SceneRenderer3D
     private LitPipelines3D BeginShading(MaterialFeatures features)
     {
         var shaders = CompileShading(features);
-        shaders.Usable.Wait();
+        WorkInTurns.Await(shaders.Usable);
         var lit = new LitPipelines3D(_device, features, Materials.SurfacesRevision, shaders, _lit) { Surfaces = [.. Materials.AfterShaders] };
         BeginPipelines(lit);
         return lit;
@@ -68,7 +69,7 @@ public sealed partial class SceneRenderer3D
     private void BeginAsked(MaterialFeatures features, bool waits)
     {
         var shaders = CompileShading(features);
-        if (waits) shaders.Usable.Wait();
+        if (waits) WorkInTurns.Await(shaders.Usable);
         if (!shaders.Usable.IsCompleted) return;
         if (shaders.Problem is not { } together)
         {
@@ -78,7 +79,7 @@ public sealed partial class SceneRenderer3D
         string KeyOf(SurfaceShader3D shader) => $"{TransparentName} {features} {shader.Number}";
         ShaderLibrary3D.Variant Alone(SurfaceShader3D shader) => AfterShader(features, [shader]);
         var alone = Materials.AfterShaders.Select(shader => (Shader: shader, Compiled: _shaders.Optimise(KeyOf(shader), [Alone(shader)]))).ToArray();
-        if (waits) Array.ForEach(alone, one => one.Compiled.Usable.Wait());
+        if (waits) Array.ForEach(alone, static one => WorkInTurns.Await(one.Compiled.Usable));
         if (!Array.TrueForAll(alone, one => one.Compiled.Usable.IsCompleted)) return;
         var atFault = Array.FindAll(alone, one => one.Compiled.Problem is not null);
         // Where each does alone, there are too many of them.

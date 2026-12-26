@@ -118,7 +118,7 @@ internal sealed class CutOuts3D(Device device, ShaderLibrary3D shaders, Func<Cut
     /// <returns>What keeps them from being made; null while nothing does.</returns>
     private string? Continue(Passes passes, bool now)
     {
-        if (now) passes.Compiled.Usable.Wait();
+        if (now) WorkInTurns.Await(passes.Compiled.Usable);
         else if (!passes.Compiled.Usable.IsCompleted) return null;
         if (passes.Compiled.Problem is { } problem) return problem;
         if (passes.Making.Count == 0)
@@ -143,7 +143,7 @@ internal sealed class CutOuts3D(Device device, ShaderLibrary3D shaders, Func<Cut
             try
             {
                 // One that opens in steps has the frames go on meanwhile.
-                while (!making.IsReady && WorkInTurns.Pause()) { }
+                WorkInTurns.PauseUntil(() => making.IsReady);
                 passes.Made.Add(making.Finish());
             }
             finally

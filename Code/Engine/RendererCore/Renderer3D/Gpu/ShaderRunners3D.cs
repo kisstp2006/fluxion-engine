@@ -101,7 +101,7 @@ internal class ShaderRunners3D(Device device, ShaderLibrary3D shaders, string na
         if (runner.Making is null)
         {
             if (!runner.Pipeline.IsNone && !(improves && runner.IsOutdone)) return null;
-            if (now) runner.Compiled.Usable.Wait();
+            if (now) WorkInTurns.Await(runner.Compiled.Usable);
             else if (!runner.Compiled.Usable.IsCompleted) return null;
             if (runner.Pipeline.IsNone && runner.Compiled.Problem is { } problem) return problem;
             runner.IsOptimised = runner.Compiled.IsOptimised;
@@ -121,7 +121,7 @@ internal class ShaderRunners3D(Device device, ShaderLibrary3D shaders, string na
         try
         {
             // One that opens in steps has the frames go on meanwhile.
-            while (!making.IsReady && WorkInTurns.Pause()) { }
+            WorkInTurns.PauseUntil(() => making.IsReady);
             return making.Finish();
         }
         finally

@@ -102,6 +102,7 @@ internal sealed class TexturesInMaking
         while (_count < _asked.Length)
         {
             if (!now && !_making!.IsReady) return false;
+            WorkInTurns.PauseUntil(() => _making!.IsReady);
             (_made[_count++], _making) = (_making!.Finish(), null);
             if (_count < _asked.Length) BeginNext();
         }

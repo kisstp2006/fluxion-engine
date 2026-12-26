@@ -75,6 +75,20 @@ public sealed class WorkInTurns : IDisposable
         return true;
     }
 
+    /// <summary>Waits for what is done beside the game's thread; work that can be held lets the game go on until it is there.</summary>
+    /// <param name="isThere">Whether it is there: what comes next takes it, and waits for it where nobody has anything better to do.</param>
+    public static void PauseUntil(Func<bool> isThere)
+    {
+        while (!isThere() && Pause()) { }
+    }
+
+    /// <summary>Waits for a task as <see cref="PauseUntil"/> does, to its end everywhere.</summary>
+    public static void Await(Task task)
+    {
+        PauseUntil(() => task.IsCompleted);
+        task.Wait();
+    }
+
     private void Run()
     {
         _here = this;

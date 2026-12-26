@@ -138,7 +138,7 @@ internal sealed class ShaderLibrary3D(Device device)
             threads[thread].Start();
         }
         // Work that can be held lets the window go on meanwhile.
-        while (Array.Exists(threads, thread => thread.IsAlive) && WorkInTurns.Pause()) { }
+        WorkInTurns.PauseUntil(() => !Array.Exists(threads, static thread => thread.IsAlive));
         foreach (var thread in threads) thread.Join();
     }
 

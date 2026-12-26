@@ -90,7 +90,7 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
             var (making, shader, use) = _making[^1];
             _making.RemoveAt(_making.Count - 1);
             // One that opens in steps has the frames go on meanwhile.
-            while (!making.IsReady && WorkInTurns.Pause()) { }
+            WorkInTurns.PauseUntil(() => making.IsReady);
             use(making.Finish());
             device.Destroy(shader);
         }
