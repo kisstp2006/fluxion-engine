@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Buffers;
+using System.Text.Json;
 using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
@@ -107,6 +108,7 @@ public static class Scene
     internal const string PathKey = "path";
     internal const string DeletedKey = "deleted";
     internal const string ConnectionsKey = "connections";
+    internal const string EntitiesKey = "entities";
     internal const string LayerKey = "SceneLayer";
     internal const string LayerSceneKey = "scene";
     internal const string ScriptsKey = "scripts";
@@ -153,6 +155,30 @@ public static class Scene
         return Load(world, bytes, new SceneLoadOptions { Files = files, Resources = resources, Parent = parent }, path);
     }
 
+    /// <summary>Makes an instance of the scene or model at <paramref name="path"/>, whose UUID is a new one: a prefab put into the world while it
+    /// runs. It stays one, so <see cref="Save(GameWorld, SceneSaveOptions?)"/> writes of it only what is otherwise than in its file.</summary>
+    /// <param name="path">A scene of one root, or a file of <see cref="SceneInstancers"/>.</param>
+    public static Entity Spawn(GameWorld world, GameFiles files, string path, ResourceManager? resources = null, EntityId parent = default) =>
+        Spawn(world, path, new SceneLoadOptions { Files = files, Resources = resources, Parent = parent });
+
+    internal static Entity Spawn(GameWorld world, string path, SceneLoadOptions options)
+    {
+        var text = new ArrayBufferWriter<byte>();
+        using (var json = new Utf8JsonWriter(text))
+        {
+            json.WriteStartObject();
+            json.WriteNumber(Header, Version);
+            json.WriteStartArray(EntitiesKey);
+            json.WriteStartObject();
+            // By its id, where it has one, as the file may be elsewhere when what is saved is read.
+            json.WriteString(InstanceKey, options.Files!.Assets.TryFindId(path, out var id) ? id.ToString() : path);
+            json.WriteEndObject();
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+        return Load(world, text.WrittenSpan, options, $"{nameof(Scene)}.{nameof(Spawn)}")[0];
+    }
+
     /// <summary>Has an entity of a scene opened <see cref="SceneLoadOptions.WithoutCode"/> follow a change of its text without
     /// anything being made anew: only the keys whose values differ are read, and what is no longer said goes. It keeps its
     /// place among its siblings, unless it hangs from another parent, where it comes last.</summary>
@@ -194,12 +220,10 @@ public static class Scene
 
 /// <summary>What a world keeps for its scenes beside the entities: the components and keys no assembly knew, and which
 /// entities are instances of which scenes.</summary>
-public sealed class SceneKept : WorldModule
+public sealed partial class SceneKept : WorldModule
 {
     private readonly Dictionary<EntityId, List<KeyValuePair<string, string>>> _unknown = [];
     private readonly Dictionary<EntityId, List<string>> _unknownScripts = [];
-    private readonly Dictionary<EntityId, string> _instanceRoots = [];
-    private readonly Dictionary<EntityId, InstancePart> _insideInstances = [];
     private readonly Dictionary<EntityId, List<string>> _lostChanges = [];
     private readonly Dictionary<(EntityId Instance, string Key), string> _asRead = [];
     private readonly Dictionary<EntityId, Fluxion.Id.Uuid> _lostParents = [];
@@ -265,32 +289,6 @@ public sealed class SceneKept : WorldModule
     public IReadOnlyList<KeyValuePair<string, string>> UnknownOf(EntityId entity) =>
         _unknown.TryGetValue(entity, out var kept) && World.Entities.IsAlive(entity) ? kept : [];
 
-    /// <summary>Says that <paramref name="root"/> is an instance of the file at <paramref name="path"/>, which made
-    /// <paramref name="parts"/>: they come from that file, and are not written again.</summary>
-    internal void MarkInstance(EntityId root, string path, List<InstancePart> parts)
-    {
-        _instanceRoots[root] = path;
-        // An instance inside another is marked first, so that its parts end as the outer one's.
-        foreach (var (entity, steps) in parts)
-            if (entity != root) _insideInstances[entity] = new(root, steps);
-    }
-
-    /// <summary>Marks what a layer's own scene file made below <paramref name="layer"/>: it is of that file, and not written with the scene
-    /// that has the layer.</summary>
-    internal void MarkLayer(EntityId layer, List<EntityId> made)
-    {
-        foreach (var entity in made) _insideInstances[entity] = new(layer, null);
-    }
-
-    /// <summary>Marks parts that a layer in the instance <paramref name="root"/> brought, their steps counted from that root: they are
-    /// parts of the outermost instance around it.</summary>
-    internal void MarkLate(EntityId root, List<InstancePart> parts)
-    {
-        var isInside = TryPlaceOf(root, out var place);
-        foreach (var (entity, steps) in parts)
-            _insideInstances[entity] = isInside ? new(place.Entity, place.Steps?.Then(steps) ?? steps) : new(root, steps);
-    }
-
     /// <summary>Forgets everything kept of an entity that stays.</summary>
     internal void Forget(EntityId entity)
     {
@@ -346,44 +344,13 @@ public sealed class SceneKept : WorldModule
     /// <summary>What an entity that hangs from nothing hung from in its scene; nil for nothing.</summary>
     internal Fluxion.Id.Uuid LostParentOf(EntityId entity) => _lostParents.GetValueOrDefault(entity);
 
-    /// <summary>The scene an entity is an instance of, or null.</summary>
-    public string? InstanceOf(EntityId entity) =>
-        _instanceRoots.TryGetValue(entity, out var path) && World.Entities.IsAlive(entity) ? path : null;
-
-    internal bool IsInsideInstance(EntityId entity) => _insideInstances.ContainsKey(entity);
-
-    /// <summary>The outermost instance an entity is a part of, and its steps from there.</summary>
-    internal bool TryPlaceOf(EntityId entity, out InstancePart place) => _insideInstances.TryGetValue(entity, out place);
-
-    /// <summary>The root of the outermost instance <paramref name="part"/> comes from; none for what no instance made.</summary>
-    public EntityId InstanceAround(EntityId part) => TryPlaceOf(part, out var place) ? place.Entity : default;
-
-    /// <summary>The UUID <paramref name="part"/> of an instance has in another instance of the same file, whose UUID is
-    /// <paramref name="instance"/>: what a copy's changes name it by. Null for what no instance made.</summary>
-    public Fluxion.Id.Uuid? UuidInCopy(EntityId part, Fluxion.Id.Uuid instance) => TryPlaceOf(part, out var place) ? place.Steps?.From(instance) : null;
-
-    /// <summary>The UUID <paramref name="part"/> has in the file that <paramref name="instance"/> is made from, as that file sees it when it is
-    /// opened by itself: how a change is taken over from an instance into its file. The instance may be one inside another. Null for the
-    /// instance itself, for what is not in it and for the parts of a model, whose file has no UUIDs.</summary>
-    public Fluxion.Id.Uuid? UuidInFileOf(EntityId instance, EntityId part)
-    {
-        if (!TryPlaceOf(part, out var place) || place.Steps is not { } steps) return null;
-        if (place.Entity == instance) return steps.InFileOf(null);
-        return TryPlaceOf(instance, out var outer) && outer.Entity == place.Entity && outer.Steps is { } toInstance ? steps.InFileOf(toInstance) : null;
-    }
-
-    /// <summary>The roots of the instances that are no part of another.</summary>
-    internal IEnumerable<(EntityId Root, string Path)> Instances =>
-        _instanceRoots.Where(held => World.Entities.IsAlive(held.Key) && !IsInsideInstance(held.Key)).Select(static held => (held.Key, held.Value));
-
     /// <summary>Forgets what it kept for entities no longer alive.</summary>
     internal void Prune()
     {
         var entities = World.Entities;
         foreach (var dead in _unknown.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _unknown.Remove(dead);
         foreach (var dead in _unknownScripts.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _unknownScripts.Remove(dead);
-        foreach (var dead in _instanceRoots.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _instanceRoots.Remove(dead);
-        foreach (var dead in _insideInstances.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _insideInstances.Remove(dead);
+        PruneInstances(entities);
         foreach (var dead in _lostChanges.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _lostChanges.Remove(dead);
         foreach (var dead in _asRead.Keys.Where(held => !entities.IsAlive(held.Instance)).ToList()) _asRead.Remove(dead);
         foreach (var dead in _lostParents.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _lostParents.Remove(dead);

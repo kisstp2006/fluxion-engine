@@ -36,7 +36,7 @@ public sealed partial class SceneReader
 
     private string PlaceOf(string key)
     {
-        var where = _entityIndex < 0 ? "" : $"/{EntitiesKey}/{_entityIndex}";
+        var where = _entityIndex < 0 ? "" : $"/{Scene.EntitiesKey}/{_entityIndex}";
         if (_change >= 0) where += $"/{Scene.ChangesKey}/{_change}";
         if (_component.Length > 0) where += "/" + _component;
         if (_item >= 0) where += "/" + _item;

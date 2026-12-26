@@ -75,7 +75,7 @@ public sealed partial class SceneWriter
             foreach (var entity in entities.EntitiesIn(archetype)) _archetypeOf[entity] = archetype;
         Json.WriteStartObject();
         Json.WriteNumber(Scene.Header, Scene.Version);
-        Json.WriteStartArray("entities");
+        Json.WriteStartArray(Scene.EntitiesKey);
         if (_options.Root.IsNone)
             foreach (var root in World.Tree.ChildrenOf(default))
             {
