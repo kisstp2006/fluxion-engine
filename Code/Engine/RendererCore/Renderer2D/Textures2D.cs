@@ -396,6 +396,14 @@ public sealed partial class Textures2D : IDisposable
 
     internal Sampler SamplerFor(TextureFilter filter, TextureWrap wrap) => _samplers[(int)filter * WrapCount + (int)wrap];
 
+    /// <summary>The sampler a texture is read with: as itself says, or as whoever draws it does.</summary>
+    internal Sampler SamplerOf(in Entry texture, PictureFilter filter) => filter switch
+    {
+        PictureFilter.Linear => SamplerFor(TextureFilter.Linear, texture.Wrap),
+        PictureFilter.Nearest => SamplerFor(TextureFilter.Nearest, texture.Wrap),
+        _ => texture.Sampler,
+    };
+
     private uint Add(uint width, uint height, ReadOnlySpan<byte> rgba, TextureFilter filter, TextureWrap wrap, string? label) =>
         Keep(_device?.CreateTexture(DescOf(width, height), rgba, label is null ? null : CardLabel + label) ?? default, width, height, filter, wrap);
 

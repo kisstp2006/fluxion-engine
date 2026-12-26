@@ -86,13 +86,7 @@ internal sealed class WornMaterials : IDisposable
         {
             (worn.Shader, worn.Reach) = (shader, shader.Reach);
             worn.ValuesAt = _blocks.Reserve(shader.Defaults.Length);
-            var block = _blocks.At(worn.ValuesAt, shader.Defaults.Length);
-            shader.Defaults.CopyTo(block);
-            foreach (var (name, value) in material.ShaderValues)
-                if (shader.IndexOf(name) is >= 0 and var index) FlatShader.Put(block, shader.Values[index], value, shader.Values[index].Count);
-            Array.Clear(worn.Pictures);
-            foreach (var (name, picture) in material.ShaderPictures)
-                if (shader.File.IndexOfPicture(name) is >= 0 and var index) worn.Pictures[index] = picture;
+            material.GiveTo(shader, _blocks.At(worn.ValuesAt, shader.Defaults.Length), worn.Pictures);
         }
         if (worn.Shader is not null || worn.Filter != PictureFilter.Project) worn.Number = place;
         return place;
@@ -104,31 +98,12 @@ internal sealed class WornMaterials : IDisposable
     /// <summary>What a shader is drawn by; without a pipeline for one that the driver refuses.</summary>
     public FlatShaderPipelines.Made MadeOf(Shader2D shader, SpriteBlend blend) => _pipelines.Of(shader, blend);
 
-    /// <summary>The sampler a picture is read with: as itself says, or as the material does.</summary>
-    public Sampler SamplerOf(in WornMaterial worn, in Textures2D.Entry texture) => worn.Filter switch
-    {
-        PictureFilter.Linear => _textures.SamplerFor(TextureFilter.Linear, texture.Wrap),
-        PictureFilter.Nearest => _textures.SamplerFor(TextureFilter.Nearest, texture.Wrap),
-        _ => texture.Sampler,
-    };
-
     /// <summary>Binds what the worn shader reads beside the thing's own picture: its values, its pictures and the screen.</summary>
     public void Bind(CommandList list, in WornMaterial worn, in FlatShaderPipelines.Made made, Texture screen)
     {
-        var shader = worn.Shader!;
         var smooth = _textures.SamplerFor(TextureFilter.Linear, TextureWrap.Clamp);
-        if (FlatShaderPipelines.IsRead(made.Values)) list.SetUniformBuffer(made.Values, _blocks.Buffer, (uint)worn.ValuesAt, (uint)shader.Defaults.Length);
         if (FlatShaderPipelines.IsRead(made.Screen)) list.SetTexture(made.Screen, screen.IsNone ? _pipelines.StandIn(ShaderPictureStandIn.Black) : screen, smooth);
-        for (var index = 0; index < made.Own.Length; index++)
-        {
-            if (!FlatShaderPipelines.IsRead(made.Own[index])) continue;
-            if (worn.Pictures[index].IsNone) list.SetTexture(made.Own[index], _pipelines.StandIn(shader.Pictures[index].StandIn), smooth);
-            else
-            {
-                ref readonly var picture = ref _textures.EntryOf(worn.Pictures[index]);
-                list.SetTexture(made.Own[index], picture.Gpu, SamplerOf(worn, picture));
-            }
-        }
+        _pipelines.BindOwn(list, worn.Shader!, made, _blocks.Buffer, worn.ValuesAt, worn.Pictures, _textures, smooth, worn.Filter);
     }
 
     public void Dispose()

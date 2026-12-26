@@ -623,6 +623,7 @@ ManyLetters.Run(() => Make(capture: true), Check);
     AnyWorld.Run(application, Check);
     DeepTrees.Run(application, Check);
     Materials2D.Run(application, Check);
+    Passes2D.Run(application, Check);
 }
 
 Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");

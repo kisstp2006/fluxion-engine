@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Assets;
 using Fluxion.Core.Graphics;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
@@ -23,7 +24,8 @@ internal readonly record struct FlatStages(Fluxion.Rhi.Shader Shader, string[] B
 /// <summary>What a device draws flat shaders by (<see cref="FlatShader"/>): a pipeline for each shader and each way it is laid over what is there, made
 /// the first time it is asked for and let go with its shader.</summary>
 /// <param name="setupOf">What the pipelines of whoever draws have in common: their corners, and what they draw into.</param>
-internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStages, SpriteBlend, PipelineSetup> setupOf) : IDisposable
+/// <param name="sourceOf">Which of its whole shaders each is drawn by, where that is not the one for the way it is laid over what is there.</param>
+internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStages, SpriteBlend, PipelineSetup> setupOf, Func<FlatShader, SpriteBlend, string>? sourceOf = null) : IDisposable
 {
     private const uint None = uint.MaxValue;
 
@@ -35,6 +37,9 @@ internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStag
         public uint Values { get; init; } = None;
         public uint Picture { get; init; } = None;
         public uint Screen { get; init; } = None;
+        /// <summary>Those of a 3D world's depths, and of its normals and motions, which a pass over its picture reads.</summary>
+        public uint Depth { get; init; } = None;
+        public uint Surface { get; init; } = None;
         /// <summary>Those of its own pictures, in the order of <see cref="FlatShader.Pictures"/>; none for one that nothing reads.</summary>
         public uint[] Own { get; init; } = [];
     }
@@ -63,12 +68,13 @@ internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStag
 
     private Made Make(FlatShader shader, SpriteBlend blend)
     {
-        var stages = FlatStages.Of(graphics, shader.SourceFor(blend), shader.Name);
+        var stages = FlatStages.Of(graphics, sourceOf?.Invoke(shader, blend) ?? shader.SourceFor(blend), shader.Name);
         static uint SlotOf(string[] names, Predicate<string> isIt) => Array.FindIndex(names, isIt) is >= 0 and var slot ? (uint)slot : None;
         return new Made(stages.Shader, _device.CreatePipeline(setupOf(stages, blend)))
         {
             Engine = SlotOf(stages.Blocks, name => name != shader.File.BlockName), Values = SlotOf(stages.Blocks, name => name == shader.File.BlockName),
             Picture = SlotOf(stages.Textures, FlatShader.IsPicture), Screen = SlotOf(stages.Textures, FlatShader.IsScreen),
+            Depth = SlotOf(stages.Textures, static name => name == PassShader.DepthTexture), Surface = SlotOf(stages.Textures, static name => name == PassShader.SurfaceTexture),
             Own = [.. shader.Pictures.Select(picture => SlotOf(stages.Textures, name => name == picture.Name))],
         };
     }
@@ -90,6 +96,25 @@ internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStag
         return texture = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba8Unorm, Usage = Usage.Sampled }, texel, $"{standIn} where no picture is");
     }
 
+    /// <summary>Binds what is a shader's own: its values, and its pictures, each as the shader says it stands where none is given.</summary>
+    /// <param name="textures">Where the pictures are; none where there are none.</param>
+    /// <param name="filter">How they are read between their texels, where that is not as each says itself.</param>
+    public void BindOwn(CommandList list, FlatShader shader, in Made made, GpuBuffer blocks, int valuesAt, ReadOnlySpan<TextureId> pictures, Textures2D? textures, Sampler smooth,
+                        PictureFilter filter = PictureFilter.Project)
+    {
+        if (IsRead(made.Values)) list.SetUniformBuffer(made.Values, blocks, (uint)valuesAt, (uint)shader.Defaults.Length);
+        for (var index = 0; index < made.Own.Length; index++)
+        {
+            if (!IsRead(made.Own[index])) continue;
+            if (pictures[index].IsNone || textures is null) list.SetTexture(made.Own[index], StandIn(shader.Pictures[index].StandIn), smooth);
+            else
+            {
+                ref readonly var picture = ref textures.EntryOf(pictures[index]);
+                list.SetTexture(made.Own[index], picture.Gpu, textures.SamplerOf(picture, filter));
+            }
+        }
+    }
+
     /// <summary>What shaders the resources let go were drawn with, given back.</summary>
     public void LetGo()
     {
@@ -108,10 +133,13 @@ internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStag
     public static void CompileAhead(GraphicsDevice graphics, FlatShader shader)
     {
         if (graphics.Device.Backend is not (Backend.D3D11 or Backend.D3D12)) return;
-        var compiled = ShaderCompiler.ShaderCompiler.Compile(shader.SourceFor(SpriteBlend.Alpha), new ShaderOptions { Targets = ShaderTargets.Hlsl50 });
-        if (compiled[ShaderTarget.Hlsl50] is not { VertexText: { } vertex, FragmentText: { } fragment }) return;
-        graphics.Device.PrecompileHlsl(HlslTarget.Vertex, vertex);
-        graphics.Device.PrecompileHlsl(HlslTarget.Fragment, fragment);
+        foreach (var source in shader.SourcesAhead)
+        {
+            var compiled = ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = ShaderTargets.Hlsl50 });
+            if (compiled[ShaderTarget.Hlsl50] is not { VertexText: { } vertex, FragmentText: { } fragment }) return;
+            graphics.Device.PrecompileHlsl(HlslTarget.Vertex, vertex);
+            graphics.Device.PrecompileHlsl(HlslTarget.Fragment, fragment);
+        }
     }
 
     private void Destroy(Made made)
@@ -162,6 +190,14 @@ internal sealed class ScreenCopies(GraphicsDevice graphics, string label) : IDis
     /// <summary>What <paramref name="target"/> has now, copied outside a pass.</summary>
     public Texture Of(in RenderTarget target)
     {
+        var copy = RoomFor(target);
+        graphics.CopyPicture(target.Texture, new RenderTarget(default, copy, target.Width, target.Height, null));
+        return copy;
+    }
+
+    /// <summary>A texture as large as <paramref name="target"/>, with whatever it has.</summary>
+    public Texture RoomFor(in RenderTarget target)
+    {
         if (!_copies.TryGetValue((target.Width, target.Height), out var copy))
             _copies[(target.Width, target.Height)] = copy = new Copy
             {
@@ -171,7 +207,6 @@ internal sealed class ScreenCopies(GraphicsDevice graphics, string label) : IDis
                 }, label: label),
             };
         copy.Used = _draws;
-        graphics.CopyPicture(target.Texture, new RenderTarget(default, copy.Texture, target.Width, target.Height, null));
         return copy.Texture;
     }
 

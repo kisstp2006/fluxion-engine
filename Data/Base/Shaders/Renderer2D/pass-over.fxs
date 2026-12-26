@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How a pass comes into the picture: blended straight over it.
+vec4 pass_laid(vec4 drawn) {
+    return drawn;
+}

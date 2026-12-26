@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How a pass comes into the picture: it writes the picture it reads, with itself over it, into another.
+texture2d SCREEN_TEXTURE;
+
+vec4 pass_laid(vec4 drawn) {
+    vec4 there = sample_level(SCREEN_TEXTURE, SCREEN_UV, 0.0);
+    return vec4(mix(there.rgb, drawn.rgb, drawn.a), there.a);
+}

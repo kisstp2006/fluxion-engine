@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What a pass knows of the 3D world its picture shows: how near each pixel is, where in the world, which way it faces and how it moved.
+#include "flat-normal.fxs"
+
+// One at the camera, nought where nothing is drawn; and the normals, folded flat, in x and y, with how far each pixel moved in z and w.
+texture2d pass_depth;
+texture2d pass_surface;
+
+// How far away the sky is, in metres.
+const float pass_sky = 1000000.0;
+
+private float DEPTH;
+private float DISTANCE;
+private vec3 NORMAL;
+private vec2 MOTION;
+private vec3 WORLD_POSITION;
+
+vec3 pass_place(vec2 uv, float depth) {
+    vec4 place = pass_unseen * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    return place.xyz / place.w;
+}
+
+vec3 pass_position(vec2 uv, float depth) {
+    if (depth > 0.0) {
+        return pass_place(uv, depth);
+    }
+    vec3 near = pass_place(uv, 1.0);
+    return near + normalize(pass_place(uv, 0.5) - near) * pass_sky;
+}
+
+float depth_at(vec2 uv) {
+    return sample_level(pass_depth, uv, 0.0).x;
+}
+
+vec3 position_at(vec2 uv) {
+    return pass_position(uv, depth_at(uv));
+}
+
+float distance_at(vec2 uv) {
+    return length(position_at(uv) - pass_eye.xyz);
+}
+
+vec3 normal_at(vec2 uv) {
+    return depth_at(uv) > 0.0 ? normal_of_flat(sample_level(pass_surface, uv, 0.0).xy) : vec3(0.0);
+}
+
+vec2 motion_at(vec2 uv) {
+    if (depth_at(uv) > 0.0) {
+        return sample_level(pass_surface, uv, 0.0).zw;
+    }
+    // The sky stands still: only the camera's turning moves it.
+    vec4 before = pass_before * vec4(pass_position(uv, 0.0), 1.0);
+    return uv - vec2(before.x, -before.y) / before.w * 0.5 - vec2(0.5);
+}
+
+void pass_look() {
+    DEPTH = depth_at(UV);
+    WORLD_POSITION = pass_position(UV, DEPTH);
+    DISTANCE = length(WORLD_POSITION - pass_eye.xyz);
+    NORMAL = normal_at(UV);
+    MOTION = motion_at(UV);
+}

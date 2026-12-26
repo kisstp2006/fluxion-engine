@@ -36,7 +36,7 @@ static class Materials2D
     private const string Half = "fragment {\n    target = vec4(COLOR.rgb, 0.5);\n}\n";
     private const string Broken = "fragment {\n    target = vec3(1.0);\n}\n";
 
-    private sealed class Said : LogWriter
+    internal sealed class Said : LogWriter
     {
         public readonly List<string> All = [];
         public override void Write(in LogEntry entry)
@@ -85,7 +85,7 @@ static class Materials2D
     }
 
     /// <summary>A world drawn into a small picture, a unit a pixel, and the project its files are in.</summary>
-    private sealed class Stage : IDisposable
+    internal sealed class Stage : IDisposable
     {
         private readonly GameApplication _application;
         private readonly GraphicsDevice _graphics;
@@ -110,6 +110,7 @@ static class Materials2D
         public GameWorld Fresh()
         {
             World = new GameWorld(new Fluxion.Core.Time.FrameTime(1f / 60));
+            Camera = default;
             World.ModuleOrAdd<Scene2D>().ClearColor = new Color(0.2f, 0.4f, 0.6f);
             return World;
         }
@@ -149,7 +150,10 @@ static class Materials2D
 
         public Entity Sprite(float x, float y, float side, Sprite2D sprite) => World.Spawn(Transform2D.At(x, y), sprite with { Width = side, Height = side, PivotX = 0, PivotY = 0 });
 
-        public void Draw() => Service.Renderer!.Render(World, View2D.Screen(Width, Height), new RenderTarget(default, _picture, Width, Height, Color4.Black));
+        /// <summary>Whose passes are drawn over the world.</summary>
+        public Entity Camera { get; set; }
+
+        public void Draw() => Service.Renderer!.Render(World, View2D.Screen(Width, Height), new RenderTarget(default, _picture, Width, Height, Color4.Black), Camera);
 
         /// <summary>Draws and reads the picture.</summary>
         public void Show()

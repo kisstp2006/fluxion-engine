@@ -95,10 +95,13 @@ public sealed class Scene2D : WorldModule
 
     /// <summary>The same for the 2D world under <paramref name="worldRoot"/>, whose picture is its own: only the main world is
     /// drawn at the <see cref="CanvasScale"/>.</summary>
-    public View2D ViewOn(Entity worldRoot, float width, float height)
+    public View2D ViewOn(Entity worldRoot, float width, float height) => ViewOn(worldRoot, width, height, out _);
+
+    /// <param name="camera">Whose view it is; none in a world without a camera.</param>
+    internal View2D ViewOn(Entity worldRoot, float width, float height, out Entity camera)
     {
         var scale = worldRoot.IsNone ? CanvasScale : 1;
-        return TryFindCamera(worldRoot, out _, out var lens, out var placed) ? View2D.Through(lens, placed, width, height, scale) : View2D.Screen(width, height, scale);
+        return TryFindCamera(worldRoot, out camera, out var lens, out var placed) ? View2D.Through(lens, placed, width, height, scale) : View2D.Screen(width, height, scale);
     }
 
     /// <summary>What the world's camera sees on its picture.</summary>

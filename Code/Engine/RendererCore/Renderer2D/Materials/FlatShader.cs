@@ -6,8 +6,8 @@ using Fluxion.ShaderCompiler;
 
 namespace Fluxion.Renderer2D;
 
-/// <summary>A shader of the game's that draws something flat: what a material draws in the 2D world (<see cref="Shader2D"/>), or a control of an
-/// interface. It is a file with a <c>fragment { }</c> stage that writes <c>target</c>, functions and constants beside it, one uniform block of its own
+/// <summary>A shader of the game's that draws something flat: what a material draws in the 2D world (<see cref="Shader2D"/>), a control of an
+/// interface, or a camera's whole picture (<see cref="PassShader"/>). It is a file with a <c>fragment { }</c> stage that writes <c>target</c>, functions and constants beside it, one uniform block of its own
 /// values and up to <see cref="MostPictures"/> pictures of its own. What it writes is laid over what is there by its alpha. A file that cannot be drawn
 /// says why in <see cref="Problem"/>, at its own line and column.</summary>
 public abstract class FlatShader : IDisposable
@@ -16,7 +16,8 @@ public abstract class FlatShader : IDisposable
     public const int MostPictures = 14;
 
     internal const string FragmentStage = "fragment", TargetWord = "target";
-    private const string PictureWord = "TEXTURE", ScreenWord = "SCREEN_TEXTURE", ColorWord = "COLOR", TimeWord = "TIME";
+    private protected const string ScreenWord = "SCREEN_TEXTURE", TimeWord = "TIME";
+    private const string PictureWord = "TEXTURE", ColorWord = "COLOR";
 
     /// <summary>What every flat shader may read and write.</summary>
     internal static readonly ShaderWord[] Words =
@@ -69,6 +70,9 @@ public abstract class FlatShader : IDisposable
 
     /// <summary>The whole shader that lays it over what is there in one of the ways of <see cref="SpriteBlend"/>.</summary>
     internal virtual string SourceFor(SpriteBlend blend) => File.Source;
+
+    /// <summary>The whole shaders it is likely to be drawn by, compiled while it is loaded.</summary>
+    internal virtual IEnumerable<string> SourcesAhead => [SourceFor(SpriteBlend.Alpha)];
 
     /// <summary>The place of a value among <see cref="Values"/>, by its name or one it had before; -1 for one it does not have.</summary>
     public int IndexOf(string name) => File.IndexOf(name);

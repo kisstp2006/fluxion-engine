@@ -68,7 +68,8 @@ internal struct FrameBlock
 /// <summary>Draws the running state's 2D world: sprites and text gathered through its camera, what is nowhere near it
 /// left out, sorted back to front by layer and order and then grouped by blend, material and texture, uploaded as one buffer of
 /// instances, and drawn with one instanced draw for each run that shares them. Only for a material whose shader reads the screen is the pass broken
-/// off, for what is drawn so far to be copied, once for all that do and are drawn one after another.</summary>
+/// off, for what is drawn so far to be copied, once for all that do and are drawn one after another. Over the whole of it go the passes its camera
+/// has (<see cref="PicturePasses2D"/>), and <see cref="Passes"/>.</summary>
 public sealed class SpriteRenderer : RenderLayer, IDisposable
 {
     private const string Label = "2D world";
@@ -84,6 +85,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private const int Radix = 256;
 
     private readonly Graphics2D _library;
+    private readonly GraphicsDevice _graphics;
     private readonly Device _device;
     private readonly CommandList _commands = new(InitialCommands);
     private readonly Fluxion.Rhi.Shader _plain, _multiply;
@@ -104,6 +106,8 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private readonly KeptTiles _keptTiles;
     private readonly WornMaterials _worn;
     private readonly ScreenCopies _copies;
+    private readonly PassPipelines _passPipelines;
+    private readonly PassesOfADrawing _passes;
     /// <summary>Which way SCREEN_UV counts down.</summary>
     private readonly float _flip;
 
@@ -117,11 +121,13 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
 
     internal SpriteRenderer(Graphics2D library, GraphicsDevice graphics)
     {
-        _library = library;
+        (_library, _graphics) = (library, graphics);
         _device = graphics.Device;
         _keptTiles = new KeptTiles(_device);
         _worn = new WornMaterials(graphics, library.Resources, library.Textures, SetupOf);
         _copies = new ScreenCopies(graphics, "2D screen copy");
+        _passPipelines = new PassPipelines(graphics);
+        _passes = new PassesOfADrawing(graphics, library.Resources, _passPipelines, "passes over the 2D world");
         _flip = (_device.Caps.Features & Features.RenderTargetOriginBottomLeft) != 0 ? 1 : -1;
         var plain = FlatStages.Of(graphics, Shader2D.PlainSource(SpriteBlend.Alpha), "sprites");
         var multiply = FlatStages.Of(graphics, Shader2D.PlainSource(SpriteBlend.Multiply), "multiplied sprites");
@@ -136,7 +142,12 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
 
     public override int Order => RenderOrder.World2D;
 
-    public override bool ReadsTarget => _library.Resources.HoldsAny<Shader2D>(static shader => shader.ReadsScreen);
+    public override bool ReadsTarget =>
+        _library.Resources.HoldsAny<Shader2D>(static shader => shader.ReadsScreen)
+        || _library.Resources.HoldsAny<PassShader>(static shader => shader.ReadsScreen && !shader.ReadsWorld) && HasPassThatReads(_library.World);
+
+    /// <summary>What code draws over the main world, in this order and after its camera's own.</summary>
+    public List<WornPass> Passes { get; } = [];
 
     /// <summary>What the last frame drew.</summary>
     public SpriteRendererStats Stats { get; private set; }
@@ -157,17 +168,18 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         var world = _library.World;
         BeginMain(world);
-        DrawWorld(world, target);
+        DrawSeen(world, target);
     }
 
     /// <summary>Draws <paramref name="world"/>, the running state's or any other the 2D renderer's plugin has readied, through
     /// <paramref name="view"/> into <paramref name="target"/>, over the world's own background where it has one: a scene
     /// looked at from elsewhere than its cameras.</summary>
-    public void Render(GameWorld world, in View2D view, in RenderTarget target)
+    /// <param name="looksLike">The camera whose passes are drawn over it all the same; none for the world as it is.</param>
+    public void Render(GameWorld world, in View2D view, in RenderTarget target, Entity looksLike = default)
     {
         ArgumentNullException.ThrowIfNull(world);
         BeginMain(world);
-        DrawWorld(world, target, view);
+        DrawWorld(world, target, view, looksLike);
     }
 
     /// <summary>The main world of <paramref name="world"/> is drawn next, without the separate ones in it.</summary>
@@ -191,28 +203,37 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         if (worldRoot.IsNone || !worldRoot.Has<RenderView2D>()) throw new ArgumentException("the entity has no World2D", nameof(worldRoot));
         _drawWorld = worldRoot;
         _hasSeparateWorlds = true;
-        DrawWorld(worldRoot.World, target);
+        DrawSeen(worldRoot.World, target);
     }
 
     /// <summary>Whether an entity is in the world being drawn; asked only when there is a world but the main one, as
     /// the walk up its parents is the cost of a sprite.</summary>
     private bool InDrawWorld(GameWorld world, EntityId entity) => World2DOwnership.Of(world.EntityOf(entity)) == _drawWorld;
 
-    /// <summary>What <see cref="_drawWorld"/> holds of <paramref name="world"/>, through <paramref name="from"/> or its own
-    /// camera.</summary>
-    private void DrawWorld(GameWorld? world, in RenderTarget target, View2D? from = null)
+    /// <summary>What <see cref="_drawWorld"/> holds of <paramref name="world"/>, as its own camera sees it.</summary>
+    private void DrawSeen(GameWorld? world, in RenderTarget target)
+    {
+        var view = View2D.Screen(target.Width, target.Height);
+        var camera = Entity.None;
+        if (world is not null && world.TryGetModule<Scene2D>(out var scene)) view = scene.ViewOn(_drawWorld, target.Width, target.Height, out camera);
+        DrawWorld(world, target, view, camera);
+    }
+
+    /// <summary>What <see cref="_drawWorld"/> holds of <paramref name="world"/>, through <paramref name="view"/> and with the passes of
+    /// <paramref name="camera"/> over it.</summary>
+    private void DrawWorld(GameWorld? world, in RenderTarget target, in View2D view, Entity camera)
     {
         var clear = target.Clear;
         _count = _runCount = _keptCount = _culled = _chunksDrawn = _chunksCulled = 0;
         var time = 0f;
-        var view = from ?? View2D.Screen(target.Width, target.Height);
+        _passes.Begin();
         if (world is not null && world.TryGetModule<Scene2D>(out var scene))
         {
             if (_drawWorld.IsNone && clear is not null && scene.Background is { } own) clear = own;
-            if (from is null) view = scene.ViewOn(_drawWorld, target.Width, target.Height);
             time = (float)world.Time.Elapsed;
             _worn.Begin();
             _copies.Begin();
+            GatherPasses(camera, target, time);
             var transforms = world.ModuleOrAdd<Transforms2D>();
             var alpha = world.Time.Alpha;
             GatherSprites(world, transforms, view, alpha);
@@ -228,9 +249,75 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _commands.Clear();
         _commands.BeginPass((target with { Clear = clear }).Pass());
         var draws = _runCount > 0 ? Record(target with { Clear = null }, view, time) : 0;
+        // One pass over the picture follows another in the same pass of the card's while none reads what is there.
+        var next = 0;
+        for (; next < _passes.Count && !_passes[next].Shader.ReadsScreen; next++) DrawPass(next, target, default);
         _commands.EndPass();
-        _device.Submit(_commands);
+        if (next < _passes.Count) DrawPassesThrough(next, target with { Clear = null });
+        else _device.Submit(_commands);
         Stats = new SpriteRendererStats(_count + _keptCount, _culled, draws, _chunksDrawn, _chunksCulled);
+    }
+
+    /// <summary>Whether the camera of the main world has a pass that reads what is drawn, or code has one.</summary>
+    private bool HasPassThatReads(GameWorld? world)
+    {
+        if (world is null || !world.TryGetModule<Scene2D>(out var scene)) return false;
+        foreach (ref readonly var pass in CollectionsMarshal.AsSpan(Passes))
+            if (Reads(pass)) return true;
+        if (scene.TryFindCamera(out var camera, out _, out _) && camera.Has<PicturePasses2D>())
+            foreach (ref readonly var pass in camera.Get<PicturePasses2D>().Value.Passes)
+                if (Reads(pass)) return true;
+        return false;
+        bool Reads(in WornPass worn) => _passes.TryFind(worn, out _, out var shader) && shader is { ReadsScreen: true, ReadsWorld: false };
+    }
+
+    /// <summary>Finds what goes over the whole picture: the passes of <paramref name="camera"/>, then over the main world those of code.</summary>
+    private void GatherPasses(Entity camera, in RenderTarget target, float time)
+    {
+        _passPipelines.LetGo();
+        var frame = new PassFrame
+        {
+            ScreenPixelSize = new Vector2(1f / Math.Max(target.Width, 1), 1f / Math.Max(target.Height, 1)), Time = time, ScreenFlip = _flip, Brightest = 1,
+        };
+        var canBeRead = !target.Texture.IsNone;
+        if (!camera.IsNone && camera.Has<PicturePasses2D>())
+            foreach (ref readonly var pass in camera.Get<PicturePasses2D>().Value.Passes) Add(pass);
+        if (_drawWorld.IsNone)
+            foreach (ref readonly var pass in CollectionsMarshal.AsSpan(Passes)) Add(pass);
+        _passes.Send();
+
+        void Add(in WornPass worn)
+        {
+            if (!_passes.TryFind(worn, out var pass, out var shader)) return;
+            if (shader.ReadsWorld) shader.SayNothingToRead();
+            else if (canBeRead || !shader.ReadsScreen) _passes.Add(worn, pass, shader, GraphicsDevice.ColorFormat, shader.ReadsScreen, frame);
+        }
+    }
+
+    private void DrawPass(int index, in RenderTarget target, Texture screen)
+    {
+        _commands.SetViewport(new Viewport(0, 0, target.Width, target.Height));
+        _passes.Draw(_commands, index, _library.Textures, _library.Textures.SamplerFor(TextureFilter.Linear, TextureWrap.Clamp), screen);
+    }
+
+    /// <summary>Draws the passes from the first that reads what is there on: such a one goes from the picture into another, and the next from there
+    /// back.</summary>
+    private void DrawPassesThrough(int first, in RenderTarget target)
+    {
+        var (now, other) = (target.Texture, _copies.RoomFor(target));
+        for (var index = first; index < _passes.Count; index++)
+        {
+            var reads = _passes[index].Shader.ReadsScreen;
+            var screen = now;
+            if (reads) (now, other) = (other, now);
+            var pass = (target with { Texture = now }).Pass();
+            if (reads) pass.Colors[0].Load = LoadOp.DontCare;
+            _commands.BeginPass(pass);
+            DrawPass(index, target, screen);
+            _commands.EndPass();
+        }
+        _device.Submit(_commands);
+        if (now != target.Texture) _graphics.CopyPicture(now, target);
     }
 
     private void GatherSprites(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
@@ -617,7 +704,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 if (drawn.Source >= 0)
                 {
                     ref readonly var texture = ref textures.EntryOf(new TextureId((uint)drawn.Source));
-                    _commands.SetTexture(slot, texture.Gpu, _worn.SamplerOf(worn, texture));
+                    _commands.SetTexture(slot, texture.Gpu, textures.SamplerOf(texture, worn.Filter));
                 }
                 else if (fonts.FaceOf(new FontId((uint)-drawn.Source)) is { } face)
                     _commands.SetTexture(slot, face.Texture, worn.Filter == PictureFilter.Nearest ? textures.SamplerFor(TextureFilter.Nearest, TextureWrap.Clamp) : linear);
@@ -679,5 +766,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _keptTiles.Dispose();
         _worn.Dispose();
         _copies.Dispose();
+        _passes.Dispose();
+        _passPipelines.Dispose();
     }
 }

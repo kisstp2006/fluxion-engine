@@ -36,7 +36,8 @@ public sealed class Graphics2D : GameService
         application.Resources.AddReloader(SpriteFrames);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
         application.Resources.AddLoader(new Shader2DLoader(application.Graphics));
-        application.Resources.AddLoader(new Material2DLoader(this, application.Files));
+        application.Resources.AddLoader(new Material2DLoader(application.Files, application.Resources, () => Textures));
+        PicturePassLoader.AddTo(application, () => Textures);
         Picker = new Picker2D(this);
         application.Resources.AddEndings(typeof(TextureId), PictureFormats.Endings);
         application.Resources.AddEndings(typeof(FontId), [".ttf", ".otf"]);
@@ -81,6 +82,17 @@ public sealed class Graphics2D : GameService
 
     /// <summary>A shader made in code, for a material's <see cref="Material2D.Shader"/>, kept under <paramref name="name"/>.</summary>
     public Handle<Shader2D> AddShader(string name, string text) => Resources.Add(name, Shader2D.Read(name, text));
+
+    /// <summary>A <c>.matpass</c> with its shader and pictures, read now, for a camera's <see cref="PicturePasses2D"/>: see <see cref="PicturePass"/>.</summary>
+    public Handle<PicturePass> LoadPass(AssetId id) => Resources.Load<PicturePass>(id);
+
+    public Handle<PicturePass> LoadPass(string path) => Resources.Load<PicturePass>(path);
+
+    /// <summary>A pass made in code, kept under <paramref name="name"/>. A name kept already takes the new one.</summary>
+    public Handle<PicturePass> AddPass(string name, PicturePass pass) => Resources.Add(name, pass);
+
+    /// <summary>A shader made in code, for a pass's <see cref="PicturePass.Shader"/>, kept under <paramref name="name"/>.</summary>
+    public Handle<PassShader> AddPassShader(string name, string text) => Resources.Add(name, PassShader.Read(name, text));
 
     /// <summary>What <paramref name="world"/>'s 2D things are drawn from; null in one no application with the plugin made.</summary>
     internal static Graphics2D? Of(GameWorld world) => world.TryGetModule<Scene2D>(out var scene) ? scene.Library : null;
