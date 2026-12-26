@@ -12,7 +12,6 @@ public sealed partial class SceneRenderer3D
     /// takes. Neither ever stands still to the last bit, so they are counted.</summary>
     private const int FramesToSmooth = 64, FramesToGather = 240;
 
-    /// <summary>The frames drawn since something last changed or was on its way.</summary>
     private int _quietFrames;
     private (int Meshes, int Materials, int Pictures, int Light) _lastRevisions;
 
@@ -25,6 +24,10 @@ public sealed partial class SceneRenderer3D
 
     /// <summary>How many frames without a change <see cref="Settled"/> takes, as the world was last drawn.</summary>
     public int FramesToSettle => _debugView != DebugView3D.None ? 1 : _gi is { Active: true } ? FramesToGather : FramesToSmooth;
+
+    /// <summary>The frames drawn since something last changed or was on its way: what is too small or too short to see for all of <see cref="Settled"/> does with
+    /// fewer.</summary>
+    public int QuietFrames => _quietFrames;
 
     /// <summary>Something of the picture changed: it is not <see cref="Settled"/> until it has come to rest again.</summary>
     public void Disturb() => _quietFrames = 0;

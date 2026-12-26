@@ -148,6 +148,12 @@ public sealed class GameFiles : IDisposable
         ForgetInside(file);
     }
 
+    /// <summary>Whether something else is read in the place of the project's file at <paramref name="path"/> (<see cref="Lay"/>).</summary>
+    public bool IsLaid(string path)
+    {
+        lock (_guard) return IsLaid(path, out _);
+    }
+
     /// <summary>Has what is inside the file at <paramref name="path"/> looked for anew, as the file changed, or how it is brought in.</summary>
     internal void ForgetInside(string path) =>
         _opened.Forget(path.EndsWith(ImportFile.Extension, StringComparison.OrdinalIgnoreCase) ? path[..^ImportFile.Extension.Length] : path);

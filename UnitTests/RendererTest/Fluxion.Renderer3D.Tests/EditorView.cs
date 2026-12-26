@@ -185,7 +185,7 @@ static class EditorView
         check(renderer.Settled, $"{path}: a still picture settles, in {taken} frames");
         view.Placed.Position += Vector3.UnitX * 0.2f;
         Drawn(graphics, renderer, world, view, picture, 1);
-        check(!renderer.Settled, $"{path}: and is not settled when its camera moved");
+        check(!renderer.Settled && renderer.QuietFrames == 0, $"{path}: and is not settled when its camera moved");
         taken = Frames();
         check(renderer.Settled && taken <= renderer.FramesToSettle + 2, $"{path}: but is again after so many frames, {taken}");
         foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>()) chunk.Column<Transform3D>(0)[0].Position.Y += 0.1f;

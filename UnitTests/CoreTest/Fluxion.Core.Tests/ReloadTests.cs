@@ -146,13 +146,13 @@ internal static partial class Program
         using var files = ProjectOf("laid", ("art/one.txt", "on the disk"));
         var id = files.Assets.EnsureId("res://art/one.txt");
         files.Lay("res://art/one.txt", "not saved"u8.ToArray());
-        Check(files.ReadText("res://art/one.txt") == "not saved" && files.ReadText(id.ToString()) == "not saved", "what is laid over a file is read before it, by its path and its id");
+        Check(files.ReadText("res://art/one.txt") == "not saved" && files.ReadText(id.ToString()) == "not saved" && files.IsLaid("res://art/one.txt") && files.IsLaid(id.ToString()), "what is laid over a file is read before it, by its path and its id");
         files.Lay(id.ToString(), "still not"u8.ToArray());
         Check(files.ReadText("res://art/one.txt") == "still not", "laid by its id");
         files.WriteText("res://art/one.txt", "saved");
         Check(files.ReadText("res://art/one.txt") == "still not" && File.ReadAllText(Path.Combine(files.ProjectRoot, "art/one.txt")) == "saved", "writing goes to the disk");
         files.Lay("res://art/one.txt", null);
-        Check(files.ReadText("res://art/one.txt") == "saved", "and taken away the disk's is read");
+        Check(files.ReadText("res://art/one.txt") == "saved" && !files.IsLaid("res://art/one.txt"), "and taken away the disk's is read");
         files.Lay("res://art/one.txt.import", "{}"u8.ToArray());
         Check(files.Exists("res://art/one.txt.import") && files.TryReadText("res://art/one.txt.import", out _) && !File.Exists(Path.Combine(files.ProjectRoot, "art/one.txt.import")), "a file that is not there yet");
         files.Lay("res://art/one.txt.import", null);
