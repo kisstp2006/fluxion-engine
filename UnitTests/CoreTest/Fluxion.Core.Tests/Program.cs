@@ -382,6 +382,7 @@ internal static partial class Program
         ResourcesLoaded();
         ResourcesInTheBackground();
         ImportsRead();
+        AssetFieldsRead();
         FormatsRead();
         FilesLaidOver();
         ResourcesReadAgain();

@@ -167,21 +167,30 @@ public static class SettingsValues
         return true;
     }
 
-    /// <summary><c>[x, y]</c>.</summary>
+    /// <summary><c>[x, y]</c>, or <c>{ "x": …, "y": … }</c>.</summary>
     public static bool TryRead(JsonElement value, out Vector2 read)
     {
         Span<float> parts = stackalloc float[2];
-        var there = TryReadNumbers(value, parts);
+        var there = TryReadNumbers(value, parts, parts.Length);
         read = new Vector2(parts);
         return there;
     }
 
-    /// <summary><c>[x, y, z]</c>.</summary>
+    /// <summary><c>[x, y, z]</c>, or an object of them or of <c>r</c>, <c>g</c> and <c>b</c>. A fourth number is let be: the alpha of a colour.</summary>
     public static bool TryRead(JsonElement value, out Vector3 read)
     {
-        Span<float> parts = stackalloc float[3];
-        var there = TryReadNumbers(value, parts);
+        Span<float> parts = stackalloc float[4];
+        var there = TryReadNumbers(value, parts, least: 3);
         read = new Vector3(parts);
+        return there;
+    }
+
+    /// <summary><c>[r, g, b, a]</c>, or an object of them or of <c>x</c> to <c>w</c>. The last is one where it is left out.</summary>
+    public static bool TryRead(JsonElement value, out Vector4 read)
+    {
+        Span<float> parts = [0, 0, 0, 1];
+        var there = TryReadNumbers(value, parts, least: 3);
+        read = new Vector4(parts);
         return there;
     }
 
@@ -216,13 +225,24 @@ public static class SettingsValues
         return true;
     }
 
-    private static bool TryReadNumbers(JsonElement value, Span<float> parts)
+    /// <summary>An array of <paramref name="least"/> numbers or more, as many as there are parts; or an object that names some of them.</summary>
+    private static bool TryReadNumbers(JsonElement value, Span<float> parts, int least)
     {
-        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != parts.Length) return false;
-        for (var index = 0; index < parts.Length; index++)
-            if (value[index].ValueKind != JsonValueKind.Number || !value[index].TryGetSingle(out parts[index])) return false;
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var member in value.EnumerateObject())
+                if (!TryReadNumber(member.Value, parts, member.Name switch { "x" or "r" => 0, "y" or "g" => 1, "z" or "b" => 2, "w" or "a" => 3, _ => parts.Length })) return false;
+            return value.GetPropertyCount() > 0;
+        }
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() < least) return false;
+        var place = 0;
+        foreach (var number in value.EnumerateArray())
+            if (!TryReadNumber(number, parts, place++)) return false;
         return true;
     }
+
+    private static bool TryReadNumber(JsonElement number, Span<float> parts, int place) =>
+        place < parts.Length && number.ValueKind == JsonValueKind.Number && number.TryGetSingle(out parts[place]);
 
     public static void WriteOne<T>(Utf8JsonWriter writer, T value) where T : ISettingValue<T> => T.WriteSetting(writer, value);
 
@@ -247,6 +267,8 @@ public static class SettingsValues
     public static void WriteOne(Utf8JsonWriter writer, Vector2 value) => WriteNumbers(writer, [value.X, value.Y]);
 
     public static void WriteOne(Utf8JsonWriter writer, Vector3 value) => WriteNumbers(writer, [value.X, value.Y, value.Z]);
+
+    public static void WriteOne(Utf8JsonWriter writer, Vector4 value) => WriteNumbers(writer, [value.X, value.Y, value.Z, value.W]);
 
     public static void WriteOne(Utf8JsonWriter writer, Color value) => writer.WriteStringValue(value.ToHex());
 

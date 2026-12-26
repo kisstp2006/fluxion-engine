@@ -5,8 +5,9 @@
 // services in its namespace with what their constructors ask for, the
 // systems in its namespace that can be made with nothing, and every
 // [ProjectSettings] class with a reader and a writer for its fields. So is every
-// [ImportSettings] class, how a kind of files is brought in, and every
-// FileFormat, what reads a kind of files. A module
+// [ImportSettings] class, how a kind of files is brought in, every [AssetFields]
+// class, what a kind of files is read into, and every FileFormat, what reads a
+// kind of files. A module
 // initializer hands them to the engine, and calls the same of every
 // referenced assembly, so an executable brings in its plugins' assemblies'.
 // Nothing is looked up when the game runs, so it runs compiled ahead of time.
@@ -22,7 +23,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Fluxion.Core.Generators;
 
 [Generator(LanguageNames.CSharp)]
-public sealed class PluginGenerator : IIncrementalGenerator
+public sealed partial class PluginGenerator : IIncrementalGenerator
 {
     private const string GamePluginName = "Fluxion.Core.Plugins.GamePlugin";
     private const string GameServiceName = "Fluxion.Core.Plugins.GameService";
@@ -38,7 +39,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
     private const string ContextName = "Fluxion.Core.Plugins.PluginContext";
     private const string SettingValueName = "Fluxion.Core.Project.ISettingValue<";
     /// <summary>The types SettingsValues has a TryRead and a Write of its own for.</summary>
-    private static readonly string[] ReadApart = ["System.Numerics.Vector2", "System.Numerics.Vector3", "Fluxion.Core.Graphics.Color", "Fluxion.Core.Assets.AssetId"];
+    private static readonly string[] ReadApart = ["System.Numerics.Vector2", "System.Numerics.Vector3", "System.Numerics.Vector4", "Fluxion.Core.Graphics.Color", "Fluxion.Core.Assets.AssetId"];
     private const string GeneratedNamespace = "Fluxion.Generated";
     private const string ClassPrefix = "PluginsOf_";
     private const string Plugins = "global::Fluxion.Core.Plugins.";
@@ -49,12 +50,16 @@ public sealed class PluginGenerator : IIncrementalGenerator
         "FXCORE002", "A plugin part that cannot be registered", "{0} cannot be registered: {1}",
         "Fluxion.Core", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    private enum Kind { Plugin, Service, Settings, Import, Format, System }
+    private enum Kind { Plugin, Service, Settings, Import, Asset, Format, System }
 
     /// <summary>One type of interest, already written as the code that registers it, with its namespace to find its
     /// plugin by, and what the plugin's own line needs.</summary>
     private sealed record Part(Kind Kind, string TypeName, string Namespace, string Code, string? Problem, Location? Where,
-        string PluginId = "", string[]? Needs = null);
+        string PluginId = "", string[]? Needs = null)
+    {
+        /// <summary>The classes its code calls, by their names: one that two parts need is written once.</summary>
+        public IReadOnlyDictionary<string, string> Classes { get; init; } = new Dictionary<string, string>();
+    }
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -124,6 +129,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
         var space = NamespaceOf(type);
         if (AttributeOf(type, SettingsAttributeName) is { } settings) return DescribeSettings(type, settings, typeName, space, where);
         if (AttributeOf(type, ImportAttributeName) is { } import) return DescribeImport(type, import, typeName, space, where);
+        if (AttributeOf(type, AssetFieldsName) is { } asset) return DescribeAsset(type, asset, typeName, space, where);
         if (Derives(type, GamePluginName)) return DescribePlugin(type, typeName, space, where);
         if (Derives(type, GameServiceName)) return DescribeService(type, typeName, space, where);
         if (Derives(type, FileFormatName)) return DescribeFormat(type, typeName, space, where);
@@ -222,7 +228,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
             if (field.IsStatic || field.IsConst || field.IsReadOnly || field.DeclaredAccessibility != Accessibility.Public) continue;
             var key = SnakeCase(field.Name);
             var secret = AttributeOf(field, SecretName) != null;
-            var read = ReadOf(field, $"{Project}SettingsValues.PassedOver({Literal(section)}, {Literal(key)}, value);");
+            var read = ReadOf(field.Type, field.NullableAnnotation, "settings." + field.Name, $"{Project}SettingsValues.PassedOver({Literal(section)}, {Literal(key)}, value);");
             var write = WriteOf(field.Type, "settings." + field.Name, key);
             if (read == null || write == null)
                 return new(Kind.Settings, typeName, space, "", $"its field {field.Name} is a {field.Type.Name}, which a settings file does not hold", where);
@@ -258,7 +264,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
         {
             var key = SnakeCase(field.Name);
             var write = WriteOf(field.Type, "settings." + field.Name, key);
-            if (ReadOf(field, $"{Assets}ImportSettingsCatalog.PassedOver(file, {Literal(key)}, value);") is not { } read || write == null)
+            if (ReadOf(field.Type, field.NullableAnnotation, "settings." + field.Name, $"{Assets}ImportSettingsCatalog.PassedOver(file, {Literal(key)}, value);") is not { } read || write == null)
                 return Wrong($"its field {field.Name} is a {field.Type.Name}, which a settings file does not hold");
             fields.Add($"new {Assets}ImportField({Literal(key)}, {Literal(field.Name)}, typeof({TypeOf(field.Type)}), {HintsOf(field)})");
             // The key it has now goes before one it had, and a former one that is another field's by now is that field's.
@@ -276,13 +282,12 @@ public sealed class PluginGenerator : IIncrementalGenerator
 
     private static string HintsOf(ISymbol member) => ApiGenerator.HintsOf(member) ?? "global::Fluxion.Core.Scripting.FieldHints.None";
 
-    /// <summary>The value read into the field, or a warning in the log where the file has something else there.</summary>
-    private static string? ReadOf(IFieldSymbol field, string passedOver)
+    /// <summary>The value read into <paramref name="target"/>, or a warning where the file has something else there.</summary>
+    private static string? ReadOf(ITypeSymbol type, NullableAnnotation annotation, string target, string passedOver)
     {
-        var target = "settings." + field.Name;
-        var held = HeldBy(field.Type);
+        var held = HeldBy(type);
         if (TakeOf(held, target) is not { } take) return null;
-        var holdsNone = !SymbolEqualityComparer.Default.Equals(held, field.Type) || field.Type is IArrayTypeSymbol && field.NullableAnnotation == NullableAnnotation.Annotated;
+        var holdsNone = !SymbolEqualityComparer.Default.Equals(held, type) || type is IArrayTypeSymbol && annotation == NullableAnnotation.Annotated;
         var nothing = !holdsNone ? "" : $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.Null) {target} = null; else ";
         return $"{nothing}{take} else {passedOver}";
     }
@@ -426,7 +431,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
             else parts.Add(part);
         }
         var plugins = parts.Where(part => part.Kind == Kind.Plugin).ToList();
-        var settings = parts.Where(part => part.Kind is Kind.Settings or Kind.Import).ToList();
+        var settings = parts.Where(part => part.Kind is Kind.Settings or Kind.Import or Kind.Asset).ToList();
         var formats = parts.Where(part => part.Kind == Kind.Format).ToList();
         if (plugins.Count == 0 && settings.Count == 0 && formats.Count == 0 && referenced.Length == 0) return;
 
@@ -450,7 +455,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
         foreach (var section in settings)
         {
             var plugin = PluginOf(section.Namespace, plugins);
-            source.Append("        ").Append(section.Kind == Kind.Import ? Assets + "ImportSettingsCatalog.Add(" : Project + "SettingsCatalog.Add(")
+            source.Append("        ").Append(section.Kind switch { Kind.Import => Assets + "ImportSettingsCatalog", Kind.Asset => Assets + "AssetFieldsCatalog", _ => Project + "SettingsCatalog" }).Append(".Add(")
                   .Append(section.Code.Replace("__FLUXION_PLUGIN__", plugin == null ? "null" : Literal(plugin.PluginId))).AppendLine(");");
         }
         foreach (var format in formats) source.Append("        ").Append(Assets).Append("FileFormats.Add(").Append(format.Code).AppendLine(");");
@@ -463,6 +468,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
                   .Append(", ").Append(Array("global::System.Func<global::Fluxion.Core.World.GameSystem>", systems)).AppendLine("));");
         }
         source.AppendLine("    }");
+        foreach (var (_, code) in settings.SelectMany(part => part.Classes).GroupBy(written => written.Key).Select(same => (same.Key, same.First().Value))) source.AppendLine().AppendLine(code);
         source.AppendLine("}");
         output.AddSource("PluginRegistration.g.cs", source.ToString());
     }
