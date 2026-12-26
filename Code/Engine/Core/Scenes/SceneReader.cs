@@ -35,15 +35,8 @@ public sealed partial class SceneReader
     private readonly List<EntityId> _spawned;
     private readonly HashSet<string> _within;
     private readonly SceneScope _scope;
-    /// <summary>The script types this scene named, last first, each with its name as the scene has it: a scene names
-    /// few, many times each.</summary>
-    private readonly List<(ScriptType Type, byte[] Name)> _scriptTypes = [];
-    /// <summary>The <see cref="ScriptTypes.Changes"/> they were found at.</summary>
-    private int _scriptTypesAt;
     /// <summary>The types of the scripts read so far of the list being read: which of its type an instance's is.</summary>
     private readonly List<ScriptType> _listed = [];
-    /// <summary>The names of scripts this scene gave that no code here has, each said once.</summary>
-    private readonly HashSet<string> _unknownScripts = [];
     private Scripts? _scripts;
     /// <summary>The scene's text, held in place while it is read.</summary>
     private unsafe byte* _whole;
@@ -61,7 +54,7 @@ public sealed partial class SceneReader
     /// <summary>Whether the scene being read is inside the one opened: its faults are then said with its path.</summary>
     private readonly bool _isInside;
     /// <summary>What the first reading found, and the instance the scene is read as, if it is.</summary>
-    private readonly List<Found> _found = [];
+    private readonly List<Found> _found;
     private readonly Uuid? _instance;
     /// <summary>What the file calls the root of a scene read as an instance.</summary>
     private Uuid _rootInFile;
@@ -76,7 +69,7 @@ public sealed partial class SceneReader
     private int _change = -1;
 
     private SceneReader(GameWorld world, SceneLoadOptions options, string source, List<EntityId> spawned, HashSet<string> within,
-        Uuid? instance = null, EntityId into = default, SceneScope? scope = null)
+        Uuid? instance = null, EntityId into = default, SceneScope? scope = null, SceneFile? file = null)
     {
         World = world;
         _options = options;
@@ -85,7 +78,10 @@ public sealed partial class SceneReader
         _within = within;
         _problems = options.Problems;
         _isInside = within.Count > 1;
-        (_instance, _into, _scope) = (instance, into, scope ?? new SceneScope(instance, _isInside ? null : options.AssetsByPath) { Source = source });
+        _file = file ?? new(source);
+        _found = _file.Entities;
+        (_instance, _into) = (instance, into);
+        _scope = scope ?? new SceneScope(instance, (_isInside ? null : options.AssetsByPath) ?? _file.AssetsByPath) { Source = source };
     }
 
     public GameWorld World { get; }
@@ -130,7 +126,7 @@ public sealed partial class SceneReader
     private IEnumerable<float> MakeOpened(byte[]? json, EntityId parent)
     {
         if (json is null)
-            foreach (var step in FindAll()) yield return step;
+            foreach (var step in FindOnce()) yield return step;
         foreach (var step in json is null ? MakeAll(parent) : ReadText(json, parent)) yield return step;
         SayMissingParts();
         if (_links is { Count: > 0 } links && World.TryGetModule<SceneLayers>(out var layers)) layers.Take(links);
@@ -239,7 +235,7 @@ public sealed partial class SceneReader
         try
         {
             HoldText(held, json.Length);
-            foreach (var step in FindAll()) yield return step;
+            foreach (var step in FindOnce()) yield return step;
             foreach (var step in MakeAll(parent)) yield return step;
         }
         finally
@@ -346,7 +342,7 @@ public sealed partial class SceneReader
     {
         var count = _found.Count;
         var steps = 2f * count;
-        var root = _instance is null || _isLayerComing ? -1 : RootOf(UuidsInFile());
+        var root = _instance is null || _isLayerComing ? -1 : RootOfFile();
         if (_instance is null && ListsProblems) UuidsInFile();
         FindLayers(root);
         var places = new EntityId[count];
@@ -386,7 +382,7 @@ public sealed partial class SceneReader
         var wanted = WorldUuidOf(fileUuid, isRoot);
         if (_found[index].Instance is { } path && !IsLeftOut(index)) return Noted(index, MakeInstanceAt(index, path, wanted.IsNil ? EntityTree.NewUuid() : wanted, into, isRoot, places));
         places[index] = into.IsNone ? SpawnEmpty(wanted) : into;
-        if (_instance is not null) Parts.Add(new(places[index], isRoot ? null : InstanceSteps.Of(fileUuid, null)));
+        if (_instance is not null) Parts.Add(new(places[index], isRoot ? null : _file.StepsTo(fileUuid, null)));
         if (!fileUuid.IsNil) _scope.Entities[fileUuid] = places[index];
         return null;
     }
@@ -402,14 +398,14 @@ public sealed partial class SceneReader
     }
 
     private Uuid WorldUuidOf(Uuid fileUuid, bool isRoot) =>
-        _instance is not { } instance ? fileUuid : isRoot ? instance : InstanceSteps.Of(fileUuid, null).From(instance);
+        _instance is not { } instance ? fileUuid : isRoot ? instance : _file.StepsTo(fileUuid, null).From(instance);
 
     /// <summary>Takes the parts of an instance in this scene: what this scene calls them is worked out when it is asked for.</summary>
     private void AddParts(List<InstancePart> parts, Uuid fileUuid, bool isRoot)
     {
         if (!fileUuid.IsNil) _scope.Instances.Add((fileUuid, parts));
         if (_instance is null) return;
-        foreach (var (entity, inner) in parts) Parts.Add(new(entity, isRoot ? inner : InstanceSteps.Of(fileUuid, inner)));
+        foreach (var (entity, inner) in parts) Parts.Add(new(entity, isRoot ? inner : _file.StepsTo(fileUuid, inner)));
     }
 
     /// <summary>The UUIDs the file gives its entities; one given twice is a problem.</summary>
@@ -425,7 +421,6 @@ public sealed partial class SceneReader
         return inFile;
     }
 
-    /// <summary>The place of an instance's root: its one entity that hangs from nothing.</summary>
     private int RootOf(HashSet<Uuid> inFile)
     {
         var roots = Enumerable.Range(0, _found.Count).Where(index => _found[index].Parent.IsNil).ToList();
@@ -525,15 +520,24 @@ public sealed partial class SceneReader
             var here = _source + ": ";
             AddProblem(PlaceOf(Scene.InstanceKey), wrong.Message.StartsWith(here, StringComparison.Ordinal) ? wrong.Message[here.Length..] : wrong.Message, SceneProblemKind.MissingFile);
             (made.Root, made.Parts) = (into.IsNone ? SpawnEmpty(uuid) : into, []);
-            var kept = World.ModuleOrAdd<SceneKept>();
-            kept.UnmarkInstance(made.Root);
-            Mark(kept, made, path);
+            World.ModuleOrAdd<SceneKept>().UnmarkInstance(made.Root);
+            Mark(made, path);
         });
     }
 
     /// <param name="rootInFile">What the file calls its root; nil for one that has no UUIDs.</param>
-    private void Mark(SceneKept kept, InstanceMade made, string source, Uuid rootInFile = default) =>
-        kept.MarkInstance(made.Root, source, _options.Files?.Assets.PathOf(source) ?? source, rootInFile, made.Parts);
+    private void Mark(InstanceMade made, string source, Uuid rootInFile = default)
+    {
+        var kept = World.ModuleOrAdd<SceneKept>();
+        if (_options.Files is not { } files) kept.MarkInstance(made.Root, new(source, source, rootInFile, inner: null), made.Parts);
+        else
+        {
+            var file = FileOf(files, source);
+            var inner = kept.FileOf(made.Root);
+            if (file.AsInstance is not { } same || same.Inner != inner || same.Root != rootInFile) file.AsInstance = same = new(source, file.Path, rootInFile, inner);
+            kept.MarkInstance(made.Root, same, made.Parts);
+        }
+    }
 
     /// <summary>The steps up to one that throws, which <paramref name="otherwise"/> is done in place of.</summary>
     private static IEnumerable<float> Unless(IEnumerable<float> steps, Action<Exception> otherwise)
@@ -579,19 +583,20 @@ public sealed partial class SceneReader
     {
         var files = _options.Files ?? throw Wrong(Scene.InstanceKey, "an instance, which a scene read without its files cannot make");
         if (!made.Root.IsNone && World.TryGetModule<SceneKept>(out var kept)) kept.UnmarkInstance(made.Root);
-        if (World.TryGetModule<SceneInstancers>(out var instancers) && instancers.For(files.Assets.PathOf(path) ?? path) is { } make)
+        var file = FileOf(files, path);
+        if (file.Maker is { } maker)
         {
-            foreach (var step in MakeInstance(make, path, uuid, made)) yield return step;
+            foreach (var step in MakeInstance(maker, path, uuid, made)) yield return step;
             yield break;
         }
         if (_within.Count >= MostNesting || !_within.Add(path))
             throw new SceneException($"{_source}: \"{path}\" is an instance of itself, and would never end");
         try
         {
-            var inner = new SceneReader(World, _options, path, _spawned, _within, uuid, made.Root) { _links = _links, _missingParts = _missingParts, _hiding = _hiding, Scenes = Scenes };
-            foreach (var step in inner.ReadText(BytesOf(files, path), default)) yield return step;
+            var inner = Inner(path, file, uuid, made.Root);
+            foreach (var step in inner.ReadText(file.Text ??= BytesOf(files, path), default)) yield return step;
             (made.Root, made.Parts) = (inner.Roots[0], inner.Parts);
-            Mark(World.ModuleOrAdd<SceneKept>(), made, path, inner._rootInFile);
+            Mark(made, path, inner._rootInFile);
         }
         finally
         {
@@ -620,7 +625,7 @@ public sealed partial class SceneReader
             while (GoesOn(steps, path)) yield return steps.Current;
         made.Parts.Add(new(made.Root, null));
         Take(made.Root, "");
-        Mark(World.ModuleOrAdd<SceneKept>(), made, path);
+        Mark(made, path);
 
         void Take(EntityId parent, string above)
         {

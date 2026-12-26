@@ -27,18 +27,16 @@ public sealed partial class SceneKept
     /// <summary>The file that added a part to the instance of another that its own root is; what is not here is of the innermost one.</summary>
     private readonly Dictionary<(EntityId Instance, EntityId Part), InstanceFile> _addedBy = [];
 
-    /// <summary>Says that <paramref name="root"/> is an instance of the file <paramref name="source"/>, which made
-    /// <paramref name="parts"/>: they come from that file, and are not written again. The file its root is an instance of was marked before.</summary>
-    /// <param name="uuid">What the file calls its root.</param>
-    internal void MarkInstance(EntityId root, string source, string path, Uuid uuid, List<InstancePart> parts)
+    /// <summary>Says that <paramref name="root"/> is an instance of <paramref name="file"/>, which made <paramref name="parts"/>: they come
+    /// from that file, and are not written again. The file its root is an instance of, the <see cref="InstanceFile.Inner"/> one, was marked before.</summary>
+    internal void MarkInstance(EntityId root, InstanceFile file, List<InstancePart> parts)
     {
-        var inner = _instanceRoots.GetValueOrDefault(root);
-        var file = _instanceRoots[root] = new(source, path, uuid, inner);
+        _instanceRoots[root] = file;
         // An instance inside another is marked first, so that its parts end as the outer one's.
         foreach (var (entity, steps) in parts)
         {
             if (entity == root) continue;
-            if (inner is not null && !(_insideInstances.TryGetValue(entity, out var before) && before.Entity == root)) _addedBy[(root, entity)] = file;
+            if (file.Inner is not null && !(_insideInstances.TryGetValue(entity, out var before) && before.Entity == root)) _addedBy[(root, entity)] = file;
             _insideInstances[entity] = new(root, steps);
         }
     }

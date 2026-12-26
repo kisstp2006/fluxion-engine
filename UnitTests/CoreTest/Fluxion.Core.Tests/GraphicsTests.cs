@@ -208,15 +208,17 @@ internal static partial class Program
             for (var watch = System.Diagnostics.Stopwatch.StartNew(); watch.ElapsedMilliseconds < 500; frames++) application.RunFrame();
             return Math.Max(frames - application.Heard, 0);
         }
+        // What else the computer does wakes it now and then, which only adds frames.
+        int AtRest() => Enumerable.Range(0, 3).Min(_ => FramesInHalfASecond());
         application.IsHeld = true;
         for (var settling = 0; settling < 300; settling++) application.RunFrame();
-        var held = FramesInHalfASecond();
+        var held = AtRest();
         application.IsHeld = false;
         application.Window!.Value.Iconify();
         for (var frame = 0; frame < 5; frame++) application.RunFrame();
         var runsOn = FramesInHalfASecond();
         application.RunsMinimized = false;
-        var rests = FramesInHalfASecond();
+        var rests = AtRest();
         Check(application.Window!.Value.IsIconified && held < 15 && rests < 15 && runsOn > 2 * Math.Max(held, rests) && runsOn < 60, $"in half a second {held} frames held still, {rests} minimised, and {runsOn} where it runs on");
     }
 

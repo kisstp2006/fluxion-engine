@@ -4,7 +4,7 @@
 // then the tree, and a scene of scripted entities read with the frame that starts them,
 // and written.
 // dotnet publish -c Release, then run the exe pinned to one core. "follow" for
-// the components followed alone.
+// the components followed alone, "instances" for those and a scene of prefabs.
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
@@ -18,6 +18,8 @@ const float FrameSeconds = 1f / 60f;
 
 FollowBench.Run();
 if (args is ["follow"]) return;
+InstanceBench.Run();
+if (args is ["instances"]) return;
 
 double BestNanosecondsPerFrame(GameWorld world, int warmUpFrames = WarmUpFrames, int measuredFrames = MeasuredFrames)
 {
