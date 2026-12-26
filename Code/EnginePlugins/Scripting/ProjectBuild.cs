@@ -50,6 +50,9 @@ public static partial class ProjectBuild
     /// computer takes many times longer than to find that the engine's few projects are built already.</summary>
     private const string OneAfterTheOther = "-m:1";
 
+    /// <summary>The mutex that is held while MSBuild runs, by whichever program of this person started it.</summary>
+    public const string TurnName = SharedBuild.TurnName;
+
     /// <summary>Builds <paramref name="project"/>, a <c>.csproj</c>, in its Debug configuration, with what it
     /// references. <paramref name="restore"/> false skips the package restore, for a rebuild whose project file has
     /// not changed.</summary>
@@ -79,13 +82,15 @@ public static partial class ProjectBuild
     internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) BuildInto(string codeFolder, string project, bool inputsAlone)
     {
         var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
-        var (output, succeeded) = Build(project, restore: true, default, endsWithUs: true, inputsAlone ? "-t:Compile" : "-t:Build", inputsAlone ? "-p:FluxionInputsAlone=true" : "-p:CopyRetryCount=2", "-p:Configuration=Release", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
+        var (output, succeeded) = Build(project, restore: true, default, Path.Combine(codeFolder, Path.GetFileNameWithoutExtension(project), "obj"), inputsAlone ? "-t:Compile" : "-t:Build", inputsAlone ? "-p:FluxionInputsAlone=true" : "-p:CopyRetryCount=2", "-p:Configuration=Release", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
         return (Read(project, output, succeeded).Diagnostics, succeeded);
     }
 
     /// <summary>What <c>dotnet build</c> says of a project, and whether it built.</summary>
-    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, bool endsWithUs = false, params ReadOnlySpan<string> options)
+    /// <param name="intermediate">The folder of its own for intermediate files, where it is built beside others and ends with this program.</param>
+    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, string? intermediate = null, params ReadOnlySpan<string> options)
     {
+        var endsWithUs = intermediate is not null;
         project = Path.GetFullPath(project);
         var start = new ProcessStartInfo("dotnet")
         {
@@ -98,6 +103,11 @@ public static partial class ProjectBuild
         foreach (var option in options) start.ArgumentList.Add(option);
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_NOLOGO"] = "1";
+        return SharedBuild.Run(SharedBuild.ProjectsOf(project, intermediate), () => Run(start, endsWithUs, cancel), cancel);
+    }
+
+    private static (string Output, bool Succeeded) Run(ProcessStartInfo start, bool endsWithUs, CancellationToken cancel)
+    {
         using var build = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
         if (endsWithUs) EndsWithUs.Take(build);
         build.StandardInput.Close();

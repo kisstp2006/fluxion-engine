@@ -42,8 +42,8 @@ if (args is [AsTool, var followed])
     using var follows = CodeWorker.Start(followed, new CodeWorkerOptions());
     Thread.Sleep(Timeout.Infinite);
 }
-// Tries only the program the worker gives to be played: the rest takes minutes.
-const string ProgramAlone = "program";
+// Tries only the program the worker gives to be played, or only what builds do to each other: the rest takes minutes.
+const string ProgramAlone = "program", BuildsAlone = "builds";
 var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
@@ -66,6 +66,13 @@ try
     }
     ClosedWhileItBuilds(byItsTool: true);
     ClosedWhileItBuilds(byItsTool: false);
+    WaitsForItsTurn();
+    MendsWhatWasCut();
+    if (args is [BuildsAlone])
+    {
+        Console.WriteLine($"Fluxion code worker: {checks} checks passed");
+        return;
+    }
     EndsWithItsStarter(root);
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
     {
@@ -372,6 +379,41 @@ void ClosedWhileItBuilds(bool byItsTool)
         catch (IOException) { Thread.Sleep(50); }
     Check(Directory.Exists(moved), byItsTool ? "a build does not outlive the worker that is closed meanwhile" : "a build does not outlive the tool that is ended meanwhile");
     Said(string.Create(CultureInfo.InvariantCulture, $"{(byItsTool ? "closed" : "its tool ended")} while it built, gone after {closed.ElapsedMilliseconds} ms"));
+}
+
+// Every game builds the engine's projects into the same folders: two that did so at once would give each other files written by half.
+void WaitsForItsTurn()
+{
+    var root = NewGame("Waits");
+    using var turn = new Mutex(false, ProjectBuild.TurnName);
+    turn.WaitOne();
+    using var worker = CodeWorker.Start(root, new CodeWorkerOptions());
+    while (!Directory.Exists(Path.Combine(root, ".fluxion", "code"))) Thread.Sleep(10);
+    Thread.Sleep(2000);
+    Check(!Directory.Exists(Path.Combine(root, ".fluxion", "code", "Game", "obj")), "nothing is built while another program builds");
+    turn.ReleaseMutex();
+    Settle(worker);
+    Check(worker.State == CodeWorkerState.Ready, "and is as soon as that is done: " + string.Join("\n", worker.Problems));
+    Said("waited for another build");
+}
+
+// A compiler that is ended while it writes leaves a file that MSBuild takes for built from then on: every game would be given it. It is one of the engine's that is cut here, as it was.
+void MendsWhatWasCut()
+{
+    var joined = Path.Combine(ProjectCatalog.FindEngine(), "Code/Tools/PlayJoin/obj/Release/net10.0/Fluxion.PlayJoin.dll");
+    var half = new FileInfo(joined).Length / 2;
+    var root = NewGame("Cut");
+    // Of a new project nobody knows yet what it is built with; the second time it is known.
+    foreach (var when in (string[])["a new project", "one that was built before"])
+    {
+        using (var file = File.OpenWrite(joined)) file.SetLength(half);
+        // What it was built of last is forgotten, and MSBuild asked anew.
+        if (Path.Combine(root, ".fluxion", "code", "inputs.txt") is var known && File.Exists(known)) File.Delete(known);
+        using var worker = CodeWorker.Start(root, new CodeWorkerOptions());
+        Settle(worker);
+        Check(worker.State == CodeWorkerState.Ready && new FileInfo(joined).Length > half, when + ": " + string.Join("\n", worker.Problems));
+        Said($"a file cut in two, {when}: built again");
+    }
 }
 
 // As when the tool that started it is gone, however that ended: its end of the pipe closes.
