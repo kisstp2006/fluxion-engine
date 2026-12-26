@@ -91,6 +91,8 @@ internal sealed class MaterialTable : IDisposable
     private readonly List<Handle<SurfaceShader3D>> _shaderFrom = [];
     /// <summary>Whether each material was drawn after the opaque surfaces when it was last written.</summary>
     private readonly List<bool> _after = [];
+    /// <summary>Whether each was alpha-tested then, and whether a custom surface shader says where its holes are.</summary>
+    private readonly List<bool> _isCut = [], _cutByShader = [];
     /// <summary>The materials written while a picture of theirs was still on its way or not there, to be written again with it.</summary>
     private readonly HashSet<(int Material, Handle<Picture> Picture)> _awaiting = [];
     /// <summary>How each material was last written to meet a ray.</summary>
@@ -261,76 +263,108 @@ internal sealed class MaterialTable : IDisposable
     /// each, and those of what is drawn after, which are compiled into its pass together.</summary>
     public IReadOnlyList<SurfaceShader3D> SolidShaders => FindShaders()._solidShaders;
     public IReadOnlyList<SurfaceShader3D> AfterShaders => FindShaders()._afterShaders;
+    /// <summary>The custom surface shaders that move corners, for any surface: each has a pass of its own.</summary>
+    public IReadOnlyList<SurfaceShader3D> Movers => FindShaders()._movers;
+    /// <summary>The custom surface shaders that say where alpha-tested surfaces have their holes, which the passes that write depth are compiled with together:
+    /// those the materials ask for and those they are drawn with until then.</summary>
+    public IReadOnlyList<SurfaceShader3D> Cutters => FindShaders()._cutters;
     /// <summary>How many times <see cref="AfterShaders"/> became others.</summary>
     public int SurfacesRevision => FindShaders()._surfacesRevision;
     /// <summary>The numbers of the shaders that solid surfaces are drawn with now.</summary>
     public HashSet<int> SolidDrawn { get; } = [];
 
-    private List<SurfaceShader3D> _solidShaders = [], _afterShaders = [];
+    private List<SurfaceShader3D> _solidShaders = [], _afterShaders = [], _movers = [], _cutters = [];
     private int _surfacesRevision;
     private bool _shadersChanged;
     /// <summary>Whether some material is drawn with another shader than it asks for.</summary>
     private bool _waitsForShaders;
     /// <summary>The numbers of the shaders that can be run now.</summary>
-    private IReadOnlySet<int> _solidRuns = new HashSet<int>(), _afterRuns = new HashSet<int>();
+    private IReadOnlySet<int> _solidRuns = new HashSet<int>(), _afterRuns = new HashSet<int>(), _movingRuns = new HashSet<int>(), _cutRuns = new HashSet<int>(), _cutsSettled = new HashSet<int>();
     private IReadOnlyList<SurfaceShader3D> _afterMadeOf = [];
 
     private MaterialTable FindShaders()
     {
         if (!_shadersChanged) return this;
         _shadersChanged = false;
-        _solidShaders = AskedFor(after: false);
-        var laterShaders = AskedFor(after: true);
+        _movers = Those(_asked, (_, shader) => shader.MovesCorners);
+        _solidShaders = Those(_asked, (index, shader) => shader.SaysSurface && !_after[index]);
+        _cutters = Those([.. _asked, .. _shaders], (index, shader) => CutsHoles(index % _materials.Count, shader));
+        var laterShaders = Those(_asked, (index, shader) => shader.SaysSurface && _after[index]);
         if (!laterShaders.Select(shader => shader.Number).SequenceEqual(_afterShaders.Select(shader => shader.Number))) _surfacesRevision++;
         _afterShaders = laterShaders;
         return this;
     }
 
-    private List<SurfaceShader3D> AskedFor(bool after)
+    /// <summary>Those of <paramref name="shaders"/> that <paramref name="isWanted"/> takes, each once, by their numbers.</summary>
+    private static List<SurfaceShader3D> Those(List<SurfaceShader3D?> shaders, Func<int, SurfaceShader3D, bool> isWanted)
     {
-        var asked = new SortedDictionary<int, SurfaceShader3D>();
-        for (var index = 0; index < _materials.Count; index++)
-            if (_asked[index] is { } shader && _after[index] == after) asked[shader.Number] = shader;
-        return [.. asked.Values];
+        var wanted = new SortedDictionary<int, SurfaceShader3D>();
+        for (var index = 0; index < shaders.Count; index++)
+            if (shaders[index] is { } shader && isWanted(index, shader)) wanted[shader.Number] = shader;
+        return [.. wanted.Values];
     }
+
+    /// <summary>Whether a shader says where a material has its holes, by its place.</summary>
+    private bool CutsHoles(int index, SurfaceShader3D? shader) => _isCut[index] && !_after[index] && shader is { CutsHoles: true };
 
     /// <summary>Whether a solid surface asks for the shader of this number or is drawn with it.</summary>
     public bool RunsOnSolids(int number) => SolidDrawn.Contains(number) || SolidShaders.Any(shader => shader.Number == number);
 
+    /// <summary>Whether something asks for the shader of this number to move its corners, or has them moved by it.</summary>
+    public bool RunsOnCorners(int number) => Movers.Any(shader => shader.Number == number) || _shaders.Exists(shader => shader is { MovesCorners: true } && shader.Number == number);
+
+    /// <summary>Whether the shader of any material moves corners now, and that of one of them; null where none does.</summary>
+    public bool MoveCorners { get; private set; }
+    public SurfaceShader3D? MoverOf(int index) => _shaders[index] is { MovesCorners: true } shader ? shader : null;
+
+    /// <summary>A rise each time what a material's shader moves corners by is written: its values, or a finer one of its pictures.</summary>
+    public int CornersWrittenOf(int index) => _cornersWritten[index];
+
+    private readonly List<int> _cornersWritten = [];
+    private readonly HashSet<int> _movedOtherwise = [];
+
     /// <summary>Draws the materials with the custom surface shaders they ask for, as far as the passes can run those: the solid surfaces' of
-    /// <paramref name="solid"/>, and of what is drawn after them those of <paramref name="after"/>. Another keeps the last one it had, and one that never had
-    /// any is drawn plain.</summary>
-    public void RunWith(IReadOnlySet<int> solid, IReadOnlyList<SurfaceShader3D> after)
+    /// <paramref name="solid"/>, of what is drawn after them those of <paramref name="after"/>, corners moved by those of <paramref name="moving"/> and
+    /// holes cut by those that <paramref name="cutting"/> runs. Another keeps the last one it had, and one that never had any is drawn plain.</summary>
+    public void RunWith(IReadOnlySet<int> solid, IReadOnlyList<SurfaceShader3D> after, IReadOnlySet<int> moving, CutOuts3D cutting)
     {
         var others = !ReferenceEquals(after, _afterMadeOf);
         if (others) (_afterMadeOf, _afterRuns) = (after, after.Select(shader => shader.Number).ToHashSet());
-        _solidRuns = solid;
-        if (!others && !_waitsForShaders) return;
+        var cutOtherwise = !ReferenceEquals(cutting.Runs, _cutRuns);
+        (_solidRuns, _movingRuns, _cutRuns, _cutsSettled) = (solid, moving, cutting.Runs, cutting.Settled);
+        if (!others && !cutOtherwise && !_waitsForShaders) return;
         _waitsForShaders = false;
         for (var index = 0; index < _materials.Count; index++)
         {
             if (_asked[index] is null && _shaders[index] is null) continue;
             var before = _shaders[index];
-            if (!ReferenceEquals(DrawnWith(index), before)) WriteNow(index);
+            if (!ReferenceEquals(DrawnWith(index), before) || _cutByShader[index] != IsCutBy(index, before)) WriteNow(index);
         }
     }
 
     /// <summary>The shader a material can be drawn with now.</summary>
     private SurfaceShader3D? DrawnWith(int index)
     {
-        var runs = _after[index] ? _afterRuns : _solidRuns;
+        var surfaces = _after[index] ? _afterRuns : _solidRuns;
+        // One that says what the surface is, moves it and cuts it is drawn with once all of it can be done.
+        bool Runs(SurfaceShader3D shader) => (!shader.SaysSurface || surfaces.Contains(shader.Number)) && (!shader.MovesCorners || _movingRuns.Contains(shader.Number))
+            && (!CutsHoles(index, shader) || _cutsSettled.Contains(shader.Number));
         var (asked, last) = (_asked[index], _shaders[index]);
         if (asked is null) return null;
-        if (runs.Contains(asked.Number)) return asked;
+        if (Runs(asked)) return asked;
         _waitsForShaders = true;
-        return last is not null && runs.Contains(last.Number) ? last : null;
+        return last is not null && Runs(last) ? last : null;
     }
+
+    /// <summary>Whether a material's holes are where <paramref name="shader"/>, which it is drawn with, says.</summary>
+    private bool IsCutBy(int index, SurfaceShader3D? shader) => CutsHoles(index, shader) && _cutRuns.Contains(shader!.Number);
 
     private void FindSolidDrawn()
     {
         SolidDrawn.Clear();
         for (var index = 0; index < _materials.Count; index++)
-            if (_shaders[index] is { } shader && !_after[index]) SolidDrawn.Add(shader.Number);
+            if (_shaders[index] is { SaysSurface: true } shader && !_after[index]) SolidDrawn.Add(shader.Number);
+        MoveCorners = _shaders.Exists(shader => shader is { MovesCorners: true });
     }
 
     /// <summary>A material's place, adding it the first time; the default for none or one not loaded.</summary>
@@ -358,6 +392,9 @@ internal sealed class MaterialTable : IDisposable
         _asked.Add(null);
         _shaderFrom.Add(default);
         _after.Add(false);
+        _isCut.Add(false);
+        _cutByShader.Add(false);
+        _cornersWritten.Add(0);
         if (_materials.Count > _rows * MaterialsPerRow)
         {
             _rows *= 2;
@@ -369,12 +406,24 @@ internal sealed class MaterialTable : IDisposable
         return place;
     }
 
-    /// <summary>The materials that changed since the last call so that meshes are laid out otherwise for them, by their places, and those that
-    /// have their holes elsewhere.</summary>
-    internal void FindChangedLayouts(HashSet<int> laidOut, HashSet<int> cut)
+    /// <summary>Writes the changed materials whose shaders move corners before the scene is gathered, so that a frame's shapes are of the same values as its
+    /// surfaces.</summary>
+    internal void WriteMovers()
+    {
+        if (!MoveCorners) return;
+        for (var index = 0; index < _materials.Count; index++)
+            if (_shaders[index] is { MovesCorners: true }) WriteChanged(index);
+    }
+
+    /// <summary>The materials that changed since the last call so that meshes are laid out otherwise for them, by their places, those that
+    /// have their holes elsewhere, and those whose shader moves corners otherwise.</summary>
+    internal void FindChangedLayouts(HashSet<int> laidOut, HashSet<int> cut, HashSet<int> moved)
     {
         laidOut.Clear();
         cut.Clear();
+        moved.Clear();
+        moved.UnionWith(_movedOtherwise);
+        _movedOtherwise.Clear();
         cut.UnionWith(_cutAnew);
         _cutAnew.Clear();
         var known = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_laidOut);
@@ -611,7 +660,8 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>A picture of a material is read finer than before: so are the holes it cuts.</summary>
     internal void ReadFiner(int material, Picture picture)
     {
-        if (_cutBy[material] == picture) _cutAnew.Add(material);
+        if (_cutBy[material] == picture || _cutByShader[material]) _cutAnew.Add(material);
+        _cornersWritten[material]++;
     }
 
     private int AddPicture(Picture picture)
@@ -819,8 +869,9 @@ internal sealed class MaterialTable : IDisposable
         if (_revisions[index] == material.Revision && ReferenceEquals(_asked[index], asked)) return;
         _revisions[index] = material.Revision;
         if (_valuePlaces.Contains(index)) return;
-        if (!ReferenceEquals(_asked[index], asked) || _after[index] != material.DrawnAfter) _shadersChanged = true;
-        (_asked[index], _after[index]) = (asked, material.DrawnAfter);
+        var isCut = material.AlphaMode == AlphaMode3D.Mask;
+        if (!ReferenceEquals(_asked[index], asked) || _after[index] != material.DrawnAfter || _isCut[index] != isCut) _shadersChanged = true;
+        (_asked[index], _after[index], _isCut[index]) = (asked, material.DrawnAfter, isCut);
         WriteNow(index);
     }
 
@@ -837,9 +888,17 @@ internal sealed class MaterialTable : IDisposable
         var (before, drawn) = (_shaders[index], DrawnWith(index));
         _shaders[index] = drawn;
         if (drawn is not null && ReferenceEquals(drawn, _asked[index])) _shaderFrom[index] = material.Surface;
+        // What it was drawn with need not be compiled in any more.
+        if (!ReferenceEquals(before, drawn) && CutsHoles(index, before)) _shadersChanged = true;
+        var wasCutByShader = _cutByShader[index];
+        _cutByShader[index] = IsCutBy(index, drawn);
         Write(index, material);
         _writing = NotWriting;
         if (before is not null || drawn is not null) FindSolidDrawn();
+        _cornersWritten[index]++;
+        if (!ReferenceEquals(before, drawn) && (before is { MovesCorners: true } || drawn is { MovesCorners: true })) _movedOtherwise.Add(index);
+        // Its shader may have cut by any of what was written.
+        if (wasCutByShader || _cutByShader[index]) _cutAnew.Add(index);
         var cutBy = material.AlphaMode == AlphaMode3D.Mask ? _resources.Get(material.Picture) : null;
         if (cutBy == _cutBy[index]) return;
         _cutBy[index] = cutBy;
@@ -979,11 +1038,12 @@ internal sealed class MaterialTable : IDisposable
         var rough = material.RoughnessPicture.IsNone ? NumberCode(material.MetalRoughPicture, PictureChannel.Green) : NumberCode(material.RoughnessPicture, material.RoughnessChannel);
         var shader = _shaders[index];
         var valuesAt = PlaceForValues(index, shader);
-        var features = FeaturesOf(material, shader is not null);
+        var features = FeaturesOf(material, shader is { SaysSurface: true });
         // A solid surface has its shader run before it is shaded; what is drawn after is compiled with those it asks for.
-        Features |= features & ~MaterialFeatures.Custom | (_after[index] && _asked[index] is not null ? MaterialFeatures.Custom : 0);
+        Features |= features & ~MaterialFeatures.Custom | (_after[index] && _asked[index] is { SaysSurface: true } ? MaterialFeatures.Custom : 0);
         var texels = TexelsOf(index);
-        var cutoff = material.AlphaMode == AlphaMode3D.Mask ? material.AlphaCutoff : 0;
+        // Below nought, it is for the shader's own ALPHA (cut-out.fxs).
+        var cutoff = material.AlphaMode != AlphaMode3D.Mask ? 0 : _cutByShader[index] ? -material.AlphaCutoff : material.AlphaCutoff;
         texels.Put(MaterialTexel.Color, material.Color.X, material.Color.Y, material.Color.Z, material.Color.W);
         texels.Put(MaterialTexel.Details, PictureOf(material.Picture) * SamplerKinds + sampling, rough, cutoff, (float)features);
         texels.Put(MaterialTexel.Metal, material.Metallic, material.Roughness, metal, PictureCode(material.NormalPicture));
@@ -1024,10 +1084,11 @@ internal sealed class MaterialTable : IDisposable
     private readonly SortedSet<int> _moving = [];
     private float _seconds;
 
-    /// <summary>Whether the holes of some alpha-tested material move with its pictures.</summary>
-    internal bool CutOutsMove { get; private set; }
+    /// <summary>The alpha-tested materials whose holes move, with their pictures or by their shader.</summary>
+    private readonly HashSet<int> _movingHoles = [];
 
-    internal bool MovesCutOut(int index) => _moving.Contains(index) && _materials[index].AlphaMode == AlphaMode3D.Mask;
+    internal bool CutOutsMove => _movingHoles.Count > 0;
+    internal bool MovesCutOut(int index) => _movingHoles.Contains(index);
 
     private static bool Moves(Material material) =>
         material.Toon is { } toon && (toon.UvAnimationScrollXSpeed != 0 || toon.UvAnimationScrollYSpeed != 0 || toon.UvAnimationRotationSpeed != 0);
@@ -1036,7 +1097,8 @@ internal sealed class MaterialTable : IDisposable
     {
         if (Moves(material)) _moving.Add(index);
         else _moving.Remove(index);
-        CutOutsMove = _moving.Any(MovesCutOut);
+        if (material.AlphaMode == AlphaMode3D.Mask && (Moves(material) || _cutByShader[index] && _shaders[index]!.MovesHoles)) _movingHoles.Add(index);
+        else _movingHoles.Remove(index);
     }
 
     /// <summary>The moving pictures of every such material put where they are at <paramref name="seconds"/>: reckoned here,
@@ -1050,6 +1112,7 @@ internal sealed class MaterialTable : IDisposable
             WriteAnimation(TexelsOf(index), _materials[index].Toon!);
             Changed(index);
             WrittenRevision++;
+            _cornersWritten[index]++;
         }
     }
 
@@ -1122,7 +1185,7 @@ internal sealed class MaterialTable : IDisposable
         return _valuesOf[index] = place;
     }
 
-    /// <summary>Which custom surface shader the material runs (nought: none), whether it writes the normal map's texel, and where its numbers are;
+    /// <summary>Which custom surface shader says what the material is (nought: none), whether it writes the normal map's texel, and where its numbers are;
     /// then its pictures, each its code or what stands for it and its size, and its numbers as its uniform block lays them out, the material's own or
     /// else the shader's defaults, whole numbers rounded.</summary>
     /// <param name="valueTexels">The texels of the material that has the numbers, which may be another.</param>
@@ -1134,7 +1197,7 @@ internal sealed class MaterialTable : IDisposable
             return;
         }
         var firstValue = valueTexels == texels ? MaterialTexel.SurfaceValues + surface.Pictures.Count : 0;
-        texels.Put(MaterialTexel.Surface, surface.Number, surface.WritesNormalMap ? 1 : 0, valuesAt, firstValue);
+        texels.Put(MaterialTexel.Surface, surface.SaysSurface ? surface.Number : 0, surface.WritesNormalMap ? 1 : 0, valuesAt, firstValue);
         for (var index = 0; index < surface.Pictures.Count; index++)
         {
             var picture = surface.Pictures[index];

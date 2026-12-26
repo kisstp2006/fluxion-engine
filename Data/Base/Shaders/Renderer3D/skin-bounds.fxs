@@ -46,6 +46,6 @@ compute(64) {
             vec3 carried = placed(bones[at].x, bones[at].y, bones[at].z, sphere.xyz);
             reach = max(reach, distance(carried, middle) + radius * stretch(bones[at].x, bones[at].y, bones[at].z));
         }
-        bounds[jobs[job].bounds_base + meshlet] = vec4(middle, reach);
+        bounds[jobs[job].bounds_base + meshlet] = vec4(middle, reach + jobs[job].reach);
     }
 }

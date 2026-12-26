@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How the one custom surface shader a pass is for moves a corner: it changes surface.fxs's VERTEX and NORMAL. Renderer3D's
+// ShaderLibrary3D puts in this file's place the vertex stage of the .shader3d file; as it is here, nothing moves.
+void custom_vertex() {
+}

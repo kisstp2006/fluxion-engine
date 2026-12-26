@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Whether an alpha-tested material is cut out at a place on its pictures: one test for every pass that draws it, its
-// depth, its shadow, its light and its outline, which must all leave out the same pixels. Included after the pictures'
-// functions (pictures-table.fxs or pictures-array.fxs).
+// depth, its shadow, its light and its outline, which must all leave out the same pixels. Where a custom surface shader says where the
+// holes are, the cutoff is written below nought: the passes that write depth ask it (holes.fxs), and those after them draw only
+// where that left them. Included after the pictures' functions (pictures-table.fxs or pictures-array.fxs).
 #include "animated-place.fxs"
 
 bool cut_out(uint material, vec2 picture_place) {

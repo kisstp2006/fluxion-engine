@@ -4,18 +4,22 @@
 // the sphere round the character to one at its far side, the nearest of them is; one where nothing is. Included after
 // the picture functions.
 #include "toon-draw.fxs"
+#include "lighting.fxs"
+#include "holes.fxs"
 
+varying vec3 surface_place;
 varying vec2 uv;
 
 vertex {
     vec4 whole = vec4(placed(draw_world_x, draw_world_y, draw_world_z, place), 1.0);
     vec2 texel = vec2(dot(draw_shadow_x, whole), dot(draw_shadow_y, whole));
     position = vec4(texel.x / draw_tile.z * 2.0 - 1.0, 1.0 - texel.y / draw_tile.z * 2.0, clamp(dot(draw_shadow_z, whole), 0.0, 1.0), 1.0);
+    surface_place = whole.xyz;
     uv = picture_place;
 }
 
 fragment {
-    if (cut_out(draw_material, uv)) {
+    if (has_hole(draw_material, uv, surface_place, flat_normal(surface_place), false)) {
         discard;
     }
 }

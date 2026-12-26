@@ -23,7 +23,7 @@ internal sealed class ShaderLibrary3D(Device device)
     private const string ReadsArray = "-array", MeshStage = "\nmesh(";
     /// <summary>The end of the name of a file only a custom surface shader checked alone is put together with.</summary>
     private const string ForChecking = "-check";
-    private const string FeaturesFile = "features.fxs", SurfacesFile = "custom-surfaces.fxs";
+    private const string FeaturesFile = "features.fxs", SurfacesFile = "custom-surfaces.fxs", VertexFile = "custom-vertex.fxs";
     /// <summary>Every material extension: what features.fxs itself says.</summary>
     public const uint AllFeatures = uint.MaxValue;
 
@@ -84,7 +84,7 @@ internal sealed class ShaderLibrary3D(Device device)
         {
             var module = Compile(device.Backend, device.ShaderCache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
             // Without a cache nothing was compiled ahead.
-            if (device.Backend != Backend.D3D11 || device.ShaderCache != 0 && !(module[ShaderTarget.Hlsl50].FragmentText is { } fragment && failed.Contains(fragment))) return null;
+            if (device.Backend != Backend.D3D11 || device.ShaderCache != 0 && !((module[ShaderTarget.Hlsl50].FragmentText ?? module[ShaderTarget.Hlsl50].Text(ShaderStage.Compute)) is { } text && failed.Contains(text))) return null;
             // The compiler's words are a device's to say: another one's, as the game's own draws the frames meanwhile.
             using var other = Device.Open(new DeviceDesc { Backend = device.Backend, ShaderCache = device.ShaderCache });
             other.CreateShader(SourcesOf(module, variant.Name, optimization));
@@ -197,7 +197,8 @@ internal sealed class ShaderLibrary3D(Device device)
                 try
                 {
                     var module = Compile(device.Backend, device.ShaderCache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
-                    if (module.Has(ShaderStage.Fragment)) wanted.Add((SourcesOf(module, variant.Name, optimization), module.Attributes));
+                    // The renderer's own compute shaders are made before the first frame.
+                    if (module.Has(ShaderStage.Fragment) || variant.Surfaces is not null) wanted.Add((SourcesOf(module, variant.Name, optimization), module.Attributes));
                 }
                 catch (ShaderException)
                 {
@@ -321,9 +322,10 @@ internal sealed class ShaderLibrary3D(Device device)
         };
     }
 
-    public Pipeline CreateCompute(string name)
+    /// <param name="surfaces">The custom surface shader it runs, where it does.</param>
+    public Pipeline CreateCompute(string name, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full)
     {
-        var (shader, _) = Create(name);
+        var (shader, _) = Create(name, surfaces: surfaces, optimization: optimization);
         var pipeline = device.CreateComputePipeline(shader, name);
         device.Destroy(shader);
         return pipeline;
@@ -334,8 +336,8 @@ internal sealed class ShaderLibrary3D(Device device)
     public static string Surfaces(IReadOnlyList<SurfaceShader3D> surfaces)
     {
         var only = surfaces.Count == 1 ? surfaces[0] : null;
-        var text = new StringBuilder($"const uint custom_number = {only?.Number ?? 0}u;\n");
-        foreach (var surface in surfaces) text.Append(surface.Function());
+        var text = new StringBuilder($"const uint custom_shaders = {surfaces.Count}u;\nconst uint custom_number = {only?.Number ?? 0}u;\n");
+        foreach (var surface in surfaces) text.Append(surface.SurfacePart());
         text.Append("\nvoid custom_surface(uint number) {\n    ");
         for (var index = 0; index < surfaces.Count; index++)
             text.Append(index == 0 ? "" : " else ").Append($"if (number == {surfaces[index].Number}u) {{\n        {surfaces[index].FunctionName}();\n    }}");
@@ -386,7 +388,8 @@ internal sealed class ShaderLibrary3D(Device device)
             text.Append($"const uint material_features = {features}u;\n");
             return;
         }
-        if (file == SurfacesFile && surfaces is not null)
+        // A pass has the one or the other.
+        if (file is SurfacesFile or VertexFile && surfaces is not null)
         {
             text.Append(surfaces);
             return;

@@ -18,11 +18,11 @@ struct Instance {
     uint mesh_index;
     // Its own material for every surface, or no_material for each meshlet's.
     uint material;
-    // Where its vertices are in the pool: its mesh's own, or the copy its bones bent this frame and the last.
+    // Where its vertices are in the pool: its mesh's own, or the copy its bones or a shader moved this frame and the last.
     uint vertex_base;
     uint previous_vertex_base;
     uint flags;
-    // A bent mesh's meshlet bounds, worked out from its bones each frame: bounds[bounds_base + meshlet].
+    // The meshlet bounds of what bends or has its corners moved: bounds[bounds_base + meshlet].
     uint bounds_base;
     // Its largest scale, which a meshlet's radius grows by.
     float scale;
@@ -189,6 +189,22 @@ struct Bone {
     vec4 z;
 }
 
+// So many of a mesh's vertices that a custom surface shader moves this frame, for one instance or for all that are moved
+// alike.
+struct MoveJob {
+    // From where in the pool to where; the same where they were bent already.
+    uint source_base;
+    uint target_base;
+    // Where the last frame's go first; no_previous where they are there already.
+    uint previous_base;
+    uint vertex_count;
+    uint material;
+    uint instance;
+    // How much of the way they go, nought to one, and how far that is at most.
+    float strength;
+    float reach;
+}
+
 // One instance's bent meshlets to bound this frame.
 struct BoundsJob {
     uint bounds_base;
@@ -197,7 +213,8 @@ struct BoundsJob {
     uint bone_base;
     // The largest morph weight it has: what a meshlet's morph reach is scaled by.
     float morph_weight;
-    uint unused_x;
+    // How far a custom surface shader moves a corner at most.
+    float reach;
     uint unused_y;
     uint unused_z;
 }
@@ -224,6 +241,7 @@ const uint material_sheets_bits = 127u;
 const uint instance_material_bits = 16711680u;
 const uint no_morphs = 4294967295u;
 const uint no_skin = 4294967295u;
+const uint no_previous = 4294967295u;
 const uint instance_bent = 1u;
 // Scaled the same way along every axis and not mirrored: what a meshlet's cone still holds under.
 const uint instance_even_scale = 2u;
@@ -236,8 +254,12 @@ const uint instance_front_hidden = 512u;
 const uint instance_lightmapped = 64u;
 // It is not where it was last frame.
 const uint instance_moves = 256u;
-// What a corner is a full one for: what moves, bends or is lightmapped.
-const uint instance_full_corners = 321u;
+// A custom surface shader moves its corners.
+const uint instance_waves = 1024u;
+// Its meshlets' spheres are its own, at Instance.bounds_base: it bends or its corners are moved.
+const uint instance_own_bounds = 1025u;
+// What a corner is a full one for: what moves, bends, has its corners moved or is lightmapped.
+const uint instance_full_corners = 1345u;
 const uint no_lightmap = 4294967295u;
 // Bits 24 to 30: the toon character the instance belongs to, plus one (GpuInstance.Flags), which the shading passes
 // carry in the cluster's number.

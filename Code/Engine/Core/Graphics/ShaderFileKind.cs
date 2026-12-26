@@ -6,12 +6,16 @@ public enum ShaderWordUse { Reads, Writes, Calls }
 
 /// <summary>One of the names the engine gives a kind of shader files, for its page to list.</summary>
 /// <param name="Type">Its type, or of a function its whole first line.</param>
-public sealed record ShaderWord(string Name, ShaderWordUse Use, string Type, string Doc);
+/// <param name="Stage">The one stage it is there in; none for all of them.</param>
+public sealed record ShaderWord(string Name, ShaderWordUse Use, string Type, string Doc, string? Stage = null);
 
 /// <summary>What a stage of a file becomes in the whole shader: a function that the engine's own stage calls.</summary>
 /// <param name="Word">What the file calls it: <c>fragment</c> or <c>vertex</c>.</param>
 /// <param name="Doc">What is to be done in it.</param>
-public sealed record ShaderFileStage(string Word, string Function, string Doc, bool IsNeeded = false);
+/// <param name="IsNeeded">Whether every file has it. One without any stage is no shader, whatever its kind.</param>
+/// <param name="NeedsReach">Whether it has to say how far it moves a point at most (<see cref="ReachAttribute"/>).</param>
+/// <param name="Refused">Words of the language that mean nothing in this stage, and what is said of one.</param>
+public sealed record ShaderFileStage(string Word, string Function, string Doc, bool IsNeeded = false, bool NeedsReach = false, IReadOnlyDictionary<string, string>? Refused = null);
 
 /// <summary>A kind of shader files that games write (<see cref="ShaderFile"/>): one for what a surface is, one for how a control is drawn. It says which
 /// stages a file has, what the engine gives it, and the engine's own part of the shader.</summary>

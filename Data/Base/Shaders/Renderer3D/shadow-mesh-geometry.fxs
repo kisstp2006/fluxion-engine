@@ -15,6 +15,8 @@ readonly buffer ShadowJob jobs : 7;
 
 #include "shadow-culling.fxs"
 
+// Read where a custom surface shader says where the holes are.
+varying vec3 surface_place;
 varying vec2 uv;
 varying int material;
 
@@ -51,7 +53,7 @@ task(32) {
             if (job_level_chosen(meshlets[meshlet].lod_sphere, meshlets[meshlet].lod_error, meshlets[meshlet].parent_sphere, meshlets[meshlet].parent_error,
                     instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale,
                     flags, instances[instance].sphere, meshlets[meshlet].counts)) {
-                vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
+                vec4 sphere = (flags & instance_own_bounds) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
                 atomic_add(tested_count, 1u);
                 if (job_meshlet_verdict(sphere, instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
                         instances[instance].scale) == seen) {
@@ -85,9 +87,11 @@ mesh(32) triangles(64, 124) {
     set_mesh_outputs(vertex_count, triangle_count);
     for (uint corner = local_index; corner < vertex_count; corner += 32u) {
         uint now = instances[instance].vertex_base + meshlet_data[meshlets[meshlet].vertex_offset + corner];
-        vec4 whole = vec4(placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
-            vec3(pool[now].x, pool[now].y, pool[now].z)), 1.0);
+        vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+            vec3(pool[now].x, pool[now].y, pool[now].z));
+        vec4 whole = vec4(place, 1.0);
         position[corner] = vec4(dot(drawn_x, whole), dot(drawn_y, whole), dot(drawn_z, whole), dot(drawn_w, whole));
+        surface_place[corner] = place;
         uv[corner] = vec2(pool[now].u, pool[now].v);
         material[corner] = int(drawn_material);
     }

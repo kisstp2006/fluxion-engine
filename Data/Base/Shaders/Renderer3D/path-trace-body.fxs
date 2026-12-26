@@ -79,16 +79,16 @@ private float met_second;
 private float met_third;
 
 // Whether a ray that crosses a surface there goes on: where its picture is cut out, and as often as a blended surface
-// lets light by.
+// lets light by. Rays run no custom surface shaders: the holes are the material's own (a cutoff below nought is a shader's to use).
 bool goes_through(uint material, vec2 picture_place) {
     vec4 details = material_details(material);
     uint flags = uint(details.w + 0.5);
     bool blended = (flags & material_blend) != 0u;
-    if (details.z <= 0.0 && !blended) {
+    if (details.z == 0.0 && !blended) {
         return false;
     }
     float alpha = material_colour(material).a * picture_level(details.x, material_uv(material, animated_place(material, picture_place)), 0.0).a;
-    return blended ? chance() >= alpha : alpha < details.z;
+    return blended ? chance() >= alpha : alpha < abs(details.z);
 }
 
 // ---- How a surface throws light -------------------------------------------------------------------

@@ -95,8 +95,17 @@ static class SurfaceShaders
         Said(check, "the engine's output", "fragment {\n    target = vec4(1.0);\n}\n", "2:5: `target`: the engine draws the pixel");
         Said(check, "holes of its own", "fragment {\n    discard;\n}\n", "2:5: `discard`: holes are the material's");
         Said(check, "a second block", "uniform Look { float speed; }\nuniform More { float size; }\nfragment {\n}\n", "2:1: the values of a 3D shader are one uniform block");
-        Said(check, "no fragment stage", "uniform Look {\n    float speed = 1.0;\n}\n", "there is no fragment stage");
-        Said(check, "a vertex stage", "vertex {\n}\nfragment {\n}\n", "1:1: a 3D shader has no vertex stage");
+        Said(check, "no stage", "uniform Look {\n    float speed = 1.0;\n}\n", "there is no stage");
+        Said(check, "a vertex stage that does not say how far it moves", "vertex {\n    VERTEX.y += 1.0;\n}\nfragment {\n}\n", "1:1: say how far the vertex stage moves a point at most");
+        Said(check, "a surface's word in the vertex stage", "[[reach(1)]] vertex {\n    VERTEX *= ALBEDO;\n}\n", "2:15: `ALBEDO` is there in the fragment stage alone");
+        Said(check, "a corner's word in the fragment stage", "fragment {\n    ALBEDO = VERTEX;\n}\n", "2:14: `VERTEX` is there in the vertex stage alone");
+        Said(check, "a picture sampled in the vertex stage", "texture2d high;\n[[reach(1)]] vertex {\n    VERTEX.y += sample(high, UV).r;\n}\n", "3:17: `sample`: a vertex stage reads its pictures with `sample_level");
+        var moving = SurfaceShader3D.Read("moving", "[[reach(0.5)]] vertex {\n    VERTEX += NORMAL * sin(TIME + WORLD_POSITION.x) * 0.5;\n}\n");
+        check(moving is { Problem: null, MovesCorners: true, SaysSurface: false, Reach: 0.5f, MovesWithTime: true, MovesByPlace: true },
+            $"a surface shader may move the corners alone, and tells what by ({moving.Problem})");
+        var still = SurfaceShader3D.Read("still", "[[reach(2)]] vertex {\n    VERTEX *= 2.0;\n}\nfragment {\n    ALBEDO *= sin(TIME) + WORLD_POSITION;\n}\n");
+        check(still is { Problem: null, MovesCorners: true, SaysSurface: true, MovesWithTime: false, MovesByPlace: false, ReadsTime: true },
+            $"what the surface follows its corners need not ({still.Problem})");
         Said(check, "an include", "#include \"view.fxs\"\nfragment {\n}\n", "1:1: a 3D shader is one file, and includes nothing");
         Said(check, "a number of a kind the material cannot keep", "uniform Look {\n    mat4 turned;\n}\nfragment {\n    ALBEDO = (turned * vec4(1.0)).rgb;\n}\n", "2:10: `turned`");
         Said(check, "an engine function", "fragment {\n    ALBEDO = material_colour(0u).rgb;\n}\n", "2:");

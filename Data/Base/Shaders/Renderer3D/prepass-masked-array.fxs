@@ -1,47 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The compute path's prepass of alpha-tested surfaces, as prepass-masked.fxs draws them, their pictures from the
-// layers of one array, where there is no table.
-#include "types.fxs"
-#include "view.fxs"
-#include "placing.fxs"
-#include "pass.fxs"
-#include "look.fxs"
-
-attribute vec3 place : 0;
-// Of the full corners alone.
-attribute vec3 previous_place : 1;
-attribute uint normal_word : 2;
-attribute vec2 picture_place : 3;
-attribute uint material_number : 4;
-attribute uint facing_word : 6;
-
+// The compute path's prepass of alpha-tested surfaces (prepass-masked-draw.fxs), their pictures from the layers of one array, where
+// there is no table.
 #include "pictures-array.fxs"
-#include "cut-out.fxs"
 
-varying vec3 normal;
-varying vec4 now_place;
-varying vec4 before_place;
-// One where the instance is mirrored: its front faces wind the other way.
-varying int mirrored;
-varying vec2 uv;
-varying int material;
-
-vertex {
-    position = view_projection * vec4(place, 1.0);
-    now_place = motion_view_projection * vec4(place, 1.0);
-    before_place = previous_view_projection * vec4(uint(vertex_index) < full_corners ? previous_place : place, 1.0);
-    normal = unfolded(normal_word);
-    mirrored = int(facing_word & 1u);
-    uv = picture_place;
-    material = int(material_number & corner_material_mask);
-}
-
-fragment {
-    uint chosen = uint(material);
-    if (cut_out(chosen, uv)) {
-        discard;
-    }
-    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
-    bool back_face = mirrored != 0 ? front_facing : !front_facing;
-    target = vec4(folded(back_face ? -normalize(normal) : normalize(normal)), motion);
-}
+#include "prepass-masked-draw.fxs"

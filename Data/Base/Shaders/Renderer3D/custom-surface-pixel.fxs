@@ -4,16 +4,9 @@
 //   the surface's colour, linear, and one where a shader ran;
 //   the light it gives off, exposed so that it fits a small number, and how much of the light from everywhere reaches it;
 //   its normal map's texel across and down (its third number follows from them), how metal and how rough it is.
-// The shader is given what the shading would work out of the material. Included by the passes, after types.fxs, view.fxs,
-// placing.fxs, look.fxs, lighting.fxs and the pictures' functions.
-#include "numbers.fxs"
-#include "picture-code.fxs"
-#include "cut-out.fxs"
-#include "openpbr-pictures.fxs"
-#include "surface-frame.fxs"
-#include "custom-run.fxs"
+// Included by the passes as custom-surface-values.fxs is.
+#include "custom-surface-values.fxs"
 
-const vec3 flat_normal_texel = vec3(0.5, 0.5, 1.0);
 // The most a layer's small number holds is a little more.
 const float most_kept = 60000.0;
 
@@ -27,39 +20,7 @@ bool runs_here(uint material) {
 }
 
 void run_custom_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material, bool back_face) {
-    vec4 details = material_details(material);
-    uint flags = uint(details.w + 0.5);
-    vec2 uv = material_uv(material, animated_place(material, picture_place));
-    vec4 base = material_colour(material) * picture_colour(details.x, uv);
-    vec3 n = normalize(smooth_normal);
-    vec3 facing = back_face ? -n : n;
-    find_frame(facing, ddx(here), ddy(here), ddx(uv), ddy(uv));
-    if ((flags & material_unlit) != 0u) {
-        custom_run(material, uv, here, n, vec3(0.0), base, 0.0, 1.0, vec3(0.0), flat_normal_texel, 1.0);
-    } else {
-        vec4 metal_rough = material_at(material, material_texel_metal);
-        vec4 surface_maps = material_at(material, material_texel_maps);
-        float metallic = 0.0;
-        float roughness = 1.0;
-        if ((flags & material_toon) == 0u) {
-            vec2 pictured = metal_and_rough(metal_rough.z, details.y, uv);
-            metallic = clamp(metal_rough.x * pictured.x, 0.0, 1.0);
-            roughness = clamp(metal_rough.y * pictured.y, least_roughness, 1.0);
-        }
-        if ((flags & material_openpbr) != 0u) {
-            vec4 open_times = open_pictures(material, uv);
-            base = vec4(base.rgb * open_times.x, base.a * open_times.w);
-            roughness = clamp(roughness * open_times.y, least_roughness, 1.0);
-            metallic = clamp(metallic * open_times.z, 0.0, 1.0);
-        }
-        vec3 emitted = material_at(material, material_texel_emission).rgb;
-        if (surface_maps.w >= 0.0) {
-            emitted = emitted * picture_colour(surface_maps.w, uv).rgb;
-        }
-        vec3 normal_texel = metal_rough.w >= 0.0 ? picture_numbers(metal_rough.w, uv).xyz : flat_normal_texel;
-        float occlusion = 1.0 + surface_maps.y * (number_or(surface_maps.z, uv, 1.0) - 1.0);
-        custom_run(material, uv, here, facing, frame_tangent, base, metallic, roughness, emitted, normal_texel, occlusion);
-    }
+    run_custom_surface(here, smooth_normal, picture_place, material, back_face);
     custom_colour = vec4(clamp(ALBEDO, vec3(-most_kept), vec3(most_kept)), 1.0);
     custom_glow = vec4(min(EMISSION * frame_exposure(), vec3(most_kept)), AO);
     custom_shape = vec4(NORMAL_MAP.xy, METALLIC, ROUGHNESS);

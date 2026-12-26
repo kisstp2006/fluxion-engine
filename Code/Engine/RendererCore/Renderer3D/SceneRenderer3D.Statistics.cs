@@ -221,8 +221,9 @@ public sealed partial class SceneRenderer3D
     /// what the GPU tells of the frame before.</summary>
     internal static bool Repeatable;
 
-    /// <summary>How many custom surface shaders have a pass that runs them.</summary>
+    /// <summary>How many custom surface shaders have a pass that runs them, on solid surfaces and on corners.</summary>
     internal int CustomSurfaces => _custom.Count;
+    internal int CornerMovers => _movers.Count;
 
     /// <summary>What the GPU copied for <paramref name="readback"/>, where it has, or once it has where frames are
     /// <see cref="Repeatable"/>.</summary>

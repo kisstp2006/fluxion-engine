@@ -127,7 +127,14 @@ internal sealed class GeometryPool : IDisposable
     private readonly List<Entry> _incomplete = [];
 
     /// <summary>What each mesh is drawn by where a material is worn over its own: by how that is laid out, one of its own or the mesh as it is.</summary>
-    private readonly Dictionary<Mesh3D, List<(MaterialLayout Worn, Entry Entry)>> _worn = [];
+    private readonly Dictionary<Mesh3D, List<(WornLayout Worn, Entry Entry)>> _worn = [];
+
+    /// <summary>How a mesh is laid out for a material worn over its own.</summary>
+    /// <param name="IsWhole">Whether it is not streamed, though it could be: a shader moves its corners, which then are all there.</param>
+    private readonly record struct WornLayout(MaterialLayout Layout, bool IsWhole);
+
+    private WornLayout LayoutFor(Mesh3D mesh, MaterialTable materials, Material worn) =>
+        new(worn.Layout.Worn, materials.MoverOf(worn.Places.In(materials)) is not null && (EntryOf(mesh) is { } own ? own.PageCount > 0 : Streaming.Takes(mesh)));
 
     private Entry? EntryOf(Mesh3D mesh) => mesh.Places.In(this) is >= 0 and var place ? Entries[place] : null;
 
@@ -136,11 +143,11 @@ internal sealed class GeometryPool : IDisposable
 
     /// <summary>What <paramref name="mesh"/> is drawn by, with <paramref name="worn"/> over its own materials where one is given; null while it is
     /// not on the GPU.</summary>
-    public Entry? Find(Mesh3D mesh, Material? worn)
+    public Entry? Find(Mesh3D mesh, MaterialTable materials, Material? worn)
     {
         if (worn is null) return EntryOf(mesh);
         if (!_worn.TryGetValue(mesh, out var known)) return null;
-        var layout = worn.Layout.Worn;
+        var layout = LayoutFor(mesh, materials, worn);
         foreach (var (one, entry) in known)
             if (one == layout) return entry;
         return null;
@@ -150,10 +157,10 @@ internal sealed class GeometryPool : IDisposable
     /// other way: glass over a solid mesh has no meshlets, and a toon outline needs normals of its own.</summary>
     public Entry Add(Mesh3D mesh, MaterialTable materials, Material? worn)
     {
-        if (Find(mesh, worn) is { } there) return there;
+        if (Find(mesh, materials, worn) is { } there) return there;
         if (worn is null) return Add(mesh, materials);
-        var layout = worn.Layout.Worn;
-        var entry = Suits(mesh, layout, materials) ? Add(mesh, materials) : AddAs(mesh, materials, layout);
+        var layout = LayoutFor(mesh, materials, worn);
+        var entry = !layout.IsWhole && Suits(mesh, layout.Layout, materials) ? Add(mesh, materials) : AddAs(mesh, materials, layout);
         if (!_worn.TryGetValue(mesh, out var known)) _worn[mesh] = known = [];
         known.Add((layout, entry));
         return entry;
@@ -168,13 +175,15 @@ internal sealed class GeometryPool : IDisposable
 
     /// <summary>The meshes let go since the last time leave: <paramref name="scene"/> stops drawing each, and its room
     /// is there for others. So do those to be laid out again, which come back as they are drawn: for a material among
-    /// <paramref name="laidOut"/>, or one that has come.</summary>
-    public void Leave(GpuScene scene, MaterialTable materials, HashSet<int> laidOut)
+    /// <paramref name="laidOut"/>, or one that has come. A streamed one does too where a shader begins to move its corners, for a material among
+    /// <paramref name="moved"/>.</summary>
+    public void Leave(GpuScene scene, MaterialTable materials, HashSet<int> laidOut, HashSet<int> moved)
     {
-        if (laidOut.Count > 0)
+        if (laidOut.Count + moved.Count > 0)
         {
+            bool IsMoved(int material) => moved.Contains(material) && materials.MoverOf(material) is not null;
             foreach (var entry in Entries)
-                if (entry is not null && Array.Exists(entry.Materials, laidOut.Contains)) _leaving.Add(entry.Mesh);
+                if (entry is not null && (Array.Exists(entry.Materials, laidOut.Contains) || entry.PageCount > 0 && Array.Exists(entry.Materials, IsMoved))) _leaving.Add(entry.Mesh);
             // What was laid out for a material as it is no more.
             foreach (var known in _worn.Values)
                 known.RemoveAll(one => one.Entry is { Users: 0, Materials.Length: 0 } && LetGo(one.Entry, scene));
@@ -243,7 +252,7 @@ internal sealed class GeometryPool : IDisposable
     /// <param name="worn">How a material worn over the mesh's own has it laid out; none for as its own have it.</param>
     // Compiled well at the first call, as PackVertices is: a scene opened brings hundreds of meshes in one frame.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private Entry AddAs(Mesh3D mesh, MaterialTable materials, MaterialLayout? worn)
+    private Entry AddAs(Mesh3D mesh, MaterialTable materials, WornLayout? worn)
     {
         var meshlets = mesh.Meshlets;
         var meshletVertices = mesh.MeshletVertices;
@@ -252,10 +261,12 @@ internal sealed class GeometryPool : IDisposable
         var layouts = new MaterialLayout[mesh.Surfaces.Length];
         var anyAfter = false;
         var anyToon = false;
+        var anyMoved = worn is { IsWhole: true };
         for (var surface = 0; surface < layouts.Length; surface++)
         {
             var (index, material) = materials.Resolve(worn is null ? mesh.Surfaces[surface].Material : default);
-            var layout = worn ?? material.Layout;
+            var layout = worn?.Layout ?? material.Layout;
+            anyMoved |= worn is null && materials.MoverOf(index) is not null;
             (surfaceMaterials[surface], layouts[surface]) = (index, layout);
             anyAfter |= layout.DrawnAfter;
             anyToon |= layout is { IsToon: true, DrawnAfter: false };
@@ -268,7 +279,7 @@ internal sealed class GeometryPool : IDisposable
         entry.Index = rooms.Take(Meshes, 1);
         var vertexCount = mesh.VertexCount;
         // A streamed mesh keeps here only the vertices of the meshlets never dropped; its pages bring the rest.
-        var streamed = !anyAfter && !anyToon && Streaming.Takes(mesh);
+        var streamed = !anyAfter && !anyToon && !anyMoved && Streaming.Takes(mesh);
         int[]? keptPlace = null;
         var keptCount = vertexCount;
         if (streamed) keptPlace = ClusterStreaming.KeptVertices(mesh, out keptCount);

@@ -88,11 +88,19 @@ internal sealed class DriverShaders3D
         var pass = PassDesc.To(light);
         pass.ColorCount = 2;
         pass.Colors[1] = ColorAttachment.To(surface);
-        foreach (var pipeline in pipelines)
+        for (var at = 0; at < pipelines.Length; at++)
         {
             commands.Clear();
+            if (IsCompute(shaders[at].Sources))
+            {
+                commands.SetPipeline(pipelines[at]);
+                commands.Dispatch(1);
+                device.Submit(commands);
+                device.Flush();
+                continue;
+            }
             commands.BeginPass(pass);
-            commands.SetPipeline(pipeline);
+            commands.SetPipeline(pipelines[at]);
             commands.SetVertexBuffer(0, corners);
             commands.Draw(Corners);
             commands.EndPass();
@@ -105,9 +113,11 @@ internal sealed class DriverShaders3D
     private static Texture Target(Device device, Format format) =>
         device.CreateTexture(new TextureDesc { Dimension = Dimension.D2, Width = Side, Height = Side, Format = format, Usage = Usage.RenderTarget });
 
+    private static bool IsCompute(ShaderSources sources) => sources.HlslCompute is not null || sources.DxilCompute is { Length: > 0 } || sources.SpirvCompute is { Length: > 0 };
+
     /// <summary>Every attribute is read from the start of one vertex: what is drawn is never seen.</summary>
     private static Pipeline PipelineOf(Device device, ShaderSources sources, ShaderAttribute[] attributes) =>
-        device.CreatePipeline(new PipelineSetup
+        IsCompute(sources) ? device.CreateComputePipeline(device.CreateShader(sources)) : device.CreatePipeline(new PipelineSetup
         {
             Shader = device.CreateShader(sources),
             Attributes = [.. attributes.Select(attribute => new VertexAttribute(attribute.Location, Attribute(attribute.Type).Format, 0))],

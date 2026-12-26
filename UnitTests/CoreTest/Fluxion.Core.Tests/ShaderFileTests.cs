@@ -14,10 +14,10 @@ internal static partial class Program
     private static readonly ShaderFileKind ScreenShaders = new()
     {
         What = "a test's shader", Ending = ".testshader",
-        Stages = [new("fragment", "file_fragment", "it writes target", IsNeeded: true), new("vertex", "file_vertex", "it moves VERTEX")],
+        Stages = [new("fragment", "file_fragment", "it writes target", IsNeeded: true), new("vertex", "file_vertex", "it moves VERTEX", Refused: new Dictionary<string, string> { ["sample"] = "sample_level" })],
         Words =
         [
-            new("UV", ShaderWordUse.Reads, "vec2", "Where on it the pixel is."), new("VERTEX", ShaderWordUse.Writes, "vec2", "Where the corner is."),
+            new("UV", ShaderWordUse.Reads, "vec2", "Where on it the pixel is."), new("VERTEX", ShaderWordUse.Writes, "vec2", "Where the corner is.", Stage: "vertex"),
             new("SCREEN", ShaderWordUse.Reads, "texture2d", "What is under it."),
         ],
         Renamed = new Dictionary<string, string> { ["target"] = "file_target" },
@@ -44,6 +44,13 @@ internal static partial class Program
         MostValues = 4, MostPictures = 2,
     };
 
+    /// <summary>Another kind: a file has either of its stages, and one that moves things says how far.</summary>
+    private static readonly ShaderFileKind MovingShaders = ScreenShaders with
+    {
+        Stages = [ScreenShaders.Stages[0] with { IsNeeded = false }, ScreenShaders.Stages[1] with { NeedsReach = true }],
+        EnginePart = static file => ScreenShaders.EnginePart(file) + (file.HasStage("fragment") ? "" : "\nvoid file_fragment() {\n}\n"),
+    };
+
     private static ShaderFile ShaderOf(string text) => ShaderFile.Read(ScreenShaders, "test.testshader", text);
 
     private static void ShaderFilesRead()
@@ -52,6 +59,7 @@ internal static partial class Program
         ShaderPictures();
         ShaderMistakes();
         ShaderLeftOut();
+        ShaderStages();
         ShaderAsFunctions();
     }
 
@@ -140,6 +148,31 @@ internal static partial class Program
         Check(!ShaderOf("").CanBeDrawn && !ShaderOf("}}}").CanBeDrawn && !ShaderOf("uniform").CanBeDrawn && !ShaderOf("fragment {").CanBeDrawn && !ShaderOf("[[").CanBeDrawn, "half a shader is a mistake, and nothing worse");
     }
 
+    /// <summary>What is there in one stage alone, and files that have one of two.</summary>
+    private static void ShaderStages()
+    {
+        void Says(string what, ShaderFileKind kind, string text, int line, int column, string part)
+        {
+            var file = ShaderFile.Read(kind, "test.testshader", text);
+            Check(file.Faults is [var fault] && !file.CanBeDrawn && (fault.Line, fault.Column) == (line, column) && fault.Message.Contains(part, StringComparison.Ordinal), $"{what} is said at {line}:{column}, with \"{part}\" ({FaultsOf(file)})");
+        }
+        const string Drawn = "fragment { target = vec4(1.0); }";
+        Says("a word of the vertex stage in the other", ScreenShaders, "fragment {\n    target = vec4(VERTEX, 0.0, 1.0);\n}", 2, 19, "`VERTEX` is there in the vertex stage alone");
+        Says("a word refused in one stage", ScreenShaders, $"texture2d high;\nvertex {{\n    VERTEX.y += sample(high, UV).r;\n}}\n{Drawn}", 3, 17, "sample_level");
+        Check(ShaderCompiles(ShaderOf("texture2d high;\nfragment { target = sample(high, UV); }")), "and is good in the other");
+        Says("a file with neither stage", MovingShaders, "float half() { return 0.5; }", 1, 1, "there is no stage");
+        Says("a stage that does not say how far it moves", MovingShaders, "vertex { VERTEX.x += 1.0; }", 1, 1, "reach(0.5)");
+        foreach (var text in (string[])[Drawn, "[[reach(1)]] vertex { VERTEX.x += 1.0; }", "[[reach(1)]] vertex { VERTEX.x += 1.0; }\n" + Drawn])
+        {
+            var file = ShaderFile.Read(MovingShaders, "test.testshader", text);
+            Check(file.Faults.Count == 0 && ShaderCompiles(file), $"a file with either stage or both is a shader: {text.ReplaceLineEndings(" ")} ({FaultsOf(file)})");
+        }
+        var both = ShaderOf("vertex { VERTEX.x += 1.0; }\nfragment { target = vec4(UV, 0.0, 1.0); }");
+        Check(both.Has("fragment", "UV") && !both.Has("vertex", "UV") && both.Has("vertex", "VERTEX") && !both.Has("fragment", "VERTEX"), "a file tells which of its stages reads a word");
+        var shared = ShaderOf("float half_of(float x) { return x * UV.x; }\nvertex { VERTEX.x += half_of(1.0); }\nfragment { target = vec4(1.0); }");
+        Check(shared.Has("vertex", "UV"), "one that a function beside the stages reads is read by either");
+    }
+
     /// <summary>What is declared and never read would be refused by a driver: it is left out, and is still one of the values.</summary>
     private static void ShaderLeftOut()
     {
@@ -164,10 +197,14 @@ internal static partial class Program
                 target = vec4(x, amount_here.yzw);
             }
             """;
-        var text = ShaderOf(Text).AsFunctions("one_", (call, picture) => $"{call}_of_{picture.Name}(");
-        foreach (var expected in (string[])["const float one_middle = 0.5;", "float one_curve(float one_x) { return one_x * one_middle * one_amount; }", "void one_vertex() { VERTEX.x += one_curve(1.0); }", "void one_fragment() {",
-            "vec4 one_amount_here = sample_of_noise(, UV * one_amount);", "target = vec4(one_x, one_amount_here.yzw);"])
-            Check(text.Contains(expected, StringComparison.Ordinal), $"a file as functions has `{expected}` ({text})");
+        string Stage(string stage) => ShaderOf(Text).AsFunctions(stage, "one_", (call, picture) => $"{call}_of_{picture.Name}(");
+        var (text, moving) = (Stage("fragment"), Stage("vertex"));
+        string[] beside = ["const float one_middle = 0.5;", "float one_curve(float one_x) { return one_x * one_middle * one_amount; }"];
+        foreach (var expected in (string[])[.. beside, "void one_fragment() {", "vec4 one_amount_here = sample_of_noise(, UV * one_amount);", "target = vec4(one_x, one_amount_here.yzw);"])
+            Check(text.Contains(expected, StringComparison.Ordinal), $"a stage of a file as functions has `{expected}` ({text})");
+        foreach (var expected in (string[])[.. beside, "void one_vertex() { VERTEX.x += one_curve(1.0); }"])
+            Check(moving.Contains(expected, StringComparison.Ordinal), $"and the other has `{expected}` ({moving})");
+        Check(!text.Contains("one_vertex", StringComparison.Ordinal) && !moving.Contains("one_fragment", StringComparison.Ordinal), "neither has the other one's");
         Check(!text.Contains("uniform", StringComparison.Ordinal) && !text.Contains("texture2d", StringComparison.Ordinal) && !text.Contains("[[", StringComparison.Ordinal), "and not its values, its pictures or its hints");
     }
 }

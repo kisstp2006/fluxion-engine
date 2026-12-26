@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The corners of meshes moved by one custom surface shader (move-vertices-body.fxs), its pictures from the table.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+#include "lighting.fxs"
+#include "pictures-table.fxs"
+#include "move-vertices-body.fxs"

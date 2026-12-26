@@ -121,7 +121,12 @@ public sealed partial class SceneRenderer3D
         }
         var waits = MakesNow;
         // The materials are the first renderer's, and so is what runs their shaders.
-        if (_owner is null) _custom.Make(Materials.SolidShaders, waits, improves: !Repeatable);
+        if (_owner is null)
+        {
+            _custom.Make(Materials.SolidShaders, waits, improves: !Repeatable);
+            _movers.Make(Materials.Movers, waits, improves: !Repeatable);
+            _cutOuts.Make(Materials.Cutters, HasToon, waits, improves: !Repeatable, shader => _custom.Ready.Contains(shader.Number));
+        }
         if (_litNext is null)
         {
             var features = _lit.Features | (Materials.Features & MaterialFeatures.Compiled);
@@ -131,9 +136,16 @@ public sealed partial class SceneRenderer3D
         }
         if (_litNext is { } next && (waits || next.IsReady)) FinishShading(next);
         if (_owner is not null) return;
-        Materials.RunWith(_custom.Ready, _lit.Surfaces);
+        Materials.RunWith(_custom.Ready, _lit.Surfaces, _movers.Ready, _cutOuts);
         if (_custom.Count > Materials.SolidShaders.Count) _custom.LetGoUnless(Materials.RunsOnSolids);
+        if (_movers.Count > Materials.Movers.Count) _movers.LetGoUnless(Materials.RunsOnCorners);
     }
+
+    /// <summary>Whether every custom surface shader that has a pass of its own can be run.</summary>
+    private bool CustomShadersRun => _custom.CanRun(Materials.SolidShaders) && _movers.CanRun(Materials.Movers) && _cutOuts.HasSettled(Materials.Cutters);
+    private bool CustomShadersImprove => _custom.Improves || _movers.Improves || _cutOuts.Improves;
+
+    private bool HasToon => (Materials.Features & MaterialFeatures.Toon) != 0;
 
     /// <summary>Whether what the frame asks for is waited for, and not made beside the frames: before the first there is nothing to hold up.</summary>
     private bool MakesNow => Repeatable || _frame <= 1 && !NeverWaits;
@@ -149,8 +161,29 @@ public sealed partial class SceneRenderer3D
         Path == GeometryPath3D.Compute ? CustomAttributes : [], ShaderLibrary3D.AllFeatures, surfaces: surfaces, second: CustomSurfaces3D.LayerFormat, third: CustomSurfaces3D.LayerFormat,
         optimization: optimization);
 
+    /// <summary>The passes with holes, with the custom surface shaders that cut them.</summary>
+    private ShaderLibrary3D.Variant CutOutVariant(CutOutPass3D pass, string surfaces) => CutOutVariant(Path, pass, surfaces);
+
+    private ShaderLibrary3D.Variant CutOutVariant(GeometryPath3D path, CutOutPass3D pass, string surfaces) => pass switch
+    {
+        CutOutPass3D.Prepass => new(MaskedPrepassNameOf(path, Materials.Bindless), Surfaces: surfaces),
+        CutOutPass3D.Shadow => ShadowRenderer3D.MaskedVariant(path, Materials.Bindless, surfaces),
+        CutOutPass3D.Outline => ToonRenderer3D.OutlinePrepassOf(Materials.Bindless, surfaces),
+        _ => ToonRenderer3D.OwnShadowOf(Materials.Bindless, surfaces),
+    };
+
+    private PipelineSetup CutOutSetup(CutOutPass3D pass, string surfaces, HlslOptimization optimization) => pass switch
+    {
+        CutOutPass3D.Prepass => RasterSetup(MaskedPrepassName, PrepassFormat, Prepass, default, Path == GeometryPath3D.Compute ? MaskedAttributes : [], ShaderLibrary3D.AllFeatures, surfaces: surfaces, optimization: optimization),
+        CutOutPass3D.Shadow => ShadowRenderer3D.MaskedSetup(_shaders, Path, Materials.Bindless, surfaces, optimization),
+        CutOutPass3D.Outline => _toon.OutlinePrepassSetup(CutOutVariant(pass, surfaces), optimization, PrepassFormat, DepthFormat),
+        _ => _toon.OwnShadowSetup(CutOutVariant(pass, surfaces), optimization),
+    };
+
     private IEnumerable<ShaderLibrary3D.Variant> CustomShaders(GeometryPath3D path) =>
-        Materials.SolidShaders.Select(shader => CustomSurfaces3D.VariantOf(CustomNameOf(path, Materials.Bindless), shader));
+        Materials.SolidShaders.Select(shader => new ShaderLibrary3D.Variant(CustomNameOf(path, Materials.Bindless), Surfaces: ShaderLibrary3D.Surfaces([shader])))
+            .Concat(Materials.Movers.Select(_movers.VariantOf))
+            .Concat(CutOuts3D.PassesWith(HasToon).Where(_ => Materials.Cutters.Count > 0).Select(pass => CutOutVariant(path, pass, ShaderLibrary3D.Surfaces(Materials.Cutters))));
 
     /// <summary>The lit passes' shaders for <paramref name="features"/> being compiled, or compiled already.</summary>
     private ShaderLibrary3D.Optimised CompileShading(MaterialFeatures features) =>
@@ -220,7 +253,7 @@ public sealed partial class SceneRenderer3D
     private static ShaderLibrary3D.Variant[] FindPassShaders((bool Bindless, bool RayQueries, GeometryPath3D Path) kind)
     {
         var (bindless, rayQueries, path) = kind;
-        string[] others = [ShadeNameOf(path, bindless), CustomNameOf(path, bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, bindless).Select(shader => shader.Name),
+        string[] others = [ShadeNameOf(path, bindless), CustomNameOf(path, bindless), MovingNameOf(bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, bindless).Select(shader => shader.Name),
             .. LightmapBaker3D.Shaders(bindless), .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
         return [.. ShaderLibrary3D.Whole(bindless, path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))];
     }
@@ -241,10 +274,16 @@ public sealed partial class SceneRenderer3D
     /// <summary>The shaders the opaque surfaces and those drawn after them are shaded by.</summary>
     private string TransparentName => TransparentNameOf(Materials.Bindless);
     private string ShadeName => ShadeNameOf(Path, Materials.Bindless);
+    private string MaskedPrepassName => MaskedPrepassNameOf(Path, Materials.Bindless);
     private static string TransparentNameOf(bool bindless) => bindless ? "transparent" : "transparent-array";
     private static string ShadeNameOf(GeometryPath3D path, bool bindless) => path != GeometryPath3D.Compute ? "mesh-shade" : bindless ? "shade" : "shade-array";
     private static string CustomNameOf(GeometryPath3D path, bool bindless) =>
         path != GeometryPath3D.Compute ? "mesh-custom-surface" : bindless ? "custom-surface" : "custom-surface-array";
+
+    private static string MaskedPrepassNameOf(GeometryPath3D path, bool bindless) =>
+        path != GeometryPath3D.Compute ? "mesh-prepass-masked" : bindless ? "prepass-masked" : "prepass-masked-array";
+
+    private static string MovingNameOf(bool bindless) => bindless ? "move-vertices" : "move-vertices-array";
 
     private const uint NoExtensions = (uint)MaterialFeatures.None, OpenBase = (uint)MaterialFeatures.OpenPbr;
 }

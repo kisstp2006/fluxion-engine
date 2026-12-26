@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The mesh path's prepass of alpha-tested surfaces, leaving out the pixels whose alpha, read where the material's
-// texture transform puts it, is under their material's cutoff: their pictures from the table.
+// The mesh path's prepass of alpha-tested surfaces, as mesh-prepass.fxs draws solid ones, leaving out the pixels in their holes (holes.fxs):
+// their pictures from the table.
 #include "types.fxs"
 #include "view.fxs"
 #include "pass.fxs"
 #include "placing.fxs"
 #include "culling.fxs"
 #include "look.fxs"
+#include "lighting.fxs"
 #include "mesh-geometry.fxs"
 
 #include "pictures-table.fxs"
-#include "cut-out.fxs"
+#include "holes.fxs"
 
 fragment {
-    uint drawn_material = uint(material);
-    if (cut_out(drawn_material, uv)) {
+    bool back_face = mirrored != 0 ? front_facing : !front_facing;
+    if (has_hole(uint(material), uv, surface_place, normal, back_face)) {
         discard;
     }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
-    bool back_face = mirrored != 0 ? front_facing : !front_facing;
     target = vec4(folded(back_face ? -normalize(normal) : normalize(normal)), motion);
 }

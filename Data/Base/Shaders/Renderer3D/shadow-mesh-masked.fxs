@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The mesh path's shadow casters of alpha-tested surfaces, leaving out the pixels whose alpha, read where the
-// material's texture transform puts it, is under their material's cutoff: their pictures from the table.
+// The mesh path's shadow casters of alpha-tested surfaces, leaving out the pixels in their holes (holes.fxs): their pictures from the table.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
 #include "look.fxs"
+#include "lighting.fxs"
 #include "shadow-types.fxs"
 #include "shadow-mesh-geometry.fxs"
 
 #include "pictures-table.fxs"
-#include "cut-out.fxs"
+#include "holes.fxs"
 
 fragment {
-    uint chosen_material = uint(material);
-    if (cut_out(chosen_material, uv)) {
+    if (has_hole(uint(material), uv, surface_place, flat_normal(surface_place), false)) {
         discard;
     }
 }

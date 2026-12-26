@@ -30,12 +30,15 @@ public sealed class Shader2D : FlatShader
         Stages =
         [
             new(FragmentStage, "sprite_drawn", "it writes the pixel's colour into `target`", IsNeeded: true),
-            new(VertexStage, "sprite_moved", "it moves the corners of each sprite, letter or tile: it changes VERTEX"),
+            new(VertexStage, "sprite_moved", "it moves the corners of each sprite, letter or tile: it changes VERTEX", Refused: new Dictionary<string, string>
+            {
+                ["sample"] = "a vertex stage reads its pictures with `sample_level(picture, place, 0.0)`: a corner has no size on the screen to choose by",
+            }),
         ],
         Words =
         [
             .. Words,
-            new("VERTEX", ShaderWordUse.Writes, "vec2", "In the vertex stage: where the corner is from the thing's own top left, in world units across and down the thing, turned as that is."),
+            new("VERTEX", ShaderWordUse.Writes, "vec2", "Where the corner is from the thing's own top left, in world units across and down the thing, turned as that is.", VertexStage),
             new("WORLD_POSITION", ShaderWordUse.Reads, "vec2", "Where in the world the pixel or the corner is."),
         ],
         Renamed = new Dictionary<string, string> { [TargetWord] = "sprite_target" },

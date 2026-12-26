@@ -74,6 +74,14 @@ internal struct GpuSkinJob
     public uint SourceBase, TargetBase, VertexCount, SkinBase, BoneBase, MorphBase, WeightBase, Flags;
 }
 
+/// <summary>So many vertices of a mesh that a custom surface shader moves in a frame.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMoveJob
+{
+    public uint SourceBase, TargetBase, PreviousBase, VertexCount, Material, Instance;
+    public float Strength, Reach;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuSkinVertex
 {
@@ -111,8 +119,8 @@ internal struct GpuBone
 internal struct GpuBoundsJob
 {
     public uint BoundsBase, FirstMeshlet, MeshletCount, BoneBase;
-    public float MorphWeight;
-    private readonly uint _unusedX, _unusedY, _unusedZ;
+    public float MorphWeight, Reach;
+    private readonly uint _unusedY, _unusedZ;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -180,8 +188,10 @@ internal enum InstanceFlags : uint
     /// <summary>It is not where it was last frame.</summary>
     Moves = 256,
     FrontHidden = 512,
+    /// <summary>A custom surface shader moves its corners.</summary>
+    Waves = 1024,
     /// <summary>What the compute path writes full corners for: where they were, and where they are on the lightmap.</summary>
-    FullCorners = Bent | Lightmapped | Moves,
+    FullCorners = Bent | Waves | Lightmapped | Moves,
 }
 
 /// <summary>The counters' places, as types.fxs names them.</summary>
@@ -205,7 +215,7 @@ internal static class ArgumentSlot
 
 internal static class GpuConstants
 {
-    public const uint NoMaterial = uint.MaxValue, NoMorphs = uint.MaxValue, NoSkin = uint.MaxValue;
+    public const uint NoMaterial = uint.MaxValue, NoMorphs = uint.MaxValue, NoSkin = uint.MaxValue, NoPrevious = uint.MaxValue;
     public const uint MeshletNoCone = 1u << 16, MeshletBackDrawn = 1u << 17, MeshletFrontHidden = 1u << 20;
     /// <summary>A streamed mesh's meshlet whose page is not on the GPU, and one whose finer meshlets' page is not.</summary>
     public const uint MeshletAway = 1u << 18, MeshletFinerAway = 1u << 19;

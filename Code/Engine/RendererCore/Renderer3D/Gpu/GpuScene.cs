@@ -13,7 +13,8 @@ namespace Fluxion.Renderer3D;
 /// <summary>The world's mesh instances as the GPU keeps them, one after another: gathered from the entities with a
 /// <see cref="Transform3D"/> and a <see cref="MeshInstance3D"/>, and written again only where something changed.
 /// An instance keeps its slot for as long as it is drawn, and the slot of one that went is given to another. Bent instances get two copies of their vertices in the pool,
-/// the frame's and the last, their bones, their morph weights and their meshlets' bounds.</summary>
+/// the frame's and the last, their bones, their morph weights and their meshlets' bounds. Those whose corners a custom surface shader moves are drawn from
+/// copies of theirs too (<see cref="MovedCorners3D"/>).</summary>
 internal sealed class GpuScene : IDisposable
 {
     private const int FirstInstances = 1024, NoMesh = -1;
@@ -49,7 +50,14 @@ internal sealed class GpuScene : IDisposable
         public int Revision;
         public int BoneBase, WeightBase, BoundsBase, RegionA, RegionB;
         public bool UsingB;
-        public long BentFrame;
+        /// <summary>The frame its shape was last another in: it was bent, or a shader moved its corners.</summary>
+        public long ReshapedFrame;
+        /// <summary>How shaders move its corners, where they do; what it was last bent for; and the vertices of it moved where it is not bent.</summary>
+        public CornerMovement? Movement;
+        public MovedCorners3D.Cause BentFor;
+        public MovedCorners3D.Copy? Moved;
+        /// <summary>Where it is among those whose corners are moved without being bent, plus one; nought where it is not.</summary>
+        public int WavesAt;
         /// <summary>The revision of the lightmap's places it was last written with.</summary>
         public int LightmapRevision;
     }
@@ -94,6 +102,8 @@ internal sealed class GpuScene : IDisposable
     private readonly List<int> _givenUp = [];
     private readonly List<int> _movedLast = [], _movedNow = [];
     private readonly List<int> _bent = [];
+    /// <summary>The slots whose corners shaders move without their being bent.</summary>
+    private readonly List<int> _waves = [];
     // One bit per slot. Visit transparent instances in slot order without reading every transform.
     private ulong[] _after = [];
     // One bit per slot whose mesh has toon surfaces.
@@ -113,7 +123,16 @@ internal sealed class GpuScene : IDisposable
         SkinJobs = new(device, "3D skin jobs", 1, copy: copy);
         BoundsJobs = new(device, "3D bounds jobs", 1, copy: copy);
         Bounds = new(device, "3D bent bounds", 1, copy: copy);
+        Corners = new(device, pool, materials, Bounds, copy);
     }
+
+    /// <summary>What custom surface shaders move.</summary>
+    public MovedCorners3D Corners { get; }
+
+    /// <summary>How far from <see cref="Eye"/> a thing is still moved whose shader asks where it is, in metres; nought for any distance.</summary>
+    internal float MovementDistance { get; set; }
+    /// <summary>Where the world was last seen from.</summary>
+    internal Vector3 Eye { get; set; }
 
     public GpuList<GpuInstance> Instances { get; }
     public GpuList<GpuBone> Bones { get; }
@@ -158,7 +177,7 @@ internal sealed class GpuScene : IDisposable
     /// <summary>The slots whose instance was shown, hidden, given another material or shadow this frame without moving.</summary>
     internal List<int> RestyledThisFrame { get; } = [];
     internal List<int> BentSlots => _bent;
-    /// <summary>Lists the slots whose instance moved, came or was bent after the frame <paramref name="since"/>, and those
+    /// <summary>Lists the slots whose instance moved, came or took another shape after the frame <paramref name="since"/>, and those
     /// restyled where they stand: for what follows the scene without drawing every frame of it.</summary>
     internal void ChangedSince(long since, List<int> moved, List<int> restyled)
     {
@@ -168,7 +187,9 @@ internal sealed class GpuScene : IDisposable
         {
             moved.AddRange(MovedThisFrame);
             foreach (var slot in _bent)
-                if (_slots[slot].BentFrame == _frame) moved.Add(slot);
+                if (_slots[slot].ReshapedFrame == _frame) moved.Add(slot);
+            foreach (var slot in _waves)
+                if (_slots[slot].ReshapedFrame == _frame) moved.Add(slot);
             restyled.AddRange(RestyledThisFrame);
             return;
         }
@@ -179,14 +200,14 @@ internal sealed class GpuScene : IDisposable
         }
     }
 
-    /// <summary>The last frame a slot's instance moved, came or was bent.</summary>
-    internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].BentFrame);
+    /// <summary>The last frame a slot's instance moved, came or took another shape.</summary>
+    internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].ReshapedFrame);
     internal EntityId EntityAt(int slot) => _slots[slot].Entity;
     internal Matrix4x4 WorldAt(int slot) => _slots[slot].World;
     /// <summary>The mesh a slot draws; null while it has none.</summary>
     internal Mesh3D? MeshOf(int slot) => _slots[slot].Mesh < 0 ? null : _pool.Entries[_slots[slot].Mesh]!.Mesh;
-    /// <summary>Whether anything of it is another than last frame: an instance came, went, moved, was bent or looks otherwise.</summary>
-    internal bool ChangedThisFrame => Written > 0 || RestyledThisFrame.Count > 0 || BendsThisFrame;
+    /// <summary>Whether anything of it is another than last frame: an instance came, went, moved, took another shape or looks otherwise.</summary>
+    internal bool ChangedThisFrame => Written > 0 || RestyledThisFrame.Count > 0 || BendsThisFrame || Corners.ChangedThisFrame;
     /// <summary>Whether an instance was bent this frame.</summary>
     internal bool BendsThisFrame => SkinJobs.Count > 0;
     /// <summary>The place of a slot's mesh in the pool, or below nought while it has none.</summary>
@@ -194,7 +215,8 @@ internal sealed class GpuScene : IDisposable
 
     /// <summary>The frame's instances from <paramref name="world"/>, as they stand <paramref name="alpha"/> of the way
     /// through the fixed step.</summary>
-    public void Gather(GameWorld world, float alpha)
+    /// <param name="seconds">The time the shaders go by.</param>
+    public void Gather(GameWorld world, float alpha, float seconds = 0)
     {
         _frame++;
         (Written, _newVertices) = (0, 0);
@@ -202,12 +224,14 @@ internal sealed class GpuScene : IDisposable
         SkinJobs.Clear();
         BoundsJobs.Clear();
         (_maxSkinChunks, _maxBoundsChunks) = (0, 0);
+        Corners.Begin();
         var transforms = world.ModuleOrAdd<Transforms3D>();
         world.TryGetModule<Deformations3D>(out var deformations);
         if (!ReferenceEquals(world, _world)) Enter(world);
         WorkInTurns.MayPause();
         foreach (var slot in _givenUp) _free.Push(slot);
         _givenUp.Clear();
+        _materials.WriteMovers();
         FindDue(world.Entities, alpha);
         FindDueBent(deformations);
         FollowMaterials();
@@ -220,7 +244,8 @@ internal sealed class GpuScene : IDisposable
         _due.Clear();
         for (var at = _waiting.Count - 1; at >= 0; at--)
             if (!_slots[_waiting[at]].Waiting) _waiting.RemoveAt(at);
-        Bend(deformations, HasDecals(world.Entities));
+        Bend(deformations, HasDecals(world.Entities), seconds);
+        MoveCorners(seconds);
         if (_materials.CutOutsMove) RestyleMovingCutOuts();
         Settle();
     }
@@ -321,6 +346,8 @@ internal sealed class GpuScene : IDisposable
         _waiting.Clear();
         _movedLast.Clear();
         _bent.Clear();
+        _waves.Clear();
+        Corners.Clear();
         (MeshletRuns, Drawable, FullCorners) = (0, default, 0);
         Layout++;
         _world = world;
@@ -362,20 +389,22 @@ internal sealed class GpuScene : IDisposable
         FindDueCharacters();
     }
 
-    private readonly HashSet<int> _laidOut = [], _cut = [];
+    private readonly HashSet<int> _laidOut = [], _cut = [], _movedOtherwise = [];
 
     /// <summary>What is drawn with a material that is drawn otherwise since last frame is placed again, and what has its holes elsewhere casts its
     /// shadow again.</summary>
     private void FollowMaterials()
     {
-        _materials.FindChangedLayouts(_laidOut, _cut);
-        _pool.Leave(this, _materials, _laidOut);
-        if (_laidOut.Count + _cut.Count == 0) return;
+        _materials.FindChangedLayouts(_laidOut, _cut, _movedOtherwise);
+        if (_movedOtherwise.Count > 0) Corners.Forget(_movedOtherwise);
+        _pool.Leave(this, _materials, _laidOut, _movedOtherwise);
+        if (_laidOut.Count + _cut.Count + _movedOtherwise.Count == 0) return;
         for (var slot = 0; slot < Count; slot++)
         {
             if (_slots[slot].Mesh < 0) continue;
             var own = Instances[slot].Material;
             if (own != GpuConstants.NoMaterial && _laidOut.Contains((int)own)) Due(slot);
+            if (_movedOtherwise.Count > 0 && (own != GpuConstants.NoMaterial ? _movedOtherwise.Contains((int)own) : Array.Exists(_pool.Entries[_slots[slot].Mesh]!.Materials, _movedOtherwise.Contains))) Due(slot);
             if (own != GpuConstants.NoMaterial ? _cut.Contains((int)own) : Array.Exists(_pool.Entries[_slots[slot].Mesh]!.Materials, _cut.Contains)) Restyle(slot);
         }
     }
@@ -478,7 +507,7 @@ internal sealed class GpuScene : IDisposable
         }
         var drawnWith = MaterialOf(look);
         var worn = drawnWith == GpuConstants.NoMaterial ? null : _materials.At((int)drawnWith);
-        if (_pool.Find(mesh, worn) is not { } entry)
+        if (_pool.Find(mesh, _materials, worn) is not { } entry)
         {
             if (SpreadsNewMeshes && _newVertices >= NewVerticesAFrame)
             {
@@ -497,6 +526,7 @@ internal sealed class GpuScene : IDisposable
         var bent = entry.Bendable && deformations?.Find(entity) is not null;
         var moved = kept.Mesh != entry.Index || matrix != kept.World || bent != kept.Bent;
         var previous = kept.Mesh < 0 ? matrix : kept.World;
+        var movement = Corners.Of(entry, drawnWith);
         InstanceFlags styled = 0;
         if (worn is { AlphaMode: AlphaMode3D.Mask }) styled |= InstanceFlags.Masked;
         if (worn is { ShowsBack: true }) styled |= InstanceFlags.BackDrawn;
@@ -504,7 +534,7 @@ internal sealed class GpuScene : IDisposable
         var casts = (instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0) | (instance.GiMode == GiMode3D.Off ? (uint)InstanceFlags.NoGi : 0);
         if (!moved && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == drawnWith
             && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi | InstanceFlags.Masked | InstanceFlags.BackDrawn | InstanceFlags.FrontHidden)) == (casts | (uint)styled) && (gpu.Flags & CharacterMask) == character
-            && kept.LightmapRevision == _lightmapRevision) return;
+            && kept.LightmapRevision == _lightmapRevision && kept.Movement == movement) return;
         if (moved)
         {
             kept.MovedFrame = _frame;
@@ -525,16 +555,24 @@ internal sealed class GpuScene : IDisposable
         gpu.Scale = scale;
         gpu.Layers = instance.Visible ? instance.RenderLayers : 0;
         if (kept.Bent && (!bent || kept.BentMesh != entry)) StopBending(slot);
+        if (kept.Movement != movement || bent)
+        {
+            StopWaving(slot);
+            // It is bent anew for what moves it now.
+            if (kept.Movement != movement) kept.Revision = NeverBent;
+            kept.Movement = movement;
+        }
         if (bent)
         {
             if (!kept.Bent) StartBending(slot, entry);
             flags |= InstanceFlags.Bent;
-            gpu.Sphere = WorldSphere(kept.LocalSphere, matrix, scale);
+            gpu.Sphere = WorldSphere(Grown(kept.LocalSphere, movement), matrix, scale);
         }
         else
         {
-            gpu.VertexBase = gpu.PreviousVertexBase = (uint)entry.VertexBase;
-            gpu.Sphere = WorldSphere(mesh.Bounds, matrix, scale);
+            gpu.Sphere = WorldSphere(Grown(mesh.Bounds, movement), matrix, scale);
+            if (movement is not null) flags |= Wave(slot, movement);
+            else gpu.VertexBase = gpu.PreviousVertexBase = (uint)entry.VertexBase;
         }
         kept.LightmapRevision = _lightmapRevision;
         gpu.Lightmap = default;
@@ -548,6 +586,86 @@ internal sealed class GpuScene : IDisposable
         Tally(ref kept, entry, gpu.Flags);
         Instances.Changed(slot, 1);
         Written++;
+    }
+
+    private static Vector4 Grown(Vector4 sphere, CornerMovement? movement) => movement is null ? sphere : sphere with { W = sphere.W + movement.Reach };
+
+    /// <summary>Has a slot whose corners shaders move drawn from its copy, taken the first time, or from its mesh while it rests farther off than things
+    /// are moved.</summary>
+    private InstanceFlags Wave(int slot, CornerMovement movement)
+    {
+        ref var kept = ref _slots[slot];
+        ref var gpu = ref Instances[slot];
+        if (kept.WavesAt == 0)
+        {
+            _waves.Add(slot);
+            kept.WavesAt = _waves.Count;
+        }
+        if (StrengthAt(movement, gpu.Sphere) <= 0)
+        {
+            Rest(ref kept, ref gpu);
+            return 0;
+        }
+        kept.Moved ??= Corners.Take(movement, slot);
+        (gpu.VertexBase, gpu.PreviousVertexBase, gpu.BoundsBase) = ((uint)kept.Moved.Vertices, (uint)kept.Moved.Before, kept.Moved.BoundsBase);
+        return InstanceFlags.Waves;
+    }
+
+    private void Rest(ref Slot kept, ref GpuInstance gpu)
+    {
+        if (kept.Moved is not null) Corners.GiveBack(kept.Moved);
+        kept.Moved = null;
+        gpu.VertexBase = gpu.PreviousVertexBase = (uint)kept.Movement!.Entry.VertexBase;
+    }
+
+    private void StopWaving(int slot)
+    {
+        ref var kept = ref _slots[slot];
+        if (kept.Moved is not null) Corners.GiveBack(kept.Moved);
+        kept.Moved = null;
+        if (kept.WavesAt == 0) return;
+        // The last of them takes its place.
+        var last = _waves[^1];
+        _waves[kept.WavesAt - 1] = last;
+        _slots[last].WavesAt = kept.WavesAt;
+        _waves.RemoveAt(_waves.Count - 1);
+        kept.WavesAt = 0;
+    }
+
+    /// <summary>From this share of <see cref="MovementDistance"/> on things move less and less.</summary>
+    private const float FadesFrom = 0.8f;
+
+    /// <summary>How much of the way a thing's corners go. Things that share a copy all go all of it: one more of them costs nothing.</summary>
+    private float StrengthAt(CornerMovement movement, Vector4 sphere)
+    {
+        if (MovementDistance <= 0 || !movement.FollowsPlace) return 1;
+        var share = MathF.Max(Vector3.Distance(Eye, new Vector3(sphere.X, sphere.Y, sphere.Z)) - sphere.W, 0) / MovementDistance;
+        return Math.Clamp((1 - share) / (1 - FadesFrom), 0, 1);
+    }
+
+    /// <summary>Has the corners moved of what is shown and not bent.</summary>
+    private void MoveCorners(float seconds)
+    {
+        if (_waves.Count == 0) return;
+        foreach (var slot in _waves)
+        {
+            ref var kept = ref _slots[slot];
+            ref var gpu = ref Instances[slot];
+            var strength = StrengthAt(kept.Movement!, gpu.Sphere);
+            if (strength <= 0 != kept.Moved is null)
+            {
+                gpu.Flags = gpu.Flags & ~(uint)InstanceFlags.Waves | (uint)Wave(slot, kept.Movement!);
+                Tally(ref kept, kept.Counted, gpu.Flags);
+                Instances.Changed(slot, 1);
+            }
+            if (kept.Moved is not { } copy || gpu.Layers == 0) continue;
+            (copy.IsShown, copy.Strength) = (true, strength);
+            copy.HasMoved |= kept.Movement!.FollowsPlace && kept.MovedFrame == _frame;
+        }
+        Corners.Move(_frame, seconds);
+        if (!Corners.ChangedThisFrame) return;
+        foreach (var slot in _waves)
+            if (_slots[slot].Moved?.ChangedFrame == _frame) _slots[slot].ReshapedFrame = _frame;
     }
 
     private uint MaterialOf(Handle<Material> look) => look.IsNone ? GpuConstants.NoMaterial : (uint)_materials.Resolve(look).Index;
@@ -566,6 +684,8 @@ internal sealed class GpuScene : IDisposable
     {
         ref var kept = ref _slots[slot];
         Wait(slot, waiting);
+        StopWaving(slot);
+        kept.Movement = null;
         kept.Mesh = NoMesh;
         ref var gpu = ref Instances[slot];
         if (gpu.Layers != 0) Restyle(slot);
@@ -584,6 +704,7 @@ internal sealed class GpuScene : IDisposable
             if (_slots[slot].BentMesh == entry) StopBending(slot);
             if (_slots[slot].Mesh == entry.Index) Hide(slot, waiting: true);
         }
+        Corners.Forget(entry);
     }
 
     /// <summary>A bent instance's own room: two copies of its vertices, its bones, its weights and its meshlets' bounds.</summary>
@@ -610,10 +731,10 @@ internal sealed class GpuScene : IDisposable
         _bent.Remove(slot);
     }
 
-    /// <summary>The bent instances whose bones or weights were written since: their vertices bent into the other copy,
+    /// <summary>The bent instances whose bones or weights were written since, or whose corners a shader moves otherwise by now: their vertices bent into the other copy,
     /// their bounds worked out again; those that stopped, their last copy made their previous too. Hidden ones are left as
     /// they are, but where a decal may be <paramref name="stamped"/> on them as they are bent.</summary>
-    private void Bend(Deformations3D? deformations, bool stamped)
+    private void Bend(Deformations3D? deformations, bool stamped, float seconds)
     {
         foreach (var slot in _bent)
         {
@@ -622,9 +743,11 @@ internal sealed class GpuScene : IDisposable
             var entry = _pool.Entries[kept.Mesh]!;
             var deformation = deformations?.Find(kept.Entity);
             ref var gpu = ref Instances[slot];
-            if (deformation is null || deformation.Revision == kept.Revision)
+            var cause = kept.Movement is { } moving ? Corners.CauseOf(moving, seconds, strength: 1) : default;
+            var waves = cause != kept.BentFor || kept.Movement is { FollowsPlace: true } && kept.MovedFrame == _frame;
+            if (deformation is null || deformation.Revision == kept.Revision && !waves)
             {
-                if (kept.BentFrame == _frame - 1)
+                if (kept.ReshapedFrame == _frame - 1)
                 {
                     gpu.PreviousVertexBase = gpu.VertexBase;
                     Instances.Changed(slot, 1);
@@ -638,8 +761,8 @@ internal sealed class GpuScene : IDisposable
                 continue;
             }
             var first = kept.Revision == NeverBent;
-            kept.Revision = deformation.Revision;
-            kept.BentFrame = _frame;
+            (kept.Revision, kept.BentFor) = (deformation.Revision, cause);
+            kept.ReshapedFrame = _frame;
             kept.UsingB = !kept.UsingB;
             var target = kept.UsingB ? kept.RegionB : kept.RegionA;
             var other = kept.UsingB ? kept.RegionA : kept.RegionB;
@@ -666,11 +789,12 @@ internal sealed class GpuScene : IDisposable
                 WeightBase = (uint)kept.WeightBase,
             });
             _pool.Vertices.WrittenByPass(target, mesh.VertexCount);
+            if (kept.Movement is { } movement) Corners.Move(movement, target, target, slot, strength: 1);
             Bounds.WrittenByPass(kept.BoundsBase, entry.MeshletCount);
             BoundsJobs.Add(new GpuBoundsJob
             {
                 BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet)), FirstMeshlet = (uint)entry.FirstMeshlet,
-                MeshletCount = (uint)entry.MeshletCount, BoneBase = (uint)kept.BoneBase, MorphWeight = heaviest,
+                MeshletCount = (uint)entry.MeshletCount, BoneBase = (uint)kept.BoneBase, MorphWeight = heaviest, Reach = kept.Movement?.Reach ?? 0,
             });
             _maxSkinChunks = Math.Max(_maxSkinChunks, ThreadGroups.For(mesh.VertexCount, SlotsPerChunk));
             _maxBoundsChunks = Math.Max(_maxBoundsChunks, ThreadGroups.For(entry.MeshletCount, SlotsPerChunk));
@@ -679,7 +803,7 @@ internal sealed class GpuScene : IDisposable
             gpu.BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet));
             var (scale, _) = Shape(kept.World);
             kept.LocalSphere = BentSphere(entry, deformation, boneCount, heaviest);
-            gpu.Sphere = WorldSphere(kept.LocalSphere, kept.World, scale);
+            gpu.Sphere = WorldSphere(Grown(kept.LocalSphere, kept.Movement), kept.World, scale);
             Instances.Changed(slot, 1);
         }
     }
@@ -775,6 +899,7 @@ internal sealed class GpuScene : IDisposable
         remade |= SkinJobs.Upload();
         remade |= BoundsJobs.Upload();
         remade |= Bounds.Upload();
+        Corners.Upload();
         return remade;
     }
 
@@ -787,5 +912,6 @@ internal sealed class GpuScene : IDisposable
         SkinJobs.Dispose();
         BoundsJobs.Dispose();
         Bounds.Dispose();
+        Corners.Dispose();
     }
 }

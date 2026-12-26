@@ -183,7 +183,8 @@ public sealed partial class SceneRenderer3D
         WorkInTurns.MayPause();
         if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
         Scene.SpreadsNewMeshes = Mirroring;
-        Scene.Gather(world, alpha);
+        (Scene.Eye, Scene.MovementDistance) = (_camera.Eye, MovementDistance);
+        Scene.Gather(world, alpha, ClockOf(world));
         WorkInTurns.MayPause();
         _meshDecals.Gather(world, scene.Transforms, alpha);
         _characterDecals.Gather(world, scene.Transforms, alpha, Scene, Pool);
@@ -349,6 +350,7 @@ public sealed partial class SceneRenderer3D
         var (main, now) = (frame.IsMain, MakesNow || frame.Capturing is not null);
         _graph.SetEnabled(_scatterPass, main && Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, main && Scene.SkinJobs.Count > 0);
+        _graph.SetEnabled(_movePass, main && Scene.Corners.HasJobs);
         _graph.SetEnabled(_boundPass, main && Scene.BoundsJobs.Count > 0);
         _graph.SetEnabled(_meshDecalPass, _meshDecalsOn);
         if (MirrorsSeen is { } mirrors)

@@ -84,6 +84,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     private bool _borrowing, _owns;
     private readonly GeometryPath3D _path;
     private readonly MaterialTable _materials;
+    private readonly CutOuts3D _cutOuts;
     private readonly Action<CommandList> _bindView, _bindLighting;
     private readonly Pipeline _reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments;
     private readonly Pipeline _cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy;
@@ -123,13 +124,14 @@ internal sealed class ShadowRenderer3D : IDisposable
     private int _framePass, _resetPass, _hizPass, _livePass, _momentPass;
     private readonly List<int>[] _roundPasses = [new(), new()];
 
-    public ShadowRenderer3D(Device device, ShaderLibrary3D shaders, GeometryPath3D path, MaterialTable materials,
+    public ShadowRenderer3D(Device device, ShaderLibrary3D shaders, GeometryPath3D path, MaterialTable materials, CutOuts3D cutOuts,
                             Action<CommandList> bindView, Action<CommandList> bindLighting, int atlasSide, ShadowRenderer3D? lender = null)
     {
         _device = device;
         _lender = lender;
         _path = path;
         _materials = materials;
+        _cutOuts = cutOuts;
         (_bindView, _bindLighting) = (bindView, bindLighting);
         _point = device.CreateSampler(Samplers3D.Nearest);
         _compare = device.CreateSampler(new SamplerDesc
@@ -164,21 +166,19 @@ internal sealed class ShadowRenderer3D : IDisposable
         _reduce = shaders.CreateCompute("hiz-reduce");
         _frameDepthPipeline = shaders.CreateCompute("frame-depth");
         _moments = shaders.CreateCompute("shadow-moments-make");
-        var casters = new DepthState(true, true, Compare.Greater, 0, SlopeBias);
         var always = new DepthState(true, true, Compare.Always);
         if (path == GeometryPath3D.Compute)
         {
             _cullMeshlets = shaders.CreateCompute("shadow-cull-meshlets");
             _emit = shaders.CreateCompute("shadow-emit");
-            _drawSolid = Raster(shaders, "shadow-draw", casters, CasterAttributes);
-            _drawMasked = Raster(shaders, materials.Bindless ? "shadow-draw-masked" : "shadow-draw-masked-array", casters, CasterAttributes);
+            _drawSolid = Raster(shaders, "shadow-draw", Casters, CasterAttributes);
         }
         else
         {
             _sort = shaders.CreateCompute("shadow-sort");
-            _drawSolid = Raster(shaders, "shadow-mesh", casters, []);
-            _drawMasked = Raster(shaders, "shadow-mesh-masked", casters, []);
+            _drawSolid = Raster(shaders, "shadow-mesh", Casters, []);
         }
+        _drawMasked = Made(MaskedSetup(shaders, path, materials.Bindless));
         _clear = Raster(shaders, "shadow-clear", always, []);
         _copy = Raster(shaders, "shadow-copy", always, []);
         MakeOwn();
@@ -249,10 +249,28 @@ internal sealed class ShadowRenderer3D : IDisposable
     public Texture Live => _atlas.Live;
     public Texture Moments => _atlas.Moments;
 
-    private Pipeline Raster(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes)
+    private static readonly DepthState Casters = new(true, true, Compare.Greater, 0, SlopeBias);
+
+    /// <summary>What draws the alpha-tested casters, with the custom surface shaders that say where the holes of some are.</summary>
+    public static ShaderLibrary3D.Variant MaskedVariant(GeometryPath3D path, bool bindless, string? surfaces = null) =>
+        new(path != GeometryPath3D.Compute ? "shadow-mesh-masked" : bindless ? "shadow-draw-masked" : "shadow-draw-masked-array", Surfaces: surfaces, DepthOnly: true);
+
+    public static PipelineSetup MaskedSetup(ShaderLibrary3D shaders, GeometryPath3D path, bool bindless, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full) =>
+        Setup(shaders, MaskedVariant(path, bindless).Name, Casters, path == GeometryPath3D.Compute ? CasterAttributes : [], surfaces, optimization);
+
+    private Pipeline Raster(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes) => Made(Setup(shaders, name, depth, attributes));
+
+    private Pipeline Made(PipelineSetup setup)
     {
-        var (shader, _) = shaders.Create(name, depthOnly: true);
-        var pipeline = _device.CreatePipeline(new PipelineSetup
+        var pipeline = _device.CreatePipeline(setup);
+        _device.Destroy(setup.Shader);
+        return pipeline;
+    }
+
+    private static PipelineSetup Setup(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full)
+    {
+        var (shader, _) = shaders.Create(name, surfaces: surfaces, depthOnly: true, optimization: optimization);
+        return new PipelineSetup
         {
             Shader = shader,
             Attributes = attributes,
@@ -262,9 +280,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             ColorFormats = [],
             DepthFormat = Format.Depth32Float,
             Label = name,
-        });
-        _device.Destroy(shader);
-        return pipeline;
+        };
     }
 
     /// <summary>The side of an atlas with no shadow in it yet.</summary>
@@ -899,10 +915,11 @@ internal sealed class ShadowRenderer3D : IDisposable
     {
         for (var kind = SolidKind; kind <= MaskedKind; kind++)
         {
-            list.SetPipeline(kind == SolidKind ? _drawSolid : _drawMasked);
+            list.SetPipeline(kind == SolidKind ? _drawSolid : _cutOuts.For(CutOutPass3D.Shadow, _drawMasked));
             if (kind == MaskedKind)
             {
                 _bindView(list);
+                _bindLighting(list);
                 list.SetTexture(1, _materials.MaterialTexture, _point);
                 if (_materials.Bindless) list.SetBindless(_materials.Table);
                 else list.SetTexture(2, _materials.PictureArray, _materials.ArraySampler);

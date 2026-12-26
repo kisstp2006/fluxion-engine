@@ -44,7 +44,7 @@ compute(32) {
             if (job_level_chosen(meshlets[meshlet].lod_sphere, meshlets[meshlet].lod_error, meshlets[meshlet].parent_sphere, meshlets[meshlet].parent_error,
                     instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale,
                     flags, instances[instance].sphere, meshlets[meshlet].counts)) {
-                vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
+                vec4 sphere = (flags & instance_own_bounds) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
                 atomic_add(tested_count, 1u);
                 if (job_meshlet_verdict(sphere, instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
                         instances[instance].scale) == seen) {

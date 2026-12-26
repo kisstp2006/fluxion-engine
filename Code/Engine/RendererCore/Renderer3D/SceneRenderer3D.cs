@@ -183,6 +183,11 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly WorkTextures _gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _customTextures;
     /// <summary>What runs the custom surface shaders of the solid surfaces: the first renderer's, whose materials the others draw.</summary>
     private readonly CustomSurfaces3D _custom;
+    /// <summary>What moves corners by custom surface shaders.</summary>
+    private readonly ShaderRunners3D _movers;
+    /// <summary>What leaves out the holes that custom surface shaders cut.</summary>
+    private readonly CutOuts3D _cutOuts;
+    internal CutOuts3D CutOuts => _cutOuts;
     private bool _customOn;
     /// <summary>The frame's light as line art and depth of field write it in place, made beside the frames before it takes the other's place.</summary>
     private readonly WorkTextures _writableLight;
@@ -289,7 +294,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gDecalBounds, _gDecalGroups;
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2], _gHistoryToon = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
-    private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
+    private int _scatterPass, _skinPass, _movePass, _boundPass, _shadePass, _overdrawPass;
     private int _skyDrawPass;
     private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _customPass, _subsurfaceBackPass;
     private int _boundDecalsPass, _binDecalTilesPass;
@@ -435,6 +440,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _scatteredTextures = new WorkTextures(_device, () => [(ScatteredDesc(), "3D light under the surfaces")]);
         _customTextures = new WorkTextures(_device, () => [(CustomSurfaces3D.LayersDesc(_width, _height), "3D custom surfaces")]);
         _custom = owner?._custom ?? new CustomSurfaces3D(_device, _shaders, CustomNameOf(Path, Materials.Bindless), CustomSetup);
+        _movers = owner?._movers ?? new ShaderRunners3D(_device, _shaders, MovingNameOf(Materials.Bindless), shader => shader.MovingPart(),
+            (moving, optimization) => new BegunPipeline(default, null, _shaders.CreateCompute(MovingNameOf(Materials.Bindless), moving, optimization)));
+        _cutOuts = owner?._cutOuts ?? new CutOuts3D(_device, _shaders, CutOutVariant, CutOutSetup);
         _weightedTextures = new WorkTextures(_device, () => [(Attachment(LightFormat), "3D weighted light"), (Attachment(RevealFormat), "3D weighted revealage")]);
         _colourTextures = new WorkTextures(_device, () => [(ColourPyramidDesc(), "3D colour pyramid")]);
         _writableLight = new WorkTextures(_device, () => [(LightDesc(writable: true), "light")]);
@@ -467,12 +475,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             _cullMeshlets = _shaders.CreateCompute("cull-meshlets");
             _emit = _shaders.CreateCompute("emit-clusters");
             _prepass = Raster("prepass", PrepassFormat, Prepass, default, PrepassAttributes);
-            _prepassMasked = Raster(Materials.Bindless ? "prepass-masked" : "prepass-masked-array", PrepassFormat, Prepass, default, MaskedAttributes);
+            _prepassMasked = Raster(MaskedPrepassName, PrepassFormat, Prepass, default, MaskedAttributes);
         }
         else
         {
             _meshPrepass = Raster("mesh-prepass", PrepassFormat, Prepass, default, []);
-            _meshPrepassMasked = Raster("mesh-prepass-masked", PrepassFormat, Prepass, default, []);
+            _meshPrepassMasked = Raster(MaskedPrepassName, PrepassFormat, Prepass, default, []);
         }
         _litByOwner = secondEye || mirrors;
         if (_litByOwner) UseLit(owner!._lit);
@@ -486,7 +494,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
             GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
         };
-        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, QualityPreset3D.Default.ShadowAtlasSize, secondEye ? owner!._shadows : null);
+        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, _cutOuts, BindView, BindLighting, QualityPreset3D.Default.ShadowAtlasSize, secondEye ? owner!._shadows : null);
         Use(QualityPreset3D.Default);
         WorkInTurns.MayPause();
         _lens = new LensMask3D(_device, _shaders);
@@ -670,7 +678,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _billboards.Dispose();
         _views?.Dispose();
         _toon.Dispose();
-        if (_owner is null) _custom.Dispose();
+        if (_owner is null)
+        {
+            _custom.Dispose();
+            _movers.Dispose();
+            _cutOuts.Dispose();
+        }
         _lens.Dispose();
         _lensEffects.Dispose();
         foreach (var buffer in (ReadOnlySpan<GrowingBuffer>)[_items, _retests, _clusters, _corners, _clusterIndices]) buffer.Dispose();

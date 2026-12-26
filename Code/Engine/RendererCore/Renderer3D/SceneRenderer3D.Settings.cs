@@ -165,6 +165,12 @@ public sealed partial class SceneRenderer3D
         set => _characterDecals.SheetSide = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, CharacterDecals3D.LeastSide, CharacterDecals3D.MostSide));
     }
 
+    /// <summary>How far from the camera, in metres, a thing still has its corners moved by a shader that reads where it is in the world. It takes a copy
+    /// of its mesh of its own, which it gives back as it comes to rest farther off, moving less and less before; nought moves it wherever it is. Things
+    /// whose shader does not ask where they are share one copy and always move.</summary>
+    public float MovementDistance { get => _movementDistance; set => _movementDistance = MathF.Max(value, 0); }
+    private float _movementDistance;
+
     /// <summary>Whether something drawn after the opaque passes reads the shadows' moments, so that they are kept. The
     /// fog keeps them while it is worked out in its grid, whatever this says.</summary>
     public bool ShadowMomentsWanted { get; set; }

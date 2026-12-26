@@ -130,18 +130,25 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>The passes of the toon draws begun with the lit passes, with their material extensions; their pictures from the table or from an array.</summary>
     public void BeginPipelines(LitPipelines3D lit, uint features, bool bindless, Format prepassFormat, Format lightFormat, Format depthFormat)
     {
-        var suffix = Suffix(bindless);
         if (lit.Kept is not { OutlinePrepass.IsNone: false })
         {
-            lit.Begin(Raster(OutlinePrepassShader + suffix, ShaderLibrary3D.AllFeatures, false, lit.Optimization, prepassFormat, depthFormat,
-                new DepthState(true, true, Compare.Greater)), made => lit.OutlinePrepass = made);
-            lit.Begin(Raster(OwnShadowShader + suffix, ShaderLibrary3D.AllFeatures, true, lit.Optimization, Format.None, Format.Depth32Float,
-                new DepthState(true, true, Compare.Less)), made => lit.OwnShadow = made);
+            lit.Begin(OutlinePrepassSetup(OutlinePrepassOf(bindless), lit.Optimization, prepassFormat, depthFormat), made => lit.OutlinePrepass = made);
+            lit.Begin(OwnShadowSetup(OwnShadowOf(bindless), lit.Optimization), made => lit.OwnShadow = made);
         }
         if (lit.KeptOpaque is null)
-            lit.Begin(Raster(OutlineShader + suffix, features, false, lit.Optimization, lightFormat, depthFormat,
-                new DepthState(true, false, Compare.GreaterEqual)), made => lit.Outline = made);
+            lit.Begin(Raster(new(OutlineShader + Suffix(bindless), features), lit.Optimization, lightFormat, depthFormat, new DepthState(true, false, Compare.Equal)), made => lit.Outline = made);
     }
+
+    /// <summary>What draws the outlines' hulls into the depth and the characters' own shadows, with the custom surface shaders that say where the holes of some
+    /// surfaces are.</summary>
+    public static ShaderLibrary3D.Variant OutlinePrepassOf(bool bindless, string? surfaces = null) => new(OutlinePrepassShader + Suffix(bindless), Surfaces: surfaces);
+    public static ShaderLibrary3D.Variant OwnShadowOf(bool bindless, string? surfaces = null) => new(OwnShadowShader + Suffix(bindless), Surfaces: surfaces, DepthOnly: true);
+
+    public PipelineSetup OutlinePrepassSetup(ShaderLibrary3D.Variant variant, HlslOptimization optimization, Format prepassFormat, Format depthFormat) =>
+        Raster(variant, optimization, prepassFormat, depthFormat, new DepthState(true, true, Compare.Greater));
+
+    public PipelineSetup OwnShadowSetup(ShaderLibrary3D.Variant variant, HlslOptimization optimization) =>
+        Raster(variant, optimization, Format.None, Format.Depth32Float, new DepthState(true, true, Compare.Less));
 
     /// <summary>Draws with <paramref name="lit"/>'s passes from now on.</summary>
     public void UsePipelines(LitPipelines3D lit)
@@ -155,17 +162,15 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>The shaders <see cref="BeginPipelines"/> asks for, for the lit passes to compile ahead beside theirs.</summary>
     public static ShaderLibrary3D.Variant[] Shaders(uint features, bool bindless)
     {
-        var suffix = Suffix(bindless);
-        return [new(OutlinePrepassShader + suffix), new(OutlineShader + suffix, features), new(OwnShadowShader + suffix, DepthOnly: true),
-                new(LineArtShader)];
+        return [OutlinePrepassOf(bindless), new(OutlineShader + Suffix(bindless), features), OwnShadowOf(bindless), new(LineArtShader)];
     }
 
     /// <summary>The toon passes read their pictures from the table, or from an array where there is none.</summary>
     private static string Suffix(bool bindless) => bindless ? "" : "-array";
 
-    private PipelineSetup Raster(string name, uint features, bool depthOnly, HlslOptimization optimization, Format colour, Format depth, DepthState test)
+    private PipelineSetup Raster(ShaderLibrary3D.Variant variant, HlslOptimization optimization, Format colour, Format depth, DepthState test)
     {
-        var (shader, _) = _shaders.Create(name, features, depthOnly: depthOnly, optimization: optimization);
+        var (shader, _) = _shaders.Create(variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly, optimization);
         return new PipelineSetup
         {
             Shader = shader,
@@ -175,7 +180,7 @@ internal sealed class ToonRenderer3D : IDisposable
             Cull = Cull.None,
             ColorFormats = colour == Format.None ? [] : [colour],
             DepthFormat = depth,
-            Label = name,
+            Label = variant.Name,
         };
     }
 
@@ -479,7 +484,7 @@ internal sealed class ToonRenderer3D : IDisposable
     public void BindBlock(CommandList list) => list.SetUniformBuffer(UniformSlot, _blockBuffer, 0, (uint)_block.Length);
 
     /// <summary>The outlines' prepass or their shading set, for the frame's numbers to be bound after.</summary>
-    public void UseOutlines(CommandList list, bool prepass) => list.SetPipeline(prepass ? _lit!.OutlinePrepass : _lit!.Outline);
+    public void UseOutlines(CommandList list, bool prepass, CutOuts3D cutOuts) => list.SetPipeline(prepass ? cutOuts.For(CutOutPass3D.Outline, _lit!.OutlinePrepass) : _lit!.Outline);
 
     /// <summary>The outlines, their pass begun, their pipeline set and the frame's numbers and corners bound.</summary>
     public void DrawOutlines(CommandList list)
@@ -489,10 +494,10 @@ internal sealed class ToonRenderer3D : IDisposable
     }
 
     /// <summary>The own shadows' pass begun, the atlas cleared, and their pipeline set.</summary>
-    public void BeginShadows(CommandList list)
+    public void BeginShadows(CommandList list, CutOuts3D cutOuts)
     {
         list.BeginPass(new PassDesc { ColorCount = 0, Depth = new DepthAttachment { Texture = _atlas, Load = LoadOp.Clear, ClearDepth = 1 } });
-        list.SetPipeline(_lit!.OwnShadow);
+        list.SetPipeline(cutOuts.For(CutOutPass3D.OwnShadow, _lit!.OwnShadow));
     }
 
     /// <summary>The own shadows, each into its tile, the view, pictures and corners bound; the pass ended.</summary>

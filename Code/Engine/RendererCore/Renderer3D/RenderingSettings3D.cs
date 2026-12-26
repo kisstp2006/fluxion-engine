@@ -105,6 +105,10 @@ public sealed class RenderingSettings3D
     /// twice the side.</summary>
     [Range(64, 4096), Unit("px")] public int? CharacterDecalSize;
 
+    /// <summary>How far from the camera things still have their corners moved by a shader that reads where they are in the world: beyond it they rest
+    /// and take no memory of their own. Nought moves them wherever they are.</summary>
+    [Usual(0, 200), Unit("m")] public float? MovementDistance;
+
     /// <summary>Whether the renderer is made only as something first asks for <see cref="Graphics3D.Renderer"/>, for a program that
     /// seldom shows anything of 3D. A game's is made as it starts, before its first world is there to wait for it.</summary>
     public bool MadeWhenAsked;
@@ -128,6 +132,7 @@ public sealed class RenderingSettings3D
         if (TexturePerFrame is { } texturePerFrame) renderer.TexturePerFrame = texturePerFrame;
         if (LampShadowShare is { } lamps) renderer.LampShadowShare = lamps;
         if (CharacterDecalSize is { } decals) renderer.CharacterDecalSize = decals;
+        if (MovementDistance is { } moving) renderer.MovementDistance = moving;
         if (ReflectionProbeSize is { } side) renderer.ReflectionProbeSize = side;
         if (MostReflectionProbes is { } most) renderer.MostReflectionProbes = most;
         if (ProbeFacesPerFrame is { } faces) renderer.ProbeFacesPerFrame = faces;

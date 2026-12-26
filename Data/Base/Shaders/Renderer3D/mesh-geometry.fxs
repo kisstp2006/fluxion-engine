@@ -16,6 +16,8 @@ readonly buffer vec4 bounds : 6;
 buffer Cluster clusters : 7;
 
 varying vec3 normal;
+// Read where a custom surface shader says where the holes are.
+varying vec3 surface_place;
 varying vec4 now_place;
 varying vec4 before_place;
 varying vec2 uv;
@@ -66,7 +68,7 @@ task(32) {
                 instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale,
                 instances[instance].flags, instances[instance].sphere, meshlets[meshlet].counts)) {
             uint flags = instances[instance].flags;
-            vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
+            vec4 sphere = (flags & instance_own_bounds) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
             vec3 apex = vec3(meshlets[meshlet].apex_x, meshlets[meshlet].apex_y, meshlets[meshlet].apex_z);
             uint result = meshlet_verdict(sphere, meshlets[meshlet].cone, apex, meshlets[meshlet].counts,
                 instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale, flags, instances[instance].material, phase);
@@ -143,6 +145,7 @@ mesh(32) triangles(64, 124) {
             vec3(pool[before].x, pool[before].y, pool[before].z));
         vec4 on_screen = view_projection * vec4(place, 1.0);
         position[corner] = on_screen;
+        surface_place[corner] = place;
         screen_places[corner] = on_screen;
         now_place[corner] = motion_view_projection * vec4(place, 1.0);
         before_place[corner] = previous_view_projection * vec4(previous, 1.0);

@@ -100,6 +100,27 @@ public sealed partial class SceneRenderer3D
         list.Dispatch((uint)Math.Max(Scene.SkinChunks, 1), (uint)Scene.SkinJobs.Count);
     }
 
+    /// <summary>The corners that custom surface shaders move, shader by shader.</summary>
+    private void MoveCorners(CommandList list)
+    {
+        // They come and go with the shaders, so the graph does not know their buffers.
+        foreach (var batch in Scene.Corners.Batches.Values)
+            if (batch.Jobs.Count > 0) list.Barrier(batch.Jobs.Buffer, Access.Storage);
+        // No two of them write the same corner: none waits for another.
+        foreach (var (number, batch) in Scene.Corners.Batches)
+        {
+            if (batch.Jobs.Count == 0 || _movers.Of(number) is not { IsNone: false } mover) continue;
+            list.SetPipeline(mover);
+            BindView(list);
+            BindLighting(list);
+            BindPictures(list);
+            list.SetStorageBuffer(0, batch.Jobs.Buffer);
+            list.SetStorageBuffer(1, Pool.Vertices.Buffer);
+            list.SetStorageBuffer(2, Scene.Instances.Buffer);
+            list.Dispatch((uint)batch.Groups, (uint)batch.Jobs.Count);
+        }
+    }
+
     private void BoundBent(CommandList list)
     {
         list.SetPipeline(_bound);
@@ -233,10 +254,14 @@ public sealed partial class SceneRenderer3D
         list.SetViewport(new Viewport(0, 0, _width, _height));
         for (var kind = GpuConstants.SolidKind; kind <= GpuConstants.MaskedKind; kind++)
         {
-            list.SetPipeline(kind == GpuConstants.SolidKind ? _prepass : _prepassMasked);
+            list.SetPipeline(kind == GpuConstants.SolidKind ? _prepass : _cutOuts.For(CutOutPass3D.Prepass, _prepassMasked));
             BindView(list);
             BindPass(list, (int)phase);
-            if (kind == GpuConstants.MaskedKind) BindPictures(list);
+            if (kind == GpuConstants.MaskedKind)
+            {
+                BindPictures(list);
+                BindLighting(list);
+            }
             BindCorners(list);
             for (var shading = GpuConstants.ShadesPlain; shading <= GpuConstants.ShadesExtended; shading++) DrawRegion(list, phase, kind, shading);
         }
@@ -293,7 +318,7 @@ public sealed partial class SceneRenderer3D
         list.SetViewport(new Viewport(0, 0, _width, _height));
         for (var kind = GpuConstants.SolidKind; kind <= GpuConstants.MaskedKind; kind++)
         {
-            list.SetPipeline(kind == GpuConstants.SolidKind ? _meshPrepass : _meshPrepassMasked);
+            list.SetPipeline(kind == GpuConstants.SolidKind ? _meshPrepass : _cutOuts.For(CutOutPass3D.Prepass, _meshPrepassMasked));
             BindView(list);
             BindPass(list, MeshletsSlot + (int)(phase * KindCount + kind));
             BindMeshBuffers(list);
@@ -302,7 +327,11 @@ public sealed partial class SceneRenderer3D
             list.SetStorageBuffer(6, Scene.Bounds.Buffer);
             list.SetStorageBuffer(7, _clusters.Buffer);
             list.SetTexture(0, _pyramid, _point);
-            if (kind == GpuConstants.MaskedKind) BindPictures(list);
+            if (kind == GpuConstants.MaskedKind)
+            {
+                BindPictures(list);
+                BindLighting(list);
+            }
             list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Items + phase * KindCount + kind));
         }
         list.EndPass();
@@ -522,10 +551,11 @@ public sealed partial class SceneRenderer3D
             list.BeginPass(pass);
         }
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        _toon.UseOutlines(list, prepass);
+        _toon.UseOutlines(list, prepass, _cutOuts);
         BindView(list);
         BindPictures(list);
-        if (!prepass) BindLights(list);
+        if (prepass) BindLighting(list);
+        else BindLights(list);
         list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
         _toon.DrawOutlines(list);
         list.EndPass();
@@ -534,8 +564,9 @@ public sealed partial class SceneRenderer3D
     /// <summary>The toon characters' own shadows, each into its tile of the toon atlas.</summary>
     private void ToonShadows(CommandList list)
     {
-        _toon.BeginShadows(list);
+        _toon.BeginShadows(list, _cutOuts);
         BindView(list);
+        BindLighting(list);
         BindPictures(list);
         list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
         _toon.DrawShadows(list);

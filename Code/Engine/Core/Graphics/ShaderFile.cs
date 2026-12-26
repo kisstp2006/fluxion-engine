@@ -104,6 +104,26 @@ public sealed class ShaderFile
 
     public bool HasStage(string word) => _stages.ContainsKey(word);
 
+    /// <summary>Whether one of its stages has the word, itself or in what stands beside the stages, which it may call.</summary>
+    public bool Has(string stage, string word)
+    {
+        for (var index = 0; index < _tokens.Length; index++)
+        {
+            if (OtherStageFrom(index, stage) is >= 0 and var last) index = last;
+            else if (WordAt(index) == word && WordAt(index - 1) != ".") return true;
+        }
+        return false;
+    }
+
+    /// <summary>The last token of the stage that begins at a token, its hints counted, where that is another than <paramref name="stage"/>; -1 at any
+    /// other token.</summary>
+    private int OtherStageFrom(int token, string stage)
+    {
+        foreach (var (word, place) in _stages)
+            if (word != stage && (place.Word == token || IsHintMark(token) && StageOf(token) == word)) return place.Last;
+        return -1;
+    }
+
     /// <summary>What the file says of one of its stages.</summary>
     public FieldHints HintsOf(string stage) => _aboutStages.TryGetValue(stage, out var about) ? ShaderHints.Of(about, static (_, _) => { }) : FieldHints.None;
 
@@ -121,12 +141,12 @@ public sealed class ShaderFile
         return -1;
     }
 
-    /// <summary>The file as functions of another shader, where many of them stand side by side: every name it declares has
-    /// <paramref name="prefix"/> before it, its stages are functions called by that and their word, and its values and pictures are left to who
-    /// asks, the values as names that are there and the pictures by what reads them.</summary>
+    /// <summary>One stage of the file, and what stands beside the stages, as functions of another shader, where many of them stand side by side:
+    /// every name it declares has <paramref name="prefix"/> before it, the stage is a function called by that and its word, and its values and pictures
+    /// are left to who asks, the values as names that are there and the pictures by what reads them.</summary>
     /// <param name="read">What a call that reads the picture of that name becomes: the word the file calls and the name, to the text up to the place
     /// that is read.</param>
-    public string AsFunctions(string prefix, Func<string, ShaderFilePicture, string> read)
+    public string AsFunctions(string stage, string prefix, Func<string, ShaderFilePicture, string> read)
     {
         var text = new StringBuilder(Text.Length * 2);
         var copiedTo = 0;
@@ -138,6 +158,12 @@ public sealed class ShaderFile
         for (var index = 0; index < _tokens.Length; index++)
         {
             var token = _tokens[index];
+            if (OtherStageFrom(index, stage) is >= 0 and var last)
+            {
+                Put(token.Start, End(last), "");
+                index = last;
+                continue;
+            }
             if (_bound.Find(bound => bound.First == index) is { Last: > 0 } bound)
             {
                 Put(token.Start, End(bound.Last), "");
@@ -152,7 +178,7 @@ public sealed class ShaderFile
                 continue;
             }
             var word = WordAt(index);
-            if (_stages.TryGetValue(word, out var stage) && stage.Word == index)
+            if (_stages.TryGetValue(word, out var itself) && itself.Word == index)
             {
                 Put(token.Start, End(index), $"void {prefix}{word}()");
                 continue;
@@ -256,6 +282,21 @@ public sealed class ShaderFile
         }
         foreach (var stage in Kind.Stages)
             if (stage.IsNeeded && !_stages.ContainsKey(stage.Word)) _faults.Add(new ShaderFault(1, 1, $"there is no {stage.Word} stage, `{stage.Word} {{ }}`, which {Kind.What} has to have: {stage.Doc}"));
+        if (_stages.Count == 0 && _faults.Count == 0)
+            _faults.Add(new ShaderFault(1, 1, $"there is no stage: {string.Join(", or ", Kind.Stages.Select(stage => $"`{stage.Word} {{ }}`, where {stage.Doc}"))}"));
+        foreach (var (word, place) in _stages) LookInStage(Kind.Stages.First(stage => stage.Word == word), place.Open, place.Last);
+    }
+
+    /// <summary>Says what a stage has that is there in another one alone, or means nothing in it.</summary>
+    private void LookInStage(ShaderFileStage stage, int open, int last)
+    {
+        for (var index = open; index < last; index++)
+        {
+            var word = WordAt(index);
+            if (WordAt(index - 1) == ".") continue;
+            if (stage.Refused?.TryGetValue(word, out var why) == true) Say(index, $"`{word}`: {why}");
+            else if (Kind.Words.FirstOrDefault(known => known.Name == word) is { Stage: { } its } && its != stage.Word) Say(index, $"`{word}` is there in the {its} stage alone");
+        }
     }
 
     /// <summary>Takes a slot, <c>: 3</c>, out of what is compiled. Files from before the compiler gave them out have one.</summary>
@@ -343,7 +384,8 @@ public sealed class ShaderFile
     private void Take(ShaderFileStage stage, ShaderAbout about)
     {
         _aboutStages[stage.Word] = about;
-        ShaderHints.Of(about, Odd);
+        if (ShaderHints.Of(about, Odd).Get<ReachAttribute>() is null && stage.NeedsReach)
+            Say(about.Place, $"say how far the {stage.Word} stage moves a point at most, `[[reach(0.5)]] {stage.Word} {{ }}`: by that the engine knows what of it may be in sight");
     }
 
     /// <summary>The file with its stages made functions and its words called as the engine's part does.</summary>

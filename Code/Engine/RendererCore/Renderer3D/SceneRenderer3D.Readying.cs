@@ -57,7 +57,7 @@ public sealed partial class SceneRenderer3D : ISceneReadier
         if (left == 0)
         {
             RemakeShading();
-            if (_litNext is not null || !_custom.CanRun(Materials.SolidShaders)) left = 1;
+            if (_litNext is not null || !CustomShadersRun) left = 1;
         }
         // Their distance fields are begun too: the light from everywhere finds them as they come, and goes on without them.
         if (_gi is { Active: true }) _gi.Fields.Ready(Pool, Materials, until);
@@ -107,7 +107,7 @@ public sealed partial class SceneRenderer3D : ISceneReadier
     private bool ShadingIsReady()
     {
         RemakeShading();
-        return _litNext is null && ShadesAsAsked && _custom.CanRun(Materials.SolidShaders) && (Materials.Features & MaterialFeatures.Compiled & ~_lit.Features) == 0;
+        return _litNext is null && ShadesAsAsked && CustomShadersRun && (Materials.Features & MaterialFeatures.Compiled & ~_lit.Features) == 0;
     }
 
     /// <summary>Compiles, beside the frames of <paramref name="graphics"/>, what a renderer made there waits for: a program whose

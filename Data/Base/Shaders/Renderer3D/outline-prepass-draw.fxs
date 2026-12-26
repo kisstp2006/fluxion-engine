@@ -4,16 +4,21 @@
 // past the surface's edge and line art and temporal antialiasing take it as they take the surfaces. Its shading is
 // outline-draw.fxs's. Included after the picture functions.
 #include "toon-draw.fxs"
+#include "lighting.fxs"
+#include "holes.fxs"
 
 varying vec3 normal;
 varying vec4 now_place;
 varying vec4 before_place;
+varying vec3 surface_place;
 varying vec2 uv;
 
 vertex {
     vec3 world_place = placed(draw_world_x, draw_world_y, draw_world_z, place);
     vec3 way = outline_way(outline_word, normal_word, draw_world_x, draw_world_y, draw_world_z);
     position = outline_position(view_projection, world_place, way, picture_place, draw_material);
+    // The hull has its holes where the surface under it has them.
+    surface_place = world_place;
     now_place = outline_position(motion_view_projection, world_place, way, picture_place, draw_material);
     vec3 before = placed(draw_previous_x, draw_previous_y, draw_previous_z, previous_place);
     vec3 before_way = outline_way(previous_outline_word, normal_word, draw_previous_x, draw_previous_y, draw_previous_z);
@@ -24,7 +29,7 @@ vertex {
 
 fragment {
     bool back_face = (draw_flags & toon_draw_mirrored) != 0u ? front_facing : !front_facing;
-    if (!back_face || cut_out(draw_material, uv)) {
+    if (!back_face || has_hole(draw_material, uv, surface_place, normal, false)) {
         discard;
     }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);

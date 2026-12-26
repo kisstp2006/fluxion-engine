@@ -150,11 +150,11 @@ uint meshlet_test(vec4 sphere, vec3 apex, vec3 axis, float cutoff, uint sides, u
     return result;
 }
 
-// A meshlet of an instance, as the buffers hold them: its sphere (from its bones when bent, in the mesh's space),
+// A meshlet of an instance, as the buffers hold them: its sphere (its own where it bends or is moved, in the mesh's space),
 // its cone and apex, and the instance's rows, scale, flags and the material it wears. What both drawing paths ask of each meshlet.
 uint meshlet_verdict(vec4 sphere, vec4 cone, vec3 apex, uint counts, vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, uint worn, uint test_phase) {
     vec4 world_sphere = vec4(placed(row_x, row_y, row_z, sphere.xyz), sphere.w * scale);
-    bool cone_holds = (counts & meshlet_no_cone) == 0u && (flags & instance_bent) == 0u && (flags & instance_even_scale) != 0u;
+    bool cone_holds = (counts & meshlet_no_cone) == 0u && (flags & instance_own_bounds) == 0u && (flags & instance_even_scale) != 0u;
     vec3 world_apex = placed(row_x, row_y, row_z, apex);
     vec3 world_axis = normalize(turned(row_x, row_y, row_z, cone.xyz));
     return meshlet_test(world_sphere, world_apex, world_axis, cone.w, cone_holds ? sides_drawn(counts, flags, worn) : either_side, test_phase);

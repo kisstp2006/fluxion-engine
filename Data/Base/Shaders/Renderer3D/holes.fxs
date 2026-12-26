@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Whether an alpha-tested surface has a hole at a pixel, for the passes that write its depth: as its material says (cut-out.fxs), or
+// where its custom surface shader writes ALPHA, by what that leaves. Renderer3D's CutOuts3D compiles these passes with the shaders that
+// do in custom-surfaces.fxs's place; without any they have none of that code. What is drawn after finds its place by the depth they
+// left. Included after types.fxs, view.fxs, placing.fxs, look.fxs, lighting.fxs and the pictures' functions.
+#include "custom-surface-values.fxs"
+
+bool has_hole(uint material, vec2 picture_place, vec3 here, vec3 smooth_normal, bool back_face) {
+    bool hole = cut_out(material, picture_place);
+    float cutoff = material_details(material).z;
+    if (custom_shaders != 0u && cutoff < 0.0) {
+        run_custom_surface(here, smooth_normal, picture_place, material, back_face);
+        hole = ALPHA < -cutoff;
+    }
+    return hole;
+}
+
+// The way a triangle faces that is drawn there, toward who sees it: for a pass whose corners bring no normal.
+vec3 flat_normal(vec3 here) {
+    return normalize(cross(ddy(here), ddx(here)));
+}

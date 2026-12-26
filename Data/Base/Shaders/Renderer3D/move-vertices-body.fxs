@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Moves the corners of meshes as the vertex stage of one custom surface shader says, into copies of theirs in the pool, before
+// anything reads them: so a thing's depth, shadow, outline, motion and light are all of the same shape. A row of groups for
+// each job, a group for each 64 of its vertices. What the bones bent already is moved where it is. Included after the
+// pictures' functions.
+#include "numbers.fxs"
+#include "animated-place.fxs"
+#include "surface.fxs"
+#include "surface-pictures.fxs"
+#include "custom-vertex.fxs"
+
+readonly buffer MoveJob jobs : 0;
+buffer Vertex pool : 1;
+readonly buffer Instance instances : 2;
+
+const uint group_size = 64u;
+
+compute(64) {
+    uint job = group_id.y;
+    uint mesh_vertex = group_id.x * group_size + local_index;
+    if (mesh_vertex < jobs[job].vertex_count) {
+        uint source = jobs[job].source_base + mesh_vertex;
+        uint target_at = jobs[job].target_base + mesh_vertex;
+        uint previous_base = jobs[job].previous_base;
+        if (previous_base != no_previous) {
+            // Where it was the frame before, for its motion.
+            pool[previous_base + mesh_vertex].x = pool[target_at].x;
+            pool[previous_base + mesh_vertex].y = pool[target_at].y;
+            pool[previous_base + mesh_vertex].z = pool[target_at].z;
+            pool[previous_base + mesh_vertex].outline = pool[target_at].outline;
+        }
+        vec3 place = vec3(pool[source].x, pool[source].y, pool[source].z);
+        vec3 normal = unfolded(pool[source].normal);
+        uint tangent = pool[source].tangent;
+        uint outline_word = pool[source].outline;
+        uint lightmap = pool[source].lightmap;
+        vec2 picture_place = vec2(pool[source].u, pool[source].v);
+        uint instance = jobs[job].instance;
+        uint material = jobs[job].material;
+        VERTEX = place;
+        NORMAL = normal;
+        UV = material_uv(material, animated_place(material, picture_place));
+        COLOR = vec4(1.0);
+        WORLD_POSITION = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, place);
+        TIME = clock.x;
+        custom_material = material;
+        custom_vertex();
+        // No farther than the shader said: by that it was decided what of the thing may be in sight.
+        vec3 moved = VERTEX - place;
+        float reach = jobs[job].reach;
+        moved = moved * min(1.0, reach / max(length(moved), least_length)) * jobs[job].strength;
+        vec3 turn = (NORMAL - normal) * jobs[job].strength;
+        pool[target_at].x = place.x + moved.x;
+        pool[target_at].y = place.y + moved.y;
+        pool[target_at].z = place.z + moved.z;
+        pool[target_at].normal = packed_normal(normalize(normal + turn));
+        pool[target_at].tangent = tangent;
+        pool[target_at].u = picture_place.x;
+        pool[target_at].v = picture_place.y;
+        pool[target_at].outline = outline_word != 0u ? packed_normal(normalize(unfolded(outline_word) + turn)) : 0u;
+        pool[target_at].lightmap = lightmap;
+    }
+}

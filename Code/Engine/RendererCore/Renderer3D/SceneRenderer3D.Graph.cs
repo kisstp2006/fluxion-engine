@@ -386,6 +386,8 @@ public sealed partial class SceneRenderer3D
         _scatterPass = graph.AddPass("changed instances", Scatter).Binds(_gChanged).Binds(_gTargets).Writes(_gInstances).Index;
         _skinPass = graph.AddPass("bend", Bend, GraphQueue.AsyncCompute)
             .Binds(_gSkinJobs).Binds(_gSkinVertices).Binds(_gBones).Binds(_gMorphRanges).Binds(_gMorphDeltas).Binds(_gWeights).Writes(_gPool).Index;
+        // On the queue that draws, as it reads the materials' pictures.
+        _movePass = graph.AddPass("move corners", MoveCorners).Binds(_gInstances).Writes(_gPool).Index;
         _boundPass = graph.AddPass("bound bent meshlets", BoundBent, GraphQueue.AsyncCompute)
             .Binds(_gBoundsJobs).Binds(_gMeshlets).Binds(_gMeshletSkins).Binds(_gMeshletBones).Binds(_gBones).Writes(_gBounds).Index;
         for (var phase = GpuConstants.FirstPhase; phase <= GpuConstants.SecondPhase; phase++)
