@@ -205,11 +205,14 @@ public static class SettingsValues
         return there;
     }
 
-    /// <summary><c>"#rrggbb"</c> or <c>"#rrggbbaa"</c>.</summary>
+    /// <summary><c>"#rrggbb"</c> or <c>"#rrggbbaa"</c>, or its numbers as <c>[r, g, b, a]</c>, of which each may be more than one.</summary>
     public static bool TryRead(JsonElement value, out Color read)
     {
         read = default;
-        return value.ValueKind == JsonValueKind.String && Color.TryParse(value.GetString(), out read);
+        if (value.ValueKind == JsonValueKind.String) return Color.TryParse(value.GetString(), out read);
+        var there = TryRead(value, out Vector4 parts);
+        read = new Color(parts.X, parts.Y, parts.Z, parts.W);
+        return there;
     }
 
     /// <summary><c>"uid://…"</c>, or an empty text for none.</summary>
@@ -281,7 +284,13 @@ public static class SettingsValues
 
     public static void WriteOne(Utf8JsonWriter writer, Vector4 value) => WriteNumbers(writer, [value.X, value.Y, value.Z, value.W]);
 
-    public static void WriteOne(Utf8JsonWriter writer, Color value) => writer.WriteStringValue(value.ToHex());
+    /// <summary>As <c>"#rrggbb"</c> where that says all of it, else as its numbers.</summary>
+    public static void WriteOne(Utf8JsonWriter writer, Color value)
+    {
+        var hex = value.ToHex();
+        if (Color.TryParse(hex, out var said) && said == value) writer.WriteStringValue(hex);
+        else WriteNumbers(writer, [value.R, value.G, value.B, value.A]);
+    }
 
     public static void WriteOne(Utf8JsonWriter writer, AssetId value) => writer.WriteStringValue(value.IsNone ? "" : value.ToString());
 

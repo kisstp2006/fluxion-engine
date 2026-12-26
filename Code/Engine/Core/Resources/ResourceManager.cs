@@ -194,6 +194,17 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             if (store.At(slot).Resource is { } resource) yield return resource;
     }
 
+    /// <summary>Whether a resource of the type that is here is one that <paramref name="which"/> says yes to: takes no memory, for what asks each
+    /// frame.</summary>
+    public bool HoldsAny<T>(Func<T, bool> which) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(which);
+        if (StoreOrNull<T>() is not { } store) return false;
+        for (var slot = 0; slot < store.Slots; slot++)
+            if (store.At(slot).Resource is { } resource && which(resource)) return true;
+        return false;
+    }
+
     /// <summary>The resources here that are one of <paramref name="files"/>, by their keys, or a part of one.</summary>
     internal IEnumerable<T> LoadedFrom<T>(HashSet<string> files) where T : class
     {

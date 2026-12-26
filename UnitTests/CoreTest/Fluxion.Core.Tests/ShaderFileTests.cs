@@ -107,6 +107,8 @@ internal static partial class Program
             { Name: "bumps", Reading: ShaderPictureReading.Normal, StandIn: ShaderPictureStandIn.FlatNormal }] && scratches.Hints.Get<DisplayNameAttribute>()?.DisplayName == "Scratches",
             $"a shader's file has pictures of its own, and says what it reads of them ({FaultsOf(file)})");
         Check(file.Has("SCREEN") && !file.Has("VERTEX"), "a shader's file tells what it reads of the engine's");
+        var numbered = ShaderOf("uniform Look : 0 { float strength = 0.5; }\ntexture2d own : 0;\nfragment { target = sample(own, UV) * strength + sample(SCREEN, UV); }");
+        Check(ShaderCompiles(numbered) && numbered.Values.Count == 1 && numbered.Pictures.Count == 1, $"places it says for its own mean nothing beside the engine's ({FaultsOf(numbered)})");
         Check(ShaderOf("[[colour, grey]] texture2d a;\nfragment { target = sample(a, UV); }").Pictures is [{ Reading: ShaderPictureReading.Colour, StandIn: ShaderPictureStandIn.Grey }], "a picture is of colours, and grey where there is none");
         var moved = ShaderOf("[[reach(0.5)]] vertex { VERTEX.x += 1.0; }\nfragment { target = vec4(UV, 0.0, 1.0); }");
         Check(ShaderCompiles(moved) && moved.HasStage("vertex") && moved.HintsOf("vertex").Get<ReachAttribute>()?.Reach == 0.5f, $"a stage has hints too ({FaultsOf(moved)})");

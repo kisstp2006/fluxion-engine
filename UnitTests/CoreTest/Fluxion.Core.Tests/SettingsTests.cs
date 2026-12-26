@@ -3,6 +3,8 @@
 // its layers, written back with all it says that this engine does not know; and
 // a game made at one size shown in a window of another.
 using System.Numerics;
+using System.Text;
+using System.Text.Json;
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Configuration;
@@ -65,6 +67,7 @@ internal static partial class Program
                   "vectors and enums of the display");
             var rendering = application.Settings<RenderingSettings>();
             Check(rendering.Backend == Fluxion.Rhi.Backend.D3D11 && rendering.ClearColor.ToHex() == "#ff8000", "a backend by its name, a colour by its digits");
+            ColoursOfFiles();
             Check(!application.Input.Mouse.FromTouch && application.Input.Touch is { FromMouse: true, PinchFromCtrlWheel: true }, "what fingers and the mouse do for each other");
 
             application.SetState(new Jumping());
@@ -295,5 +298,19 @@ internal static partial class Program
             application.RunFrame();
             Check((application.Graphics!.Width, application.Graphics.Height) == (screen.Width, screen.Height), $"fullscreen from its first frame: {application.Graphics.Width} x {application.Graphics.Height}");
         }
+    }
+
+    /// <summary>A colour is its digits where they say all of it, and else its numbers, so none is another once it is read again.</summary>
+    private static void ColoursOfFiles()
+    {
+        foreach (var (colour, written) in ((Color, string)[]) [(Color.Hex(0xff8000), "\"#ff8000\""), (Color.Hexa(0xff800080), "\"#ff800080\""), (new Color(2, 0.123f, 0, 0.5f), "[2,0.123,0,0.5]")])
+        {
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream)) SettingsValues.WriteOne(writer, colour);
+            var text = Encoding.UTF8.GetString(stream.ToArray());
+            Check(text == written && SettingsValues.TryRead(JsonDocument.Parse(text).RootElement, out Color read) && read == colour, $"a colour is written as it is: {text}");
+        }
+        Check(SettingsValues.TryRead(JsonDocument.Parse("[0.5, 1, 0]").RootElement, out Color three) && three == new Color(0.5f, 1, 0), "a colour's alpha may be left out");
+        Check(!SettingsValues.TryRead(JsonDocument.Parse("[0.5, 1]").RootElement, out Color _) && !SettingsValues.TryRead(JsonDocument.Parse("\"red\"").RootElement, out Color _), "what is no colour is none");
     }
 }

@@ -95,7 +95,7 @@ static class SurfaceShaders
         Said(check, "the engine's output", "fragment {\n    target = vec4(1.0);\n}\n", "2:5: `target`: the engine draws the pixel");
         Said(check, "holes of its own", "fragment {\n    discard;\n}\n", "2:5: `discard`: holes are the material's");
         Said(check, "a second block", "uniform Look { float speed; }\nuniform More { float size; }\nfragment {\n}\n", "2:1: the values of a 3D shader are one uniform block");
-        Said(check, "no fragment stage", "uniform Look {\n    float speed = 1.0;\n}\n", "a 3D shader has a fragment stage");
+        Said(check, "no fragment stage", "uniform Look {\n    float speed = 1.0;\n}\n", "there is no fragment stage");
         Said(check, "a vertex stage", "vertex {\n}\nfragment {\n}\n", "1:1: a 3D shader has no vertex stage");
         Said(check, "an include", "#include \"view.fxs\"\nfragment {\n}\n", "1:1: a 3D shader is one file, and includes nothing");
         Said(check, "a number of a kind the material cannot keep", "uniform Look {\n    mat4 turned;\n}\nfragment {\n    ALBEDO = (turned * vec4(1.0)).rgb;\n}\n", "2:10: `turned`");

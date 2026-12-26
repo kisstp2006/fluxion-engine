@@ -29,7 +29,8 @@ public sealed record ShaderFilePicture(string Name, FieldHints Hints)
 {
     public ShaderPictureReading Reading { get; } = Hints.Get<ShaderPictureAttribute>()?.Reading ?? ShaderPictureReading.Colour;
     /// <summary>What is read where nobody gave a picture.</summary>
-    public ShaderPictureStandIn StandIn => Hints.Get<ShaderStandInAttribute>()?.StandIn ?? (Reading == ShaderPictureReading.Normal ? ShaderPictureStandIn.FlatNormal : ShaderPictureStandIn.White);
+    public ShaderPictureStandIn StandIn { get; } = Hints.Get<ShaderStandInAttribute>()?.StandIn
+        ?? (Hints.Get<ShaderPictureAttribute>()?.Reading == ShaderPictureReading.Normal ? ShaderPictureStandIn.FlatNormal : ShaderPictureStandIn.White);
 }
 
 /// <summary>
@@ -60,6 +61,8 @@ public sealed class ShaderFile
     private readonly List<Edit> _edits = [];
     private readonly List<ShaderFault> _faults = [];
     private readonly Token[] _tokens;
+    /// <summary>The file with blanks for the slots it writes: each block and picture is given the next that is free.</summary>
+    private string _slotless;
     private readonly HashSet<string> _words = new(StringComparer.Ordinal);
     private readonly HashSet<string> _declared = new(StringComparer.Ordinal);
     /// <summary>The block of its values and its pictures: what is left out where the engine keeps those elsewhere.</summary>
@@ -71,6 +74,7 @@ public sealed class ShaderFile
     {
         (Kind, Name, Text) = (kind, name, text);
         _tokens = Tokens();
+        _slotless = Text;
         if (_tokens.Length > 0) Look();
         Check();
         _faults.Sort(static (one, other) => (one.Line, one.Column).CompareTo((other.Line, other.Column)));
@@ -236,17 +240,30 @@ public sealed class ShaderFile
             else if (word == BlockWord && Closing(index) is var last and > 0)
             {
                 if (_bound.Exists(bound => bound.IsBlock)) Say(index, $"the values of {Kind.What} are one uniform block, and this is another");
-                else _bound.Add((first, last, WordAt(index + 1), true));
+                else
+                {
+                    _bound.Add((first, last, WordAt(index + 1), true));
+                    BlankSlot(index + 2);
+                }
             }
             else if (word == PictureWord)
             {
                 var end = index;
                 while (end < _tokens.Length - 1 && WordAt(end) != ";") end++;
                 _bound.Add((first, end, WordAt(index + 1), false));
+                BlankSlot(index + 2);
             }
         }
         foreach (var stage in Kind.Stages)
-            if (stage.IsNeeded && !_stages.ContainsKey(stage.Word)) _faults.Add(new ShaderFault(1, 1, $"{Kind.What} has a {stage.Word} stage, `{stage.Word} {{ }}`: {stage.Doc}"));
+            if (stage.IsNeeded && !_stages.ContainsKey(stage.Word)) _faults.Add(new ShaderFault(1, 1, $"there is no {stage.Word} stage, `{stage.Word} {{ }}`, which {Kind.What} has to have: {stage.Doc}"));
+    }
+
+    /// <summary>Takes a slot, <c>: 3</c>, out of what is compiled. Files from before the compiler gave them out have one.</summary>
+    private void BlankSlot(int colon)
+    {
+        if (WordAt(colon) != ":" || _tokens[colon + 1].Kind != ShaderCompiler.ShaderCompiler.TokenNumber) return;
+        var (from, to) = (_tokens[colon].Start, End(colon + 1));
+        _slotless = string.Concat(_slotless.AsSpan(0, from), new string(' ', to - from), _slotless.AsSpan(to));
     }
 
     private bool Declares(int name)
@@ -341,11 +358,11 @@ public sealed class ShaderFile
                 : Kind.Renamed.GetValueOrDefault(word);
             if (with is null || WordAt(index - 1) == ".") continue;
             var token = _tokens[index];
-            text.Append(Text, copiedTo, token.Start - copiedTo).Append(with);
+            text.Append(_slotless, copiedTo, token.Start - copiedTo).Append(with);
             copiedTo = token.Start + token.Length;
             _edits.Add(new Edit(token.Line, token.Column, token.Length, with.Length));
         }
-        return text.Append(Text, copiedTo, Text.Length - copiedTo).ToString();
+        return text.Append(_slotless, copiedTo, _slotless.Length - copiedTo).ToString();
     }
 
     /// <summary>The file without what nothing reads, which no graphics driver would keep.</summary>
@@ -356,7 +373,7 @@ public sealed class ShaderFile
         foreach (var bound in _bound)
         {
             if (isRead(bound)) continue;
-            var declared = Text[_tokens[bound.First].Start..End(bound.Last)];
+            var declared = _slotless[_tokens[bound.First].Start..End(bound.Last)];
             file = file.Replace(declared, string.Create(declared.Length, declared, static (blank, from) =>
             {
                 for (var at = 0; at < blank.Length; at++) blank[at] = from[at] == '\n' ? '\n' : ' ';

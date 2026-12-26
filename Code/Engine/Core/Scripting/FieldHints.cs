@@ -165,12 +165,13 @@ public sealed class FieldHints(string? doc, params Attribute[] hints)
 
     public string? Doc { get; } = doc;
 
-    public IReadOnlyList<Attribute> All { get; } = hints;
+    private readonly Attribute[] _all = hints;
+    public IReadOnlyList<Attribute> All => _all;
 
-    /// <summary>The hint of type <typeparamref name="T"/>, or null: <c>field.Hints.Get&lt;RangeAttribute&gt;()</c>.</summary>
+    /// <summary>The hint of type <typeparamref name="T"/>, or null: <c>field.Hints.Get&lt;RangeAttribute&gt;()</c>. Takes no memory.</summary>
     public T? Get<T>() where T : Attribute
     {
-        foreach (var hint in All)
+        foreach (var hint in _all)
             if (hint is T found) return found;
         return null;
     }
