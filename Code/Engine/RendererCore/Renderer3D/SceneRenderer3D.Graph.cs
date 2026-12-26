@@ -354,8 +354,6 @@ public sealed partial class SceneRenderer3D
         _gSurfaces = graph.Import(_surfaces, "surfaces");
         _gAccumulated = graph.Import(_weightedTextures[0], "weighted light");
         _gRevealed = graph.Import(_weightedTextures[1], "weighted revealage");
-        _gBins = graph.Transient(new TextureDesc { Width = DepthBins, Height = 1, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled },
-            "depth bins");
         _gTiles = graph.Transient(TilesDesc(), "light tiles");
         _gSpheres = graph.Import(_lights.Spheres, "light spheres");
         _gDecalBounds = graph.Import(_decals.Bounds, "decal bounds");
@@ -437,7 +435,7 @@ public sealed partial class SceneRenderer3D
         // The box decals are bound on the screen and binned with the lights; the mesh decals drawn into their buffer
         // once the depth is known.
         _boundDecalsPass = graph.AddPass("bound decals", BoundDecals).Writes(_gDecalBounds).Writes(_gDecalGroups).Index;
-        _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Binds(_gDecalBounds).Binds(_gDecalGroups).Writes(_gBins).Index;
+        _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Binds(_gDecalBounds).Binds(_gDecalGroups).Writes(_gTiles).Index;
         var binTiles = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Reads(_gDepth).Writes(_gTiles);
         _shadows.CoarseReadBy(binTiles);
         _binTilesPass = binTiles.Index;
@@ -454,25 +452,25 @@ public sealed partial class SceneRenderer3D
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => Shade(list, false))
-                .Reads(_gCorners).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
+                .Reads(_gCorners).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
             _overdrawPass = graph.AddPass("overdraw", list => Shade(list, true))
-                .Reads(_gCorners).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
+                .Reads(_gCorners).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
         }
         else
         {
             _shadePass = graph.AddPass("shade", list => Shade(list, false))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
-                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
+                .Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
             _overdrawPass = graph.AddPass("overdraw", list => Shade(list, true))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
-                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
+                .Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
         }
         new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas).Draws(_gSurfaces);
         new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas).Draws(_gSurfaces);
         _outlinePass = graph.AddPass("toon outlines", list => Outlines(list, false))
-            .Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Reads(_gToonAtlas)
+            .Reads(_gPool).Reads(_gAfterIndices).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Reads(_gToonAtlas)
             .Draws(_gDepth).Draws(_gLight).Index;
         _lineArtPass = graph.AddPass("line art", LineArt).Reads(_gDepth).Reads(_gPrepass).Writes(_gLight).Index;
         _sky.BuildClouds(graph, _gDepth);
@@ -497,12 +495,12 @@ public sealed partial class SceneRenderer3D
         _colourLevelsPass = graph.AddPass("colour pyramid levels", ColourLevels).Reads(_gColourPyramid).Index;
         // The weighted surfaces first, then the sorted ones over them.
         _accumulatePass = graph.AddPass("weighted transparency", list => DrawAfter(list, TransparentDraws3D.Mode.Accumulate))
-            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gAccumulated).Index;
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gAccumulated).Index;
         _revealPass = graph.AddPass("weighted revealage", list => DrawAfter(list, TransparentDraws3D.Mode.Reveal))
-            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gRevealed).Index;
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gRevealed).Index;
         _compositePass = graph.AddPass("weighted composite", Composite).Reads(_gAccumulated).Reads(_gRevealed).Draws(_gLight).Index;
         _transparentPass = graph.AddPass("transparent", list => DrawAfter(list, TransparentDraws3D.Mode.Sorted))
-            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
         if ((_gi?.AtlasResource ?? _eyeGi?.AtlasResource) is { } giAtlas)

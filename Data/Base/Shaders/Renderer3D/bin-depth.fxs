@@ -2,9 +2,9 @@
 // The depth bins: a group of threads for each, writing the first and last of the binned lights whose spheres reach
 // into its slice of the view (Drobot 2017), and in z and w the first and last of the box decals. Both are sorted by how
 // far along the view they are, so each bin's are few between its first and last; the tiles say which of them reach
-// each part of the screen. A bin none reaches has its first past its last. The lanes share the lights out, and the
-// decals a sixty-four at a time (decal-bounds.fxs), looking through a group's own only where the group's reach meets
-// the bin.
+// each part of the screen. A bin none reaches has its first past its last. They are written into the rows after the
+// tiles' (lighting.fxs). The lanes share the lights out, and the decals a sixty-four at a time (decal-bounds.fxs),
+// looking through a group's own only where the group's reach meets the bin.
 #include "lighting.fxs"
 #include "decal-bounds.fxs"
 
@@ -13,7 +13,7 @@ readonly buffer vec4 light_spheres : 0;
 // Each visible box decal's bounds, in the frame's order, and each sixty-four's.
 readonly buffer vec4 decal_bounds : 1;
 readonly buffer vec4 decal_groups : 2;
-image2d rgba32f bins : 0;
+image2d rgba32f tiles : 0;
 
 // The bin's first light and decal, and one past its last, as the lanes find them; first the count, past nought, while
 // none is found.
@@ -81,6 +81,6 @@ compute(64) {
     atomic_max(past_decal, lane_past);
     group_barrier();
     if (lane == 0u && bin < bin_count) {
-        bins[ivec2(int(bin), 0)] = vec4(float(first_light), float(past_light) - 1.0, float(first_decal), float(past_decal) - 1.0);
+        tiles[depth_bin_texel(int(bin))] = vec4(float(first_light), float(past_light) - 1.0, float(first_decal), float(past_decal) - 1.0);
     }
 }

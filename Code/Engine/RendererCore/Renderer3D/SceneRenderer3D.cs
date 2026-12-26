@@ -68,7 +68,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.Rg16Float, StateFormat = Format.Rgba32Float;
     // The texture and uniform slots the lit passes read, as lighting.fxs, lights.fxs and brdf.fxs name them.
-    private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotBins = 5, SlotTables = 6;
+    private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotTables = 6;
     private const uint SlotMeshDecals = 7, SlotExposure = 9, SlotColourPyramid = 14, SlotSheets = 15;
     /// <summary>The colour pyramid's most levels, the first at half the picture's size: the last blurs the frame over
     /// 2^7 pixels, as far as a rough surface that lets light through blurs what is behind it (transparent-draw.fxs).</summary>
@@ -280,7 +280,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gLevels, _gAfterIndices, _gSubsurfaceDraws, _gSubsurfaceTiles;
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gCorners, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
-    private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed, _gSurfaces;
+    private GraphResource _gLight, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed, _gSurfaces;
     private GraphResource _gDecalBounds, _gDecalGroups;
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2], _gHistoryToon = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;

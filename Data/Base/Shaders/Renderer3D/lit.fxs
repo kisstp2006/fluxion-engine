@@ -428,7 +428,7 @@ float lights_reaching(vec3 p, vec2 pixel) {
     float count = float(directional_count);
     if (binned_count > 0u) {
         float along = dot(view_depth_row.xyz, p) + view_depth_row.w;
-        vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
+        vec4 range = depth_bin_at(along);
         if (range.x <= range.y) {
             uint first = uint(range.x + 0.5);
             uint last = uint(range.y + 0.5);

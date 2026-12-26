@@ -352,7 +352,6 @@ public sealed partial class SceneRenderer3D
         BindLighting(list);
         list.SetTexture(SlotLights, _lights.Texture, _point);
         list.SetTexture(SlotTiles, _graph.TextureOf(_gTiles), _point);
-        list.SetTexture(SlotBins, _graph.TextureOf(_gBins), _point);
         list.SetTexture(SlotTables, _tables.Tables, _linear);
         if (opaque) list.SetTexture(SlotMeshDecals, _meshDecalsOn ? _graph.TextureOf(_gMeshDecals) : _meshDecals.Untouched1x1, _point);
         list.SetTexture(SlotSheets, opaque ? _characterDecals.Sheets : _characterDecals.Untouched1x1, _linear);
@@ -539,7 +538,7 @@ public sealed partial class SceneRenderer3D
         list.SetStorageBuffer(0, _lights.Spheres);
         list.SetStorageBuffer(1, _decals.Bounds);
         list.SetStorageBuffer(2, _decals.Groups);
-        list.SetStorageTexture(0, _graph.TextureOf(_gBins));
+        list.SetStorageTexture(0, _graph.TextureOf(_gTiles));
         // A group of threads for each bin.
         list.Dispatch(DepthBins);
     }

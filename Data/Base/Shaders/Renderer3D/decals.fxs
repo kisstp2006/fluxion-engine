@@ -265,7 +265,7 @@ void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint 
     }
     if (laid && decal_grid.x > 0.5) {
         float along = dot(view_depth_row.xyz, here) + view_depth_row.w;
-        vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
+        vec4 range = depth_bin_at(along);
         ivec2 tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
         // The bin's decals that the tile has bits for.
         vec4 held = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z), tile.y + tile_rows(tiles_decals)), 0);

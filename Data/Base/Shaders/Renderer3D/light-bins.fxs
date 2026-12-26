@@ -5,12 +5,17 @@
 #include "numbers.fxs"
 
 texture2d light_tiles : 4;
-texture2d depth_bins : 5;
 
 // The bin of depth a point a distance along the view falls in: finer near the eye.
 int depth_bin_of(float along_view) {
     float share = clamp((along_view - depth_grid.x) * depth_grid.w, 0.0, 1.0);
     return int(min(sqrt(share) * depth_grid.z, depth_grid.z - 1.0));
+}
+
+// The first and last of the binned lights that reach into the bin of depth a distance along the view falls in (xy), and of
+// the box decals (zw).
+vec4 depth_bin_at(float along_view) {
+    return texel_fetch(light_tiles, depth_bin_texel(depth_bin_of(along_view)), 0);
 }
 
 // One of a tile's sixteen-light words, from the block of the tiles the including pass walks (its walked_tiles): a texel holds four, each a whole number below 65536.
@@ -46,7 +51,7 @@ void light_walk_start(vec3 p, vec2 pixel) {
     walk_tile = ivec2(0);
     if (binned_count > 0u) {
         float along = dot(view_depth_row.xyz, p) + view_depth_row.w;
-        vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
+        vec4 range = depth_bin_at(along);
         if (range.x <= range.y) {
             walk_first = uint(range.x + 0.5);
             walk_last = uint(range.y + 0.5);

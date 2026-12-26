@@ -516,7 +516,7 @@ public sealed partial class SceneRenderer3D
     /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
     /// texel. A block of rows for the lights that reach into each tile, one for those that light an opaque surface there
     /// (bin-tiles.fxs) and, once a frame has had decals, one for theirs, each tile's decal words
-    /// after a texel saying which of them it has (bin-decal-tiles.fxs).</summary>
+    /// after a texel saying which of them it has (bin-decal-tiles.fxs); the depth bins (bin-depth.fxs) are in the rows after those.</summary>
     private void SizeTiles(uint binned, uint decals)
     {
         var texels = Math.Max(ThreadGroups.For(binned, LightsPerTileTexel), 1);
@@ -533,9 +533,11 @@ public sealed partial class SceneRenderer3D
 
     private TextureDesc TilesDesc() => new()
     {
-        Width = TilesAcross * Math.Max(_texelsPerTile, _tilesHoldDecals ? DecalTexelsPerTile : 1),
-        Height = TilesDown * (_tilesHoldDecals ? 3u : 2u), Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
+        Width = TilesWidth, Height = FirstBinRow + ThreadGroups.For(DepthBins, TilesWidth), Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
     };
+
+    private uint TilesWidth => TilesAcross * Math.Max(_texelsPerTile, _tilesHoldDecals ? DecalTexelsPerTile : 1);
+    private uint FirstBinRow => TilesDown * (_tilesHoldDecals ? 3u : 2u);
 
     private uint TilesAcross => ThreadGroups.For(_width, TilePixels);
     private uint TilesDown => ThreadGroups.For(_height, TilePixels);
@@ -593,7 +595,7 @@ public sealed partial class SceneRenderer3D
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
             Clock = new Vector4(ClockOf(world), darkest, 1 - brightest, SubsurfaceSamples),
-            Rest = new Vector4(_unchangedFrames, 0, 0, 0),
+            Rest = new Vector4(_unchangedFrames, FirstBinRow, TilesWidth, 0),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };
