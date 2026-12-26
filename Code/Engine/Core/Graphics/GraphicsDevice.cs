@@ -564,18 +564,42 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>A shader of the engine's language (<c>.fxs</c>), compiled for this device's backend.</summary>
     public (Fluxion.Rhi.Shader Shader, CompiledShader Module) CreateShader(string source, string label)
     {
+        var compiled = Compile(source, label);
+        return (CreateShader(compiled, label), compiled);
+    }
+
+    private CompiledShader Compile(string source, string label)
+    {
         var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = TargetsOf(Device.Backend) });
-        if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{label}:\n{compiled.Log}");
+        return compiled.Ok ? compiled : throw new ShaderException(compiled.Status, $"{label}:\n{compiled.Log}");
+    }
+
+    /// <summary>Compiles a shader before it is made, for the driver too where that has a compiler of its own, and keeps what comes of it where the device looks
+    /// for it. Unlike the rest it may be called on any thread: no frame waits for a compiler then.</summary>
+    public CompiledShader CompileAhead(string source, string label, HlslOptimization optimization = HlslOptimization.Full)
+    {
+        var compiled = Compile(source, label);
+        if (compiled[ShaderTarget.Hlsl50] is { VertexText: { } vertex, FragmentText: { } fragment })
+        {
+            Device.PrecompileHlsl(HlslTarget.Vertex, vertex, optimization);
+            Device.PrecompileHlsl(HlslTarget.Fragment, fragment, optimization);
+        }
+        return compiled;
+    }
+
+    /// <summary>A shader of what was compiled for this device's backend.</summary>
+    /// <param name="optimization">As it was compiled ahead with.</param>
+    public Fluxion.Rhi.Shader CreateShader(CompiledShader compiled, string label, HlslOptimization optimization = HlslOptimization.Full)
+    {
         ShaderOutput glsl = compiled[ShaderTarget.Glsl330], es = compiled[ShaderTarget.GlslEs300], hlsl = compiled[ShaderTarget.Hlsl50], spirv = compiled[ShaderTarget.SpirvVulkan];
-        var shader = Device.CreateShader(new ShaderSources
+        return Device.CreateShader(new ShaderSources
         {
             GlslVertex = glsl.VertexText, GlslFragment = glsl.FragmentText,
             GlslEsVertex = es.VertexText, GlslEsFragment = es.FragmentText,
             HlslVertex = hlsl.VertexText, HlslFragment = hlsl.FragmentText,
             SpirvVertex = spirv.VertexWords, SpirvFragment = spirv.FragmentWords,
-            Label = label,
+            Label = label, HlslOptimization = optimization,
         });
-        return (shader, compiled);
     }
 
     private static ShaderTargets TargetsOf(RhiBackend backend) => backend switch

@@ -135,10 +135,8 @@ internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStag
         if (graphics.Device.Backend is not (Backend.D3D11 or Backend.D3D12)) return;
         foreach (var source in shader.SourcesAhead)
         {
-            var compiled = ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = ShaderTargets.Hlsl50 });
-            if (compiled[ShaderTarget.Hlsl50] is not { VertexText: { } vertex, FragmentText: { } fragment }) return;
-            graphics.Device.PrecompileHlsl(HlslTarget.Vertex, vertex);
-            graphics.Device.PrecompileHlsl(HlslTarget.Fragment, fragment);
+            try { graphics.CompileAhead(source, shader.Name); }
+            catch (ShaderException) { return; }
         }
     }
 
