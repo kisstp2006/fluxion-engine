@@ -279,9 +279,11 @@ public sealed partial class SceneWriter
         Json.WriteString(key, end < 0 ? bytes : bytes[..end]);
     }
 
-    /// <summary>A resource by the id of the asset it was loaded from; <c>null</c> for none, or one made in memory.</summary>
+    /// <summary>A resource by the id of the asset it was loaded from; <c>null</c> for none. One made in memory, as the shape of a
+    /// primitive, is left out: a file cannot say it, and what made it makes it again.</summary>
     public void Resource<T>(string key, Handle<T> handle) where T : class
     {
+        if (!WritesAll && !handle.IsNone && _options.Resources is { } resources && resources.IdOf(handle).IsNone) return;
         Json.WritePropertyName(key);
         ResourceValue(handle);
     }
