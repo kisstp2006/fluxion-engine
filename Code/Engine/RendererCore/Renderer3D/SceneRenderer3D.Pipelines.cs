@@ -15,9 +15,9 @@ public sealed partial class SceneRenderer3D
 
     private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
                             bool depthTarget = true, string? surfaces = null, uint stride = CornerBytes, VertexStep step = VertexStep.PerVertex,
-                            Format second = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
+                            Format second = Format.None, Format third = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
     {
-        var setup = RasterSetup(name, color, depth, blend, attributes, features, depthTarget, surfaces, stride, step, second, topology, optimization);
+        var setup = RasterSetup(name, color, depth, blend, attributes, features, depthTarget, surfaces, stride, step, second, third, topology, optimization);
         var pipeline = _device.CreatePipeline(setup);
         _device.Destroy(setup.Shader);
         return pipeline;
@@ -32,7 +32,7 @@ public sealed partial class SceneRenderer3D
 
     private PipelineSetup RasterSetup(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features,
                                       bool depthTarget = true, string? surfaces = null, uint stride = CornerBytes, VertexStep step = VertexStep.PerVertex,
-                                      Format second = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
+                                      Format second = Format.None, Format third = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
     {
         var (shader, _) = _shaders.Create(name, features, surfaces, optimization: optimization);
         return new PipelineSetup
@@ -44,51 +44,64 @@ public sealed partial class SceneRenderer3D
             Depth = depth,
             Blend = blend,
             Cull = Cull.None,
-            ColorFormats = second == Format.None ? [color] : [color, second],
+            ColorFormats = second == Format.None ? [color] : third == Format.None ? [color, second] : [color, second, third],
             DepthFormat = depthTarget ? DepthFormat : Format.None,
             Label = name,
         };
     }
 
-    /// <summary>The lit passes' pipelines with the material extensions <paramref name="features"/> names and the
-    /// custom surface shaders the materials have, begun; should those not compile together, as each did alone, without
-    /// them, their materials drawn plain. Their shaders are the quickly compiled ones until the optimised are there
+    /// <summary>The lit passes' pipelines with the material extensions <paramref name="features"/> names, and in what is drawn after the
+    /// opaque surfaces the custom surface shaders of the materials there. Their shaders are the quickly compiled ones until the optimised are there
     /// (<see cref="ShaderLibrary3D.Optimised"/>).</summary>
     private LitPipelines3D BeginShading(MaterialFeatures features)
     {
         var shaders = CompileShading(features);
         shaders.Usable.Wait();
-        LitPipelines3D Begun(string? surfaces)
+        var lit = new LitPipelines3D(_device, features, Materials.SurfacesRevision, shaders, _lit) { Surfaces = [.. Materials.AfterShaders] };
+        BeginPipelines(lit);
+        return lit;
+    }
+
+    /// <summary>Begins the lit passes' pipelines where the materials ask for others and the shaders are there. Should the custom surface shaders of what is drawn
+    /// after the opaque surfaces not compile together, each is compiled alone beside the frames, and those at fault are refused; the frames go on with the
+    /// pipelines there are.</summary>
+    private void BeginAsked(MaterialFeatures features, bool waits)
+    {
+        var shaders = CompileShading(features);
+        if (waits) shaders.Usable.Wait();
+        if (!shaders.Usable.IsCompleted) return;
+        if (shaders.Problem is not { } together)
         {
-            var lit = new LitPipelines3D(_device, features, Materials.SurfacesRevision, shaders, _lit) { Surfaces = surfaces };
-            try
-            {
-                BeginPipelines(lit);
-                return lit;
-            }
-            catch (ShaderException)
-            {
-                lit.Dispose();
-                throw;
-            }
+            _litNext = BeginShading(features);
+            return;
         }
-        var custom = CustomSurfaces();
-        try
-        {
-            return Begun(custom);
-        }
-        catch (ShaderException) when (custom is not null)
-        {
-            return Begun(null);
-        }
+        string KeyOf(SurfaceShader3D shader) => $"{TransparentName} {features} {shader.Number}";
+        ShaderLibrary3D.Variant Alone(SurfaceShader3D shader) => AfterShader(features, [shader]);
+        var alone = Materials.AfterShaders.Select(shader => (Shader: shader, Compiled: _shaders.Optimise(KeyOf(shader), [Alone(shader)]))).ToArray();
+        if (waits) Array.ForEach(alone, one => one.Compiled.Usable.Wait());
+        if (!Array.TrueForAll(alone, one => one.Compiled.Usable.IsCompleted)) return;
+        var atFault = Array.FindAll(alone, one => one.Compiled.Problem is not null);
+        // Where each does alone, there are too many of them.
+        foreach (var (shader, compiled) in atFault.Length > 0 ? atFault : alone) _custom.Refuse(shader, compiled.Problem ?? together);
+        foreach (var (shader, _) in alone) _shaders.Forget(KeyOf(shader), Alone(shader));
     }
 
     private void FinishShading(LitPipelines3D next)
     {
         next.Finish();
         _litNext = null;
+        LitPipelines3D? last = _lit;
         UseLit(next);
+        // A shader that is being written is another one again and again.
+        if (last is { Surfaces.Count: > 0 } && last.SurfacesRevision != next.SurfacesRevision)
+            _shaders.Forget(ShadingKey(last.Features, last.SurfacesRevision, isAfter: true), AfterShader(last.Features, last.Surfaces));
     }
+
+    private static string ShadingKey(MaterialFeatures features, int surfacesRevision, bool isAfter) => $"{features} {surfacesRevision} {isAfter}";
+
+    /// <summary>What draws the surfaces after the opaque ones, with the custom surface shaders they run.</summary>
+    private ShaderLibrary3D.Variant AfterShader(MaterialFeatures features, IReadOnlyList<SurfaceShader3D> surfaces) =>
+        new(TransparentName, (uint)(features | MaterialFeatures.FrameExtras), Told(surfaces));
 
     private void UseLit(LitPipelines3D lit)
     {
@@ -107,13 +120,19 @@ public sealed partial class SceneRenderer3D
             return;
         }
         var waits = MakesNow;
+        // The materials are the first renderer's, and so is what runs their shaders.
+        if (_owner is null) _custom.Make(Materials.SolidShaders, waits, improves: !Repeatable);
         if (_litNext is null)
         {
             var features = _lit.Features | (Materials.Features & MaterialFeatures.Compiled);
             var asked = features != _lit.Features || !ShadesAsAsked;
-            if (asked ? waits || CompileShading(features).Usable.IsCompleted : _lit.Outdone && !Repeatable) _litNext = BeginShading(features);
+            if (asked) BeginAsked(features, waits);
+            else if (_lit.Outdone && !Repeatable) _litNext = BeginShading(features);
         }
         if (_litNext is { } next && (waits || next.IsReady)) FinishShading(next);
+        if (_owner is not null) return;
+        Materials.RunWith(_custom.Ready, _lit.Surfaces);
+        if (_custom.Count > Materials.SolidShaders.Count) _custom.LetGoUnless(Materials.RunsOnSolids);
     }
 
     /// <summary>Whether what the frame asks for is waited for, and not made beside the frames: before the first there is nothing to hold up.</summary>
@@ -122,45 +141,54 @@ public sealed partial class SceneRenderer3D
     /// <summary>Whether the lit passes have the custom surfaces and the transparency there are now.</summary>
     private bool ShadesAsAsked => _lit.SurfacesRevision == Materials.SurfacesRevision && (!_lit.Transparent.IsNone || Pool.AfterIndices.Count == 0);
 
-    private string? CustomSurfaces() => Materials.Surfaces.Count > 0 ? ShaderLibrary3D.Surfaces(Materials.Surfaces) : null;
+    /// <summary>The custom surface shaders of what is drawn after the opaque surfaces, as the shaders are told; null for none.</summary>
+    private static string? Told(IReadOnlyList<SurfaceShader3D> surfaces) => surfaces.Count > 0 ? ShaderLibrary3D.Surfaces(surfaces) : null;
+
+    /// <summary>The pipeline that runs one custom surface shader on the solid surfaces, where the prepass left them.</summary>
+    private PipelineSetup CustomSetup(string surfaces, HlslOptimization optimization) => RasterSetup(CustomNameOf(Path, Materials.Bindless), CustomSurfaces3D.LayerFormat, Shading, default,
+        Path == GeometryPath3D.Compute ? CustomAttributes : [], ShaderLibrary3D.AllFeatures, surfaces: surfaces, second: CustomSurfaces3D.LayerFormat, third: CustomSurfaces3D.LayerFormat,
+        optimization: optimization);
+
+    private IEnumerable<ShaderLibrary3D.Variant> CustomShaders(GeometryPath3D path) =>
+        Materials.SolidShaders.Select(shader => CustomSurfaces3D.VariantOf(CustomNameOf(path, Materials.Bindless), shader));
 
     /// <summary>The lit passes' shaders for <paramref name="features"/> being compiled, or compiled already.</summary>
     private ShaderLibrary3D.Optimised CompileShading(MaterialFeatures features) =>
-        _shaders.Optimise($"{features} {Materials.SurfacesRevision} {Pool.AfterIndices.Count > 0}",
-            ShadingShaders((uint)features, (uint)(features | MaterialFeatures.FrameExtras), CustomSurfaces()));
+        _shaders.Optimise(ShadingKey(features, Materials.SurfacesRevision, isAfter: Pool.AfterIndices.Count > 0),
+            ShadingShaders((uint)features, (uint)(features | MaterialFeatures.FrameExtras)));
 
     private void BeginPipelines(LitPipelines3D lit)
     {
         const uint Extras = (uint)MaterialFeatures.FrameExtras;
-        var extensions = (uint)lit.Features;
+        var extensions = (uint)(lit.Features & ~MaterialFeatures.Custom);
         var features = extensions | Extras;
-        PipelineSetup Lit(uint compiled, string? surfaces) => RasterSetup(ShadeName, LightFormat, Shading, default,
-            Path == GeometryPath3D.Compute ? ShadeAttributes : [], compiled, surfaces: surfaces, optimization: lit.Optimization, second: ScreenGi3D.SurfaceFormat);
+        PipelineSetup Lit(uint compiled) => RasterSetup(ShadeName, LightFormat, Shading, default,
+            Path == GeometryPath3D.Compute ? ShadeAttributes : [], compiled, optimization: lit.Optimization, second: ScreenGi3D.SurfaceFormat);
         if (lit.Kept is not { Plain.IsNone: false })
         {
-            lit.Begin(Lit(NoExtensions, null), made => lit.Plain.Usual = made);
-            lit.Begin(Lit(Extras, null), made => lit.Plain.WithExtras = made);
+            lit.Begin(Lit(NoExtensions), made => lit.Plain.Usual = made);
+            lit.Begin(Lit(Extras), made => lit.Plain.WithExtras = made);
         }
         if ((extensions & OpenBase) != 0 && lit.Kept is not { OpenBase.IsNone: false })
         {
-            lit.Begin(Lit(OpenBase, null), made => lit.OpenBase.Usual = made);
-            lit.Begin(Lit(OpenBase | Extras, null), made => lit.OpenBase.WithExtras = made);
+            lit.Begin(Lit(OpenBase), made => lit.OpenBase.Usual = made);
+            lit.Begin(Lit(OpenBase | Extras), made => lit.OpenBase.WithExtras = made);
         }
-        if ((extensions & ~OpenBase) != 0 && lit.KeptWhole is null)
+        if ((extensions & ~OpenBase) != 0 && lit.KeptOpaque is null)
         {
-            lit.Begin(Lit(extensions, lit.Surfaces), made => lit.Extended.Usual = made);
-            lit.Begin(Lit(features, lit.Surfaces), made => lit.Extended.WithExtras = made);
+            lit.Begin(Lit(extensions), made => lit.Extended.Usual = made);
+            lit.Begin(Lit(features), made => lit.Extended.WithExtras = made);
         }
         if ((extensions & (uint)MaterialFeatures.Toon) != 0) _toon.BeginPipelines(lit, features, Materials.Bindless, PrepassFormat, LightFormat, DepthFormat);
         if (Pool.AfterIndices.Count == 0) return;
-        PipelineSetup After(Format colour, BlendState blend) => RasterSetup(TransparentName, colour, InFront, blend, PoolAttributes, features,
-            surfaces: lit.Surfaces, optimization: lit.Optimization, stride: PoolVertexStride);
+        PipelineSetup After(Format colour, BlendState blend) => RasterSetup(TransparentName, colour, InFront, blend, PoolAttributes, (uint)lit.Features | Extras,
+            surfaces: Told(lit.Surfaces), optimization: lit.Optimization, stride: PoolVertexStride);
         lit.Begin(After(LightFormat, Over), made => lit.Transparent = made);
         lit.Begin(After(LightFormat, Summed), made => lit.Accumulate = made);
         lit.Begin(After(RevealFormat, Revealing), made => lit.Reveal = made);
     }
 
-    /// <summary>The surfaces counted over each other, with the material extensions and custom surfaces the lit passes have.</summary>
+    /// <summary>The surfaces counted over each other, with the material extensions the lit passes have.</summary>
     private void MakeOverdraw() => MakeViewed(ref _overdraw, ref _overdrawOf, Everything, BlendState.Additive);
 
     /// <summary>A shading of all the surfaces with the code of the debug views, which only a frame that shows one is drawn with.</summary>
@@ -169,7 +197,7 @@ public sealed partial class SceneRenderer3D
         if (madeOf == _lit) return;
         madeOf = _lit;
         _device.Replace(ref viewed, Raster(ShadeName, LightFormat, depth, blend, Path == GeometryPath3D.Compute ? ShadeAttributes : [],
-            (uint)(_lit.Features | MaterialFeatures.FrameExtras | MaterialFeatures.DebugViews), surfaces: _lit.Surfaces, optimization: _lit.Optimization,
+            (uint)(_lit.Features & ~MaterialFeatures.Custom | MaterialFeatures.FrameExtras | MaterialFeatures.DebugViews), optimization: _lit.Optimization,
             second: ScreenGi3D.SurfaceFormat));
     }
 
@@ -192,20 +220,21 @@ public sealed partial class SceneRenderer3D
     private static ShaderLibrary3D.Variant[] FindPassShaders((bool Bindless, bool RayQueries, GeometryPath3D Path) kind)
     {
         var (bindless, rayQueries, path) = kind;
-        string[] others = [ShadeNameOf(path, bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, null, bindless).Select(shader => shader.Name),
+        string[] others = [ShadeNameOf(path, bindless), CustomNameOf(path, bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, bindless).Select(shader => shader.Name),
             .. LightmapBaker3D.Shaders(bindless), .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
         return [.. ShaderLibrary3D.Whole(bindless, path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))];
     }
 
     /// <summary>The shaders <see cref="BeginPipelines"/> and <see cref="MakeOverdraw"/> ask for, to compile ahead together.</summary>
-    private ShaderLibrary3D.Variant[] ShadingShaders(uint extensions, uint features, string? surfaces)
+    private ShaderLibrary3D.Variant[] ShadingShaders(uint extensions, uint features)
     {
-        const uint Extras = (uint)MaterialFeatures.FrameExtras;
-        var wanted = new List<ShaderLibrary3D.Variant> { new(ShadeName, NoExtensions), new(ShadeName, Extras), new(ShadeName, features, surfaces) };
-        if ((extensions & OpenBase) != 0) wanted.AddRange([new(ShadeName, OpenBase), new(ShadeName, OpenBase | Extras)]);
-        if ((extensions & ~OpenBase) != 0) wanted.Add(new(ShadeName, extensions, surfaces));
-        if ((features & (uint)MaterialFeatures.Toon) != 0) wanted.AddRange(ToonRenderer3D.Shaders(features, surfaces, Materials.Bindless));
-        if (Pool.AfterIndices.Count > 0) wanted.Add(new(TransparentName, features, surfaces));
+        const uint Extras = (uint)MaterialFeatures.FrameExtras, Custom = (uint)MaterialFeatures.Custom;
+        var (opaque, withExtras) = (extensions & ~Custom, features & ~Custom);
+        var wanted = new List<ShaderLibrary3D.Variant> { new(ShadeName, NoExtensions), new(ShadeName, Extras), new(ShadeName, withExtras) };
+        if ((opaque & OpenBase) != 0) wanted.AddRange([new(ShadeName, OpenBase), new(ShadeName, OpenBase | Extras)]);
+        if ((opaque & ~OpenBase) != 0) wanted.Add(new(ShadeName, opaque));
+        if ((features & (uint)MaterialFeatures.Toon) != 0) wanted.AddRange(ToonRenderer3D.Shaders(withExtras, Materials.Bindless));
+        if (Pool.AfterIndices.Count > 0) wanted.Add(AfterShader((MaterialFeatures)features, Materials.AfterShaders));
         return [.. wanted];
     }
 
@@ -214,6 +243,8 @@ public sealed partial class SceneRenderer3D
     private string ShadeName => ShadeNameOf(Path, Materials.Bindless);
     private static string TransparentNameOf(bool bindless) => bindless ? "transparent" : "transparent-array";
     private static string ShadeNameOf(GeometryPath3D path, bool bindless) => path != GeometryPath3D.Compute ? "mesh-shade" : bindless ? "shade" : "shade-array";
+    private static string CustomNameOf(GeometryPath3D path, bool bindless) =>
+        path != GeometryPath3D.Compute ? "mesh-custom-surface" : bindless ? "custom-surface" : "custom-surface-array";
 
     private const uint NoExtensions = (uint)MaterialFeatures.None, OpenBase = (uint)MaterialFeatures.OpenPbr;
 }

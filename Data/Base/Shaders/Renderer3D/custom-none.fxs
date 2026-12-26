@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// For a pass that runs no custom surface shader, a toon outline's: the surface as its material has it. Included by lit.fxs's
+// passes in custom-run.fxs's place.
+#include "surface.fxs"
+
+bool runs_custom(uint flags) {
+    return false;
+}
+
+void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 base, float metallic, float roughness, vec3 emitted,
+                vec3 normal_texel, float occlusion) {
+}

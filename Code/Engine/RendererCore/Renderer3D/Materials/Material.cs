@@ -95,7 +95,7 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>What a file calls the channel of a picture that a number is read from.</summary>
     internal const string ChannelKey = "channel";
     /// <summary>What a file calls the numbers it gives its shader.</summary>
-    private const string ShaderValuesKey = "shader_values";
+    internal const string ShaderValuesKey = "shader_values";
     /// <summary>The nits of an emission of one where nothing says: a white page in a lit room.</summary>
     private const float UsualLuminance = 100;
     private const string SurfaceSection = "Surface", GlowSection = "Glow", TransparencySection = "Transparency", CoatSection = "Coat", SheenSection = "Sheen",
@@ -369,6 +369,8 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>The surface shader's own numbers this material gives, by name, over the shader's defaults: a number in
     /// x, a vector in as many as it has.</summary>
     [NotInFiles] public Dictionary<string, Vector4> SurfaceValues { get; init; } = new(StringComparer.Ordinal);
+    /// <summary>The surface shader's own pictures this material gives, by name; the rest are as the shader says they stand without one.</summary>
+    [NotInFiles] public Dictionary<string, Handle<Picture>> SurfacePictures { get; init; } = new(StringComparer.Ordinal);
 
     /// <summary>How its pictures are read between their texels, where that is not as each picture's own file says.</summary>
     [Category(PlacingSection), SavedAs("texture_filter")] internal PictureFilter TextureFilter { get; set; }
@@ -411,7 +413,7 @@ public sealed class Material : IReadsOwnKeys
     internal static AssetFieldsDescriptor Fields { get; } = AssetFieldsCatalog.Find(typeof(Material))!;
 
     static IReadOnlyList<AssetField> IReadsOwnKeys.OwnFields =>
-        [new(ShaderValuesKey, nameof(SurfaceValues), typeof(Dictionary<string, Vector4>), new FieldHints("What it gives its shader, by the names the shader has.", new CategoryAttribute(ShaderSection)))];
+        [new(ShaderValuesKey, nameof(SurfaceValues), typeof(Dictionary<string, Vector4>), new FieldHints("What it gives its shader, by the names the shader has: numbers, and pictures by their ids.", new CategoryAttribute(ShaderSection)))];
 
     bool IReadsOwnKeys.TryRead(string key, JsonElement value, string path, AssetFieldsReader reader)
     {
@@ -423,11 +425,25 @@ public sealed class Material : IReadsOwnKeys
         }
         foreach (var given in value.EnumerateObject())
             // None is as the shader has it, whatever a base says.
-            if (given.Value.ValueKind == JsonValueKind.Null) SurfaceValues.Remove(given.Name);
+            if (given.Value.ValueKind == JsonValueKind.Null)
+            {
+                SurfaceValues.Remove(given.Name);
+                reader.Take(PathOf(given.Name), given.Value, PictureOf(given.Name));
+            }
+            else if (given.Value.ValueKind == JsonValueKind.String) reader.Take(PathOf(given.Name), given.Value, PictureOf(given.Name));
             else if (SettingsValues.TryReadAny(given.Value, out var numbers)) SurfaceValues[given.Name] = numbers;
-            else reader.PassedOver($"{path}/{given.Name}", given.Value);
+            else reader.PassedOver(PathOf(given.Name), given.Value);
         return true;
+
+        string PathOf(string name) => $"{path}/{name}";
     }
+
+    /// <summary>Takes one of its shader's own pictures, or none.</summary>
+    private Action<Handle<Picture>> PictureOf(string name) => picture =>
+    {
+        if (picture.IsNone) SurfacePictures.Remove(name);
+        else SurfacePictures[name] = picture;
+    };
 
     void IReadsOwnKeys.CopyOwn(object from)
     {
@@ -435,6 +451,8 @@ public sealed class Material : IReadsOwnKeys
         Transparency = other.Transparency;
         SurfaceValues.Clear();
         foreach (var (name, value) in other.SurfaceValues) SurfaceValues[name] = value;
+        SurfacePictures.Clear();
+        foreach (var (name, picture) in other.SurfacePictures) SurfacePictures[name] = picture;
     }
 
     /// <summary>Its new colour, picture or flags are written to the GPU before the next frame.</summary>

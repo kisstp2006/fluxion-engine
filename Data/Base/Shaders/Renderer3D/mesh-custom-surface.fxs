@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The mesh path's drawing of the solid surfaces that run one custom surface shader (custom-surface-pixel.fxs): a task group
+// for each 32 clusters the prepass drew hands on those whose material runs it, and a mesh group draws each where the
+// prepass left its depth.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "sides.fxs"
+#include "look.fxs"
+#include "lighting.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+readonly buffer uint meshlet_data : 2;
+readonly buffer Vertex pool : 3;
+readonly buffer uint counters : 5;
+readonly buffer Cluster clusters : 7;
+
+#include "pictures-table.fxs"
+
+varying vec3 normal;
+varying vec3 surface_place;
+varying vec2 uv;
+varying int material;
+// One where the instance is mirrored: its front faces wind the other way.
+varying int mirrored;
+
+#include "custom-surface-pixel.fxs"
+
+// The clusters handed on.
+payload uint chosen[32];
+
+shared uint chosen_count;
+shared vec4 screen_places[64];
+
+task(32) {
+    if (local_index == 0u) {
+        chosen_count = 0u;
+    }
+    group_barrier();
+    uint cluster = (group_id.y * dispatch_width + group_id.x) * clusters_per_task + local_index;
+    uint kept = counters[count_clusters] < cluster_capacity ? counters[count_clusters] : cluster_capacity;
+    if (cluster < kept && runs_here(clusters[cluster].material)) {
+        uint slot = atomic_add(chosen_count, 1u);
+        chosen[slot] = cluster;
+    }
+    group_barrier();
+    dispatch_mesh(chosen_count, 1u, 1u);
+}
+
+mesh(32) triangles(64, 124) {
+    uint drawn = chosen[group_id.x];
+    uint instance = clusters[drawn].instance;
+    uint meshlet = clusters[drawn].meshlet;
+    uint counts = meshlets[meshlet].counts;
+    uint vertex_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    uint flags = instances[instance].flags;
+    uint sides = sides_drawn(counts, flags, instances[instance].material);
+    set_mesh_outputs(vertex_count, triangle_count);
+    for (uint corner = local_index; corner < vertex_count; corner += 32u) {
+        uint now = instances[instance].vertex_base + meshlet_data[meshlets[meshlet].vertex_offset + corner];
+        vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+            vec3(pool[now].x, pool[now].y, pool[now].z));
+        vec4 on_screen = view_projection * vec4(place, 1.0);
+        position[corner] = on_screen;
+        surface_place[corner] = place;
+        screen_places[corner] = on_screen;
+        normal[corner] = turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(pool[now].normal));
+        uv[corner] = vec2(pool[now].u, pool[now].v);
+        material[corner] = int(clusters[drawn].material);
+        mirrored[corner] = (flags & instance_mirrored) != 0u ? 1 : 0;
+    }
+    group_barrier();
+    for (uint corner_set = local_index; corner_set < triangle_count; corner_set += 32u) {
+        uint corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
+        uvec3 three = uvec3(corners & 255u, (corners >> 8u) & 255u, (corners >> 16u) & 255u);
+        indices[corner_set] = three;
+        cull_primitive[corner_set] = turned_away(screen_places[three.x], screen_places[three.y], screen_places[three.z], sides, flags);
+    }
+}
+
+fragment {
+    if (cut_out(uint(material), uv)) {
+        discard;
+    }
+    bool back_face = mirrored != 0 ? front_facing : !front_facing;
+    run_custom_pixel(surface_place, normal, uv, uint(material), back_face);
+    target = custom_colour;
+    target1 = custom_glow;
+    target2 = custom_shape;
+}

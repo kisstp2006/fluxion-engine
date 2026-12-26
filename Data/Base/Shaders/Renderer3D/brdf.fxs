@@ -14,8 +14,6 @@ const vec2 lighting_tables_size = vec2(64.0, 1120.0);
 
 const float pi = 3.14159265;
 const float inverse_pi = 0.31830989;
-// The smoothest a surface is let be: a half float's light holds the peak of GGX no narrower.
-const float least_roughness = 0.045;
 // The table's side: its cells are read at their middles.
 const float reflectance_side = 32.0;
 

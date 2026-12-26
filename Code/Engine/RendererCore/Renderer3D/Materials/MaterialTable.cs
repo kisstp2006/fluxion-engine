@@ -2,6 +2,7 @@
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -84,8 +85,12 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The picture each alpha-tested material was last written with, and those whose holes are elsewhere as it is another or finer now.</summary>
     private readonly List<Picture?> _cutBy = [];
     private readonly HashSet<int> _cutAnew = [];
-    /// <summary>The custom shader each material was last written with.</summary>
-    private readonly List<SurfaceShader3D?> _shaders = [];
+    /// <summary>The custom shader each material was last written with, the resource that was it, and the one it asks for, which it is written with
+    /// as soon as a pass can run it.</summary>
+    private readonly List<SurfaceShader3D?> _shaders = [], _asked = [];
+    private readonly List<Handle<SurfaceShader3D>> _shaderFrom = [];
+    /// <summary>Whether each material was drawn after the opaque surfaces when it was last written.</summary>
+    private readonly List<bool> _after = [];
     /// <summary>The materials written while a picture of theirs was still on its way or not there, to be written again with it.</summary>
     private readonly HashSet<(int Material, Handle<Picture> Picture)> _awaiting = [];
     /// <summary>How each material was last written to meet a ray.</summary>
@@ -251,10 +256,82 @@ internal sealed class MaterialTable : IDisposable
     public List<Vector4> Profiles { get; } = [];
     /// <summary>Counts up when a profile is added or changed.</summary>
     public int ProfilesRevision { get; private set; }
-    /// <summary>The custom surface shaders the materials have run, each numbered by its place here and one, and how
-    /// many times the list has grown.</summary>
-    public List<SurfaceShader3D> Surfaces { get; } = [];
-    public int SurfacesRevision { get; private set; }
+
+    /// <summary>The custom surface shaders that materials ask for, by their numbers: those of the solid surfaces, which are run by a pass of their own
+    /// each, and those of what is drawn after, which are compiled into its pass together.</summary>
+    public IReadOnlyList<SurfaceShader3D> SolidShaders => FindShaders()._solidShaders;
+    public IReadOnlyList<SurfaceShader3D> AfterShaders => FindShaders()._afterShaders;
+    /// <summary>How many times <see cref="AfterShaders"/> became others.</summary>
+    public int SurfacesRevision => FindShaders()._surfacesRevision;
+    /// <summary>The numbers of the shaders that solid surfaces are drawn with now.</summary>
+    public HashSet<int> SolidDrawn { get; } = [];
+
+    private List<SurfaceShader3D> _solidShaders = [], _afterShaders = [];
+    private int _surfacesRevision;
+    private bool _shadersChanged;
+    /// <summary>Whether some material is drawn with another shader than it asks for.</summary>
+    private bool _waitsForShaders;
+    /// <summary>The numbers of the shaders that can be run now.</summary>
+    private IReadOnlySet<int> _solidRuns = new HashSet<int>(), _afterRuns = new HashSet<int>();
+    private IReadOnlyList<SurfaceShader3D> _afterMadeOf = [];
+
+    private MaterialTable FindShaders()
+    {
+        if (!_shadersChanged) return this;
+        _shadersChanged = false;
+        _solidShaders = AskedFor(after: false);
+        var laterShaders = AskedFor(after: true);
+        if (!laterShaders.Select(shader => shader.Number).SequenceEqual(_afterShaders.Select(shader => shader.Number))) _surfacesRevision++;
+        _afterShaders = laterShaders;
+        return this;
+    }
+
+    private List<SurfaceShader3D> AskedFor(bool after)
+    {
+        var asked = new SortedDictionary<int, SurfaceShader3D>();
+        for (var index = 0; index < _materials.Count; index++)
+            if (_asked[index] is { } shader && _after[index] == after) asked[shader.Number] = shader;
+        return [.. asked.Values];
+    }
+
+    /// <summary>Whether a solid surface asks for the shader of this number or is drawn with it.</summary>
+    public bool RunsOnSolids(int number) => SolidDrawn.Contains(number) || SolidShaders.Any(shader => shader.Number == number);
+
+    /// <summary>Draws the materials with the custom surface shaders they ask for, as far as the passes can run those: the solid surfaces' of
+    /// <paramref name="solid"/>, and of what is drawn after them those of <paramref name="after"/>. Another keeps the last one it had, and one that never had
+    /// any is drawn plain.</summary>
+    public void RunWith(IReadOnlySet<int> solid, IReadOnlyList<SurfaceShader3D> after)
+    {
+        var others = !ReferenceEquals(after, _afterMadeOf);
+        if (others) (_afterMadeOf, _afterRuns) = (after, after.Select(shader => shader.Number).ToHashSet());
+        _solidRuns = solid;
+        if (!others && !_waitsForShaders) return;
+        _waitsForShaders = false;
+        for (var index = 0; index < _materials.Count; index++)
+        {
+            if (_asked[index] is null && _shaders[index] is null) continue;
+            var before = _shaders[index];
+            if (!ReferenceEquals(DrawnWith(index), before)) WriteNow(index);
+        }
+    }
+
+    /// <summary>The shader a material can be drawn with now.</summary>
+    private SurfaceShader3D? DrawnWith(int index)
+    {
+        var runs = _after[index] ? _afterRuns : _solidRuns;
+        var (asked, last) = (_asked[index], _shaders[index]);
+        if (asked is null) return null;
+        if (runs.Contains(asked.Number)) return asked;
+        _waitsForShaders = true;
+        return last is not null && runs.Contains(last.Number) ? last : null;
+    }
+
+    private void FindSolidDrawn()
+    {
+        SolidDrawn.Clear();
+        for (var index = 0; index < _materials.Count; index++)
+            if (_shaders[index] is { } shader && !_after[index]) SolidDrawn.Add(shader.Number);
+    }
 
     /// <summary>A material's place, adding it the first time; the default for none or one not loaded.</summary>
     public (int Index, Material Material) Resolve(Handle<Material> handle)
@@ -278,6 +355,9 @@ internal sealed class MaterialTable : IDisposable
         _laidOut.Add((material.Revision, material.Layout, material.Holes));
         _cutBy.Add(null);
         _shaders.Add(null);
+        _asked.Add(null);
+        _shaderFrom.Add(default);
+        _after.Add(false);
         if (_materials.Count > _rows * MaterialsPerRow)
         {
             _rows *= 2;
@@ -713,7 +793,8 @@ internal sealed class MaterialTable : IDisposable
     {
         if (Streaming.Budget == 0)
             foreach (var handle in (ReadOnlySpan<Handle<Picture>>)
-                     [material.Picture, material.MetalRoughPicture, material.MetallicPicture, material.RoughnessPicture, material.NormalPicture, material.OcclusionPicture, material.EmissionPicture])
+                     [material.Picture, material.MetalRoughPicture, material.MetallicPicture, material.RoughnessPicture, material.NormalPicture, material.OcclusionPicture, material.EmissionPicture,
+                      .. material.SurfacePictures.Values])
             {
                 if (_resources.Get(handle) is not { } picture || picture.Places.In(this) >= 0) continue;
                 AddPicture(picture);
@@ -723,14 +804,29 @@ internal sealed class MaterialTable : IDisposable
         return true;
     }
 
-    /// <summary>What a material is drawn plain without: its custom shader, where that is there and can be drawn.</summary>
-    private SurfaceShader3D? ShaderOf(Material material) => material.Surface.IsNone ? null : _resources.Get(material.Surface) is { Problem: null } shader ? shader : null;
+    /// <summary>The custom shader a material asks for: its own, or the last good one of it while its text has a mistake.</summary>
+    private SurfaceShader3D? AskedOf(int index, Material material)
+    {
+        if (material.Surface.IsNone) return null;
+        if (_resources.Get(material.Surface) is { Problem: null } shader) return shader;
+        return _shaderFrom[index] == material.Surface ? _shaders[index] : null;
+    }
 
     private void WriteChanged(int index)
     {
         var material = _materials[index];
-        if (_revisions[index] == material.Revision && ReferenceEquals(_shaders[index], ShaderOf(material))) return;
+        var asked = AskedOf(index, material);
+        if (_revisions[index] == material.Revision && ReferenceEquals(_asked[index], asked)) return;
         _revisions[index] = material.Revision;
+        if (_valuePlaces.Contains(index)) return;
+        if (!ReferenceEquals(_asked[index], asked) || _after[index] != material.DrawnAfter) _shadersChanged = true;
+        (_asked[index], _after[index]) = (asked, material.DrawnAfter);
+        WriteNow(index);
+    }
+
+    private void WriteNow(int index)
+    {
+        var material = _materials[index];
         WrittenRevision++;
         if (_meetings[index] != (material.AlphaMode, material.Cull))
         {
@@ -738,9 +834,12 @@ internal sealed class MaterialTable : IDisposable
             MeetingRevision++;
         }
         _writing = index;
-        _shaders[index] = ShaderOf(material);
+        var (before, drawn) = (_shaders[index], DrawnWith(index));
+        _shaders[index] = drawn;
+        if (drawn is not null && ReferenceEquals(drawn, _asked[index])) _shaderFrom[index] = material.Surface;
         Write(index, material);
         _writing = NotWriting;
+        if (before is not null || drawn is not null) FindSolidDrawn();
         var cutBy = material.AlphaMode == AlphaMode3D.Mask ? _resources.Get(material.Picture) : null;
         if (cutBy == _cutBy[index]) return;
         _cutBy[index] = cutBy;
@@ -778,9 +877,9 @@ internal sealed class MaterialTable : IDisposable
         for (var index = 0; index < _materials.Count; index++) Rewrite(index);
     }
 
-    /// <summary>Writes the materials added or changed since the last frame, those whose pictures move as they are at
-    /// <paramref name="seconds"/>, and the array again if it grew.</summary>
-    public void Upload(float seconds)
+    /// <summary>Writes the materials added or changed since the last frame, and those whose pictures move as they are at
+    /// <paramref name="seconds"/>, for <see cref="Send"/>.</summary>
+    public void Update(float seconds)
     {
         Streaming.Update();
         DropGone();
@@ -792,7 +891,13 @@ internal sealed class MaterialTable : IDisposable
                 Rewrite(late.Material);
                 return true;
             });
+        // One whose shader has many numbers takes a place more as it is written.
         for (var index = 0; index < _materials.Count; index++) WriteChanged(index);
+    }
+
+    /// <summary>Hands the GPU what was written since it was last, and the array of pictures again if it grew.</summary>
+    public void Send()
+    {
         if (_changedFrom < _changedTo)
         {
             var firstRow = _changedFrom / MaterialsPerRow;
@@ -873,9 +978,11 @@ internal sealed class MaterialTable : IDisposable
         var metal = material.MetallicPicture.IsNone ? NumberCode(material.MetalRoughPicture, PictureChannel.Blue) : NumberCode(material.MetallicPicture, material.MetallicChannel);
         var rough = material.RoughnessPicture.IsNone ? NumberCode(material.MetalRoughPicture, PictureChannel.Green) : NumberCode(material.RoughnessPicture, material.RoughnessChannel);
         var shader = _shaders[index];
+        var valuesAt = PlaceForValues(index, shader);
         var features = FeaturesOf(material, shader is not null);
-        Features |= features;
-        var texels = new Span<float>(_texels, index * TexelsPerMaterial * FloatsPerTexel, TexelsPerMaterial * FloatsPerTexel);
+        // A solid surface has its shader run before it is shaded; what is drawn after is compiled with those it asks for.
+        Features |= features & ~MaterialFeatures.Custom | (_after[index] && _asked[index] is not null ? MaterialFeatures.Custom : 0);
+        var texels = TexelsOf(index);
         var cutoff = material.AlphaMode == AlphaMode3D.Mask ? material.AlphaCutoff : 0;
         texels.Put(MaterialTexel.Color, material.Color.X, material.Color.Y, material.Color.Z, material.Color.W);
         texels.Put(MaterialTexel.Details, PictureOf(material.Picture) * SamplerKinds + sampling, rough, cutoff, (float)features);
@@ -900,7 +1007,15 @@ internal sealed class MaterialTable : IDisposable
         WriteScattering(texels, index, material, (features & MaterialFeatures.Subsurface) != 0);
         if (material.Toon is { } toon) WriteToon(texels, toon);
         else if (material.OpenPbr is { } open) WriteOpenPbr(texels, material, open);
-        WriteSurface(texels, material, shader);
+        WriteSurface(texels, material, shader, valuesAt, valuesAt == index ? texels : TexelsOf(valuesAt));
+        Changed(index);
+        if (valuesAt != index) Changed(valuesAt);
+    }
+
+    private Span<float> TexelsOf(int index) => new(_texels, index * TexelsPerMaterial * FloatsPerTexel, TexelsPerMaterial * FloatsPerTexel);
+
+    private void Changed(int index)
+    {
         _changedFrom = Math.Min(_changedFrom, index);
         _changedTo = Math.Max(_changedTo, index + 1);
     }
@@ -932,9 +1047,8 @@ internal sealed class MaterialTable : IDisposable
         _seconds = seconds;
         foreach (var index in _moving)
         {
-            WriteAnimation(new Span<float>(_texels, index * TexelsPerMaterial * FloatsPerTexel, TexelsPerMaterial * FloatsPerTexel), _materials[index].Toon!);
-            _changedFrom = Math.Min(_changedFrom, index);
-            _changedTo = Math.Max(_changedTo, index + 1);
+            WriteAnimation(TexelsOf(index), _materials[index].Toon!);
+            Changed(index);
             WrittenRevision++;
         }
     }
@@ -981,31 +1095,70 @@ internal sealed class MaterialTable : IDisposable
         return slot;
     }
 
-    /// <summary>Which custom surface shader the material runs (nought: none) and whether it writes the
-    /// normal map's texel; the shader's numbers, the material's own or else the shader's defaults, whole numbers
-    /// rounded.</summary>
-    private void WriteSurface(Span<float> texels, Material material, SurfaceShader3D? surface)
+    /// <summary>A place among the materials for the numbers of a shader that find no room after its pictures in the material's own texels, by the
+    /// material; and those given back.</summary>
+    private readonly Dictionary<int, int> _valuesOf = [];
+    private readonly HashSet<int> _valuePlaces = [];
+    private readonly Stack<int> _freeValuePlaces = new();
+
+    /// <summary>The material whose texels have the shader's numbers: itself where they find room.</summary>
+    private int PlaceForValues(int index, SurfaceShader3D? shader)
+    {
+        const int Room = TexelsPerMaterial - MaterialTexel.SurfaceValues;
+        var hasPlace = _valuesOf.TryGetValue(index, out var place);
+        if (shader is null || shader.Pictures.Count + shader.ValueTexels <= Room)
+        {
+            if (!hasPlace) return index;
+            _valuesOf.Remove(index);
+            _freeValuePlaces.Push(place);
+            return index;
+        }
+        if (hasPlace) return place;
+        if (!_freeValuePlaces.TryPop(out place))
+        {
+            place = AddMaterial(new Material { Name = "numbers of a surface shader" });
+            _valuePlaces.Add(place);
+        }
+        return _valuesOf[index] = place;
+    }
+
+    /// <summary>Which custom surface shader the material runs (nought: none), whether it writes the normal map's texel, and where its numbers are;
+    /// then its pictures, each its code or what stands for it and its size, and its numbers as its uniform block lays them out, the material's own or
+    /// else the shader's defaults, whole numbers rounded.</summary>
+    /// <param name="valueTexels">The texels of the material that has the numbers, which may be another.</param>
+    private void WriteSurface(Span<float> texels, Material material, SurfaceShader3D? surface, int valuesAt, Span<float> valueTexels)
     {
         if (surface is null)
         {
             texels.Put(MaterialTexel.Surface, 0, 0, 0, 0);
             return;
         }
-        var number = Surfaces.IndexOf(surface) + 1;
-        if (number == 0)
+        var firstValue = valueTexels == texels ? MaterialTexel.SurfaceValues + surface.Pictures.Count : 0;
+        texels.Put(MaterialTexel.Surface, surface.Number, surface.WritesNormalMap ? 1 : 0, valuesAt, firstValue);
+        for (var index = 0; index < surface.Pictures.Count; index++)
         {
-            Surfaces.Add(surface);
-            SurfacesRevision++;
-            number = Surfaces.Count;
+            var picture = surface.Pictures[index];
+            var given = GivenOf(material.SurfacePictures, picture.Name, picture.Hints, default);
+            var code = PictureCode(given);
+            var (width, height) = code < 0 ? (1, 1) : !_bindless ? (_layerSide, _layerSide) : _resources.Get(given) is { } its ? (its.Width, its.Height) : (1, 1);
+            texels.Put(MaterialTexel.SurfaceValues + index, code < 0 ? NoPicture - (int)picture.StandIn : code, width, height, 0);
         }
-        texels.Put(MaterialTexel.Surface, number, surface.WritesNormalMap ? 1 : 0, 0, 0);
-        for (var index = 0; index < surface.Values.Count; index++)
+        var values = valueTexels.Slice(firstValue * FloatsPerTexel, surface.ValueTexels * FloatsPerTexel);
+        values.Clear();
+        foreach (var value in surface.Values)
         {
-            var value = surface.Values[index];
-            var given = material.SurfaceValues.TryGetValue(value.Name, out var set) ? set : value.Default;
-            if (value.Kind is SurfaceValueKind.Int or SurfaceValueKind.Uint) given = new Vector4(MathF.Round(given.X), 0, 0, 0);
-            texels.Put(MaterialTexel.SurfaceValues + index, given.X, given.Y, given.Z, given.W);
+            var given = GivenOf(material.SurfaceValues, value.Name, value.Hints, value.Default);
+            for (var lane = 0; lane < value.Count; lane++) values[(int)value.Offset / sizeof(float) + lane] = value.IsWhole ? MathF.Round(given[lane]) : given[lane];
         }
+    }
+
+    /// <summary>What a material gives by a name of its shader's, or by one it had before.</summary>
+    private static T GivenOf<T>(Dictionary<string, T> given, string name, FieldHints hints, T otherwise)
+    {
+        if (given.TryGetValue(name, out var found)) return found;
+        foreach (var former in hints.Get<FormerNameAttribute>()?.Names ?? [])
+            if (given.TryGetValue(former, out found)) return found;
+        return otherwise;
     }
 
     /// <summary>OpenPBR's numbers, a few worked out once here, and its pictures' codes.</summary>

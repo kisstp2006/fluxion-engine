@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What the custom surface shaders say of the solid surfaces, for the shading to read: each was run by a pass of its own just
+// before (custom-surface-pixel.fxs lays the layers out), so that the shading is compiled once, whatever shaders a game
+// has. Included by lit.fxs's passes in custom-run.fxs's place.
+#include "surface.fxs"
+
+texture2d_array custom_layers : 5;
+
+// Where the pixel is in the layers, from nought to one: set before lit_pixel.
+private vec2 custom_spot;
+
+bool runs_custom(uint flags) {
+    return (flags & material_custom) != 0u;
+}
+
+// Where no shader ran, its pipeline not there yet, the surface stays as its material has it.
+void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 base, float metallic, float roughness, vec3 emitted,
+                vec3 normal_texel, float occlusion) {
+    vec4 colour = sample_level(custom_layers, vec3(custom_spot, 0.0), 0.0);
+    ALBEDO = base.rgb;
+    ALPHA = base.a;
+    METALLIC = metallic;
+    ROUGHNESS = roughness;
+    EMISSION = emitted;
+    NORMAL_MAP = normal_texel;
+    AO = occlusion;
+    if (colour.a > 0.5) {
+        vec4 glow = sample_level(custom_layers, vec3(custom_spot, 1.0), 0.0);
+        vec4 shape = sample_level(custom_layers, vec3(custom_spot, 2.0), 0.0);
+        ALBEDO = colour.rgb;
+        METALLIC = shape.z;
+        ROUGHNESS = shape.w;
+        EMISSION = glow.rgb / max(frame_exposure(), least_exposure);
+        NORMAL_MAP = vec3(shape.xy, 1.0);
+        AO = glow.a;
+    }
+}

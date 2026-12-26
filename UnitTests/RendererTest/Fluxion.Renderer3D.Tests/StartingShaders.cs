@@ -58,7 +58,7 @@ static class StartingShaders
         // Beside the frames a driver refuses nothing the game's own device takes, or the frames would wait for it after all.
         if (DriverShaders3D.For(device) is null) return;
         var lit = path == GeometryPath3D.MeshShaders ? "mesh-shade" : table ? "shade" : "shade-array";
-        ShaderLibrary3D.Variant[] large = [new(lit), new(table ? "transparent" : "transparent-array"), .. ToonRenderer3D.Shaders(ShaderLibrary3D.AllFeatures, null, table)];
+        ShaderLibrary3D.Variant[] large = [new(lit), new(table ? "transparent" : "transparent-array"), .. ToonRenderer3D.Shaders(ShaderLibrary3D.AllFeatures, table)];
         var drawn = large.Count(variant =>
         {
             var (shader, module) = library.Create(variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);

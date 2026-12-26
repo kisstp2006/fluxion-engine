@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The frame a normal map is drawn in, from how the place and the picture change across the pixel (Schüler 2013), with no
+// tangents kept: the way u grows and the way v grows, the longer of them of length one.
+private vec3 frame_tangent;
+private vec3 frame_bitangent;
+
+void find_frame(vec3 n, vec3 place_x, vec3 place_y, vec2 uv_x, vec2 uv_y) {
+    vec3 cross_y = cross(place_y, n);
+    vec3 cross_x = cross(n, place_x);
+    vec3 tangent = cross_y * uv_x.x + cross_x * uv_y.x;
+    vec3 bitangent = cross_y * uv_x.y + cross_x * uv_y.y;
+    float frame_scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-24));
+    frame_tangent = tangent * frame_scale;
+    frame_bitangent = bitangent * frame_scale;
+}

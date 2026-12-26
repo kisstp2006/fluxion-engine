@@ -76,6 +76,7 @@ public sealed partial class SceneRenderer3D
         var remade = GatherScene(frame);
         WorkInTurns.MayPause();
         RemakeShading();
+        if (frame.IsMain) Materials.Send();
         WorkInTurns.MayPause();
         PlaceCamera(ref frame, remade);
         WorkInTurns.MayPause();
@@ -194,7 +195,7 @@ public sealed partial class SceneRenderer3D
         remade |= Scene.Upload();
         WorkInTurns.MayPause();
         Materials.PlaceLive(frame.Graphics.Views, world);
-        Materials.Upload(ClockOf(world));
+        Materials.Update(ClockOf(world));
         return remade;
     }
 
@@ -364,6 +365,8 @@ public sealed partial class SceneRenderer3D
         _graph.SetEnabled(_overdrawPass, showsOverdraw);
         if (showsOverdraw) MakeOverdraw();
         else if (!ShowsLight) MakeViewed(ref _viewed, ref _viewedOf, Shading, default);
+        _customOn = Hold(_customTextures, Materials.SolidDrawn.Count > 0, now);
+        _graph.SetEnabled(_customPass, _customOn);
         // Asked for by the materials there are, so that the textures are made while their shaders are.
         var scatters = Hold(_scatteredTextures, (Materials.Features & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0, now);
         frame.Scatters = scatters && !showsOverdraw && (_lit.Features & MaterialFeatures.Subsurface) != 0;

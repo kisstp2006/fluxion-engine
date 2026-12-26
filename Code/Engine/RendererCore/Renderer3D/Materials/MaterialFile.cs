@@ -2,6 +2,7 @@
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 
@@ -14,7 +15,7 @@ namespace Fluxion.Renderer3D;
 ///   "emission": [1, 0.6, 0.2], "emission_luminance": 300, "transparency": "scissor", "cull": "disabled", "uv_scale": [2, 2],
 ///   "toon": { "part": "face", "shade_color": [0.78, 0.5, 0.48], "outline_width_mode": "world", "outline_width": 0.002 },
 ///   "openpbr": { "coat_weight": 1, "coat_weight_texture": { "picture": "uid://…", "channel": "alpha" } },
-///   "shader": "uid://…", "shader_values": { "glow": 40, "tint": [1, 0.9, 0.8, 1] } }
+///   "shader": "uid://…", "shader_values": { "glow": 40, "tint": [1, 0.9, 0.8, 1], "scratches": "uid://…" } }
 /// </code>
 /// There is a key for each field of <see cref="Material"/>, <see cref="ToonSurface"/> and <see cref="OpenPbrSurface"/>. Colours are linear,
 /// <c>[r, g, b, a]</c> or <c>{ "r": …, "g": …, "b": …, "a": … }</c>. What a file leaves out is as its <c>base</c> has it, another material's
@@ -60,14 +61,40 @@ public sealed class MaterialFile
         file._madeOf.AddRange(chain.MadeOf);
         // An older file has OpenPBR's layers alone, and is drawn by it.
         if (file._material.Shading == Shading3D.Standard && chain.Says(OpenPbrKey) && !chain.Says(ShadingKey)) file._material.Shading = Shading3D.Openpbr;
-        foreach (var (key, (from, asset, give)) in named.Found) file.Take(key, from, asset, give, files);
+        var shader = named.Found.TryGetValue(ShaderKey, out var surface) ? surface.Asset : "";
+        foreach (var (key, (from, asset, give)) in named.Found) file.Take(key, from, asset, give, files, shader);
         return file;
     }
 
-    private const string ShadingKey = "shading", UnlitKey = "unshaded", OpenPbrKey = "openpbr";
+    private const string ShadingKey = "shading", UnlitKey = "unshaded", OpenPbrKey = "openpbr", ShaderKey = "shader", OwnPictures = Material.ShaderValuesKey + "/";
+
+    /// <summary>What a picture of the material is for: as the key says, or of one of its shader's own as that reads it.</summary>
+    private PictureUse UseOf(string key, string shader, MaterialFiles files)
+    {
+        if (!key.StartsWith(OwnPictures, StringComparison.Ordinal)) return Material.Fields.Find(key)?.Hints.Get<UsedAsAttribute>()?.Use ?? PictureUse.Colour;
+        if (shader.Length == 0) return PictureUse.Colour;
+        // Another reading of it in the shader makes another picture of it.
+        if (!_madeOf.Contains(shader)) _madeOf.Add(files.Files.Assets.PathOf(shader) ?? shader);
+        try
+        {
+            var file = files.Shaders.Read(shader).File;
+            return file.IndexOfPicture(key[OwnPictures.Length..]) is >= 0 and var index ? file.Pictures[index].Reading switch
+            {
+                ShaderPictureReading.Numbers => PictureUse.Data,
+                ShaderPictureReading.Normal => PictureUse.Normal,
+                _ => PictureUse.Colour,
+            } : PictureUse.Colour;
+        }
+        catch (Exception problem) when (problem is IOException or Fluxion.Vfs.VfsException)
+        {
+            // Said of the shader itself.
+            return PictureUse.Colour;
+        }
+    }
 
     /// <summary>Reads an asset the files name, to be given to the material when it is made.</summary>
-    private void Take(string key, string from, string asset, Delegate give, MaterialFiles files)
+    /// <param name="ofShader">The surface shader the files name; empty for none.</param>
+    private void Take(string key, string from, string asset, Delegate give, MaterialFiles files, string ofShader)
     {
         var path = files.Files.Assets.PathOf(asset) ?? asset;
         try
@@ -77,7 +104,7 @@ public sealed class MaterialFile
                 case Action<Handle<Picture>> picture when asset.Length == 0: _assets.Add(_ => picture(default)); break;
                 case Action<Handle<SurfaceShader3D>> shader when asset.Length == 0: _assets.Add(_ => shader(default)); break;
                 case Action<Handle<Picture>> picture:
-                    var (use, filter) = (Material.Fields.Find(key)?.Hints.Get<UsedAsAttribute>()?.Use ?? PictureUse.Colour, _material.TextureFilter);
+                    var (use, filter) = (UseOf(key, ofShader, files), _material.TextureFilter);
                     var read = files.Pictures.Read(path, use, filter);
                     _assets.Add(resources => picture(resources.Add(PictureFiles.NameOf(path, use, filter), read)));
                     break;

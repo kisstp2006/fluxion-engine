@@ -68,7 +68,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.Rg16Float, StateFormat = Format.Rgba32Float;
     // The texture and uniform slots the lit passes read, as lighting.fxs, lights.fxs and brdf.fxs name them.
-    private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotTables = 6;
+    private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotCustomLayers = 5, SlotTables = 6;
     private const uint SlotMeshDecals = 7, SlotExposure = 9, SlotColourPyramid = 14, SlotSheets = 15;
     /// <summary>The colour pyramid's most levels, the first at half the picture's size: the last blurs the frame over
     /// 2^7 pixels, as far as a rough surface that lets light through blurs what is behind it (transparent-draw.fxs).</summary>
@@ -133,6 +133,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private static readonly VertexAttribute[] PrepassAttributes = [Place, PreviousPlace, Normal, Facing];
     private static readonly VertexAttribute[] MaskedAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, Facing];
     private static readonly VertexAttribute[] ShadeAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, Facing, LightmapPlace];
+    /// <summary>What of a corner the passes of the custom surface shaders read (custom-surface-draw.fxs).</summary>
+    private static readonly VertexAttribute[] CustomAttributes = [Place, Normal, PicturePlace, MaterialNumber, Facing];
     /// <summary>The pool's vertices as the surfaces drawn after the opaque ones read them: a place, a folded normal and a
     /// place on the pictures (GpuVertex).</summary>
     private static readonly VertexAttribute[] PoolAttributes =
@@ -178,7 +180,10 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What the effects work in, each there while its effect is on: the frames temporal antialiasing gathers, FSR's motion and
     /// light, the light scattered under surfaces, the weighted transparent surfaces' light and what shows through them, and the levels of the
     /// light that refraction and the screen's light read.</summary>
-    private readonly WorkTextures _gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures;
+    private readonly WorkTextures _gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _customTextures;
+    /// <summary>What runs the custom surface shaders of the solid surfaces: the first renderer's, whose materials the others draw.</summary>
+    private readonly CustomSurfaces3D _custom;
+    private bool _customOn;
     /// <summary>The frame's light as line art and depth of field write it in place, made beside the frames before it takes the other's place.</summary>
     private readonly WorkTextures _writableLight;
     /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
@@ -280,13 +285,13 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gLevels, _gAfterIndices, _gSubsurfaceDraws, _gSubsurfaceTiles;
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gCorners, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
-    private GraphResource _gLight, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed, _gSurfaces;
+    private GraphResource _gLight, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gCustomLayers, _gColourPyramid, _gAccumulated, _gRevealed, _gSurfaces;
     private GraphResource _gDecalBounds, _gDecalGroups;
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2], _gHistoryToon = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
     private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
     private int _skyDrawPass;
-    private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _subsurfaceBackPass;
+    private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _customPass, _subsurfaceBackPass;
     private int _boundDecalsPass, _binDecalTilesPass;
     private int _colourPyramidPass, _colourLevelsPass, _giColourPass, _giColourLevelsPass, _accumulatePass, _revealPass, _compositePass, _transparentPass;
     private int _toonShadowPass, _outlinePrepassPass, _outlinePass, _lineArtPass;
@@ -428,6 +433,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _gatheredTextures = new WorkTextures(_device, GatheredShapes);
         _fsrTextures = new WorkTextures(_device, () => [(FsrMotionDesc(), "3D motion for FSR"), (FsrLightDesc(), "3D light FSR gathered")]);
         _scatteredTextures = new WorkTextures(_device, () => [(ScatteredDesc(), "3D light under the surfaces")]);
+        _customTextures = new WorkTextures(_device, () => [(CustomSurfaces3D.LayersDesc(_width, _height), "3D custom surfaces")]);
+        _custom = owner?._custom ?? new CustomSurfaces3D(_device, _shaders, CustomNameOf(Path, Materials.Bindless), CustomSetup);
         _weightedTextures = new WorkTextures(_device, () => [(Attachment(LightFormat), "3D weighted light"), (Attachment(RevealFormat), "3D weighted revealage")]);
         _colourTextures = new WorkTextures(_device, () => [(ColourPyramidDesc(), "3D colour pyramid")]);
         _writableLight = new WorkTextures(_device, () => [(LightDesc(writable: true), "light")]);
@@ -651,7 +658,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _paths?.Dispose();
         _device.Destroy(_noGiBlock);
         _device.Destroy(_nothing);
-        foreach (var held in (ReadOnlySpan<WorkTextures>)[_gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _writableLight]) held.LetGo();
+        foreach (var held in (ReadOnlySpan<WorkTextures>)[_gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _customTextures, _writableLight]) held.LetGo();
         _sky.Dispose();
         _fog.Dispose();
         _post.Dispose();
@@ -663,6 +670,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _billboards.Dispose();
         _views?.Dispose();
         _toon.Dispose();
+        if (_owner is null) _custom.Dispose();
         _lens.Dispose();
         _lensEffects.Dispose();
         foreach (var buffer in (ReadOnlySpan<GrowingBuffer>)[_items, _retests, _clusters, _corners, _clusterIndices]) buffer.Dispose();

@@ -114,7 +114,7 @@ public sealed partial class SceneRenderer3D
         _surfaces = _device.CreateTexture(Attachment(ScreenGi3D.SurfaceFormat), Nought.For(_device, _width * _height * SurfaceBytes), "3D surfaces");
         _gi?.Resize((int)_width, (int)_height);
         _eyeGi?.Resize((int)_width, (int)_height);
-        foreach (var textures in (ReadOnlySpan<WorkTextures>)[_fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _writableLight]) textures.Reshape();
+        foreach (var textures in (ReadOnlySpan<WorkTextures>)[_fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _customTextures, _writableLight]) textures.Reshape();
         ClearColourPyramid();
         TakeEffectTextures();
         if (pictureChanges)
@@ -178,6 +178,7 @@ public sealed partial class SceneRenderer3D
         _graph.Replace(_gFsrMotion, _fsrTextures[0]);
         _graph.Replace(_gFsrLight, _fsrTextures[1]);
         _graph.Replace(_gScattered, _scatteredTextures[0]);
+        _graph.Replace(_gCustomLayers, CustomLayers);
         _graph.Replace(_gAccumulated, _weightedTextures[0]);
         _graph.Replace(_gRevealed, _weightedTextures[1]);
     }
@@ -222,6 +223,7 @@ public sealed partial class SceneRenderer3D
         _post.HoldAs(owner._post);
         Hold(_fsrTextures, owner._fsrTextures.AreMade, now: true);
         Hold(_scatteredTextures, owner._scatteredTextures.AreMade, now: true);
+        Hold(_customTextures, owner._customTextures.AreMade, now: true);
         Hold(_weightedTextures, owner._weightedTextures.AreMade, now: true);
         Hold(_colourTextures, owner._colourTextures.AreMade, now: true);
     }
@@ -243,7 +245,7 @@ public sealed partial class SceneRenderer3D
     internal IEnumerable<string> EffectsHeld => new[]
         {
             ("temporal antialiasing", _gatheredTextures), ("FSR", _fsrTextures), ("subsurface", _scatteredTextures), ("weighted transparency", _weightedTextures),
-            ("colour pyramid", _colourTextures),
+            ("colour pyramid", _colourTextures), ("custom surfaces", _customTextures),
         }.Where(effect => effect.Item2.AreMade).Select(effect => effect.Item1).Concat(_post.Held);
 
     /// <summary>Local exposure's grid at the picture's size, started over.</summary>
@@ -270,6 +272,9 @@ public sealed partial class SceneRenderer3D
     {
         Usage = Usage.RenderTarget | Usage.Sampled | (writable ? Usage.Storage : 0),
     };
+
+    /// <summary>The layers the custom surface shaders write, or those without any where there is nothing to run.</summary>
+    private Texture CustomLayers => _customTextures.AreMade ? _customTextures[0] : _custom.Untouched1x1;
 
     private TextureDesc ScatteredDesc() => new() { Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled };
 
@@ -348,6 +353,7 @@ public sealed partial class SceneRenderer3D
         _gFsrLight = graph.Import(_fsrTextures[1], "light FSR gathered", storage: true);
         _gToonAtlas = graph.Import(_toon.Atlas, "toon atlas");
         _gScattered = graph.Import(_scatteredTextures[0], "light under the surfaces", storage: true);
+        _gCustomLayers = graph.Import(CustomLayers, "what custom surfaces say");
         _gSubsurfaceDraws = graph.Import(_subsurfaceDraws, "subsurface draws");
         _gSubsurfaceTiles = graph.Import(_subsurfaceTiles, "subsurface tiles");
         _gColourPyramid = graph.Import(_colourPyramid, "colour pyramid", storage: true);
@@ -449,6 +455,11 @@ public sealed partial class SceneRenderer3D
         _gi?.BuildScreen(graph, screenInputs);
         _eyeGi?.BuildScreen(graph, screenInputs);
         _lensFillPass = graph.AddPass("lens fill", FillLens).Draws(_gDepth).Index;
+        // What the solid surfaces' own shaders say of them, for the shading to read.
+        var custom = graph.AddPass("custom surfaces", RunCustomSurfaces).Reads(_gArguments).Reads(_gExposure).Draws(_gDepth).Draws(_gCustomLayers);
+        _customPass = custom.Index;
+        if (Path == GeometryPath3D.Compute) custom.Reads(_gCorners).Reads(_gClusterIndices);
+        else custom.Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters);
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => Shade(list, false))
@@ -467,8 +478,8 @@ public sealed partial class SceneRenderer3D
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
                 .Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
         }
-        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas).Draws(_gSurfaces);
-        new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas).Draws(_gSurfaces);
+        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas).Reads(_gCustomLayers).Draws(_gSurfaces);
+        new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas).Reads(_gCustomLayers).Draws(_gSurfaces);
         _outlinePass = graph.AddPass("toon outlines", list => Outlines(list, false))
             .Reads(_gPool).Reads(_gAfterIndices).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Reads(_gToonAtlas)
             .Draws(_gDepth).Draws(_gLight).Index;

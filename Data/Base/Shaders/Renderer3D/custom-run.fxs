@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A material's custom surface shader, run on what the material says of the surface: what it leaves is in surface.fxs's
+// values. Run where a pass draws the surface itself; the shading of solid surfaces reads what was left instead
+// (custom-read.fxs). Included once the pictures' functions, look.fxs and lighting.fxs are.
+#include "surface.fxs"
+#include "surface-pictures.fxs"
+#include "custom-surfaces.fxs"
+
+// Numbers go up to the largest whole ones a float holds, where half a one more would be the next.
+uint custom_number_of(uint material) {
+    return uint(material_at(material, material_texel_surface).x);
+}
+
+void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 base, float metallic, float roughness, vec3 emitted,
+                vec3 normal_texel, float occlusion) {
+    ALBEDO = base.rgb;
+    ALPHA = base.a;
+    METALLIC = metallic;
+    ROUGHNESS = roughness;
+    EMISSION = emitted;
+    EMISSION_COLOR = material_at(material, material_texel_emission).rgb;
+    NORMAL_MAP = normal_texel;
+    AO = occlusion;
+    UV = uv;
+    COLOR = vec4(1.0);
+    WORLD_POSITION = here;
+    WORLD_NORMAL = n;
+    WORLD_TANGENT = tangent;
+    CAMERA_POSITION = eye_place.xyz;
+    TIME = clock.x;
+    custom_material = material;
+    custom_surface(custom_number_of(material));
+}

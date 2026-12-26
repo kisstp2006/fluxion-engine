@@ -198,7 +198,7 @@ internal static class Counter
 internal static class ArgumentSlot
 {
     public const uint Stride = 8 * sizeof(uint);
-    public const uint Retest = 0, Items = 1, Emit = 5, Draw = 7, Drawn = 19, Count = 20;
+    public const uint Retest = 0, Items = 1, Emit = 5, Draw = 7, Drawn = 31, Chosen = 32, Count = 33;
 
     public static uint Offset(uint slot) => slot * Stride;
 }
@@ -216,8 +216,9 @@ internal static class GpuConstants
     /// no more than its base, or the rest.</summary>
     public const uint ShadesAll = 0, ShadesPlain = 1, ShadesOpenBase = 2, ShadesExtended = 3;
     public const int ShadedKinds = 4;
-    /// <summary>The compute path's indices lie in a region for each kind of meshlet and, in it, each shading but <see cref="ShadesAll"/>.</summary>
-    public const uint Shadings = 3, IndexRegions = 6;
+    /// <summary>The compute path's indices lie in a region for each kind of meshlet and, in it, each shading but <see cref="ShadesAll"/>, those of
+    /// materials with a custom surface shader after the rest.</summary>
+    public const uint Shadings = 3, ShadingsWithCustom = 6, IndexRegions = 12;
     /// <summary>The emission's stage in a debug view, whose corners carry their cluster's number.</summary>
     public const uint EmitsNumbers = 1;
 }

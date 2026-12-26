@@ -64,9 +64,15 @@ varying vec2 uv;
 // The vertex's place along its normal, from the eye, for the shadows (begin_shadow_rise).
 varying float along_normal;
 
+// Compiled in only where a material drawn here runs one.
+bool runs_custom(uint flags) {
+    return compiled(material_custom) && (flags & material_custom) != 0u;
+}
+
 #include "numbers.fxs"
 #include "picture-code.fxs"
 #include "lit.fxs"
+#include "custom-run.fxs"
 #include "fog.fxs"
 #include "fog-read.fxs"
 

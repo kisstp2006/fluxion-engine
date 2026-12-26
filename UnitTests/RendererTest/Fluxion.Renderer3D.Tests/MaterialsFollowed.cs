@@ -202,6 +202,14 @@ static class MaterialsFollowed
             Change(MaterialName, """{ "shading": "unlit", "albedo_color": [0, 0, 1, 0.5] }""");
             after = Seen();
             check(SurfaceShaders.Close(after[1], Green) && SurfaceShaders.Close(after[2], Blue), $"{path}: a shader's file and a material's, changed while they are drawn ({string.Join(", ", after.Select(SurfaceShaders.Said))})");
+
+            // A mistake in the file keeps the last good one on the surface; another file with a mistake does not.
+            Change(ShaderName, "fragment {\n    ALBEDO = nothing;\n}\n");
+            check(SurfaceShaders.Close(Seen()[1], Green), $"{path}: the last good shader is drawn while its file has a mistake ({stage.Resources.Get(stage.Resources.Get(shaded)!.Surface)?.Problem})");
+            Change(ShaderName, "fragment {\n    ALBEDO = vec3(1.0, 0.0, 0.0);\n}\n");
+            check(SurfaceShaders.Close(Seen()[1], Red), $"{path}: and the mended one once it is");
+            stage.Resources.Get(shaded)!.Surface = stage.Resources.Add("wrong", SurfaceShader3D.Read("wrong", "fragment {\n    ALBEDO = nothing;\n}\n"));
+            check(SurfaceShaders.Close(Seen()[1], Vector3.One), $"{path}: a surface given a shader that never was good is plain");
         }
         finally
         {

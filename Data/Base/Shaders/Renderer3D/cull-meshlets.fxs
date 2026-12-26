@@ -27,7 +27,7 @@ shared uint hidden_lanes;
 // Tested, seen, then left out for each reason: added to the counters once a group.
 shared uint tallies[6];
 // The indices the kept may ask for, by the shading their material asks for: added to the counters once a group.
-shared uint asked[3];
+shared uint asked[6];
 
 compute(32) {
     uint item = group_id.y * dispatch_width + group_id.x;
@@ -40,7 +40,7 @@ compute(32) {
     if (lane < tally_count) {
         tallies[lane] = 0u;
     }
-    if (lane < shadings) {
+    if (lane < shadings_with_custom) {
         asked[lane] = 0u;
     }
     group_barrier();
@@ -77,7 +77,7 @@ compute(32) {
                     atomic_max(counters[counter_count + material], rate);
                 }
                 atomic_add(tallies[1], 1u);
-                shading = shading_of(material) - shades_plain;
+                shading = shading_of(material) - shades_plain + (runs_custom_shader(material) ? shadings : 0u);
                 atomic_add(asked[shading], ((meshlets[meshlet].counts >> 8u) & 255u) * 3u);
             } else {
                 if (result == hidden && phase == first_phase) {
@@ -105,7 +105,7 @@ compute(32) {
     if (lane < tally_count && tallies[lane] != 0u) {
         atomic_add(counters[count_meshlets_tested + lane], tallies[lane]);
     }
-    if (lane < shadings && asked[lane] != 0u) {
+    if (lane < shadings_with_custom && asked[lane] != 0u) {
         atomic_add(counters[count_region_asked + index_region(kind, lane)], asked[lane]);
     }
     group_barrier();

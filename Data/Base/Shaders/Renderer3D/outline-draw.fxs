@@ -13,6 +13,7 @@ varying vec3 surface_place;
 varying vec2 uv;
 
 #include "lit.fxs"
+#include "custom-none.fxs"
 
 // What is behind a solid surface is not drawn yet: the light from everywhere comes through it instead.
 vec3 light_behind(vec3 here, vec3 ray, float depth, float roughness) {

@@ -221,6 +221,9 @@ public sealed partial class SceneRenderer3D
     /// what the GPU tells of the frame before.</summary>
     internal static bool Repeatable;
 
+    /// <summary>How many custom surface shaders have a pass that runs them.</summary>
+    internal int CustomSurfaces => _custom.Count;
+
     /// <summary>What the GPU copied for <paramref name="readback"/>, where it has, or once it has where frames are
     /// <see cref="Repeatable"/>.</summary>
     internal static bool TryTake(Device device, Readback readback, Span<uint> into)

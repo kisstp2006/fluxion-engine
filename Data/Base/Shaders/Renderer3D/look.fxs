@@ -73,9 +73,10 @@ const uint material_texel_open_turn = 29u;
 const uint material_texel_open_maps = 30u;
 // How far light goes under the surface for red, green and blue (metres), how thick it is for light from behind.
 const uint material_texel_reach = 37u;
-// The custom surface shader the material runs (nought: none), whether it writes the normal map's texel, unused, unused.
+// The number of the custom surface shader the material runs (nought: none), whether it writes the normal map's texel, and where
+// the shader's own numbers are: the material whose texels have them, and the first of those.
 const uint material_texel_surface = 47u;
-// To 63: the custom surface shader's own numbers, each a texel.
+// To 63: the custom surface shader's own pictures, each a texel (surface-pictures.fxs), and its numbers where they find room after them.
 const uint material_texel_surface_values = 48u;
 
 // A toon material's, in place of OpenPBR's (toon.fxs).
@@ -152,7 +153,7 @@ const uint material_toon = 1048576u;
 const uint material_openpbr_layers = 4194304u;
 // The extensions that are compiled into the lit passes only where a material has them.
 const uint material_extensions = material_clearcoat | material_sheen | material_transmission | material_volume | material_specular
-    | material_iridescence | material_anisotropy | material_openpbr | material_openpbr_layers | material_subsurface | material_translucent | material_custom | material_toon;
+    | material_iridescence | material_anisotropy | material_openpbr | material_openpbr_layers | material_subsurface | material_translucent | material_toon;
 // Not a material's: whether a pass has the code for what few frames have (lit.fxs's frame_has says what).
 const uint frame_extras = 2097152u;
 // Nor this: whether a lit pass has the code of the debug views, which only a frame that shows one is drawn with.

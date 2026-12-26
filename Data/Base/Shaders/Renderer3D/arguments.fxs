@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Turns the counters into the indirect arguments the next passes run with. Each stage writes its own: after a phase's
 // instance culling, its meshlet work (and, in the first, the second phase's instance work); after its meshlet culling,
-// its emission (and, in the second, the shading pass's mesh draw over every kept meshlet); after its emission, its
+// its emission (and, in the second, the shading pass's draws over every kept meshlet); after its emission, its
 // indexed draws, which the shading pass draws again. The compute path's meshlet culling also lays out where the indices of
 // each region of the phase go, one after another.
 #include "types.fxs"
@@ -62,6 +62,11 @@ compute(1) {
             arguments[drawn] = across(clusters);
             arguments[drawn + 1u] = down(clusters);
             arguments[drawn + 2u] = 1u;
+            uint tasks = (clusters + clusters_per_task - 1u) / clusters_per_task;
+            uint chosen = arguments_chosen * arguments_stride;
+            arguments[chosen] = across(tasks);
+            arguments[chosen + 1u] = down(tasks);
+            arguments[chosen + 2u] = 1u;
         }
         uint start = counters[count_indices];
         for (uint region = 0u; region < index_regions; region += 1u) {

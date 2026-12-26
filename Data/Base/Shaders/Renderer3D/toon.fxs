@@ -353,14 +353,30 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     vec4 extra = material_at(material, material_texel_toon_face);
     vec2 uv = material_uv(material, animated_place(material, picture_place));
     vec4 base = first * picture_colour(details.x, uv);
-    vec3 own = base.rgb;
+    vec3 n = normalize(smooth_normal);
+    n = back_face ? -n : n;
+    vec3 vertex_normal = n;
+    find_frame(n, place_x, place_y, uv_x, uv_y);
+    vec3 normal_texel = metal_rough.w >= 0.0 ? picture_numbers(metal_rough.w, uv).xyz : vec3(0.5, 0.5, 1.0);
+    bool is_mapped = metal_rough.w >= 0.0;
+    float occluded = 1.0 + surface_maps.y * (number_or(surface_maps.z, uv, 1.0) - 1.0);
+    vec3 emitted = emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb;
+    toon_shade = shade_values.rgb * colour_or(shade_values.w, uv, vec4(1.0)).rgb;
+    // What is laid on its colour, by a shader or a decal, is laid on the shade colour too, darkened as the material darkens its
+    // own colour there, so that it shows on the shaded side as on the lit.
+    float shade_share = clamp(luminance_of(toon_shade) / max(luminance_of(base.rgb), least_length), 0.0, 1.0);
+    if (runs_custom(uint(details.w + 0.5))) {
+        custom_run(material, uv, here, n, frame_tangent, base, 0.0, 1.0, emitted, normal_texel, occluded);
+        toon_shade = max(toon_shade + (ALBEDO - base.rgb) * shade_share, vec3(0.0));
+        base = vec4(ALBEDO, ALPHA);
+        emitted = EMISSION;
+        normal_texel = NORMAL_MAP;
+        is_mapped = is_mapped || material_at(material, material_texel_surface).y > 0.5;
+        occluded = clamp(AO, 0.0, 1.0);
+    }
     base = vec4(decalled_colour(base.rgb), base.a);
     surface_opacity = base.a;
     toon_lit = base.rgb;
-    toon_shade = shade_values.rgb * colour_or(shade_values.w, uv, vec4(1.0)).rgb;
-    // The decals are laid on the shade colour too, darkened as the material darkens its own colour there, so that they
-    // show on the shaded side as on the lit.
-    float shade_share = clamp(luminance_of(toon_shade) / max(luminance_of(own), least_length), 0.0, 1.0);
     toon_shade = toon_shade * decal_colour.a + decal_colour.rgb * shade_share;
     toon_part = uint(animation.w + 0.5);
     toon_control = numbers_or(maps.z, uv, vec4(1.0, 0.5, 1.0, 0.5));
@@ -371,26 +387,18 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     toon_ring = ring;
     toon_rim_light = vec3(0.0);
     vec3 v = eye_place.w > 0.5 ? -eye_forward.xyz : normalize(eye_place.xyz - here);
-    vec3 n = normalize(smooth_normal);
-    n = back_face ? -n : n;
     vec3 face = normalize(cross(place_x, place_y));
     face = dot(face, v) < 0.0 ? -face : face;
-    vec3 vertex_normal = n;
-    vec3 cross_y = cross(place_y, n);
-    vec3 cross_x = cross(n, place_x);
-    vec3 tangent = cross_y * uv_x.x + cross_x * uv_y.x;
-    vec3 bitangent = cross_y * uv_x.y + cross_x * uv_y.y;
-    float frame_scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-24));
-    tangent = tangent * frame_scale;
-    bitangent = bitangent * frame_scale;
+    vec3 tangent = frame_tangent;
+    vec3 bitangent = frame_bitangent;
     vec3 grain_axis = axis_u - vertex_normal * dot(vertex_normal, axis_u);
     if (dot(grain_axis, grain_axis) > least_squared && dot(tangent, tangent) > least_squared) {
         tangent = normalize(grain_axis) * (dot(tangent, grain_axis) < 0.0 ? -1.0 : 1.0);
         vec3 other = cross(vertex_normal, tangent);
         bitangent = dot(other, bitangent) < 0.0 ? -other : other;
     }
-    if (metal_rough.w >= 0.0) {
-        n = mapped_normal(picture_numbers(metal_rough.w, uv).xyz, surface_maps.x, tangent, bitangent, n);
+    if (is_mapped) {
+        n = mapped_normal(normal_texel, surface_maps.x, tangent, bitangent, n);
     }
     n = decalled_normal(n);
     float facing = dot(n, v);
@@ -433,7 +441,6 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
         }
     }
     vec3 around = toon_everywhere(here, n, rim_values.x);
-    float occluded = 1.0 + surface_maps.y * (number_or(surface_maps.z, uv, 1.0) - 1.0);
     vec3 indirect = toon_lit * around * occluded;
     vec3 rim_light = toon_rim_light + around;
     // A character's light rig, as much as it overrides the scene's: its key and rim stepped as a lamp's are, its fill
@@ -459,7 +466,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
         shown = toon_shade * toon_settings.y;
     }
     // Emission, in nits.
-    shown = shown + decalled_emission(emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb) * exposure;
+    shown = shown + decalled_emission(emitted) * exposure;
     // The matcap and the parametric rim, times the rim's picture, lit as far as the rim lighting mix says. The matcap's
     // across and up are square to the way to the eye, from the world's up, as UniVRM and the specification build them.
     vec3 rim = vec3(0.0);

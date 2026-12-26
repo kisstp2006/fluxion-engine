@@ -94,7 +94,8 @@ static class PicturesReadAgain
                     stage.Resources.Update();
                     longest = Math.Max(longest, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
                     began = Stopwatch.GetTimestamp();
-                    table.Upload(0);
+                    table.Update(0);
+                    table.Send();
                     longestFrame = Math.Max(longestFrame, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
                     graphics.DrawOnly(stage.Renderer);
                 }

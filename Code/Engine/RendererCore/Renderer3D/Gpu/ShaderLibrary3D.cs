@@ -43,24 +43,83 @@ internal sealed class ShaderLibrary3D(Device device)
     /// them, <see cref="Usable"/> ends once each is there quickly compiled, which draws the same more slowly, and
     /// <see cref="Done"/> once each is there optimised; each after the driver has compiled them in its turn, so that the
     /// first frame drawn with them does not stand still (<see cref="DriverShaders3D"/>).</summary>
-    public sealed record Optimised(Task Usable, Task Done);
+    public sealed class Optimised
+    {
+        public required Task Usable { get; init; }
+        public required Task<string?> Done { get; init; }
+        /// <summary>What keeps one of them from being made on this device, in its compiler's words; known once <see cref="Usable"/> has ended. Only custom surface
+        /// shaders are told so: the renderer's own are said when they are made.</summary>
+        public string? Problem => Usable is Task<string?> { IsCompletedSuccessfully: true } usable ? usable.Result : null;
+        /// <summary>Whether they are there optimised.</summary>
+        public bool IsOptimised => Done.IsCompletedSuccessfully && Done.Result is null;
+    }
 
     /// <summary><paramref name="variants"/> being compiled beside the frames, once under <paramref name="key"/> for every
     /// renderer that shares this library.</summary>
-    public Optimised Optimise(string key, Variant[] variants)
+    /// <param name="keptWithin">How long is waited for the optimised before they are compiled quickly too; <see cref="KeptWithin"/> where nothing is said.</param>
+    public Optimised Optimise(string key, Variant[] variants, TimeSpan? keptWithin = null)
     {
         if (_optimised.TryGetValue(key, out var known)) return known;
-        var done = Beside(() => PrepareDriver(HlslOptimization.Full, variants));
+        var done = Beside(() => MakeReady(HlslOptimization.Full, variants));
+        // What cannot be optimised may still be compiled quickly.
         var usable = device.Backend != Backend.D3D11 ? done : Beside(() =>
+            done.Wait(keptWithin ?? KeptWithin) && done.Result is null ? null : MakeReady(HlslOptimization.FastCompile, variants));
+        return _optimised[key] = new Optimised { Usable = usable, Done = done };
+    }
+
+    /// <summary>The shaders <paramref name="variants"/> compiled by all who compile them before they are drawn with, or what keeps one of them from it.</summary>
+    private string? MakeReady(HlslOptimization optimization, Variant[] variants)
+    {
+        var failed = Prepare(optimization, variants);
+        foreach (var variant in variants)
+            if (variant.Surfaces is not null && ProblemOf(variant, failed, optimization) is { } problem) return problem;
+        GiveDriver(optimization, variants);
+        return null;
+    }
+
+    /// <summary>What keeps a shader from being made, once it is prepared and <paramref name="failed"/> are the stages in HLSL that did not compile.</summary>
+    private string? ProblemOf(in Variant variant, HashSet<string> failed, HlslOptimization optimization)
+    {
+        try
         {
-            if (!done.Wait(KeptWithin)) PrepareDriver(HlslOptimization.FastCompile, variants);
-        });
-        return _optimised[key] = new Optimised(usable, done);
+            var module = Compile(device.Backend, device.ShaderCache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
+            // Without a cache nothing was compiled ahead.
+            if (device.Backend != Backend.D3D11 || device.ShaderCache != 0 && !(module[ShaderTarget.Hlsl50].FragmentText is { } fragment && failed.Contains(fragment))) return null;
+            // The compiler's words are a device's to say: another one's, as the game's own draws the frames meanwhile.
+            using var other = Device.Open(new DeviceDesc { Backend = device.Backend, ShaderCache = device.ShaderCache });
+            other.CreateShader(SourcesOf(module, variant.Name, optimization));
+            return null;
+        }
+        catch (ShaderException problem)
+        {
+            return problem.Message;
+        }
+        catch (RhiException problem)
+        {
+            return ErrorsIn(problem.Diagnostics);
+        }
+    }
+
+    /// <summary>What an HLSL compiler calls errors, without the warnings beside them and where in a text nobody wrote they are.</summary>
+    internal static string ErrorsIn(string diagnostics)
+    {
+        const string Mark = ": error ";
+        var errors = diagnostics.Split('\n').Where(line => line.Contains(Mark, StringComparison.Ordinal)).Select(line => line[(line.IndexOf(Mark, StringComparison.Ordinal) + 2)..].Trim());
+        return string.Join("; ", errors) is { Length: > 0 } said ? said : diagnostics.Trim();
+    }
+
+    /// <summary>Forgets what was compiled of a shader that is another now, as one that is being written is again and again.</summary>
+    public void Forget(string key, in Variant variant)
+    {
+        _optimised.Remove(key);
+        Compiled.TryRemove(KeyOf(device.Backend, variant), out _);
+        if (_driver is null) return;
+        foreach (var optimization in (ReadOnlySpan<HlslOptimization>)[HlslOptimization.Full, HlslOptimization.FastCompile]) DriverHas.TryRemove(new(_driver.Card, device.Backend, variant, optimization), out _);
     }
 
     /// <summary><paramref name="work"/> on a thread of its own: the thread pool's are the game's, whose frames would wait for
     /// one while each compiles for a minute.</summary>
-    private static Task Beside(Action work) =>
+    private static Task<string?> Beside(Func<string?> work) =>
         Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary><paramref name="work"/> done for every index up to <paramref name="count"/>, in order, on threads of their own,
@@ -94,16 +153,17 @@ internal sealed class ShaderLibrary3D(Device device)
     /// written as fast as it is asked for, and there is nothing to do.</summary>
     public void Prepare(params ReadOnlySpan<Variant> variants) => Prepare(HlslOptimization.Full, variants);
 
-    private void Prepare(HlslOptimization optimization, ReadOnlySpan<Variant> variants)
+    /// <returns>The stages Direct3D 11's compiler did not take.</returns>
+    private HashSet<string> Prepare(HlslOptimization optimization, ReadOnlySpan<Variant> variants)
     {
-        if (device.Backend is not (Backend.D3D11 or Backend.D3D12)) return;
+        if (device.Backend is not (Backend.D3D11 or Backend.D3D12)) return [];
         var wanted = new (Backend, Variant)[variants.Length];
         for (var index = 0; index < variants.Length; index++)
         {
             Asked?.Invoke(device.Backend, variants[index]);
             wanted[index] = (device.Backend, variants[index]);
         }
-        CompileAll(wanted, device.ShaderCache, (target, text) => device.PrecompileHlsl(target, text, Allowed(optimization)));
+        return CompileAll(wanted, device.ShaderCache, (target, text) => device.PrecompileHlsl(target, text, Allowed(optimization)));
     }
 
     /// <summary>Compiled, and then compiled by the driver, which would hold up a frame for it; how many the driver took, less
@@ -111,6 +171,11 @@ internal sealed class ShaderLibrary3D(Device device)
     internal int PrepareDriver(HlslOptimization optimization, Variant[] variants)
     {
         Prepare(optimization, variants);
+        return GiveDriver(optimization, variants);
+    }
+
+    private int GiveDriver(HlslOptimization optimization, Variant[] variants)
+    {
         if (_driver is null) return 0;
         var wanted = new List<(ShaderSources, ShaderAttribute[])>();
         var mine = new Dictionary<DriverKey, TaskCompletionSource>();
@@ -184,7 +249,8 @@ internal sealed class ShaderLibrary3D(Device device)
     public static void CompileAhead(nint cache, IReadOnlyList<(Backend Backend, Variant Variant)> wanted) =>
         CompileAll(wanted, cache, (target, text) => Fluxion.Rhi.Rhi.PrecompileHlsl(cache, target, text, Allowed(HlslOptimization.Full)));
 
-    private static void CompileAll(IReadOnlyList<(Backend Backend, Variant Variant)> wanted, nint cache, Func<string, string, Result> precompileHlsl)
+    /// <returns>The stages of Direct3D 11's that did not compile.</returns>
+    private static HashSet<string> CompileAll(IReadOnlyList<(Backend Backend, Variant Variant)> wanted, nint cache, Func<string, string, Result> precompileHlsl)
     {
         var modules = new CompiledShader?[wanted.Count];
         // What is kept needs no thread, which might come to its turn only after seconds on a busy computer.
@@ -218,7 +284,9 @@ internal sealed class ShaderLibrary3D(Device device)
         // FXC's time grows faster than a stage's length: the longest first, a core taking one stage at a time, so that no
         // long one is left to the end.
         var longestFirst = stages.OrderByDescending(stage => stage.Text.Length).ToArray();
-        OnOwnThreads(longestFirst.Length, index => precompileHlsl(longestFirst[index].Target, longestFirst[index].Text));
+        var results = new Result[longestFirst.Length];
+        OnOwnThreads(longestFirst.Length, index => results[index] = precompileHlsl(longestFirst[index].Target, longestFirst[index].Text));
+        return longestFirst.Where((_, index) => results[index] == Result.ShaderFailed).Select(stage => stage.Text).ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
@@ -265,16 +333,18 @@ internal sealed class ShaderLibrary3D(Device device)
     /// function, and which runs for a material's number.</summary>
     public static string Surfaces(IReadOnlyList<SurfaceShader3D> surfaces)
     {
-        var text = new StringBuilder();
-        for (var index = 0; index < surfaces.Count; index++) text.Append(surfaces[index].Function(index + 1, MaterialTexel.SurfaceValues));
-        text.Append("\nvoid custom_surface(uint number) {\n");
+        var only = surfaces.Count == 1 ? surfaces[0] : null;
+        var text = new StringBuilder($"const uint custom_number = {only?.Number ?? 0}u;\n");
+        foreach (var surface in surfaces) text.Append(surface.Function());
+        text.Append("\nvoid custom_surface(uint number) {\n    ");
         for (var index = 0; index < surfaces.Count; index++)
-            text.Append(index == 0 ? "    " : " else ").Append($"if (number == {index + 1}u) {{\n        custom_surface_{index + 1}();\n    }}");
+            text.Append(index == 0 ? "" : " else ").Append($"if (number == {surfaces[index].Number}u) {{\n        {surfaces[index].FunctionName}();\n    }}");
         return text.Append("\n}\n").ToString();
     }
 
     private static (Backend, string) KeyOf(Backend backend, in Variant variant) =>
-        (backend, (variant.Features == AllFeatures ? variant.Name : $"{variant.Name}/{variant.Features}" + (variant.Surfaces is null ? "" : "/" + variant.Surfaces))
+        (backend, (variant.Features == AllFeatures ? variant.Name : $"{variant.Name}/{variant.Features}")
+                  + (variant.Surfaces is null ? "" : "/" + variant.Surfaces)
                   + (variant.DepthOnly ? "/depth" : ""));
 
     private static CompiledShader Compile(Backend backend, nint cache, string name, uint features, string? surfaces, bool depthOnly)

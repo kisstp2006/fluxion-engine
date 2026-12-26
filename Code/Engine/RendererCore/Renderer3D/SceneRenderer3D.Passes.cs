@@ -256,14 +256,21 @@ public sealed partial class SceneRenderer3D
     private void DrawRegion(CommandList list, uint phase, uint kind, uint shading)
     {
         if (!AsksFor(shading)) return;
-        var region = kind * GpuConstants.Shadings + shading - GpuConstants.ShadesPlain;
+        DrawIndices(list, phase, kind, shading, custom: false);
+        if (Materials.SolidDrawn.Count > 0) DrawIndices(list, phase, kind, shading, custom: true);
+    }
+
+    /// <summary>The same of those with a custom surface shader or of those without one.</summary>
+    private void DrawIndices(CommandList list, uint phase, uint kind, uint shading, bool custom)
+    {
+        var region = kind * GpuConstants.ShadingsWithCustom + (custom ? GpuConstants.Shadings : 0) + shading - GpuConstants.ShadesPlain;
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Draw + phase * GpuConstants.IndexRegions + region));
     }
 
     /// <summary>Whether a material asks for this shading.</summary>
     private bool AsksFor(uint shading)
     {
-        var asked = Materials.Features & MaterialFeatures.Compiled;
+        var asked = Materials.Features & MaterialFeatures.Compiled & ~MaterialFeatures.Custom;
         return shading switch
         {
             GpuConstants.ShadesOpenBase => (asked & MaterialFeatures.OpenPbr) != 0,
@@ -354,6 +361,7 @@ public sealed partial class SceneRenderer3D
         list.SetTexture(SlotTiles, _graph.TextureOf(_gTiles), _point);
         list.SetTexture(SlotTables, _tables.Tables, _linear);
         if (opaque) list.SetTexture(SlotMeshDecals, _meshDecalsOn ? _graph.TextureOf(_gMeshDecals) : _meshDecals.Untouched1x1, _point);
+        if (opaque) list.SetTexture(SlotCustomLayers, _customOn ? CustomLayers : _custom.Untouched1x1, _point);
         list.SetTexture(SlotSheets, opaque ? _characterDecals.Sheets : _characterDecals.Untouched1x1, _linear);
         BindGi(list);
         list.SetTexture(SlotExposure, _exposureState, _point);
@@ -411,6 +419,43 @@ public sealed partial class SceneRenderer3D
         _sky.Bind(list);
     }
 
+    /// <summary>What each custom surface shader says of the solid surfaces that run it, where the prepass left them, for the shading to read.</summary>
+    private void RunCustomSurfaces(CommandList list)
+    {
+        var pass = new PassDesc { ColorCount = CustomSurfaces3D.Layers };
+        // Only the first layer says where a shader ran, and is read everywhere.
+        for (var layer = 0; layer < CustomSurfaces3D.Layers; layer++)
+            pass.Colors[layer] = new ColorAttachment { Texture = CustomLayers, Layer = (uint)layer, Load = layer == 0 ? LoadOp.Clear : LoadOp.DontCare, ClearColor = new Color4(0, 0, 0, 0) };
+        pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = LoadOp.Keep };
+        list.BeginPass(pass);
+        list.SetViewport(new Viewport(0, 0, _width, _height));
+        foreach (var pipeline in _custom.Of(Materials.SolidDrawn))
+        {
+            list.SetPipeline(pipeline);
+            BindView(list);
+            BindLighting(list);
+            BindPictures(list);
+            list.SetTexture(SlotExposure, _exposureState, _point);
+            if (Path == GeometryPath3D.MeshShaders)
+            {
+                BindMeshBuffers(list);
+                list.SetStorageBuffer(5, _counters);
+                list.SetStorageBuffer(7, _clusters.Buffer);
+                list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Chosen));
+                continue;
+            }
+            BindCorners(list);
+            for (var kind = GpuConstants.SolidKind; kind <= GpuConstants.MaskedKind; kind++)
+                for (var shading = GpuConstants.ShadesPlain; shading <= GpuConstants.ShadesExtended; shading++)
+                {
+                    if (!AsksFor(shading)) continue;
+                    DrawIndices(list, GpuConstants.FirstPhase, kind, shading, custom: true);
+                    DrawIndices(list, GpuConstants.SecondPhase, kind, shading, custom: true);
+                }
+        }
+        list.EndPass();
+    }
+
     /// <summary>The opaque surfaces lit where the prepass left them, each by a shader with no more code than its material
     /// asks for, or all of them counted over each other.</summary>
     private void Shade(CommandList list, bool overdraw)
@@ -422,7 +467,7 @@ public sealed partial class SceneRenderer3D
         else
         {
             var plain = _lit.Plain.For(_frameHasExtras);
-            var onlyPlain = _lit.Features == MaterialFeatures.None;
+            var onlyPlain = (_lit.Features & ~MaterialFeatures.Custom) == MaterialFeatures.None;
             DrawSurfaces(list, plain, onlyPlain ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
             if (!onlyPlain)
             {
@@ -455,13 +500,13 @@ public sealed partial class SceneRenderer3D
             return;
         }
         BindCorners(list);
-        for (var region = 0u; region < GpuConstants.IndexRegions; region++)
-        {
-            var shading = GpuConstants.ShadesPlain + region % GpuConstants.Shadings;
-            if (kind != GpuConstants.ShadesAll && kind != shading) continue;
-            DrawRegion(list, GpuConstants.FirstPhase, region / GpuConstants.Shadings, shading);
-            DrawRegion(list, GpuConstants.SecondPhase, region / GpuConstants.Shadings, shading);
-        }
+        for (var meshlets = GpuConstants.SolidKind; meshlets <= GpuConstants.MaskedKind; meshlets++)
+            for (var shading = GpuConstants.ShadesPlain; shading <= GpuConstants.ShadesExtended; shading++)
+            {
+                if (kind != GpuConstants.ShadesAll && kind != shading) continue;
+                DrawRegion(list, GpuConstants.FirstPhase, meshlets, shading);
+                DrawRegion(list, GpuConstants.SecondPhase, meshlets, shading);
+            }
     }
 
     /// <summary>The toon outlines' hulls: into the prepass's depth, normals and motion, or shaded over the frame's light

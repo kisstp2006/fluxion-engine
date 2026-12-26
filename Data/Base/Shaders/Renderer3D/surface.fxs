@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // What a custom surface shader (a .shader3d file, Renderer3D's SurfaceShader3D) reads and writes: the surface, filled
 // from its material before it runs and read back by the shading after; where the pixel is; and the colour helper it
-// calls, toLinear. Included by lit.fxs before custom-surfaces.fxs, and on one line by SurfaceShader3D where
-// it checks a file alone, so nothing here may be a comment past the start of a line.
+// calls, toLinear. Included by custom-run.fxs, custom-read.fxs and custom-none.fxs, and by SurfaceShader3D where it checks a
+// file alone.
 
 // The surface: its colour (linear), alpha, metalness, roughness, emission in nits, its normal map's texel in the
 // surface's frame (nought to one, a flat one blue), and its occlusion.

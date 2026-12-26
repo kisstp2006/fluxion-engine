@@ -13,6 +13,7 @@
 // open_read and open_view once a pixel and open_shine, open_area and open_around for its lights; reads the material's
 // texels 16 to 36 (look.fxs).
 #include "numbers.fxs"
+#include "openpbr-pictures.fxs"
 
 // The smoothest a lobe is let be.
 const float open_least_roughness = 0.045;
@@ -141,8 +142,7 @@ vec4 open_read(uint material, vec2 uv) {
     open_base = vec4(base_values.y * number_or(maps_base.z, uv, 1.0), 0.0, 0.0, 0.0);
     open_specular = vec4(specular.rgb * open_mapped_colour(maps_film.z, uv), base_values.z * number_or(maps_base.w, uv, 1.0));
     open_read_layers(material, uv, base_values.w, maps_specular, maps_film);
-    return vec4(base_values.x * number_or(maps_base.x, uv, 1.0), number_or(maps_specular.x, uv, 1.0), number_or(maps_base.y, uv, 1.0),
-                number_or(maps_film.y, uv, 1.0));
+    return open_pictures(material, uv);
 }
 
 float open_fifth(float x) {

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// What a custom surface shader reads of its material's pictures at a place of its own choosing: included by lit.fxs
-// between surface.fxs and custom-surfaces.fxs, once picture_level is defined.
+// What a custom surface shader reads of its material: the numbers and the pictures it asked for itself, and the material's
+// emission picture at a place of its own choosing. Included once picture_colour and its kin are defined
+// (pictures-table.fxs or pictures-array.fxs), by custom-run.fxs.
+
+// What stands for a picture of its own that a material does not give (Fluxion.Core.Graphics.ShaderPictureStandIn).
+const float stand_in_white = -1.0;
+const float stand_in_black = -2.0;
+const float stand_in_grey = -3.0;
 
 // The material's emission picture at a place, linear, without the emission's colour: white where it has none. A screen
 // bent, torn or read for each colour apart is read with it.
@@ -11,4 +17,66 @@ vec3 emissionPicture(vec2 place) {
         result = picture_level(code, place, 0.0).rgb;
     }
     return result;
+}
+
+// Four of the shader's own numbers, as its uniform block lays them out. A material without room for them all has them among
+// another's texels.
+vec4 custom_value(uint texel) {
+    vec4 surface = material_at(custom_material, material_texel_surface);
+    return material_at(uint(surface.z + 0.5), uint(surface.w + 0.5) + texel);
+}
+
+// A picture of its own: its code or what stands for it, and how many texels it is across and down.
+vec4 custom_picture(uint number) {
+    return material_at(custom_material, material_texel_surface_values + number);
+}
+
+vec4 stand_in(float code) {
+    vec4 result = vec4(0.5, 0.5, 1.0, 1.0);
+    if (code > stand_in_white - 0.5) {
+        result = vec4(1.0);
+    } else if (code > stand_in_black - 0.5) {
+        result = vec4(0.0, 0.0, 0.0, 1.0);
+    } else if (code > stand_in_grey - 0.5) {
+        result = vec4(0.5, 0.5, 0.5, 1.0);
+    }
+    return result;
+}
+
+// What sample, sample_level and texture_size of such a picture become, and the first two for one of numbers.
+vec4 custom_sample(vec4 picture, vec2 place) {
+    vec4 result = stand_in(picture.x);
+    if (picture.x >= 0.0) {
+        result = picture_colour(picture.x, place);
+    }
+    return result;
+}
+
+vec4 custom_sample_level(vec4 picture, vec2 place, float level) {
+    vec4 result = stand_in(picture.x);
+    if (picture.x >= 0.0) {
+        result = picture_level(picture.x, place, level);
+    }
+    return result;
+}
+
+vec4 custom_sample_numbers(vec4 picture, vec2 place) {
+    vec4 result = stand_in(picture.x);
+    if (picture.x >= 0.0) {
+        result = picture_numbers(picture.x, place);
+    }
+    return result;
+}
+
+vec4 custom_sample_level_numbers(vec4 picture, vec2 place, float level) {
+    vec4 result = stand_in(picture.x);
+    if (picture.x >= 0.0) {
+        result = picture_numbers_level(picture.x, place, level);
+    }
+    return result;
+}
+
+ivec2 custom_size(vec4 picture, int level) {
+    vec2 size = max(floor(picture.yz / exp2(float(level))), vec2(1.0));
+    return ivec2(int(size.x), int(size.y));
 }

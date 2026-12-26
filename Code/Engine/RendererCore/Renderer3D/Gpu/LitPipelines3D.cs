@@ -33,20 +33,20 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
 
     /// <summary>The material extensions these draw.</summary>
     public MaterialFeatures Features => features;
-    /// <summary>How many times the materials' custom surface shaders had grown when these were made.</summary>
+    /// <summary>How many times the custom surface shaders of what is drawn after the opaque surfaces had changed when these were made.</summary>
     public int SurfacesRevision => surfacesRevision;
-    /// <summary>The custom surface shaders in them, as the shaders are told; null for none.</summary>
-    public string? Surfaces { get; init; }
+    /// <summary>The custom surface shaders in what is drawn after the opaque surfaces, which run their own before (<see cref="CustomSurfaces3D"/>).</summary>
+    public required IReadOnlyList<SurfaceShader3D> Surfaces { get; init; }
     /// <summary>How well Direct3D 11's shaders are optimised: quickly compiled until the optimised are there
     /// (<see cref="ShaderLibrary3D.Optimised"/>).</summary>
-    public HlslOptimization Optimization { get; } = shaders.Done.IsCompleted ? HlslOptimization.Full : HlslOptimization.FastCompile;
+    public HlslOptimization Optimization { get; } = shaders.IsOptimised ? HlslOptimization.Full : HlslOptimization.FastCompile;
     /// <summary>Whether the optimised shaders have come since these were made.</summary>
-    public bool Outdone => Optimization != HlslOptimization.Full && shaders.Done.IsCompleted;
+    public bool Outdone => Optimization != HlslOptimization.Full && shaders.IsOptimised;
 
     /// <summary>The last set where its pipelines are compiled as well as these; else null, and all are made again.</summary>
     public LitPipelines3D? Kept => before is not null && before.Optimization == Optimization ? before : null;
-    /// <summary><see cref="Kept"/> where it also draws the same materials.</summary>
-    public LitPipelines3D? KeptWhole => Kept is { } kept && kept.Features == Features && kept.SurfacesRevision == SurfacesRevision ? kept : null;
+    /// <summary><see cref="Kept"/> where it also draws the same opaque materials, which have their custom surface shaders run before.</summary>
+    public LitPipelines3D? KeptOpaque => Kept is { } kept && ((kept.Features ^ Features) & ~MaterialFeatures.Custom) == 0 ? kept : null;
 
     /// <summary>Whether all are made, so that <see cref="Finish"/> returns at once.</summary>
     public bool IsReady => _making.TrueForAll(part => part.Making.IsReady);
@@ -68,7 +68,7 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
             Take(ref OutlinePrepass, ref kept.OutlinePrepass);
             Take(ref OwnShadow, ref kept.OwnShadow);
         }
-        if (KeptWhole is { } whole)
+        if (KeptOpaque is { } whole)
         {
             Take(ref Extended.Usual, ref whole.Extended.Usual);
             Take(ref Extended.WithExtras, ref whole.Extended.WithExtras);

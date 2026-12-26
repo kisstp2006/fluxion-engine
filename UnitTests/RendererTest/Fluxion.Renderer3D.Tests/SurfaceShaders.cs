@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
@@ -9,6 +10,7 @@ using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
+using Fluxion.ShaderCompiler;
 
 /// <summary>Custom surface shaders, .shader3d files: read, their own numbers and their
 /// defaults found, a mistake said at the file's own line and column and what the engine keeps refused; drawn, each
@@ -20,7 +22,7 @@ static class SurfaceShaders
     private const float Share = 0.05f, Least = 0.01f;
     private const int Block = 2;
     private static readonly Quaternion FacingCamera = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
-    private static readonly Vector3 Paint = new(0.2f, 0.4f, 0.8f), WallColour = new(0.5f, 0.5f, 0.5f), Red = new(1, 0, 0);
+    private static readonly Vector3 Paint = new(0.2f, 0.4f, 0.8f), WallColour = new(0.5f, 0.5f, 0.5f), Red = new(1, 0, 0), Glow = new(0.25f, 0.5f, 0.75f);
 
     private const string Tinted = """
         uniform Look : 3 {
@@ -74,29 +76,32 @@ static class SurfaceShaders
     public static void Reading(Action<bool, string> check)
     {
         check(SurfaceShader3D.Read("plain", SurfaceShader3D.Plain).Problem is null, "a plain surface shader reads");
-        var template = SurfaceShader3D.Read("template", SurfaceShader3D.Template);
-        check(template.Problem is null && template.Values is [{ Name: "tint", Kind: SurfaceValueKind.Vec4 } tint] && tint.Default == Vector4.One,
-            $"a new surface shader's tint is its own number, white at first ({template.Problem})");
-        var numbers = SurfaceShader3D.Read("numbers", "uniform Look : 3 {\n    float speed = 2.5;\n    vec3 tint = vec3(0.5, -1.0, 2.0);\n    int count = 3;\n" +
+        var template = SurfaceShader3D.Read("template", SurfaceShader3D.Kind.Template);
+        check(template.Problem is null && template.Values is [{ Name: "tint", Type: ShaderType.Vec3 } tint] && tint.Default == new Vector4(1, 1, 1, 0) && tint.Hints.Get<LinearColorAttribute>() is not null,
+            $"a new surface shader's tint is its own colour, white at first ({template.Problem})");
+        var numbers = SurfaceShader3D.Read("numbers", "uniform Look {\n    float speed = 2.5;\n    vec3 tint = vec3(0.5, -1.0, 2.0);\n    int count = 3;\n" +
                                                       "    vec2 spread = vec2(0.25);\n}\nfragment {\n    ALBEDO = ALBEDO * tint * speed * float(count) + vec3(spread, TIME);\n}\n");
-        check(numbers.Problem is null && numbers.Values.Count == 4
-              && numbers.Values[0] == new SurfaceValue("speed", SurfaceValueKind.Float, new Vector4(2.5f))
-              && numbers.Values[1] == new SurfaceValue("tint", SurfaceValueKind.Vec3, new Vector4(0.5f, -1, 2, 0))
-              && numbers.Values[2] == new SurfaceValue("count", SurfaceValueKind.Int, new Vector4(3))
-              && numbers.Values[3].Default == new Vector4(0.25f) && numbers.ReadsTime && !numbers.WritesNormalMap,
+        check(numbers.Problem is null && numbers.Values is [{ Name: "speed", Type: ShaderType.Float, Default.X: 2.5f }, { Name: "tint", Type: ShaderType.Vec3 } second,
+                  { Name: "count", Type: ShaderType.Int, Default.X: 3 }, { Name: "spread", Type: ShaderType.Vec2 } last] && second.Default == new Vector4(0.5f, -1, 2, 0)
+              && last.Default == new Vector4(0.25f, 0.25f, 0, 0) && numbers.ReadsTime && !numbers.WritesNormalMap && !numbers.WritesAlpha,
             $"a surface shader's own numbers, their kinds and defaults, negatives and one number for a vector's all ({numbers.Problem})");
         check(SurfaceShader3D.Read("early", "fragment {\n    ALBEDO = vec3(1.0, 0.0, 0.0);\n    return;\n}\n").Problem is null,
             "a surface shader's stage may return early");
+        check(SurfaceShader3D.Read("older", "uniform Look : 3 {\n    float speed = 1.0;\n}\nfragment {\n    ALBEDO *= speed;\n}\n").Problem is null, "a file that says its block's slot, as they had to, still reads");
+        check(SurfaceShader3D.Read("one", Tinted).Number == SurfaceShader3D.Read("other", Tinted).Number && SurfaceShader3D.Read("one", Tinted).Number != SurfaceShader3D.Read("one", Swapped).Number,
+            "the same text has the same number, and another has another");
         Said(check, "a mistake", Broken, "2:");
         Said(check, "a mistake on the first line", "fragment { ALBEDO = vec2(1.0, 0.0); }", "1:");
-        Said(check, "the engine's output", "fragment {\n    target = vec4(1.0);\n}\n", "2:5: `target` is the engine's");
-        Said(check, "a block at another slot", "uniform Look : 4 {\n    float speed = 1.0;\n}\nfragment {\n}\n", "at slot 3: `Look` is at 4");
-        Said(check, "no fragment stage", "uniform Look : 3 {\n    float speed = 1.0;\n}\n", "no fragment stage");
-        Said(check, "a vertex stage", "vertex {\n}\nfragment {\n}\n", "1:1: `vertex`");
-        Said(check, "a picture of its own", "texture2d noise : 0;\nfragment {\n}\n", "1:1: `texture2d`: a 3D shader binds nothing of its own");
-        Said(check, "an include", "#include \"view.fxs\"\nfragment {\n}\n", "1:1: `#`");
-        Said(check, "a number of a kind the material cannot keep", "uniform Look : 3 {\n    bool on = true;\n}\nfragment {\n}\n", "2:5: `bool on`");
+        Said(check, "the engine's output", "fragment {\n    target = vec4(1.0);\n}\n", "2:5: `target`: the engine draws the pixel");
+        Said(check, "holes of its own", "fragment {\n    discard;\n}\n", "2:5: `discard`: holes are the material's");
+        Said(check, "a second block", "uniform Look { float speed; }\nuniform More { float size; }\nfragment {\n}\n", "2:1: the values of a 3D shader are one uniform block");
+        Said(check, "no fragment stage", "uniform Look {\n    float speed = 1.0;\n}\n", "a 3D shader has a fragment stage");
+        Said(check, "a vertex stage", "vertex {\n}\nfragment {\n}\n", "1:1: a 3D shader has no vertex stage");
+        Said(check, "an include", "#include \"view.fxs\"\nfragment {\n}\n", "1:1: a 3D shader is one file, and includes nothing");
+        Said(check, "a number of a kind the material cannot keep", "uniform Look {\n    mat4 turned;\n}\nfragment {\n    ALBEDO = (turned * vec4(1.0)).rgb;\n}\n", "2:10: `turned`");
         Said(check, "an engine function", "fragment {\n    ALBEDO = material_colour(0u).rgb;\n}\n", "2:");
+        Said(check, "a picture too many", string.Concat(Enumerable.Range(0, 17).Select(index => $"texture2d picture_{index};\n"))
+            + $"fragment {{\n    ALBEDO = {string.Join(" + ", Enumerable.Range(0, 17).Select(index => $"sample(picture_{index}, UV).rgb"))};\n}}\n", "17:11: a 3D shader has at most 16 pictures");
     }
 
     private static void Said(Action<bool, string> check, string what, string text, string expected)
@@ -110,7 +115,12 @@ static class SurfaceShaders
     {
         Drawn(graphics, files, path, check);
         Emitting(graphics, files, path, check);
+        OwnPictures(graphics, files, path, check);
+        ManyValues(graphics, files, path, check);
+        InEveryShading(graphics, files, path, check);
+        Side(graphics, files, path, check);
         WhileCompiling(graphics, files, path, check);
+        OneRefused(graphics, files, path, check);
         foreach (var transparency in (ReadOnlySpan<Transparency3D>)[Transparency3D.Sorted, Transparency3D.WeightedBlended])
             SeeThrough(graphics, files, path, transparency, check);
     }
@@ -218,11 +228,184 @@ static class SurfaceShaders
         check(Close(measured, new Vector3(0, 0, 0.5f)), $"{path}: a surface shader reads its material's emission picture where it likes: blue ({Said(measured)})");
     }
 
+    /// <summary>A shader with pictures of its own: a quad whose material gives them, and one whose material leaves them to what stands for them.</summary>
+    private static void OwnPictures(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const string Text = """
+            texture2d snow;
+            [[numbers, black]] texture2d amount;
+            [[normal]] texture2d bumps;
+
+            float across(vec2 place) {
+                return sample_level(amount, place, 0.0).r;
+            }
+
+            fragment {
+                ivec2 size = texture_size(snow, 0);
+                ALBEDO = vec3(sample(snow, UV).r, across(UV), size.x > 1 ? 0.25 : sample(bumps, UV).b);
+            }
+            """;
+        using var stage = Dark(graphics, files, path);
+        var surface = SurfaceShader3D.Read("snowy", Text);
+        check(surface.Problem is null, $"{path}: a shader with three pictures of its own ({surface.Problem})");
+        var shader = stage.Resources.Add("snowy", surface);
+        // Half as bright a light as white is 188 of 255 as a colour, and 128 as a number.
+        const byte HalfColour = 188, HalfNumber = 128;
+        const int Side = 2;
+        byte[] All(byte value) => [.. Enumerable.Repeat(value, Side * Side * 4)];
+        var given = new Material { Name = "given", Unlit = true, Surface = shader };
+        given.SurfacePictures["snow"] = stage.Resources.Add("snow", Picture.FromRgba(Side, Side, All(HalfColour)));
+        given.SurfacePictures["amount"] = stage.Resources.Add("amount", Picture.FromRgba(Side, Side, All(HalfNumber), linear: true));
+        var places = new[] { new Vector3(-0.6f, 0, 0), new Vector3(0.6f, 0, 0) };
+        Quad(stage, "given", stage.Resources.Add("given", given), places[0]);
+        Quad(stage, "left", stage.Resources.Add("left", new Material { Name = "left", Unlit = true, Surface = shader }), places[1]);
+        var picture = Draw(stage);
+        var (measured, stands) = (Around(stage, picture, places[0]), Around(stage, picture, places[1]));
+        check(Close(measured, new Vector3(0.5f, 0.5f, 0.25f)), $"{path}: a shader reads the pictures its material gives, one as a colour, one as numbers, and how large they are ({Said(measured)})");
+        check(Close(stands, new Vector3(1, 0, 1)), $"{path}: white, black and flat stand for those it does not give ({Said(stands)})");
+        given.SurfacePictures["snow"] = given.SurfacePictures["amount"];
+        given.SurfacePictures.Remove("amount");
+        given.Changed();
+        measured = Around(stage, Draw(stage), places[0]);
+        check(measured.Y < Least && Close(measured, new Vector3(measured.X, 0, 0.25f)), $"{path}: and what it gives later ({Said(measured)})");
+    }
+
+    /// <summary>As many numbers as a shader may have, more than a material has room for: each material's own, given back when its shader goes.</summary>
+    private static void ManyValues(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Count = 64;
+        var text = "uniform Look {\n" + string.Concat(Enumerable.Range(0, Count).Select(index => $"    vec4 colour_{index} = vec4(0.0, 0.0, 0.001, 0.0);\n")) + "}\nfragment {\n    ALBEDO = vec3(0.0);\n"
+                   + string.Concat(Enumerable.Range(0, Count).Select(index => $"    ALBEDO += colour_{index}.rgb;\n")) + "}\n";
+        using var stage = Dark(graphics, files, path);
+        var shader = stage.Resources.Add("many", SurfaceShader3D.Read("many", text));
+        Material Made(string name, Vector3 first, Vector3 last)
+        {
+            var material = new Material { Name = name, Unlit = true, Surface = shader };
+            (material.SurfaceValues["colour_0"], material.SurfaceValues[$"colour_{Count - 1}"]) = (new Vector4(first, 0), new Vector4(last, 0));
+            return material;
+        }
+        var (one, other) = (Made("one", new(0.5f, 0, 0), new(0, 0.25f, 0)), Made("other", new(0, 0.75f, 0), new(0.125f, 0, 0)));
+        var places = new[] { new Vector3(-0.6f, 0, 0), new Vector3(0.6f, 0, 0) };
+        Quad(stage, "one", stage.Resources.Add("one", one), places[0]);
+        Quad(stage, "other", stage.Resources.Add("other", other), places[1]);
+        const float Rest = (Count - 2) * 0.001f;
+        var picture = Draw(stage);
+        var (first, second) = (Around(stage, picture, places[0]), Around(stage, picture, places[1]));
+        check(Close(first, new Vector3(0.5f, 0.25f, Rest)) && Close(second, new Vector3(0.125f, 0.75f, Rest)), $"{path}: {Count} numbers of each of two materials ({Said(first)}, {Said(second)})");
+        var before = stage.Renderer.Materials.MaterialCount;
+        for (var round = 0; round < 3; round++)
+        {
+            one.Surface = default;
+            Draw(stage);
+            one.Surface = shader;
+            first = Around(stage, Draw(stage), places[0]);
+        }
+        check(Close(first, new Vector3(0.5f, 0.25f, Rest)) && stage.Renderer.Materials.MaterialCount == before,
+            $"{path}: and they take the same place again after they were let go ({Said(first)}, {before} places, then {stage.Renderer.Materials.MaterialCount})");
+    }
+
+    /// <summary>One shader on a surface of each shading: what it says it gives off is what is seen in a room without a light, and how it is lit follows its colour.</summary>
+    private static void InEveryShading(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Dark(graphics, files, path);
+        var shader = stage.Resources.Add("glowing", SurfaceShader3D.Read("glowing", Glowing));
+        var shadings = Enum.GetValues<Shading3D>().Where(shading => shading != Shading3D.Unlit).ToArray();
+        for (var index = 0; index < shadings.Length; index++)
+        {
+            var name = shadings[index].ToString();
+            Quad(stage, name, stage.Resources.Add(name, new Material { Name = name, Shading = shadings[index], Surface = shader }), PlaceOf(index, 0.6f));
+            Quad(stage, $"{name} without", stage.Resources.Add($"{name} without", new Material { Name = name, Shading = shadings[index], Color = new Vector4(0, 0, 0, 1), Emission = Glow }), PlaceOf(index, -0.6f));
+        }
+        // A toon surface is shown through a curve of its own, which takes this much off every colour, however bright the display.
+        const float TakenByNeutral = 0.04f;
+        var picture = Draw(stage);
+        for (var index = 0; index < shadings.Length; index++)
+        {
+            var expected = Glow - new Vector3(shadings[index] == Shading3D.Toon ? TakenByNeutral : 0);
+            var (measured, without) = (Around(stage, picture, PlaceOf(index, 0.6f)), Around(stage, picture, PlaceOf(index, -0.6f)));
+            check(Close(measured, expected) && Close(without, expected), $"{path}: a {shadings[index]} surface gives off what its shader says, as one does whose material says it ({Said(measured)}, {Said(without)})");
+        }
+        Vector3 PlaceOf(int index, float up) => new((index - (shadings.Length - 1) / 2f) * 1.1f, up, 0);
+    }
+
+    /// <summary>Many shaders side by side, each drawn as it says; one leaves the picture and what ran it goes, and one changes and takes no more place than before.</summary>
+    private static void Side(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Across = 5, Down = 4, Count = Across * Down;
+        const float Apart = 0.5f, Size = 0.4f;
+        using var stage = Dark(graphics, files, path);
+        string TextOf(int index, float blue) => string.Create(CultureInfo.InvariantCulture, $"fragment {{\n    ALBEDO = vec3({(index % Across + 1f) / Across:0.00}, {(index / Across + 1f) / Down:0.00}, {blue:0.0000});\n}}\n");
+        Vector3 ColourOf(int index, float blue) => new((index % Across + 1f) / Across, (index / Across + 1f) / Down, blue);
+        Vector3 PlaceOf(int index) => new((index % Across - (Across - 1) / 2f) * Apart, (index / Across - (Down - 1) / 2f) * Apart, 0);
+        Handle<SurfaceShader3D> ShaderOf(int index, float blue) => stage.Resources.Add($"shader {index} {blue}", SurfaceShader3D.Read($"shader {index}", TextOf(index, blue)));
+        var materials = new Material[Count];
+        for (var index = 0; index < Count; index++)
+        {
+            materials[index] = new Material { Name = $"material {index}", Unlit = true, Surface = ShaderOf(index, 0.5f) };
+            Quad(stage, $"quad {index}", stage.Resources.Add($"material {index}", materials[index]), PlaceOf(index), Size);
+        }
+        var clock = Stopwatch.StartNew();
+        var picture = Draw(stage);
+        Console.WriteLine($"  {path}: the first picture with {Count} shaders after {clock.Elapsed.TotalSeconds:0.0} s");
+        var wrong = Enumerable.Range(0, Count).Where(index => !Close(Around(stage, picture, PlaceOf(index)), ColourOf(index, 0.5f))).ToList();
+        check(wrong.Count == 0 && stage.Renderer.CustomSurfaces == Count, $"{path}: {Count} shaders side by side, the first picture of them after {clock.Elapsed.TotalSeconds:0.0} s, are each drawn as they say: not {string.Join(", ", wrong)}");
+
+        materials[0].Surface = default;
+        const int Changes = 10;
+        for (var change = 1; change <= Changes; change++)
+        {
+            materials[1].Surface = ShaderOf(1, change / (float)Changes);
+            picture = Draw(stage);
+        }
+        var (plain, changed) = (Around(stage, picture, PlaceOf(0)), Around(stage, picture, PlaceOf(1)));
+        check(Close(plain, Vector3.One) && Close(changed, ColourOf(1, 1)) && stage.Renderer.CustomSurfaces == Count - 1,
+            $"{path}: one without its shader and one changed {Changes} times leave nothing behind ({stage.Renderer.CustomSurfaces} kept, {Said(plain)}, {Said(changed)})");
+    }
+
+    /// <summary>A shader the language takes and Direct3D 11 does not, which cannot tell how often its picture is read: it alone is drawn plain and says why, on
+    /// a solid surface and on a see-through one beside others.</summary>
+    private static void OneRefused(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const string Endless = """
+            texture2d snow;
+            fragment {
+                float place = UV.x;
+                vec3 sum = vec3(0.0);
+                while (place < 1000000.0) {
+                    sum = max(sum, sample(snow, vec2(place, UV.y)).rgb);
+                    place = place * 1.5 + sum.r + 1.0;
+                }
+                ALBEDO = sum * vec3(0.0, 1.0, 0.0);
+            }
+            """;
+        foreach (var isSolid in (ReadOnlySpan<bool>)[true, false])
+        {
+            using var stage = Dark(graphics, files, path);
+            var (endless, good) = (SurfaceShader3D.Read("endless", Endless), SurfaceShader3D.Read("tinted", Tinted));
+            Handle<Material> Made(string name, SurfaceShader3D shader)
+            {
+                var material = new Material { Name = name, Color = new Vector4(Paint, 1), Unlit = true, AlphaMode = isSolid ? AlphaMode3D.Opaque : AlphaMode3D.Blend, Surface = stage.Resources.Add(name, shader) };
+                material.SurfaceValues["tint"] = new Vector4(1, 0, 0, 1);
+                return stage.Resources.Add(name, material);
+            }
+            var places = new[] { new Vector3(-0.6f, 0, 0), new Vector3(0.6f, 0, 0) };
+            Quad(stage, "endless", Made("endless", endless), places[0]);
+            Quad(stage, "good", Made("good", good), places[1]);
+            Draw(stage);
+            var picture = Draw(stage);
+            var (its, others) = (Around(stage, picture, places[0]), Around(stage, picture, places[1]));
+            var what = isSolid ? "solid" : "see-through";
+            check(Close(others, Paint * Vector3.UnitX), $"{path}: a {what} surface is drawn by its shader beside one whose shader may be refused ({Said(others)})");
+            check(Close(its, endless.Problem is null ? Vector3.UnitY : Paint), $"{path}: which is drawn plain where it is, and as it says elsewhere ({Said(its)}, {endless.Problem?.ReplaceLineEndings(" ")})");
+            check((endless.Problem is not null) == (graphics.Device.Backend == Backend.D3D11), $"{path}: only Direct3D 11 refuses it ({endless.Problem?.ReplaceLineEndings(" ")})");
+        }
+    }
+
     /// <summary>A shader no run has seen, first met in the middle of a game: the frame does not wait for it, its surface is drawn
     /// plain, and as the shader says once that is compiled.</summary>
     private static void WhileCompiling(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        const double MostCompileSeconds = 120;
+        const double MostCompileSeconds = 120, MostSeconds = 4;
         using var stage = Dark(graphics, files, path);
         // Ever another shade of green, so that no kept shader fits.
         var green = 0.5f + Random.Shared.NextSingle() / 4;
@@ -231,7 +414,8 @@ static class SurfaceShaders
         try
         {
             Draw(stage);
-            Quad(stage, "late", stage.Resources.Add("late", new Material { Name = "late", Color = new Vector4(Paint, 1), Unlit = true, Surface = stage.Resources.Add("late", SurfaceShader3D.Read("late", text)) }), Vector3.Zero);
+            var material = stage.Resources.Add("late", new Material { Name = "late", Color = new Vector4(Paint, 1), Unlit = true, Surface = stage.Resources.Add("late", SurfaceShader3D.Read("late", text)) });
+            Quad(stage, "late", material, Vector3.Zero);
             var plain = Around(stage, Draw(stage), Vector3.Zero);
             check(Close(plain, Paint), $"{path}: a surface whose shader is still compiled is drawn plain: {Said(Paint)} ({Said(plain)})");
             var (clock, expected, shown) = (Stopwatch.StartNew(), new Vector3(0, green, 0), plain);
@@ -240,7 +424,23 @@ static class SurfaceShaders
                 Thread.Sleep(20);
                 shown = Around(stage, Draw(stage), Vector3.Zero);
             }
-            check(Close(shown, expected), $"{path}: and as its shader says once it is there, {clock.Elapsed.TotalSeconds:0.0} s later: {Said(expected)} ({Said(shown)})");
+            check(Close(shown, expected) && clock.Elapsed.TotalSeconds < MostSeconds, $"{path}: and as its shader says once it is there, {clock.Elapsed.TotalSeconds:0.00} s later: {Said(expected)} ({Said(shown)})");
+
+            var firstSeconds = clock.Elapsed.TotalSeconds;
+            // While another text of it has a mistake, or is still compiled, the last good one is drawn.
+            var shader = stage.Resources.Get(material)!;
+            var second = string.Create(CultureInfo.InvariantCulture, $"fragment {{\n    ALBEDO = vec3({green:0.0000000}, 0.0, 0.0);\n}}\n");
+            shader.Surface = stage.Resources.Add("second", SurfaceShader3D.Read("second", second));
+            shown = Around(stage, Draw(stage), Vector3.Zero);
+            check(Close(shown, expected), $"{path}: a surface keeps the last shader it had while the next is compiled ({Said(shown)})");
+            (clock, expected) = (Stopwatch.StartNew(), new Vector3(green, 0, 0));
+            while (!Close(shown, expected) && clock.Elapsed.TotalSeconds < MostCompileSeconds)
+            {
+                Thread.Sleep(20);
+                shown = Around(stage, Draw(stage), Vector3.Zero);
+            }
+            Console.WriteLine($"  {path}: a new shader is seen after {firstSeconds:0.00} s, and a changed one after {clock.Elapsed.TotalSeconds:0.00} s");
+            check(Close(shown, expected) && clock.Elapsed.TotalSeconds < MostSeconds, $"{path}: and has the next {clock.Elapsed.TotalSeconds:0.00} s later ({Said(shown)})");
         }
         finally
         {

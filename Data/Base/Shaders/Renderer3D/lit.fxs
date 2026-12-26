@@ -5,8 +5,8 @@
 // where features.fxs says a material of the frame has it. A material with OpenPBR's layers is drawn by openpbr.fxs
 // instead, lit by the same lights, and one of the toon model by toon.fxs. Light that goes under a surface to come out
 // further round it (subsurface scattering) is gathered apart, for subsurface_split to leave to the subsurface pass; light let through a thin surface comes from
-// behind it. A material with a custom surface shader (custom-surfaces.fxs) has it change what its material says before
-// any of that, in either model or unlit. Included after brdf.fxs, lighting.fxs, lights.fxs, look.fxs and features.fxs by a shading pass that has
+// behind it. A material with a custom surface shader has it change what its material says before any of that, in any model or
+// unlit: the pass includes custom-run.fxs, which runs it, custom-read.fxs, which reads what it left, or custom-none.fxs. Included after brdf.fxs, lighting.fxs, lights.fxs, look.fxs and features.fxs by a shading pass that has
 // defined, for a picture's number and a place on it:
 //   picture_colour(code, uv)   its colour, linear, at the pixel's own level;
 //   picture_numbers(code, uv)  its numbers as they were written (normals, roughness), at the pixel's own level;
@@ -18,9 +18,7 @@
 #include "picture-code.fxs"
 #include "picture-number.fxs"
 #include "openpbr.fxs"
-#include "surface.fxs"
-#include "surface-pictures.fxs"
-#include "custom-surfaces.fxs"
+#include "surface-frame.fxs"
 #include "shadows.fxs"
 #include "light-bins.fxs"
 
@@ -456,33 +454,6 @@ float lights_reaching(vec3 p, vec2 pixel) {
 // the world, smooth_normal its normal as the vertices give it, back_face whether the pixel shows its back, pixel where
 // it is on the screen. Alpha is one, something drawn here, plus how much temporal antialiasing should trust this frame
 // over the ones before.
-// A material's custom surface shader run on what the material says here: what it leaves is in surface.fxs's values.
-void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 base, float metallic, float roughness, vec3 emitted,
-                vec3 normal_texel, float occlusion) {
-    ALBEDO = base.rgb;
-    ALPHA = base.a;
-    METALLIC = metallic;
-    ROUGHNESS = roughness;
-    EMISSION = emitted;
-    EMISSION_COLOR = material_at(material, material_texel_emission).rgb;
-    NORMAL_MAP = normal_texel;
-    AO = occlusion;
-    UV = uv;
-    COLOR = vec4(1.0);
-    WORLD_POSITION = here;
-    WORLD_NORMAL = n;
-    WORLD_TANGENT = tangent;
-    CAMERA_POSITION = eye_place.xyz;
-    TIME = clock.x;
-    custom_material = material;
-    custom_surface(uint(material_at(material, material_texel_surface).x + 0.5));
-}
-
-// Whether a material runs a custom surface shader.
-bool runs_custom(uint flags) {
-    return compiled(material_custom) && (flags & material_custom) != 0u;
-}
-
 vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, uint material, bool back_face, vec2 pixel) {
     begin_shadows(pixel);
     vec4 more = material_at(material, material_texel_turn);
@@ -537,19 +508,13 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec3 face = normalize(cross(place_x, place_y));
         face = dot(face, v) < 0.0 ? -face : face;
         vec3 vertex_normal = n;
-        // The frame a normal map is drawn in, from how the here and the picture change across the pixel (Schüler
-        // 2013), with no tangents kept.
         vec3 tangent = vec3(0.0);
         vec3 bitangent = vec3(0.0);
         bool needs_frame = metal_rough.w >= 0.0 || compiled(material_anisotropy) || compiled(material_clearcoat) || compiled(material_openpbr) || custom;
         if (needs_frame) {
-            vec3 cross_y = cross(place_y, n);
-            vec3 cross_x = cross(n, place_x);
-            tangent = cross_y * uv_x.x + cross_x * uv_y.x;
-            bitangent = cross_y * uv_x.y + cross_x * uv_y.y;
-            float frame_scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-24));
-            tangent = tangent * frame_scale;
-            bitangent = bitangent * frame_scale;
+            find_frame(n, place_x, place_y, uv_x, uv_y);
+            tangent = frame_tangent;
+            bitangent = frame_bitangent;
         }
         vec2 pictured = metal_and_rough(metal_rough.z, details.y, uv);
         float metallic = clamp(metal_rough.x * pictured.x, 0.0, 1.0);

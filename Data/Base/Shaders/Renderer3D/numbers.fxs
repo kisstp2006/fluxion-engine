@@ -8,6 +8,8 @@ const float least_length = 0.0001;
 const float least_squared = 0.000001;
 const float least_light = 0.0000001;
 const float least_exposure = 0.0000000001;
+// The smoothest a surface is let be.
+const float least_roughness = 0.045;
 
 // Farther than anything is, in metres.
 const float beyond_all = 1000000.0;

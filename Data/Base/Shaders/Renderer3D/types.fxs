@@ -310,9 +310,9 @@ const uint count_overflow = 22u;
 const uint count_retested_meshlets = 23u;
 // Of this phase's clusters, by the region of indices they are drawn from (index_region): the indices written, the indices
 // they may ask for, and where the region starts.
-const uint count_region_indices = 32u;
-const uint count_region_asked = 38u;
-const uint count_region_start = 44u;
+const uint count_region_indices = 24u;
+const uint count_region_asked = 36u;
+const uint count_region_start = 48u;
 const uint counter_count = 64u;
 // After the counters, a word for each of the first material_rates materials: how finely the frame saw its pictures,
 // the most of any meshlet seen, as rate_steps times rate_bias less the log2 of the UV a radian of the eye's view spans
@@ -328,19 +328,24 @@ const uint arguments_retest = 0u;
 const uint arguments_items = 1u;
 // The cluster emission of each phase, 5 and 6.
 const uint arguments_emit = 5u;
-// The indexed draws of each phase and region of indices, 7 to 18.
+// The indexed draws of each phase and region of indices, 7 to 30.
 const uint arguments_draw = 7u;
 // The mesh stage's draw over every kept meshlet, for the shading pass.
-const uint arguments_drawn = 19u;
-const uint arguments_count = 20u;
+const uint arguments_drawn = 31u;
+// The task stage's over the same, clusters_per_task to a group, for what draws only some of them.
+const uint arguments_chosen = 32u;
+const uint clusters_per_task = 32u;
+const uint arguments_count = 33u;
 
 // How the compute path's indices lie: a region for each kind of meshlet and, in it, each shading a material asks for
-// (shaded-kind.fxs, from nought), so that a pass draws those it is for and no others.
+// (shaded-kind.fxs, from nought), those of materials with a custom surface shader after the rest, so that a pass draws those
+// it is for and no others.
 const uint shadings = 3u;
-const uint index_regions = 6u;
+const uint shadings_with_custom = 6u;
+const uint index_regions = 12u;
 
 uint index_region(uint kind, uint shading) {
-    return kind * shadings + shading;
+    return kind * shadings_with_custom + shading;
 }
 
 // How wide a grid of work groups an indirect dispatch is: a group's number is its y times this, plus its x.

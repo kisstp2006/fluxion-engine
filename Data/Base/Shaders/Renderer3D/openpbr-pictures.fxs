@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What OpenPBR's own pictures and its base's weight make of the material's base colour, its specular roughness, its metalness
+// and its alpha: what each is times. Included after the pictures' functions and picture-number.fxs.
+
+vec4 open_pictures(uint material, vec2 uv) {
+    // The pictures' codes in OpenPbrInput's order, four a texel.
+    vec4 maps_base = material_at(material, material_texel_open_maps);
+    vec4 maps_specular = material_at(material, material_texel_open_maps + 1u);
+    vec4 maps_film = material_at(material, material_texel_open_maps + 4u);
+    float weight = material_at(material, material_texel_open_base).x;
+    return vec4(weight * number_or(maps_base.x, uv, 1.0), number_or(maps_specular.x, uv, 1.0), number_or(maps_base.y, uv, 1.0),
+                number_or(maps_film.y, uv, 1.0));
+}

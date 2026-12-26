@@ -32,7 +32,7 @@ static class MaterialFilesRead
     {
         [nameof(Material.Name)] = "the file's own name", [nameof(Material.Emission)] = "emission", [nameof(Material.AlphaMode)] = "transparency",
         [nameof(Material.Transparency)] = "transparency", [nameof(Material.DoubleSided)] = "cull", [nameof(Material.OpenPbr)] = "openpbr", [nameof(Material.Toon)] = "toon",
-        [nameof(Material.Unlit)] = "shading",
+        [nameof(Material.Unlit)] = "shading", [nameof(Material.SurfacePictures)] = Material.ShaderValuesKey,
     };
 
     private sealed class Heard : LogWriter
@@ -97,7 +97,7 @@ static class MaterialFilesRead
         check(lost.Count == 0 && !ReferenceEquals(copy.Toon, toon) && copy.SurfaceValues["rust"].X == 0.7f, $"a copy of a material has all it has: not {string.Join(", ", lost)}");
     }
 
-    private static bool Same(object? one, object? other) => one is ToonSurface or OpenPbrSurface or Dictionary<string, Vector4> || Equals(one, other);
+    private static bool Same(object? one, object? other) => one is ToonSurface or OpenPbrSurface or Dictionary<string, Vector4> or Dictionary<string, Handle<Picture>> || Equals(one, other);
 
     private static object? Another(Type type, object? now) => now switch
     {
@@ -188,11 +188,28 @@ static class MaterialFilesRead
         var alone = Read("""{ "base": "res://gone.mat3d", "roughness": 0.1, "normal_texture": "res://gone.png", "shader": "res://gone.shader3d" }""");
         check(alone.Roughness == 0.1f && alone.NormalPicture.IsNone && alone.Surface.IsNone && said.Count == 3, $"what is not there is said, and costs no other: {string.Join("; ", said)}");
 
+        // A shader's own pictures, by the names it has, read as it says.
+        files.Lay(Shader, """
+            texture2d snow;
+            [[numbers]] texture2d amount;
+            fragment { ALBEDO = sample(snow, UV).rgb * sample(amount, UV).r; }
+            """u8.ToArray());
+        materials.Shaders.Forget(Shader);
+        files.Lay(Crate, """{ "shader": "res://rust.shader3d", "shader_values": { "snow": "res://planks.png", "amount": "res://planks.png" } }"""u8.ToArray());
+        var pictured = Read("""{ "base": "res://crate.mat3d", "shader_values": { "snow": null, "rust": 0.5 } }""");
+        var both = Read("""{ "base": "res://crate.mat3d" }""");
+        check(said.Count == 0 && both.SurfacePictures.Count == 2 && resources.Get(both.SurfacePictures["snow"])?.Format == Fluxion.Rhi.Format.Rgba8UnormSrgb
+              && resources.Get(both.SurfacePictures["amount"])?.Format == Fluxion.Rhi.Format.Rgba8Unorm, $"a shader's own pictures, one of colours and one of numbers: {string.Join("; ", said)}");
+        check(pictured.SurfacePictures.Keys.SequenceEqual(["amount"]) && pictured.SurfaceValues["rust"].X == 0.5f, "one taken away again by a material made from it");
+        check(both.Copy().SurfacePictures.Count == 2, "and taken over by a copy");
+        files.Lay(Shader, Encoding.UTF8.GetBytes(RustShader));
+        materials.Shaders.Forget(Shader);
+
         // Shared.
         var others = Enumerable.Range(0, 100).Select(_ => Read("""{ "shader": "res://rust.shader3d", "albedo_texture": "res://planks.png" }""")).ToList();
         check(others.TrueForAll(each => ReferenceEquals(resources.Get(each.Surface), resources.Get(made.Surface)) && ReferenceEquals(resources.Get(each.Picture), resources.Get(made.Picture))),
             "a hundred materials of one shader and one picture share them");
-        foreach (var one in (Material[])[plain, toon, layered, wrong, made, without, alone, .. others]) one.Assets.LetGo();
+        foreach (var one in (Material[])[plain, toon, layered, wrong, made, without, alone, pictured, both, .. others]) one.Assets.LetGo();
     }
 
     private static ResourceManager Resources(GameFiles files, MaterialFiles materials)
