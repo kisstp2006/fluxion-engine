@@ -10,6 +10,9 @@ namespace Fluxion.Core.Graphics;
 /// <param name="IsFault">Whether the shader cannot be drawn with it; what is only odd is said too.</param>
 public readonly record struct ShaderFault(int Line, int Column, string Message, bool IsFault = true)
 {
+    /// <summary>What mends it when it is written at its place; null where nobody can say that but who wrote the shader.</summary>
+    public string? Missing { get; init; }
+
     public override string ToString() => $"{Line}:{Column}: {Message}";
 }
 
@@ -383,9 +386,10 @@ public sealed class ShaderFile
 
     private void Take(ShaderFileStage stage, ShaderAbout about)
     {
+        const string Reach = "[[reach(0.5)]] ";
         _aboutStages[stage.Word] = about;
         if (ShaderHints.Of(about, Odd).Get<ReachAttribute>() is null && stage.NeedsReach)
-            Say(about.Place, $"say how far the {stage.Word} stage moves a point at most, `[[reach(0.5)]] {stage.Word} {{ }}`: by that the engine knows what of it may be in sight");
+            Say(about.Place, $"say how far the {stage.Word} stage moves a point at most, `{Reach}{stage.Word} {{ }}`: by that the engine knows what of it may be in sight", Reach);
     }
 
     /// <summary>The file with its stages made functions and its words called as the engine's part does.</summary>
@@ -432,10 +436,10 @@ public sealed class ShaderFile
         _faults.Add(new ShaderFault(line, column, message, IsFault: false));
     }
 
-    private void Say(ShaderPlace place, string message)
+    private void Say(ShaderPlace place, string message, string? missing = null)
     {
         var (line, column) = PlaceOf((int)place.Line, (int)place.Column);
-        _faults.Add(new ShaderFault(line, column, message));
+        _faults.Add(new ShaderFault(line, column, message) { Missing = missing });
     }
 
     /// <summary>What the compiler says, at the file's own place and in the file's own words.</summary>

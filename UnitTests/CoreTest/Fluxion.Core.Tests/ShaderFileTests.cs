@@ -162,6 +162,7 @@ internal static partial class Program
         Check(ShaderCompiles(ShaderOf("texture2d high;\nfragment { target = sample(high, UV); }")), "and is good in the other");
         Says("a file with neither stage", MovingShaders, "float half() { return 0.5; }", 1, 1, "there is no stage");
         Says("a stage that does not say how far it moves", MovingShaders, "vertex { VERTEX.x += 1.0; }", 1, 1, "reach(0.5)");
+        SaysWhatMendsIt();
         foreach (var text in (string[])[Drawn, "[[reach(1)]] vertex { VERTEX.x += 1.0; }", "[[reach(1)]] vertex { VERTEX.x += 1.0; }\n" + Drawn])
         {
             var file = ShaderFile.Read(MovingShaders, "test.testshader", text);
@@ -171,6 +172,26 @@ internal static partial class Program
         Check(both.Has("fragment", "UV") && !both.Has("vertex", "UV") && both.Has("vertex", "VERTEX") && !both.Has("fragment", "VERTEX"), "a file tells which of its stages reads a word");
         var shared = ShaderOf("float half_of(float x) { return x * UV.x; }\nvertex { VERTEX.x += half_of(1.0); }\nfragment { target = vec4(1.0); }");
         Check(shared.Has("vertex", "UV"), "one that a function beside the stages reads is read by either");
+    }
+
+    /// <summary>A tool can write what a fault says is missing at its place, and the fault is gone.</summary>
+    private static void SaysWhatMendsIt()
+    {
+        foreach (var before in (string[])["", "float middle() { return 0.5; }\n\n    ", "// where it goes\n[[help(\"Waves in the wind\")]] "])
+        {
+            var text = before + "vertex { VERTEX.x += 1.0; }\n";
+            var faults = ShaderFile.Read(MovingShaders, "test.testshader", text).Faults;
+            if (faults is not [{ Missing: { } missing } fault])
+            {
+                Check(false, $"a stage without a reach says what is missing ({string.Join(" | ", faults)})");
+                continue;
+            }
+            var lines = text.Split('\n');
+            lines[fault.Line - 1] = lines[fault.Line - 1].Insert(fault.Column - 1, missing);
+            var mended = ShaderFile.Read(MovingShaders, "test.testshader", string.Join('\n', lines));
+            Check(mended.CanBeDrawn && mended.Faults.Count == 0, $"what is missing mends it where it is written: {string.Join(" ", lines)} ({FaultsOf(mended)})");
+        }
+        Check(ShaderOf("fragment { target = nowhere; }").Faults is [{ Missing: null }], "of a mistake that only its writer can mend nothing is said to be missing");
     }
 
     /// <summary>What is declared and never read would be refused by a driver: it is left out, and is still one of the values.</summary>
