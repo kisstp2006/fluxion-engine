@@ -93,6 +93,8 @@ public sealed record NodeOutput(string Name, GraphType Type)
 
     /// <summary>The numbers it is of what the function gives, <c>x</c>; empty for all of them.</summary>
     internal string Lanes { get; init; } = "";
+    /// <summary>What a document that makes the kind says of it: its name for people, and what it is.</summary>
+    public FieldHints Hints { get; init; } = FieldHints.None;
 
     public GraphType TypeIn(GraphType node) => Type == GraphType.None ? node : Type;
 
@@ -112,6 +114,8 @@ public sealed record NodeKind(string Name, FieldHints Hints)
     public IReadOnlyList<GraphType> Types { get; init; } = [];
     /// <summary>Where it is listed: <c>mixing</c>. Its colour is by the same word.</summary>
     public string Group { get; init; } = "other";
+    /// <summary>The group of what a project or a document makes for itself.</summary>
+    public const string OwnGroup = "own";
     public string? Icon { get; init; }
     /// <summary>What other programs call it, for whoever looks for that.</summary>
     public IReadOnlyList<string> AlsoCalled { get; init; } = [];
@@ -146,7 +150,7 @@ public sealed record NodeKind(string Name, FieldHints Hints)
     /// <summary>What its function is given, in the order of its parameters.</summary>
     internal IReadOnlyList<NodeArgument> Arguments { get; init; } = [];
     /// <summary>The nodes that it is made of, where a document says so.</summary>
-    internal GraphFunction? Made { get; init; }
+    public GraphFunction? Made { get; internal init; }
     /// <summary>The engine's words that it reads: a kind of graphs whose shaders have none of them has no such node.</summary>
     internal IReadOnlyList<string> Words { get; init; } = [];
     /// <summary>Of an end: what it writes for the engine, and what its material's file always says.</summary>
@@ -179,8 +183,17 @@ public sealed record NodeKind(string Name, FieldHints Hints)
     internal GraphType ToldBy(Func<string, GraphType> typeOf, GraphType said)
     {
         foreach (var input in Inputs)
-            if (input.Type == GraphType.None && typeOf(input.Name) is var type && Types.Contains(type)) return type;
+            if (input.Type == GraphType.None && MadeFor(typeOf(input.Name)) is var type && type != GraphType.None) return type;
         return Types.Contains(said) ? said : Types[0];
+    }
+
+    /// <summary>Which of its types a node is made for that is given a value of one: a colour is as many numbers as a vector. None where that says nothing.</summary>
+    private GraphType MadeFor(GraphType given)
+    {
+        if (Types.Contains(given)) return given;
+        foreach (var type in Types)
+            if (given.Count() > 1 && type.Count() == given.Count()) return type;
+        return GraphType.None;
     }
 
     /// <summary>The one that is made for a type; this one where none is.</summary>

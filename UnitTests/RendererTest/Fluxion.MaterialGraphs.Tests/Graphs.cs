@@ -21,6 +21,9 @@ static class Graphs
     /// <summary>A document's shader; "" where it needs none.</summary>
     public static string ShaderOf(string inside, GraphTarget? target = null, bool isBeingEdited = false) => Write(Read(inside, target), isBeingEdited).Shader ?? "";
 
+    /// <summary>The shader of a graph's first material; "" where it needs none.</summary>
+    public static string ShaderText(MaterialGraph graph) => Write(graph).Shader ?? "";
+
     /// <summary>What is wrong with a shader of a target's kind, or null.</summary>
     public static string? Fault(GraphTarget target, string shader)
     {

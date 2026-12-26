@@ -173,7 +173,7 @@ static class WriteTests
             <deep name="a" type="float" />
             """ + Skin("<input name=\"base_metalness\" type=\"float\" nodename=\"a\" />"));
         var written = Graphs.Write(endless);
-        Expect.True(written.Problems.Any(static problem => problem.Fault == GraphFault.Circle), "a function that is made of itself is told");
+        Expect.True(endless.Problems.Any(static problem => problem.Fault == GraphFault.Circle), "a function that is made of itself is told");
         Expect.True(Graphs.Fault(MaterialX.Target, written.Shader!) is null, "and still drawn");
         // A picture that is given to a function.
         var pictured = Graphs.Write(Graphs.Read("""

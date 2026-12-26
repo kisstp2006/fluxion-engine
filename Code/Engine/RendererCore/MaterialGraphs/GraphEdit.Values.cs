@@ -7,9 +7,11 @@ namespace Fluxion.MaterialGraphs;
 /// <summary>The values that a graph offers, and the boxes that nodes stand in.</summary>
 public sealed partial class GraphEdit
 {
-    /// <summary>The graph that holds the offered values; only a <c>nodegraph</c> can have them, so one is made where the document has none.</summary>
+    /// <summary>What holds the offered values: what a function takes stands in its definition. Otherwise only a <c>nodegraph</c> can have them, so one is made where the
+    /// document has none.</summary>
     private Part GraphOfValues()
     {
+        if (_graph.Inside is { } function) return function.Definition;
         if (!IsRoot(Sheet)) return Sheet;
         var graph = Put(Root, new(GraphWords.Graph) { [GraphWords.Name] = Free("NG_" + (_graph.Materials.Count > 0 ? _graph.Materials[0].Name : "values")) }, _graph.Root.Children.FirstOrDefault());
         return Sheet = graph;
@@ -25,7 +27,7 @@ public sealed partial class GraphEdit
         var thing = Find(node);
         var about = thing.Kind?.Input(input) ?? throw new ArgumentException($"{node} has no input \"{input}\"");
         var type = about.TypeIn(thing.Type);
-        var old = Child(thing.Element, GraphWords.Input, input);
+        var old = InputOf(thing, input);
         var text = (old is { } its ? Of(its, GraphWords.Value) : null) ?? about.UsualText(thing.Type);
         var graph = GraphOfValues();
         var name = Free(title);
@@ -50,12 +52,13 @@ public sealed partial class GraphEdit
 
     private void TakeValue(Thing thing, NodeInput input, Part graph, string value, GraphType type)
     {
+        if (graph.Word == GraphWords.Definition) graph = _graph.Inside!.Graph;
         if (thing.Home == graph)
         {
             var element = ElementOf(thing, input);
             LetGo(thing.Home, element);
             foreach (var attribute in (string[])[GraphWords.Value, GraphWords.Asset, GraphWords.Space]) Set(element, attribute, null);
-            Set(element, GraphWords.Type, type.Word());
+            SayType(thing, input, element, type);
             Set(element, GraphWords.FromValue, value);
             return;
         }
@@ -123,7 +126,8 @@ public sealed partial class GraphEdit
         ArgumentNullException.ThrowIfNull(value);
         Part element = value.Element, graph = value.Element.Parent!;
         var usual = (string[])[GraphWords.Value, GraphWords.Space, GraphWords.Asset];
-        foreach (var (_, input) in Joined(graph).ToList())
+        if (_graph.Inside is { } function) ForgetInCallers(function, value.Name);
+        foreach (var (_, input) in Joined(_graph.Inside?.Graph ?? graph).ToList())
         {
             if (Of(input, GraphWords.FromValue) != value.Name) continue;
             Set(input, GraphWords.FromValue, null);

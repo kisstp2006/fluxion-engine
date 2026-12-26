@@ -25,6 +25,8 @@ public sealed partial class GraphWriter
 {
     /// <summary>How deep functions that are made of nodes may be made of others.</summary>
     private const int DeepestFunctions = 16;
+    /// <summary>How many of them one shader may have written out: a few that are each made of others twice are thousands.</summary>
+    private const int MostFunctions = 4096;
     private const int LanesOfSlot = 4;
     /// <summary>What every API has room for in one block of uniforms.</summary>
     private const int MostSlotsOfPictures = 1000;
@@ -52,7 +54,7 @@ public sealed partial class GraphWriter
         public List<(string Text, GraphNode? Node)> Lines { get; } = [];
         /// <summary>What each node came to; each output of one that is made of nodes has a place of its own.</summary>
         public Dictionary<(Frame?, GraphNode, string Output), Got> Results { get; } = [];
-        public Dictionary<(Frame?, GraphNode), Frame> Frames { get; } = [];
+        public Dictionary<(Frame?, GraphNode), Frame?> Frames { get; } = [];
         public Dictionary<GivenValue, string> Givens { get; } = [];
         public HashSet<string> Written { get; } = new(StringComparer.Ordinal);
         public float? Reach { get; set; }
@@ -400,7 +402,7 @@ public sealed partial class GraphWriter
         if (_isReadAsNormal is null)
         {
             _isReadAsNormal = [];
-            foreach (var other in _graph.Nodes)
+            foreach (var other in _graph.Everywhere)
                 foreach (var input in other.Inputs)
                     if (input.From is { } wire) _isReadAsNormal[wire.Node] = input.About.Reading == ShaderPictureReading.Normal && _isReadAsNormal.GetValueOrDefault(wire.Node, true);
         }
@@ -595,39 +597,45 @@ public sealed partial class GraphWriter
             if (wire.Node.Kind is null) return new(GraphTypes.Literal(new float[type.Count()], type), type);
             return new(ResultOf(wire, frame, stage).As(type), type);
         }
-        if (input.Offered is { Type: not GraphType.Picture } own && _isForPictures) return new(Given(NumbersOf(own, own.Type), own.Type, (null, own)).As(type), type);
-        if (input.Offered is { } offered)
-            return ValueName(offered, null) is { } name ? new(new Got(name, offered.Type == GraphType.YesNo ? GraphType.Whole : offered.Type).As(type), type) : new(GraphTypes.Literal(NumbersOf(offered, type), type), type);
         if (input.Argument is { } argument && frame is not null)
         {
             if (frame.Caller.Input(argument) is { } given) return new(ValueOf(given, frame.Outer, stage).As(type), type);
             return new(GraphTypes.Literal(new float[type.Count()], type), type);
         }
+        if (input.Offered is { Given: not GivenValue.None } placed) return new(Given(placed.Given, stage).As(type), type);
+        if (input.Offered is { Type: not GraphType.Picture } own && _isForPictures) return new(Given(NumbersOf(own, own.Type), own.Type, (null, own)).As(type), type);
+        if (input.Offered is { } offered)
+            return ValueName(offered, null) is { } name ? new(new Got(name, offered.Type == GraphType.YesNo ? GraphType.Whole : offered.Type).As(type), type) : new(GraphTypes.Literal(NumbersOf(offered, type), type), type);
         if (input.Text is null && input.About.Given != GivenValue.None && type.Count() > 0) return new(Given(input.About.Given, stage).As(type), type);
         return Number(input, frame);
     }
 
-    /// <summary>What an output of a node is, worked out where it was not yet: before it what it hangs from, as a chain of nodes may be longer than calls
-    /// can be deep.</summary>
+    /// <summary>What an output of a node is, worked out where it was not yet: before it what it hangs from, in whatever functions that is, as a chain of nodes may be
+    /// longer than calls can be deep.</summary>
     private Got ResultOf(GraphWire wanted, Frame? frame, Stage stage)
     {
         var key = KeyOf(wanted, frame);
         if (!stage.Results.ContainsKey(key))
         {
-            var open = new Stack<(GraphWire Wire, int Next)>();
-            open.Push((wanted, 0));
+            var open = new Stack<(GraphWire Wire, Frame? Frame, int Next)>();
+            open.Push((wanted, frame, 0));
             while (open.TryPop(out var at))
             {
-                var (wire, next) = at;
-                if (stage.Results.ContainsKey(KeyOf(wire, frame))) continue;
-                var inputs = wire.Node.Inputs;
-                while (next < inputs.Count && (inputs[next].From is not { Node.Kind: not null } from || stage.Results.ContainsKey(KeyOf(from, frame)))) next++;
-                if (next == inputs.Count) stage.Results.Add(KeyOf(wire, frame), wire.Node.Kind!.Made is { } function ? Made(wire, function, frame, stage) : Worked(wire.Node, frame, stage));
-                else
+                var (wire, its, next) = at;
+                if (stage.Results.ContainsKey(KeyOf(wire, its))) continue;
+                var function = wire.Node.Kind!.Made;
+                var given = function?.End!.Input(wire.Output.Name);
+                var inner = function is null ? its : FrameOf(wire.Node, its, stage);
+                (GraphWire Wire, Frame? Frame)? before = null;
+                for (; before is null && next < (function is null ? wire.Node.Inputs.Count : 1); next++)
+                    if (SourceOf(function is null ? wire.Node.Inputs[next] : given, inner) is { } source && !stage.Results.ContainsKey(KeyOf(source.Wire, source.Frame))) before = source;
+                if (before is { } first)
                 {
-                    open.Push((wire, next + 1));
-                    open.Push((inputs[next].From!.Value, 0));
+                    open.Push((wire, its, next));
+                    open.Push((first.Wire, first.Frame, 0));
                 }
+                else if (function is null) stage.Results.Add(KeyOf(wire, its), Worked(wire.Node, its, stage));
+                else stage.Results.Add(KeyOf(wire, its), given is null || inner is null ? new(GraphTypes.Literal(new float[wire.Type.Count()], wire.Type), wire.Type) : new(ValueOf(given, inner, stage).As(wire.Type), wire.Type));
             }
         }
         var got = stage.Results[key];
@@ -636,15 +644,33 @@ public sealed partial class GraphWriter
 
     private static (Frame?, GraphNode, string) KeyOf(GraphWire wire, Frame? frame) => (frame, wire.Node, wire.Node.Kind!.Made is null ? "" : wire.Output.Name);
 
-    /// <summary>An output of a node that is made of nodes: they are written out here.</summary>
-    private Got Made(GraphWire wire, GraphFunction function, Frame? frame, Stage stage)
+    /// <summary>What is joined to an input, and in which function: what one is given may come from far outside of it.</summary>
+    private static (GraphWire Wire, Frame? Frame)? SourceOf(GraphInput? input, Frame? frame)
     {
-        var node = wire.Node;
-        if (!stage.Frames.TryGetValue((frame, node), out var inner)) stage.Frames.Add((frame, node), inner = new(node, frame));
-        if (inner.Depth > DeepestFunctions) Tell(GraphFault.Circle, node, null, node.Element.Name);
-        else if (function.Outputs.TryGetValue(wire.Output.Name, out var given)) return new(ValueOf(given, inner, stage).As(wire.Type), wire.Type);
-        return new(GraphTypes.Literal(new float[wire.Type.Count()], wire.Type), wire.Type);
+        while (input is not null)
+        {
+            if (input.From is { } wire) return wire.Node.Kind is null ? null : (wire, frame);
+            if (input.Argument is not { } argument || frame is null) break;
+            (input, frame) = (frame.Caller.Input(argument), frame.Outer);
+        }
+        return null;
     }
+
+    /// <summary>Where the nodes are written out that a node is made of; null where that would be too many, which is told.</summary>
+    private Frame? FrameOf(GraphNode node, Frame? outer, Stage stage)
+    {
+        if (stage.Frames.TryGetValue((outer, node), out var inner)) return inner;
+        if ((outer?.Depth ?? 0) < DeepestFunctions && stage.Frames.Count < MostFunctions) inner = new(node, outer);
+        else if (!_hasTooManyFunctions)
+        {
+            _hasTooManyFunctions = true;
+            Tell(GraphFault.TooManyFunctions, node, null, node.Kind?.Made?.Title ?? node.Element.Name);
+        }
+        stage.Frames.Add((outer, node), inner);
+        return inner;
+    }
+
+    private bool _hasTooManyFunctions;
 
     private Got Worked(GraphNode node, Frame? frame, Stage stage)
     {

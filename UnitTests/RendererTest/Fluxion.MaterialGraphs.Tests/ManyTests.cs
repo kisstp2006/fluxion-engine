@@ -71,8 +71,9 @@ static class ManyTests
             <nodegraph name="NG_step" nodedef="ND_step"><sin name="s" type="float"><input name="in" type="float" interfacename="in" /></sin><output name="out" type="float" nodename="s" /></nodegraph>
             <noise2d name="c0" type="float" />
             """);
-        for (var index = 1; index <= Long; index++) chain.Append($"<step name=\"c{index}\" type=\"float\"><input name=\"in\" type=\"float\" nodename=\"c{index - 1}\" /></step>");
-        chain.Append($"<open_pbr_surface name=\"skin\" type=\"surfaceshader\"><input name=\"base_metalness\" type=\"float\" nodename=\"c{Long}\" /></open_pbr_surface>");
-        Expect.True(Graphs.Write(Graphs.Read(chain.ToString())).Shader!.Contains($"s_{Long} = "), $"and one of {Long} functions");
+        const int LongOfFunctions = 4000;
+        for (var index = 1; index <= LongOfFunctions; index++) chain.Append($"<step name=\"c{index}\" type=\"float\"><input name=\"in\" type=\"float\" nodename=\"c{index - 1}\" /></step>");
+        chain.Append($"<open_pbr_surface name=\"skin\" type=\"surfaceshader\"><input name=\"base_metalness\" type=\"float\" nodename=\"c{LongOfFunctions}\" /></open_pbr_surface>");
+        Expect.True(Graphs.Write(Graphs.Read(chain.ToString())).Shader!.Contains($"s_{LongOfFunctions} = "), $"and one of {LongOfFunctions} functions");
     }
 }

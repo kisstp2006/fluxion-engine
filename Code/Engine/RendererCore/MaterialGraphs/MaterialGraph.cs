@@ -13,6 +13,8 @@ public static class GraphWords
     public const string Name = "name", Type = "type", Value = "value", FromNode = "nodename", FromGraph = "nodegraph", FromOutput = "output", FromValue = "interfacename";
     public const string Across = "xpos", Down = "ypos", Doc = "doc", Space = "colorspace", Prefix = "fileprefix", DefinedBy = "nodedef", Defines = "node";
     public const string Title = "uiname", Folder = "uifolder", Least = "uimin", Most = "uimax", UsualLeast = "uisoftmin", UsualMost = "uisoftmax", Step = "uistep";
+    /// <summary>On what a function takes: where it has it from while nobody gives it anything, <c>UV0</c>.</summary>
+    public const string UsualPlace = "defaultgeomprop";
     /// <summary>On a picture's input: its id, which stays when the file is moved.</summary>
     public const string Asset = "fluxion_asset";
     /// <summary>A node that is a function of a shader file of the project's: the file's id and, where the file has several, the function's name.</summary>
@@ -104,6 +106,8 @@ public sealed record GraphValue(string Name, GraphType Type, MarkupElement Eleme
     public string Text => Element[GraphWords.Value] ?? "";
     /// <summary>The numbers of that, a colour as light.</summary>
     public float[] Numbers => GraphTypes.Numbers(Text, Type) is { } numbers ? ColourSpaces.ToLinear(numbers, Type, Element) : new float[Type.Count()];
+    /// <summary>Of what a function takes: what it has from where it is drawn, while nobody gives it anything.</summary>
+    public GivenValue Given { get; internal init; }
 }
 
 /// <summary>A box that nodes stand in, with a title.</summary>
@@ -114,28 +118,18 @@ public sealed record GraphBox(string Name, string Title, float Across, float Dow
 /// <param name="Itself">The material as a node, for what it keeps beside its surface.</param>
 public sealed record GraphMaterial(string Name, MarkupElement? Element, GraphNode? Itself, GraphNode? Surface, GraphNode? Displacement);
 
-/// <summary>A function that a document makes of nodes: a <c>nodedef</c> and the <c>nodegraph</c> that names it.</summary>
-internal sealed class GraphFunction
-{
-    public required Dictionary<string, GraphNode> Nodes { get; init; }
-    /// <summary>What each output is given, by its name.</summary>
-    public Dictionary<string, GraphInput> Outputs { get; } = new(StringComparer.Ordinal);
-}
-
 /// <summary>
 /// A MaterialX document, or one of our own of the same words, read as a sheet of nodes. It never changes: <see cref="GraphEdit"/> gives another. What is wrong
 /// with it costs what hangs from it, is said in <see cref="Problems"/>, and never throws.
 /// <para>All nodes that stand in the document or in its graphs are on one sheet, and a wire that leaves a graph is one wire. A graph that is a function
-/// (<c>nodedef</c>) is a node of its own kind.</para>
+/// (<see cref="GraphFunction"/>) is a node of its own kind there, and has a sheet of its own: read with its name, the graph shows that one.</para>
 /// </summary>
 public sealed class MaterialGraph
 {
-    private readonly List<GraphNode> _nodes = [];
-    private readonly List<GraphValue> _values = [];
+    private readonly GraphSheet _sheet = new();
+    private readonly List<GraphFunction> _functions = [];
     private readonly List<GraphMaterial> _materials = [];
     private readonly List<GraphProblem> _problems = [];
-    private readonly List<GraphBox> _boxes = [];
-    private readonly Dictionary<string, GraphNode> _byName = new(StringComparer.Ordinal);
     /// <summary>The nodes that stand in the document itself, and those of each graph, by the names that they have there.</summary>
     private readonly Dictionary<string, GraphNode> _root = new(StringComparer.Ordinal);
     private readonly Dictionary<MarkupElement, Dictionary<string, GraphNode>> _inGraphs = [];
@@ -145,33 +139,58 @@ public sealed class MaterialGraph
     private readonly NodeLibrary _library;
     private readonly OwnNodes? _own;
 
-    private MaterialGraph(MarkupText text, GraphTarget target, NodeLibrary library, OwnNodes? own)
+    private MaterialGraph(MarkupText text, GraphTarget target, NodeLibrary library, OwnNodes? own, string? inside)
     {
         (Text, Target, _library, _own) = (text, target, library, own);
         Root = text.Root;
         ReadFunctions();
+        CutEndless();
         ReadSheet();
         CutCircles();
         FindMaterials();
+        Inside = inside is null ? null : _functions.Find(function => function.Name == inside);
     }
 
     /// <param name="own">The project's own nodes; null where there is no project.</param>
     /// <param name="library">The nodes that there are; null for those that every project has.</param>
-    public static MaterialGraph Read(MarkupText text, GraphTarget target, OwnNodes? own = null, NodeLibrary? library = null) => new(text, target, library ?? NodeLibrary.Shared, own);
+    /// <param name="inside">The name of the function whose sheet is wanted; the document's own for null, or where no function has the name.</param>
+    public static MaterialGraph Read(MarkupText text, GraphTarget target, OwnNodes? own = null, NodeLibrary? library = null, string? inside = null) => new(text, target, library ?? NodeLibrary.Shared, own, inside);
+
+    /// <summary>Another text read just as this one was.</summary>
+    internal MaterialGraph Read(MarkupText text) => new(text, Target, _library, _own, null);
 
     public MarkupText Text { get; }
     public GraphTarget Target { get; }
     /// <summary>The document's element: the nodes hold theirs, which are of it.</summary>
     public MarkupElement Root { get; }
+    /// <summary>The function whose sheet it is that <see cref="Nodes"/>, <see cref="Values"/> and <see cref="Boxes"/> are of; null for the document's own.</summary>
+    public GraphFunction? Inside { get; }
+    private GraphSheet Shown => Inside?.Sheet ?? _sheet;
+
     /// <summary>What stands on the sheet, in the order of the file.</summary>
-    public IReadOnlyList<GraphNode> Nodes => _nodes;
-    public IReadOnlyList<GraphValue> Values => _values;
+    public IReadOnlyList<GraphNode> Nodes => Shown.Nodes;
+    /// <summary>What the graph offers, or what the function takes.</summary>
+    public IReadOnlyList<GraphValue> Values => Shown.Values;
+    public IReadOnlyList<GraphBox> Boxes => Shown.Boxes;
+    /// <summary>The document's materials and all that is wrong in it, whichever sheet is shown.</summary>
     public IReadOnlyList<GraphMaterial> Materials => _materials;
     public IReadOnlyList<GraphProblem> Problems => _problems;
-    public IReadOnlyList<GraphBox> Boxes => _boxes;
+    /// <summary>What the document makes of nodes, in the order of the file.</summary>
+    public IReadOnlyList<GraphFunction> Functions => _functions;
+    /// <summary>The nodes of all sheets.</summary>
+    public IEnumerable<GraphNode> Everywhere => _sheet.Nodes.Concat(_functions.SelectMany(static function => function.Nodes));
 
-    /// <summary>The nodes that this graph can have by their own names: the library's, and the functions that the document makes of nodes.</summary>
-    public IEnumerable<NodeKind> Kinds => _library.All.Where(Target.Has).Concat(_ownKinds.Values);
+    /// <summary>The function whose sheet a node stands on; null for one on the document's.</summary>
+    public GraphFunction? FunctionOf(GraphNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node.Graph is null ? null : _functions.Find(function => function.Graph == node.Graph);
+    }
+
+    /// <summary>The nodes that this sheet can have by their own names: the library's, and the functions that the document makes of nodes. A function has no surface, and
+    /// is not made of itself.</summary>
+    public IEnumerable<NodeKind> Kinds => Inside is not { } function ? _library.All.Where(Target.Has).Concat(_ownKinds.Values)
+        : _library.All.Where(kind => !kind.IsEnd && Target.Has(kind)).Concat(_ownKinds.Values.Where(kind => !kind.Made!.IsMadeWith(function)));
 
     /// <summary>What a node of a name is; null for one that nobody knows.</summary>
     public NodeKind? KindOfWord(string word) => _ownKinds.GetValueOrDefault(word) ?? (_library.Find(word) is { } known && Target.Has(known) ? known : null);
@@ -180,7 +199,7 @@ public sealed class MaterialGraph
     internal NodeKind KindFor(NodeKind kind, GraphType type) => (kind.IsOwn ? kind : KindOfWord(kind.Name) ?? kind).For(type);
 
     /// <summary>A node by its name on the sheet.</summary>
-    public GraphNode? Find(string name) => _byName.GetValueOrDefault(name);
+    public GraphNode? Find(string name) => Shown.ByName.GetValueOrDefault(name);
 
     /// <summary>Whether one node is made of another: a wire that goes back from it would lead in a circle.</summary>
     public static bool IsMadeOf(GraphNode node, GraphNode other)
@@ -223,7 +242,10 @@ public sealed class MaterialGraph
 
     // ---- Nodes
 
-    internal static bool IsNode(MarkupElement element) => element.Name switch
+    internal static bool IsNode(MarkupElement element) => IsNode(element.Name);
+
+    /// <summary>Whether elements of a name are nodes, and nothing else that a document can have.</summary>
+    internal static bool IsNode(string word) => word switch
     {
         GraphWords.Input or GraphWords.Output or GraphWords.Graph or GraphWords.Definition or GraphWords.Box or "token" or "comment" or "look" or "lookgroup" or "collection" or "geominfo" or "propertyset"
             or "typedef" or "unitdef" or "unittypedef" or "targetdef" or "implementation" or "variantset" or "materialassign" or "attributedef" or "doc" => false,
@@ -235,14 +257,11 @@ public sealed class MaterialGraph
         var definitions = new Dictionary<string, MarkupElement>(StringComparer.Ordinal);
         foreach (var element in Root.Children)
             if (element.Name == GraphWords.Definition && element[GraphWords.Name] is { } name) definitions.TryAdd(name, element);
-        if (definitions.Count == 0) return;
-        var made = new List<(MarkupElement Graph, GraphFunction Function)>();
         // First all of them, as one may be made of others.
         foreach (var graph in Root.Children)
         {
             if (graph.Name != GraphWords.Graph || graph[GraphWords.DefinedBy] is not { } by || !definitions.TryGetValue(by, out var definition) || definition[GraphWords.Defines] is not { Length: > 0 } called) continue;
-            var function = new GraphFunction { Nodes = new(StringComparer.Ordinal) };
-            made.Add((graph, function));
+            var function = new GraphFunction(called, definition, graph);
             var inputs = new List<NodeInput>();
             var outputs = new List<NodeOutput>();
             foreach (var part in definition.Children)
@@ -250,28 +269,73 @@ public sealed class MaterialGraph
                 if (part[GraphWords.Name] is not { } name) continue;
                 var type = GraphTypes.Of(part[GraphWords.Type]);
                 if (part.Name == GraphWords.Input)
-                    inputs.Add(new(name, type, HintsOf(part)) { Usual = GraphTypes.Numbers(part[GraphWords.Value] ?? "", type) ?? [0], Given = GivenBy(part["defaultgeomprop"]) });
-                else if (part.Name == GraphWords.Output) outputs.Add(new(name, type));
+                {
+                    var given = GivenBy(part[GraphWords.UsualPlace]);
+                    inputs.Add(new(name, type, HintsOf(part)) { Usual = GraphTypes.Numbers(part[GraphWords.Value] ?? "", type) is { Length: > 0 } usual ? ColourSpaces.ToLinear(usual, type, part) : [0], Given = given });
+                    var value = new GraphValue(name, type, part) { Given = given };
+                    if (_valueOf.TryAdd((graph, name), value)) function.Sheet.Values.Add(value);
+                }
+                else if (part.Name == GraphWords.Output) outputs.Add(new(name, type) { Hints = HintsOf(part) });
             }
             if (outputs.Count == 0) outputs.Add(new(NodeOutput.Only, GraphTypes.Of(definition[GraphWords.Type])));
-            _ownKinds.TryAdd(called, new(called, HintsOf(definition))
+            var kind = new NodeKind(called, HintsOf(definition))
             {
-                Inputs = inputs, Outputs = outputs, Types = [outputs.Count > 1 ? GraphType.Several : outputs[0].Type], Group = definition["nodegroup"] ?? "own", HasPicture = true, Made = function,
-            });
+                Inputs = inputs, Outputs = outputs, Types = [outputs.Count > 1 ? GraphType.Several : outputs[0].Type], Group = definition["nodegroup"] ?? NodeKind.OwnGroup, HasPicture = true, Made = function,
+            };
+            if (_ownKinds.TryAdd(called, kind)) _functions.Add(function);
         }
-        foreach (var (graph, function) in made)
+        foreach (var function in _functions)
         {
-            foreach (var element in graph.Children)
-                if (IsNode(element)) function.Nodes.TryAdd(element[GraphWords.Name] ?? "", Node(element[GraphWords.Name] ?? "", element, graph));
-            _inGraphs[graph] = function.Nodes;
-            foreach (var node in function.Nodes.Values) Join(node, isFunction: true);
-            foreach (var element in graph.Children)
+            _inGraphs[function.Graph] = function.Sheet.ByName;
+            foreach (var element in function.Graph.Children)
             {
-                if (element.Name != GraphWords.Output || element[GraphWords.Name] is not { } name) continue;
-                var output = new GraphInput(new(name, GraphTypes.Of(element[GraphWords.Type]), Core.Scripting.FieldHints.None), GraphTypes.Of(element[GraphWords.Type]), element);
-                Join(output, graph, null, isFunction: true);
-                function.Outputs.TryAdd(name, output);
+                if (element.Name == GraphWords.Box) function.Sheet.Boxes.Add(BoxOf(element));
+                else if (IsNode(element) && Node(element[GraphWords.Name] ?? "", element, function.Graph) is var node && !function.Sheet.Add(node)) Say(GraphFault.SameName, element, node, null, node.Name);
             }
+            foreach (var node in function.Nodes) Join(node, isFunction: true);
+            function.Sheet.Add(function.End = EndOf(function));
+            foreach (var input in function.End.Inputs) Join(input, function.Graph, function.End, isFunction: true);
+        }
+    }
+
+    /// <summary>What a function gives as a node, behind the others where the document does not say where.</summary>
+    private GraphNode EndOf(GraphFunction function)
+    {
+        const float Behind = 1.75f;
+        var outputs = _ownKinds[function.Name].Outputs;
+        MarkupElement[] given = [.. function.Graph.Children.Where(static child => child.Name == GraphWords.Output)];
+        var (across, down) = (Number(function.Graph[GraphWords.Across]), Number(function.Graph[GraphWords.Down]));
+        if (across is null && down is null && function.Nodes.Any(static node => node.Across is not null))
+            (across, down) = (function.Nodes.Max(static node => node.Across ?? 0) + Behind, function.Nodes.Average(static node => node.Down ?? 0));
+        return new(GraphFunction.EndName, function.Graph, function.Graph)
+        {
+            Kind = GraphFunction.EndOf(outputs), Type = GraphType.Several, Across = across, Down = down,
+            Inputs = [.. outputs.Select(output => new GraphInput(new(output.Name, output.Type, output.Hints), output.Type,
+                given.FirstOrDefault(element => element[GraphWords.Name] == output.Name) ?? (outputs.Count == 1 ? given.FirstOrDefault() : null)))],
+        };
+    }
+
+    /// <summary>Has nobody know a node by which a function would be made of itself: written out it would never end.</summary>
+    private void CutEndless()
+    {
+        var (seen, above) = (new HashSet<GraphFunction>(), new HashSet<GraphFunction>());
+        foreach (var function in _functions) Look(function);
+
+        void Look(GraphFunction function)
+        {
+            if (!seen.Add(function)) return;
+            above.Add(function);
+            foreach (var node in function.Nodes)
+            {
+                if (node.Kind?.Made is not { } other) continue;
+                if (above.Contains(other))
+                {
+                    Say(GraphFault.Circle, node.Element, node, null, other.Title);
+                    node.Kind = null;
+                }
+                else Look(other);
+            }
+            above.Remove(function);
         }
     }
 
@@ -298,18 +362,18 @@ public sealed class MaterialGraph
                 foreach (var child in element.Children)
                 {
                     if (IsNode(child)) Put(child, element, _inGraphs[element]);
-                    else if (child.Name == GraphWords.Box) _boxes.Add(BoxOf(child));
+                    else if (child.Name == GraphWords.Box) _sheet.Boxes.Add(BoxOf(child));
                     else if (child.Name == GraphWords.Input && child[GraphWords.Name] is { } offered && child[GraphWords.FromNode] is null && child[GraphWords.FromGraph] is null)
                     {
                         var value = new GraphValue(offered, GraphTypes.Of(child[GraphWords.Type]), child);
-                        if (_valueOf.TryAdd((element, offered), value)) _values.Add(value);
+                        if (_valueOf.TryAdd((element, offered), value)) _sheet.Values.Add(value);
                     }
                 }
             }
             else if (IsNode(element)) Put(element, null, _root);
-            else if (element.Name == GraphWords.Box) _boxes.Add(BoxOf(element));
+            else if (element.Name == GraphWords.Box) _sheet.Boxes.Add(BoxOf(element));
         }
-        foreach (var node in _nodes) Join(node, isFunction: false);
+        foreach (var node in _sheet.Nodes) Join(node, isFunction: false);
     }
 
     private static GraphBox BoxOf(MarkupElement element) =>
@@ -319,7 +383,7 @@ public sealed class MaterialGraph
     {
         var name = element[GraphWords.Name] ?? "";
         var onSheet = name;
-        if (_byName.ContainsKey(name) && graph?[GraphWords.Name] is { } inside && !among.ContainsKey(name)) onSheet = $"{inside}/{name}";
+        if (_sheet.ByName.ContainsKey(name) && graph?[GraphWords.Name] is { } inside && !among.ContainsKey(name)) onSheet = $"{inside}/{name}";
         var node = Node(onSheet, element, graph);
         if (!among.TryAdd(name, node))
         {
@@ -327,8 +391,7 @@ public sealed class MaterialGraph
             Say(GraphFault.SameName, element, node, null, name);
             return;
         }
-        if (!_byName.TryAdd(onSheet, node)) return;
-        _nodes.Add(node);
+        _sheet.Add(node);
     }
 
     private GraphNode Node(string name, MarkupElement element, MarkupElement? graph)
@@ -424,10 +487,14 @@ public sealed class MaterialGraph
         if (depth > DeepestGraphs) return null;
         if (from[GraphWords.FromValue] is { } named)
         {
-            if (isFunction) input.Argument = named;
-            else if (graph is not null && _valueOf.TryGetValue((graph, named), out var value)) input.Offered = value;
+            if (graph is not null && _valueOf.TryGetValue((graph, named), out var value))
+            {
+                input.Offered = value;
+                // Whoever has the function gives it something else.
+                if (isFunction) input.Argument = named;
+            }
             // An input of the graph that is joined to something out there.
-            else if (graph is not null && Child(graph, named) is { } passed)
+            else if (!isFunction && graph is not null && Child(graph, named) is { } passed)
             {
                 input.IsThroughGraph = true;
                 return Follow(input, passed, null, node, isFunction, depth + 1);
@@ -464,12 +531,12 @@ public sealed class MaterialGraph
     /// <summary>Cuts a wire of every circle, and says which nodes it went through.</summary>
     private void CutCircles()
     {
-        var seen = new HashSet<GraphNode>(_nodes.Count);
+        var seen = new HashSet<GraphNode>(_sheet.Nodes.Count);
         var path = new List<GraphNode>();
         // A chain may be thousands of nodes long, which would be too deep to call.
         var open = new Stack<(GraphNode Node, int Next)>();
         var above = new HashSet<GraphNode>();
-        foreach (var node in _nodes) Look(node);
+        foreach (var node in _sheet.Nodes) Look(node);
         foreach (var graph in _inGraphs.Values)
             foreach (var node in graph.Values) Look(node);
 
@@ -513,7 +580,7 @@ public sealed class MaterialGraph
     private void FindMaterials()
     {
         var named = new HashSet<GraphNode>();
-        foreach (var node in _nodes)
+        foreach (var node in _sheet.Nodes)
         {
             if (node.Element.Name != GraphWords.Material) continue;
             var (surface, moved) = (node.Input(GraphWords.SurfaceInput)?.From?.Node, node.Input(GraphWords.DisplacementInput)?.From?.Node);
@@ -522,7 +589,7 @@ public sealed class MaterialGraph
             if (surface is null) Say(GraphFault.NoEnd, node.Element, node, null);
         }
         if (_materials.Count > 0) return;
-        foreach (var node in _nodes)
+        foreach (var node in _sheet.Nodes)
             if (node is { IsEnd: true, Type: GraphType.Surface } && !named.Contains(node)) _materials.Add(new(node.Name, null, null, node, null));
         if (_materials.Count == 0) Say(GraphFault.NoEnd, Root, null, null);
     }

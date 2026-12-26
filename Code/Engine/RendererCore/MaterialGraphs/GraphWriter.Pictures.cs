@@ -70,6 +70,8 @@ public sealed partial class GraphWriter
             if (needed.Count + more.Count > MostWorkedOut) return false;
             foreach (var input in at.Inputs)
                 if (input.From is { } wire) open.Push(wire.Node);
+            foreach (var its in at.Kind.Made?.Nodes ?? [])
+                if (!its.IsEnd) open.Push(its);
         }
         needed.UnionWith(more);
         return true;

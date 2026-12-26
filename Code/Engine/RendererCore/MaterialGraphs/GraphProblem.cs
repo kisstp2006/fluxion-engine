@@ -16,6 +16,8 @@ public enum GraphFault : byte
     WrongType,
     /// <summary>Nodes lead back into themselves.</summary>
     Circle,
+    /// <summary>Functions that are made of functions, too many of them or too deep to be written out.</summary>
+    TooManyFunctions,
     /// <summary>Two nodes have one name.</summary>
     SameName,
     /// <summary>An input has a value that is none of its type.</summary>
@@ -55,6 +57,7 @@ public sealed record GraphProblem(GraphFault Fault, int Line, GraphNode? Node, s
         GraphFault.LostWire => "{0} is joined to \"{1}\", which is not there",
         GraphFault.WrongType => "{0} takes a {1}, and is given a {2}",
         GraphFault.Circle => "these nodes lead back into themselves: {0}",
+        GraphFault.TooManyFunctions => "\"{0}\" is made of more functions than a shader has room for: nought is taken in its place",
         GraphFault.SameName => "two nodes are called \"{0}\"",
         GraphFault.WrongValue => "{0} is \"{1}\", which is no {2}",
         GraphFault.LostInput => "{0} has no input \"{1}\"",

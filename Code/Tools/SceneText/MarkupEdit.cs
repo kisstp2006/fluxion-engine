@@ -10,6 +10,8 @@ public sealed class Markup(string name)
 
     public string Name { get; } = name;
     public List<Markup> Children { get; } = [];
+    /// <summary>All of them, in order.</summary>
+    public IReadOnlyList<(string Name, string Value)> Attributes => _attributes;
 
     /// <summary>An attribute, which stands behind those that were set before it; null takes it away.</summary>
     public string? this[string attribute]

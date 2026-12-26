@@ -184,6 +184,12 @@ static class EditTests
         Expect.True(usual.Find("far")!.Type == GraphType.Vector2, "it stays so when nothing is typed any more:\n" + usual.Text);
         var other = Changed(read, static edit => edit.MakeFor("far", GraphType.Vector4));
         Expect.True(other.Find("far") is { Type: GraphType.Vector4, Element: var its } && its["type"] == "float" && other.Problems.Count == 0, "made for another:\n" + other.Text);
+        // Whatever is joined to it, it stays made for what it was.
+        foreach (var from in (string[])["color4", "float", "vector4"])
+        {
+            var long4 = Changed(Graphs.Read($"""<constant name="c" type="{from}"/><magnitude name="long" type="float"><input name="in" type="vector4" value="1, 2, 3, 4"/></magnitude><surface_unlit name="end" type="surfaceshader"/>"""), static edit => edit.Join("c", null, "long", "in"));
+            Expect.True(long4.Find("long") is { Type: GraphType.Vector4 } && FromOf(long4, "long", "in") == "c", $"{from} joined to the length of a vector of four:\n{long4.Text}");
+        }
         // What it gives goes on to what took it.
         var joined = Changed(Graphs.Read(Far + """<power name="more" type="float"><input name="in1" type="float" nodename="far"/></power>"""), static edit => edit.MakeFor("far", GraphType.Vector3));
         Same("far", FromOf(joined, "more", "in1"), "what it gives is a number still");

@@ -15,7 +15,8 @@ public sealed partial class GraphEdit
         foreach (var box in boxes) copy.Children.Add(Markup.Like(box.Element));
         foreach (var name in nodes)
         {
-            if (graph.Find(name) is not { } node) continue;
+            if (graph.Find(name) is not { } node || node.Element.Name == GraphWords.Graph) continue;
+            if (node.Kind?.Made is { } function) TakeAlong(copy, function);
             var made = Markup.Like(node.Element);
             made[GraphWords.Name] = node.Name;
             foreach (var input in made.Children)
@@ -60,6 +61,8 @@ public sealed partial class GraphEdit
     public IReadOnlyList<string> Paste(string copy, float across, float down, bool keepsOutside)
     {
         if (TryRead(copy) is not { } root) return [];
+        var copied = _graph.Read(MarkupText.Read(Encoding.UTF8.GetBytes(copy), ""));
+        var functions = PasteFunctions(copied);
         // A document has its nodes in graphs too.
         var elements = root.Children.SelectMany(static child => child.Name == GraphWords.Graph && child[GraphWords.DefinedBy] is null ? child.Children : [child]).Where(static child => child.Name == GraphWords.Box || MaterialGraph.IsNode(child)).ToList();
         if (elements.Count == 0) return [];
@@ -68,8 +71,8 @@ public sealed partial class GraphEdit
         var made = new List<string>();
         foreach (var element in elements)
         {
-            var one = Markup.Like(element);
-            var name = one[GraphWords.Name] = Free(element[GraphWords.Name] ?? element.Name);
+            var one = functions.TryGetValue(element.Name, out var word) ? Renamed(Markup.Like(element), word) : Markup.Like(element);
+            var name = one[GraphWords.Name] = Free(element[GraphWords.Name] is { } its && its != element.Name ? its : one.Name);
             one[GraphWords.Across] = Number(Place(element, GraphWords.Across) - left + across);
             one[GraphWords.Down] = Number(Place(element, GraphWords.Down) - top + down);
             if (element.Name == GraphWords.Box)
@@ -80,7 +83,9 @@ public sealed partial class GraphEdit
             foreach (var input in one.Children)
                 foreach (var attribute in (string[])[GraphWords.FromNode, GraphWords.FromGraph, GraphWords.FromOutput, GraphWords.FromValue]) input[attribute] = null;
             one.Children.RemoveAll(static input => input.Name == GraphWords.Input && input[GraphWords.Value] is null);
-            var kind = _graph.KindOf(element).Kind;
+            var kind = copied.Find(element[GraphWords.Name] ?? "")?.Kind;
+            // A function has no surface.
+            if (_graph.Inside is not null && kind is { IsEnd: true }) continue;
             var home = kind is { IsEnd: true } ? Root : Sheet;
             _things[name] = new(name, one, home, kind) { Type = GraphTypes.Of(element[GraphWords.Type]) };
             Put(home, one);

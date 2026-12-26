@@ -31,6 +31,10 @@ public sealed partial class GraphEdit
     private sealed record Thing(string Name, Part Element, Part Home, NodeKind? Kind)
     {
         public GraphType Type { get; set; }
+        /// <summary>Whether it stands for what the function gives whose sheet this is: what is joined to it are the function's outputs.</summary>
+        public bool IsEndOfFunction => Element.Word == GraphWords.Graph;
+        /// <summary>What a document calls its inputs.</summary>
+        public string InputWord => IsEndOfFunction ? GraphWords.Output : GraphWords.Input;
     }
 
     private readonly MaterialGraph _graph;
@@ -46,7 +50,8 @@ public sealed partial class GraphEdit
     {
         ArgumentNullException.ThrowIfNull(graph);
         (_graph, _text) = (graph, graph.Text.Edit());
-        Sheet = _graph.Root;
+        Sheet = _graph.Inside?.Graph ?? _graph.Root;
+        if (_graph.Inside is not null) return;
         foreach (var element in _graph.Root.Children)
             if (element.Name == GraphWords.Graph && element[GraphWords.DefinedBy] is null)
             {
@@ -58,7 +63,7 @@ public sealed partial class GraphEdit
     /// <summary>What it changes, as it was before: values and boxes that are spoken of are of this one.</summary>
     public MaterialGraph Graph => _graph;
 
-    /// <summary>Where new nodes go: the document's first graph that is no function, or the document where it has none.</summary>
+    /// <summary>Where new nodes go: the function that is looked into, or the document's first graph that is no function, or the document where it has none.</summary>
     private Part Sheet { get; set; }
 
     /// <summary>The document as it is after all of them.</summary>
@@ -123,12 +128,12 @@ public sealed partial class GraphEdit
     private Part Root => _graph.Root;
     private bool IsRoot(Part home) => home.Old == _graph.Root;
 
-    /// <summary>The document and its graphs that are no functions: what stands on the sheet.</summary>
+    /// <summary>What nodes can stand in: the document and all its graphs.</summary>
     private IEnumerable<Part> Homes()
     {
         yield return Root;
         foreach (var part in PartsOf(Root))
-            if (part.Word == GraphWords.Graph && Of(part, GraphWords.DefinedBy) is null) yield return part;
+            if (part.Word == GraphWords.Graph) yield return part;
     }
 
     private Thing Find(string node)
@@ -138,6 +143,8 @@ public sealed partial class GraphEdit
         return _things[node] = new(node, found.Element, found.Graph ?? _graph.Root, found.Kind) { Type = found.Type };
     }
 
+    private Part? InputOf(Thing thing, string input) => Child(thing.Element, thing.InputWord, input);
+
     private string LocalName(Thing thing) => Of(thing.Element, GraphWords.Name) ?? "";
 
     // ---- Names
@@ -146,11 +153,14 @@ public sealed partial class GraphEdit
     {
         if (_names is { } known) return known;
         _names = new(StringComparer.Ordinal);
+        var function = _graph.Inside;
         foreach (var element in _graph.Root.Children)
         {
-            if (element[GraphWords.Name] is { } name) _names.Add(name);
-            foreach (var child in element.Children)
-                if (child.Name != GraphWords.Input || element.Name == GraphWords.Graph)
+            // What is in a function is called as it likes: nobody else speaks of it.
+            var isOfFunctions = element.Name == GraphWords.Definition || element[GraphWords.DefinedBy] is not null;
+            if ((function is null || isOfFunctions) && element[GraphWords.Name] is { } name) _names.Add(name);
+            if (function is null ? element.Name == GraphWords.Graph && !isOfFunctions : element == function.Graph || element == function.Definition)
+                foreach (var child in element.Children)
                     if (child[GraphWords.Name] is { } inside) _names.Add(inside);
         }
         return _names;
@@ -191,7 +201,7 @@ public sealed partial class GraphEdit
         ArgumentNullException.ThrowIfNull(node);
         var name = node.Element[GraphWords.Name] ?? "";
         var kind = node.Kind is { IsOwn: true } own ? Spelled(own.Function) : node.Element.Name;
-        return name.Length > 0 && !(name.StartsWith(kind, StringComparison.Ordinal) && !name.AsSpan(kind.Length).ContainsAnyExceptInRange('0', '9'));
+        return name.Length > 0 && kind != GraphWords.Graph && !(name.StartsWith(kind, StringComparison.Ordinal) && !name.AsSpan(kind.Length).ContainsAnyExceptInRange('0', '9'));
     }
 
     /// <summary>Gives a node another name, and says what the sheet has for it now: a number is put behind one that something else has.</summary>
@@ -199,7 +209,7 @@ public sealed partial class GraphEdit
     {
         var thing = Find(node);
         var before = LocalName(thing);
-        if (Spelled(words) == before) return node;
+        if (thing.IsEndOfFunction || Spelled(words) == before) return node;
         var name = Free(words);
         foreach (var (_, element) in WiresFrom(thing.Home, before)) Set(element, GraphWords.FromNode, name);
         Set(thing.Element, GraphWords.Name, name);
@@ -277,7 +287,7 @@ public sealed partial class GraphEdit
     /// <param name="joinsAcross">Whether what was before one and what was behind it are joined where they fit.</param>
     public void Remove(IEnumerable<string> nodes, bool joinsAcross = false)
     {
-        var gone = nodes.Select(Find).ToList();
+        var gone = nodes.Select(Find).Where(static thing => !thing.IsEndOfFunction).ToList();
         var names = gone.Select(static thing => thing.Name).ToHashSet(StringComparer.Ordinal);
         if (joinsAcross) JoinAcross(names);
         foreach (var thing in gone)
@@ -373,10 +383,20 @@ public sealed partial class GraphEdit
         foreach (var attribute in (string[])[GraphWords.Value, GraphWords.Asset, GraphWords.Space]) Set(element, attribute, null);
         var given = source.Kind?.Output(output);
         var type = given?.TypeIn(source.Type) ?? about.TypeIn(target.Type);
-        Set(element, GraphWords.Type, type.Word());
+        SayType(target, about, element, type);
         // A node with one output needs no word for it.
         var called = source.Kind is { Outputs.Count: > 1 } && given is not null ? given.NameIn(source.Type == GraphType.Several ? PartsType(source) : source.Type) : null;
         Lead(source.Home, LocalName(source), called, target.Home, element, type, input);
+    }
+
+    /// <summary>Has an input say what comes to it.</summary>
+    private void SayType(Thing thing, NodeInput about, Part element, GraphType type)
+    {
+        // What a function gives is said by the function.
+        if (thing.IsEndOfFunction) return;
+        Set(element, GraphWords.Type, type.Word());
+        // A number that is joined to its only input would have the node forget what it is made for.
+        if (thing.Kind is { IsToldByInputs: true } told && ToldBy(told, thing.Element) != thing.Type) Set(element, GraphWords.Type, about.TypeIn(thing.Type).Word());
     }
 
     /// <summary>What a node takes apart, where it says only that it gives several.</summary>
@@ -419,7 +439,7 @@ public sealed partial class GraphEdit
     public void Cut(string node, string input)
     {
         var thing = Find(node);
-        if (Child(thing.Element, GraphWords.Input, input) is { } element) Loosen(thing.Element, element, thing.Home);
+        if (InputOf(thing, input) is { } element) Loosen(thing.Element, element, thing.Home);
     }
 
     private void Loosen(Part holder, Part element) => Loosen(holder, element, HomeOf(holder));
@@ -469,7 +489,7 @@ public sealed partial class GraphEdit
     // ---- Values
 
     private Part ElementOf(Thing thing, NodeInput input) =>
-        Child(thing.Element, GraphWords.Input, input.Name) ?? Put(thing.Element, new(GraphWords.Input) { [GraphWords.Name] = input.Name, [GraphWords.Type] = input.TypeIn(thing.Type).Word() });
+        InputOf(thing, input.Name) ?? Put(thing.Element, new(thing.InputWord) { [GraphWords.Name] = input.Name, [GraphWords.Type] = input.TypeIn(thing.Type).Word() });
 
     private static void Write(Markup node, NodeInput input, GraphType type, string text)
     {
@@ -490,7 +510,7 @@ public sealed partial class GraphEdit
         }
         if (text is null)
         {
-            if (Child(thing.Element, GraphWords.Input, input) is not { } there) return;
+            if (InputOf(thing, input) is not { } there) return;
             LetGo(thing.Home, there);
             Take(thing.Element, there);
             return;
@@ -521,7 +541,7 @@ public sealed partial class GraphEdit
     public void GivePicture(string node, string input, string path, string? id, string? space)
     {
         Give(node, input, path);
-        var element = Child(Find(node).Element, GraphWords.Input, input)!.Value;
+        var element = InputOf(Find(node), input)!.Value;
         Set(element, GraphWords.Space, space);
         Set(element, GraphWords.Asset, id);
     }
@@ -554,6 +574,11 @@ public sealed partial class GraphEdit
         foreach (var (holder, element) in WiresFrom(thing.Home, LocalName(thing)).ToList())
         {
             if (Of(element, GraphWords.FromOutput) is not null && kind.Outputs.Count > 1) continue;
+            if (element.Word == GraphWords.Output && Of(holder, GraphWords.DefinedBy) is not null)
+            {
+                if (GraphTypes.Fits(type, GraphTypes.Of(Of(element, GraphWords.Type))) != GraphFit.Yes) Loosen(holder, element, holder);
+                continue;
+            }
             foreach (var (behind, through) in element.Word == GraphWords.Output ? WiresFromOutput(holder, Of(element, GraphWords.Name)).ToList() : [(holder, element)])
             {
                 if (TakenAs(behind, Of(through, GraphWords.Name)) is { } takes && GraphTypes.Fits(type, takes) != GraphFit.Yes) Loosen(behind, through);
