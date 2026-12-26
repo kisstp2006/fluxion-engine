@@ -34,6 +34,8 @@ internal sealed class MirrorViews3D(SceneRenderer3D owner, ResourceManager resou
     private readonly HashSet<EntityId> _there = [];
     private Pipeline _depth, _light;
     private long _frame;
+    /// <summary>The renderer of the next glass that is seen, made while there is one no eye has seen, so that it is there by then.</summary>
+    private NextRenderer3D? _next;
 
     /// <summary>Whether the eye being drawn sees a mirror.</summary>
     public bool Any => _seen.Count > 0;
@@ -69,6 +71,7 @@ internal sealed class MirrorViews3D(SceneRenderer3D owner, ResourceManager resou
                 Write(view, glass, part, mirror.Tint.LinearRgb);
             }
         }
+        HaveNextReady(graphics, secondEye);
         if (_views.Count == 0) return;
         foreach (var key in _views.Keys)
             if (!_there.Contains(key.Mirror)) _gone.Add(key);
@@ -94,10 +97,26 @@ internal sealed class MirrorViews3D(SceneRenderer3D owner, ResourceManager resou
         (view.Before, view.SeenFrame) = (glass, _frame);
     }
 
+    /// <summary>Goes on with the renderer of a glass the eye has yet to see; with no mirror left there is none.</summary>
+    private void HaveNextReady(GraphicsDevice graphics, bool secondEye)
+    {
+        foreach (var mirror in _there)
+            if (!_views.ContainsKey((mirror, secondEye)))
+            {
+                Next(graphics).GoOn();
+                return;
+            }
+        if (_there.Count > 0) return;
+        _next?.Dispose();
+        _next = null;
+    }
+
+    private NextRenderer3D Next(GraphicsDevice graphics) => _next ??= new(owner, () => new SceneRenderer3D(graphics, resources, owner.Path, owner, mirrors: true));
+
     private View Make(GraphicsDevice graphics)
     {
         if (_depth.IsNone) (_depth, _light) = owner.MakeGlass(DepthPass, LightPass);
-        return new View(new SceneRenderer3D(graphics, resources, owner.Path, owner, mirrors: true),
+        return new View(Next(graphics).Take(),
             owner.Device.CreateBuffer(BufferKind.Uniform, (nuint)MirrorGlassBlock.Size, true, "3D mirror glass"));
     }
 
@@ -147,6 +166,7 @@ internal sealed class MirrorViews3D(SceneRenderer3D owner, ResourceManager resou
     public void Dispose()
     {
         RemoveAll();
+        _next?.Dispose();
         if (!_depth.IsNone) owner.Device.Destroy(_depth);
         if (!_light.IsNone) owner.Device.Destroy(_light);
     }

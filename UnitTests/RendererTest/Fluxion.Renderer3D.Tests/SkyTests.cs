@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
@@ -555,10 +556,45 @@ static class SkyTests
                 $"{what}: recapturing a probe honours its shadow setting (its shadow views {stage.Renderer.Probes.ShadowViews}, the camera's {stage.Renderer.ShadowStatistics.Views})");
         }
 
+        ComesLater(graphics, files, path, what, check, texture);
+
         // A realtime probe takes a face a frame: the sky stands in until its six are in.
         var early = Seen(_ => [RoomProbe(ProbeUpdate3D.Realtime)], 3, "realtime-early");
         var late = Seen(_ => [RoomProbe(ProbeUpdate3D.Realtime)], 12, "realtime-late");
         check(Limit.Below(Greenness(early.Top), 1.5f) && Limit.Above(Greenness(late.Top), 2.5f), $"{what}: a realtime probe gathers over frames ({Greenness(early.Top):0.0} green after three, {Greenness(late.Top):0.0} after twelve)");
+    }
+
+    /// <summary>A probe that comes into a world that is shown already is captured over frames, none of which waits for what captures it, and shows
+    /// the same in the end as one that was there from the start.</summary>
+    private static void ComesLater(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string what, Action<bool, string> check, Texture texture)
+    {
+        const int MostFrames = 2000, Tolerated = 60;
+        using var stage = Room(graphics, files, path, _ => [], out _);
+        SceneRenderer3D.Repeatable = false;
+        try
+        {
+            stage.DrawInto(texture, 4, 1);
+            var (at, probe) = RoomProbe();
+            stage.World.Spawn(Transform3D.At(at), probe);
+            var (frames, longest) = (0, 0.0);
+            do
+            {
+                var began = Stopwatch.GetTimestamp();
+                stage.Draw(1);
+                longest = Math.Max(longest, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+                if (frames == 0) check(!stage.Renderer.Probes!.Capturing, $"{what}: what captures probes is not made within a frame of a world that is shown");
+            }
+            while (++frames < MostFrames && (stage.Renderer.Probes!.CapturingOnce || !stage.Renderer.Probes.Capturing));
+            check(frames < MostFrames, $"{what}: a probe that came later is captured, in {frames} frames");
+            Console.WriteLine($"  {what}: a probe that came later took {frames} frames, the longest {longest:0.0} ms");
+            check(Limit.AtMost(longest, Tolerated), $"{what}: and none of the frames meanwhile was long ({longest:0.0} ms)");
+            var top = Mean(stage.DrawInto(texture, 8, 1), graphics.Width, stage.PixelOf(BallPlace + new Vector3(0, 0.6f * BallRadius, 0)));
+            check(Limit.Above(top.Y / MathF.Max(MathF.Max(top.X, top.Z), 1e-6f), 2.5f), $"{what}: and is mirrored in the end");
+        }
+        finally
+        {
+            SceneRenderer3D.Repeatable = true;
+        }
     }
 
     /// <summary>A stage with the Earth's clear sky, the sun <paramref name="elevation"/> degrees up toward -z, and the

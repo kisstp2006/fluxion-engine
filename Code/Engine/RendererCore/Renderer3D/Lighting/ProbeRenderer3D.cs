@@ -70,6 +70,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     private readonly List<ProbeRecord> _ready = [];
     private Camera3D _faceLens;
     private SceneRenderer3D? _capture;
+    private NextRenderer3D? _next;
     private GraphResource _gStrip;
     private int _foldPass, _mipsPass, _filterPass;
     private int _processing = -1, _turn, _idleFrames;
@@ -273,18 +274,17 @@ internal sealed class ProbeRenderer3D : IDisposable
         _folded = null;
     }
 
-    /// <summary>Draws this frame's faces, from the scene the frame has gathered: a probe not captured yet, all six; else as many faces of the
-    /// next realtime probe as are asked for. The probe whose last face is drawn is folded by the next frame's graph.</summary>
+    /// <summary>Draws this frame's faces, from the scene the frame has gathered: all six of a probe that is captured once where nothing is held up
+    /// by it, as before the first frame is seen; else as many of the next probe as are asked for. The probe whose last face is drawn is folded by the
+    /// next frame's graph.</summary>
     public void Capture(GraphicsDevice graphics, GameWorld world)
     {
         var worked = false;
         if (_found.Count > 0 && Next() is var (found, slot, at))
         {
             worked = true;
-            var whole = found.Probe.Update == ProbeUpdate3D.Once;
-            var faces = whole ? (int)FaceCount : FacesAFrame;
-            do DrawFace(graphics, world, found, slot);
-            while (--faces > 0 && slot.Faces != AllFaces);
+            var faces = !IsThere(graphics) ? 0 : _owner.MakesNow && found.Probe.Update == ProbeUpdate3D.Once ? (int)FaceCount : FacesAFrame;
+            while (faces-- > 0 && slot.Faces != AllFaces) DrawFace(graphics, world, found, slot);
             if (slot.Faces == AllFaces)
             {
                 (slot.Faces, _folding, _gathering, _turn) = (0, slot, null, at + 1);
@@ -294,11 +294,24 @@ internal sealed class ProbeRenderer3D : IDisposable
         CapturingOnce = worked && !AnyRealtime();
         _idleFrames = worked ? 0 : _idleFrames + 1;
         // With nothing left to capture the second renderer, with its buffers, is let go of; the next capture makes it again.
-        if (_capture is not null && (_found.Count == 0 || _idleFrames > IdleFramesBeforeRelease && !AnyRealtime()))
-        {
-            _capture.Dispose();
-            _capture = null;
-        }
+        if ((_found.Count == 0 || _idleFrames > IdleFramesBeforeRelease && !AnyRealtime()) && (_capture is not null || _next is not null)) LetGoOfCapturing();
+    }
+
+    /// <summary>Whether the renderer that draws the faces is there: made over some frames, unless nothing is held up by it.</summary>
+    private bool IsThere(GraphicsDevice graphics)
+    {
+        if (_capture is not null) return true;
+        _next ??= new NextRenderer3D(_owner, () => new SceneRenderer3D(graphics, _resources, _path, _owner));
+        if (!_next.GoOn()) return false;
+        _capture = _next.Take();
+        return true;
+    }
+
+    private void LetGoOfCapturing()
+    {
+        _next?.Dispose();
+        _capture?.Dispose();
+        (_next, _capture) = (null, null);
     }
 
     /// <summary>The probe to draw a face of next: the one halfway through its faces (it holds the strip); else a probe not captured
@@ -327,7 +340,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     private void DrawFace(GraphicsDevice graphics, GameWorld world, in Found found, Slot slot)
     {
         var face = BitOperations.TrailingZeroCount(~slot.Faces);
-        var capture = _capture ??= new SceneRenderer3D(graphics, _resources, _path, _owner);
+        var capture = _capture!;
         // One hand-over, since each may make the shadows' atlas anew. A face is far smaller than a picture: a larger atlas or coarser fog than
         // the renderer starts with would be memory for nothing and a grid of a few cells.
         var asked = _owner.Preset;
@@ -399,7 +412,7 @@ internal sealed class ProbeRenderer3D : IDisposable
 
     public void Dispose()
     {
-        _capture?.Dispose();
+        LetGoOfCapturing();
         _device.Destroy(_copy);
         _device.Destroy(_fold);
         _device.Destroy(_strip);

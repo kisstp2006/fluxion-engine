@@ -21,7 +21,7 @@ static class Views
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [CameraOnSprite, CameraThatSmears, CamerasThatTakeTurns, WorldOnMesh];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [CameraOnSprite, CamerasThatComeLater, CameraThatSmears, CamerasThatTakeTurns, WorldOnMesh];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -55,6 +55,37 @@ static class Views
         camera.Remove<RenderView3D>();
         Draw(stage, 1);
         check(!graphics.Views.TryGet(camera, out _), $"{path}: and lets it go with its component");
+    }
+
+    /// <summary>Two cameras with pictures of their own that come into a world that is shown already: each gets its picture within a few frames, and no
+    /// frame waits for what draws it.</summary>
+    private static void CamerasThatComeLater(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int MostFrames = 2000, Tolerated = 60;
+        using var stage = Dark(graphics, files, path, out _);
+        Wall(stage, WallColour, -3);
+        Draw(stage, 3);
+        SceneRenderer3D.Repeatable = false;
+        try
+        {
+            Entity[] cameras = [Camera(), Camera()];
+            var (frames, longest) = (0, 0.0);
+            while (frames++ < MostFrames && !cameras.All(camera => graphics.Views.TryGet(camera, out _)))
+            {
+                var began = System.Diagnostics.Stopwatch.GetTimestamp();
+                stage.Draw(1);
+                longest = Math.Max(longest, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+            }
+            check(frames > 1 && frames < MostFrames, $"{path}: two cameras that came later draw their pictures, after {frames} frames");
+            check(Limit.AtMost(longest, Tolerated), $"{path}: and none of the frames meanwhile was long ({longest:0.0} ms)");
+            Console.WriteLine($"  {path}: two cameras that came later took {frames} frames, the longest {longest:0.0} ms");
+        }
+        finally
+        {
+            SceneRenderer3D.Repeatable = true;
+        }
+
+        Entity Camera() => stage.World.Spawn(new Transform3D(), new Camera3D(), RenderView3D.Of(Side, Side));
     }
 
     /// <summary>A camera's view of a box that turns from red to green in one frame: at once where none of the last picture

@@ -614,7 +614,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The camera a renderer that draws a render view sees through, in place of the world's: set by its owner,
     /// whose gathered and uploaded scene it draws after the owner's frame.</summary>
-    internal EntityId ViewOf { get; init; }
+    internal EntityId ViewOf { get; set; }
 
     /// <summary>While true the layer draws no world into its window but mirrors the left eye: the eyes are drawn by
     /// <see cref="RenderEyes"/>, so that the world is drawn once a frame for the left eye, whose frames it gathers, and

@@ -148,7 +148,7 @@ public sealed partial class SceneRenderer3D
     private bool HasToon => (Materials.Features & MaterialFeatures.Toon) != 0;
 
     /// <summary>Whether what the frame asks for is waited for, and not made beside the frames: before the first there is nothing to hold up.</summary>
-    private bool MakesNow => Repeatable || _frame <= 1 && !NeverWaits;
+    internal bool MakesNow => Repeatable || _frame <= 1 && !NeverWaits;
 
     /// <summary>Whether the lit passes have the custom surfaces and the transparency there are now.</summary>
     private bool ShadesAsAsked => _lit.SurfacesRevision == Materials.SurfacesRevision && (!_lit.Transparent.IsNone || Pool.AfterIndices.Count == 0);

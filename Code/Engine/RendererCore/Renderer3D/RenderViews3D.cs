@@ -43,6 +43,8 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
     /// <summary>The world whose views these are.</summary>
     private GameWorld? _world;
     private KeptPictures3D? _kept;
+    /// <summary>The renderer of the next view that has none yet.</summary>
+    private NextRenderer3D? _next;
     private long _frame;
     /// <summary>What sums of a frame's length may be out by, in seconds and in pictures.</summary>
     private const double SoonEnough = 1e-4;
@@ -69,15 +71,20 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         }
         _seconds += world.Time.UnscaledDelta;
         ChooseDue(world.Time.UnscaledDelta);
-        var madeOne = false;
+        var waitsForOne = false;
         foreach (var (id, width, height, persistence, rate) in _asked)
         {
             if (!_views.TryGetValue(id, out var view))
             {
-                // Making a view's renderer takes long: those of a scene with many cameras come one a frame.
-                if (madeOne && !SceneRenderer3D.Repeatable) continue;
-                madeOne = true;
-                _views[id] = view = new View(new SceneRenderer3D(graphics, resources, owner.Path, owner) { ViewOf = id });
+                // Making a view's renderer takes long: those of a scene with many cameras come one after another.
+                _next ??= new NextRenderer3D(owner, () => new SceneRenderer3D(graphics, resources, owner.Path, owner));
+                if (waitsForOne || !_next.GoOn())
+                {
+                    waitsForOne = true;
+                    continue;
+                }
+                _views[id] = view = new View(_next.Take());
+                view.Renderer.ViewOf = id;
             }
             if (view.Width != width || view.Height != height)
             {
@@ -186,6 +193,7 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
     public void Dispose()
     {
         RemoveAll();
+        _next?.Dispose();
         _kept?.Dispose();
     }
 }
