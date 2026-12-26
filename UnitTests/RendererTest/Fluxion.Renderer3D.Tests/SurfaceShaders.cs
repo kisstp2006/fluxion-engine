@@ -426,7 +426,7 @@ static class SurfaceShaders
             var material = stage.Resources.Add("late", new Material { Name = "late", Color = new Vector4(Paint, 1), Unlit = true, Surface = stage.Resources.Add("late", SurfaceShader3D.Read("late", text)) });
             Quad(stage, "late", material, Vector3.Zero);
             var plain = Around(stage, Draw(stage), Vector3.Zero);
-            check(Close(plain, Paint), $"{path}: a surface whose shader is still compiled is drawn plain: {Said(Paint)} ({Said(plain)})");
+            check(Close(plain, Paint) && stage.Renderer.IsCompiling, $"{path}: a surface whose shader is still compiled is drawn plain, and that it is compiled is told: {Said(Paint)} ({Said(plain)})");
             var (clock, expected, shown) = (Stopwatch.StartNew(), new Vector3(0, green, 0), plain);
             while (!Close(shown, expected) && clock.Elapsed.TotalSeconds < MostCompileSeconds)
             {
@@ -436,6 +436,8 @@ static class SurfaceShaders
             check(Close(shown, expected) && clock.Elapsed.TotalSeconds < MostSeconds, $"{path}: and as its shader says once it is there, {clock.Elapsed.TotalSeconds:0.00} s later: {Said(expected)} ({Said(shown)})");
 
             var firstSeconds = clock.Elapsed.TotalSeconds;
+            for (var frame = 0; frame < 200 && stage.Renderer.IsCompiling; frame++, Thread.Sleep(20)) Draw(stage);
+            check(!stage.Renderer.IsCompiling, $"{path}: nothing is told of as compiled once all is there");
             // While another text of it has a mistake, or is still compiled, the last good one is drawn.
             var shader = stage.Resources.Get(material)!;
             var second = string.Create(CultureInfo.InvariantCulture, $"fragment {{\n    ALBEDO = vec3({green:0.0000000}, 0.0, 0.0);\n}}\n");

@@ -29,6 +29,10 @@ public sealed partial class SceneRenderer3D
     /// <summary>Something of the picture changed: it is not <see cref="Settled"/> until it has come to rest again.</summary>
     public void Disturb() => _quietFrames = 0;
 
+    /// <summary>Whether shaders that the last frame asked for are still being compiled. Until they are there a surface is drawn by the one it had before, or
+    /// plain, so there is a picture all the while.</summary>
+    public bool IsCompiling { get; private set; }
+
     private (int Meshes, int Materials, int Pictures, int Lights) _mirroredBefore;
 
     /// <summary>Counts the frames in which neither the view nor anything a reflection shows changed: a reflection keeps light that its rays do
@@ -52,7 +56,8 @@ public sealed partial class SceneRenderer3D
         var revisions = (Pool.Revision, Materials.WrittenRevision, Materials.PicturesMoved, light);
         // The first frame at a place has none before it to have stood still since.
         var moved = _stillFrames == 0 || Scene.ChangedThisFrame || revisions != _lastRevisions;
-        var coming = _litNext is not null || !ShadesAsAsked || !CustomShadersRun || !Repeatable && CustomShadersImprove || !Repeatable && _lit.Outdone || _resources.Loading.Pending > 0 || _resources.IsReloading || _sky.Settling || _cameraPasses.IsComing
+        IsCompiling = _litNext is not null || !ShadesAsAsked || !CustomShadersRun || _cameraPasses.IsComing;
+        var coming = IsCompiling || !Repeatable && (CustomShadersImprove || _lit.Outdone) || _resources.Loading.Pending > 0 || _resources.IsReloading || _sky.Settling
             || Pool.Streaming.Stats.Missing > 0 || Materials.Streaming.Stats is { Missing: > 0 } or { Finer: > 0 }
             || _gi is { Active: true } && _gi.Fields.Pending > 0 || _probes is { CapturingOnce: true };
         _lastRevisions = revisions;
