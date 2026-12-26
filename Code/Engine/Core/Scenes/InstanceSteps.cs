@@ -29,10 +29,8 @@ internal sealed class InstanceSteps(byte[] step, InstanceSteps? next, bool isOfS
     /// <summary>These steps, and then <paramref name="inner"/>.</summary>
     public InstanceSteps Then(InstanceSteps? inner) => new(Step, Next?.Then(inner) ?? inner, IsOfScene);
 
-    /// <summary>What the file of an instance calls the part when it is opened by itself, where these are the part's steps and
-    /// <paramref name="toInstance"/> those of the instance, null for the outermost. Null for the instance's root, for a part that is not in it
-    /// and for one of a model, which has no UUIDs.</summary>
-    public Uuid? InFileOf(InstanceSteps? toInstance)
+    /// <summary>What is left of these steps behind those to an instance on the way; null where they do not lead through it, or end there.</summary>
+    public InstanceSteps? Behind(InstanceSteps toInstance)
     {
         var rest = this;
         for (var above = toInstance; above is not null; above = above.Next)
@@ -40,10 +38,25 @@ internal sealed class InstanceSteps(byte[] step, InstanceSteps? next, bool isOfS
             if (rest is null || !rest.Step.AsSpan().SequenceEqual(above.Step)) return null;
             rest = rest.Next;
         }
-        if (rest is not { IsOfScene: true }) return null;
-        var uuid = new Uuid(rest.Step);
-        return rest.Next?.From(uuid) ?? uuid;
+        return rest;
     }
+
+    /// <summary>What the file that made the part calls it when it is opened by itself, where these are the steps from the root of its instance;
+    /// null for a part of a model, which has no UUIDs.</summary>
+    public Uuid? InFile
+    {
+        get
+        {
+            if (!IsOfScene) return null;
+            var uuid = new Uuid(Step);
+            return Next?.From(uuid) ?? uuid;
+        }
+    }
+
+    public bool IsLast => Next is null;
+    /// <summary>The first of these steps alone, and what is behind it.</summary>
+    public InstanceSteps First => IsLast ? this : new(Step, null, IsOfScene);
+    public InstanceSteps? Rest => Next;
 
     private byte[] Step { get; } = step;
     /// <summary>The step is the UUID a scene's file has, and not a path in a model.</summary>

@@ -80,7 +80,18 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         return roots.Count == 0 ? default : roots[0];
     }
 
+    /// <summary>Puts an instance of a prefab, a scene of one root, or of a model into the state's world. It stays one: <see cref="SaveScene"/>
+    /// writes only what is otherwise in it than in its file.
+    /// <code>
+    /// var enemy = state.Spawn("res://enemies/slime.json");
+    /// enemy.Get&lt;Transform2D&gt;().Value.Position = door;
+    /// </code></summary>
+    [ScriptApi]
+    public Entity Spawn(string path, Entity parent = default) =>
+        Scene.Spawn(World, path, Scenes.SceneLoading.OptionsOf(Application.Files, Application.Resources, parent.IsNone ? default : parent.Id, Application.SceneReadiers));
+
     /// <summary>Writes the state's world, or a branch of it, as a scene.</summary>
+
     [ScriptApi]
     public void SaveScene(string path, Entity root = default) =>
         Scene.Save(World, Application.Files, path, new SceneSaveOptions { Resources = Application.Resources, Root = root.IsNone ? default : root.Id });

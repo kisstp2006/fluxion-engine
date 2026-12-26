@@ -90,7 +90,7 @@ internal static partial class Program
             var (kept, lampOnDesk) = (world.ModuleOrAdd<SceneKept>(), world.FindUuid(Uuid.Parse(InsideOf(FirstDesk, DeskLamp))));
             Check(kept.UuidInFileOf(desk.Id, bulb.Id) == Uuid.Parse(InsideOf(DeskLamp, Bulb)) && kept.UuidInFileOf(lampOnDesk.Id, bulb.Id) == Uuid.Parse(Bulb) && kept.UuidInFileOf(desk.Id, lampOnDesk.Id) == Uuid.Parse(DeskLamp),
                 "a part is known by what each of the files it comes through calls it");
-            Check(kept.UuidInFileOf(desk.Id, desk.Id) is null && kept.UuidInFileOf(bulb.Id, desk.Id) is null && kept.UuidInFileOf(world.FindUuid(Uuid.Parse(SecondDesk)).Id, bulb.Id) is null, "what is no part of an instance has no name in its file");
+            Check(kept.UuidInFileOf(desk.Id, desk.Id) == Uuid.Parse(Desk) && kept.UuidInFileOf(bulb.Id, desk.Id) is null && kept.UuidInFileOf(world.FindUuid(Uuid.Parse(SecondDesk)).Id, bulb.Id) is null, "the instance itself is the root there, and what is no part of it has no name in its file");
             var allOfBulb = SceneParts.All(bulb);
             Check(allOfBulb.Contains("\"name\":\"Bulb\"") && allOfBulb.Contains("\"groups\":[\"lights\",\"warm\"]") && allOfBulb.Contains("\"x\":5") && allOfBulb.Contains("\"y\":6") && allOfBulb.Contains("\"_distance\":7")
                   && allOfBulb.Contains(FirstDesk) == false && allOfBulb.Contains(InsideOf(FirstDesk, DeskLamp)) && allOfBulb.Contains("\"Pitch\":4") && !allOfBulb.Contains("enabled\":false"), "all that a part has, from each file it comes through: " + allOfBulb);

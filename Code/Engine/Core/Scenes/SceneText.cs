@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Fluxion.Core.Files;
+using Fluxion.Id;
 
 namespace Fluxion.Core.Scenes;
 
@@ -22,7 +23,29 @@ internal static class SceneText
         return Encoding.UTF8.GetString(text.WrittenSpan);
     }
 
+    /// <summary>The same JSON with each text in it that is one of these UUIDs made the other; all else is as it was, to the byte.</summary>
+    public static string Renamed(string json, IReadOnlyDictionary<Uuid, Uuid> names)
+    {
+        var text = Encoding.UTF8.GetBytes(json);
+        var renamed = new ArrayBufferWriter<byte>(text.Length);
+        var copied = 0;
+        var reader = new Utf8JsonReader(text, HandWrittenJson.Reader);
+        while (reader.Read())
+        {
+            if (reader.TokenType != JsonTokenType.String || !Uuid.TryParse(reader.GetString(), out var uuid) || !names.TryGetValue(uuid, out var other)) continue;
+            // Between its quotes.
+            var start = (int)reader.TokenStartIndex + 1;
+            renamed.Write(text.AsSpan(copied..start));
+            Encoding.UTF8.GetBytes(other.ToString(), renamed);
+            copied = start + reader.ValueSpan.Length;
+        }
+        if (copied == 0) return json;
+        renamed.Write(text.AsSpan(copied));
+        return Encoding.UTF8.GetString(renamed.WrittenSpan);
+    }
+
     /// <summary>The type a script's text says, or null.</summary>
+
     public static string? TypeOf(string script)
     {
         using var parsed = JsonDocument.Parse(script, HandWrittenJson.Document);

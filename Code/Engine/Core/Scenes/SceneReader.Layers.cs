@@ -176,7 +176,7 @@ public sealed partial class SceneReader
     private bool ReadOutline(int index, EntityId entity, EntityId parent)
     {
         (_entityIndex, _entityStart) = (_found[index].Index, _found[index].Start);
-        World.ModuleOrAdd<SceneKept>().MarkInstance(entity, _found[index].Instance!, []);
+        Mark(World.ModuleOrAdd<SceneKept>(), new() { Root = entity }, _found[index].Instance!);
         var json = new Utf8JsonReader(Whole[_entityStart..], HandWrittenJson.Reader);
         json.Read();
         var above = WithoutCircle(entity, _found[index].Parent.IsNil ? default : EntityOf(_found[index].Parent));
@@ -231,7 +231,7 @@ public sealed partial class SceneReader
         IEnumerable<float> ReadParts(string text, EntityId into)
         {
             var reader = Reading(into);
-            foreach (var step in reader.ReadText(Encoding.UTF8.GetBytes($$"""{"{{Scene.Header}}":{{Scene.Version}},"{{EntitiesKey}}":[{{text}}]}"""), default)) yield return step;
+            foreach (var step in reader.ReadText(Encoding.UTF8.GetBytes($$"""{"{{Scene.Header}}":{{Scene.Version}},"{{Scene.EntitiesKey}}":[{{text}}]}"""), default)) yield return step;
             reader.SayMissingParts();
             if (scope.Instance is not null) world.ModuleOrAdd<SceneKept>().MarkLate(scope.Root, reader.Parts);
         }
@@ -242,7 +242,7 @@ public sealed partial class SceneReader
 
     /// <summary>The text of a layer as a scene, for what reads the files it names.</summary>
     internal static byte[] LayerDocument(LoadedLayer layer) => Encoding.UTF8.GetBytes(
-        $$"""{"{{Scene.Header}}":{{Scene.Version}},"{{EntitiesKey}}":[{{string.Join(',', layer.Scope.Hung.Where(hung => hung.Parent == layer.FileUuid).Select(static hung => hung.Text).Prepend(layer.Text))}}]}""");
+        $$"""{"{{Scene.Header}}":{{Scene.Version}},"{{Scene.EntitiesKey}}":[{{string.Join(',', layer.Scope.Hung.Where(hung => hung.Parent == layer.FileUuid).Select(static hung => hung.Text).Prepend(layer.Text))}}]}""");
 
     // ---- Links into layers -------------------------------------------------------------------------
 

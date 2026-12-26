@@ -392,6 +392,7 @@ internal static partial class Program
         ScenesWrittenAndRead();
         OldScenesRead();
         ChangesInsideInstances();
+        Prefabs();
         WorkGoesInTurns();
         SceneInSteps();
         LayersComeAndGo();
