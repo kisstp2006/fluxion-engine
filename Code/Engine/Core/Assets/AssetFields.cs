@@ -55,6 +55,13 @@ public sealed class SavedWithAttribute(string key, string member) : FieldHintAtt
     public string Member { get; } = member;
 }
 
+/// <summary>On the handle of a picture: what is read from it is multiplied with a number or a colour of the same class, <c>nameof(Roughness)</c>,
+/// so that the two are one thing to whoever sets them, and an editor shows them in one row.</summary>
+public sealed class MultipliesAttribute(string member) : FieldHintAttribute
+{
+    public string Member { get; } = member;
+}
+
 /// <summary>On a vector: it is a colour, its red, green and blue linear, and a fourth number its alpha.</summary>
 public sealed class LinearColorAttribute : FieldHintAttribute;
 

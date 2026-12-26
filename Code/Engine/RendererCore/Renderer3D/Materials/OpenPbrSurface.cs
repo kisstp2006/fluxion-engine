@@ -149,8 +149,10 @@ public sealed class OpenPbrSurface : IReadsOwnKeys
     {
         var name = input.ToString();
         var use = input >= OpenPbrInput.GeometryCoatNormal ? PictureUse.Normal : input >= OpenPbrInput.SpecularColor ? PictureUse.Colour : PictureUse.Data;
-        var field = new AssetField(JsonNamingPolicy.SnakeCaseLower.ConvertName(name) + "_texture", name + "Picture", typeof(Handle<Picture>),
-            new FieldHints(WhatIs(input, name), new UsedAsAttribute(use), new CategoryAttribute(SectionOf(name))));
+        // Those numbers are the material's own.
+        var isElsewhere = input is OpenPbrInput.BaseMetalness or OpenPbrInput.SpecularRoughness or OpenPbrInput.GeometryOpacity or >= OpenPbrInput.GeometryCoatNormal;
+        Attribute[] hints = [new UsedAsAttribute(use), new CategoryAttribute(SectionOf(name)), .. isElsewhere ? [] : (ReadOnlySpan<Attribute>)[new MultipliesAttribute(name)]];
+        var field = new AssetField(JsonNamingPolicy.SnakeCaseLower.ConvertName(name) + "_texture", name + "Picture", typeof(Handle<Picture>), new FieldHints(WhatIs(input, name), hints));
         return use != PictureUse.Data ? field
             : field with { Fields = [new(ChannelKey, name + "Channel", typeof(PictureChannel), new FieldHints("Which of the picture's channels the number is read from."))] };
     }

@@ -111,7 +111,7 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>Its colour, times its picture; its alpha is how much of what is behind it is hidden, where it is seen through. Linear.</summary>
     [Category(SurfaceSection), SavedAs("albedo_color"), LinearColor] public Vector4 Color { get; set; } = Vector4.One;
     /// <summary>Its colour across the surface, and in alpha how much of what is behind it is hidden.</summary>
-    [Category(SurfaceSection), SavedAs("albedo_texture"), UsedAs(PictureUse.Colour)] public Handle<Picture> Picture { get; set; }
+    [Category(SurfaceSection), SavedAs("albedo_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(Color))] public Handle<Picture> Picture { get; set; }
 
     /// <summary>How metal it is: nought is any other stuff, one bare metal.</summary>
     [Category(SurfaceSection), Range(0, 1), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)] public float Metallic { get; set; }
@@ -121,22 +121,22 @@ public sealed class Material : IReadsOwnKeys
     [Category(SurfaceSection), SavedAs("metallic_roughness_texture"), UsedAs(PictureUse.Data), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
     public Handle<Picture> MetalRoughPicture { get; set; }
     /// <summary>Times how metal it is, where that has a picture of its own.</summary>
-    [Category(SurfaceSection), SavedAs("metallic_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(MetallicChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
+    [Category(SurfaceSection), SavedAs("metallic_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Metallic)), SavedWith(ChannelKey, nameof(MetallicChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
     public Handle<Picture> MetallicPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel MetallicChannel { get; set; }
     /// <summary>Times how rough it is, where that has a picture of its own.</summary>
-    [Category(SurfaceSection), SavedAs("roughness_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(RoughnessChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
+    [Category(SurfaceSection), SavedAs("roughness_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Roughness)), SavedWith(ChannelKey, nameof(RoughnessChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
     public Handle<Picture> RoughnessPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel RoughnessChannel { get; set; }
     /// <summary>How the surface leans at each place, its up in green.</summary>
-    [Category(SurfaceSection), SavedAs("normal_texture"), UsedAs(PictureUse.Normal), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn, ToonDrawn)]
+    [Category(SurfaceSection), SavedAs("normal_texture"), UsedAs(PictureUse.Normal), Multiplies(nameof(NormalScale)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn, ToonDrawn)]
     public Handle<Picture> NormalPicture { get; set; }
     /// <summary>How much the normal map leans it.</summary>
     [Category(SurfaceSection), Usual(0, 2), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn, ToonDrawn)] public float NormalScale { get; set; } = 1;
     /// <summary>Light from everywhere kept out of creases.</summary>
-    [Category(SurfaceSection), SavedAs("occlusion_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(OcclusionChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn, ToonDrawn)]
+    [Category(SurfaceSection), SavedAs("occlusion_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(OcclusionStrength)), SavedWith(ChannelKey, nameof(OcclusionChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn, ToonDrawn)]
     public Handle<Picture> OcclusionPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel OcclusionChannel { get; set; }
@@ -153,12 +153,12 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>Tints the gloss of what is not metal, seen straight on. Linear.</summary>
     [Category(SurfaceSection), LinearColor, UsedWhen(nameof(Shading), Standard)] public Vector3 SpecularColor { get; set; } = Vector3.One;
     /// <summary>Times the gloss's strength.</summary>
-    [Category(SurfaceSection), SavedAs("specular_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(SpecularChannel)), UsedWhen(nameof(Shading), Standard)]
+    [Category(SurfaceSection), SavedAs("specular_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Specular)), SavedWith(ChannelKey, nameof(SpecularChannel)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> SpecularPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel SpecularChannel { get; set; } = PictureChannel.Alpha;
     /// <summary>Times the gloss's colour.</summary>
-    [Category(SurfaceSection), SavedAs("specular_color_texture"), UsedAs(PictureUse.Colour), UsedWhen(nameof(Shading), Standard)]
+    [Category(SurfaceSection), SavedAs("specular_color_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(SpecularColor)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> SpecularColorPicture { get; set; }
 
     /// <summary>Light the surface gives out itself, in nits, linear.</summary>
@@ -173,7 +173,7 @@ public sealed class Material : IReadsOwnKeys
     /// many thousands.</summary>
     [Category(GlowSection), SavedAs("emission_luminance"), Usual(0, 20_000, IsCurved = true), Unit("nt")] internal float EmissionLuminance { get; set; } = UsualLuminance;
     /// <summary>Times the light it gives out itself.</summary>
-    [Category(GlowSection), SavedAs("emission_texture"), UsedAs(PictureUse.Colour)] public Handle<Picture> EmissionPicture { get; set; }
+    [Category(GlowSection), SavedAs("emission_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(EmissionColor))] public Handle<Picture> EmissionPicture { get; set; }
 
     [NotInFiles] public AlphaMode3D AlphaMode { get; set; }
     /// <summary>How a <see cref="AlphaMode3D.Blend"/> material is laid over what is behind it.</summary>
@@ -213,17 +213,17 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>How rough the coat is: nought is a mirror.</summary>
     [Category(CoatSection), Range(0, 1), UsedWhen(nameof(Shading), Standard)] public float ClearcoatRoughness { get; set; }
     /// <summary>Times how much of the coat there is.</summary>
-    [Category(CoatSection), SavedAs("clearcoat_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(ClearcoatChannel)), UsedWhen(nameof(Shading), Standard)]
+    [Category(CoatSection), SavedAs("clearcoat_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Clearcoat)), SavedWith(ChannelKey, nameof(ClearcoatChannel)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> ClearcoatPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel ClearcoatChannel { get; set; }
     /// <summary>Times the coat's roughness.</summary>
-    [Category(CoatSection), SavedAs("clearcoat_roughness_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(ClearcoatRoughnessChannel)), UsedWhen(nameof(Shading), Standard)]
+    [Category(CoatSection), SavedAs("clearcoat_roughness_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(ClearcoatRoughness)), SavedWith(ChannelKey, nameof(ClearcoatRoughnessChannel)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> ClearcoatRoughnessPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel ClearcoatRoughnessChannel { get; set; } = PictureChannel.Green;
     /// <summary>The coat's own normal map: it is smooth without one, whatever is under it.</summary>
-    [Category(CoatSection), SavedAs("clearcoat_normal_texture"), UsedAs(PictureUse.Normal), UsedWhen(nameof(Shading), Standard)]
+    [Category(CoatSection), SavedAs("clearcoat_normal_texture"), UsedAs(PictureUse.Normal), Multiplies(nameof(ClearcoatNormalScale)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> ClearcoatNormalPicture { get; set; }
     /// <summary>How much the coat's normal map leans it.</summary>
     [Category(CoatSection), Usual(0, 2), UsedWhen(nameof(Shading), Standard)] public float ClearcoatNormalScale { get; set; } = 1;
@@ -233,9 +233,9 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>How far the sheen spreads: nought only at the very edge.</summary>
     [Category(SheenSection), Range(0, 1), UsedWhen(nameof(Shading), Standard)] public float SheenRoughness { get; set; }
     /// <summary>Times the sheen's colour.</summary>
-    [Category(SheenSection), SavedAs("sheen_color_texture"), UsedAs(PictureUse.Colour), UsedWhen(nameof(Shading), Standard)] public Handle<Picture> SheenColorPicture { get; set; }
+    [Category(SheenSection), SavedAs("sheen_color_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(SheenColor)), UsedWhen(nameof(Shading), Standard)] public Handle<Picture> SheenColorPicture { get; set; }
     /// <summary>Times the sheen's roughness.</summary>
-    [Category(SheenSection), SavedAs("sheen_roughness_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(SheenRoughnessChannel)), UsedWhen(nameof(Shading), Standard)]
+    [Category(SheenSection), SavedAs("sheen_roughness_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(SheenRoughness)), SavedWith(ChannelKey, nameof(SheenRoughnessChannel)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> SheenRoughnessPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel SheenRoughnessChannel { get; set; } = PictureChannel.Alpha;
@@ -243,14 +243,14 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>KHR_materials_transmission: how much light goes through it, as through glass.</summary>
     [Category(ThroughSection), Range(0, 1), UsedWhen(nameof(Shading), Standard)] public float Transmission { get; set; }
     /// <summary>Times how much goes through.</summary>
-    [Category(ThroughSection), SavedAs("transmission_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(TransmissionChannel)), UsedWhen(nameof(Shading), Standard)]
+    [Category(ThroughSection), SavedAs("transmission_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Transmission)), SavedWith(ChannelKey, nameof(TransmissionChannel)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> TransmissionPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel TransmissionChannel { get; set; }
     /// <summary>KHR_materials_volume: how thick what light goes through is. Nought is a thin sheet, which does not bend it.</summary>
     [Category(ThroughSection), Usual(0, 1, IsCurved = true), Unit("m"), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)] public float Thickness { get; set; }
     /// <summary>Times how thick it is.</summary>
-    [Category(ThroughSection), SavedAs("thickness_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(ThicknessChannel)), UsedWhen(nameof(Shading), Standard)]
+    [Category(ThroughSection), SavedAs("thickness_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Thickness)), SavedWith(ChannelKey, nameof(ThicknessChannel)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> ThicknessPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel ThicknessChannel { get; set; } = PictureChannel.Green;
@@ -268,12 +268,12 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>The colour that light has when it comes out. Linear.</summary>
     [Category(ThroughSection), LinearColor, UsedWhen(nameof(Shading), Standard)] public Vector3 DiffuseTransmissionColor { get; set; } = Vector3.One;
     /// <summary>Times how much of it goes through.</summary>
-    [Category(ThroughSection), SavedAs("diffuse_transmission_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(DiffuseTransmissionChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
+    [Category(ThroughSection), SavedAs("diffuse_transmission_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(DiffuseTransmission)), SavedWith(ChannelKey, nameof(DiffuseTransmissionChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
     public Handle<Picture> DiffuseTransmissionPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel DiffuseTransmissionChannel { get; set; } = PictureChannel.Alpha;
     /// <summary>Times the colour of what comes through.</summary>
-    [Category(ThroughSection), SavedAs("diffuse_transmission_color_texture"), UsedAs(PictureUse.Colour), UsedWhen(nameof(Shading), Standard)]
+    [Category(ThroughSection), SavedAs("diffuse_transmission_color_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(DiffuseTransmissionColor)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> DiffuseTransmissionColorPicture { get; set; }
 
     /// <summary>KHR_materials_iridescence: how much of a thin film there is over the surface, as on a soap bubble or oil. It is between
@@ -288,7 +288,7 @@ public sealed class Material : IReadsOwnKeys
     [Category(FilmSection), SavedAs("iridescence_thickness_max"), Usual(0, 1200), Unit("nm"), UsedWhen(nameof(Shading), Standard)]
     public float IridescenceThicknessMaximum { get; set; } = 400;
     /// <summary>Times how much of the film there is.</summary>
-    [Category(FilmSection), SavedAs("iridescence_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(IridescenceChannel)), UsedWhen(nameof(Shading), Standard)]
+    [Category(FilmSection), SavedAs("iridescence_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Iridescence)), SavedWith(ChannelKey, nameof(IridescenceChannel)), UsedWhen(nameof(Shading), Standard)]
     public Handle<Picture> IridescencePicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel IridescenceChannel { get; set; }
@@ -306,7 +306,7 @@ public sealed class Material : IReadsOwnKeys
     /// free path of Burley's normalized diffusion. Skin's by default.</summary>
     [Category(UnderSection), Unit("m"), UsedWhen(nameof(Shading), Standard)] public Vector3 SubsurfaceRadius { get; set; } = SkinRadius;
     /// <summary>Times how much of the light goes under.</summary>
-    [Category(UnderSection), SavedAs("subsurface_texture"), UsedAs(PictureUse.Data), SavedWith(ChannelKey, nameof(SubsurfaceChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
+    [Category(UnderSection), SavedAs("subsurface_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Subsurface)), SavedWith(ChannelKey, nameof(SubsurfaceChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
     public Handle<Picture> SubsurfacePicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel SubsurfaceChannel { get; set; }
@@ -316,7 +316,7 @@ public sealed class Material : IReadsOwnKeys
     /// <summary>Which way the grain runs, turned from the pictures' u.</summary>
     [Category(GrainSection), Usual(0, Math.PI), Unit("°"), UsedWhen(nameof(Shading), Standard)] public float AnisotropyRotation { get; set; }
     /// <summary>The grain's way in red and green, as a normal map's, and how strong it is in blue.</summary>
-    [Category(GrainSection), SavedAs("anisotropy_texture"), UsedAs(PictureUse.Data), UsedWhen(nameof(Shading), Standard)] public Handle<Picture> AnisotropyPicture { get; set; }
+    [Category(GrainSection), SavedAs("anisotropy_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(Anisotropy)), UsedWhen(nameof(Shading), Standard)] public Handle<Picture> AnisotropyPicture { get; set; }
 
     /// <summary>The layers of OpenPBR 1.1 past the common ones, where it is drawn by it; given, it is.</summary>
     [NotInFiles] public OpenPbrSurface? OpenPbr

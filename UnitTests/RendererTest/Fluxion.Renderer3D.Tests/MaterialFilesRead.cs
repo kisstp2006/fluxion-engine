@@ -7,6 +7,7 @@ using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Renderer3D;
 
 /// <summary>Materials' files, on no device: a key for every field, a base and what is taken away from it, what cannot be said without
@@ -210,6 +211,11 @@ static class MaterialFilesRead
               && layered.SpecularColor == new Vector3(1, 0.5f, 0.25f) && layered.SubsurfaceRadius == new Vector3(0.01f, 0.02f, 0.03f) && !layered.ClearcoatPicture.IsNone
               && Vector3.Distance(layered.Emission, new Vector3(300, 150, 0)) < Close && layered.PictureScale == new Vector2(2, 3), $"every layer of the standard surface: {string.Join("; ", said)}");
 
+        // A picture that is multiplied with a number says with which, for the two to be shown in one row.
+        var described = AssetFieldsCatalog.All.First(asset => asset.Type == typeof(Material)).Fields;
+        var tied = described.Append(new AssetField("", "", typeof(Material), FieldHints.None) { Fields = described }).Where(field => field.Fields.Count > 0)
+            .SelectMany(group => group.Fields.Select(field => (Group: group, By: field.Hints.Get<MultipliesAttribute>()))).Where(field => field.By is not null).ToArray();
+        check(tied.Length >= 40 && tied.All(field => field.Group.Fields.Any(other => other.Name == field.By!.Member)), $"{tied.Length} pictures say the number they are multiplied with");
         // One number of a picture, in the channel that is said, or in the one it is most often in.
         var channels = Read("""
             { "metallic_texture": { "picture": "res://planks.png", "channel": "alpha" }, "roughness_texture": "res://planks.png", "occlusion_texture": { "picture": "res://planks.png", "channel": "blue" },

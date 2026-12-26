@@ -57,12 +57,12 @@ public sealed class ToonSurface
     /// <summary>The colour where the light does not reach, times <see cref="ShadeMultiplyPicture"/>.</summary>
     [Category(ShadeSection), LinearColor] public Vector3 ShadeColor { get; set; }
     /// <summary>Times the shade colour.</summary>
-    [Category(ShadeSection), SavedAs("shade_multiply_texture"), UsedAs(PictureUse.Colour)] public Handle<Picture> ShadeMultiplyPicture { get; set; }
+    [Category(ShadeSection), SavedAs("shade_multiply_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(ShadeColor))] public Handle<Picture> ShadeMultiplyPicture { get; set; }
     /// <summary>Moves where light turns to shade, from minus one to one, plus
     /// <see cref="ShadingShiftPicture"/> times <see cref="ShadingShiftPictureScale"/>.</summary>
     [Category(ShadeSection), Range(-1, 1)] public float ShadingShift { get; set; }
     /// <summary>Moves the line from light to shade where it is not black.</summary>
-    [Category(ShadeSection), SavedAs("shading_shift_texture"), UsedAs(PictureUse.Data), SavedWith(Material.ChannelKey, nameof(ShadingShiftChannel))]
+    [Category(ShadeSection), SavedAs("shading_shift_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(ShadingShiftPictureScale)), SavedWith(Material.ChannelKey, nameof(ShadingShiftChannel))]
     public Handle<Picture> ShadingShiftPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel ShadingShiftChannel { get; set; }
@@ -73,7 +73,7 @@ public sealed class ToonSurface
     /// <summary>How evenly the light from everywhere falls: nought as it comes, one the same from every side.</summary>
     [Category(ShadeSection), Range(0, 1)] public float GiEqualization { get; set; } = 0.9f;
     /// <summary>A sphere's picture, read where the normal faces as the eye sees it and added, times its colour.</summary>
-    [Category(MatcapSection), SavedAs("matcap_texture"), UsedAs(PictureUse.Colour)] public Handle<Picture> MatcapPicture { get; set; }
+    [Category(MatcapSection), SavedAs("matcap_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(MatcapColor))] public Handle<Picture> MatcapPicture { get; set; }
     /// <summary>Times the matcap; black for none.</summary>
     [Category(MatcapSection), LinearColor] public Vector3 MatcapColor { get; set; } = Vector3.One;
     /// <summary>A rim of light where the surface turns away from the eye: its colour, how fast it falls off toward the
@@ -84,7 +84,7 @@ public sealed class ToonSurface
     /// <summary>How far in the rim is lifted.</summary>
     [Category(RimSection), Usual(0, 1)] public float ParametricRimLift { get; set; }
     /// <summary>Times the matcap and the rim.</summary>
-    [Category(RimSection), SavedAs("rim_multiply_texture"), UsedAs(PictureUse.Colour)] public Handle<Picture> RimMultiplyPicture { get; set; }
+    [Category(RimSection), SavedAs("rim_multiply_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(ParametricRimColor))] public Handle<Picture> RimMultiplyPicture { get; set; }
     /// <summary>How much the matcap and the rim are lit by the light that reaches the surface rather than shown as
     /// they are.</summary>
     [Category(RimSection), Range(0, 1)] public float RimLightingMix { get; set; } = 1;
@@ -95,7 +95,7 @@ public sealed class ToonSurface
     /// screen outline widens with the distance only until the view is two metres tall there, as UniVRM draws it.</summary>
     [Category(OutlineSection), Usual(0, 0.02, IsCurved = true), UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))] public float OutlineWidth { get; set; }
     /// <summary>Times the outline's width.</summary>
-    [Category(OutlineSection), SavedAs("outline_width_texture"), UsedAs(PictureUse.Data), SavedWith(Material.ChannelKey, nameof(OutlineWidthChannel)), UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))]
+    [Category(OutlineSection), SavedAs("outline_width_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(OutlineWidth)), SavedWith(Material.ChannelKey, nameof(OutlineWidthChannel)), UsedWhen(nameof(OutlineWidthMode), nameof(OutlineWidth3D.World), nameof(OutlineWidth3D.Screen))]
     public Handle<Picture> OutlineWidthPicture { get; set; }
     /// <summary>Which of the picture's channels it is read from.</summary>
     [NotInFiles] public PictureChannel OutlineWidthChannel { get; set; } = PictureChannel.Green;
