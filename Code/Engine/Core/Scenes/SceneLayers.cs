@@ -150,6 +150,14 @@ public sealed class SceneLayers : WorldModule
     /// <summary>Whether a layer that is still being made has made the entity.</summary>
     internal bool IsHalfMade(EntityId entity) => _layers.Exists(held => held.Layer.State == LayerState.Making && held.Layer.Made.Contains(entity));
 
+    /// <summary>Whether any link of the entity may be empty until a layer comes.</summary>
+    internal bool HasEmptyLinks(EntityId owner)
+    {
+        foreach (var link in _links.Values)
+            if (link.IsEmpty && link.Owner == owner) return true;
+        return false;
+    }
+
     /// <summary>The links of a component or a script that are empty until a layer comes, for the scene to be written with them.</summary>
     internal IEnumerable<SceneLink> EmptyLinksOf(EntityId owner, string? component, Script? script) =>
         _links.Count == 0 ? [] : _links.Values.Where(link => link.IsEmpty && link.Owner == owner && link.Component == component && link.Script == script

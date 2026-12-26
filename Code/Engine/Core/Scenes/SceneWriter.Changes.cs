@@ -22,6 +22,15 @@ public sealed partial class SceneWriter
     private readonly HashSet<EntityId> _holders = [];
     /// <summary>The parts of all instances, by the UUIDs this scene gives them.</summary>
     private readonly Dictionary<Uuid, EntityId> _parts = [];
+    /// <summary>All that a template's entity holds, as text, for those that point at no part of their own file: a part of an instance with the
+    /// same text differs in nothing, and most are so.</summary>
+    private readonly Dictionary<EntityId, byte[]> _templateTexts = [];
+    private readonly Dictionary<EntityId, (JsonObject Parts, List<(string Type, JsonObject Json, Script? Script)> Scripts)> _wholeTemplates = [];
+    private readonly Dictionary<EntityId, string> _templatePaths = [];
+    /// <summary>Whether what was written since it was last set names a part of the template, which each instance calls otherwise.</summary>
+    private bool _hasNamedTemplate;
+    private readonly ArrayBufferWriter<byte> _compared = new();
+    private Utf8JsonWriter? _comparing;
     /// <summary>The template being compared with, whose parts go by the UUIDs they have in the instance <see cref="_templateIs"/>.</summary>
     private EntityId _template;
     private Uuid _templateIs;
@@ -59,9 +68,15 @@ public sealed partial class SceneWriter
     /// where the world had to give it another.</summary>
     internal Uuid UuidInFile(EntityId entity)
     {
-        if (entity == _template) return _templateIs;
+        if (entity == _template)
+        {
+            _hasNamedTemplate = true;
+            return _templateIs;
+        }
         if (_kept is null || !_kept.TryPlaceOf(entity, out var place) || place.Steps is not { } steps) return World.Tree.UuidOrNew(entity);
-        return steps.From(place.Entity == _template ? _templateIs : World.Tree.UuidOrNew(place.Entity));
+        if (place.Entity != _template) return steps.From(World.Tree.UuidOrNew(place.Entity));
+        _hasNamedTemplate = true;
+        return steps.From(_templateIs);
     }
 
     private void WriteInstance(EntityId entity, bool writeParent, string path, EntityId template)
@@ -69,7 +84,7 @@ public sealed partial class SceneWriter
         (_template, _templateIs) = (template, World.Tree.UuidOrNew(entity));
         Json.WriteStartObject();
         WriteNames(entity, writeParent);
-        WriteFields(Differences(entity, template), path);
+        WriteFields(IsAsIn(template, entity) ? [] : Differences(entity, template), path);
         var changes = new JsonArray();
         AddChanges(changes, entity, entity, template, "");
         foreach (var lost in _kept!.LostChangesOf(entity)) changes.Add(Parsed(lost));
@@ -111,26 +126,83 @@ public sealed partial class SceneWriter
     private void AddChanges(JsonArray changes, EntityId instance, EntityId partAbove, EntityId above, string pathAbove)
     {
         var tree = World.Tree;
-        HashSet<string>? names = null;
         foreach (var child in tree.ChildrenOf(above))
         {
-            var path = SceneInstancers.Join(pathAbove, SceneInstancers.StepOf(child.Name, names ??= []));
+            var path = PathIn(above, child.Id, pathAbove);
             var uuid = UuidInFile(child.Id);
-            var change = new JsonObject { [Scene.UuidKey] = uuid.ToString(), [Scene.PathKey] = path };
+            var change = new JsonObject();
             if (!_parts.TryGetValue(uuid, out var part) || !tree.IsDescendantOf(part, instance))
             {
                 if (!part.IsNone) Log.Warning($"{path} hangs outside its instance, where no scene can put it: it is saved as deleted there");
                 change[Scene.DeletedKey] = true;
-                changes.Add((JsonNode)change);
+                AddChange(uuid, path, change);
                 continue;
             }
             if (tree.ParentOf(part) != partAbove) Log.Warning($"{path} hangs from another part of its instance now, which no scene can say: it is saved where the instance's own file has it");
-            foreach (var (key, value) in Differences(part, child.Id).ToList()) change[key] = value?.DeepClone();
-            const int NamesAlone = 2;
-            if (change.Count > NamesAlone) changes.Add((JsonNode)change);
+            if (!IsAsIn(child.Id, part) && Differences(part, child.Id) is { Count: > 0 } differences) AddChange(uuid, path, differences);
             // What is in a layer that is away is as it was.
             if (_layers?.IsAway(part) != true) AddChanges(changes, instance, part, child.Id, path);
         }
+
+        void AddChange(Uuid uuid, string path, JsonObject differences)
+        {
+            var change = new JsonObject { [Scene.UuidKey] = uuid.ToString(), [Scene.PathKey] = path };
+            foreach (var (key, value) in differences) change[key] = value?.DeepClone();
+            changes.Add((JsonNode)change);
+        }
+    }
+
+    /// <summary>The path of a template's part, which is the same for every instance.</summary>
+    private string PathIn(EntityId above, EntityId child, string pathAbove)
+    {
+        if (_templatePaths.TryGetValue(child, out var known)) return known;
+        var names = new HashSet<string>();
+        foreach (var each in World.Tree.ChildrenOf(above)) _templatePaths[each.Id] = SceneInstancers.Join(pathAbove, SceneInstancers.StepOf(each.Name, names));
+        return _templatePaths[child];
+    }
+
+    /// <summary>Whether <paramref name="entity"/> is found to have just what <paramref name="template"/> has, by their texts; false where that
+    /// has to be looked at one by one.</summary>
+    private bool IsAsIn(EntityId template, EntityId entity)
+    {
+        var tree = World.Tree;
+        if (tree.NameOf(entity) != tree.NameOf(template) || tree.IsEnabled(entity) != tree.IsEnabled(template) || !tree.GroupsOf(entity).SequenceEqual(tree.GroupsOf(template))) return false;
+        if (_layers?.HasEmptyLinks(entity) == true) return false;
+        if (!_templateTexts.TryGetValue(template, out var text))
+        {
+            _hasNamedTemplate = false;
+            text = TextOf(template).ToArray();
+            if (!_hasNamedTemplate) _templateTexts[template] = text;
+        }
+        return TextOf(entity).SequenceEqual(text);
+    }
+
+    /// <summary>Everything an entity holds beside its names, with every field; good until the next is asked for.</summary>
+    private ReadOnlySpan<byte> TextOf(EntityId entity)
+    {
+        var (json, writesAll) = (Json, WritesAll);
+        _compared.ResetWrittenCount();
+        _comparing ??= new Utf8JsonWriter(_compared, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        _comparing.Reset();
+        (Json, WritesAll) = (_comparing, true);
+        try
+        {
+            Json.WriteStartObject();
+            WriteParts(entity);
+            foreach (var (key, kept) in _kept!.UnknownOf(entity)) Json.WriteString(key, kept);
+            Json.WriteStartArray(ScriptsKey);
+            foreach (var script in _scripts?.ListOn(entity) ?? [])
+                if (Writable(script)) WriteAllOf(script);
+            foreach (var kept in _kept.UnknownScriptsOf(entity)) Json.WriteStringValue(kept);
+            Json.WriteEndArray();
+            Json.WriteEndObject();
+            Json.Flush();
+        }
+        finally
+        {
+            (Json, WritesAll) = (json, writesAll);
+        }
+        return _compared.WrittenSpan;
     }
 
     /// <summary>What an entity has that its template has not or has otherwise, as an entity's object in a scene says it.</summary>
@@ -145,17 +217,27 @@ public sealed partial class SceneWriter
         AddNames(found, Scene.RemovedGroupsKey, given.Except(groups));
 
         var parts = PartsOf(entity);
-        var before = PartsOf(template);
+        var (before, scriptsBefore) = WholeTemplate(template);
         foreach (var (key, value) in parts)
             if (value is JsonObject) Filled(value, entity, key, null, before[key] as JsonObject);
         var removed = before.Select(static part => part.Key).Where(key => !parts.ContainsKey(key)).ToList();
-        var scripts = ScriptDifferences(entity, template, removed);
+        var scripts = ScriptDifferences(entity, scriptsBefore, removed);
         AddNames(found, Scene.RemovedKey, removed);
         foreach (var (key, value) in parts)
             if (!before.TryGetPropertyValue(key, out var old)) found[key] = Shortened(entity, key, value!);
             else if (Difference(value, old) is { } difference) found[key] = difference;
         if (scripts.Count > 0) found[Scene.ScriptsKey] = scripts;
         return found;
+    }
+
+    /// <summary>What a template's entity holds, to be read only: once for all instances, unless it points at a part of its own file.</summary>
+    private (JsonObject Parts, List<(string Type, JsonObject Json, Script? Script)> Scripts) WholeTemplate(EntityId template)
+    {
+        if (_wholeTemplates.TryGetValue(template, out var known)) return known;
+        _hasNamedTemplate = false;
+        var whole = (PartsOf(template), ScriptsOf(template));
+        if (!_hasNamedTemplate) _wholeTemplates[template] = whole;
+        return whole;
     }
 
     /// <summary>A component the template has not, without the fields that hold their defaults.</summary>
@@ -191,17 +273,22 @@ public sealed partial class SceneWriter
         var parts = Captured(() =>
         {
             Json.WriteStartObject();
-            ListComponents(entity);
-            foreach (var (component, _) in _written)
-            {
-                Json.WritePropertyName(component.Name);
-                component.WriteAll(this, entity);
-            }
-            foreach (var beside in SceneBeside.All) beside.Write(this, entity);
+            WriteParts(entity);
             Json.WriteEndObject();
         }, all: true).AsObject();
         foreach (var (key, json) in _kept!.UnknownOf(entity)) parts[key] = Parsed(json);
         return parts;
+    }
+
+    private void WriteParts(EntityId entity)
+    {
+        ListComponents(entity);
+        foreach (var (component, _) in _written)
+        {
+            Json.WritePropertyName(component.Name);
+            component.WriteAll(this, entity);
+        }
+        foreach (var beside in SceneBeside.All) beside.Write(this, entity);
     }
 
     /// <summary>See <see cref="SceneParts.All"/>. A number no JSON has is left out.</summary>
@@ -234,10 +321,9 @@ public sealed partial class SceneWriter
 
     /// <summary>The scripts that are new or changed. One is known by its type and its number among those of its type, so one that
     /// has not changed is there by its type alone where a later one of its type has.</summary>
-    private JsonArray ScriptDifferences(EntityId entity, EntityId template, List<string> removed)
+    private JsonArray ScriptDifferences(EntityId entity, List<(string Type, JsonObject Json, Script? Script)> before, List<string> removed)
     {
         var scripts = ScriptsOf(entity);
-        var before = ScriptsOf(template);
         var said = new List<(string Type, JsonNode Json, bool IsNeeded)>();
         foreach (var (type, all, script) in scripts)
         {

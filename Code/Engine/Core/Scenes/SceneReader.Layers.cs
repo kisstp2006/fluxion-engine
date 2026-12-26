@@ -34,7 +34,7 @@ public sealed partial class SceneReader
     /// <summary>Finds the layers in the file, and what hangs in them.</summary>
     private void FindLayers(int root)
     {
-        if (!LayerText.IsIn(Whole)) return;
+        if (!(_file.MayHaveLayers ??= LayerText.IsIn(Whole))) return;
         for (var index = _into.IsNone || !_isLayerComing ? 0 : 1; index < _found.Count; index++)
         {
             var item = new Utf8JsonReader(Whole[_found[index].Start..], HandWrittenJson.Reader);
@@ -133,8 +133,9 @@ public sealed partial class SceneReader
         var first = _spawned.Count;
         try
         {
-            var inner = new SceneReader(World, _options, path, _spawned, _within) { _links = _links, _missingParts = _missingParts, _hiding = _hiding, Scenes = Scenes };
-            foreach (var step in inner.ReadText(BytesOf(files, path), layer)) yield return step;
+            var file = FileOf(files, path);
+            var inner = Inner(path, file);
+            foreach (var step in inner.ReadText(file.Text ??= BytesOf(files, path), layer)) yield return step;
             made.AddRange(inner.Roots);
         }
         finally
@@ -176,7 +177,7 @@ public sealed partial class SceneReader
     private bool ReadOutline(int index, EntityId entity, EntityId parent)
     {
         (_entityIndex, _entityStart) = (_found[index].Index, _found[index].Start);
-        Mark(World.ModuleOrAdd<SceneKept>(), new() { Root = entity }, _found[index].Instance!);
+        Mark(new() { Root = entity }, _found[index].Instance!);
         var json = new Utf8JsonReader(Whole[_entityStart..], HandWrittenJson.Reader);
         json.Read();
         var above = WithoutCircle(entity, _found[index].Parent.IsNil ? default : EntityOf(_found[index].Parent));

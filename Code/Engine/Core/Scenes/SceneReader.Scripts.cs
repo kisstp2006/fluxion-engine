@@ -193,25 +193,7 @@ public sealed partial class SceneReader
         Find(ref item, "type"u8);
         var name = item.GetString()!;
         if (ListsProblems) AddProblem(PlaceOf(""), $"no code here has a script \"{name}\", and it is kept as it is written", SceneProblemKind.UnknownScript);
-        else if (_unknownScripts.Add(name)) Log.Warning($"{Where("")}: no code here has a script \"{name}\" to put on an entity, and it does nothing");
-    }
-
-    /// <summary>The type a script's object says, looked for ahead of its fields: null when no script type has that name.</summary>
-    private ScriptType? ScriptTypeOf(Utf8JsonReader item)
-    {
-        if (item.TokenType != JsonTokenType.StartObject || !Find(ref item, "type"u8) || item.TokenType != JsonTokenType.String)
-            throw Wrong("", $"a script, which is an object that says its \"{Scene.ScriptTypeKey}\"");
-        if (_scriptTypesAt != ScriptTypes.Changes)
-        {
-            // The game's code was loaded again while the scene is on its way.
-            _scriptTypes.Clear();
-            _scriptTypesAt = ScriptTypes.Changes;
-        }
-        foreach (var (known, name) in _scriptTypes)
-            if (item.ValueTextEquals(name)) return known;
-        var type = ScriptTypes.Find(item.GetString()!);
-        if (type is not null) _scriptTypes.Insert(0, (type, Encoding.UTF8.GetBytes(item.GetString()!)));
-        return type;
+        else if (_file.UnknownScripts.Add(name)) Log.Warning($"{Where("")}: no code here has a script \"{name}\" to put on an entity, and it does nothing");
     }
 
     /// <summary>The script of <paramref name="type"/> an instance's own scene put on its root that the script being
