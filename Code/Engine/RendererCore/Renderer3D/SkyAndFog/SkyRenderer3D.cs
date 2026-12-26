@@ -77,10 +77,10 @@ internal sealed class SkyRenderer3D : IDisposable
     private bool _airChanged = true, _active, _cloudsOn, _noiseMade, _cloudHistory, _cloudsResized;
     private uint _cloudWidth = 1, _cloudHeight = 1;
     private int _cloudNow, _environmentAge = int.MaxValue, _settleFrames;
-    /// <summary>Whether the environment is made again for a sky that is another, and not only as every so often. Where the world's time
-    /// stands still, as in a tool, the wind has moved nothing since.</summary>
+    /// <summary>Whether the environment is made again for a sky that is another, and not only as every so often.</summary>
     private bool _settles;
-    private float _environmentClock = float.NaN;
+    /// <summary>How far the wind had taken the clouds when the environment was last begun to be made again.</summary>
+    private Vector2 _environmentWind = new(float.NaN);
     private SkyBlock _lastEnvironment, _lastView;
     /// <summary>The frames the environment was made on since anything it depends on changed, and the eye's height at the last of them.</summary>
     private int _environmentRounds;
@@ -442,8 +442,9 @@ internal sealed class SkyRenderer3D : IDisposable
         var changed = _airChanged || !EnvironmentIs(_block);
         if (changed || _environmentAge >= EnvironmentEveryFrames)
         {
-            _settles = changed || _block.Clock.X != _environmentClock;
-            (_settleFrames, _environmentClock) = (EnvironmentSettleFrames, _block.Clock.X);
+            var wind = new Vector2(_block.CloudWind.X, _block.CloudWind.Y);
+            _settles = changed || wind != _environmentWind;
+            (_settleFrames, _environmentWind) = (EnvironmentSettleFrames, wind);
         }
         if (changed) _lastEnvironment = _block;
         if (changed || _block.Planet.Z != _environmentHeight) MakeEnvironmentAgain();

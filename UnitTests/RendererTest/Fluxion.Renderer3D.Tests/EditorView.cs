@@ -253,10 +253,28 @@ static class EditorView
             if (!renderer.Settled) break;
         }
         check(renderer.Settled, $"{path}: and stays so");
+        GoesOn(renderer.FramesToSettle);
+        check(!renderer.Settled, $"{path}: not while time goes on and the wind moves its clouds");
+        foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudWindSpeed = 0;
+        frames = 0;
+        do GoesOn(1);
+        while (!renderer.Settled && ++frames < MostFrames);
+        check(renderer.Settled, $"{path}: where no wind blows it settles though time goes on, in {frames} frames");
+        GoesOn(renderer.FramesToSettle);
+        check(renderer.Settled, $"{path}: and stays so");
         foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudCoverage = 0.8f;
         Drawn(graphics, renderer, world, view, picture, 1);
         check(!renderer.Settled, $"{path}: until its clouds are others");
         Backdrop(graphics, renderer, world, view, picture, path, check);
+
+        void GoesOn(int frames)
+        {
+            for (var frame = 0; frame < frames; frame++)
+            {
+                world.Look(1 / 60f);
+                Drawn(graphics, renderer, world, view, picture, 1);
+            }
+        }
     }
 
     /// <summary>A colour of the tool's own behind a world with a sky, which goes on lighting it.</summary>
