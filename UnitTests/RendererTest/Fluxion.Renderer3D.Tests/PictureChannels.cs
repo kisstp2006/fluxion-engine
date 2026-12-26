@@ -83,9 +83,10 @@ static class PictureChannels
     private static void Read(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Numbered numbered, bool traced, Action<bool, string> check)
     {
         using var stage = Lit(graphics, files, path, out var target);
-        // Paths are gathered again from the frame after the change on.
-        const int Samples = 16;
-        var frames = traced ? Samples + 1 : 2;
+        // Paths are gathered again from when the picture is there on, a frame or more after the change: until each picture has all of its own, which
+        // go the same ways for the same number.
+        const int Samples = 32, UntilItIsThere = 8;
+        var frames = traced ? Samples + UntilItIsThere : 2;
         if (traced) stage.Camera.Add(new PathTracing3D { Samples = Samples, Bounces = 2, PathsAFrame = int.MaxValue });
         var bySquares = traced || numbered.BySquares;
         var coloured = PictureOf(stage, "coloured", Values);
