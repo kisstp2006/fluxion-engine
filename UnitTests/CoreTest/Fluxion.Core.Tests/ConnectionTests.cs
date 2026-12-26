@@ -502,6 +502,7 @@ internal static partial class Program
         var button = Scene.Load(world, Encoding.UTF8.GetBytes($$"""{ "fluxion_scene": 3, "entities": [ {{Encoding.UTF8.GetString(Text(""))}} ] }"""), options)[0];
         Check(!world.TryGetModule<SceneConnections>(out _), "a world without connections has nothing of them");
         IReadOnlyList<SceneConnection> Rows() => world.ModuleOrAdd<SceneConnections>().Of(button);
+        Check(Scene.Follow(world, button.Id, default, Text(""), options) is { } readAgain && !readAgain.Contains("uuid"), "what it is called is not among what is read again");
         Check(Scene.Follow(world, button.Id, Text(""), Text(One), options) is not null && Rows() is [{ Call: "Some.Game.Open" }], "a connection written into the text is there");
         Check(Scene.Follow(world, button.Id, Text(One), Text(Two), options) is not null && Rows() is [{ Call: "Some.Game.Close" }, { Once: true }], "a change of the list");
         Check(Scene.Follow(world, button.Id, Text(Two), Text(""), options) is not null && Rows().Count == 0, "and a list taken out of the text is gone");
