@@ -14,6 +14,8 @@ public interface IPlayedGame : IDisposable
     Task<PlayEnd> Completion { get; }
     /// <summary>A command for the game's console, taken before its next frame; does not wait for it. False where no game runs.</summary>
     bool Send(string command);
+    /// <summary>What lives in the game and how it fares, once it joined; one built without what tells of it never does.</summary>
+    LiveGame Live { get; }
     /// <summary>Asks it to end, and waits until it has.</summary>
     Task<PlayEnd> StopAsync();
 }

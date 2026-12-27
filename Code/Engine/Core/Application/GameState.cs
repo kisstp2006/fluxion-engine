@@ -18,6 +18,10 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     private GameApplication? _application;
     private GameWorld? _world;
     private readonly List<SceneLoading> _loading = [];
+    private readonly List<string> _loadedScenes = [];
+
+    /// <summary>The scenes read into the state's world so far, each once, as they were asked for.</summary>
+    public IReadOnlyList<string> LoadedScenes => _loadedScenes;
 
     /// <summary>The state updating on this thread, if one is: where the scripting API's scene calls go.</summary>
     public static GameState? Running => _running;
@@ -27,7 +31,8 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     private static GameState NotUpdating() => throw new InvalidOperationException("the scripting API reaches the state only while it updates");
 
-    internal GameWorld? WorldIfActive => _world;
+    /// <summary>The state's world; null before it starts and once it is left.</summary>
+    public GameWorld? WorldIfActive => _world;
     public GameApplication Application => _application ?? Inactive<GameApplication>();
     public GameWorld World => _world ?? Inactive<GameWorld>();
 
@@ -52,8 +57,17 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     protected virtual void OnActivated() { }
 
     /// <summary>Reads a scene into the state's world, its resources loaded by the application: the roots it made.</summary>
-    public IReadOnlyList<Entity> LoadScene(string path, Entity parent = default) =>
-        Scene.Load(World, Application.Files.ReadBytes(path), Scenes.SceneLoading.OptionsOf(Application.Files, Application.Resources, parent.IsNone ? default : parent.Id, Application.SceneReadiers), path);
+    public IReadOnlyList<Entity> LoadScene(string path, Entity parent = default)
+    {
+        var roots = Scene.Load(World, Application.Files.ReadBytes(path), Scenes.SceneLoading.OptionsOf(Application.Files, Application.Resources, parent.IsNone ? default : parent.Id, Application.SceneReadiers), path);
+        KeepLoaded(path);
+        return roots;
+    }
+
+    private void KeepLoaded(string path)
+    {
+        if (!_loadedScenes.Contains(path)) _loadedScenes.Add(path);
+    }
 
     /// <summary>Reads a scene and the files it names in the background, and then makes its entities in the state's world, a little a
     /// frame: for a loading screen, which goes on drawing. Nothing of the scene runs, is drawn or is found before all of it is there. A state
@@ -169,7 +183,11 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         var each = Application.SceneReadyingTime / _loading.Count;
         // One is gone where what another brought to life as it opened left the state.
         foreach (var scene in _loading.ToArray())
-            if (_loading.Contains(scene) && scene.Continue(each)) _loading.Remove(scene);
+            if (_loading.Contains(scene) && scene.Continue(each))
+            {
+                _loading.Remove(scene);
+                if (scene.Error is null) KeepLoaded(scene.Path);
+            }
     }
 
     internal void Deactivate()
@@ -182,6 +200,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         {
             foreach (var scene in _loading) scene.LetGo();
             _loading.Clear();
+            _loadedScenes.Clear();
             _world?.Dispose();
             _world = null;
             _application = null;

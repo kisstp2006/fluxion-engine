@@ -12,6 +12,22 @@ internal static partial class Program
     /// <summary>Enough new names for the table of names to grow at least once.</summary>
     private const int GrowingNames = 40;
 
+    /// <summary>Wherever a copy begins and however many it is to have, it has those a walk meets there.</summary>
+    private static void CheckCopied(GameWorld world, EntityId parent, string what)
+    {
+        var all = new List<EntityId>();
+        world.Tree.AddChildrenAhead(parent, all);
+        all.Reverse();
+        Check(all.Count > 0 && all.Count == world.Tree.ChildCountOf(parent), $"{what}: all are met");
+        for (var from = 0; from <= all.Count + 1; from++)
+            for (var wanted = 0; wanted <= all.Count + 1; wanted++)
+            {
+                var copied = new EntityId[wanted];
+                var count = world.Tree.CopyChildren(parent, from, copied);
+                if (!copied.AsSpan(0, count).SequenceEqual(all.Skip(from).Take(wanted).ToArray())) Check(false, $"{what}: {wanted} from {from} on are {count}");
+            }
+    }
+
     private static List<string> NamesOf(EntityChildren children)
     {
         var names = new List<string>();
@@ -308,8 +324,14 @@ internal static partial class Program
         Check(box.Children.Count == 8 && box.Children[3] == items[4] && items[6].SiblingIndex == 4, "a family with holes in it");
         Check(NamesOf(box.Children).SequenceEqual(["item 0", "item 1", "item 2", "item 4", "item 6", "item 7", "item 8", "item 9"]),
               "walked over its holes: " + string.Join(", ", NamesOf(box.Children)));
+        CheckCopied(world, box.Id, "a family with holes in it");
         world.Step();
         Check(box.Children.Count == 8 && box.Children[7] == items[9] && box.FindPath("item 9") == items[9], "closed up at the frame's end");
+        CheckCopied(world, box.Id, "a closed family");
+        CheckCopied(world, default, "the roots, of which none has a place");
+        shelf.SiblingIndex = 0;
+        world.Spawn().Name = "the last";
+        CheckCopied(world, default, "the roots, of which some have a place");
 
         var walked = 0;
         foreach (var item in box.Children)

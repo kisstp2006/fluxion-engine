@@ -20,6 +20,9 @@ public sealed class PlayOptions
     /// <summary>Where the player is to begin, <c>X,Y[,Z[,TURN]]</c> with the turn in degrees; null as the game says.</summary>
     public string? At { get; init; }
 
+    /// <summary>It stands still once its first frame is drawn, until it is told <c>game.pause off</c>.</summary>
+    public bool StartsHeld { get; init; }
+
     /// <summary>Release runs at the game's full speed, and leaves the Debug build to the programmer's own tools.</summary>
     public string Configuration { get; init; } = "Release";
 

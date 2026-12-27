@@ -15,14 +15,15 @@ sealed partial record PlayHello(int Process, bool HasDebugger, PlayWish Wish);
 /// <param name="Scene"><c>res://levels/two.json</c>.</param>
 /// <param name="Overlay">The whole path of a folder laid over the project's, with what is changed and not saved.</param>
 /// <param name="At">Where the player begins, <c>X,Y[,Z[,TURN]]</c> with the turn in degrees.</param>
-sealed partial record PlayWelcome(string? Scene = null, string? Overlay = null, string? At = null);
+/// <param name="Live">The pipe by which the editor looks into the running game: see <see cref="LiveWire"/>.</param>
+sealed partial record PlayWelcome(string? Scene = null, string? Overlay = null, string? At = null, string? Live = null);
 
 /// <summary>What the game and the editor say to each other before the game starts, over a pipe named after the project's folder.
 /// Each message is one line of JSON; what one side does not know, it skips. Both sides are compiled with this file.
 /// <code>
 /// game > {"hello":1,"process":4711,"debugger":true,"play":"scene"}
 /// edit > {"door":1}
-/// edit > {"welcome":1,"scene":"res://levels/two.json","overlay":"C:/…/unsaved","at":"3,0,-4,90"}   or {"busy":1}
+/// edit > {"welcome":1,"scene":"res://levels/two.json","overlay":"C:/…/unsaved","at":"3,0,-4,90","live":"…"}   or {"busy":1}
 /// </code>
 /// The door answers at once, so that a game waits for the rest only where an editor is at work on it. After the welcome the
 /// game sends its log and the editor its commands, as with a game started <c>--supervised</c>.</summary>
@@ -56,6 +57,7 @@ static class PlayWire
         if (welcome.Scene is { } scene) json.WriteString("scene", scene);
         if (welcome.Overlay is { } overlay) json.WriteString("overlay", overlay);
         if (welcome.At is { } at) json.WriteString("at", at);
+        if (welcome.Live is { } live) json.WriteString("live", live);
     });
 
     private static string Write(Action<Utf8JsonWriter> members)
@@ -76,7 +78,7 @@ static class PlayWire
                       said.TryGetProperty("debugger", out var debugger) && debugger.ValueKind == JsonValueKind.True, WishOf(TextOf(said, "play"))));
 
     /// <summary>Null where the line is no welcome, as when the editor plays another game.</summary>
-    public static PlayWelcome? ReadWelcome(string? line) => Read(line, "welcome", said => new PlayWelcome(TextOf(said, "scene"), TextOf(said, "overlay"), TextOf(said, "at")));
+    public static PlayWelcome? ReadWelcome(string? line) => Read(line, "welcome", said => new PlayWelcome(TextOf(said, "scene"), TextOf(said, "overlay"), TextOf(said, "at"), TextOf(said, "live")));
 
     private static T? Read<T>(string? line, string kind, Func<JsonElement, T> read) where T : class
     {

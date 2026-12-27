@@ -8,6 +8,7 @@ namespace Fluxion.Core.Diagnostics;
 /// a text of several lines stays whole.
 /// <code>
 /// {"log":"Warning","text":"no sound has the id uid://…","depth":0}
+/// {"log":"Info","text":"it opens","depth":0,"about":{"name":"Door","id":4294967380,"world":1,"uuid":"6f0c…"}}
 /// </code></summary>
 /// <param name="output">Where it is written; the console by default.</param>
 public sealed class JsonLogWriter(Stream? output = null) : LogWriter
@@ -25,6 +26,15 @@ public sealed class JsonLogWriter(Stream? output = null) : LogWriter
             json.WriteString("log", entry.Level.ToString());
             json.WriteString("text", entry.Text);
             json.WriteNumber("depth", entry.Depth);
+            if (entry.About is { } thing)
+            {
+                json.WriteStartObject("about");
+                json.WriteString("name", thing.Name);
+                json.WriteNumber("id", thing.Id);
+                json.WriteNumber("world", thing.World);
+                if (thing.Uuid != default) json.WriteString("uuid", thing.Uuid.ToString());
+                json.WriteEndObject();
+            }
             json.WriteEndObject();
         }
         _line.Write("\n"u8);

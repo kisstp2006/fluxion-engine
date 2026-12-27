@@ -369,7 +369,7 @@ public sealed partial class Scripts : WorldModule
         Failures++;
         LastFailure = failure;
         var who = script is null ? $"A script's {hook}" : $"{script.GetType().Name}.{hook} on {script.Entity}";
-        Log.Error($"{who} threw {failure.GetType().Name}: {failure.Message}{Where(failure)}");
+        Log.Error($"{who} threw {failure.GetType().Name}: {failure.Message}{Where(failure)}", script?.Entity ?? default);
     }
 
     /// <summary>Where it was thrown: the first frame with a file, " at Door.cs:12"; in a build with no line

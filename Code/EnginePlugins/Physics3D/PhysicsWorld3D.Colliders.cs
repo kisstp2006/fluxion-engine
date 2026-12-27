@@ -197,8 +197,7 @@ public sealed partial class PhysicsWorld3D
         link = new ShapeLink { Entity = entity, Owner = owner, Body = body, MadeFrom = inputs };
         if (!TryShape(ref link, inputs, entity, out var definition))
         {
-            if (_warned.Add(entity))
-                Log.Warning($"the collider on {entity} makes no shape: it has no size, no mesh to be made from, or a number in it is not finite");
+            if (WarnsFirst(entity, out var thing)) Log.Warning($"the collider on {thing} makes no shape: it has no size, no mesh to be made from, or a number in it is not finite", thing);
             return;
         }
         try
@@ -210,8 +209,7 @@ public sealed partial class PhysicsWorld3D
         }
         catch (PhysicsException failed) when (failed.Status == PhysicsStatus.MeshOnMovingBody)
         {
-            if (_warned.Add(entity))
-                Log.Warning($"the mesh collider on {entity} is on a body that moves: a mesh has no inside, so only what never moves can be one - use convex");
+            if (WarnsFirst(entity, out var thing)) Log.Warning($"the mesh collider on {thing} is on a body that moves: a mesh has no inside, so only what never moves can be one - use convex", thing);
             Release(ref link);
         }
     }

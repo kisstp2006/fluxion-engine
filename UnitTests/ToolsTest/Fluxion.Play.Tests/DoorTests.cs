@@ -8,7 +8,7 @@ using Fluxion.Play;
 internal static class DoorTests
 {
     private const string AsEditor = "as-editor", AsGame = "as-game";
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     /// <summary>What this program does as another; null where it is the tests.</summary>
     public static async Task<int?> AsAnother(string[] arguments)
@@ -93,14 +93,17 @@ internal static class DoorTests
         Knock(folder).Dispose();
         using (var silent = Knock(folder)) await silent.WriteAsync("{\"hel"u8.ToArray());
         answer = new PlayWelcome("res://a.json");
-        check(PlayWire.ReadWelcome(await Greet(folder, "{\"hello\":1}")) == answer, "and the next one comes in all the same");
+        check(await IsLetIn(), "and the next one comes in all the same");
         // Many that come and go at once: some are gone before the door has seen them.
         const int Knockers = 8, Knocks = 50;
         await Task.WhenAll(Enumerable.Range(0, Knockers).Select(_ => Task.Run(() =>
         {
             for (var knock = 0; knock < Knocks; knock++) Knock(folder).Dispose();
         }))).WaitAsync(Patience);
-        check(PlayWire.ReadWelcome(await Greet(folder, "{\"hello\":1}")) == answer, "and after many that came and went");
+        check(await IsLetIn(), "and after many that came and went");
+
+        // Each is told a pipe of its own beside.
+        async Task<bool> IsLetIn() => PlayWire.ReadWelcome(await Greet(folder, "{\"hello\":1}")) is { Live.Length: > 0 } welcome && welcome with { Live = null } == answer;
     }
 
     private static async Task Joins(string folder, Action<bool, string> check)

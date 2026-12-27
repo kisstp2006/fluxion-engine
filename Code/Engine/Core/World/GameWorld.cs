@@ -15,7 +15,7 @@ namespace Fluxion.Core.World;
 /// <see cref="Phase.Shutdown"/> and lets the modules go.</summary>
 public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
 {
-    private static int _moduleKinds;
+    private static int _moduleKinds, _made;
     private readonly List<WorldModule> _modules = [];
     /// <summary>The module found for each type asked for, by <see cref="ModuleKind{TModule}"/>: a module is never
     /// taken out of its world, so once found it is found at once.</summary>
@@ -33,6 +33,9 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
         Tree = new EntityTree(this);
         Entities.Owner = this;
     }
+
+    /// <summary>Counted from 1 as worlds are made in this program, so that a number of an entity said with it is never taken for one of another world.</summary>
+    public int Number { get; } = Interlocked.Increment(ref _made);
 
     /// <summary>The entities and their components, as the systems' queries see them.</summary>
     public Ecs.World Entities { get; } = new();

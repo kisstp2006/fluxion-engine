@@ -545,20 +545,30 @@ public class GameApplication : IDisposable
     private void Hear(string command)
     {
         _commands.Enqueue(command);
-        lock (_waking)
-            if (_waits) Context.Post();
+        Wake();
     }
 
-    /// <summary>Guards <see cref="_waits"/>: only a game that waits is woken, never one whose window system is gone.</summary>
+    /// <summary>Has a game that waits, minimised or held still, begin its next frame now, from any thread: for what another program asked of it.</summary>
+    public void Wake()
+    {
+        lock (_waking)
+        {
+            _isWoken = true;
+            if (_waits) Context.Post();
+        }
+    }
+
+    /// <summary>Guards <see cref="_waits"/> and <see cref="_isWoken"/>: only a game that waits is woken, never one whose window system is gone.</summary>
     private readonly Lock _waking = new();
-    private bool _waits;
+    private bool _waits, _isWoken;
 
     /// <summary>Waits for the window's events or a command of another program's, at most <paramref name="milliseconds"/>.</summary>
     private void WaitForEvents(int milliseconds)
     {
-        lock (_waking) _waits = true;
-        if (_commands.IsEmpty) Context.PumpWait(milliseconds);
-        else Context.Pump();
+        bool isWoken;
+        lock (_waking) (isWoken, _isWoken, _waits) = (_isWoken, false, true);
+        if (isWoken) Context.Pump();
+        else Context.PumpWait(milliseconds);
         lock (_waking) _waits = false;
     }
 

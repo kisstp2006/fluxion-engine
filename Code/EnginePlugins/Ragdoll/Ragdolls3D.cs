@@ -99,7 +99,7 @@ public sealed class Ragdolls3D : WorldModule
         if (shape.Parts.Count == 0)
         {
             ragdoll.Active = false;
-            Log.Warning($"{entity} cannot go limp: its skeleton has no bone long enough for a body");
+            Log.Warning($"{entity} cannot go limp: its skeleton has no bone long enough for a body", entity);
             return;
         }
         // One that goes limp again before it is back starts from where it is, and still goes back to its animation.

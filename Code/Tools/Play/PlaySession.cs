@@ -61,6 +61,8 @@ public sealed class PlaySession : IPlayedGame
     /// <summary>How it ended, once it has.</summary>
     public Task<PlayEnd> Completion => _end.Task;
 
+    public LiveGame Live { get; } = new();
+
     /// <summary>Begins to build, and starts the game when that is done. Returns at once.</summary>
     public void Start()
     {
@@ -105,6 +107,7 @@ public sealed class PlaySession : IPlayedGame
     {
         _stopping.Cancel();
         Kill();
+        Live.Dispose();
     }
 
     private async Task PlayAsync()
@@ -125,6 +128,7 @@ public sealed class PlaySession : IPlayedGame
             Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Program, failed.Message));
             end = NothingRan();
         }
+        Live.Dispose();
         Change(PlayState.Ended);
         lock (_telling) Raise(() => Ended?.Invoke(end));
         if (_listenersFault is { } fault) _end.SetException(fault);
@@ -191,8 +195,10 @@ public sealed class PlaySession : IPlayedGame
         if (_options.Scene is { } scene) arguments.AddRange(["--scene", scene]);
         if (_options.OverlayFolder is { } overlay) arguments.AddRange(["--overlay", Path.GetFullPath(overlay)]);
         if (_options.At is { } at) arguments.AddRange(["--at", at]);
+        if (_options.StartsHeld) arguments.Add("--held");
         arguments.AddRange(_options.Arguments);
         var start = File.Exists(program) ? Program(program, arguments) : Program("dotnet", [library, .. arguments]);
+        LetInto(start, library);
         Process game;
         lock (_program)
         {
@@ -223,6 +229,15 @@ public sealed class PlaySession : IPlayedGame
                 game.Dispose();
             }
         }
+    }
+
+    /// <summary>Has the game join <see cref="Live"/>, where it was built with what does that: .NET ends a program that has not the hook it is told of.</summary>
+    private void LetInto(ProcessStartInfo start, string library)
+    {
+        const string Hooks = "DOTNET_STARTUP_HOOKS", Joins = "Fluxion.PlayJoin";
+        if (!File.Exists(Path.Combine(Path.GetDirectoryName(library)!, Joins + ".dll"))) return;
+        start.Environment[LiveWire.Variable] = Live.Pipe;
+        start.Environment[Hooks] = start.Environment.TryGetValue(Hooks, out var others) && !string.IsNullOrEmpty(others) ? others + Path.PathSeparator + Joins : Joins;
     }
 
     /// <summary>A line of the error output. What .NET says of an exception nothing caught is one text to the program's end.</summary>

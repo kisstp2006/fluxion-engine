@@ -9,10 +9,12 @@
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
     <RootNamespace>Fluxion.PlayJoin</RootNamespace>
-    <Description>Lets a game started from an IDE join the editor that has its project open.</Description>
+    <Description>Lets a game started from an IDE join the editor that has its project open, and an editor look into the game it plays.</Description>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Play/PlayWire.cs" />
+    <Compile Include="../Play/LiveWire.cs" />
+    <InternalsVisibleTo Include="Fluxion.Live.Tests" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
   </ItemGroup>
 </Project>

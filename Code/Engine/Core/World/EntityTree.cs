@@ -407,6 +407,41 @@ public sealed partial class EntityTree
         return index < rest.Length ? rest[index] : default;
     }
 
+    /// <summary>Copies some of a parent's children, the roots for none, in their order: how many. Quick also in the middle of very many.</summary>
+    /// <param name="from">The place of the first among them all.</param>
+    /// <param name="into">Room for as many as are wanted.</param>
+    public int CopyChildren(EntityId parent, int from, Span<EntityId> into)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(from);
+        var count = 0;
+        if (HiddenFrom(parent) is not null)
+        {
+            foreach (var child in ChildrenOf(parent))
+                if (from-- <= 0 && count < into.Length) into[count++] = child.Id;
+            return count;
+        }
+        ref var family = ref FamilyOrNull(parent);
+        if (!Unsafe.IsNullRef(ref family))
+        {
+            if (family.Holes == 0) count = CopySome(family.Slots, ref from, into);
+            else
+                foreach (var member in family.Slots)
+                    if (!member.IsNone && from-- <= 0 && count < into.Length) into[count++] = member;
+        }
+        if (parent.IsNone && count < into.Length) count += CopySome(UnplacedRoots(), ref from, into[count..]);
+        return count;
+    }
+
+    /// <summary>Copies what is there from a place on, which then counts from the end of <paramref name="all"/>.</summary>
+    private static int CopySome(ReadOnlySpan<EntityId> all, ref int from, Span<EntityId> into)
+    {
+        var first = Math.Clamp(from, 0, all.Length);
+        from -= all.Length;
+        var some = all[first..Math.Min(all.Length, first + into.Length)];
+        some.CopyTo(into);
+        return some.Length;
+    }
+
     /// <summary>The roots nobody placed, after the placed ones: every living entity with no place in a family, in the
     /// order of its handle.</summary>
     internal ReadOnlySpan<EntityId> UnplacedRoots()

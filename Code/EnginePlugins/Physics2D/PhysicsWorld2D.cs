@@ -82,7 +82,6 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     private readonly List<int> _moving = [];
     private readonly List<(Shape Shape, EntityId Entity)> _departed = [];
     private readonly List<Contact2D> _begunStep = [], _endedStep = [], _begunFrame = [], _endedFrame = [];
-    private readonly HashSet<EntityId> _warned = [];
 
     private Ecs.World _entities = null!;
     private EntityTree _tree = null!;
@@ -564,8 +563,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         link = new ShapeLink { Entity = entity, Body = body, MadeFrom = inputs };
         if (!TryShape(inputs, entity, out var definition))
         {
-            if (_warned.Add(entity))
-                Log.Warning($"the collider on {entity} makes no shape: it has no size and no sprite to take one from, or a number in it is not finite");
+            if (WarnsFirst(entity, out var thing)) Log.Warning($"the collider on {thing} makes no shape: it has no size and no sprite to take one from, or a number in it is not finite", thing);
             return;
         }
         link.Shape = Physics.AddShape(body, definition);

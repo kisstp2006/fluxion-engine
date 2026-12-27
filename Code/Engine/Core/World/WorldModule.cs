@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Ecs;
+
 namespace Fluxion.Core.World;
 
 /// <summary>A part of a world that works on it each frame: physics, the render world, sound, navigation. A module
@@ -24,4 +26,14 @@ public abstract class WorldModule : IDisposable
     /// <summary>Lets go of what the module holds, after the world's last frame. Modules go in the reverse order they
     /// joined, so one goes before what it was built on.</summary>
     public virtual void Dispose() => GC.SuppressFinalize(this);
+
+    private HashSet<EntityId>? _warned;
+
+    /// <summary>For a warning that would else be said in each frame: whether this module has none of a thing said yet. From then on it has.</summary>
+    /// <param name="thing">To be named in the words, and handed to the log beside them.</param>
+    protected bool WarnsFirst(EntityId id, out Entity thing)
+    {
+        thing = World.EntityOf(id);
+        return (_warned ??= []).Add(id);
+    }
 }

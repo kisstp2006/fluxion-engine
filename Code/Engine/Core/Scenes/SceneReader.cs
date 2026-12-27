@@ -204,12 +204,12 @@ public sealed partial class SceneReader
     }
 
     /// <summary>Reads the fields of a script on no entity.</summary>
-    internal static unsafe void ReadFields(GameWorld world, Script script, ReadOnlySpan<byte> json)
+    internal static unsafe void ReadFields(GameWorld world, Script script, ReadOnlySpan<byte> json, SceneLoadOptions? options)
     {
         const string Source = "a script";
         fixed (byte* whole = json)
         {
-            var reader = new SceneReader(world, new SceneLoadOptions(), Source, [], []) { _whole = whole, _length = json.Length };
+            var reader = new SceneReader(world, options ?? new SceneLoadOptions(), Source, [], []) { _whole = whole, _length = json.Length };
             try
             {
                 var from = new Utf8JsonReader(json, HandWrittenJson.Reader);

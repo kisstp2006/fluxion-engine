@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Play;
+using Fluxion.PlayJoin.Live;
 
 namespace Fluxion.PlayJoin;
 
@@ -18,12 +19,24 @@ internal static class EditorLink
     private static readonly TimeSpan DoorTime = TimeSpan.FromSeconds(2), WelcomeTime = TimeSpan.FromSeconds(5);
 
     private static PlayWish _wish;
+    /// <summary>The pipe of the editor that looks into this game; null for none.</summary>
+    private static string? _live;
 
     public static void WaitForGame()
     {
         _wish = PlayWire.WishOf(Environment.GetEnvironmentVariable(Wish));
         Environment.SetEnvironmentVariable(Wish, null);
+        // The programs a game starts are not looked into.
+        _live = Environment.GetEnvironmentVariable(LiveWire.Variable);
+        Environment.SetEnvironmentVariable(LiveWire.Variable, null);
+        GameApplication.Opened += LookInto;
         GameApplicationOptions.Starting += Join;
+    }
+
+    private static void LookInto(GameApplication game)
+    {
+        GameApplication.Opened -= LookInto;
+        if (_live is { } pipe) LiveHost.Join(game, pipe);
     }
 
     private static void Join(GameApplicationOptions options)
@@ -53,7 +66,7 @@ internal static class EditorLink
             options.MainScene = welcome.Scene ?? options.MainScene;
             options.OverlayRoot = welcome.Overlay ?? options.OverlayRoot;
             if (StartPlace.TryParse(welcome.At, out var place)) options.StartPlace = place;
-            (options.Supervisor, pipe) = (pipe, null);
+            (options.Supervisor, pipe, _live) = (pipe, null, welcome.Live);
             Log.Info("The game joined the editor that has this project open.");
         }
         catch (UnauthorizedAccessException)

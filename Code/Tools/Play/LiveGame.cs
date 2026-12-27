@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Text.Json;
+
+namespace Fluxion.Play;
+
+/// <summary>A running game looked into and changed from here: what lives in its world, what each thing of it has, and how it fares. It is there beside every <see cref="IPlayedGame"/>, and joined once the game is far enough to say what it can.
+/// <code>
+/// var live = play.Live!;
+/// live.RowsCame += rows => ShowRows(rows);
+/// live.ThingCame += thing => ShowFields(thing);
+/// live.Open(LiveGame.Top, 0, 200);
+/// …
+/// live.Pick([lamp.Id]);
+/// var answer = await live.SetAsync(lamp.Id, "PointLight3D/intensity", "900");
+/// if (answer.Wrong is { } why) Say(why);
+/// </code>
+/// The events come one at a time, from another thread. What is asked for before the game joined is asked of it as it does.</summary>
+public sealed class LiveGame : IDisposable
+{
+    /// <summary>What the first things of the world hang from.</summary>
+    public const ulong Top = 0;
+    private const int BufferBytes = 1 << 16;
+
+    private readonly NamedPipeServerStream _pipe;
+    private readonly LiveTalk _talk;
+    private readonly CancellationTokenSource _leaving = new();
+    private readonly TaskCompletionSource<bool> _joined = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveAnswer>> _asked = new();
+    private readonly ConcurrentDictionary<string, Action<JsonElement>> _handlers = new(StringComparer.Ordinal);
+    private int _lastAsked;
+
+    internal LiveGame()
+    {
+        Pipe = LiveWire.PipePrefix + Guid.NewGuid().ToString("N");
+        _pipe = new(Pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, BufferBytes, BufferBytes);
+        _talk = new(_pipe, Hear, Leave);
+        _ = Task.Run(LetInAsync);
+    }
+
+    /// <summary>What the game finds this by.</summary>
+    internal string Pipe { get; }
+
+    /// <summary>Who the game is; null until it joined, and for one that was built without what tells of it, which never does.</summary>
+    public LiveHello? Hello { get; private set; }
+    public LiveState State { get; private set; } = LiveState.None;
+    public LiveFigures Figures { get; private set; }
+    public bool HasLeft { get; private set; }
+
+    /// <summary>True once the game joined; false when it ended without.</summary>
+    public Task<bool> Joined => _joined.Task;
+
+    /// <summary>Whether the game can be asked for something: see <see cref="LiveHello.Can"/>.</summary>
+    public bool Can(string what) => Hello?.Can.Contains(what) == true;
+
+    /// <summary>It joined, its <see cref="State"/> is another, or it left.</summary>
+    public event Action? Changed;
+    public event Action<LiveFigures>? FiguresCame;
+    public event Action<LiveRows>? RowsCame;
+    public event Action<LiveFound>? FoundCame;
+    public event Action<LiveThing>? ThingCame;
+
+    // ---- What is asked of it
+
+    /// <summary>Whether <see cref="FiguresCame"/> is told, four times a second.</summary>
+    public void WatchFigures(bool on) => _talk.Send(LiveWire.Watch, json => json.WriteBoolean("figures", on));
+
+    /// <summary>Has a window of what hangs from a thing be told now, and again each time that it is another.</summary>
+    /// <param name="parent">Its number; <see cref="Top"/> for what hangs from nothing.</param>
+    /// <param name="from">The place of the first wanted among all of them.</param>
+    /// <param name="count">0 has it be told no more.</param>
+    public void Open(ulong parent, int from, int count) => _talk.Send(LiveWire.Open, json =>
+    {
+        json.WriteNumber("world", State.World);
+        json.WriteNumber("parent", parent);
+        json.WriteNumber("from", from);
+        json.WriteNumber("count", count);
+    });
+
+    public void Close(ulong parent) => Open(parent, 0, 0);
+
+    /// <summary>Has the game look for things by their names and by what they are made of, and tell them by <see cref="FoundCame"/>, also those that
+    /// come later.</summary>
+    /// <param name="text">Empty to look for nothing any more.</param>
+    /// <param name="parts">Names of components that fit too, as where they are called otherwise in the person's language.</param>
+    /// <param name="count">So many at most.</param>
+    public void Find(string text, IReadOnlyCollection<string> parts, int count) => _talk.Send(LiveWire.Find, json =>
+    {
+        json.WriteString("text", text);
+        json.WriteNumber("count", count);
+        json.WriteStartArray("parts");
+        foreach (var part in parts) json.WriteStringValue(part);
+        json.WriteEndArray();
+    });
+
+    /// <summary>Has all that these things have be told by <see cref="ThingCame"/>, now and each time that something of it is another.</summary>
+    /// <param name="own">Also what their scripts hold that no scene has.</param>
+    public void Pick(IReadOnlyCollection<ulong> ids, bool own = false) => _talk.Send(LiveWire.Pick, json =>
+    {
+        json.WriteNumber("world", State.World);
+        json.WriteStartArray("ids");
+        foreach (var id in ids) json.WriteNumberValue(id);
+        json.WriteEndArray();
+        json.WriteBoolean("own", own);
+    });
+
+    /// <summary>Changes a thing of the running world, before its next frame.</summary>
+    /// <param name="path">As in a scene's text: <c>name</c>, <c>PointLight3D</c>, <c>PointLight3D/color/r</c>, <c>scripts/0/Health</c>, <c>scripts/Game.Door</c>;
+    /// the empty path is the thing itself.</param>
+    /// <param name="json">The value as a scene has it; null takes away what is there: the thing, a part, or what a field has otherwise than the code
+    /// gives it.</param>
+    /// <returns>Once it was done or refused. A game that is halted in a debugger answers when it goes on, and one that ends refuses.</returns>
+    public Task<LiveAnswer> SetAsync(ulong id, string path, string? json) => SetAsync(State.World, id, path, json);
+
+    /// <param name="world">The world that the thing's number is of: in another it is refused.</param>
+    public Task<LiveAnswer> SetAsync(int world, ulong id, string path, string? json)
+    {
+        var number = Interlocked.Increment(ref _lastAsked);
+        var answer = _asked[number] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (HasLeft) Refuse();
+        else
+            _talk.Send(LiveWire.Set, message =>
+            {
+                message.WriteNumber("n", number);
+                message.WriteNumber("world", world);
+                message.WriteNumber("id", id);
+                message.WriteString("path", path);
+                if (json is null) return;
+                message.WritePropertyName("value");
+                message.WriteRawValue(json);
+            });
+        // It may have left while that was sent.
+        if (HasLeft) Refuse();
+        return answer.Task;
+    }
+
+    /// <summary>Whether the game stands still, as told <c>game.pause on</c>, at the end of a frame in which an error was logged.</summary>
+    public void HoldAtFaults(bool on) => _talk.Send(LiveWire.Faults, json => json.WriteBoolean("on", on));
+
+    // ---- What plugins say to each other
+
+    /// <summary>Hears what a plugin in the game says by <c>Fluxion.Core.Diagnostics.Live</c>, from another thread; null hears it no more.</summary>
+    /// <param name="name">With a dot, as <c>my-studio.waves</c>.</param>
+    public void On(string name, Action<JsonElement>? hear)
+    {
+        if (hear is null) _handlers.TryRemove(name, out _);
+        else _handlers[name] = hear;
+    }
+
+    /// <summary>Says something to a plugin in the game.</summary>
+    public void Send(string name, Action<Utf8JsonWriter>? members = null)
+    {
+        if (!name.Contains('.')) throw new ArgumentException($"\"{name}\" has no dot: a name begins with that of the plugin, as in \"my-studio.waves\"", nameof(name));
+        _talk.Send(name, members);
+    }
+
+    // ---- What it says
+
+    private async Task LetInAsync()
+    {
+        try
+        {
+            await _pipe.WaitForConnectionAsync(_leaving.Token).ConfigureAwait(false);
+        }
+        catch (Exception closed) when (closed is OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            Leave();
+            return;
+        }
+        _talk.Begin("talk with the game");
+    }
+
+    private void Hear(string kind, JsonElement message)
+    {
+        switch (kind)
+        {
+            case LiveWire.Live:
+                Hello = new(message.WholeOf("version"), message.WholeOf("process"), message.IsSet("debugger"), message.TextOf("backend"), TextsOf(message, "can").ToHashSet(StringComparer.Ordinal));
+                _joined.TrySetResult(true);
+                Tell(Changed);
+                return;
+            case LiveWire.State:
+                State = new(message.WholeOf("world"), [.. TextsOf(message, "scenes")], message.IsSet("held"), message.IsSet("paused"), message.NumberOf("speed", 1), message.IsSet("locked"), message.IsSet("debugger"));
+                Tell(Changed);
+                return;
+            case LiveWire.Figures:
+                Figures = new(message.NumberOf("fps"), message.NumberOf("work"), message.NumberOf("longest"), (long)message.NumberOf("card"), (long)message.NumberOf("free"), (long)message.NumberOf("memory"), (long)message.NumberOf("things"));
+                Tell(FiguresCame, Figures);
+                return;
+            case LiveWire.Rows:
+                Tell(RowsCame, new(message.WholeOf("world"), message.ThingOf("parent"), message.WholeOf("from"), message.WholeOf("of"), RowsOf(message)));
+                return;
+            case LiveWire.Found:
+                Tell(FoundCame, new(message.WholeOf("world"), message.TextOf("text") ?? "", message.IsSet("more"), message.IsSet("done"), RowsOf(message)));
+                return;
+            case LiveWire.Thing:
+                Tell(ThingCame, new(message.WholeOf("world"), message.ThingOf("id"), JsonOrNone(message, "has"), JsonOrNone(message, "own")));
+                return;
+            case LiveWire.Did:
+                if (_asked.TryRemove(message.WholeOf("n"), out var asked)) asked.TrySetResult(new(JsonOrNone(message, "was"), JsonOrNone(message, "now"), message.TextOf("wrong"), message.IsSet("gone")));
+                return;
+            default:
+                if (_handlers.TryGetValue(kind, out var hear)) Tell(hear, message);
+                return;
+        }
+    }
+
+    private static IEnumerable<string> TextsOf(JsonElement message, string member) => message.ListOf(member).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!);
+
+    private static string? JsonOrNone(JsonElement message, string member) => message.JsonOf(member) is { } json and not "null" ? json : null;
+
+    private static IReadOnlyList<LiveRow> RowsOf(JsonElement message)
+    {
+        var kinds = new Dictionary<int, string>();
+        if (message.TryGetProperty("kinds", out var known) && known.ValueKind == JsonValueKind.Object)
+            foreach (var kind in known.EnumerateObject())
+                if (int.TryParse(kind.Name, out var number) && kind.Value.ValueKind == JsonValueKind.String) kinds[number] = kind.Value.GetString()!;
+        return [.. message.ListOf("rows").Select(row => new LiveRow(row.ThingOf("id"), Guid.TryParse(row.TextOf("uuid"), out var uuid) ? uuid : null, row.TextOf("name"),
+            kinds.GetValueOrDefault(row.WholeOf("kind"), ""), row.WholeOf("children"), row.IsSet("off"), row.IsSet("scripted"), row.TextOf("of"), row.WholeOf("depth"), row.IsSet("passed")))];
+    }
+
+    private void Tell(Action? listeners) => Tell(_ => listeners?.Invoke(), 0);
+
+    /// <summary>What the game says is read whatever a listener does with it.</summary>
+    private static void Tell<T>(Action<T>? listeners, T said)
+    {
+        try
+        {
+            listeners?.Invoke(said);
+        }
+        catch (Exception fault)
+        {
+            System.Diagnostics.Trace.TraceError($"A listener of a running game: {fault}");
+        }
+    }
+
+    // ---- Its end
+
+    private void Leave()
+    {
+        if (HasLeft) return;
+        HasLeft = true;
+        _joined.TrySetResult(false);
+        Refuse();
+        Tell(Changed);
+    }
+
+    /// <summary>Nobody answers any more.</summary>
+    private void Refuse()
+    {
+        foreach (var number in _asked.Keys)
+            if (_asked.TryRemove(number, out var asked)) asked.TrySetResult(new(null, null, null, IsGone: true));
+    }
+
+    /// <summary>Lets go of the game, which then runs on as it would by itself.</summary>
+    public void Dispose()
+    {
+        _leaving.Cancel();
+        _talk.Dispose();
+        _pipe.Dispose();
+        Leave();
+    }
+}

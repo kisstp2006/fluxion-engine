@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace Fluxion.Play;
+
+/// <summary>Who a game is that tells what runs in it.</summary>
+/// <param name="Can">What it can be asked for: <c>tree</c>, <c>fields</c>, <c>figures</c>, … Only these are of use with it.</param>
+/// <param name="Backend">What it draws with, as <c>D3D12</c>; null for one without a picture.</param>
+public sealed record LiveHello(int Version, int Process, bool HasDebugger, string? Backend, IReadOnlySet<string> Can);
+
+/// <summary>How a game stands.</summary>
+/// <param name="World">The number of the world that runs; nought while there is none. The numbers of things are good for one world alone.</param>
+/// <param name="Scenes">What was loaded into that world by the scenes' paths, <c>res://levels/two.json</c>, in turn.</param>
+/// <param name="IsHeld">A tool has it stand still.</param>
+/// <param name="IsPaused">The game itself has its world paused.</param>
+/// <param name="Speed">How fast a tool has it run: 1 is as it is played.</param>
+/// <param name="IsPointerLocked">It has the pointer for itself, unseen.</param>
+/// <param name="HasDebugger">A debugger holds it, so that its silence is no sign that it hangs.</param>
+public sealed record LiveState(int World, IReadOnlyList<string> Scenes, bool IsHeld, bool IsPaused, double Speed, bool IsPointerLocked, bool HasDebugger)
+{
+    public static LiveState None { get; } = new(0, [], false, false, 1, false, false);
+}
+
+/// <summary>How a game fares, over the last quarter of a second.</summary>
+/// <param name="FramesPerSecond">As a clock on the wall has it, whatever speed it runs at.</param>
+/// <param name="WorkMilliseconds">What a frame took of the processor, without waiting for the screen.</param>
+/// <param name="LongestMilliseconds">The longest from one frame to the next.</param>
+/// <param name="MemoryOfCard">Bytes of the graphics card's memory that it may use, and what of it is free yet; nought where that is not known.</param>
+/// <param name="Memory">Bytes of the computer's memory.</param>
+/// <param name="Things">How many entities live in its world.</param>
+public readonly record struct LiveFigures(double FramesPerSecond, double WorkMilliseconds, double LongestMilliseconds, long MemoryOfCard, long FreeOfCard, long Memory, long Things);
+
+/// <summary>A thing of the running world, as a row of its tree.</summary>
+/// <param name="Id">Its number in the world; it is another thing's in another world.</param>
+/// <param name="Uuid">What a scene calls it by; null for one made while it ran.</param>
+/// <param name="Parts">The names of its components, with a space between them.</param>
+/// <param name="Children">How many hang from it.</param>
+/// <param name="IsOff">It is switched off itself.</param>
+/// <param name="IsScripted">It has scripts.</param>
+/// <param name="InstanceOf">The scene or model it is made of, as the scene around names it; null for none.</param>
+/// <param name="Depth">In what was found: how many it hangs below, from the top.</param>
+/// <param name="IsPassed">In what was found: it is only there for what hangs from it.</param>
+public sealed record LiveRow(ulong Id, Guid? Uuid, string? Name, string Parts, int Children, bool IsOff, bool IsScripted, string? InstanceOf, int Depth = 0, bool IsPassed = false);
+
+/// <summary>What hangs from a thing: a window of it, as there may be very many.</summary>
+/// <param name="Parent">Nought for the top of the world.</param>
+/// <param name="From">The place of the first row among all of them.</param>
+/// <param name="Count">How many there are in all.</param>
+public sealed record LiveRows(int World, ulong Parent, int From, int Count, IReadOnlyList<LiveRow> Rows);
+
+/// <summary>What was found, in the order of the tree, each behind all that it hangs from.</summary>
+/// <param name="HasMore">There are more than were asked for, or it is still being looked for.</param>
+/// <param name="IsDone">All of the world was looked through, or as many are there as were asked for.</param>
+public sealed record LiveFound(int World, string Text, bool HasMore, bool IsDone, IReadOnlyList<LiveRow> Rows);
+
+/// <summary>What a picked thing has.</summary>
+/// <param name="Json">Its object as a scene has it, with every field; null for one that is gone.</param>
+/// <param name="Own">What its scripts hold beside that, as words: an object for each script, by its place.</param>
+public sealed record LiveThing(int World, ulong Id, string? Json, string? Own = null);
+
+/// <summary>What became of a change.</summary>
+/// <param name="Was">The JSON that was there before; null for nothing.</param>
+/// <param name="Now">What is there now, which may be less than was asked for.</param>
+/// <param name="Wrong">Why it was not done, in English; null where it was.</param>
+/// <param name="IsGone">It was not done, as the thing is gone, or the game.</param>
+public sealed record LiveAnswer(string? Was, string? Now, string? Wrong = null, bool IsGone = false);

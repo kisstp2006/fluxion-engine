@@ -122,7 +122,7 @@ public static class SceneParts
 
     /// <summary>Gives a script the fields in <paramref name="json"/> and leaves its others. A wrong value is a
     /// <see cref="SceneException"/> that says where; the fields before it are given then.</summary>
-    public static void Give(Script script, string json, GameWorld world) => SceneReader.ReadFields(world, script, Encoding.UTF8.GetBytes(json));
+    public static void Give(Script script, string json, GameWorld world, SceneLoadOptions? options = null) => SceneReader.ReadFields(world, script, Encoding.UTF8.GetBytes(json), options);
 
     private static SceneComponent Known(string component) =>
         SceneComponents.Find(component) ?? throw new ArgumentException($"no component here is called \"{component}\"", nameof(component));

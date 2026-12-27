@@ -26,9 +26,9 @@ public sealed partial class JoinedGame : IPlayedGame
     private readonly TaskCompletionSource<PlayEnd> _end = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool _asked, _letGo;
 
-    internal JoinedGame(NamedPipeServerStream pipe, PlayHello hello, string projectFolder)
+    internal JoinedGame(NamedPipeServerStream pipe, PlayHello hello, string projectFolder, LiveGame live)
     {
-        (_pipe, HasDebugger) = (pipe, hello.HasDebugger);
+        (_pipe, HasDebugger, Live) = (pipe, hello.HasDebugger, live);
         _folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectFolder)) + Path.DirectorySeparatorChar;
         // As Windows has it, and not as the message says: this process is waited for.
         ProcessId = OperatingSystem.IsWindows() && GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var id) ? (int)id : hello.Process;
@@ -54,6 +54,8 @@ public sealed partial class JoinedGame : IPlayedGame
 
     public Task<PlayEnd> Completion => _end.Task;
 
+    public LiveGame Live { get; }
+
     public bool Send(string command) => !_end.Task.IsCompleted && _commands.Writer.TryWrite(command);
 
     /// <summary>Asks the game to end as its window's close button does, and waits for as long as it takes: at a breakpoint, until
@@ -70,6 +72,7 @@ public sealed partial class JoinedGame : IPlayedGame
     {
         _letGo = true;
         _pipe.Dispose();
+        Live.Dispose();
     }
 
     /// <summary>Listens until the game is gone.</summary>
@@ -88,6 +91,7 @@ public sealed partial class JoinedGame : IPlayedGame
         _commands.Writer.TryComplete();
         var end = await EndAsync().ConfigureAwait(false);
         _pipe.Dispose();
+        Live.Dispose();
         await sending.ConfigureAwait(false);
         _process?.Dispose();
         Raise(() => Ended?.Invoke(end));

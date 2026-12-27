@@ -115,7 +115,7 @@ public sealed partial class PhysicsWorld2D
                 }
                 catch (PhysicsException failed)
                 {
-                    if (_warned.Add(map)) Log.Warning($"a tile's shape on {map} is not a polygon the physics can hold: {failed.Message}");
+                    if (WarnsFirst(map, out var thing)) Log.Warning($"a tile's shape on {thing} is not a polygon the physics can hold: {failed.Message}", thing);
                     continue;
                 }
             }

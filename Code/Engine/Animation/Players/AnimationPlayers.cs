@@ -263,7 +263,8 @@ public sealed class AnimationPlayers : WorldModule
         var playing = library.PlayableAt(animation);
         if (playing.IsNone)
         {
-            Log.Warning($"{entity} has no animation {animation} in {library.Source} to play");
+            var thing = World.EntityOf(entity);
+            Log.Warning($"{thing} has no animation {animation} in {library.Source} to play", thing);
             player.Playing = false;
             return;
         }

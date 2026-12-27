@@ -177,8 +177,22 @@ public sealed partial class SceneWriter
         return TextOf(entity).SequenceEqual(text);
     }
 
-    /// <summary>Everything an entity holds beside its names, with every field; good until the next is asked for.</summary>
-    private ReadOnlySpan<byte> TextOf(EntityId entity)
+    /// <summary>What <see cref="WriteAllOf(EntityId)"/> tells, in the quickest way, only to see whether it is as it was; good until the next is asked for.</summary>
+    internal ReadOnlySpan<byte> LookOf(EntityId entity)
+    {
+        LookAtWorld();
+        return TextOf(entity, withNames: true);
+    }
+
+    /// <summary>What is written is a running thing, with no scene around it.</summary>
+    private void LookAtWorld()
+    {
+        _kept = World.ModuleOrAdd<SceneKept>();
+        _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
+    }
+
+    /// <summary>Everything an entity holds, with every field; good until the next is asked for.</summary>
+    private ReadOnlySpan<byte> TextOf(EntityId entity, bool withNames = false)
     {
         var (json, writesAll) = (Json, WritesAll);
         _compared.ResetWrittenCount();
@@ -188,6 +202,12 @@ public sealed partial class SceneWriter
         try
         {
             Json.WriteStartObject();
+            if (withNames)
+            {
+                Json.WriteString(Scene.NameKey, World.Tree.NameOf(entity));
+                Json.WriteBoolean(EnabledKey, World.Tree.IsEnabled(entity));
+                foreach (var group in World.Tree.GroupsOf(entity)) Json.WriteString(Scene.GroupsKey, group);
+            }
             WriteParts(entity);
             foreach (var (key, kept) in _kept!.UnknownOf(entity)) Json.WriteString(key, kept);
             Json.WriteStartArray(ScriptsKey);
@@ -294,8 +314,7 @@ public sealed partial class SceneWriter
     /// <summary>See <see cref="SceneParts.All"/>. A number no JSON has is left out.</summary>
     internal void WriteAllOf(EntityId entity)
     {
-        _kept = World.ModuleOrAdd<SceneKept>();
-        _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
+        LookAtWorld();
         var tree = World.Tree;
         var all = new JsonObject();
         if (tree.NameOf(entity) is { } name) all[Scene.NameKey] = name;
@@ -312,7 +331,7 @@ public sealed partial class SceneWriter
         }
         foreach (var beside in SceneBeside.All)
             if (Captured(() => { Json.WriteStartObject(); beside.Write(this, entity); Json.WriteEndObject(); }, all: true)[beside.Key] is { } value) all[beside.Key] = value.DeepClone();
-        foreach (var (key, json) in _kept.UnknownOf(entity)) all[key] = Parsed(json);
+        foreach (var (key, json) in _kept!.UnknownOf(entity)) all[key] = Parsed(json);
         var list = new JsonArray();
         foreach (var script in ScriptsOf(entity)) list.Add((JsonNode)script.Json);
         if (list.Count > 0) all[Scene.ScriptsKey] = list;

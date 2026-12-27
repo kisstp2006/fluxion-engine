@@ -37,13 +37,16 @@ internal static partial class PlayText
             var said = entry.RootElement;
             var text = said.GetProperty("text").GetString() ?? "";
             var level = Enum.TryParse<PlayLevel>(said.GetProperty("log").GetString(), out var known) ? known : PlayLevel.Info;
-            return new PlayLine(level, PlaySpeaker.Log, text, said.GetProperty("depth").GetInt32(), PlaceIn(text, projectFolder));
+            return new PlayLine(level, PlaySpeaker.Log, text, said.GetProperty("depth").GetInt32(), PlaceIn(text, projectFolder), ThingOf(said));
         }
         catch (Exception wrong) when (wrong is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             return new PlayLine(PlayLevel.Info, PlaySpeaker.Program, line);
         }
     }
+
+    private static PlayThing? ThingOf(JsonElement said) => !said.TryGetProperty("about", out var about) ? null
+        : new(about.ThingOf("id"), about.WholeOf("world"), Guid.TryParse(about.TextOf("uuid"), out var uuid) ? uuid : null, about.TextOf("name") ?? "");
 
     /// <summary>The first place in the project's code an exception went through, or else the first place at all.</summary>
     public static PlayPlace? PlaceIn(string text, string projectFolder)

@@ -24,7 +24,6 @@ public sealed partial class SceneWriter
 
     private readonly SceneSaveOptions _options;
     private readonly Dictionary<ushort, (SceneComponent? Component, bool Disabled)> _byId = [];
-    private readonly Dictionary<EntityId, int> _archetypeOf = [];
     private readonly List<(SceneComponent Component, bool Disabled)> _written = [];
     /// <summary>The script types this save met that no scene can make, each said once.</summary>
     private readonly HashSet<ScriptType> _notMade = [];
@@ -45,6 +44,9 @@ public sealed partial class SceneWriter
     /// fields beside a component then writes each it has. A value no JSON holds, such as infinity, is then
     /// <c>null</c>.</summary>
     public bool WritesAll { get; internal set; }
+
+    /// <summary>Whether the scripts of a running thing are told that no scene could make again, for one who only looks.</summary>
+    internal bool TellsAllScripts { get; init; }
 
     internal void WriteWhole()
     {
@@ -71,9 +73,6 @@ public sealed partial class SceneWriter
 
     private void WriteDocument()
     {
-        var entities = World.Entities;
-        for (var archetype = 0; archetype < entities.ArchetypeCount; archetype++)
-            foreach (var entity in entities.EntitiesIn(archetype)) _archetypeOf[entity] = archetype;
         Json.WriteStartObject();
         Json.WriteNumber(Scene.Header, Scene.Version);
         Json.WriteStartArray(Scene.EntitiesKey);
@@ -178,9 +177,8 @@ public sealed partial class SceneWriter
     private void ListComponents(EntityId entity)
     {
         _written.Clear();
-        if (_archetypeOf.TryGetValue(entity, out var archetype))
-            foreach (var id in World.Entities.ComponentsOf(archetype))
-                if (Describe(id) is { Component: { } component } described) _written.Add((component, described.Disabled));
+        foreach (var id in World.Entities.ComponentsOf(World.Entities.ArchetypeOf(entity)))
+            if (Describe(id) is { Component: { } component } described) _written.Add((component, described.Disabled));
         _written.Sort(static (first, second) => string.CompareOrdinal(first.Component.Name, second.Component.Name));
     }
 
@@ -211,7 +209,9 @@ public sealed partial class SceneWriter
 
     private bool Writable(Script script)
     {
-        if (script.Stopped || script.FromLegacyScene) return false;
+        if (script.Stopped) return false;
+        if (TellsAllScripts) return true;
+        if (script.FromLegacyScene) return false;
         if (script.ScriptType.CanCreate) return true;
         if (_notMade.Add(script.ScriptType))
             Diagnostics.Log.Warning($"{script.ScriptType.Name} is not saved in the scene: each of its constructors takes arguments, and one with none, private if need be, lets a scene make it");

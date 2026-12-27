@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.World;
+using Fluxion.Id;
+
 namespace Fluxion.Core.Diagnostics;
 
 /// <summary>How much a message matters, the most first: a log shows those up to its <see cref="Log.Level"/>.</summary>
@@ -20,6 +23,9 @@ public enum LogLevel : byte
 /// <summary>A message, and how many groups deep it was said.</summary>
 public readonly record struct LogEntry(LogLevel Level, string Text, int Depth)
 {
+    /// <summary>The thing it is about, by which a tool shows it; null for a message of none.</summary>
+    public LogThing? About { get; init; }
+
     /// <summary>The text, an error or a warning called one.</summary>
     public string Said => Level switch
     {
@@ -28,6 +34,14 @@ public readonly record struct LogEntry(LogLevel Level, string Text, int Depth)
         LogLevel.Warning => "Warning: " + Text,
         _ => Text,
     };
+}
+
+/// <summary>A thing of the world as it was when something was said about it.</summary>
+/// <param name="Id">Its number in the world that has the number <paramref name="World"/>.</param>
+/// <param name="Uuid">What a scene calls it by; none for one made while the game runs.</param>
+public sealed record LogThing(ulong Id, int World, Uuid Uuid, string Name)
+{
+    internal static LogThing? Of(Entity entity) => entity.IsAlive ? new(entity.Id.Value, entity.World.Number, entity.Uuid, entity.Name is { Length: > 0 } name ? name : entity.ToString()) : null;
 }
 
 /// <summary>Where the log goes: the console, a file, the developer console's lines, the error display.</summary>
@@ -43,8 +57,9 @@ public abstract class LogWriter
 /// <code>
 /// using (Log.Group("Plugins"))
 ///     Log.Info("Renderer2D 1.0.0");
+/// Log.Warning("The door has no sound for closing", Entity);
 /// </code>
-/// </summary>
+/// The thing it is about, where one is given, stands beside the message in the editor and is picked by a click.</summary>
 public static class Log
 {
     private static readonly Lock Gate = new();
@@ -78,18 +93,19 @@ public static class Log
         }
     }
 
-    public static void Error(string text) => Write(LogLevel.Error, text);
-    public static void SeriousWarning(string text) => Write(LogLevel.SeriousWarning, text);
-    public static void Warning(string text) => Write(LogLevel.Warning, text);
-    public static void Success(string text) => Write(LogLevel.Success, text);
-    public static void Info(string text) => Write(LogLevel.Info, text);
-    public static void Dev(string text) => Write(LogLevel.Dev, text);
-    public static void Debug(string text) => Write(LogLevel.Debug, text);
+    public static void Error(string text, Entity about = default) => Write(LogLevel.Error, text, about);
+    public static void SeriousWarning(string text, Entity about = default) => Write(LogLevel.SeriousWarning, text, about);
+    public static void Warning(string text, Entity about = default) => Write(LogLevel.Warning, text, about);
+    public static void Success(string text, Entity about = default) => Write(LogLevel.Success, text, about);
+    public static void Info(string text, Entity about = default) => Write(LogLevel.Info, text, about);
+    public static void Dev(string text, Entity about = default) => Write(LogLevel.Dev, text, about);
+    public static void Debug(string text, Entity about = default) => Write(LogLevel.Debug, text, about);
 
     /// <summary>Whether a message of <paramref name="level"/> would be said: a costly one is made only then.</summary>
     public static bool Says(LogLevel level) => level <= Level;
 
-    public static void Write(LogLevel level, string text)
+    /// <param name="about">The thing it is about, where it is about one.</param>
+    public static void Write(LogLevel level, string text, Entity about = default)
     {
         if (level <= LogLevel.Warning)
         {
@@ -97,9 +113,10 @@ public static class Log
             else Interlocked.Increment(ref _warnings);
         }
         if (level > Level) return;
+        var thing = LogThing.Of(about);
         lock (Gate)
         {
-            var entry = new LogEntry(level, text, _depth);
+            var entry = new LogEntry(level, text, _depth) { About = thing };
             foreach (var writer in _writers) writer.Write(entry);
         }
     }

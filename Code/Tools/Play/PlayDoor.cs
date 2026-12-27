@@ -90,6 +90,7 @@ public sealed class PlayDoor : IDisposable
 
     private async Task GreetAsync(NamedPipeServerStream visitor)
     {
+        LiveGame? live = null;
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
@@ -107,9 +108,10 @@ public sealed class PlayDoor : IDisposable
                 visitor.Dispose();
                 return;
             }
+            live = new LiveGame();
             // A game that did not wait so long plays alone: writing to it fails.
-            await PlayWire.SendAsync(visitor, PlayWire.Write(welcome), _closing.Token).ConfigureAwait(false);
-            var game = new JoinedGame(visitor, hello, _folder);
+            await PlayWire.SendAsync(visitor, PlayWire.Write(welcome with { Live = live.Pipe }), _closing.Token).ConfigureAwait(false);
+            var game = new JoinedGame(visitor, hello, _folder, live);
             Joined?.Invoke(game);
             await game.ListenAsync().ConfigureAwait(false);
         }
@@ -117,6 +119,7 @@ public sealed class PlayDoor : IDisposable
         {
             // Whatever is wrong with one that knocked, or with the answer to it: it starts alone, and the next one may come in.
             visitor.Dispose();
+            live?.Dispose();
         }
     }
 }

@@ -27,7 +27,13 @@ public readonly record struct PlayPlace(string File, int Line, int Column = 0)
 /// <param name="Text">Of several lines where it was: an error with where it was thrown.</param>
 /// <param name="Depth">How many groups of the log it is in.</param>
 /// <param name="Place">Where in the code it is about; the project's own code before the engine's.</param>
-public sealed record PlayLine(PlayLevel Level, PlaySpeaker Speaker, string Text, int Depth = 0, PlayPlace? Place = null);
+/// <param name="About">The thing of the game that it is about.</param>
+public sealed record PlayLine(PlayLevel Level, PlaySpeaker Speaker, string Text, int Depth = 0, PlayPlace? Place = null, PlayThing? About = null);
+
+/// <summary>A thing of a running game, as it was when it was spoken of.</summary>
+/// <param name="Id">Its number in the world of that number (<see cref="LiveState.World"/>): of no meaning in another.</param>
+/// <param name="Uuid">What its scene calls it by; null for one made while the game runs.</param>
+public sealed record PlayThing(ulong Id, int World, Guid? Uuid, string Name);
 
 public enum PlayOutcome
 {

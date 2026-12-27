@@ -134,7 +134,6 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// asking the physics.</summary>
     private (Shape Shape, EntityId Entity)[] _shapeOwners = new (Shape, EntityId)[FirstRoom];
     private readonly List<Contact3D> _begunStep = [], _endedStep = [], _begunFrame = [], _endedFrame = [];
-    private readonly HashSet<EntityId> _warned = [];
     private readonly Dictionary<EntityPair, int> _exceptions = [];
     private readonly List<EntityPair> _goneExceptions = [];
     private readonly Dictionary<MeshKey, Made<Hull>> _hulls = [];
@@ -285,7 +284,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
             if (_entities.Has<RigidBody3D>(entities[0]))
             {
                 foreach (var entity in entities)
-                    if (_warned.Add(entity)) Log.Warning($"{entity} has a {name} and a RigidBody3D: it is a rigid body, and the {name} does nothing");
+                    if (WarnsFirst(entity, out var thing)) Log.Warning($"{thing} has a {name} and a RigidBody3D: it is a rigid body, and the {name} does nothing", thing);
                 continue;
             }
             var places = chunk.Column<Transform3D>(0);
