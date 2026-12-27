@@ -282,7 +282,24 @@ public sealed partial class GraphEdit
     }
 
     /// <summary>Where a node stands by now, with what this edit did; null where it has no place.</summary>
-    public (float? Across, float? Down) PlaceOf(string node) => (Place(Find(node).Element, GraphWords.Across), Place(Find(node).Element, GraphWords.Down));
+    public (float Across, float Down)? PlaceOf(string node) => PlaceOf(Find(node).Element);
+
+    private (float Across, float Down)? PlaceOf(Part element) =>
+        Of(element, GraphWords.Across) is null && Of(element, GraphWords.Down) is null ? null : (Place(element, GraphWords.Across), Place(element, GraphWords.Down));
+
+    /// <summary>The first free place before a node, from its own height on down; null where it has none itself.</summary>
+    private (float Across, float Down)? PlaceBefore(Thing thing)
+    {
+        // About the width of a node, how far one with a picture goes down, and the height of the lowest.
+        const float Wide = 0.95f, High = 1.1f, Low = 0.5f;
+        if (PlaceOf(thing.Element) is not var (across, down)) return null;
+        across -= BesideOf;
+        // Of those that this edit did not touch it knows nothing else than what the graph says.
+        var elements = _graph.Nodes.Select(static node => node.Element).Where(element => !_removed.Contains(element)).Select(static element => (Part)element).Concat(_things.Values.Select(static each => each.Element));
+        var beside = elements.Select(PlaceOf).OfType<(float Across, float Down)>().Where(place => MathF.Abs(place.Across - across) < Wide).ToArray();
+        while (beside.Any(place => down > place.Down - Low && down < place.Down + High)) down += Low;
+        return (across, down);
+    }
 
     /// <summary>What a person wrote to a node; null takes it away.</summary>
     public void Note(string node, string? words) => Set(Find(node).Element, GraphWords.Doc, words is { Length: > 0 } ? words : null);

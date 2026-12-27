@@ -129,6 +129,7 @@ static class WriteTests
         Expect.True(file.CanBeDrawn, "it is drawn:\n" + string.Join("\n", file.Faults) + "\n" + written.Shader);
         var values = file.Values.ToDictionary(static value => value.Name);
         Expect.True(values.Keys.ToHashSet().SetEquals(["rust", "amount", "wet"]), "what the graph offers are the shader's values: " + string.Join(' ', values.Keys));
+        Expect.Equal(string.Join(' ', file.Values.Select(static value => value.Name)), string.Join(' ', graph.Values.Where(static value => value.Type != GraphType.Picture).Select(static value => value.Name)), "in the order that the graph has them");
         Expect.Equal(values["rust"].Hints.Get<System.ComponentModel.DisplayNameAttribute>()?.DisplayName, "Rust 'red'", "by their titles");
         Expect.Equal(values["rust"].Hints.Get<System.ComponentModel.CategoryAttribute>()?.Category, "Metal", "in their groups");
         Expect.Equal(values["rust"].Hints.Doc, "The colour of the rust.", "with what is said of them");

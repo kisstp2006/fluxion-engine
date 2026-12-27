@@ -45,6 +45,9 @@ public sealed partial class GraphEdit
         return name;
     }
 
+    /// <summary>Whether an offered value comes to this node only by a node of its own, as it stands outside of the graph that has the values.</summary>
+    public bool TakesValuesByNode(string node) => (_graph.Inside?.Graph ?? Sheet) is var home && (IsRoot(home) || Find(node).Home != home);
+
     /// <summary>Has an input take an offered value.</summary>
     public void Take(string node, string input, GraphValue value)
     {
@@ -66,9 +69,10 @@ public sealed partial class GraphEdit
             return;
         }
         var constant = _graph.KindOfWord(ConstantWord) ?? throw new InvalidOperationException("there is no node for a value");
-        var (across, down) = (Place(thing.Element, GraphWords.Across), Place(thing.Element, GraphWords.Down));
         var node = Free(value + "_value");
-        var made = Put(graph, new(ConstantWord) { [GraphWords.Name] = node, [GraphWords.Type] = type.Word(), [GraphWords.Across] = Number(across - BesideOf), [GraphWords.Down] = Number(down) });
+        var written = new Markup(ConstantWord) { [GraphWords.Name] = node, [GraphWords.Type] = type.Word() };
+        if (PlaceBefore(thing) is var (across, down)) (written[GraphWords.Across], written[GraphWords.Down]) = (Number(across), Number(down));
+        var made = Put(graph, written);
         Put(made, new(GraphWords.Input) { [GraphWords.Name] = GraphWords.Value, [GraphWords.Type] = type.Word(), [GraphWords.FromValue] = value });
         _things[node] = new(node, made, graph, constant) { Type = type };
         Join(node, null, thing.Name, input.Name);

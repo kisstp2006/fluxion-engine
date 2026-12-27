@@ -731,6 +731,9 @@ public sealed partial class GraphWriter
                 nodes.Add(node);
             }
         }
+        // They stand in the order that a person gave them, and not in the one they are met in.
+        var order = _graph.Values.Select(static (value, place) => (value, place)).ToDictionary(static each => each.value, static each => each.place);
+        _values.Sort((one, other) => order.GetValueOrDefault(one).CompareTo(order.GetValueOrDefault(other)));
         Line($"// Made of {_options.Name}. Change the graph and not this text: the graph's next change makes it anew.");
         if (_values.Count + _slots.Count > 0)
         {

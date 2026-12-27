@@ -223,9 +223,20 @@ static class EditTests
         var rough = Changed(crate, static edit => edit.Offer("SR_crate", "specular_roughness", "Roughness"));
         Expect.True(FromOf(rough, "SR_crate", "specular_roughness") == "Roughness_value" && rough.Find("Roughness_value") is { Kind.Name: "constant" } constant && constant.Input("value")!.Offered is { Text: "0.7" } value
                     && value.Element["uimin"] == "0" && value.Element["uimax"] == "1", "a surface's input is offered over a node:\n" + rough.Text);
+        // Several of them stand below each other, each with room for itself.
+        var several = Changed(crate, static edit =>
+        {
+            edit.Move("SR_crate", 6, 1);
+            Same("True False", $"{edit.TakesValuesByNode("SR_crate")} {edit.TakesValuesByNode("colour")}", "which one needs a node");
+            foreach (var input in (string[])["specular_roughness", "base_metalness"]) edit.Offer("SR_crate", input, input);
+        });
+        several = Changed(several, static edit => edit.Offer("SR_crate", "coat_weight", "coat_weight"));
+        var places = several.Nodes.Where(static node => node.Name.EndsWith("_value", StringComparison.Ordinal)).Select(static node => (node.Across, node.Down)).ToArray();
+        Expect.True(places.Length == 3 && places.All(static place => place.Across == 4.25f) && places.Select(static place => place.Down).Distinct().Count() == 3, "places before the surface: " + string.Join(' ', places));
         var alone = Read("<materialx version=\"1.39\">\n  <open_pbr_surface name=\"s\" type=\"surfaceshader\"/>\n</materialx>\n");
         var first = Changed(alone, static edit => edit.Offer("s", "base_color", "Paint"));
         Expect.True(first.Values is [{ Name: "Paint" }] && FromOf(first, "s", "base_color") == "Paint_value", "a document without a graph is given one:\n" + first.Text);
+        Expect.True(first.Find("Paint_value") is { Across: null, Down: null }, "beside one without a place it has none either");
 
         var set = Changed(crate, edit =>
         {
