@@ -238,8 +238,9 @@ public sealed partial class GraphEdit
 
     /// <summary>Puts a node on the sheet, and says what it is called.</summary>
     /// <param name="type">What it is made for, of its kind's types.</param>
+    /// <param name="across">Null for no place, as where those beside it have none either.</param>
     /// <param name="own">For a function of the project's own: what its file is found by, <c>uid://…</c>.</param>
-    public string Add(NodeKind kind, GraphType type, float across, float down, string? own = null)
+    public string Add(NodeKind kind, GraphType type, float? across, float? down, string? own = null)
     {
         ArgumentNullException.ThrowIfNull(kind);
         kind = kind.For(type);
@@ -251,8 +252,8 @@ public sealed partial class GraphEdit
             element[GraphWords.OwnFile] = own ?? kind.File;
             element[GraphWords.OwnFunction] = kind.Function;
         }
-        element[GraphWords.Across] = Number(across);
-        element[GraphWords.Down] = Number(down);
+        if (across is { } x) element[GraphWords.Across] = Number(x);
+        if (down is { } y) element[GraphWords.Down] = Number(y);
         foreach (var input in kind.Inputs)
             if (input.Start is { } start) Write(element, input, type, TextOf(input, start, type));
         var home = kind.IsEnd ? Root : Sheet;
@@ -279,6 +280,9 @@ public sealed partial class GraphEdit
         Set(thing.Element, GraphWords.Across, Number(across));
         Set(thing.Element, GraphWords.Down, Number(down));
     }
+
+    /// <summary>Where a node stands by now, with what this edit did; null where it has no place.</summary>
+    public (float? Across, float? Down) PlaceOf(string node) => (Place(Find(node).Element, GraphWords.Across), Place(Find(node).Element, GraphWords.Down));
 
     /// <summary>What a person wrote to a node; null takes it away.</summary>
     public void Note(string node, string? words) => Set(Find(node).Element, GraphWords.Doc, words is { Length: > 0 } ? words : null);
