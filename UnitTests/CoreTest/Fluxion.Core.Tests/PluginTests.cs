@@ -294,16 +294,16 @@ internal static partial class Program
               && ProjectTemplate.IsName(ProjectTemplate.SuggestName("2 Fast")), "game titles and C# identifiers are distinct");
         Check(ProjectTemplate.SuggestName("night flight") == "NightFlight" && ProjectTemplate.SuggestName("Entity") == "GameEntity"
               && ProjectTemplate.SuggestName("system") == "GameSystem" && ProjectTemplate.SuggestName("Script") == "GameScript", "a title's words are capitalised, and none hides a type the game uses");
-        foreach (var id in (string[])["ui-basic", "ui-advanced", "cards", "2d", "2d-basic", "3d", "3d-basic"])
+        foreach (var id in (string[])["ui-basic", "ui-advanced", "cards", "2d", "2d-basic", "3d", "3d-basic", "materials"])
         {
             var ui = ProjectTemplate.Plan(catalog, folder + " scene " + id, "Paper", id);
             ui.Create();
             var scene = File.ReadAllText(Path.Combine(ui.Folder, ProjectTemplate.MainScenePath));
             foreach (System.Text.RegularExpressions.Match script in System.Text.RegularExpressions.Regex.Matches(scene, "\"type\": \"Paper\\.(\\w+)\""))
                 Check(File.ReadAllText(Path.Combine(ui.Folder, "Game", script.Groups[1].Value + ".cs")).Contains($"public sealed class {script.Groups[1].Value} : Script"), $"{id}'s scene has the script {script.Groups[1].Value}, which stands in the file called so");
-            // A scene may have what others have in them.
-            var named = string.Concat(ui.Files.Where(p => p.StartsWith("scenes/") && p.EndsWith(".json")).Select(p => File.ReadAllText(Path.Combine(ui.Folder, p))));
-            Check(!scene.Contains("res://") && !named.Contains("{{") && ui.Files.Where(p => p.StartsWith("Assets/") && p.EndsWith(".uid"))
+            // A scene may have what others have in them, and materials what they are made of. What is for people is named by nothing.
+            var named = string.Concat(ui.Files.Where(p => Path.GetExtension(p) is ".json" or ".mat3d" or ".mtlx").Select(p => File.ReadAllText(Path.Combine(ui.Folder, p))));
+            Check(!scene.Contains("res://") && !named.Contains("{{") && ui.Files.Where(p => p.StartsWith("Assets/") && p.EndsWith(".uid") && !p.EndsWith(".md.uid") && !p.EndsWith(".txt.uid"))
                   .All(p => named.Contains(File.ReadAllText(Path.Combine(ui.Folder, p)).Trim())), $"{id}'s scene names its assets by their ids");
         }
         var sample = ProjectTemplate.Plan(catalog, folder + " cards", "Pairs", "cards");

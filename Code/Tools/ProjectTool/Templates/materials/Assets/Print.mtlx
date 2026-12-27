@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="colour" type="color3" value="0.98, 0.76, 0.13" uiname="Colour"/>
+    <input name="ink" type="color3" value="0.72, 0.1, 0.2" uiname="Ink"/>
+    <input name="dots_around" type="vector2" value="26, 26" uiname="Dots" uisoftmin="2" uisoftmax="80"/>
+    <input name="size" type="float" value="0.62" uiname="Size of a dot" uimin="0" uimax="1"/>
+    <texcoord name="place" type="vector2"/>
+    <tiledcircles name="dots" type="float">
+      <input name="texcoord" type="vector2" nodename="place"/>
+      <input name="uvtiling" type="vector2" interfacename="dots_around"/>
+      <input name="size" type="float" interfacename="size"/>
+      <input name="staggered" type="boolean" value="true"/>
+    </tiledcircles>
+    <dot name="plain" type="color3">
+      <input name="in" type="color3" interfacename="colour"/>
+    </dot>
+    <mix name="printed" type="color3">
+      <input name="bg" type="color3" interfacename="colour"/>
+      <input name="fg" type="color3" interfacename="ink"/>
+      <input name="mix" type="float" nodename="dots"/>
+    </mix>
+    <output name="light" type="color3" nodename="plain"/>
+    <output name="dark" type="color3" nodename="printed"/>
+  </nodegraph>
+  <toon_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="made" output="light"/>
+    <input name="shade_color" type="color3" nodegraph="made" output="dark"/>
+    <input name="outline" type="string" value="world"/>
+    <input name="outline_width" type="float" value="0.007"/>
+    <input name="outline_color" type="color3" value="0.03, 0.02, 0.05"/>
+  </toon_surface>
+  <surfacematerial name="Print" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

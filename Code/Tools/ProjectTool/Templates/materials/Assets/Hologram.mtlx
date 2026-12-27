@@ -1,0 +1,88 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="colour" type="color3" value="0.05, 0.75, 1" uiname="Colour"/>
+    <input name="lines" type="float" value="70" uiname="Lines in a metre" uisoftmin="5" uisoftmax="200"/>
+    <input name="speed" type="float" value="0.4" uiname="Speed" uisoftmin="0" uisoftmax="3"/>
+    <position name="where" type="vector3"/>
+    <extract name="height" type="float">
+      <input name="in" type="vector3" nodename="where"/>
+      <input name="index" type="integer" value="1"/>
+    </extract>
+    <multiply name="in_lines" type="float">
+      <input name="in1" type="float" nodename="height"/>
+      <input name="in2" type="float" interfacename="lines"/>
+    </multiply>
+    <time name="seconds" type="float">
+      <input name="speed" type="float" interfacename="speed"/>
+    </time>
+    <multiply name="moved" type="float">
+      <input name="in1" type="float" nodename="seconds"/>
+      <input name="in2" type="float" value="6"/>
+    </multiply>
+    <subtract name="climbing" type="float">
+      <input name="in1" type="float" nodename="in_lines"/>
+      <input name="in2" type="float" nodename="moved"/>
+    </subtract>
+    <trianglewave name="line" type="float">
+      <input name="in" type="float" nodename="climbing"/>
+    </trianglewave>
+    <facingratio name="edge" type="float" doc="Brightest where one looks along it.">
+      <input name="invert" type="boolean" value="true"/>
+    </facingratio>
+    <power name="rim" type="float">
+      <input name="in1" type="float" nodename="edge"/>
+      <input name="in2" type="float" value="2.5"/>
+    </power>
+    <subtract name="sweep_place" type="float">
+      <input name="in1" type="float" nodename="height"/>
+      <input name="in2" type="float" nodename="seconds"/>
+    </subtract>
+    <fract name="sweep" type="float">
+      <input name="in" type="float" nodename="sweep_place"/>
+    </fract>
+    <power name="flash" type="float" doc="A bright band that goes up.">
+      <input name="in1" type="float" nodename="sweep"/>
+      <input name="in2" type="float" value="14"/>
+    </power>
+    <add name="rim_and_flash" type="float">
+      <input name="in1" type="float" nodename="rim"/>
+      <input name="in2" type="float" nodename="flash"/>
+    </add>
+    <add name="brighter" type="float">
+      <input name="in1" type="float" nodename="rim"/>
+      <input name="in2" type="float" value="0.8"/>
+    </add>
+    <multiply name="light" type="color3">
+      <input name="in1" type="color3" interfacename="colour"/>
+      <input name="in2" type="float" nodename="brighter"/>
+    </multiply>
+    <remap name="striped" type="float">
+      <input name="in" type="float" nodename="line"/>
+      <input name="inlow" type="float" value="0"/>
+      <input name="inhigh" type="float" value="0.5"/>
+      <input name="outlow" type="float" value="0.35"/>
+      <input name="outhigh" type="float" value="1"/>
+    </remap>
+    <add name="seen" type="float">
+      <input name="in1" type="float" nodename="rim_and_flash"/>
+      <input name="in2" type="float" value="0.12"/>
+    </add>
+    <multiply name="opacity" type="float">
+      <input name="in1" type="float" nodename="seen"/>
+      <input name="in2" type="float" nodename="striped"/>
+    </multiply>
+    <clamp name="opacity_kept" type="float">
+      <input name="in" type="float" nodename="opacity"/>
+    </clamp>
+    <output name="light" type="color3" nodename="light"/>
+    <output name="opacity" type="float" nodename="opacity_kept"/>
+  </nodegraph>
+  <surface_unlit name="surface" type="surfaceshader">
+    <input name="emission_color" type="color3" nodegraph="made" output="light"/>
+    <input name="opacity" type="float" nodegraph="made" output="opacity"/>
+  </surface_unlit>
+  <surfacematerial name="Hologram" type="material" fluxion_transparency="alpha">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

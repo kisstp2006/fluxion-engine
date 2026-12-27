@@ -1,0 +1,1 @@
+{ "shading": "openpbr", "albedo_color": [0.035, 0.2, 0.085], "roughness": 0.16, "openpbr": { "subsurface_weight": 0.8, "subsurface_color": [0.05, 0.3, 0.12], "subsurface_radius": 0.03, "subsurface_radius_scale": [0.4, 1, 0.5] } }

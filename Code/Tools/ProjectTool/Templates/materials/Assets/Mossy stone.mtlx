@@ -1,0 +1,100 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="stone" type="color3" value="0.24, 0.23, 0.215" uiname="Stone"/>
+    <input name="moss" type="color3" value="0.065, 0.135, 0.018" uiname="Moss"/>
+    <input name="how_much" type="float" value="0.45" uiname="Moss" uimin="0" uimax="1" uistep="0.01" doc="How far down it goes."/>
+    <position name="where" type="vector3"/>
+    <normal name="way" type="vector3"/>
+    <extract name="upward" type="float">
+      <input name="in" type="vector3" nodename="way"/>
+      <input name="index" type="integer" value="1"/>
+    </extract>
+    <multiply name="finer" type="vector3">
+      <input name="in1" type="vector3" nodename="where"/>
+      <input name="in2" type="float" value="5"/>
+    </multiply>
+    <fractal3d name="lumps" type="float">
+      <input name="octaves" type="integer" value="6"/>
+      <input name="position" type="vector3" nodename="finer"/>
+    </fractal3d>
+    <multiply name="torn" type="float">
+      <input name="in1" type="float" nodename="lumps"/>
+      <input name="in2" type="float" value="0.75"/>
+    </multiply>
+    <add name="upward_and_torn" type="float" doc="Moss grows where water stays: on what faces up.">
+      <input name="in1" type="float" nodename="upward"/>
+      <input name="in2" type="float" nodename="torn"/>
+    </add>
+    <add name="covered_more" type="float">
+      <input name="in1" type="float" nodename="upward_and_torn"/>
+      <input name="in2" type="float" interfacename="how_much"/>
+    </add>
+    <smoothstep name="covered" type="float">
+      <input name="in" type="float" nodename="covered_more"/>
+      <input name="low" type="float" value="0.55"/>
+      <input name="high" type="float" value="0.8"/>
+    </smoothstep>
+    <multiply name="fine" type="vector3">
+      <input name="in1" type="vector3" nodename="where"/>
+      <input name="in2" type="float" value="55"/>
+    </multiply>
+    <fractal3d name="tufts" type="float">
+      <input name="octaves" type="integer" value="4"/>
+      <input name="position" type="vector3" nodename="fine"/>
+    </fractal3d>
+    <remap name="light_and_dark" type="float">
+      <input name="in" type="float" nodename="tufts"/>
+      <input name="inlow" type="float" value="-0.6"/>
+      <input name="inhigh" type="float" value="0.6"/>
+      <input name="outlow" type="float" value="0.35"/>
+      <input name="outhigh" type="float" value="1.7"/>
+    </remap>
+    <multiply name="tufted" type="color3">
+      <input name="in1" type="color3" interfacename="moss"/>
+      <input name="in2" type="float" nodename="light_and_dark"/>
+    </multiply>
+    <remap name="stained" type="float">
+      <input name="in" type="float" nodename="lumps"/>
+      <input name="inlow" type="float" value="-0.7"/>
+      <input name="inhigh" type="float" value="0.7"/>
+      <input name="outlow" type="float" value="0.55"/>
+      <input name="outhigh" type="float" value="1.45"/>
+    </remap>
+    <multiply name="stony" type="color3">
+      <input name="in1" type="color3" interfacename="stone"/>
+      <input name="in2" type="float" nodename="stained"/>
+    </multiply>
+    <mix name="both" type="color3">
+      <input name="bg" type="color3" nodename="stony"/>
+      <input name="fg" type="color3" nodename="tufted"/>
+      <input name="mix" type="float" nodename="covered"/>
+    </mix>
+    <multiply name="tuft_height" type="float">
+      <input name="in1" type="float" nodename="tufts"/>
+      <input name="in2" type="float" nodename="covered"/>
+    </multiply>
+    <add name="with_tufts" type="float">
+      <input name="in1" type="float" nodename="lumps"/>
+      <input name="in2" type="float" nodename="tuft_height"/>
+    </add>
+    <add name="high" type="float">
+      <input name="in1" type="float" nodename="with_tufts"/>
+      <input name="in2" type="float" nodename="covered"/>
+    </add>
+    <bump name="relief" type="vector3">
+      <input name="height" type="float" nodename="high"/>
+      <input name="scale" type="float" value="0.012"/>
+    </bump>
+    <output name="colour" type="color3" nodename="both"/>
+    <output name="normal" type="vector3" nodename="relief"/>
+  </nodegraph>
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="made" output="colour"/>
+    <input name="specular_roughness" type="float" value="0.9"/>
+    <input name="geometry_normal" type="vector3" nodegraph="made" output="normal"/>
+  </open_pbr_surface>
+  <surfacematerial name="Stone" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

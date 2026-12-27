@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+// SPDX-License-Identifier: Apache-2.0
+// The Brick texture of Blender's renderer Cycles (kernel/svm/brick.h). Changed: written in Fluxion's shader language, as two nodes, of
+// which one gives a number of each brick and the other where the mortar is; every second row is moved.
+
+float brick_noise(int number) {
+    uint once = uint(number + 1013) & 2147483647u;
+    once = (once >> 13u) ^ once;
+    uint twice = (once * (once * once * 60493u + 19990303u) + 1376312589u) & 2147483647u;
+    return 0.5 * (float(twice) / 1073741824.0);
+}
+
+// How far every second row is moved, in bricks.
+float moved_by(float row, float width, float offset) {
+    return mod(row, 2.0) < 0.5 ? width * offset : 0.0;
+}
+
+// A number of its own for each brick, nought to one: how it differs from the others. Blender's Brick texture.
+[[node("brick_tint"), name("Bricks: which one"), group("shape"), icon("GridSquares"), also("wall", "tiles", "blender"), picture]]
+float brick_tint([[name("Width"), value(0.25), usual(0.05, 1), unit("m")]] float width,
+    [[name("Height"), value(0.08), usual(0.02, 0.5), unit("m")]] float height,
+    // How far every second row is moved, in bricks.
+    [[name("Offset"), value(0.5), range(0, 1)]] float offset,
+    [[input("texcoord"), name("Place"), given(place)]] vec2 at) {
+    float row = floor(at.y / height);
+    float number = floor((at.x + moved_by(row, width, offset)) / width);
+    return clamp(brick_noise((int(row) * 65536) + int(mod(number, 65536.0))), 0.0, 1.0);
+}
+
+// One where the mortar is between the bricks, nought on them. Blender's Brick texture.
+[[node("brick_mortar"), name("Bricks: the mortar"), group("shape"), icon("GridSquares"), also("wall", "tiles", "blender"), picture]]
+float brick_mortar([[name("Width"), value(0.25), usual(0.05, 1), unit("m")]] float width,
+    [[name("Height"), value(0.08), usual(0.02, 0.5), unit("m")]] float height,
+    // How wide the mortar is, from the brick's edge.
+    [[name("Mortar"), value(0.008), usual(0, 0.05), unit("m")]] float mortar,
+    // How softly the bricks end.
+    [[name("Smoothness"), value(0.4), range(0, 1)]] float smoothness,
+    // How far every second row is moved, in bricks.
+    [[name("Offset"), value(0.5), range(0, 1)]] float offset,
+    [[input("texcoord"), name("Place"), given(place)]] vec2 at) {
+    float row = floor(at.y / height);
+    float across = at.x + moved_by(row, width, offset);
+    vec2 inside = vec2(across - width * floor(across / width), at.y - height * row);
+    float edge = min(min(inside.x, inside.y), min(width - inside.x, height - inside.y));
+    float into = clamp((1.0 - edge / max(mortar, 0.00001)) / max(smoothness, 0.00001), 0.0, 1.0);
+    return into * into * (3.0 - 2.0 * into);
+}

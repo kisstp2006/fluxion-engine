@@ -1,0 +1,1 @@
+{ "shading": "openpbr", "albedo_color": [0.9, 0.18, 0.3], "roughness": 0.08, "openpbr": { "subsurface_weight": 0.7, "subsurface_color": [0.95, 0.25, 0.35], "subsurface_radius": 0.05, "coat_weight": 1, "coat_roughness": 0.03 }, "shader": "{{Asset:Assets/Jelly.shader3d}}" }

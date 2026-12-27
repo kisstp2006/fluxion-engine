@@ -7,27 +7,33 @@ using Fluxion.Platform;
 using Fluxion.Plugins.UI;
 using Fluxion.Samples.Tests;
 
-// The memory game is made from its template and played to its end: with the mouse, the keys and a gamepad, each alone. A folder as
-// the first argument gets pictures of it; without one nothing is drawn, which is quicker.
+// The memory game is made from its template and played to its end: with the mouse, the keys and a gamepad, each alone. The gallery of
+// materials is gone through. A folder as the first argument gets pictures of them; without one nothing is drawn, which is quicker.
 var pictures = args is [var into, ..] ? Directory.CreateDirectory(into).FullName : null;
 var work = Directory.CreateTempSubdirectory("fluxion-samples-");
 try
 {
-    var plan = ProjectTemplate.Plan(new ProjectCatalog(ProjectCatalog.FindEngine()), Path.Combine(work.FullName, "Cards"), "Pairs", "cards", projectName: "Cards");
-    plan.Create();
-    var options = new GameApplicationOptions
-    {
-        Backend = Backend.None, ProjectRoot = plan.Folder, UserRoot = Path.Combine(work.FullName, "user"),
-        GraphicsBackend = pictures is null ? Fluxion.Rhi.Backend.None : Fluxion.Rhi.Backend.Auto,
-        CapturePath = pictures is null ? null : Path.Combine(work.FullName, "last.png"), FixedFrameSeconds = 1f / 60, ShowConsole = false,
-    };
+    var options = Made("Cards", "cards");
     Play(options);
     using var later = new PlayedGame(options);
     later.Start();
     Check.True(later.State!.World.FindScript<Board>()!.Best.Entity.UiText() == "Best: 8", "the best is known when the game is started again");
+    GalleryTour.Run(Made("Gallery", "materials"), pictures);
 }
 finally { work.Delete(recursive: true); }
 Console.WriteLine($"Passed {Check.Count} checks.");
+
+GameApplicationOptions Made(string name, string starter)
+{
+    var plan = ProjectTemplate.Plan(new ProjectCatalog(ProjectCatalog.FindEngine()), Path.Combine(work.FullName, name), name, starter, projectName: name);
+    plan.Create();
+    return new()
+    {
+        Backend = Backend.None, ProjectRoot = plan.Folder, UserRoot = Path.Combine(work.FullName, "user " + name),
+        GraphicsBackend = pictures is null ? Fluxion.Rhi.Backend.None : Fluxion.Rhi.Backend.Auto,
+        CapturePath = pictures is null ? null : Path.Combine(work.FullName, "last.png"), FixedFrameSeconds = 1f / 60, ShowConsole = false,
+    };
+}
 
 void Play(GameApplicationOptions options)
 {

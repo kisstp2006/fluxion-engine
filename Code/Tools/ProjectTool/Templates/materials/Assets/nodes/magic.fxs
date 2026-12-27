@@ -1,0 +1,32 @@
+// SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+// SPDX-License-Identifier: Apache-2.0
+// The Magic texture of Blender's renderer Cycles (kernel/svm/magic.h). Changed: written in Fluxion's shader language, as a node.
+
+// Colours that run into each other, as oil on water has them. Blender's Magic texture.
+[[node("magic"), name("Magic"), group("noise"), icon("Waves"), also("swirl", "psychedelic", "blender"), picture]]
+[[colour]] vec3 magic(// How often the colours are folded: more has them run finer.
+    [[name("Depth"), value(2), range(0, 10)]] int depth,
+    // How far they are drawn out of their place.
+    [[name("Distortion"), value(1), usual(0, 5)]] float distortion,
+    // How many of them there are in a metre.
+    [[name("Scale"), value(1), usual(0.1, 5)]] float scale,
+    [[engine, given(position)]] vec3 where) {
+    float turn = 6.2831853;
+    // Sines come round again: kept small, their numbers stay exact.
+    vec3 p = vec3(mod(where.x * scale, turn), mod(where.y * scale, turn), mod(where.z * scale, turn));
+    float x = sin((p.x + p.y + p.z) * 5.0);
+    float y = cos((-p.x + p.y - p.z) * 5.0);
+    float z = -cos((-p.x - p.y + p.z) * 5.0);
+    if (depth > 0) { x *= distortion; y *= distortion; z *= distortion; y = -cos(x - y + z) * distortion; }
+    if (depth > 1) { x = cos(x - y - z) * distortion; }
+    if (depth > 2) { z = sin(-x - y - z) * distortion; }
+    if (depth > 3) { x = -cos(-x + y - z) * distortion; }
+    if (depth > 4) { y = -sin(-x + y + z) * distortion; }
+    if (depth > 5) { y = -cos(-x + y + z) * distortion; }
+    if (depth > 6) { x = cos(x + y + z) * distortion; }
+    if (depth > 7) { z = sin(x + y - z) * distortion; }
+    if (depth > 8) { x = -cos(-x - y + z) * distortion; }
+    if (depth > 9) { y = -sin(x - y + z) * distortion; }
+    if (distortion != 0.0) { x /= 2.0 * distortion; y /= 2.0 * distortion; z /= 2.0 * distortion; }
+    return vec3(0.5 - x, 0.5 - y, 0.5 - z);
+}

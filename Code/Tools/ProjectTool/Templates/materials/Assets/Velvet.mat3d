@@ -1,0 +1,1 @@
+{ "shading": "openpbr", "albedo_color": [0.022, 0.006, 0.06], "roughness": 1, "openpbr": { "specular_weight": 0.15, "fuzz_weight": 1, "fuzz_color": [0.62, 0.42, 1], "fuzz_roughness": 0.22 } }

@@ -1,0 +1,1 @@
+{ "shading": "openpbr", "albedo_color": [0.42, 0.012, 0.018], "metallic": 0.55, "roughness": 0.38, "openpbr": { "coat_weight": 1, "coat_roughness": 0.02 } }

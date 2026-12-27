@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="uneven" type="float" value="0.0016" uiname="Uneven" uisoftmin="0" uisoftmax="0.02" doc="How deep its waves are, in metres: old glass has some, new glass has none."/>
+    <position name="where" type="vector3"/>
+    <multiply name="finer" type="vector3">
+      <input name="in1" type="vector3" nodename="where"/>
+      <input name="in2" type="float" value="7"/>
+    </multiply>
+    <noise3d name="waves" type="float">
+      <input name="position" type="vector3" nodename="finer"/>
+    </noise3d>
+    <bump name="relief" type="vector3">
+      <input name="height" type="float" nodename="waves"/>
+      <input name="scale" type="float" interfacename="uneven"/>
+    </bump>
+    <output name="normal" type="vector3" nodename="relief"/>
+  </nodegraph>
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" value="1, 1, 1"/>
+    <input name="specular_roughness" type="float" value="0.02"/>
+    <input name="specular_ior" type="float" value="1.5"/>
+    <input name="transmission_weight" type="float" value="1"/>
+    <input name="transmission_color" type="color3" value="0.86, 0.97, 0.93"/>
+    <input name="geometry_normal" type="vector3" nodegraph="made" output="normal"/>
+  </open_pbr_surface>
+  <surfacematerial name="Glass" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

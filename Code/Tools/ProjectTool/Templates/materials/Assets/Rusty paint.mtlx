@@ -1,0 +1,99 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="colour" type="color3" value="0.03, 0.21, 0.27" uiname="Paint"/>
+    <input name="rust" type="color3" value="0.29, 0.085, 0.022" uiname="Rust"/>
+    <input name="bare" type="color3" value="0.45, 0.43, 0.41" uiname="Bare metal"/>
+    <input name="worn" type="float" value="0.36" uiname="Worn off" uimin="0" uimax="1" uistep="0.01" doc="How much of the paint has gone."/>
+    <position name="where" type="vector3"/>
+    <multiply name="finer" type="vector3">
+      <input name="in1" type="vector3" nodename="where"/>
+      <input name="in2" type="float" value="3.4"/>
+    </multiply>
+    <fractal3d name="spots" type="float">
+      <input name="octaves" type="integer" value="6"/>
+      <input name="position" type="vector3" nodename="finer"/>
+    </fractal3d>
+    <add name="more_or_less" type="float">
+      <input name="in1" type="float" nodename="spots"/>
+      <input name="in2" type="float" interfacename="worn"/>
+    </add>
+    <smoothstep name="gone" type="float" doc="One where the paint has gone.">
+      <input name="in" type="float" nodename="more_or_less"/>
+      <input name="low" type="float" value="0.42"/>
+      <input name="high" type="float" value="0.45"/>
+    </smoothstep>
+    <smoothstep name="eaten" type="float" doc="One where the metal has rusted.">
+      <input name="in" type="float" nodename="more_or_less"/>
+      <input name="low" type="float" value="0.44"/>
+      <input name="high" type="float" value="0.62"/>
+    </smoothstep>
+    <multiply name="fine" type="vector3">
+      <input name="in1" type="vector3" nodename="where"/>
+      <input name="in2" type="float" value="28"/>
+    </multiply>
+    <fractal3d name="grain" type="float">
+      <input name="octaves" type="integer" value="4"/>
+      <input name="position" type="vector3" nodename="fine"/>
+    </fractal3d>
+    <remap name="uneven" type="float">
+      <input name="in" type="float" nodename="grain"/>
+      <input name="inlow" type="float" value="-0.6"/>
+      <input name="inhigh" type="float" value="0.6"/>
+      <input name="outlow" type="float" value="0.45"/>
+      <input name="outhigh" type="float" value="1.4"/>
+    </remap>
+    <multiply name="rusty" type="color3">
+      <input name="in1" type="color3" interfacename="rust"/>
+      <input name="in2" type="float" nodename="uneven"/>
+    </multiply>
+    <mix name="below" type="color3">
+      <input name="bg" type="color3" interfacename="bare"/>
+      <input name="fg" type="color3" nodename="rusty"/>
+      <input name="mix" type="float" nodename="eaten"/>
+    </mix>
+    <mix name="both" type="color3">
+      <input name="bg" type="color3" interfacename="colour"/>
+      <input name="fg" type="color3" nodename="below"/>
+      <input name="mix" type="float" nodename="gone"/>
+    </mix>
+    <subtract name="shiny" type="float">
+      <input name="in1" type="float" nodename="gone"/>
+      <input name="in2" type="float" nodename="eaten"/>
+    </subtract>
+    <mix name="roughness" type="float">
+      <input name="bg" type="float" value="0.28"/>
+      <input name="fg" type="float" value="0.86"/>
+      <input name="mix" type="float" nodename="eaten"/>
+    </mix>
+    <multiply name="rough_rust" type="float">
+      <input name="in1" type="float" nodename="grain"/>
+      <input name="in2" type="float" nodename="eaten"/>
+    </multiply>
+    <multiply name="rust_height" type="float">
+      <input name="in1" type="float" nodename="rough_rust"/>
+      <input name="in2" type="float" value="0.5"/>
+    </multiply>
+    <subtract name="high" type="float" doc="The paint is a layer that ends in an edge.">
+      <input name="in1" type="float" nodename="rust_height"/>
+      <input name="in2" type="float" nodename="gone"/>
+    </subtract>
+    <bump name="relief" type="vector3">
+      <input name="height" type="float" nodename="high"/>
+      <input name="scale" type="float" value="0.0035"/>
+    </bump>
+    <output name="colour" type="color3" nodename="both"/>
+    <output name="metal" type="float" nodename="shiny"/>
+    <output name="roughness" type="float" nodename="roughness"/>
+    <output name="normal" type="vector3" nodename="relief"/>
+  </nodegraph>
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="made" output="colour"/>
+    <input name="base_metalness" type="float" nodegraph="made" output="metal"/>
+    <input name="specular_roughness" type="float" nodegraph="made" output="roughness"/>
+    <input name="geometry_normal" type="vector3" nodegraph="made" output="normal"/>
+  </open_pbr_surface>
+  <surfacematerial name="Painted" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

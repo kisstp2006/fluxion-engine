@@ -1,0 +1,1 @@
+{ "albedo_color": [0.16, 0.2, 0.26], "metallic": 0.8, "roughness": 0.4, "transparency": "scissor", "alpha_scissor_threshold": 0.5, "cull": "disabled", "shader": "{{Asset:Assets/Dissolving.shader3d}}" }

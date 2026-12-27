@@ -1,0 +1,32 @@
+// SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+// SPDX-License-Identifier: Apache-2.0
+// The Wave texture of Blender's renderer Cycles (kernel/svm/wave.h). Changed: written in Fluxion's shader language, as a node; what
+// pushes the waves about is an input, so that any noise can.
+
+// Stripes, or rings round an axis, pushed about by a noise: marble and wood. Blender's Wave texture.
+[[node("wave"), name("Wave"), group("noise"), icon("Waves"), also("marble", "wood", "stripes", "rings", "blender"), picture]]
+float wave(// Stripes across the way, or rings round it.
+    [[name("Kind"), choice("stripes", "rings"), value(0)]] int kind,
+    // How soft their edges are: as a sine, or rising slowly and falling at once.
+    [[name("Profile"), choice("sine", "saw"), value(0)]] int profile,
+    // Which way the stripes follow each other, or the axis the rings go round.
+    [[name("Way"), value(1, 0, 0)]] vec3 way,
+    // How many there are: one has three in a metre.
+    [[name("Scale"), value(1), usual(0.1, 10)]] float scale,
+    // How far the noise pushes them.
+    [[name("Distortion"), value(0), usual(0, 20)]] float distortion,
+    // What pushes them, about minus one to one.
+    [[name("Pushed by"), value(0)]] float pushed_by,
+    // How far they have moved on.
+    [[name("Phase"), value(0), usual(0, 6.28)]] float phase,
+    [[input("position"), name("Position"), given(position)]] vec3 where) {
+    vec3 along = normalize(way);
+    float far = dot(where, along);
+    float number = kind == 0 ? far : length(where - along * far);
+    number = number * scale * 20.0 + phase + distortion * pushed_by;
+    float wave = 0.5 + 0.5 * sin(number - 1.5707963);
+    if (profile == 1) {
+        wave = fract(number / 6.2831853);
+    }
+    return wave;
+}

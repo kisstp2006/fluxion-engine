@@ -1,0 +1,61 @@
+// SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+// SPDX-License-Identifier: Apache-2.0
+// The Voronoi texture's distance to the edge of Blender's renderer Cycles (kernel/svm/voronoi.h, util/hash.h). Changed: written in
+// Fluxion's shader language, as a node; its whole numbers have no sign.
+
+// Where a cell's point is in it, each part nought to one.
+vec3 point_of(ivec3 cell) {
+    uint x = uint(cell.x) * 1664525u + 1013904223u;
+    uint y = uint(cell.y) * 1664525u + 1013904223u;
+    uint z = uint(cell.z) * 1664525u + 1013904223u;
+    x += y * z;
+    y += z * x;
+    z += x * y;
+    x = x ^ (x >> 16u);
+    y = y ^ (y >> 16u);
+    z = z ^ (z >> 16u);
+    x += y * z;
+    y += z * x;
+    z += x * y;
+    return vec3(float(x & 2147483647u), float(y & 2147483647u), float(z & 2147483647u)) / 2147483647.0;
+}
+
+// How far it is to the nearest border between cells: nought along cracks in dry mud, glaze or cooling lava. Blender's Voronoi texture, its distance to the edge.
+[[node("cracks"), name("Cracks"), group("noise"), icon("Venn"), also("voronoi", "cells", "mud", "glaze", "blender"), picture]]
+float cracks(// How unlike each other the cells are: nought makes them dice.
+    [[name("Randomness"), value(1), range(0, 1)]] float randomness,
+    // How many cells there are in a metre.
+    [[name("Scale"), value(5), usual(1, 30)]] float scale,
+    [[input("position"), name("Position"), given(position)]] vec3 where) {
+    vec3 place = where * scale;
+    vec3 floored = floor(place);
+    ivec3 cell = ivec3(floored);
+    vec3 at = place - floored;
+    vec3 to_nearest = vec3(0.0);
+    float nearest = 1000.0;
+    for (int z = -1; z <= 1; z += 1) {
+        for (int y = -1; y <= 1; y += 1) {
+            for (int x = -1; x <= 1; x += 1) {
+                vec3 to_point = vec3(float(x), float(y), float(z)) + point_of(cell + ivec3(x, y, z)) * randomness - at;
+                float far = dot(to_point, to_point);
+                if (far < nearest) {
+                    nearest = far;
+                    to_nearest = to_point;
+                }
+            }
+        }
+    }
+    float edge = 1000.0;
+    for (int z = -1; z <= 1; z += 1) {
+        for (int y = -1; y <= 1; y += 1) {
+            for (int x = -1; x <= 1; x += 1) {
+                vec3 to_point = vec3(float(x), float(y), float(z)) + point_of(cell + ivec3(x, y, z)) * randomness - at;
+                vec3 between = to_point - to_nearest;
+                if (dot(between, between) > 0.0001) {
+                    edge = min(edge, dot((to_nearest + to_point) * 0.5, normalize(between)));
+                }
+            }
+        }
+    }
+    return edge;
+}

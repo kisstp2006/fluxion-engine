@@ -1,0 +1,1 @@
+{ "shading": "openpbr", "albedo_color": [0.3, 0.29, 0.28], "metallic": 1, "roughness": 0.2, "openpbr": { "thin_film_weight": 1, "thin_film_thickness": 0.7, "thin_film_ior": 1.4, "coat_weight": 0.4, "coat_roughness": 0.03 } }

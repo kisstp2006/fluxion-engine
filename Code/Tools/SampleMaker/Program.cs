@@ -13,6 +13,7 @@ Write(Path.Combine(cards, "Cards.png"), CardPictures.Sheet());
 Write(Path.Combine(templates, "cards", "template.png"), CardPictures.Preview());
 foreach (var (name, sound) in CardSounds.All()) Write(Path.Combine(cards, name + ".wav"), sound.ToWav());
 foreach (var (name, sound) in RoomSounds.All()) Write(Path.Combine(templates, "room", "Assets", "Sounds", name + ".wav"), sound.ToWav());
+Write(Path.Combine(templates, "materials", "Assets", "Form.glb"), GalleryForm.Make());
 return 0;
 
 static void Write(string file, byte[] bytes)
