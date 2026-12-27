@@ -96,6 +96,10 @@ internal static partial class Program
         application.Console.Execute("quit");
         Check(!application.RunFrame(), "quit ends the game");
 
+        Check(application.Player == 1, "a game is for one player, unless it is started for another");
+        using (var second = new GameApplication(GameApplicationOptions.FromArguments(["--player", "0", "--player", "2", "--player", "many"], new GameApplicationOptions { Backend = Backend.None, UserRoot = TestUserFolder })))
+            Check(second.Player == 2, "by a number from one on");
+
         using var held = new GameApplication(GameApplicationOptions.FromArguments(["--held"], new GameApplicationOptions { Backend = Backend.None, UserRoot = TestUserFolder }));
         var turns = 0;
         held.HeldChanged += () => turns++;

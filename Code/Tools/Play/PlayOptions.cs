@@ -23,6 +23,12 @@ public sealed class PlayOptions
     /// <summary>It stands still once its first frame is drawn, until it is told <c>game.pause off</c>.</summary>
     public bool StartsHeld { get; init; }
 
+    /// <summary>Which player it is for, where several games are played at once: <c>GameApplication.Player</c>.</summary>
+    public int Player { get; init; } = 1;
+
+    /// <summary>The folder for what the game saves (<c>user://</c>), so that two at once do not write the same files; null for the game's own.</summary>
+    public string? UserFolder { get; init; }
+
     /// <summary>The graphics card, by its LUID, of who shows the game's picture itself (<see cref="LiveGame.ShowInAsync"/>): the game draws on that one, and
     /// its window does not come up unless it is told to, or gets no pictures within a few seconds. Null has it in its own window.</summary>
     public ulong? ShownOnCard { get; init; }
@@ -37,7 +43,7 @@ public sealed class PlayOptions
     /// <summary>Whether the game is built first; without it the last build is played.</summary>
     public bool Build { get; init; } = true;
 
-    /// <summary>Further arguments of the game: <c>--size 1280x720</c>, <c>--user FOLDER</c>.</summary>
+    /// <summary>Further arguments of the game: <c>--size 1280x720</c>, <c>--headless</c>.</summary>
     public IReadOnlyList<string> Arguments { get; init; } = [];
 
     /// <summary>Set for the build and for the game over what this program has.</summary>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Fluxion.Plugins.Scripting;
 
@@ -196,6 +197,8 @@ public sealed class PlaySession : IPlayedGame
         if (_options.OverlayFolder is { } overlay) arguments.AddRange(["--overlay", Path.GetFullPath(overlay)]);
         if (_options.At is { } at) arguments.AddRange(["--at", at]);
         if (_options.StartsHeld) arguments.Add("--held");
+        if (_options.Player > 1) arguments.AddRange(["--player", _options.Player.ToString(CultureInfo.InvariantCulture)]);
+        if (_options.UserFolder is { } user) arguments.AddRange(["--user", Path.GetFullPath(user)]);
         arguments.AddRange(_options.Arguments);
         var start = File.Exists(program) ? Program(program, arguments) : Program("dotnet", [library, .. arguments]);
         LetInto(start, library);
@@ -237,7 +240,7 @@ public sealed class PlaySession : IPlayedGame
         const string Hooks = "DOTNET_STARTUP_HOOKS", Joins = "Fluxion.PlayJoin";
         if (!File.Exists(Path.Combine(Path.GetDirectoryName(library)!, Joins + ".dll"))) return;
         start.Environment[LiveWire.Variable] = Live.Pipe;
-        if (_options.ShownOnCard is { } card) start.Environment[LiveWire.CardVariable] = card.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (_options.ShownOnCard is { } card) start.Environment[LiveWire.CardVariable] = card.ToString(CultureInfo.InvariantCulture);
         start.Environment[Hooks] = start.Environment.TryGetValue(Hooks, out var others) && !string.IsNullOrEmpty(others) ? others + Path.PathSeparator + Joins : Joins;
     }
 

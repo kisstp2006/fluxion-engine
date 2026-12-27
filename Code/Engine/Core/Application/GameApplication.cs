@@ -56,7 +56,7 @@ public class GameApplication : IDisposable
         (QuitOnClose, RunsMinimized) = (settings.QuitOnClose, settings.RunsMinimized);
         SceneReadyingTime = loading.SceneTime;
         MainScene = options.MainScene ?? project.MainScene;
-        StartPlace = options.StartPlace;
+        (StartPlace, Player) = (options.StartPlace, options.Player);
         var input = project.Settings<InputSettings>();
         InputActions = input.Actions;
         input.ApplyTo(Input);
@@ -103,7 +103,7 @@ public class GameApplication : IDisposable
                 {
                     var asked = new WindowOptions
                     {
-                        Title = title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
+                        Title = Player > 1 ? $"{title} ({Player})" : title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
                         Decorated = !display.Borderless, Maximized = display.Mode == WindowMode.Maximized, Visible = false,
                     };
                     if (hasWindow) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, rendering.Adapter == Fluxion.Rhi.Adapter.HighPerformance ? options.Card : 0, options.CapturePath is not null);
@@ -764,6 +764,10 @@ public class GameApplication : IDisposable
 
     /// <summary>Where a developer wants the player to begin; null as the game says. See <see cref="Fluxion.Core.Application.StartPlace"/>.</summary>
     public StartPlace? StartPlace { get; }
+
+    /// <summary>Which player this game is for, where a developer plays it several times at once to try how they play together: by it each can take another name,
+    /// colour or side. It is one in every other game. The windows of the others have the number in their titles.</summary>
+    public int Player { get; }
 
     /// <summary>One frame: the window's events into the input, then the state's world. False once the application
     /// should end.</summary>

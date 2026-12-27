@@ -84,6 +84,9 @@ public sealed class GameApplicationOptions
     public Stream? Supervisor { get; set; }
     /// <summary>Where the player is to begin instead of where the game says; null as it says.</summary>
     public StartPlace? StartPlace { get; set; }
+    /// <summary>Which of several players the game is started for, from one on, where a developer plays it more than once at the same time on one computer.
+    /// See <see cref="GameApplication.Player"/>.</summary>
+    public int Player { get; set; } = 1;
 
     /// <summary>Raised as an application is about to take its options: where a development tool changes what a game starts with, as
     /// <see cref="GameApplication.Opened"/> is where one joins it. <see cref="ProjectRoot"/> is already found. Not raised for a guest
@@ -106,7 +109,8 @@ public sealed class GameApplicationOptions
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--cache FOLDER</c> where compiled shaders and the like are kept, <c>--console on|off</c> whether it has a console
     /// window, <c>--log on|off</c> whether its log goes to a file, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
     /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's. <c>--scene PATH</c> starts in that scene, <c>--overlay FOLDER</c> lays a
-    /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, <c>--held</c> has it stand still after its first frame, and <c>--supervised</c> speaks JSON with the program that started it.
+    /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, <c>--held</c> has it stand still after its first frame,
+    /// <c>--player N</c> says which of several players it is for, and <c>--supervised</c> speaks JSON with the program that started it.
     /// Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
@@ -181,6 +185,10 @@ public sealed class GameApplicationOptions
                     break;
                 case "--at" when Application.StartPlace.TryParse(next, out var place):
                     options.StartPlace = place;
+                    at++;
+                    break;
+                case "--player" when int.TryParse(next, out var player) && player > 0:
+                    options.Player = player;
                     at++;
                     break;
                 case "--held":
