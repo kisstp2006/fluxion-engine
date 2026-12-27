@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.SceneText;
+
 namespace Fluxion.MaterialGraphs;
 
 /// <summary>Where the pictures are that a document names beside itself.</summary>
@@ -30,6 +32,19 @@ public static class DocumentPaths
         }
         return root + string.Join(Slash, parts);
     }
+
+    /// <summary>The path that an element says, with what all paths within one of those above it begin with.</summary>
+    public static string WithPrefix(MarkupElement? element, string path)
+    {
+        if (path.Length == 0) return path;
+        for (var above = element; above is not null; above = above.Parent)
+            if (above[GraphWords.Prefix] is { } prefix) return prefix + path;
+        return path;
+    }
+
+    /// <summary>How a path is written where all begin with <paramref name="prefix"/>: without it, or so that it does not count.</summary>
+    internal static (string Path, string? OwnPrefix) Under(string prefix, string path) =>
+        path.Length == 0 ? ("", null) : path.StartsWith(prefix, StringComparison.Ordinal) ? (path[prefix.Length..], null) : (path, "");
 
     /// <summary>The folder a document's pictures are named from: the one its file is in.</summary>
     public static string FolderOf(string file)

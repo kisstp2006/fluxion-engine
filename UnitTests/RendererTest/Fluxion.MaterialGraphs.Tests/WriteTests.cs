@@ -199,8 +199,13 @@ static class WriteTests
         Expect.True(Tinted("", Graph2D.Target, "sprite_surface name=\"e\"").Contains("vec3(0.7353"), "the 2D world has colours as an eye sees them:\n" + Tinted("", Graph2D.Target, "sprite_surface name=\"e\""));
         Expect.True(Tinted("", GraphPass.Target, "picture_pass name=\"e\"").Contains("vec3(0.7353"), "and so has a pass over the finished picture");
         Expect.True(Tinted("", GraphPass.Target, "picture_pass name=\"e\" fluxion_at=\"before_tone\"").Contains("vec3(0.5, 0.5, 0.2)"), "but not one that is drawn while there is light");
-        var strange = Graphs.Write(Graphs.Read("<noise2d name=\"n\" type=\"float\" /><multiply name=\"m\" type=\"color3\"><input name=\"in1\" type=\"color3\" value=\"0.5, 0.5, 0.2\" colorspace=\"mine\" /><input name=\"in2\" type=\"float\" nodename=\"n\" /></multiply>" + Skin("<input name=\"base_color\" type=\"color3\" nodename=\"m\" />")));
+        var inMine = "<noise2d name=\"n\" type=\"float\" /><multiply name=\"m\" type=\"color3\"><input name=\"in1\" type=\"color3\" value=\"0.5, 0.5, 0.2\" colorspace=\"mine\" /><input name=\"in2\" type=\"float\" nodename=\"n\" /></multiply>" + Skin("<input name=\"base_color\" type=\"color3\" nodename=\"m\" />");
+        var strange = Graphs.Write(Graphs.Read(inMine));
         Expect.True(strange.Problems is [{ Fault: GraphFault.UnknownSpace, IsFault: false }], "a colour space that nobody knows is told once: " + string.Join("\n", strange.Problems));
+        var asked = new GraphEdit(Graphs.Read(inMine));
+        asked.SaySpace("mine", ColourSpaces.All[0]);
+        var said = MaterialGraph.Read(asked.Done(), Graphs.Read(inMine).Target);
+        Expect.True(Graphs.Write(said).Problems.Count == 0 && said.Text.ToString().Contains("value=\"0.5, 0.5, 0.2\" colorspace=\"srgb_texture\""), "and is another where a person says so:\n" + said.Text);
     }
 
     private static void Pictures()

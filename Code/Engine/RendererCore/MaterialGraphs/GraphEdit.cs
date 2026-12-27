@@ -377,7 +377,7 @@ public sealed partial class GraphEdit
     public void Join(string from, string? output, string node, string input)
     {
         var (source, target) = (Find(from), Find(node));
-        var about = target.Kind?.Input(input) ?? throw new ArgumentException($"{node} has no input \"{input}\"");
+        var about = target.Kind?.Input(input) ?? (target.IsEndOfFunction ? NewResult(input) : null) ?? throw new ArgumentException($"{node} has no input \"{input}\"");
         var element = ElementOf(target, about);
         LetGo(target.Home, element);
         foreach (var attribute in (string[])[GraphWords.Value, GraphWords.Asset, GraphWords.Space]) Set(element, attribute, null);
@@ -525,6 +525,17 @@ public sealed partial class GraphEdit
         Set(element, GraphWords.Space, null);
     }
 
+    /// <summary>Has all that say one colour space say another: the numbers stay as they are, and are read otherwise.</summary>
+    public void SaySpace(string before, string now)
+    {
+        var open = new Stack<MarkupElement>([_graph.Root]);
+        while (open.TryPop(out var element))
+        {
+            if (element[GraphWords.Space] == before) Set(element, GraphWords.Space, now);
+            foreach (var child in element.Children) open.Push(child);
+        }
+    }
+
     /// <summary>A colour is given as light: where a document has its colours otherwise, the element says so.</summary>
     private void SayLight(Part element, GraphType type)
     {
@@ -541,9 +552,41 @@ public sealed partial class GraphEdit
     public void GivePicture(string node, string input, string path, string? id, string? space)
     {
         Give(node, input, path);
-        var element = InputOf(Find(node), input)!.Value;
+        var thing = Find(node);
+        var element = InputOf(thing, input)!.Value;
+        SetPath(element, path, Of(thing.Element, GraphWords.Prefix) ?? PrefixIn(thing.Home));
         Set(element, GraphWords.Space, space);
         Set(element, GraphWords.Asset, id);
+    }
+
+    // ---- Paths in a document that says once what all of them begin with
+
+    private string PrefixIn(Part home) => Of(home, GraphWords.Prefix) ?? Of(Root, GraphWords.Prefix) ?? "";
+    /// <summary>The path of a node's picture, beside the document's own file.</summary>
+    private string PathIn(Thing thing, Part picture) => (Of(picture, GraphWords.Value) ?? "") is { Length: > 0 } path ? (Of(picture, GraphWords.Prefix) ?? Of(thing.Element, GraphWords.Prefix) ?? PrefixIn(thing.Home)) + path : "";
+
+    /// <summary>Writes where a picture is, beside the document's own file.</summary>
+    private void SetPath(Part element, string path, string prefix)
+    {
+        var (written, own) = DocumentPaths.Under(prefix, path);
+        Set(element, GraphWords.Prefix, own);
+        Set(element, GraphWords.Value, written);
+    }
+
+    /// <summary>What an element is in another place, where paths begin with <paramref name="prefix"/>: the same pictures are found there.</summary>
+    private static Markup Taken(MarkupElement element, string prefix)
+    {
+        var taken = Markup.Like(element);
+        Follow(element, taken);
+        return taken;
+
+        void Follow(MarkupElement old, Markup now)
+        {
+            now[GraphWords.Prefix] = null;
+            if (old[GraphWords.Type] == GraphType.Picture.Word() && old[GraphWords.Value] is { } path)
+                (now[GraphWords.Value], now[GraphWords.Prefix]) = DocumentPaths.Under(prefix, DocumentPaths.WithPrefix(old, path));
+            for (var at = 0; at < old.Children.Length; at++) Follow(old.Children[at], now.Children[at]);
+        }
     }
 
     /// <summary>Makes a node for another of its kind's types. What was typed in it is taken along; what does not fit any more is cut.</summary>

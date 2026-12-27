@@ -68,4 +68,7 @@ public sealed record WriteOptions
     /// <summary>Whether somebody changes the graph right now: each number is then given to the shader and not written into it, so that a number that is
     /// drawn compiles nothing.</summary>
     public bool IsBeingEdited { get; init; }
+    /// <summary>Whether pictures of nodes are to be kept as files and not only to be looked at: every node can have one, what can be seen through stays so, and a way in space is
+    /// its numbers.</summary>
+    public bool IsForFiles { get; init; }
 }

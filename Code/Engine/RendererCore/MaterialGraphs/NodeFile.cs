@@ -216,7 +216,7 @@ internal sealed class NodeFile
     /// <summary>What is said for a graph alone, and is no hint of a shader's own values.</summary>
     private static readonly HashSet<string> OfGraphs = new(StringComparer.Ordinal)
     {
-        "node", "types", "icon", "also", "everyday", "picture", "outputs", "passes", "end", "only_in", "writes", "beside", "fixed", "input", "value", "start", "given", "word", "engine", "sampled", "seldom", "typed", "choice", "key", "picture_key", "attribute", "anything", "ignores", "pixels", "kept", "type",
+        "node", "types", "icon", "also", "everyday", "picture", "outputs", "passes", "end", "only_in", "writes", "beside", "fixed", "input", "value", "start", "given", "word", "engine", "sampled", "seldom", "typed", "choice", "key", "picture_key", "attribute", "anything", "ignores", "pixels", "kept", "type", "ours",
     };
 
     private FieldHints HintsOf(ShaderAbout about) => ShaderHints.Of(about with { Hints = [.. about.Hints.Where(static hint => !OfGraphs.Contains(hint.Name))] },
@@ -276,7 +276,7 @@ internal sealed class NodeFile
             Inputs = inputs, Outputs = isEnd && types is [GraphType.Material] ? [] : isEnd ? [new(NodeOutput.Only, GraphType.None)] : outputs, Types = types.Length > 0 ? types : isEnd ? [GraphType.Surface] : outputs.Length > 1 ? [GraphType.Several] : [gives],
             Group = TextOf(about, "group") ?? (isEnd ? "surface" : isOwn ? "own" : "other"), Icon = TextOf(about, "icon"), AlsoCalled = TextsOf(about, "also"),
             IsEveryday = Hint(about, "everyday") is not null, HasPicture = Hint(about, "picture") is not null, IsDirection = TextsOf(about, "picture").Contains("direction"), IsEnd = isEnd, OnlyIn = [.. TextsOf(about, "only_in").Select(static ending => "." + ending)],
-            File = Name, Function = function.Name, IsOwn = isOwn, Source = this, Passes = Hint(about, "passes") is not null, Ignored = TextsOf(about, "ignores"), IsForPixels = Hint(about, "pixels") is not null, Gives = gives, Arguments = arguments, Words = [.. words],
+            File = Name, Function = function.Name, IsOwn = isOwn, Source = this, Passes = Hint(about, "passes") is not null, Ignored = TextsOf(about, "ignores"), IsForPixels = Hint(about, "pixels") is not null, IsNamedOurs = Hint(about, "ours") is not null, Gives = gives, Arguments = arguments, Words = [.. words],
             Writes = isEnd ? [.. all.Where(other => Hint(other.About, "writes") is { Arguments: [_, .. var of] } && Array.Exists(of, end => end.Text == name))
                 .Select(other => new NodeWrite(TextOf(other.About, "writes")!, other.Name, Take(other), GraphTypes.Of(other.Returns)) { Beside = TextOf(other.About, "beside") })] : [],
             Fixed = [.. about.Hints.Where(static hint => hint.Name == "fixed" && hint.Arguments.Length == 2).Select(static hint => (hint.Arguments[0].Text, hint.Arguments[1].Text))],
@@ -295,7 +295,7 @@ internal sealed class NodeFile
         var type = TextOf(about, "type") is { } said ? GraphTypes.Of(said) : WasAny(function, parameter.Name) ? GraphType.None : choices.Length > 0 ? GraphType.Text : GraphTypes.Of(parameter.Type, Hint(about, "colour") is not null);
         return new(TextOf(about, "input") ?? parameter.Name, type, HintsOf(about))
         {
-            Choices = choices, TakesAny = Hint(about, "anything") is not null, IsSeldom = Hint(about, "seldom") is not null, IsAttribute = Hint(about, "attribute") is not null, IsTyped = Hint(about, "typed") is not null,
+            Choices = choices, TakesAny = Hint(about, "anything") is not null, IsSeldom = Hint(about, "seldom") is not null, IsOurs = Hint(about, "ours") is not null, IsAttribute = Hint(about, "attribute") is not null, IsTyped = Hint(about, "typed") is not null,
             Usual = NumbersOf(Hint(about, "value"), choices) ?? [0], Start = NumbersOf(Hint(about, "start"), choices),
             Given = GivenOf(about),
             Key = TextOf(about, "key"), PictureKey = TextOf(about, "picture_key"),

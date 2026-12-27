@@ -24,6 +24,8 @@ public enum GraphFault : byte
     WrongValue,
     /// <summary>An input is given that the node does not have.</summary>
     LostInput,
+    /// <summary>A picture that was moved: its id finds it, and its path, which other programs read, is that of before.</summary>
+    OldPath,
     /// <summary>A picture is not there.</summary>
     LostPicture,
     /// <summary>A picture in tiles, or outside the project.</summary>
@@ -61,6 +63,7 @@ public sealed record GraphProblem(GraphFault Fault, int Line, GraphNode? Node, s
         GraphFault.SameName => "two nodes are called \"{0}\"",
         GraphFault.WrongValue => "{0} is \"{1}\", which is no {2}",
         GraphFault.LostInput => "{0} has no input \"{1}\"",
+        GraphFault.OldPath => "the path says \"{0}\", and the picture is now at \"{1}\"",
         GraphFault.LostPicture => "the picture \"{0}\" is not there",
         GraphFault.StrangePicture => "the picture \"{0}\" is in tiles or outside the project, and is not read",
         GraphFault.UnknownSpace => "the colour space \"{0}\" is not known: its numbers are taken as they stand",

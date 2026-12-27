@@ -34,7 +34,10 @@ public sealed partial class GraphEdit
         var value = new Markup(GraphWords.Input) { [GraphWords.Name] = name, [GraphWords.Type] = type.Word(), [GraphWords.Value] = text };
         if (title != name) value[GraphWords.Title] = title;
         if (old is { } picture && type == GraphType.Picture)
+        {
             foreach (var attribute in (string[])[GraphWords.Space, GraphWords.Asset]) value[attribute] = Of(picture, attribute);
+            SetPath(value, PathIn(thing, picture), PrefixIn(graph));
+        }
         if (about.Hints.Get<RangeAttribute>() is { } range) (value[GraphWords.Least], value[GraphWords.Most]) = (Number((float)range.Minimum), Number((float)range.Maximum));
         else if (about.Hints.Get<UsualAttribute>() is { } usual) (value[GraphWords.UsualLeast], value[GraphWords.UsualMost]) = (Number((float)usual.Minimum), Number((float)usual.Maximum));
         Put(graph, value, FirstNodeOf(graph));
@@ -57,7 +60,7 @@ public sealed partial class GraphEdit
         {
             var element = ElementOf(thing, input);
             LetGo(thing.Home, element);
-            foreach (var attribute in (string[])[GraphWords.Value, GraphWords.Asset, GraphWords.Space]) Set(element, attribute, null);
+            foreach (var attribute in (string[])[GraphWords.Value, GraphWords.Asset, GraphWords.Space, GraphWords.Prefix]) Set(element, attribute, null);
             SayType(thing, input, element, type);
             Set(element, GraphWords.FromValue, value);
             return;
@@ -99,7 +102,7 @@ public sealed partial class GraphEdit
     public void GivePicture(GraphValue value, string path, string? id, string? space)
     {
         var element = ElementOf(value);
-        Set(element, GraphWords.Value, path);
+        SetPath(element, path, PrefixIn(value.Element.Parent!));
         Set(element, GraphWords.Space, space);
         Set(element, GraphWords.Asset, id);
     }
@@ -132,6 +135,7 @@ public sealed partial class GraphEdit
             if (Of(input, GraphWords.FromValue) != value.Name) continue;
             Set(input, GraphWords.FromValue, null);
             foreach (var attribute in usual) Set(input, attribute, Of(element, attribute));
+            if (value is { Type: GraphType.Picture, Text.Length: > 0 }) SetPath(input, DocumentPaths.WithPrefix(value.Element, value.Text), PrefixIn(_graph.Inside?.Graph ?? graph));
         }
         Take(graph, element);
     }

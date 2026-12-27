@@ -339,12 +339,7 @@ public sealed partial class GraphWriter
         var path = "";
         if (!string.IsNullOrEmpty(text))
         {
-            for (var above = element; above is not null; above = above.Parent)
-                if (above[GraphWords.Prefix] is { } prefix)
-                {
-                    text = prefix + text;
-                    break;
-                }
+            text = DocumentPaths.WithPrefix(element, text);
             path = DocumentPaths.Resolve(_options.Folder, text, out _) ?? "";
             if (path.Length == 0 && string.IsNullOrEmpty(id))
             {

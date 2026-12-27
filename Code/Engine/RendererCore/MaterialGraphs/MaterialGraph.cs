@@ -15,6 +15,8 @@ public static class GraphWords
     public const string Title = "uiname", Folder = "uifolder", Least = "uimin", Most = "uimax", UsualLeast = "uisoftmin", UsualMost = "uisoftmax", Step = "uistep";
     /// <summary>On what a function takes: where it has it from while nobody gives it anything, <c>UV0</c>.</summary>
     public const string UsualPlace = "defaultgeomprop";
+    /// <summary>On what a function is: the group of nodes that it is found in.</summary>
+    public const string Group = "nodegroup";
     /// <summary>On a picture's input: its id, which stays when the file is moved.</summary>
     public const string Asset = "fluxion_asset";
     /// <summary>A node that is a function of a shader file of the project's: the file's id and, where the file has several, the function's name.</summary>
@@ -280,7 +282,7 @@ public sealed class MaterialGraph
             if (outputs.Count == 0) outputs.Add(new(NodeOutput.Only, GraphTypes.Of(definition[GraphWords.Type])));
             var kind = new NodeKind(called, HintsOf(definition))
             {
-                Inputs = inputs, Outputs = outputs, Types = [outputs.Count > 1 ? GraphType.Several : outputs[0].Type], Group = definition["nodegroup"] ?? NodeKind.OwnGroup, HasPicture = true, Made = function,
+                Inputs = inputs, Outputs = outputs, Types = [outputs.Count > 1 ? GraphType.Several : outputs[0].Type], Group = definition[GraphWords.Group] is { Length: > 0 } group ? group : NodeKind.OwnGroup, HasPicture = true, Made = function,
             };
             if (_ownKinds.TryAdd(called, kind)) _functions.Add(function);
         }

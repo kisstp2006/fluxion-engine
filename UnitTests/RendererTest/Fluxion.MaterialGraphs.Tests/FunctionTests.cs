@@ -167,6 +167,8 @@ static partial class FunctionTests
         var inside = Into(made, "Rust_spots");
         var more = Changed(inside, static edit => Same("Height", edit.AddResult("Height", GraphType.Number), "it gives one more"));
         Expect.True(Into(more, null).Find("Rust_spots")!.Kind!.Outputs.Count == 3 && more.Nodes.Single(static node => node.IsEnd).Input("Height") is { From: null }, "which nothing is joined to yet");
+        var joined = Changed(inside, static edit => edit.Join("spots", null, edit.Graph.Nodes.Single(static node => node.IsEnd).Name, edit.AddResult("Spots", GraphType.Number)));
+        Expect.True(joined.Nodes.Single(static node => node.IsEnd).Input("Spots") is { From.Node.Name: "spots" }, "it can be joined at once:\n" + joined.Text);
         var less = Changed(more, static edit => edit.RemoveResult("mix"));
         Expect.True(Into(less, null).Find("colour")!.Input("mix")!.IsUsual && Into(less, null).Find("skin")!.Input("specular_roughness")!.From is not null, "without one, what hung from it is cut:\n" + less.Text);
         var one = Changed(less, static edit => edit.RemoveResult("Height"));

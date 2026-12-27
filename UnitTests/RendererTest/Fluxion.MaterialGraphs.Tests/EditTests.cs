@@ -240,8 +240,40 @@ static class EditTests
 
         var pictured = Changed(crate, static edit => edit.GivePicture("picture", "file", "../oak.png", "uid://5b0e2c44-7f10-8a21-b1c4-3d2e9a7c5501", null)).Find("picture")!.Input("file")!;
         Expect.True(pictured is { Text: "../oak.png" } && pictured.Element![GraphWords.Asset] is not null && pictured.Element[GraphWords.Space] is null, "a picture has its path and its id");
+        Prefixed();
         Expect.True(Changed(crate, static edit => edit.Give("SR_crate", "specular_roughness", null)).Find("SR_crate")!.Input("specular_roughness")!.Element is null, "as usual again is not there again");
         Same("scissor", Changed(crate, static edit => edit.Give("Crate", "transparency", "scissor")).Find("Crate")!.Element["fluxion_transparency"] ?? "", "what the material keeps beside its surface");
+    }
+
+    /// <summary>A document may say once what all of its paths begin with, and they stay what they are wherever a node goes.</summary>
+    private static void Prefixed()
+    {
+        var graph = Graphs.Read("""
+            <nodegraph name="paint" fileprefix="wood/">
+              <image name="oak" type="color3"><input name="file" type="filename" value="oak.png" /></image>
+              <image name="pine" type="color3"><input name="file" type="filename" value="../pine.png" fileprefix="" /></image>
+              <mix name="both" type="color3"><input name="fg" type="color3" nodename="oak" /><input name="bg" type="color3" nodename="pine" /></mix>
+              <output name="colour" type="color3" nodename="both" />
+            </nodegraph>
+            <open_pbr_surface name="skin" type="surfaceshader"><input name="base_color" type="color3" nodegraph="paint" output="colour" /></open_pbr_surface>
+            """);
+        Same("../pine.png wood/oak.png", PathsOf(graph), "one stands before the others, and one is without it");
+        string Given(string path) => Changed(graph, edit => edit.GivePicture("oak", "file", path, null, null)) is var given && PathsOf(given).Split(' ')[^1] == path ? given.Find("oak")!.Input("file")!.Text! : "wrong: " + given.Text;
+        Same("elm.png", Given("wood/elm.png"), "what is below it is said without it");
+        Same("wool.png", Given("wool.png"), "and what is beside it as it is");
+        var offered = Changed(graph, static edit => edit.Offer("oak", "file", "Wood"));
+        Same("../pine.png wood/oak.png", PathsOf(offered), "an offered one");
+        Same("../pine.png wood/oak.png", PathsOf(Changed(offered, edit => edit.Remove(offered.Values[0]))), "and one that is offered no more");
+        var made = Changed(graph, static edit => edit.MakeFunction(["oak", "pine", "both"], "Woods"));
+        Same("../pine.png wood/oak.png", PathsOf(made), "those in a function");
+        Same("../pine.png wood/oak.png", PathsOf(Changed(made, edit => edit.TakeApart(made.Nodes.Single(static node => node.Kind?.Made is not null).Name))), "and those that are taken out of it");
+        var copy = GraphEdit.Copy(graph, ["oak", "pine"], []);
+        Same("../pine.png wood/oak.png", PathsOf(Graphs.Read(copy[(copy.IndexOf('>') + 1)..copy.LastIndexOf('<')])), "those that are copied");
+        Same("../pine.png ../pine.png wood/oak.png wood/oak.png", PathsOf(Changed(graph, edit => edit.Paste(copy, 0, 0, keepsOutside: false))), "and pasted");
+
+        static string PathsOf(MaterialGraph graph) => string.Join(' ', from node in graph.Everywhere from input in node.Inputs
+            where input is { Type: GraphType.Picture } let given = input.Offered is { } value ? DocumentPaths.WithPrefix(value.Element, value.Text ?? "") : DocumentPaths.WithPrefix(input.Element, input.Text ?? "")
+            where given.Length > 0 orderby given select given);
     }
 
     private static void Copies(MaterialGraph crate)

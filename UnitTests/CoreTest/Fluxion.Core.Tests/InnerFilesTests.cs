@@ -71,7 +71,10 @@ internal static partial class Program
         said = WarningsOf(() => mild = AssetFile.Read<TestWeather>(files, Mild));
         Check(mild is { Rain: 0.25f, Mood: "grey" } && said is [var none] && none.Contains("sky.box#calm") && none.Contains("is not there"), "a base that is not in its file is said: " + string.Join("; ", said));
 
+        var laid = "";
+        files.Laid += file => laid += file;
         files.Lay(Box, """{ "storm": { "rain": 0.125 } }"""u8.ToArray());
+        Check(laid == Box, "whoever listens is told what is laid: " + laid);
         Check(AssetFile.Read<TestWeather>(files, Storm).Rain == 0.125f && TestBox.Opened == 2 && TestBox.Closed == 1, "text laid over the file is what is read from then on");
         files.Lay(Box, "no box"u8.ToArray());
         Check(Catch<IOException>(() => files.ReadBytes(Storm)) is { Message: var why } && why.Contains("sky.box cannot be looked into"), "a file that is not what it should be is one that cannot be read");

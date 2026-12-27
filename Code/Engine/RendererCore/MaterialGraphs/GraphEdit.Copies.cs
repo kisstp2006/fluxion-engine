@@ -17,7 +17,7 @@ public sealed partial class GraphEdit
         {
             if (graph.Find(name) is not { } node || node.Element.Name == GraphWords.Graph) continue;
             if (node.Kind?.Made is { } function) TakeAlong(copy, function);
-            var made = Markup.Like(node.Element);
+            var made = Taken(node.Element, "");
             made[GraphWords.Name] = node.Name;
             foreach (var input in made.Children)
             {
@@ -63,6 +63,7 @@ public sealed partial class GraphEdit
         if (TryRead(copy) is not { } root) return [];
         var copied = _graph.Read(MarkupText.Read(Encoding.UTF8.GetBytes(copy), ""));
         var functions = PasteFunctions(copied);
+        var prefix = PrefixIn(Sheet);
         // A document has its nodes in graphs too.
         var elements = root.Children.SelectMany(static child => child.Name == GraphWords.Graph && child[GraphWords.DefinedBy] is null ? child.Children : [child]).Where(static child => child.Name == GraphWords.Box || MaterialGraph.IsNode(child)).ToList();
         if (elements.Count == 0) return [];
@@ -71,7 +72,7 @@ public sealed partial class GraphEdit
         var made = new List<string>();
         foreach (var element in elements)
         {
-            var one = functions.TryGetValue(element.Name, out var word) ? Renamed(Markup.Like(element), word) : Markup.Like(element);
+            var one = functions.TryGetValue(element.Name, out var word) ? Renamed(Taken(element, prefix), word) : Taken(element, prefix);
             var name = one[GraphWords.Name] = Free(element[GraphWords.Name] is { } its && its != element.Name ? its : one.Name);
             one[GraphWords.Across] = Number(Place(element, GraphWords.Across) - left + across);
             one[GraphWords.Down] = Number(Place(element, GraphWords.Down) - top + down);

@@ -286,3 +286,13 @@ any one_of([[name("First"), value(0)]] any in1, [[name("Second"), value(0)]] any
     any high = which < 6.0 ? in6 : which < 7.0 ? in7 : which < 8.0 ? in8 : which < 9.0 ? in9 : in10;
     return which < 5.0 ? low : high;
 }
+
+const float SHOWN_ALIKE = 0.001;
+
+// A number to be looked at: nought is black, one is white, what is less is blue and what is more is orange.
+[[node("showrange"), name("Show range"), group("maths"), icon("Eye"), also("debug", "values", "below and above"), ours, picture]]
+[[colour]] vec3 shown_range([[input("in"), name("Value"), value(0)]] float value) {
+    vec3 below = vec3(0.0, 0.05, 0.25) + vec3(0.0, 0.15, 0.75) * saturate(-value);
+    vec3 above = mix(vec3(1.0, 0.6, 0.2), vec3(1.0, 0.15, 0.0), saturate(value - 1.0));
+    return value < -SHOWN_ALIKE ? below : value > 1.0 + SHOWN_ALIKE ? above : vec3(saturate(value));
+}

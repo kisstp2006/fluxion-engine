@@ -29,7 +29,7 @@ vec3 unlit_colour(vec3 emission_color, float emission) {
 }
 
 // A surface as it is drawn in cartoons: it is lit in two steps, with a rim and an outline where wanted.
-[[end("toon_surface"), name("Toon surface"), group("surface"), icon("Star"), also("cel", "cartoon", "anime", "mtoon", "output"), everyday, only_in("mtlx"), fixed("shading", "toon")]]
+[[end("toon_surface"), name("Toon surface"), group("surface"), icon("Star"), ours, also("cel", "cartoon", "anime", "mtoon", "output"), everyday, only_in("mtlx"), fixed("shading", "toon")]]
 void toon_surface(
     // The colour where light falls on it.
     [[group("Base"), name("Colour"), value(1), colour, key("albedo_color"), picture_key("albedo_texture")]] vec3 base_color,
@@ -97,9 +97,9 @@ void displacement(
     // What that is times.
     [[name("Scale"), value(1), usual(0, 2)]] float scale,
     // How far each corner goes along the thing's own axes.
-    [[name("Along the axes"), value(0), usual(-1, 1), unit("m")]] vec3 offset,
+    [[name("Along the axes"), value(0), usual(-1, 1), unit("m"), ours]] vec3 offset,
     // How far a corner goes at most. By that the engine knows what may be in sight: say no more than is needed.
-    [[name("Reach"), value(0.25), usual(0, 2, curved), unit("m"), attribute]] float reach) {
+    [[name("Reach"), value(0.25), usual(0, 2, curved), unit("m"), attribute, ours]] float reach) {
 }
 
 [[writes("VERTEX", "displacement")]]

@@ -56,6 +56,8 @@ public sealed record NodeInput(string Name, GraphType Type, FieldHints Hints)
     public bool TakesAny { get; init; }
     /// <summary>Whether it is seldom changed, and stands folded away until it is.</summary>
     public bool IsSeldom { get; init; }
+    /// <summary>Whether MaterialX has no such input: other programs do not know it.</summary>
+    public bool IsOurs { get; init; }
     /// <summary>Of an end's: the key of the material's file that has it, <c>toon/shade_color</c>, where the file can say a number, and the key of a picture.</summary>
     public string? Key { get; init; }
     public string? PictureKey { get; init; }
@@ -141,6 +143,9 @@ public sealed record NodeKind(string Name, FieldHints Hints)
     internal NodeFile? Source { get; init; }
     /// <summary>Inputs that documents give it and that change nothing here.</summary>
     internal IReadOnlyList<string> Ignored { get; init; } = [];
+    internal bool IsNamedOurs { get; init; }
+    /// <summary>Whether other programs do not know it: a function of the project's own, a node that MaterialX does not have, or what is made of one.</summary>
+    public bool IsOurs => IsOwn || IsNamedOurs || Made?.Nodes.Any(static node => node.Kind is { IsOurs: true }) == true;
     /// <summary>Whether it compares a pixel with those beside it, which a corner has none of.</summary>
     internal bool IsForPixels { get; init; }
     /// <summary>Whether it hands on its first input as it is.</summary>

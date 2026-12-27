@@ -18,6 +18,10 @@ public sealed partial class GraphEdit
         return word;
     }
 
+    /// <summary>Where a node is by now: it may have been moved since the graph was read.</summary>
+    private float AcrossOf(GraphNode node) => Place(node.Element, GraphWords.Across);
+    private float DownOf(GraphNode node) => Place(node.Element, GraphWords.Down);
+
     // ---- From nodes to a function
 
     /// <summary>What a function is given, or gives, while it is being made.</summary>
@@ -36,14 +40,13 @@ public sealed partial class GraphEdit
         var word = FreeWord(title);
         var definition = new Markup(GraphWords.Definition) { [GraphWords.Name] = Free(DefinitionPrefix + word), [GraphWords.Defines] = word };
         if (title != word) definition[GraphWords.Title] = title;
-        var (right, middle) = (picked.Max(static node => node.Across ?? 0), picked.Average(static node => node.Down ?? 0));
+        var (right, middle) = (picked.Max(AcrossOf), picked.Average(DownOf));
         var graph = new Markup(GraphWords.Graph)
         {
             [GraphWords.Name] = Free(GraphPrefix + word), [GraphWords.DefinedBy] = definition[GraphWords.Name], [GraphWords.Across] = Number(right + BesideOf), [GraphWords.Down] = Number(middle),
         };
-        // What a graph says for all that is in it.
-        if (picked.Select(static node => node.Graph).FirstOrDefault(static home => home is not null) is { } before)
-            foreach (var attribute in (string[])[GraphWords.Space, GraphWords.Prefix]) graph[attribute] = before[attribute];
+        // What a graph says of all colours in it.
+        graph[GraphWords.Space] = picked.Select(static node => node.Graph).FirstOrDefault(static home => home is not null)?[GraphWords.Space];
 
         // Names are taken as they are, but where nodes of several graphs have the same.
         var (inner, taken) = (new Dictionary<GraphNode, string>(), new HashSet<string>(StringComparer.Ordinal));
@@ -58,7 +61,8 @@ public sealed partial class GraphEdit
         }
         foreach (var node in picked)
         {
-            var made = Markup.Like(node.Element);
+            var made = Taken(node.Element, PrefixIn(Root));
+            foreach (var place in (string[])[GraphWords.Across, GraphWords.Down]) made[place] = Of(node.Element, place);
             made[GraphWords.Name] = inner[node];
             for (var at = made.Children.Count - 1; at >= 0; at--)
             {
@@ -105,7 +109,7 @@ public sealed partial class GraphEdit
         // The one node in the middle of where they were.
         NodeOutput[] outputs = [.. gives.Values.Select(static passed => new NodeOutput(passed.Name, passed.Type))];
         var kind2 = new NodeKind(word, FieldHints.None) { Inputs = [.. takes.Values.Select(static passed => new NodeInput(passed.Name, passed.Type, FieldHints.None))], Outputs = outputs, Types = [outputs.Length == 1 ? outputs[0].Type : GraphType.Several] };
-        var call = AddFor(picked[0], kind2, picked.Average(static node => node.Across ?? 0), middle);
+        var call = AddFor(picked[0], kind2, picked.Average(AcrossOf), middle);
         foreach (var (node, input, from) in behind) Join(call, gives[(from.Node, from.Output.Name)].Name, node.Name, input.Name);
         foreach (var (source, passed) in takes)
         {
@@ -127,7 +131,7 @@ public sealed partial class GraphEdit
             Markup element;
             if (source is GraphValue value)
             {
-                element = Markup.Like(value.Element);
+                element = Taken(value.Element, PrefixIn(Root));
                 element[GraphWords.Name] = passed.Name;
             }
             else
@@ -207,15 +211,15 @@ public sealed partial class GraphEdit
         if (_graph.Find(node) is not { Kind.Made: { } function } call) return [];
         var home = Find(node).Home;
         var placed = function.Nodes.Where(static its => !its.IsEnd).ToArray();
-        var (across, down) = placed.Length == 0 ? (0, 0) : (placed.Average(static its => its.Across ?? 0) - (call.Across ?? 0), placed.Average(static its => its.Down ?? 0) - (call.Down ?? 0));
+        var (across, down) = placed.Length == 0 ? (0, 0) : (placed.Average(static its => its.Across ?? 0) - AcrossOf(call), placed.Average(static its => its.Down ?? 0) - DownOf(call));
         foreach (var box in function.Sheet.Boxes) AddBox(box.Title, box.Across - across, box.Down - down, box.Width, box.Height, box.Colour);
         var outer = new Dictionary<GraphNode, string>();
         foreach (var its in placed)
         {
-            var made = Markup.Like(its.Element);
+            var made = Taken(its.Element, PrefixIn(home));
             var name = outer[its] = made[GraphWords.Name] = Free(its.Name);
-            made[GraphWords.Across] = Number((its.Across ?? 0) - across);
-            made[GraphWords.Down] = Number((its.Down ?? 0) - down);
+            if (its.Across is { } acrossThere) made[GraphWords.Across] = Number(acrossThere - across);
+            if (its.Down is { } downThere) made[GraphWords.Down] = Number(downThere - down);
             made.Children.RemoveAll(input => input.Name == GraphWords.Input && its.Input(input[GraphWords.Name] ?? "") is { } joined && (joined.From is not null || joined.Misfit is not null || joined.Argument is not null));
             _things[name] = new(name, Put(home, made), home, its.Kind) { Type = its.Type };
         }
@@ -239,13 +243,22 @@ public sealed partial class GraphEdit
             else if (given.Element is not null || given.About.Given == GivenValue.None) GiveAs(given, to, input);
             else Give(to, input, null);
         }
+    }
 
-        void GiveAs(GraphInput from, string to, string input)
-        {
-            var type = Find(to) is var thing && thing.Kind?.Input(input) is { } about ? about.TypeIn(thing.Type) : from.Type;
-            if (type == GraphType.Picture) GivePicture(to, input, from.Text ?? "", from.Element?[GraphWords.Asset], from.Element?[GraphWords.Space]);
-            else Give(to, input, type.Count() == 0 ? from.Text : GraphTypes.Text(Widened(from.Numbers, type), type));
-        }
+    /// <summary>Gives an input what another one has: what is joined to it, the offered value that it takes, or what is typed in it.</summary>
+    public void GiveSame(string node, string input, GraphInput like)
+    {
+        ArgumentNullException.ThrowIfNull(like);
+        if (like.From is { } wire) Join(wire.Node.Name, wire.Output.Name, node, input);
+        else if (like.Offered is { } value) Take(node, input, value);
+        else if (like.Element is not null) GiveAs(like, node, input);
+    }
+
+    private void GiveAs(GraphInput from, string to, string input)
+    {
+        var type = Find(to) is var thing && thing.Kind?.Input(input) is { } about ? about.TypeIn(thing.Type) : from.Type;
+        if (type == GraphType.Picture) GivePicture(to, input, DocumentPaths.WithPrefix(from.Element, from.Text ?? ""), from.Element?[GraphWords.Asset], from.Element?[GraphWords.Space]);
+        else Give(to, input, type.Count() == 0 ? from.Text : GraphTypes.Text(Widened(from.Numbers, type), type));
     }
 
     // ---- What a function takes and gives
@@ -275,6 +288,14 @@ public sealed partial class GraphEdit
         Put(Function.Definition, output);
         SayWhatCallersAre();
         return name;
+    }
+
+    /// <summary>Something that the function gives since this edit began.</summary>
+    private NodeInput? NewResult(string name)
+    {
+        foreach (var part in PartsOf(Function.Definition))
+            if (part.Word == GraphWords.Output && Of(part, GraphWords.Name) == name) return new(name, GraphTypes.Of(Of(part, GraphWords.Type)), FieldHints.None);
+        return null;
     }
 
     /// <summary>Has the function that is looked into give something no more: what hung from it is cut.</summary>
@@ -338,14 +359,14 @@ public sealed partial class GraphEdit
     private static void TakeAlong(Markup copy, GraphFunction function)
     {
         if (copy.Children.Exists(child => child.Name == GraphWords.Definition && child[GraphWords.Defines] == function.Name)) return;
-        copy.Children.Insert(0, Markup.Like(function.Graph));
-        copy.Children.Insert(0, Markup.Like(function.Definition));
+        copy.Children.Insert(0, Taken(function.Graph, ""));
+        copy.Children.Insert(0, Taken(function.Definition, ""));
         foreach (var node in function.Nodes)
             if (node.Kind?.Made is { } other) TakeAlong(copy, other);
     }
 
     private static bool AreAlike(GraphFunction one, GraphFunction other) =>
-        Markup.Like(one.Definition).ToString() == Markup.Like(other.Definition).ToString() && Markup.Like(one.Graph).ToString() == Markup.Like(other.Graph).ToString();
+        Taken(one.Definition, "").ToString() == Taken(other.Definition, "").ToString() && Taken(one.Graph, "").ToString() == Taken(other.Graph, "").ToString();
 
     /// <summary>Puts the functions of a copy into the document that are not in it, and says what those are called here that have another name now, as something else has
     /// theirs.</summary>
@@ -358,7 +379,7 @@ public sealed partial class GraphEdit
         var first = _graph.Root.Children.FirstOrDefault();
         foreach (var function in missing)
         {
-            var (definition, graph) = (Markup.Like(function.Definition), Markup.Like(function.Graph));
+            var (definition, graph) = (Taken(function.Definition, PrefixIn(Root)), Taken(function.Graph, PrefixIn(Root)));
             definition[GraphWords.Defines] = words.GetValueOrDefault(function.Name, function.Name);
             definition[GraphWords.Name] = graph[GraphWords.DefinedBy] = Free(definition[GraphWords.Name]!);
             graph[GraphWords.Name] = Free(graph[GraphWords.Name] ?? GraphPrefix + function.Name);

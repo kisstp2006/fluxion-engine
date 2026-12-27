@@ -42,7 +42,7 @@ public sealed partial class GraphWriter
         _isEncoded = _target.IsEncoded(_graph.Materials.FirstOrDefault()?.Surface);
         var (shown, needed) = (new List<GraphNode>(), new HashSet<GraphNode>());
         foreach (var node in nodes)
-            if (shown.Count < MostPictures && node.Kind is { IsEnd: false, HasPicture: true, Outputs.Count: > 0 } && TakeWhatMakes(node, needed)) shown.Add(node);
+            if (shown.Count < MostPictures && node.Kind is { IsEnd: false, Outputs.Count: > 0 } kind && (kind.HasPicture || _options.IsForFiles) && TakeWhatMakes(node, needed)) shown.Add(node);
         if (shown.Count == 0) return null;
         ShaderNames.Ask(needed.Select(static node => node.Element[GraphWords.Name] ?? node.Name));
         var stage = StageFor(_target.Shader.Stages.First(static stage => stage.Word == Fragment));
@@ -84,13 +84,14 @@ public sealed partial class GraphWriter
         return wire.Type switch
         {
             GraphType.Colour => $"vec4({Colour(got.Words)}, 1.0)",
+            GraphType.ColourAlpha when _options.IsForFiles => $"vec4({Colour($"{got.Words}.xyz")}, {got.Words}.w)",
             GraphType.ColourAlpha => $"sheet_open({Colour($"{got.Words}.xyz")}, {got.Words}.w, {Place})",
             GraphType.Vector2 => Way($"vec3({got.Words}, 0.0)"),
             GraphType.Vector3 => Way(got.Words),
             GraphType.Vector4 => Way($"{got.Words}.xyz"),
             _ => $"vec4(vec3({got.As(GraphType.Number)}), 1.0)",
         };
-        string Way(string words) => wire.Node.Kind!.IsDirection ? $"vec4({words} * 0.5 + 0.5, 1.0)" : $"vec4({words}, 1.0)";
+        string Way(string words) => wire.Node.Kind!.IsDirection && !_options.IsForFiles ? $"vec4({words} * 0.5 + 0.5, 1.0)" : $"vec4({words}, 1.0)";
     }
 
     private string PicturesText(Stage stage, string cells)

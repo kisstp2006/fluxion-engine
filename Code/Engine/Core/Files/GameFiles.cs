@@ -146,7 +146,11 @@ public sealed class GameFiles : IDisposable
             else _laid[file] = [.. bytes];
         }
         ForgetInside(file);
+        Laid?.Invoke(file);
     }
+
+    /// <summary>Something else is read in the place of a file from now on, or the file itself again (<see cref="Lay"/>): its <c>res://</c> path, on the thread that laid it.</summary>
+    public event Action<string>? Laid;
 
     /// <summary>Whether something else is read in the place of the project's file at <paramref name="path"/> (<see cref="Lay"/>).</summary>
     public bool IsLaid(string path)

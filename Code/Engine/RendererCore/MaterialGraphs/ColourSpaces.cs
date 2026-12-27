@@ -21,6 +21,9 @@ public static class ColourSpaces
     private static readonly Vector3 Ap1ToGreen = new(-0.13026f, 1.14080f, -0.01055f);
     private static readonly Vector3 Ap1ToBlue = new(-0.02400f, -0.12897f, 1.15297f);
 
+    /// <summary>One name for each that there is, the most usual first.</summary>
+    public static IReadOnlyList<string> All { get; } = [Srgb[0], Usual, Gamma[0], Ap1[0]];
+
     public static bool IsKnown(string space) => AsGiven.Contains(space) || IsEncoded(space) || Ap1.Contains(space);
 
     /// <summary>Whether its numbers are as an eye sees them, as a picture for a screen has them, and not as much light as there is.</summary>

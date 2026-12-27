@@ -45,7 +45,7 @@ vec3 luminance([[input("in"), name("Colour"), value(0)]] vec3 value) {
 }
 
 // How bright a colour is, as a number.
-[[node("brightness"), name("Brightness as a number"), group("mixing"), icon("Sun"), also("luminance", "grey", "value"), everyday, picture]]
+[[node("brightness"), name("Brightness as a number"), group("mixing"), icon("Sun"), also("luminance", "grey", "value"), everyday, ours, picture]]
 float brightness_of([[input("in"), name("Colour"), value(0), colour]] vec3 value) {
     return brightness(value);
 }
@@ -119,7 +119,7 @@ any ramp_corners([[input("valuetl"), name("Top left"), value(0), start(1)]] any 
 }
 
 // A number as a colour: four colours in a row, each where its number is, and all between them.
-[[node("gradient"), name("Colours of a number"), group("mixing"), icon("Sliders"), also("color ramp", "colorramp", "gradient map", "palette"), everyday, picture, types("color3", "color4", "float")]]
+[[node("gradient"), name("Colours of a number"), group("mixing"), icon("Sliders"), also("color ramp", "colorramp", "gradient map", "palette"), everyday, ours, picture, types("color3", "color4", "float")]]
 any gradient([[input("in"), name("Number"), value(0)]] float value,
              [[name("First"), value(0)]] any value1, [[name("Second"), value(0.35)]] any value2, [[name("Third"), value(0.7)]] any value3, [[name("Fourth"), value(1)]] any value4,
              // The numbers that the colours stand for, each larger than the one before.
