@@ -8,12 +8,17 @@ namespace Fluxion.Core.Project;
 /// <param name="Path">Whole.</param>
 public readonly record struct FileChange(string Path, byte[] Before, byte[] After);
 
+/// <summary>What the C# projects of a game build into it of the engine's plugins, whether its file turns them on or not.</summary>
+/// <param name="Named">The ids of those that one of them names.</param>
+/// <param name="Lacking">The ids of those that neither one of them names nor another plugin brings with it: a game cannot have them on.</param>
+public sealed record BuiltInPlugins(IReadOnlySet<string> Named, IReadOnlySet<string> Lacking);
+
 /// <summary>What a project needs to use more of the engine's plugins.</summary>
 /// <param name="Plugins">Their ids, for the project's own file: those that another needs come before it.</param>
 /// <param name="Files">What its C# projects and its solution are to be, where they lack something.</param>
 public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList<FileChange> Files)
 {
-    private const string Reference = "ProjectReference";
+    private const string Reference = "ProjectReference", EngineVariable = "$(FluxionEngine)";
 
     /// <summary>Finds what a project lacks to use these plugins; nothing is written. What is there keeps every byte.
     /// <code>
@@ -68,6 +73,24 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
         return new([.. leaving.Select(module => module.Id)], files);
     }
 
-    private static bool IsOf(XElement reference, ProjectModule module) =>
-        ((string?)reference.Attribute("Include") ?? "").Replace('\\', '/').EndsWith(module.Project, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Finds what a project builds into its game.</summary>
+    /// <returns>Null where it has no C# projects: the engine plays it then, with all plugins.</returns>
+    /// <exception cref="InvalidDataException">A file of the project cannot be read.</exception>
+    public static BuiltInPlugins? BuiltInto(string folder, ProjectCatalog catalog)
+    {
+        folder = Path.GetFullPath(folder);
+        string[] projects = [.. Directory.GetDirectories(folder).Prepend(folder).SelectMany(place => Directory.GetFiles(place, "*.csproj"))];
+        if (projects.Length == 0) return null;
+        var references = projects.SelectMany(path => new XmlFileText(path).Root.Descendants(Reference)).ToArray();
+        var named = catalog.Modules.Where(module => references.Any(reference => IsOf(reference, module))).ToArray();
+        var ofEngine = references.Select(IncludedBy).Where(path => path.StartsWith(EngineVariable, StringComparison.OrdinalIgnoreCase))
+            .Select(path => Path.GetFullPath(path[EngineVariable.Length..].TrimStart('/'), catalog.EngineFolder));
+        var brought = catalog.SolutionProjects(named, ofEngine).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new(named.Select(module => module.Id).ToHashSet(),
+            catalog.Modules.Where(module => !brought.Contains(Path.GetFullPath(module.Project, catalog.EngineFolder))).Select(module => module.Id).ToHashSet());
+    }
+
+    private static string IncludedBy(XElement reference) => ((string?)reference.Attribute("Include") ?? "").Replace('\\', '/');
+
+    private static bool IsOf(XElement reference, ProjectModule module) => IncludedBy(reference).EndsWith(module.Project, StringComparison.OrdinalIgnoreCase);
 }

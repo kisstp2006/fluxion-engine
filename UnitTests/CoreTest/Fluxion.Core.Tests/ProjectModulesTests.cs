@@ -58,6 +58,15 @@ internal static partial class Program
             Check(ProjectModules.For(from, ["Audio"]).Plugins is ["Audio"] && ProjectModules.For(from, ["Physics2D"]).Plugins is ["Physics2D"], "sound and 2D physics need nothing that draws");
         }
 
+        // What is built into the game, whether its file turns it on or not.
+        var built = Make("built", "Navigation");
+        var into = ProjectModules.BuiltInto(built, catalog)!;
+        Check(into.Named.SetEquals(["Navigation", "Physics3D"]) && !into.Lacking.Overlaps(["Navigation", "Physics3D"]) && into.Lacking.IsSupersetOf(["Audio", "UI", "XR"]), "built in: " + string.Join(' ', into.Named) + "; not: " + string.Join(' ', into.Lacking));
+        var game = Path.Combine(built, ProjectTemplate.GameProject);
+        File.WriteAllText(game, File.ReadAllText(game).Replace("</Project>", "<ItemGroup><ProjectReference Include=\"$(FluxionEngine)Code\\EnginePlugins\\XR\\Fluxion.XRPlugin.csproj\" /></ItemGroup></Project>"));
+        into = ProjectModules.BuiltInto(built, catalog)!;
+        Check(into.Named.Contains("XR") && !into.Named.Contains("Renderer3D") && !into.Lacking.Contains("Renderer3D") && into.Lacking.Contains("Audio"), "one that the game itself names, and what comes with it: " + string.Join(' ', into.Named));
+
         // A group with a condition is let be, and a plugin that the game itself names is not named twice.
         var own = Make("own-groups");
         var plugins = Path.Combine(own, ProjectTemplate.PluginsProject);
@@ -73,6 +82,7 @@ internal static partial class Program
         }
         // One of scenes and scripts alone has no C# projects to change.
         var plain = NewFolder("no-projects");
+        Check(ProjectModules.BuiltInto(plain, catalog) is null, "without C# projects a game has all");
         File.WriteAllText(Path.Combine(plain, "project.fluxion"), "{ \"fluxion_project\": 2 }");
         Check(ProjectModules.For(plain, ["Navigation"], EngineFolder()) is { Files.Count: 0 } alone && alone.Plugins.SequenceEqual(["Physics3D", "Navigation"]), "a project without C# projects gets the plugins alone");
         using (var before = ProjectFile.FromText("{ \"fluxion_project\": 2 }"))
