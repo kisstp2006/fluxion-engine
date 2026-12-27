@@ -11,6 +11,8 @@ public sealed class SceneTextException(string file, int line, int column, string
     public string File { get; } = file;
     public int Line { get; } = line;
     public int Column { get; } = column;
+    /// <summary>What is wrong, without the place: for one who says that in words of its own.</summary>
+    public string What { get; } = message;
 
     /// <summary>What is wrong at a place in a text.</summary>
     /// <param name="start">Where the text starts, behind its byte order mark.</param>

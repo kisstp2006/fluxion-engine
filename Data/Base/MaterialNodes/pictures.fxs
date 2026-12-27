@@ -48,7 +48,7 @@ vec3 normal_map(// The picture's colours.
 // A height as the way the surface faces: lighter stands out, darker lies deeper.
 [[node("bump"), name("Relief from a height"), group("picture"), icon("Waves"), also("height", "displacement"), picture("direction"), pixels, ignores("tangent", "bitangent")]]
 vec3 bump(// How high the surface is.
-          [[name("Height"), value(0)]] float height,
+          [[name("Height"), value(0)]] float height, [[next("height")]] vec2 height_beside,
           // How many metres one of it is.
           [[name("Depth"), value(1), start(0.01), usual(0, 0.1, curved), unit("m")]] float scale,
           [[given(normal), name("Normal"), seldom]] vec3 normal,
@@ -59,7 +59,8 @@ vec3 bump(// How high the surface is.
     vec3 cross_x = cross(normal, along_x);
     float area = dot(along_x, cross_y);
     float side = area < 0.0 ? -1.0 : 1.0;
-    vec3 slope = (cross_y * ddx(height) + cross_x * ddy(height)) * (scale * side);
+    vec2 rise = height_beside - vec2(height);
+    vec3 slope = (cross_y * rise.x + cross_x * rise.y) * (scale * side);
     return normalize(normal * max(abs(area), 1e-12) - slope);
 }
 
@@ -105,14 +106,13 @@ vec2 place_all_round([[name("Way"), value(0, 0, 1)]] vec3 viewdir, [[name("Turn"
 
 // A height as the picture of a normal map, for the node that reads one.
 [[node("heighttonormal"), name("Normal map of a height"), group("picture"), icon("Waves"), also("bump", "relief"), picture, pixels]]
-vec3 height_to_normal([[input("in"), name("Height"), value(0)]] float height, [[name("Strength"), value(1), usual(0, 2)]] float scale, [[given(place), name("Place")]] vec2 texcoord) {
+vec3 height_to_normal([[input("in"), name("Height"), value(0)]] float height, [[next("in")]] vec2 height_beside, [[name("Strength"), value(1), usual(0, 2)]] float scale, [[given(place), name("Place")]] vec2 texcoord) {
     vec2 along_x = ddx(texcoord);
     vec2 along_y = ddy(texcoord);
     float area = along_x.x * along_y.y - along_x.y * along_y.x;
     float side = area < 0.0 ? -1.0 : 1.0;
-    float rise_x = ddx(height);
-    float rise_y = ddy(height);
-    vec2 slope = vec2(rise_x * along_y.y - rise_y * along_x.y, rise_y * along_x.x - rise_x * along_y.x) * side / max(abs(area), 1e-12);
+    vec2 rise = height_beside - vec2(height);
+    vec2 slope = vec2(rise.x * along_y.y - rise.y * along_x.y, rise.y * along_x.x - rise.x * along_y.x) * side / max(abs(area), 1e-12);
     return normalize(vec3(-slope * scale, 1.0)) * 0.5 + vec3(0.5);
 }
 

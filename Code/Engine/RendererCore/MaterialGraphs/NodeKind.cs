@@ -17,6 +17,9 @@ internal abstract record NodeArgument
     /// <summary>What the engine calls by a word: <c>TIME</c>.</summary>
     public sealed record OfWord(string Word) : NodeArgument;
 
+    /// <summary>The number of an input in the pixel to the right and in the one below: what a slope is made of.</summary>
+    public sealed record OfNext(string Input) : NodeArgument;
+
     /// <summary>What an input that nobody gave a value would be given from where it is drawn.</summary>
     public sealed record OfPlace(GivenValue Given) : NodeArgument;
 

@@ -12,7 +12,7 @@ using Fluxion.MaterialGraphs.Tests;
 var watch = Stopwatch.StartNew();
 (string Name, Action Run)[] groups =
 [
-    ("the nodes", NodeTests.Run), ("reading", ReadTests.Run), ("writing", WriteTests.Run), ("small pictures", PictureTests.Run), ("changes", EditTests.Run), ("functions", FunctionTests.Run), ("many nodes", ManyTests.Run),
+    ("the nodes", NodeTests.Run), ("reading", ReadTests.Run), ("writing", WriteTests.Run), ("small pictures", PictureTests.Run), ("changes", EditTests.Run), ("functions", FunctionTests.Run), ("own nodes", OwnNodeTests.Run), ("many nodes", ManyTests.Run),
 ];
 var failed = 0;
 foreach (var (name, run) in groups)

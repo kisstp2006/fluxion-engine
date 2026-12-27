@@ -20,6 +20,7 @@ static class WriteTests
         Colours();
         Pictures();
         Corners();
+        Slopes();
         Names();
         Limits();
     }
@@ -268,6 +269,27 @@ static class WriteTests
             <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="skin" /><input name="displacementshader" type="displacementshader" nodename="moved" /></surfacematerial>
             """));
         Expect.True(slope.Problems is [{ Fault: GraphFault.NotForCorners, Node.Name: "b" }] && Graphs.Fault(MaterialX.Target, slope.Shader!) is null, "what only a pixel has is told: " + string.Join("\n", slope.Problems));
+    }
+
+    /// <summary>What a slope is made of is worked out for the pixels beside, too, but not what is the same there.</summary>
+    private static void Slopes()
+    {
+        var written = Graphs.Write(Graphs.Read("""
+            <time name="now" type="float" /><multiply name="speed" type="float"><input name="in1" type="float" nodename="now" /></multiply>
+            <position name="where" type="vector3" /><add name="moved" type="vector3"><input name="in1" type="vector3" nodename="where" /><input name="in2" type="float" nodename="speed" /></add>
+            <noise3d name="wave" type="float"><input name="position" type="vector3" nodename="moved" /></noise3d>
+            <bump name="slope" type="vector3"><input name="height" type="float" nodename="wave" /></bump>
+            <dotproduct name="steep" type="float"><input name="in1" type="vector3" nodename="slope" /></dotproduct>
+            <bump name="again" type="vector3"><input name="height" type="float" nodename="steep" /></bump>
+            """ + Skin("<input name=\"geometry_normal\" type=\"vector3\" nodename=\"again\" />")));
+        var shader = written.Shader!;
+        Expect.True(Graphs.Fault(MaterialX.Target, shader) is null, shader + "\n" + Graphs.Fault(MaterialX.Target, shader));
+        int Times(string word) => shader.Split(word).Length - 1;
+        Expect.True(Times("float speed = ") == 1 && !shader.Contains("speed_right") && !shader.Contains("time_right"), "what is the same everywhere is there once:\n" + shader);
+        Expect.True(Times("float wave_right = ") == 1 && Times("float wave_below = ") == 1 && Times("float wave_right_right") == 0, "what is not is there once for each neighbour:\n" + shader);
+        // One that has nothing but a number has no slope, and needs no neighbours.
+        var flat = Graphs.Write(Graphs.Read("<bump name=\"slope\" type=\"vector3\"><input name=\"height\" type=\"float\" value=\"0.5\" /></bump>" + Skin("<input name=\"geometry_normal\" type=\"vector3\" nodename=\"slope\" />"))).Shader!;
+        Expect.True(!flat.Contains("_right") && Graphs.Fault(MaterialX.Target, flat) is null, flat);
     }
 
     private static void Names()

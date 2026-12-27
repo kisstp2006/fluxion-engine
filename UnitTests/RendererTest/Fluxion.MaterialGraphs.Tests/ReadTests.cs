@@ -56,7 +56,7 @@ static class ReadTests
             </open_pbr_surface>
             """);
         Expect.True(wrong.Problems is [{ Fault: GraphFault.WrongType, Input: "base_metalness" }], "only the colour does not fit: " + Graphs.Problems(wrong));
-        Expect.True(wrong.Find("skin")!.Input("base_metalness")!.From is null, "and its wire is left out");
+        Expect.True(wrong.Find("skin")!.Input("base_metalness") is { From: null, Misfit.Node.Name: "red" }, "and its wire is left out, but not forgotten: a sheet shows it");
     }
 
     private static void Offered()

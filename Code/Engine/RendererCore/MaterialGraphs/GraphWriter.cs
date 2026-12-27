@@ -47,14 +47,23 @@ public sealed partial class GraphWriter
     }
 
     /// <summary>One stage of the shader as it grows.</summary>
-    private sealed class Stage(ShaderFileStage about)
+    /// <param name="middle">Where nodes are worked out once more for a pixel's neighbour: the stage of the pixel itself, in whose text they are.</param>
+    private sealed class Stage(ShaderFileStage about, Stage? middle = null)
     {
         public ShaderFileStage About { get; } = about;
         public bool IsCorners => About.Word != Fragment;
-        public List<(string Text, GraphNode? Node)> Lines { get; } = [];
+        public Stage? Middle { get; } = middle;
+        /// <summary>What says how much something changes from the pixel to the neighbour, and what the neighbour's names end with.</summary>
+        public string Step { get; private init; } = "";
+        public string Side { get; private init; } = "";
+        public Stage Right => field ??= new(About, this) { Step = "ddx", Side = "_right" };
+        public Stage Below => field ??= new(About, this) { Step = "ddy", Side = "_below" };
+        /// <summary>The engine's words as they are in the neighbour.</summary>
+        public Dictionary<string, string> Moved { get; } = new(StringComparer.Ordinal);
+        public List<(string Text, GraphNode? Node)> Lines { get; } = middle?.Lines ?? [];
         /// <summary>What each node came to; each output of one that is made of nodes has a place of its own.</summary>
         public Dictionary<(Frame?, GraphNode, string Output), Got> Results { get; } = [];
-        public Dictionary<(Frame?, GraphNode), Frame?> Frames { get; } = [];
+        public Dictionary<(Frame?, GraphNode), Frame?> Frames { get; } = middle?.Frames ?? [];
         public Dictionary<GivenValue, string> Givens { get; } = [];
         public HashSet<string> Written { get; } = new(StringComparer.Ordinal);
         public float? Reach { get; set; }
@@ -533,6 +542,7 @@ public sealed partial class GraphWriter
             {
                 NodeArgument.OfInput input => ValueOf(node.Input(input.Input)!, frame, stage).Words,
                 NodeArgument.OfWord word => Word(word.Word, node, stage),
+                NodeArgument.OfNext next => Next(node.Input(next.Input)!, frame, stage),
                 NodeArgument.OfPlace place => Given(place.Given, stage).Words,
                 NodeArgument.OfPicture picture => Texel(picture, node, frame, stage),
                 _ => throw new InvalidOperationException(),
@@ -545,11 +555,31 @@ public sealed partial class GraphWriter
         foreach (var known in _target.Shader.Words)
         {
             if (known.Name != word) continue;
-            if (known.Stage is null || known.Stage == stage.About.Word) return word;
+            if (known.Stage is null || known.Stage == stage.About.Word) return There(word, word, known.Type, stage);
             Tell(GraphFault.NotForCorners, node, null, node.Name);
             return $"{known.Type}(0.0)";
         }
         return word;
+    }
+
+    /// <summary>A number in the pixel to the right and in the one below. A graphics card tells the difference between two pixels only once for each two by two of
+    /// them, and a glint on a slope made of those has steps: so what the number is made of is worked out there, too.</summary>
+    private string Next(GraphInput input, Frame? frame, Stage stage)
+    {
+        var here = ValueOf(input, frame, stage).Words;
+        // A slope of a slope would be nine times the nodes.
+        return stage.Middle is null ? $"vec2({ValueOf(input, frame, stage.Right).Words}, {ValueOf(input, frame, stage.Below).Words})" : $"vec2({here} + ddx({here}), {here} + ddy({here}))";
+    }
+
+    /// <summary>A word of the engine's as it is in the pixel that a stage is for.</summary>
+    private string There(string words, string name, string type, Stage stage)
+    {
+        if (stage.Middle is null || type is not ("float" or "vec2" or "vec3" or "vec4") || _target.InPixels.GetValueOrDefault(GivenValue.Time) == words) return words;
+        if (stage.Moved.TryGetValue(words, out var known)) return known;
+        var there = _shaderNames.Take(name.ToLowerInvariant() + stage.Side);
+        stage.Lines.Add(($"{type} {there} = {words} + {stage.Step}({words});", null));
+        stage.Moved.Add(words, there);
+        return there;
     }
 
     private string Texel(NodeArgument.OfPicture picture, GraphNode node, Frame? frame, Stage stage)
@@ -574,6 +604,7 @@ public sealed partial class GraphWriter
         var type = given switch { GivenValue.Place => GraphType.Vector2, GivenValue.Time => GraphType.Number, _ => GraphType.Vector3 };
         if (stage.Givens.TryGetValue(given, out var known)) return new(known, type);
         if (!(stage.IsCorners ? _target.InCorners : _target.InPixels).TryGetValue(given, out var words)) return new(GraphTypes.Literal(new float[type.Count()], type), type);
+        if (stage.Middle is { } middle) return new(There(Given(given, middle).Words, given.ToString(), type.InShader(), stage), type);
         if (words.AsSpan().ContainsAny('(', ' '))
         {
             var name = _shaderNames.Take(given.ToString().ToLowerInvariant());
@@ -678,8 +709,10 @@ public sealed partial class GraphWriter
         }
         if (kind.Passes) return new(ValueOf(node.Inputs[0], frame, stage).As(node.Type), node.Type);
         var arguments = Arguments(node, kind.Arguments, frame, stage);
+        // What does not change from one pixel to the next is worked out once.
+        if (stage.Middle is { } middle && middle.Results.TryGetValue((frame, node, ""), out var same) && arguments == Arguments(node, kind.Arguments, frame, middle)) return same;
         var function = kind.Source!.Take(kind.Function, node.Type, _shaderNames.Taken, _isTaken, _functions);
-        var name = _shaderNames.Take(node.Element[GraphWords.Name] ?? node.Name);
+        var name = _shaderNames.Take((node.Element[GraphWords.Name] ?? node.Name) + stage.Side);
         stage.Lines.Add(($"{type.InShader()} {name} = {function}({arguments});", node));
         // A colour with another type of three numbers is the same to a shader, and to a wire it is what the node says.
         return new(name, kind.Gives == GraphType.None || node.Type.Count() == type.Count() ? node.Type : type);

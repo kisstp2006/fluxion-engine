@@ -216,7 +216,7 @@ internal sealed class NodeFile
     /// <summary>What is said for a graph alone, and is no hint of a shader's own values.</summary>
     private static readonly HashSet<string> OfGraphs = new(StringComparer.Ordinal)
     {
-        "node", "types", "icon", "also", "everyday", "picture", "outputs", "passes", "end", "only_in", "writes", "beside", "fixed", "input", "value", "start", "given", "word", "engine", "sampled", "seldom", "typed", "choice", "key", "picture_key", "attribute", "anything", "ignores", "pixels", "kept", "type", "ours",
+        "node", "types", "icon", "also", "everyday", "picture", "outputs", "passes", "end", "only_in", "writes", "beside", "fixed", "input", "value", "start", "given", "word", "engine", "sampled", "seldom", "typed", "choice", "key", "picture_key", "attribute", "anything", "ignores", "pixels", "kept", "type", "ours", "next",
     };
 
     private FieldHints HintsOf(ShaderAbout about) => ShaderHints.Of(about with { Hints = [.. about.Hints.Where(static hint => !OfGraphs.Contains(hint.Name))] },
@@ -256,6 +256,7 @@ internal sealed class NodeFile
                 var place = rest is [{ } named, ..] ? Array.Find(all, other => other.Name == named.Text) : null;
                 return new NodeArgument.OfPicture(picture.Text, isEngines, place?.Name, place is null ? [] : Take(place));
             }
+            if (TextOf(parameter.About, "next") is { } slope) return new NodeArgument.OfNext(slope);
             if (Hint(parameter.About, "engine") is not null) return new NodeArgument.OfPlace(GivenOf(parameter.About));
             var input = InputOf(from.Name, parameter);
             if (!inputs.Exists(other => other.Name == input.Name)) inputs.Add(input);
