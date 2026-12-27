@@ -23,8 +23,7 @@ compute(8, 8) {
     ivec2 column = ivec2(global_id.xy);
     if (column.x < int(aerial_side) && column.y < int(aerial_side)) {
         vec2 unit = (vec2(column) + vec2(0.5)) / aerial_side;
-        vec4 ahead = inverse_view_projection * vec4(unit.x * 2.0 - 1.0, 1.0 - unit.y * 2.0, 0.5, 1.0);
-        vec3 dir = normalize(ahead.xyz / ahead.w - eye_place.xyz);
+        vec3 dir = way_through(unit);
         vec3 start = vec3(0.0, sky_planet.z, 0.0);
         float range = sky_planet.w;
         float ground_hit = sphere_hit(sky_planet.z, dir.y, sky_planet.x);

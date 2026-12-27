@@ -83,6 +83,13 @@ const float local_least_stops = -12.0;
 texture2d exposure_state : 9;
 
 // The first row of a block of the light tiles.
+// The way from the eye through a place on the picture, uv across it and down it. It is taken from infinitely far: of a place
+// near the eye there are too few digits left where the camera is far from the world's middle.
+vec3 way_through(vec2 uv) {
+    vec4 far = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    return normalize(far.xyz - eye_place.xyz * far.w);
+}
+
 int tile_rows(uint block) {
     return int(block) * int(tile_grid.y);
 }

@@ -19,9 +19,8 @@ private vec3 screen_across_ray;
 private vec3 screen_down_ray;
 
 vec3 screen_ray_to(vec2 uv) {
-    vec4 ahead = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
-    vec3 there = ahead.xyz / ahead.w;
-    return (there - eye_place.xyz) / (dot(view_depth_row.xyz, there) + view_depth_row.w);
+    vec3 way = way_through(uv);
+    return way / dot(view_depth_row.xyz, way);
 }
 
 void screen_rays() {

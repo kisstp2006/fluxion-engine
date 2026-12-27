@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Where the sky was on last frame's picture: it has no surface to carry a motion, so it is the camera's turn alone that
+// moves it. The includer includes view.fxs, lighting.fxs and numbers.fxs first.
+
+// How far away the sky is taken to be: far enough that the eye's own motion does not move it.
+const float sky_distance = 10000.0;
+
+// Where the way through uv went through last frame's picture; z is nought where it was behind the camera.
+vec3 sky_place_before(vec2 uv) {
+    vec4 then = previous_view_projection * vec4(eye_place.xyz + way_through(uv) * sky_distance, 1.0);
+    return then.w > least_length ? vec3(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5, 1.0) : vec3(0.0);
+}
+
+// The same as a move, on a picture whose sides are one.
+vec2 sky_motion(vec2 uv) {
+    vec3 before = sky_place_before(uv);
+    return before.z > 0.0 ? uv - before.xy : vec2(0.0);
+}
