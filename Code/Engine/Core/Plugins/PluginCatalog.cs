@@ -11,7 +11,7 @@ public sealed record ServiceDescriptor(Type Type, Func<PluginContext, GameServic
 
 /// <summary>A plugin as the generator wrote it down from its attributes and its namespace.</summary>
 public sealed record PluginDescriptor(
-    string Id, Type Type, string Name, string Version, string MinimumEngine, string Description, string[] LeaveOut,
+    string Id, Type Type, string Name, string Version, string MinimumEngine, string Description, string[] LeaveOut, Fluxion.Rhi.Backend Graphics,
     Func<GamePlugin> Create, PluginDependency[] DependsOn, string[] UsesIfPresent, ServiceDescriptor[] Services,
     Func<GameSystem>[] Systems);
 

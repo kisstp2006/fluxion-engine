@@ -445,6 +445,7 @@ internal static partial class Program
         StretchDrawn();
         WindowAsAsked();
         OtherBackendsTried();
+        PluginsSayWhatDrawsBest();
         PointerLocked();
         FramesShownElsewhere();
         WindowUnseen();

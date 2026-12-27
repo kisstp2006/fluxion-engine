@@ -130,7 +130,8 @@ public sealed class DisplaySettings
 [ProjectSettings("rendering", Label = "Rendering")]
 public sealed class RenderingSettings
 {
-    /// <summary>The GPU interface, where the program asks for none.</summary>
+    /// <summary>The GPU interface, where the program asks for none. Auto is the one the plugins that are on draw best with: Direct3D 12 with the 3D
+    /// renderer, and Direct3D 11 without.</summary>
     public Fluxion.Rhi.Backend Backend = Fluxion.Rhi.Backend.Auto;
     /// <summary>Which graphics card, on a computer with two: the fast one, or the one that spares the battery. OpenGL takes the
     /// system's.</summary>
@@ -311,7 +312,8 @@ public sealed class ExportSettings
     /// is a path from the project's folder, any other a file's name in every folder.</summary>
     public string[] LeaveOut = [];
     /// <summary>The graphics interfaces for which the copy brings what a player's first start would otherwise make: shaders compiled,
-    /// pictures compressed, meshes cut. None brings nothing, and where the project does not say it is <see cref="RenderingSettings.Backend"/>'s.</summary>
+    /// pictures compressed, meshes cut. None brings nothing, and where the project does not say it is the one the game is
+    /// drawn with by itself (<see cref="RenderingSettings.Backend"/>).</summary>
     public Fluxion.Rhi.Backend[]? Graphics;
 }
 

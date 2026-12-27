@@ -94,6 +94,7 @@ public class GameApplication : IDisposable
             Context = Context.Create(IsGuest ? Backend.None : options.Backend);
             var rendering = project.Settings<RenderingSettings>();
             var backend = options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? rendering.Backend : options.GraphicsBackend;
+            if (backend == Fluxion.Rhi.Backend.Auto) backend = PluginManager.GraphicsFor([.. project.EnabledPlugins, .. options.Plugins]);
             var (width, height) = (options.Width ?? display.WindowSize.Width, options.Height ?? display.WindowSize.Height);
             var hasWindow = Context.Backend != Backend.None;
             // With no window, the null interface runs every layer and draws nothing.

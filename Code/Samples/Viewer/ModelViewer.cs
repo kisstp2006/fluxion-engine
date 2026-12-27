@@ -92,12 +92,9 @@ public static class ModelViewer
             Console.Error.WriteLine(viewed.Missing());
             return ModelMissing;
         }
-        // Direct3D 12 unless --backend says otherwise: Direct3D 11 keeps a model's pictures small in an array, which
-        // cannot read Bistro's DDS pictures, and a headset takes no Vulkan.
         var options = GameApplicationOptions.FromArguments(arguments, new GameApplicationOptions
         {
             Title = $"{viewed.Name} - Fluxion Engine", Width = 1280, Height = 720, ProjectRoot = AppContext.BaseDirectory, Plugins = ["Renderer3D", "XR"],
-            GraphicsBackend = Fluxion.Rhi.Backend.D3D12,
         });
         Console.WriteLine($"Reading {file}");
         // Given back once the renderer has its own, or here when the game never got as far.

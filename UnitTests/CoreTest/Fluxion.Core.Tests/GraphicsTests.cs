@@ -185,6 +185,28 @@ internal static partial class Program
         Check(window.Elsewhere is null && application.ShownElsewhere is null && (width, height) != (80, 50) && (graphics.Width, graphics.Height) == (width, height), "and it comes up in its own size");
     }
 
+    /// <summary>A game is drawn with what its plugins draw best with, unless the project or the program names something else.</summary>
+    private static void PluginsSayWhatDrawsBest()
+    {
+        const string SaysDirect3D12 = "Unused";
+        Fluxion.Rhi.Backend Taken(string[] plugins, string project = "{}", Fluxion.Rhi.Backend asked = Fluxion.Rhi.Backend.Auto)
+        {
+            var root = NewFolder("drawn-best");
+            File.WriteAllText(Path.Combine(root, "project.fluxion"), project);
+            using var application = new GameApplication(new GameApplicationOptions
+            {
+                Backend = Fluxion.Platform.Backend.None, GraphicsBackend = asked, CapturePath = Path.Combine(root, "none.png"), Width = 16, Height = 16,
+                UserRoot = TestUserFolder, ProjectRoot = root, Plugins = plugins,
+            });
+            return application.Graphics!.Device.Backend;
+        }
+        Check(Taken([]) == Fluxion.Rhi.Backend.D3D11, "a game without such a plugin is drawn with Direct3D 11");
+        Check(Taken([SaysDirect3D12]) == Fluxion.Rhi.Backend.D3D12, "one with a plugin that draws best with Direct3D 12 is drawn with that");
+        Check(Taken([], """{ "plugins": { "enabled": ["Unused"] } }""") == Fluxion.Rhi.Backend.D3D12, "also where the project turns it on");
+        Check(Taken([SaysDirect3D12], """{ "rendering": { "backend": "d3d11" } }""") == Fluxion.Rhi.Backend.D3D11, "what the project names goes before it");
+        Check(Taken([SaysDirect3D12], asked: Fluxion.Rhi.Backend.D3D11) == Fluxion.Rhi.Backend.D3D11, "and what the program was asked for");
+    }
+
     /// <summary>A window asked to be drawn into with what this computer has not is drawn into with what it has, and a game
     /// in a window leaves its log in the player's folder.</summary>
     private static void OtherBackendsTried()

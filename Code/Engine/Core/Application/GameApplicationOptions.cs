@@ -36,8 +36,8 @@ public sealed class GameApplicationOptions
     public string? ProgramRoot { get; set; }
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
     public int? FrameLimit { get; set; }
-    /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL 3.3 core or OpenGL ES 3.0 (the window is made with that context; the 3D renderer needs compute and does not run on them); Auto picks. None, with no window, draws
-    /// nothing and still runs every layer: for benches. Where a window cannot be drawn into with it, the others are tried, and the
+    /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL 3.3 core or OpenGL ES 3.0 (the window is made with that context; the 3D renderer needs compute and does not run on them). Auto
+    /// takes the project's, or else the one the plugins draw best with (<see cref="PluginAttribute.Graphics"/>), or Direct3D 11. None, with no window, draws nothing and still runs every layer: for benches. Where a window cannot be drawn into with it, the others are tried, and the
     /// log says so; a capture is made with it or not at all.</summary>
     public Fluxion.Rhi.Backend GraphicsBackend { get; set; } = Fluxion.Rhi.Backend.Auto;
     /// <summary>Where the last frame is saved as a PNG when the game ends. The frames are drawn into a texture rather

@@ -75,7 +75,7 @@ public sealed class GameExport(ExportOptions options)
         var programs = program.Files(name, out var start);
         files.AddRange(programs);
         var ahead = new MadeAhead(root, Path.Combine(root, WorkFolder), said => Tell(ExportStep.MakingAhead, said));
-        if (options.WithMadeAhead) files.AddRange(ahead.Files(programs.First(file => file.Path == start).Source!, project, settings, stop));
+        if (options.WithMadeAhead) files.AddRange(ahead.Files(programs.First(file => file.Path == start).Source!, settings, stop));
         files.AddRange(LicenceFiles.For(files));
         var (copied, removed) = folder.Write(files, (done, path) => Progressed?.Invoke(new(ExportStep.Copying, done, files.Count, path)), stop);
 

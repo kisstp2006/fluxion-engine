@@ -89,7 +89,7 @@ namespace TestGame.Plugins.Scores
 
 namespace TestGame.Plugins.Unused
 {
-    [Plugin("Never on")]
+    [Plugin("Never on", Graphics = Fluxion.Rhi.Backend.D3D12)]
     public sealed class UnusedPlugin : GamePlugin
     {
         public override void Start(PluginContext context) => Happened.Log.Add("unused started");

@@ -64,6 +64,11 @@ public sealed class PluginManager : IDisposable
         _updated = [.. _services];
     }
 
+    /// <summary>The graphics interface that the plugins turned on draw best with, the first's that says so (<see cref="PluginAttribute.Graphics"/>),
+    /// or <see cref="Rhi.Backend.Auto"/>: asked before they start, as they start with it.</summary>
+    internal static Rhi.Backend GraphicsFor(IEnumerable<string> enabled) =>
+        enabled.Select(id => PluginCatalog.Find(id)?.Graphics ?? Rhi.Backend.Auto).FirstOrDefault(graphics => graphics != Rhi.Backend.Auto);
+
     /// <summary>The plugins in the order they start: each after those it depends on and those it uses that are on,
     /// otherwise as the project lists them.</summary>
     private static List<PluginDescriptor> Order(IReadOnlyList<string> enabled, string engineVersion, ICollection<UnfitPlugin>? problemsFound)

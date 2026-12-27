@@ -13,8 +13,9 @@ using Fluxion.Renderer2D;
 namespace Fluxion.Renderer3D;
 
 /// <summary>The 3D world drawn on the GPU: meshes, materials and cameras, culled on the GPU and drawn unlit or as a
-/// debug view. Turned on by <c>"Renderer3D"</c> in <c>plugins.enabled</c>.</summary>
-[Plugin("3D renderer", Version = "1.0.0", MinimumEngine = "0.5",
+/// debug view. Turned on by <c>"Renderer3D"</c> in <c>plugins.enabled</c>. It draws best with Direct3D 12: there every picture
+/// keeps its own size, where Direct3D 11 has them all in one array of one size.</summary>
+[Plugin("3D renderer", Version = "1.0.0", MinimumEngine = "0.5", Graphics = Rhi.Backend.D3D12,
         Description = "Meshes cut into meshlets, culled on the GPU in two phases against a depth pyramid and drawn through mesh shaders or indirect draws.")]
 public sealed class Renderer3DPlugin : GamePlugin;
 

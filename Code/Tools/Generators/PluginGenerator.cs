@@ -151,6 +151,7 @@ public sealed partial class PluginGenerator : IIncrementalGenerator
         if (id.Length == 0) return new(Kind.Plugin, typeName, space, "", "a plugin needs a namespace of its own, whose last part is its folder", where);
         string name = type.Name, version = "", engine = "", description = "";
         var leaveOut = new List<string>();
+        var graphics = 0;
         if (AttributeOf(type, PluginAttributeName) is { } plugin)
         {
             if (plugin.ConstructorArguments.Length > 0 && plugin.ConstructorArguments[0].Value is string given) name = given;
@@ -159,6 +160,7 @@ public sealed partial class PluginGenerator : IIncrementalGenerator
                 if (named.Key == "Version" && named.Value.Value is string givenVersion) version = givenVersion;
                 else if (named.Key == "MinimumEngine" && named.Value.Value is string givenEngine) engine = givenEngine;
                 else if (named.Key == "Description" && named.Value.Value is string givenDescription) description = givenDescription;
+                else if (named.Key == "Graphics" && named.Value.Value is int givenGraphics) graphics = givenGraphics;
                 else if (named.Key == "LeaveOut" && !named.Value.IsNull)
                     leaveOut.AddRange(named.Value.Values.Select(value => value.Value as string).Where(value => value != null)!);
             }
@@ -180,7 +182,7 @@ public sealed partial class PluginGenerator : IIncrementalGenerator
             depends.Add($"new {Plugins}PluginDependency({Literal(IdOf(other))}, {Literal(minimum)})");
         }
         var code = $"{Literal(id)}, typeof({typeName}), {Literal(name)}, {Literal(version)}, {Literal(engine)}, {Literal(description)}, "
-                 + $"{Array("string", leaveOut.Select(Literal))}, static () => new {typeName}(), "
+                 + $"{Array("string", leaveOut.Select(Literal))}, (global::Fluxion.Rhi.Backend){graphics}, static () => new {typeName}(), "
                  + $"{Array(Plugins + "PluginDependency", depends)}, {Array("string", uses)}";
         return new(Kind.Plugin, typeName, space, code, null, where, id);
     }

@@ -9,7 +9,7 @@ namespace Fluxion.Export;
 /// <summary>What a player's computer would otherwise make at the first start and keep: the game's shaders compiled, its models' and
 /// materials' pictures compressed, its meshes' levels and fields. The game's own program makes it here, run once for each graphics
 /// interface with nothing to see (<c>--make-ahead</c>), and the copy has it beside the program. A project says for which interfaces:
-/// <see cref="ExportSettings.Graphics"/>. Shaders are made ahead for Direct3D; Vulkan's
+/// <see cref="ExportSettings.Graphics"/>, or it is the one the game is drawn with by itself. Shaders are made ahead for Direct3D; Vulkan's
 /// and OpenGL's are written as fast as they are read, and each driver's own last step is always the player's.</summary>
 internal sealed class MadeAhead(string projectRoot, string workFolder, Action<string> said)
 {
@@ -24,17 +24,18 @@ internal sealed class MadeAhead(string projectRoot, string workFolder, Action<st
     public IReadOnlyList<string> Problems => _problems;
 
     /// <summary>The files for the copy, made by <paramref name="program"/>.</summary>
-    public IReadOnlyList<ExportFile> Files(string program, ProjectFile project, ExportSettings settings, CancellationToken stop)
+    public IReadOnlyList<ExportFile> Files(string program, ExportSettings settings, CancellationToken stop)
     {
         var made = Path.Combine(workFolder, DiskCache.MadeFolder);
         // Emptied, as what a game no longer uses would stay in it; what is made is copied from this computer's own, and so again soon.
         if (Directory.Exists(made)) Directory.Delete(made, recursive: true);
-        foreach (var graphics in settings.Graphics?.Distinct() ?? [UsualGraphics(project)])
+        foreach (var graphics in settings.Graphics?.Distinct() ?? [Backend.Auto])
         {
             var folder = Path.Combine(workFolder, "making");
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
-            said($"what is slow to make, for {graphics}");
-            if (Run(program, graphics, folder, stop) is { } problem) _problems.Add($"{graphics}: {problem}");
+            var isNamed = graphics != Backend.Auto;
+            said(isNamed ? $"what is slow to make, for {graphics}" : "what is slow to make");
+            if (Run(program, graphics, folder, stop) is { } problem) _problems.Add(isNamed ? $"{graphics}: {problem}" : problem);
             if (Directory.Exists(folder)) MoveInto(made, folder);
         }
         if (!Directory.Exists(made)) return [];
@@ -42,10 +43,8 @@ internal sealed class MadeAhead(string projectRoot, string workFolder, Action<st
             .Select(file => new ExportFile(DiskCache.MadeFolder + "/" + Path.GetRelativePath(made, file).Replace('\\', '/'), file)).OrderBy(file => file.Path, StringComparer.Ordinal)];
     }
 
-    /// <summary>What the game is drawn with where its export does not say: Direct3D 11, unless the project names another.</summary>
-    private static Backend UsualGraphics(ProjectFile project) => project.Settings<RenderingSettings>().Backend is var asked && asked == Backend.Auto ? Backend.D3D11 : asked;
-
-    /// <summary>Has the program make it into the folder; what went wrong, or null.</summary>
+    /// <summary>Has the program make it into the folder, for the graphics interface it takes by itself where that is <see cref="Backend.Auto"/>; what
+    /// went wrong, or null.</summary>
     private string? Run(string program, Backend graphics, string folder, CancellationToken stop)
     {
         var start = new ProcessStartInfo(program, ["--project", projectRoot, "--user", Path.Combine(workFolder, "user"), "--backend", graphics.ToString(), "--make-ahead", folder])

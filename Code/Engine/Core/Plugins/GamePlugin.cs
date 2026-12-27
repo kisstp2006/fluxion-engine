@@ -95,6 +95,9 @@ public sealed class PluginAttribute(string name) : Attribute
     public string MinimumEngine { get; set; } = "";
     public string Description { get; set; } = "";
     public string[] LeaveOut { get; set; } = [];
+    /// <summary>The graphics interface it draws best with: what the game is drawn with while the plugin is on, where neither the program nor the
+    /// project names one.</summary>
+    public Fluxion.Rhi.Backend Graphics { get; set; }
 }
 
 /// <summary>A plugin this one cannot run without: it must be on too, at least at <see cref="MinimumVersion"/>, and
