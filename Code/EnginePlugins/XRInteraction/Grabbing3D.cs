@@ -48,10 +48,10 @@ public struct XrGrabbable3D
 [Component(Name = "XrHeld3D", SnakeCaseFields = true)]
 public struct XrHeld3D
 {
-    public EntityId Controller;
-    public Vector3 Offset;
-    public Quaternion Turn;
-    public float GravityScale;
+    [Result] public EntityId Controller;
+    [Result] public Vector3 Offset;
+    [Result] public Quaternion Turn;
+    [Result] public float GravityScale;
 }
 
 /// <summary>Picks up what a squeezing hand reaches, and throws it with the hand's own speed as the grip opens.</summary>

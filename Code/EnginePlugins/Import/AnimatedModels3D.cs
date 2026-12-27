@@ -34,8 +34,8 @@ public struct ModelSkin3D
 [Component(Name = "ModelBounds3D", SnakeCaseFields = true)]
 public struct ModelBounds3D
 {
-    public Vector3 Middle;
-    public float Radius;
+    [Result] public Vector3 Middle;
+    [Result] public float Radius;
     /// <summary>How many times the sphere its animations are taken to reach: within that it counts as on screen.</summary>
     [Usual(1, 10)] public float CullMargin = UsualCullMargin;
 

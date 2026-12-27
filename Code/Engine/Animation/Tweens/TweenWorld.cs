@@ -2,6 +2,7 @@
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -29,11 +30,11 @@ public struct Tween
     /// <summary>Held where it is while on.</summary>
     public bool Paused;
     /// <summary>Seconds into this time through it.</summary>
-    public float Elapsed;
+    [Result] public float Elapsed;
     /// <summary>Times it has played through.</summary>
-    public uint Passes;
+    [Result] public uint Passes;
     /// <summary>Played through the last time: it goes at the next pass.</summary>
-    public bool Done;
+    [Result] public bool Done;
 
     public Tween() { }
 

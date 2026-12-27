@@ -5,6 +5,7 @@ using Fluxion.Animation.Players;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -27,7 +28,7 @@ public struct XrBody3D
     /// <summary>Whether the legs step after the body; without it a game's own animation has them.</summary>
     public bool MoveLegs = true;
     /// <summary>The avatar's root while it is worn.</summary>
-    public EntityId Worn;
+    [Result] public EntityId Worn;
 
     public XrBody3D() { }
 }

@@ -5,8 +5,8 @@ namespace Fluxion.Core.Scripting;
 /// What an inspector is told of a field beside its type and value. Put on a script's or a component's field (or
 /// auto-property), each is copied by the generator into the field's <see cref="FieldHints"/>, made there as written,
 /// with no reflection. Every hint of the engine derives from this; .NET's own designer attributes of
-/// <c>System.ComponentModel</c> (<c>[Category]</c>, <c>[Description]</c>, <c>[DisplayName]</c>, <c>[ReadOnly]</c>...) are
-/// copied too.
+/// <c>System.ComponentModel</c> (<c>[Category]</c>, <c>[Description]</c>, <c>[DisplayName]</c>, <c>[ReadOnly(true)]</c> for one that is
+/// shown and not changed, <c>[Browsable(false)]</c> for one that is not shown...) are copied too.
 /// <code>
 /// [Category("Combat"), Range(0, 100, Step = 1)]
 /// public int Health = 100;
@@ -85,6 +85,13 @@ public sealed class UsedWhenAttribute(string field, params string[] values) : Fi
     public string Field { get; } = field;
     public IReadOnlyList<string> Values { get; } = values;
 }
+
+/// <summary>What the code works out by itself as the game runs, as whether a body stands on the floor: it is shown of a running game, never
+/// to be changed there, and not in a scene, where it says nothing yet.
+/// <code>
+/// [Result] public int Jumps;
+/// </code></summary>
+public sealed class ResultAttribute : FieldHintAttribute;
 
 /// <summary>A field that means something only where the thing has another part too, as how far the shadow of a sun reaches: it is not
 /// shown without that part.

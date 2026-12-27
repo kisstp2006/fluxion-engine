@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Animation.Players;
@@ -40,31 +42,31 @@ public struct AnimationPlayer
     /// <summary>Held where it is while on.</summary>
     public bool Paused;
     /// <summary>What it plays, or played last.</summary>
-    public short Current = NoAnimation;
+    [Result] public short Current = NoAnimation;
     /// <summary>Whether it is playing now: the pass's.</summary>
-    public bool Playing;
+    [Result] public bool Playing;
     /// <summary>Seconds into what it plays, in its own time: a blend space's go from nought to one.</summary>
-    public float Position;
-    public PlayerRequest Request;
-    public short Wanted = NoAnimation;
-    public float From;
+    [Result] public float Position;
+    [Browsable(false)] public PlayerRequest Request;
+    [Browsable(false)] public short Wanted = NoAnimation;
+    [Browsable(false)] public float From;
     /// <summary>What plays once what it plays has finished: <see cref="Queue"/>.</summary>
-    public short Next = NoAnimation;
+    [Result] public short Next = NoAnimation;
     /// <summary>Whether the pass has looked at it yet, and so at <see cref="Autoplay"/>.</summary>
-    public bool Started;
+    [Browsable(false)] public bool Started;
     /// <summary>Played from its end toward its start: <see cref="PlayBackwards"/>.</summary>
-    public bool Backwards;
+    [Result] public bool Backwards;
     /// <summary>How long a change from one clip to another fades, in seconds, where <see cref="Play"/> does not say;
     /// nought cuts straight to it.</summary>
     public float DefaultBlend;
     /// <summary>What <see cref="Play"/> asked the fade to take; below nought, <see cref="DefaultBlend"/>.</summary>
-    public float Blend = DefaultFade;
+    [Browsable(false)] public float Blend = DefaultFade;
     /// <summary>While a change fades: what it played before, where in it it is, and how long the fade has gone and
     /// takes.</summary>
-    public short Fading = NoAnimation;
-    public float FadingPosition;
-    public float Fade;
-    public float FadeLength;
+    [Browsable(false)] public short Fading = NoAnimation;
+    [Browsable(false)] public float FadingPosition;
+    [Browsable(false)] public float Fade;
+    [Browsable(false)] public float FadeLength;
     /// <summary>Where in a blend space it plays: along its one axis, or across its two.</summary>
     public float BlendX;
     public float BlendY;
@@ -78,13 +80,13 @@ public struct AnimationPlayer
     /// <summary>A layer's place among those over the same player: the lowest first, each over those before it.</summary>
     public int Order;
     /// <summary>Whether a layer showed at the last pass: what a change fades from.</summary>
-    public bool Shown;
+    [Browsable(false)] public bool Shown;
     /// <summary>What it was last posed with, its blend, weight, mode, mask, what it plays over and its order, as one
     /// number: a change to any poses its group again though nothing plays. Nought before its first pass.</summary>
-    public ulong PosedLook;
+    [Browsable(false)] public ulong PosedLook;
     /// <summary>Whether what it plays started since it last moved on: an event at its start is passed as it moves off
     /// it.</summary>
-    public bool Fresh;
+    [Browsable(false)] public bool Fresh;
 
     public AnimationPlayer() { }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
@@ -67,7 +68,7 @@ public struct Animator
     /// <summary>How far its head turns at most toward where it looks, in radians: 80 degrees, about as far as a person's.</summary>
     [Unit("°"), Range(0, MathF.PI)] public float MaxHeadTurn = MathF.PI * 4 / 9;
     /// <summary>Its place among the animators' runtimes, kept by them: none before its first frame.</summary>
-    public int Slot;
+    [Browsable(false)] public int Slot;
 
     public Animator() { }
 

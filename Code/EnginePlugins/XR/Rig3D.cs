@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -38,7 +39,7 @@ public struct XrController3D
 {
     public XrHand Hand;
     public XrHandPose Pose;
-    public bool Tracked;
+    [Result] public bool Tracked;
 }
 
 /// <summary>Places the rig where the headset saw the head and the hands, and passes the origin's floor and recentring on

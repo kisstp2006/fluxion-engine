@@ -42,7 +42,7 @@ public struct Decal3D
     /// <summary>Over how many of its last seconds it fades away.</summary>
     public float Fade = 1;
     /// <summary>How long it has been there, in seconds: counted for one with a <see cref="Lifetime"/>.</summary>
-    public float Age;
+    [Result] public float Age;
     /// <summary>A normal map laid on (linear, glTF's way up), its x along the box's +x and its y along its +y.</summary>
     public Handle<Picture> NormalTexture;
     /// <summary>How much of the surface's normal the normal map replaces where the decal covers it.</summary>

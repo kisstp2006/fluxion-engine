@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using Fluxion.Animation.Humanoid;
 using Fluxion.Core.Resources;
@@ -47,7 +48,7 @@ public struct LookAt3D
     /// <summary>How far its eyes follow, in degrees, one to one, in place of its VRM's maps; nought for the maps.</summary>
     public float EyeRange;
     /// <summary>Whether its look turned its eyes, to be put back once it looks at nothing: the engine's.</summary>
-    public bool Turned;
+    [Browsable(false)] public bool Turned;
 
     /// <summary>The maps its eyes follow by: the rig's, or its eye range's.</summary>
     public readonly LookAtMaps MapsOf(HumanoidRig rig)

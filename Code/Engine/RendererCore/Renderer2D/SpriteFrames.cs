@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
@@ -193,9 +194,9 @@ public struct AnimatedSprite2D
     [SavedAs("speed_scale")] public float Speed = 1;
     public bool Playing;
     /// <summary><see cref="Play"/>'s own speed, turned round by a ping-pong.</summary>
-    public float CustomSpeed = 1;
+    [Browsable(false)] public float CustomSpeed = 1;
     /// <summary>Whether its autoplay is behind it: started, or passed over for what the game played first.</summary>
-    public bool Started;
+    [Browsable(false)] public bool Started;
 
     public AnimatedSprite2D() { }
 

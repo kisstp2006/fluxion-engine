@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -86,16 +87,16 @@ public struct AudioPlayer
     /// <summary>Held where it is while on.</summary>
     public bool Paused;
     /// <summary>Whether it plays - held or not - as of this frame's audio pass, and at once from a play.</summary>
-    public bool Playing;
+    [Result] public bool Playing;
     /// <summary>Seconds into the clip, as of this frame's audio pass.</summary>
-    [Unit("s")] public float Position;
-    public AudioRequest Request;
+    [Result, Unit("s")] public float Position;
+    [Browsable(false)] public AudioRequest Request;
     /// <summary>Where a play or a seek asked to go, in seconds.</summary>
-    [Unit("s")] public float From;
+    [Browsable(false), Unit("s")] public float From;
     /// <summary>Whether the audio pass has looked at it yet, and so at <see cref="Autoplay"/>.</summary>
-    public bool Started;
+    [Browsable(false)] public bool Started;
     /// <summary>The device's voice playing it, or nought.</summary>
-    public ulong Voice;
+    [Browsable(false)] public ulong Voice;
 
     public AudioPlayer() { }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.ComponentModel;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
@@ -34,9 +35,9 @@ public struct Timer
     /// <summary>Keeps its time and says nothing.</summary>
     public bool Paused;
     public TimerClock Clock = TimerClock.Update;
-    public float TimeLeft;
+    [Result] public float TimeLeft;
     /// <summary>Whether it has been counted, so <see cref="Autostart"/> starts it once.</summary>
-    public bool Counted;
+    [Browsable(false)] public bool Counted;
 
     public Timer() { }
 

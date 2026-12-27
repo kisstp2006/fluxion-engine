@@ -128,8 +128,8 @@ public struct NavigationAgent3D
     public float TimeHorizon = DefaultTimeHorizon;
     /// <summary>Whether it got there, and whether it stopped looking (got there, or no way there), as of the last
     /// <c>NextPathPosition</c>: what the messages said last. A new target is not finished.</summary>
-    public bool Reached;
-    public bool Finished;
+    [Result] public bool Reached;
+    [Result] public bool Finished;
 
     public NavigationAgent3D() { }
 
@@ -188,7 +188,7 @@ public struct NavigationObstacle3D
     public bool AvoidanceEnabled = true;
     public bool AffectPaths;
     /// <summary>How fast it is going, from where it was a step before.</summary>
-    public Vector3 Velocity;
+    [Result] public Vector3 Velocity;
 
     public NavigationObstacle3D() { }
 }

@@ -139,11 +139,11 @@ public struct CharacterBody3D
     /// <summary>Goes on with the floor's speed as it jumps or walks off one that moves; otherwise the floor's speed ends with
     /// the floor.</summary>
     public bool KeepFloorVelocity = true;
-    public bool OnFloor, OnWall, OnCeiling;
+    [Result] public bool OnFloor, OnWall, OnCeiling;
     /// <summary>The collider it stands on, or none, and how fast that carries it.</summary>
-    public EntityId Floor;
-    [Unit("m/s")] public Vector3 FloorVelocity;
-    public Vector3 FloorNormal, WallNormal;
+    [Result] public EntityId Floor;
+    [Result, Unit("m/s")] public Vector3 FloorVelocity;
+    [Result] public Vector3 FloorNormal, WallNormal;
 
     public CharacterBody3D() { }
 }
@@ -192,11 +192,11 @@ public struct RayCast3D
     public bool HitAreas;
     /// <summary>Looks through the body it is on.</summary>
     public bool ExcludeParent = true;
-    public bool Colliding;
+    [Result] public bool Colliding;
     /// <summary>What it hit: the body or area, and the collider.</summary>
-    [SavedAs("collider")] public EntityId Body;
-    [SavedAs("shape")] public EntityId Collider;
-    public Vector3 Point, Normal;
+    [Result, SavedAs("collider")] public EntityId Body;
+    [Result, SavedAs("shape")] public EntityId Collider;
+    [Result] public Vector3 Point, Normal;
 
     public RayCast3D() { }
 }
