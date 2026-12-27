@@ -67,6 +67,12 @@ public sealed class GameApplicationOptions
     /// <summary>Whether the game draws its first frame and then stands still until it is let go on (<see cref="GameApplication.IsHeld"/>): for a tool
     /// that looks at how it begins.</summary>
     public bool StartsHeld { get; set; }
+    /// <summary>Whether the window stays off the screen until <see cref="GameApplication.ShowItself"/>, though the game may ask for it: for a program that
+    /// shows the game's frames itself (<see cref="GameApplication.ShowElsewhere"/>).</summary>
+    public bool StartsUnseen { get; set; }
+    /// <summary>The card to draw on, by its LUID, where the project leaves the choice (<see cref="RenderingSettings.Adapter"/>) and the computer has it: that of the
+    /// program that is to show the game's frames, as two cards cannot share a picture. Nought leaves it to the project.</summary>
+    public ulong Card { get; set; }
     /// <summary>Whether another program plays the game and reads what it says: each log entry is then one line of JSON on
     /// the output (<see cref="Diagnostics.JsonLogWriter"/>), a line on the input is a command for the
     /// <see cref="GameApplication.Console"/>, and an error ends the game without waiting to be read in its window.</summary>

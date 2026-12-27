@@ -95,6 +95,11 @@ public sealed class GraphicsDevice : IDisposable
     private readonly GlContext? _glContext;
     private Surface _surface;
     private Texture _offscreen;
+    /// <summary>The size the surface or the texture in its place has, which may be another than the game's while that is shown elsewhere.</summary>
+    private (uint Width, uint Height) _madeAt;
+    private IFrameTaker? _taker;
+    /// <summary>What this frame is drawn into, where <see cref="_taker"/> shows it.</summary>
+    private Texture _taken;
     /// <summary>What the game is drawn into in the window's place, while a layer reads it or it is stretched; none
     /// otherwise.</summary>
     private Texture _picture;
@@ -111,6 +116,7 @@ public sealed class GraphicsDevice : IDisposable
         _glContext = glContext;
         _windowWidth = Math.Max(width, 1);
         _windowHeight = Math.Max(height, 1);
+        _madeAt = (_windowWidth, _windowHeight);
         Fit();
         _syncChanged = _ => ApplyPresentMode();
         VerticalSync.Changed += _syncChanged;
@@ -149,8 +155,8 @@ public sealed class GraphicsDevice : IDisposable
     private PresentMode _waitingMode = PresentMode.Enabled;
 
     private PresentMode PresentModeNow => !PacedElsewhere && VerticalSync.Value ? WaitingMode : PresentMode.Disabled;
-    /// <summary>OpenGL has only waiting and not waiting.</summary>
-    private bool WaitsForScreen => PresentModeNow is PresentMode.Enabled or PresentMode.Adaptive;
+    /// <summary>Whether each frame waits until the one before is shown.</summary>
+    public bool WaitsForScreen => PresentModeNow is PresentMode.Enabled or PresentMode.Adaptive;
 
     private void ApplyPresentMode()
     {
@@ -217,15 +223,15 @@ public sealed class GraphicsDevice : IDisposable
 
     /// <summary>A device drawing into <paramref name="nativeWindow"/>, <paramref name="width"/> by
     /// <paramref name="height"/> pixels; with <paramref name="capture"/> it draws into a texture instead, for a picture
-    /// to save. It draws on <paramref name="adapter"/> where there are two.</summary>
+    /// to save. It draws on <paramref name="adapter"/> where there are two, or on the <paramref name="card"/> of this LUID.</summary>
     public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false,
-                                           Adapter adapter = Adapter.HighPerformance) =>
-        ForWindow(OpenDevice(backend, adapter), nativeWindow, width, height, capture);
+                                           Adapter adapter = Adapter.HighPerformance, ulong card = 0) =>
+        ForWindow(OpenDevice(backend, adapter, card), nativeWindow, width, height, capture);
 
     /// <summary>What <see cref="ForWindow(Device, nint, uint, uint, bool)"/> draws with. It takes a second, and any thread may do it while that of
     /// the window does something else.</summary>
-    public static Device OpenDevice(RhiBackend backend = RhiBackend.Auto, Adapter adapter = Adapter.HighPerformance) =>
-        Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, ShaderCache = ShaderCache.Hooks, Debug = IsWatched });
+    public static Device OpenDevice(RhiBackend backend = RhiBackend.Auto, Adapter adapter = Adapter.HighPerformance, ulong card = 0) =>
+        Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, AdapterLuid = card, ShaderCache = ShaderCache.Hooks, Debug = IsWatched });
 
     /// <summary>With <c>FLUXION_WATCH_GPU=1</c> in its surroundings a program's device is watched: the API's own checks are on where they are installed, and
     /// should the card stop, the error says what it was drawing and whose memory it reached for. All drawing is slower for it.</summary>
@@ -346,8 +352,23 @@ public sealed class GraphicsDevice : IDisposable
         if (width == 0 || height == 0 || (width == _windowWidth && height == _windowHeight)) return;
         (_windowWidth, _windowHeight) = (width, height);
         Fit();
+        if (_taker is null) FitSurface();
+    }
+
+    private void FitSurface()
+    {
+        if (_madeAt == (_windowWidth, _windowHeight)) return;
+        _madeAt = (_windowWidth, _windowHeight);
         if (_surface.IsNone) MakeOffscreen();
-        else Device.Resize(_surface, width, height);
+        else Device.Resize(_surface, _windowWidth, _windowHeight);
+    }
+
+    /// <summary>Has the frames go to <paramref name="taker"/> instead of the window from the next one on; null shows them in the window again. Their size
+    /// is still that of <see cref="Resize"/>.</summary>
+    public void ShowInto(IFrameTaker? taker)
+    {
+        (_taker, _taken) = (taker, default);
+        if (taker is null) FitSurface();
     }
 
     /// <summary>From the next frame on, the flat layers are drawn into a picture of their own, <paramref name="width"/> by
@@ -377,8 +398,29 @@ public sealed class GraphicsDevice : IDisposable
         return (point - new Vector2(place.X, place.Y)) * (flat.Width / place.Width);
     }
 
-    /// <summary>The window, or the texture drawn into instead of one.</summary>
-    private RenderTarget WindowTarget(Color4? clear) => new(_surface, _offscreen, _windowWidth, _windowHeight, clear);
+    /// <summary>The window, or what is drawn into instead of one.</summary>
+    private RenderTarget WindowTarget(Color4? clear) => _taker is null
+        ? new(_surface, _offscreen, _windowWidth, _windowHeight, clear)
+        : new(default, _taken, _windowWidth, _windowHeight, clear);
+
+    /// <summary>Whether there is something to draw this frame into that is shown.</summary>
+    private bool HasTarget()
+    {
+        if (_taker is not { } taker) return true;
+        var began = Stopwatch.GetTimestamp();
+        _taken = taker.Next();
+        SecondsToShow = Stopwatch.GetElapsedTime(began).TotalSeconds;
+        return !_taken.IsNone;
+    }
+
+    /// <summary>Shows what was drawn: on the screen, or wherever else it is taken to.</summary>
+    private void Show()
+    {
+        var began = Stopwatch.GetTimestamp();
+        if (_taker is { } taker) taker.Take(WaitsForScreen);
+        else if (!_surface.IsNone) Device.Present(_surface);
+        SecondsToShow += Stopwatch.GetElapsedTime(began).TotalSeconds;
+    }
 
     /// <summary>The frame: each layer in order, the first clearing the target, then the picture shown. A window that is not
     /// <paramref name="windowShown"/> gets nothing, and the flat layers are drawn only into their own picture.</summary>
@@ -393,10 +435,13 @@ public sealed class GraphicsDevice : IDisposable
             _sorted = true;
         }
         World3D = null;
+        SecondsToShow = 0;
+        windowShown = windowShown && HasTarget();
+        if (!windowShown && Flat is null) return;
         var window = WindowTarget(ClearColor);
         var whole = Flat is { } apart ? new RenderTarget(default, apart.Texture, apart.Width, apart.Height, apart.ClearColor(ClearColor)) : window;
         // Flat layers with a picture of their own, and a capture, are drawn into a texture already.
-        var readFromWindow = Flat is null && !_surface.IsNone && _layers.Exists(static layer => layer.ReadsTarget);
+        var readFromWindow = Flat is null && whole.Texture.IsNone && _layers.Exists(static layer => layer.ReadsTarget);
         if (readFromWindow || !Area.Fills(whole.Width, whole.Height)) NeedPicture();
         else ForgetPicture();
         var inPicture = !_picture.IsNone;
@@ -417,20 +462,16 @@ public sealed class GraphicsDevice : IDisposable
         }
         if (inPicture) ShowPicture(flat, whole);
         else ClearIfUntouched(flat);
-        SecondsToShow = 0;
         if (!windowShown) return;
         if (Flat is not null)
         {
             ClearIfUntouched(window);
             Flat.Show(window);
         }
-        if (_surface.IsNone) return;
-        var began = Stopwatch.GetTimestamp();
-        Device.Present(_surface);
-        SecondsToShow = Stopwatch.GetElapsedTime(began).TotalSeconds;
+        Show();
     }
 
-    /// <summary>How long the last <see cref="DrawFrame"/> took to hand its picture to the screen, which waits there for the card and the screen.</summary>
+    /// <summary>How long the last <see cref="DrawFrame"/> took to hand its picture to the screen, or to who else shows it: it waits there for the card and the screen.</summary>
     public double SecondsToShow { get; private set; }
 
     /// <summary>The game's picture put where it is shown, with bars round it: in their colour, or nothing where the 3D world is behind.</summary>
@@ -481,8 +522,9 @@ public sealed class GraphicsDevice : IDisposable
     public void DrawOnly(RenderLayer layer)
     {
         World3D = null;
+        if (!HasTarget()) return;
         layer.Render(this, WindowTarget(Color4.Black));
-        if (!_surface.IsNone) Device.Present(_surface);
+        Show();
     }
 
     /// <summary>What a window about to be shown has until the game's first frame, as the system would show it white: a
@@ -511,7 +553,7 @@ public sealed class GraphicsDevice : IDisposable
     public byte[] ReadPixels()
     {
         if (_offscreen.IsNone) throw new InvalidOperationException("only a device drawing into a texture of its own can read its frame");
-        var pixels = new byte[(int)(_windowWidth * _windowHeight * BytesPerPixel)];
+        var pixels = new byte[(int)(_madeAt.Width * _madeAt.Height * BytesPerPixel)];
         Device.ReadTexture(_offscreen, pixels);
         return pixels;
     }
@@ -519,7 +561,7 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>Writes the last frame as a PNG.</summary>
     public void SaveCapture(string path)
     {
-        var png = Fluxion.Image.Image.EncodePng(ReadPixels(), (int)_windowWidth, (int)_windowHeight);
+        var png = Fluxion.Image.Image.EncodePng(ReadPixels(), (int)_madeAt.Width, (int)_madeAt.Height);
         if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder) Directory.CreateDirectory(folder);
         File.WriteAllBytes(path, png);
     }

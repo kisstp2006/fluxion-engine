@@ -444,6 +444,8 @@ internal static partial class Program
         WindowAsAsked();
         OtherBackendsTried();
         PointerLocked();
+        FramesShownElsewhere();
+        WindowUnseen();
         ShadersKeptOnDisk();
         PipelinesKeptOnDisk();
         UnusedShadersTrimmed();

@@ -10,6 +10,7 @@ using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Project;
 using Fluxion.Core.Scenes;
+using Fluxion.Platform;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
 
@@ -77,6 +78,111 @@ internal static partial class Program
         Expect(CursorMode.Normal, "an unlocked pointer is free");
         window.CursorMode = CursorMode.Hidden;
         Expect(CursorMode.Hidden, "a mode the game set on its window stays");
+    }
+
+    /// <summary>Two pictures by turns, for who shows a game's frames.</summary>
+    private sealed class Shown(GraphicsDevice graphics, uint width, uint height) : IFrameTaker, IDisposable
+    {
+        private readonly Texture[] _pictures = [graphics.CreatePicture(width, height, "shown"), graphics.CreatePicture(width, height, "shown")];
+        public int Frames, Asked;
+        public bool IsFull, Waits;
+        public Texture Last => _pictures[(Frames + 1) % 2];
+
+        public Texture Next()
+        {
+            Asked++;
+            return IsFull ? default : _pictures[Frames % 2];
+        }
+
+        public void Take(bool waits) => (Frames, Waits) = (Frames + 1, waits);
+
+        public byte[] Pixels()
+        {
+            var pixels = new byte[width * height * 4];
+            graphics.Device.ReadTexture(Last, pixels);
+            return pixels;
+        }
+
+        public void Dispose()
+        {
+            foreach (var picture in _pictures) graphics.Device.Destroy(picture);
+        }
+    }
+
+    /// <summary>A game whose frames another program shows draws them into the pictures that one gives it, in their size, and none while there is
+    /// none; then into its own again.</summary>
+    private static void FramesShownElsewhere()
+    {
+        using var application = new GameApplication(new GameApplicationOptions
+        {
+            Backend = Fluxion.Platform.Backend.None, CapturePath = Path.Combine(NewFolder("elsewhere"), "frame.png"), FrameLimit = 0, Width = 64, Height = 32,
+            UserRoot = TestUserFolder, ProjectRoot = NewFolder("elsewhere-project"),
+        });
+        var (graphics, drawn, sizes) = (application.Graphics!, new List<string>(), new List<(uint, uint)>());
+        graphics.ClearColor = new Color4(1, 0, 0, 1);
+        graphics.AddLayer(new Recorder("world", RenderOrder.World, drawn));
+        application.AddEventListener((in Event happened) =>
+        {
+            if (happened.Kind == EventKind.FramebufferResize) sizes.Add((happened.Size.Width, happened.Size.Height));
+            return false;
+        });
+        application.RunFrame();
+        using var small = new Shown(graphics, 48, 40);
+        application.ShowElsewhere(new Elsewhere { Width = 48, Height = 40, Scale = 2 }, small);
+        application.RunFrame();
+        application.RunFrame();
+        Check(small is { Frames: 2, Asked: 2, Waits: true } && graphics is { Width: 48, Height: 40, WaitsForScreen: true } && sizes.SequenceEqual([(48u, 40u)]), "each frame goes into a picture of who shows it, and the game is told their size once");
+        Check(small.Pixels() is [255, 0, 0, 255, ..] && drawn.Count == 3 && application.ShownElsewhere is { Scale: 2 }, "the whole frame is in it, the first layer clearing it");
+        Check(!application.Input.Focused, "it has the keys only when it is told so");
+        small.IsFull = true;
+        application.RunFrame();
+        Check(small is { Frames: 2, Asked: 3 } && drawn.Count == 3, "a frame that has no picture to go into is not drawn");
+        small.IsFull = false;
+        graphics.PacedElsewhere = true;
+        application.RunFrame();
+        Check(small is { Frames: 3, Waits: false }, "one paced by something else waits for nobody");
+        graphics.PacedElsewhere = false;
+
+        application.ShowElsewhere(new Elsewhere { Width = 48, Height = 40, Focused = true }, small);
+        application.SendFromElsewhere(new Event { Kind = EventKind.Key, Key = new() { Key = Key.A, VirtualKey = Key.A, Action = KeyAction.Press } });
+        application.SendFromElsewhere(new Event { Kind = EventKind.Cursor, Cursor = new() { X = 12, Y = 8, Dx = 1 } });
+        application.RunFrame();
+        Check(application.Input.Focused && application.Input.Keyboard.IsDown(Key.A) && application.Input.Mouse.Position == new Vector2(12, 8) && sizes.Count == 1, "what is done to the picture is heard as done to the window");
+        application.ShowElsewhere(new Elsewhere { Width = 48, Height = 40 }, small);
+        application.RunFrame();
+        Check(!application.Input.Focused && !application.Input.Keyboard.IsDown(Key.A), "keys that go elsewhere are let go of");
+
+        application.ShowItself();
+        graphics.Resize(24, 16);
+        application.RunFrame();
+        Check(application.ShownElsewhere is null && small.Frames == 5 && graphics.ReadPixels().Length == 24 * 16 * 4, "a game that shows itself again draws into its own, of its size");
+    }
+
+    /// <summary>A window kept off the screen from the start is there for the game, and comes up as the game asked for it.</summary>
+    private static void WindowUnseen()
+    {
+        using var application = new GameApplication(new GameApplicationOptions
+        {
+            Width = 96, Height = 64, UserRoot = TestUserFolder, ProjectRoot = NewFolder("unseen-project"), StartsUnseen = true, LogToFile = false, ShowConsole = false, Card = 1,
+        });
+        if (application.Window is not { } window || application.Graphics is not { } graphics) return;
+        application.RunFrame();
+        Check(application.ShownElsewhere is not null && window.Elsewhere is not null && graphics is { Width: > 0 } && graphics.Width == window.FramebufferSize.Width, "a window that starts unseen has its size");
+        application.Input.Mouse.Locked = true;
+        using (var there = new Shown(graphics, 80, 50))
+        {
+            application.ShowElsewhere(new Elsewhere { Width = 80, Height = 50, Scale = 1, Focused = true }, there);
+            application.RunFrame();
+            application.RunFrame();
+            Check(there.Frames == 2 && window.FramebufferSize == (80, 50) && window.IsFocused && application.Input.Focused, "its frames go to who shows them");
+            Check(window.CursorMode == CursorMode.Disabled, "what it asks of the pointer can be asked for");
+            application.Input.Mouse.Locked = false;
+            application.RunFrame();
+            application.ShowItself();
+        }
+        application.RunFrame();
+        var (width, height) = window.FramebufferSize;
+        Check(window.Elsewhere is null && application.ShownElsewhere is null && (width, height) != (80, 50) && (graphics.Width, graphics.Height) == (width, height), "and it comes up in its own size");
     }
 
     /// <summary>A window asked to be drawn into with what this computer has not is drawn into with what it has, and a game

@@ -106,12 +106,12 @@ public class GameApplication : IDisposable
                         Title = title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
                         Decorated = !display.Borderless, Maximized = display.Mode == WindowMode.Maximized, Visible = false,
                     };
-                    if (hasWindow) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, options.CapturePath is not null);
+                    if (hasWindow) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, rendering.Adapter == Fluxion.Rhi.Adapter.HighPerformance ? options.Card : 0, options.CapturePath is not null);
                     else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
                     else Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture, backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
                     Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");
                 }
-                if (Window is { } window) ShowWindow(window, Graphics, settings, display);
+                if (Window is { } window) ShowWindow(window, Graphics, settings, display, options.StartsUnseen);
                 Graphics.Stretch = display.Stretch;
                 Graphics.ClearColor = rendering.ClearColor;
                 Graphics.BarColor = display.BarColor;
@@ -181,21 +181,77 @@ public class GameApplication : IDisposable
     }
 
     /// <summary>A window made ready while it is hidden, and shown.</summary>
-    private void ShowWindow(Window window, GraphicsDevice graphics, ApplicationSettings settings, DisplaySettings display)
+    /// <param name="unseen">All that it would show is kept until it is asked to show itself.</param>
+    private void ShowWindow(Window window, GraphicsDevice graphics, ApplicationSettings settings, DisplaySettings display, bool unseen)
     {
+        if (unseen) Try("The window cannot be hidden", () => ShowElsewhere(new Elsewhere { Width = graphics.WholeWidth, Height = graphics.WholeHeight, Scale = window.ContentScale.X }));
         Try("The window is not placed as the project asks", () => GameWindow.Place(Context, window, display));
         if (settings.Icon.Length > 0) Try("The window has no icon", () => window.SetIcon(GameWindow.IconOf(ReadPicture(settings.Icon))));
         if (display.MouseCursor.Length > 0) Try("The mouse has no cursor of the game's", () => ShowCursor(ReadPicture(display.MouseCursor), display.MouseCursorHotspot));
         if (display.KeepScreenOn) Try("The screen may go dark while the game runs", () => Context.KeepAwake = true);
         Fluxion.Image.DecodedImage? splash = null;
-        if (settings.SplashImage.Length > 0) Try("The window opens with no picture", () => splash = ReadPicture(settings.SplashImage));
-        graphics.DrawSplash(settings.SplashColor, splash);
+        if (ShownElsewhere is null)
+        {
+            if (settings.SplashImage.Length > 0) Try("The window opens with no picture", () => splash = ReadPicture(settings.SplashImage));
+            graphics.DrawSplash(settings.SplashColor, splash);
+        }
         window.Show();
         Try("The window does not open as the project asks", () => GameWindow.Enter(Context, window, display));
         var (width, height) = window.FramebufferSize;
         if ((width, height) == (graphics.WholeWidth, graphics.WholeHeight) || window.IsIconified) return;
         graphics.Resize(width, height);
         graphics.DrawSplash(settings.SplashColor, splash);
+    }
+
+    // --- Shown by another program ---------------------------------------------------------------------------------
+
+    /// <summary>Where another program shows the game, as an editor does in a view of its own; null while its own window does.</summary>
+    public Elsewhere? ShownElsewhere { get; private set; }
+
+    /// <summary>Has another program show the game, from the next frame on and until <see cref="ShowItself"/>. The window goes off the screen, and for the game
+    /// all is as though it stood where its picture is: it has that size, and it is told of every other. What the game asks of the window meanwhile, as
+    /// to fill the screen, is done once that shows itself again. Called anew when the picture there has another size, or gets the keys or
+    /// loses them.</summary>
+    /// <param name="frames">Takes the frames, from the next one on in pictures of the new size; null while nobody does.</param>
+    /// <exception cref="PlatformException">This system's windows cannot be hidden.</exception>
+    public void ShowElsewhere(in Elsewhere where, IFrameTaker? frames = null)
+    {
+        // The window tells of a change of its own; the input may have thought otherwise all along.
+        var isTold = Window is { } window && window.IsFocused != where.Focused;
+        Window?.ShowElsewhere(where);
+        ShownElsewhere = where;
+        if (!isTold && Input.Focused != where.Focused) Send(new Event { Kind = EventKind.Focus, State = new() { Value = where.Focused } });
+        if (Graphics is { } graphics)
+        {
+            if (Window is null && (graphics.WholeWidth, graphics.WholeHeight) != (where.Width, where.Height))
+                Send(new Event { Kind = EventKind.FramebufferResize, Size = new() { Width = where.Width, Height = where.Height } });
+            graphics.ShowInto(frames);
+            graphics.Resize(where.Width, where.Height);
+        }
+        DrawAgain();
+    }
+
+    /// <summary>The game is in its own window again, as it last asked to be.</summary>
+    public void ShowItself()
+    {
+        if (ShownElsewhere is null) return;
+        ShownElsewhere = null;
+        Graphics?.ShowInto(null);
+        if (Window is { } window)
+        {
+            // Until the next frame it has a colour of the game's, where the system would show it white.
+            Graphics?.DrawSplash(Settings<ApplicationSettings>().SplashColor, null);
+            window.ShowItself();
+        }
+        DrawAgain();
+    }
+
+    /// <summary>Hears in the next frame what the person did to the game's picture elsewhere, a key, a character, the pointer's or a finger's doing, as
+    /// though it was done to the window. Places are in the picture's pixels.</summary>
+    public void SendFromElsewhere(in Event happened)
+    {
+        if (Window is { } window) window.Send(happened);
+        else Send(happened);
     }
 
     /// <summary>Does what a game can run without; the log says what went wrong.</summary>
@@ -227,6 +283,9 @@ public class GameApplication : IDisposable
 
     private PixelImage? _cursor;
 
+    /// <summary>The picture the game gave the mouse pointer, in the place of the system's arrow; null for none.</summary>
+    public PixelImage? MousePicture => _cursor;
+
     private void ShowCursor(Fluxion.Image.DecodedImage? picture, Vector2 hotspot)
     {
         _cursor = picture is null ? null : new PixelImage(picture.Pixels, (uint)picture.Width, (uint)picture.Height, (uint)hotspot.X, (uint)hotspot.Y);
@@ -248,11 +307,13 @@ public class GameApplication : IDisposable
 
     /// <summary>The window, still hidden, and what draws into it: with the backend asked for, or the first of the others that
     /// opens. Each has a window of its own, as an OpenGL one is made with its context.</summary>
-    private (Window, GraphicsDevice) OpenWindow(WindowOptions options, Fluxion.Rhi.Backend asked, Fluxion.Rhi.Adapter adapter, bool capture)
+    /// <param name="card">Tried first with what was asked for, and no more once it cannot be drawn on; nought for none.</param>
+    private (Window, GraphicsDevice) OpenWindow(WindowOptions options, Fluxion.Rhi.Backend asked, Fluxion.Rhi.Adapter adapter, ulong card, bool capture)
     {
         var onlyAsked = capture || asked == Fluxion.Rhi.Backend.None;
         Exception? first = null;
-        foreach (var backend in onlyAsked ? [asked] : OtherBackends.Prepend(asked).Distinct())
+        Fluxion.Rhi.Backend[] tried = onlyAsked ? [asked] : [.. OtherBackends.Prepend(asked).Distinct()];
+        foreach (var backend in card == 0 ? tried : [asked, .. tried])
         {
             Window? window = null;
             try
@@ -264,7 +325,13 @@ public class GameApplication : IDisposable
                 var (width, height) = made.FramebufferSize;
                 return (made, drawsThroughGl
                     ? GraphicsDevice.ForGlWindow(made, width, height, backend, capture)
-                    : GraphicsDevice.ForWindow((nint)made.NativeHandle, width, height, backend, capture, adapter));
+                    : GraphicsDevice.ForWindow((nint)made.NativeHandle, width, height, backend, capture, adapter, card));
+            }
+            catch (Exception failure) when (card != 0)
+            {
+                window?.Destroy();
+                Log.Dev($"The card with the LUID {card:X} cannot be drawn on with {backend}: {failure.Message}");
+                card = 0;
             }
             catch (Exception failure)
             {
