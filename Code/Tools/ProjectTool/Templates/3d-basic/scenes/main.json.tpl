@@ -27,7 +27,7 @@
       "uuid": "905e7130-7eca-4f23-a984-99dda51acc39",
       "name": "Sun",
       "DirectionalLight3D": { "illuminance": 32000, "angular_size": 0.15 },
-      "Shadow3D": { "cascades": 1, "max_distance": 10 },
+      "Shadow3D": { "max_distance": 100 },
       "Transform3D": { "position": { "x": -4, "y": 8, "z": 5 }, "rotation": { "x": -0.4086679, "y": -0.2983547, "z": -0.14335296, "w": 0.8505439 } }
     },
     {

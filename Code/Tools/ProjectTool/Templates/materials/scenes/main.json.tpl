@@ -12,7 +12,7 @@
       "uuid": "a901a0d0-3016-483d-a9d2-216d5a47f001",
       "name": "Lamp",
       "DirectionalLight3D": { "color": { "r": 1, "g": 0.95, "b": 0.88, "a": 1 }, "illuminance": 2600, "angular_size": 0.09 },
-      "Shadow3D": { "cascades": 3, "max_distance": 22 },
+      "Shadow3D": { "max_distance": 60 },
       "Transform3D": { "position": { "x": -7, "y": 9, "z": 6 }, "rotation": { "x": -0.31327, "y": -0.42802, "z": -0.16111, "w": 0.83229 } }
     },
     {
@@ -43,30 +43,35 @@
       "uuid": "4788664e-733b-4f02-872f-8274e0031d04",
       "name": "Wall lamp 1",
       "SpotLight3D": { "color": { "r": 1, "g": 0.78, "b": 0.55, "a": 1 }, "intensity": 42000, "range": 9, "radius": 0.05, "angle": 0.75, "blend": 1 },
+      "Shadow3D": {},
       "Transform3D": { "position": { "x": -5.4, "y": 5.4, "z": -7 }, "rotation": { "x": -0.60519, "y": 0.00000, "z": 0.00000, "w": 0.79608 } }
     },
     {
       "uuid": "488867e1-cf0a-409d-a5e3-84dca41ca150",
       "name": "Wall lamp 2",
       "SpotLight3D": { "color": { "r": 1, "g": 0.78, "b": 0.55, "a": 1 }, "intensity": 42000, "range": 9, "radius": 0.05, "angle": 0.75, "blend": 1 },
+      "Shadow3D": {},
       "Transform3D": { "position": { "x": -2.7, "y": 5.4, "z": -7 }, "rotation": { "x": -0.60519, "y": 0.00000, "z": 0.00000, "w": 0.79608 } }
     },
     {
       "uuid": "45886328-2adc-4a28-a598-ec007465b4e0",
       "name": "Wall lamp 3",
       "SpotLight3D": { "color": { "r": 1, "g": 0.78, "b": 0.55, "a": 1 }, "intensity": 42000, "range": 9, "radius": 0.05, "angle": 0.75, "blend": 1 },
+      "Shadow3D": {},
       "Transform3D": { "position": { "x": 0, "y": 5.4, "z": -7 }, "rotation": { "x": -0.60519, "y": 0.00000, "z": 0.00000, "w": 0.79608 } }
     },
     {
       "uuid": "468864bb-86ae-4c43-844c-0ee831cdb114",
       "name": "Wall lamp 4",
       "SpotLight3D": { "color": { "r": 1, "g": 0.78, "b": 0.55, "a": 1 }, "intensity": 42000, "range": 9, "radius": 0.05, "angle": 0.75, "blend": 1 },
+      "Shadow3D": {},
       "Transform3D": { "position": { "x": 2.7, "y": 5.4, "z": -7 }, "rotation": { "x": -0.60519, "y": 0.00000, "z": 0.00000, "w": 0.79608 } }
     },
     {
       "uuid": "4b886c9a-e280-45de-8201-dc84f712258c",
       "name": "Wall lamp 5",
       "SpotLight3D": { "color": { "r": 1, "g": 0.78, "b": 0.55, "a": 1 }, "intensity": 42000, "range": 9, "radius": 0.05, "angle": 0.75, "blend": 1 },
+      "Shadow3D": {},
       "Transform3D": { "position": { "x": 5.4, "y": 5.4, "z": -7 }, "rotation": { "x": -0.60519, "y": 0.00000, "z": 0.00000, "w": 0.79608 } }
     },
     {
