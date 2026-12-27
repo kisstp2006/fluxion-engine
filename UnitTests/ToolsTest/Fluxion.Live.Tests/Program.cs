@@ -11,8 +11,13 @@ internal static class Program
     private static async Task<int> Main(string[] args)
     {
         // Played by the last test, it is the game.
-        if (args.Contains("--supervised")) return PlayedGame.Run(args);
-        var watch = Stopwatch.StartNew();
+        if (args.Contains("--supervised")) return Environment.GetEnvironmentVariable(ShownGame.Variable) is null ? PlayedGame.Run(args) : ShownGame.Run(args);
+        if (args is ["speed"])
+        {
+            PictureTests.Speed();
+            return 0;
+        }
+        var (watch, only) = (Stopwatch.StartNew(), args.ToHashSet());
         foreach (var (name, test) in ((string, Action)[])
                  [
                      ("joining", StateTests.Joins), ("held, a frame, speed", StateTests.HeldAndPaced), ("held by faults", StateTests.HeldByFaults), ("figures", StateTests.Figures), ("another world", StateTests.AnotherWorld),
@@ -20,14 +25,19 @@ internal static class Program
                      ("lists", TreeTests.Lists), ("windows of long lists", TreeTests.Windows), ("looking for things", TreeTests.Search), ("where a thing hangs", TreeTests.Ways),
                      ("fields told", FieldTests.Told), ("fields changed", FieldTests.Changed), ("parts and scripts", FieldTests.PartsAndScripts), ("what is refused", FieldTests.Refused),
                      ("private fields", FieldTests.Own), ("files read again", FileTests.ReadAgain), ("files that are scenes", FileTests.Scenes), ("files not saved yet", FileTests.LaidOver),
+                     ("what is done to a picture", PictureTests.Records), ("its picture shown here", PictureTests.Shown), ("its picture shown by nobody", PictureTests.NotShown),
                      ("what it costs", CostTests.Run),
                  ])
         {
+            if (only.Count > 0 && !only.Contains(name)) continue;
             test();
             Console.WriteLine($"  {watch.Elapsed.TotalSeconds,5:0.0} s  {name}");
         }
-        await PlayedGame.Test();
-        Console.WriteLine($"  {watch.Elapsed.TotalSeconds,5:0.0} s  a game of its own");
+        if (only.Count == 0)
+        {
+            await PlayedGame.Test();
+            Console.WriteLine($"  {watch.Elapsed.TotalSeconds,5:0.0} s  a game of its own");
+        }
         Console.WriteLine($"Fluxion.Live: {_checks} checks passed");
         return 0;
     }

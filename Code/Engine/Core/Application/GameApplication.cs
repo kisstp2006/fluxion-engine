@@ -254,6 +254,11 @@ public class GameApplication : IDisposable
         else Send(happened);
     }
 
+    private readonly Queue<(string[] Files, double X, double Y)> _dropped = new();
+
+    /// <summary>Hears in the next frame that files were dropped on the game's picture elsewhere, at a place in the picture's pixels.</summary>
+    public void DropFiles(string[] files, double x, double y) => _dropped.Enqueue((files, x, y));
+
     /// <summary>Does what a game can run without; the log says what went wrong.</summary>
     private static void Try(string otherwise, Action ask)
     {
@@ -772,6 +777,7 @@ public class GameApplication : IDisposable
             HandleEvent(happened);
         }
         while (_sent.TryDequeue(out var sent)) HandleEvent(sent);
+        while (_dropped.TryDequeue(out var dropped)) Input.DropFiles(new FileDrop(dropped.Files, Input.ToArea(dropped.X, dropped.Y)));
         Input.Gamepads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         if (Resources.IsChanging) DrawAgain();

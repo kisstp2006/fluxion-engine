@@ -31,6 +31,7 @@ public sealed class LiveGame : IDisposable
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveWay>> _sought = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveCode>> _given = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveFiles>> _reread = new();
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<string?>> _shown = new();
     private readonly ConcurrentDictionary<string, Action<JsonElement>> _handlers = new(StringComparer.Ordinal);
     private int _lastAsked;
 
@@ -63,6 +64,8 @@ public sealed class LiveGame : IDisposable
     public event Action<LiveRows>? RowsCame;
     public event Action<LiveFound>? FoundCame;
     public event Action<LiveThing>? ThingCame;
+    /// <summary>The game gave its pointer a picture; null for the arrow again.</summary>
+    public event Action<LiveCursor?>? CursorCame;
 
     // ---- What is asked of it
 
@@ -189,6 +192,40 @@ public sealed class LiveGame : IDisposable
         return answer.Task;
     }
 
+    // ---- Where it is shown
+
+    private const string NobodyShown = "the game is gone";
+
+    /// <summary>Has the game draw its frames into these textures from its next one on, with its window off the screen, and hear what is done to them: to be
+    /// asked of one that can <c>pictures</c>. The same again with others where the size changes.</summary>
+    /// <returns>Null once it draws into them; else why it does not, in English: it is then shown as before.</returns>
+    public Task<string?> ShowInAsync(LivePictures pictures) => Ask(_shown, LiveWire.Pictures, json =>
+    {
+        json.WriteNumber("set", pictures.Set);
+        json.WriteNumber("width", pictures.Width);
+        json.WriteNumber("height", pictures.Height);
+        json.WriteNumber("scale", pictures.Scale);
+        json.WriteBoolean("focused", pictures.IsFocused);
+        json.WriteStartArray("images");
+        foreach (var image in pictures.Images) json.WriteNumberValue(image);
+        json.WriteEndArray();
+        json.WriteNumber("fence", pictures.Fence);
+        json.WriteString("frames", pictures.Frames);
+    }, NobodyShown);
+
+    /// <summary>Has the game be in its own window, as it is where nobody shows it.</summary>
+    public void ShowItself() => _talk.Send(LiveWire.Window);
+
+    /// <summary>Has the game hear that files were dropped on its picture, at a place in the picture's pixels.</summary>
+    public void Drop(IReadOnlyCollection<string> files, double x, double y) => _talk.Send(LiveWire.Drop, json =>
+    {
+        json.WriteStartArray("files");
+        foreach (var file in files) json.WriteStringValue(file);
+        json.WriteEndArray();
+        json.WriteNumber("x", x);
+        json.WriteNumber("y", y);
+    });
+
     /// <summary>Whether the game stands still, as told <c>game.pause on</c>, at the end of a frame in which an error was logged.</summary>
     public void HoldAtFaults(bool on) => _talk.Send(LiveWire.Faults, json => json.WriteBoolean("on", on));
 
@@ -230,7 +267,7 @@ public sealed class LiveGame : IDisposable
         switch (kind)
         {
             case LiveWire.Live:
-                Hello = new(message.WholeOf("version"), message.WholeOf("process"), message.IsSet("debugger"), message.TextOf("backend"), TextsOf(message, "can").ToHashSet(StringComparer.Ordinal));
+                Hello = new(message.WholeOf("version"), message.WholeOf("process"), message.IsSet("debugger"), message.TextOf("backend"), TextsOf(message, "can").ToHashSet(StringComparer.Ordinal), message.ThingOf("card"));
                 _joined.TrySetResult(true);
                 Tell(Changed);
                 return;
@@ -262,6 +299,12 @@ public sealed class LiveGame : IDisposable
                 if (_reread.TryRemove(message.WholeOf("n"), out var reread))
                     reread.TrySetResult(new(message.NumberOf("seconds"), [.. TextsOf(message, "read")], [.. TextsOf(message, "kept")], [.. TextsOf(message, "wrong")], [.. TextsOf(message, "loaded")], [.. TextsOf(message, "placed")]));
                 return;
+            case LiveWire.Shown:
+                if (_shown.TryRemove(message.WholeOf("n"), out var shown)) shown.TrySetResult(message.TextOf("wrong"));
+                return;
+            case LiveWire.Cursor:
+                Tell(CursorCame, CursorOf(message));
+                return;
             case LiveWire.Way:
                 if (_sought.TryRemove(message.WholeOf("n"), out var sought)) sought.TrySetResult(new(message.WholeOf("world"), RowsOf(message)));
                 return;
@@ -269,6 +312,14 @@ public sealed class LiveGame : IDisposable
                 if (_handlers.TryGetValue(kind, out var hear)) Tell(hear, message);
                 return;
         }
+    }
+
+    private static LiveCursor? CursorOf(JsonElement message)
+    {
+        const int BytesOfPixel = 4;
+        var (width, height) = (message.WholeOf("width"), message.WholeOf("height"));
+        return width > 0 && height > 0 && message.TryGetProperty("pixels", out var text) && text.ValueKind == JsonValueKind.String && text.TryGetBytesFromBase64(out var pixels)
+               && pixels.Length == (long)width * height * BytesOfPixel ? new(pixels, width, height, message.WholeOf("x"), message.WholeOf("y")) : null;
     }
 
     private static IEnumerable<string> TextsOf(JsonElement message, string member) => message.ListOf(member).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!);
@@ -311,6 +362,7 @@ public sealed class LiveGame : IDisposable
         Refuse(_sought, Nowhere);
         Refuse(_given, Untaken);
         Refuse(_reread, Unread);
+        Refuse(_shown, NobodyShown);
         Tell(Changed);
     }
 

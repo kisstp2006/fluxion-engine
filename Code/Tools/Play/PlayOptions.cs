@@ -23,6 +23,10 @@ public sealed class PlayOptions
     /// <summary>It stands still once its first frame is drawn, until it is told <c>game.pause off</c>.</summary>
     public bool StartsHeld { get; init; }
 
+    /// <summary>The graphics card, by its LUID, of who shows the game's picture itself (<see cref="LiveGame.ShowInAsync"/>): the game draws on that one, and
+    /// its window does not come up unless it is told to, or gets no pictures within a few seconds. Null has it in its own window.</summary>
+    public ulong? ShownOnCard { get; init; }
+
     /// <summary>Release runs at the game's full speed, and leaves the Debug build to the programmer's own tools.</summary>
     public string Configuration { get; init; } = "Release";
 

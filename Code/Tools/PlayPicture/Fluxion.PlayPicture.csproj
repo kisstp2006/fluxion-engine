@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Fluxion.PlayPicture</RootNamespace>
+    <Description>Shows a running game's picture in another program, without a copy of it, and has the game hear what is done to it there.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fluxion.Live.Tests" />
+    <ProjectReference Include="../Play/Fluxion.Play.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-platform/Code/Foundation/Platform/Managed/Fluxion.Platform/Fluxion.Platform.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-rhi/Code/RendererRHI/Managed/Fluxion.Rhi/Fluxion.Rhi.csproj" />
+  </ItemGroup>
+</Project>

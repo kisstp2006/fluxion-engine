@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
+using System.Globalization;
 using System.IO.Pipes;
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
@@ -21,6 +22,8 @@ internal static class EditorLink
     private static PlayWish _wish;
     /// <summary>The pipe of the editor that looks into this game; null for none.</summary>
     private static string? _live;
+    /// <summary>The card of the editor that is to show the game's picture itself; null where the game has its own window.</summary>
+    private static ulong? _card;
 
     public static void WaitForGame()
     {
@@ -29,6 +32,8 @@ internal static class EditorLink
         // The programs a game starts are not looked into.
         _live = Environment.GetEnvironmentVariable(LiveWire.Variable);
         Environment.SetEnvironmentVariable(LiveWire.Variable, null);
+        _card = ulong.TryParse(Environment.GetEnvironmentVariable(LiveWire.CardVariable), CultureInfo.InvariantCulture, out var card) ? card : null;
+        Environment.SetEnvironmentVariable(LiveWire.CardVariable, null);
         GameApplication.Opened += LookInto;
         GameApplicationOptions.Starting += Join;
     }
@@ -36,13 +41,14 @@ internal static class EditorLink
     private static void LookInto(GameApplication game)
     {
         GameApplication.Opened -= LookInto;
-        if (_live is { } pipe) LiveHost.Join(game, pipe);
+        if (_live is { } pipe) LiveHost.Join(game, pipe, isShownThere: _card is not null);
     }
 
     private static void Join(GameApplicationOptions options)
     {
         // Once: a program may make another application after its game.
         GameApplicationOptions.Starting -= Join;
+        if (_live is not null && _card is { } card) (options.StartsUnseen, options.Card) = (true, card);
         // One an editor started has it already, and a capture shows what is saved.
         if (options.Supervised || options.CapturePath is not null || options.ProjectRoot is not { } project) return;
         NamedPipeClientStream? pipe = null;

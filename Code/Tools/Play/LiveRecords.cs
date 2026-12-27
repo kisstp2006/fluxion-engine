@@ -4,7 +4,8 @@ namespace Fluxion.Play;
 /// <summary>Who a game is that tells what runs in it.</summary>
 /// <param name="Can">What it can be asked for: <c>tree</c>, <c>fields</c>, <c>figures</c>, <c>code</c>, … Only these are of use with it.</param>
 /// <param name="Backend">What it draws with, as <c>D3D12</c>; null for one without a picture.</param>
-public sealed record LiveHello(int Version, int Process, bool HasDebugger, string? Backend, IReadOnlySet<string> Can);
+/// <param name="Card">The LUID of the graphics card it draws on; nought where that is not known.</param>
+public sealed record LiveHello(int Version, int Process, bool HasDebugger, string? Backend, IReadOnlySet<string> Can, ulong Card = 0);
 
 /// <summary>How a game stands.</summary>
 /// <param name="World">The number of the world that runs; nought while there is none. The numbers of things are good for one world alone.</param>
@@ -83,6 +84,20 @@ public sealed record LiveCode(bool IsNewer, double Seconds, int Objects, int Com
 /// <param name="Placed">Scenes and models that things of its world were made of: those stay as they are, and what is made from now on is as the file is.</param>
 /// <param name="IsGone">The game ended before it answered.</param>
 public sealed record LiveFiles(double Seconds, IReadOnlyList<string> Read, IReadOnlyList<string> Kept, IReadOnlyList<string> Wrong, IReadOnlyList<string> Loaded, IReadOnlyList<string> Placed, bool IsGone = false);
+
+/// <summary>Textures of another program for a game to draw its frames into, by turns: <c>Fluxion.PlayPicture</c> makes them and hears of the frames.</summary>
+/// <param name="Set">Another number for each; the game lets go of those it had before.</param>
+/// <param name="Scale">How large the game's writing is: 1 at 96 dots an inch.</param>
+/// <param name="IsFocused">Whether the person's keys go to the game.</param>
+/// <param name="Images">Their handles in the game's process, which closes them.</param>
+/// <param name="Fence">The handle of the fence that says how far the game's card is.</param>
+/// <param name="Frames">The pipe by which is said which is ready and which is free, and what the person does.</param>
+public sealed record LivePictures(int Set, uint Width, uint Height, float Scale, bool IsFocused, IReadOnlyList<nint> Images, nint Fence, string Frames);
+
+/// <summary>The picture a game gave the pointer in place of the arrow.</summary>
+/// <param name="Pixels">Red, green, blue and alpha, a byte each, row by row.</param>
+/// <param name="HotX">The pixel that points.</param>
+public sealed record LiveCursor(byte[] Pixels, int Width, int Height, int HotX, int HotY);
 
 /// <summary>What became of a change.</summary>
 /// <param name="Was">The JSON that was there before; null for nothing.</param>

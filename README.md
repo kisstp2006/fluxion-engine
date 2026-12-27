@@ -168,6 +168,7 @@ What an editor of games stands on, each a library of its own under `Code/Tools`:
 | `SceneText` | Edits scenes and other JSON files as text: only what is changed is written anew, with undo and a journal of unsaved work |
 | `Play` | Builds and starts a project's game, or lets in one that a C# IDE started, and hears and steers it while it runs |
 | `PlayJoin` | Lets a game started from an IDE join the editor that has its project open |
+| `PlayPicture` | Shows the picture of a running game in another program, as the editor does in its view, without copying it, and sends the game what the person does there |
 | `PluginKernel` | Finds, orders, starts and guards the plugins a program is made of |
 | `Export` | Makes the copy of a game that runs on another computer, for `fluxion export` as well |
 

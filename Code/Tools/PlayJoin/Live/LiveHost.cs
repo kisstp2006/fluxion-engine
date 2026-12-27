@@ -22,6 +22,8 @@ internal sealed class LiveHost : IDisposable
     private static readonly TimeSpan HeldShare = TimeSpan.FromMilliseconds(8);
     /// <summary>How long the editor, which waits for it, has to take the call.</summary>
     private const int ConnectMilliseconds = 5000;
+    /// <summary>How long a game that starts unseen waits with its first frame for the editor's pictures.</summary>
+    private static readonly TimeSpan PicturesTime = TimeSpan.FromSeconds(3);
 
     private readonly GameApplication _application;
     private readonly NamedPipeClientStream _pipe;
@@ -31,28 +33,33 @@ internal sealed class LiveHost : IDisposable
     private readonly LiveThings _things;
     private readonly CodeTaker _code;
     private readonly FileTaker _files;
+    private readonly PictureTaker _pictures;
     private readonly LiveFigureCounter _figures;
+    /// <summary>Something was heard or the editor left.</summary>
+    private readonly AutoResetEvent _isTold = new(false);
     private readonly LiveLook[] _looks;
     private volatile bool _isJoined, _isLeft;
     private GameWorld? _world;
     private Told? _told;
     private int _turn;
+    private bool _awaitsPictures;
 
-    private LiveHost(GameApplication application, string pipe)
+    private LiveHost(GameApplication application, string pipe, bool isShownThere)
     {
-        _application = application;
+        (_application, _awaitsPictures) = (application, isShownThere);
         _pipe = new(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         _talk = new(_pipe, Hear, Left, what => Log.Warning($"From the editor: {what}."));
-        (_tree, _things, _figures, _code, _files) = (new(_talk), new(_talk, application), new(_talk, application), new(_talk, application), new(_talk, application));
+        (_tree, _things, _figures, _code, _files, _pictures) = (new(_talk), new(_talk, application), new(_talk, application), new(_talk, application), new(_talk, application), new(_talk, application));
         _looks = [_tree.Lists, _things.Fields, _tree.Search];
         application.FrameStarting += Do;
         application.FrameDrawn += Look;
     }
 
     /// <summary>Has the game be looked into by the editor that listens at a pipe. It comes in beside the game, which begins at once.</summary>
-    public static LiveHost Join(GameApplication application, string pipe)
+    /// <param name="isShownThere">The game started unseen, as the editor is to give it pictures to draw into.</param>
+    public static LiveHost Join(GameApplication application, string pipe, bool isShownThere = false)
     {
-        var host = new LiveHost(application, pipe);
+        var host = new LiveHost(application, pipe, isShownThere);
         new Thread(host.Connect) { IsBackground = true, Name = "joins the editor" }.Start();
         return host;
     }
@@ -71,18 +78,24 @@ internal sealed class LiveHost : IDisposable
         }
         _talk.Begin("talk with the editor");
         _isJoined = true;
-        _application.Wake();
+        Wake();
     }
 
     private void Hear(string kind, JsonElement message)
     {
         _heard.Enqueue((kind, message));
-        _application.Wake();
+        Wake();
     }
 
     private void Left()
     {
         _isLeft = true;
+        Wake();
+    }
+
+    private void Wake()
+    {
+        _isTold.Set();
         _application.Wake();
     }
 
@@ -93,6 +106,7 @@ internal sealed class LiveHost : IDisposable
     /// <summary>Does what the editor asked for since the last frame.</summary>
     private void Do()
     {
+        if (_awaitsPictures) AwaitPictures();
         _figures.FrameBegan = Stopwatch.GetTimestamp();
         if (_isLeft)
         {
@@ -101,6 +115,35 @@ internal sealed class LiveHost : IDisposable
         }
         if (_faults?.Take() == true) _application.IsHeld = true;
         if (!_isJoined) return;
+        HearAll();
+        _pictures.Do();
+        if (_code.Swap())
+        {
+            _tree.Forget();
+            _things.Forget();
+            _application.DrawAgain();
+        }
+        if (!_files.IsAtWork) return;
+        _files.Tell();
+        _application.DrawAgain();
+    }
+
+    /// <summary>A game that nobody has seen yet begins once it is known where it is shown: in the editor's pictures, or else in its own window.</summary>
+    private void AwaitPictures()
+    {
+        _awaitsPictures = false;
+        for (var began = Stopwatch.GetTimestamp(); !_isLeft && _application.ShownElsewhere is not null && !_pictures.IsTaken; _isTold.WaitOne(PicturesTime / 10))
+        {
+            if (_isJoined) HearAll();
+            if (Stopwatch.GetElapsedTime(began) < PicturesTime) continue;
+            Log.Warning("The editor does not show the game's picture: the game has its own window.");
+            break;
+        }
+        if (!_pictures.IsTaken) _application.ShowItself();
+    }
+
+    private void HearAll()
+    {
         if (!_hasGreeted) Greet();
         while (_heard.TryDequeue(out var heard))
         {
@@ -116,15 +159,6 @@ internal sealed class LiveHost : IDisposable
             // It may have changed what is seen, also in a game that is held still.
             _application.DrawAgain();
         }
-        if (_code.Swap())
-        {
-            _tree.Forget();
-            _things.Forget();
-            _application.DrawAgain();
-        }
-        if (!_files.IsAtWork) return;
-        _files.Tell();
-        _application.DrawAgain();
     }
 
     /// <summary>Hears that something went wrong, whichever thread says it.</summary>
@@ -163,10 +197,15 @@ internal sealed class LiveHost : IDisposable
             json.WriteNumber("version", LiveWire.Version);
             json.WriteNumber("process", Environment.ProcessId);
             json.WriteBoolean("debugger", Debugger.IsAttached);
-            if (_application.Graphics is { } graphics) json.WriteString("backend", graphics.Device.Backend.ToString());
+            if (_application.Graphics is { } graphics)
+            {
+                json.WriteString("backend", graphics.Device.Backend.ToString());
+                if (graphics.Device.Native is { } native) json.WriteNumber("card", native.AdapterLuid);
+            }
             json.WriteStartArray("can");
             foreach (var can in (ReadOnlySpan<string>)["tree", "fields", "figures", "faults", LiveWire.Files]) json.WriteStringValue(can);
             if (CodeTaker.CanTake) json.WriteStringValue(LiveWire.Code);
+            if (PictureTaker.CanTake(_application)) json.WriteStringValue(LiveWire.Pictures);
             json.WriteEndArray();
         });
     }
@@ -184,6 +223,9 @@ internal sealed class LiveHost : IDisposable
             case LiveWire.Set: _things.Set(message); return;
             case LiveWire.Code: _code.Take(message); return;
             case LiveWire.Files: _files.Take(message); return;
+            case LiveWire.Pictures: _pictures.Take(message); return;
+            case LiveWire.Window: _pictures.ShowItself(); return;
+            case LiveWire.Drop: _pictures.Drop(message); return;
             default: Core.Diagnostics.Live.Tell(kind, message); return;
         }
     }
@@ -195,6 +237,7 @@ internal sealed class LiveHost : IDisposable
     {
         if (!_hasGreeted || _isLeft) return;
         TellState();
+        _pictures.Look();
         _figures.Count();
         // An editor that does not read is told no more for now: it would only be old when it is read.
         if (_talk.IsBehind) return;
@@ -248,6 +291,7 @@ internal sealed class LiveHost : IDisposable
         _application.FrameDrawn -= Look;
         Core.Diagnostics.Live.SendBy(null);
         HoldAtFaults(false);
+        _pictures.ShowItself();
         if (!_hasGreeted) return;
         (_application.IsHeld, _application.ToolSpeed) = (false, 1);
     }
@@ -257,5 +301,6 @@ internal sealed class LiveHost : IDisposable
     {
         _isLeft = true;
         _talk.Dispose();
+        _pictures.Dispose();
     }
 }

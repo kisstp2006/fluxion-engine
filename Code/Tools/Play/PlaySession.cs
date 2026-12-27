@@ -237,6 +237,7 @@ public sealed class PlaySession : IPlayedGame
         const string Hooks = "DOTNET_STARTUP_HOOKS", Joins = "Fluxion.PlayJoin";
         if (!File.Exists(Path.Combine(Path.GetDirectoryName(library)!, Joins + ".dll"))) return;
         start.Environment[LiveWire.Variable] = Live.Pipe;
+        if (_options.ShownOnCard is { } card) start.Environment[LiveWire.CardVariable] = card.ToString(System.Globalization.CultureInfo.InvariantCulture);
         start.Environment[Hooks] = start.Environment.TryGetValue(Hooks, out var others) && !string.IsNullOrEmpty(others) ? others + Path.PathSeparator + Joins : Joins;
     }
 
