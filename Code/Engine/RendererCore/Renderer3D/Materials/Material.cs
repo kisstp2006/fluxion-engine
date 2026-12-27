@@ -171,7 +171,7 @@ public sealed class Material : IReadsOwnKeys
     [Category(GlowSection), SavedAs("emission"), LinearColor] internal Vector3 EmissionColor { get; set; }
     /// <summary>How bright that light is where its colour is one: a white page in a lit room is 100, a screen 300, a lamp's glass
     /// many thousands.</summary>
-    [Category(GlowSection), SavedAs("emission_luminance"), Usual(0, 20_000, IsCurved = true), Unit("nt")] internal float EmissionLuminance { get; set; } = UsualLuminance;
+    [Category(GlowSection), SavedAs("emission_luminance"), Usual(0, 20_000, IsCurved = true), Unit("cd/m²")] internal float EmissionLuminance { get; set; } = UsualLuminance;
     /// <summary>Times the light it gives out itself.</summary>
     [Category(GlowSection), SavedAs("emission_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(EmissionColor))] public Handle<Picture> EmissionPicture { get; set; }
 

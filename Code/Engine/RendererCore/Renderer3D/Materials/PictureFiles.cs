@@ -72,7 +72,7 @@ public sealed class PictureFiles
         return new Picture(made.Width, made.Height, made.Format, made.Kept)
         {
             Name = name, Sampling = sampling, IsOfFile = true, Source = ForArray ? bytes : null,
-            Layer = ForArray ? MaterialTable.LayerOf(bytes, name, isOfFile: true, side) : null,
+            Layer = ForArray ? MaterialTable.LayerOf(bytes, name, isOfFile: true, side, use) : null,
         };
     }
 

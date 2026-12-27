@@ -229,6 +229,11 @@ static class KeptOnDisk
             var shrunk = MaterialTable.LayerOf(Rows(forArray: true), 16);
             check(shrunk[0].Length == 16 * 16 * 4 && shrunk[0][0] == 0 && shrunk[0][^4] > 200 && shrunk[0][3] == 255, $"and read for a renderer with no table, of another side too: {shrunk[0][0]} to {shrunk[0][^4]}");
 
+            byte[] blackAndWhite = [0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255];
+            byte MiddleAs(Format format) => MaterialTable.LayerOf(new Picture(2, 2, format, [blackAndWhite]), 2)[1][0];
+            check(MiddleAs(Format.Rgba8Unorm) is 127 or 128 && MiddleAs(Format.Rgba8UnormSrgb) is 187 or 188,
+                  $"in its smaller levels numbers are averaged as numbers, colours as light: {MiddleAs(Format.Rgba8Unorm)} {MiddleAs(Format.Rgba8UnormSrgb)}");
+
             foreach (var file in Directory.GetFiles(cache)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
             check(Same(first, Read(PictureUse.Colour)), "one cut short on disk is made again");
         }

@@ -787,18 +787,26 @@ internal sealed class MaterialTable : IDisposable
 
     /// <summary>A picture as a layer of the array: its texels made <paramref name="side"/> across, and their levels.</summary>
     internal static byte[][] LayerOf(Picture picture, int side) =>
-        picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height, side)
-        : picture.Source is { } source ? LayerOf(source, picture.Name, picture.IsOfFile, side) : LayerOf(null, 0, 0, side);
+        picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height, side, UseOf(picture.Format))
+        : picture.Source is { } source ? LayerOf(source, picture.Name, picture.IsOfFile, side, UseOf(picture.Format)) : LayerOf(null, 0, 0, side, PictureUse.Colour);
+
+    /// <summary>What a picture kept so is read as: its layer's levels are averaged as its own are.</summary>
+    private static PictureUse UseOf(Format format) => format switch
+    {
+        Format.Bc5RgUnorm => PictureUse.Normal,
+        Format.Rgba8Unorm or Format.Bc7RgbaUnorm => PictureUse.Data,
+        _ => PictureUse.Colour,
+    };
 
     /// <summary>The layer made of a picture's file, or kept on disk of an earlier run.</summary>
     /// <param name="isOfFile">Whether <paramref name="name"/> is a file's, whose ending says what reads it; a model's own picture is of any name.</param>
-    internal static byte[][] LayerOf(byte[] file, string name, bool isOfFile, int side)
+    internal static byte[][] LayerOf(byte[] file, string name, bool isOfFile, int side, PictureUse use)
     {
         var path = isOfFile ? name : "";
-        return PictureCache.Of(file, $"layer {side}" + PictureFormats.MarkOf(path), inMemory: true, () => LayerOf(file, name, path, side)).Levels;
+        return PictureCache.Of(file, $"layer {side} {use}" + PictureFormats.MarkOf(path), inMemory: true, () => LayerOf(file, name, path, side, use)).Levels;
     }
 
-    private static Picture LayerOf(byte[] file, string name, string path, int side)
+    private static Picture LayerOf(byte[] file, string name, string path, int side, PictureUse use)
     {
         var (texels, width, height) = ((byte[]?)null, 0, 0);
         try
@@ -810,15 +818,15 @@ internal sealed class MaterialTable : IDisposable
         {
             Log.Warning($"{name} could not be read for the 3D renderer's picture array: {problem.Message}");
         }
-        return new Picture(side, side, Format.Rgba8UnormSrgb, LayerOf(texels, width, height, side));
+        return new Picture(side, side, Format.Rgba8UnormSrgb, LayerOf(texels, width, height, side, use));
     }
 
-    private static byte[][] LayerOf(byte[]? texels, int width, int height, int layerSide)
+    private static byte[][] LayerOf(byte[]? texels, int width, int height, int layerSide, PictureUse use)
     {
         // A picture that could not be read, or holds fewer texels than it says, is a white one.
         if (texels is null || texels.Length < width * height * TexelBytes) (texels, width, height) = ([255, 255, 255, 255], 1, 1);
-        var levels = new List<byte[]> { PictureLevelsMade.Shrunk(texels, width, height, layerSide, layerSide, PictureUse.Colour) };
-        for (var side = layerSide / 2; side >= 1; side /= 2) levels.Add(PictureLevelsMade.Shrunk(levels[^1], side * 2, side * 2, side, side, PictureUse.Colour));
+        var levels = new List<byte[]> { PictureLevelsMade.Shrunk(texels, width, height, layerSide, layerSide, use) };
+        for (var side = layerSide / 2; side >= 1; side /= 2) levels.Add(PictureLevelsMade.Shrunk(levels[^1], side * 2, side * 2, side, side, use));
         return [.. levels];
     }
 
