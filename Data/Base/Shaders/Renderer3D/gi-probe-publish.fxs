@@ -41,19 +41,17 @@ compute(256) {
         uint texel = local_index % 64u;
         ivec2 at = ivec2(int(texel % 8u), int(texel / 8u));
         ivec2 source = border_source(at, 8);
-        uint per_row = uint(gi_probe_rows.z);
-        ivec2 corner = ivec2(gi_probe_places.xy) + ivec2(int(probe % per_row), int(probe / per_row)) * 8;
+        ivec2 corner = ivec2(gi_probe_places.xy) + ivec2(int(probe % gi_probes_per_row), int(probe / gi_probes_per_row)) * 8;
         gi_atlas_out[corner + at] = probe_irradiance[probe * probe_irradiance_texels + uint(source.y * 6 + source.x)];
     } else if (local_index < 130u) {
         uint probe = local_index == 128u ? first : second;
-        gi_atlas_out[ivec2(gi_probe_rows.xy) + ivec2(int(probe % 2048u), int(probe / 2048u))] = vec4(probe_states[probe].offset.xyz, probe_states[probe].offset.w < -0.5 ? 0.0 : probe_mark(probe_states[probe].place.xyz));
+        gi_atlas_out[ivec2(gi_probe_rows.xy) + ivec2(int(probe % gi_data_per_row), int(probe / gi_data_per_row))] = vec4(probe_states[probe].offset.xyz, probe_states[probe].offset.w < -0.5 ? 0.0 : probe_mark(probe_states[probe].place.xyz));
     }
     // Every thread a texel of the pair's distances.
     ivec2 at = ivec2(int(local_index % 16u), int(local_index / 16u));
     ivec2 source = border_source(at, 16);
     uint inside = uint(source.y * 14 + source.x);
     uint pair = first >> 1u;
-    uint pairs_per_row = uint(gi_probe_rows.w);
-    ivec2 corner = ivec2(gi_probe_places.zw) + ivec2(int(pair % pairs_per_row), int(pair / pairs_per_row)) * 16;
+    ivec2 corner = ivec2(gi_probe_places.zw) + ivec2(int(pair % gi_pairs_per_row), int(pair / gi_pairs_per_row)) * 16;
     gi_atlas_out[corner + at] = vec4(probe_moments[first * probe_moment_texels + inside], probe_moments[second * probe_moment_texels + inside]);
 }

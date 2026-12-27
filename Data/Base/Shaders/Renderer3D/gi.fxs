@@ -12,9 +12,6 @@
 
 texture2d gi_atlas : 8;
 
-// Probes along a row of the probes' own texels.
-const uint gi_data_row = 2048u;
-
 // Whether this pixel is one of the opaque surfaces the screen's passes saw: set by the pass before lit_pixel.
 private uint gi_on_screen;
 // The roughness the screen's reflections are traced at for this pixel next frame: one where it reflects nothing.
@@ -45,21 +42,19 @@ uint gi_probe_index(int cascade, ivec3 grid) {
 }
 
 ivec2 gi_data_texel(uint index) {
-    return ivec2(gi_probe_rows.xy) + ivec2(int(index % gi_data_row), int(index / gi_data_row));
+    return ivec2(gi_probe_rows.xy) + ivec2(int(index % gi_data_per_row), int(index / gi_data_per_row));
 }
 
 // A probe's light toward a way, given by its place on an octahedral map.
 vec4 gi_probe_irradiance(uint index, vec2 way) {
-    uint per_row = uint(gi_probe_rows.z);
-    vec2 corner = gi_probe_places.xy + vec2(float(index % per_row), float(index / per_row)) * gi_irradiance_side;
+    vec2 corner = gi_probe_places.xy + vec2(float(index % gi_probes_per_row), float(index / gi_probes_per_row)) * gi_irradiance_side;
     return gi_atlas_read(corner + vec2(1.0) + way * gi_irradiance_inside);
 }
 
 // The mean distance a probe's rays went toward a way, and its square: two probes a texel.
 vec2 gi_probe_moments(uint index, vec3 dir) {
     uint pair = index >> 1u;
-    uint per_row = uint(gi_probe_rows.w);
-    vec2 corner = gi_probe_places.zw + vec2(float(pair % per_row), float(pair / per_row)) * gi_visibility_side;
+    vec2 corner = gi_probe_places.zw + vec2(float(pair % gi_pairs_per_row), float(pair / gi_pairs_per_row)) * gi_visibility_side;
     vec4 read = gi_atlas_read(corner + vec2(1.0) + octahedral_of(dir) * gi_visibility_inside);
     return (index & 1u) == 0u ? read.rg : read.ba;
 }

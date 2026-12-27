@@ -4,6 +4,12 @@
 // the lightmap and the baked probe volumes. Light in the atlas and the probes' buffers is kept at gi_settings.y of a
 // nit, so a half float holds a noon wall and a candle's corner alike. Included by gi.fxs and the GI passes.
 
+// The probes along an atlas row of irradiance, of visibility (two a texel) and of their own texels, as ProbeGi3D lays them out: known
+// here, as finding a probe's texels would be a division otherwise, two dozen of them for every pixel lit.
+const uint gi_probes_per_row = 256u;
+const uint gi_pairs_per_row = 128u;
+const uint gi_data_per_row = 2048u;
+
 uniform GlobalIllumination : 7 {
     // The atlas's width and height, and one over each.
     vec4 gi_atlas_size;
@@ -18,8 +24,7 @@ uniform GlobalIllumination : 7 {
     // Where in the atlas the probes' irradiance begins (xy) and their visibility (zw), each a row of probes after
     // another.
     vec4 gi_probe_places;
-    // Where the probes' own texels begin (xy: one texel a probe, its push out of the walls and whether it is lit), the
-    // probes along an atlas row of irradiance (z), and of visibility (w, two probes a texel).
+    // Where the probes' own texels begin (xy: one texel a probe, its push out of the walls and whether it is lit), and nought.
     vec4 gi_probe_rows;
     // How far a point is moved along its normal and toward the eye before it reads the probes (in spacings), how far
     // a probe's visibility reaches (in spacings: a ray that meets nothing counts as going so far), and how many probes

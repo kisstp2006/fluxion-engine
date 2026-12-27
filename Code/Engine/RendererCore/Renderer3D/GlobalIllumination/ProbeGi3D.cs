@@ -21,6 +21,7 @@ internal sealed class ProbeGi3D : IDisposable
     /// <see cref="RepeatedApart"/> of them), and all of them.</summary>
     public const int Rays = 64, Repeated = 8, RepeatedApart = Rays / Repeated, AllRays = Rays + Repeated;
     public const int IrradianceTexels = 36, MomentTexels = 196, IrradianceSide = 8, VisibilitySide = 16;
+    /// <summary>As gi-block.fxs has them too.</summary>
     public const int ProbesPerRow = 256, PairsPerRow = 128, DataPerRow = 2048;
     public const int IrradianceHeight = Count / ProbesPerRow * IrradianceSide, VisibilityHeight = Count / 2 / PairsPerRow * VisibilitySide;
     public const int DataHeight = Count / DataPerRow;
@@ -244,7 +245,7 @@ internal sealed class ProbeGi3D : IDisposable
         block.ProbeAnchor = new Vector4(_anchor, 0);
         block.ProbeGrid = new Vector4(Across, Up, Deep, Cascades);
         block.ProbePlaces = new Vector4(0, top, 0, top + IrradianceHeight);
-        block.ProbeRows = new Vector4(0, top + IrradianceHeight + VisibilityHeight, ProbesPerRow, PairsPerRow);
+        block.ProbeRows = new Vector4(0, top + IrradianceHeight + VisibilityHeight, 0, 0);
         block.ProbeSettings = new Vector4(normalBias, viewBias, reach, edge);
         block.ProbeUpdate = new GiWords((uint)_first, (uint)_second, LitNow, _frames);
     }
