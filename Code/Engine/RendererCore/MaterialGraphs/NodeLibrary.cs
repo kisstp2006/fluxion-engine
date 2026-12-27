@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Fluxion.Core.Files;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
@@ -92,26 +94,42 @@ public sealed class NodeLibrary
 /// <summary>The functions of a project's own shader files as nodes: each file is read when a graph first names it. Any thread asks.</summary>
 public sealed class OwnNodes(GameFiles files)
 {
+    /// <summary>Each file as it was when it last had no mistake, for all who read them. While one is written it has mistakes most of the time, and what is made
+    /// of it goes on being drawn, as with a shader that a person wrote.</summary>
+    private static readonly ConditionalWeakTable<GameFiles, ConcurrentDictionary<string, NodeFile>> LastGood = [];
+
     private readonly Lock _guard = new();
-    private readonly Dictionary<string, NodeFile> _read = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, NodeFile> _good = LastGood.GetValue(files, static _ => new(StringComparer.Ordinal));
+    private readonly Dictionary<string, (IReadOnlyList<NodeKind> Kinds, IReadOnlyList<ShaderFault> Faults)> _read = new(StringComparer.Ordinal);
     private readonly HashSet<string> _asked = new(StringComparer.Ordinal);
 
-    /// <summary>The node that a function of a file is, and what is wrong with the file; the file's only one where no function is named.</summary>
+    /// <summary>The node that a function of a file is, and what is wrong with the file; the file's only one where no function is named. Where the file has a
+    /// mistake by now, the node is the one that it was without.</summary>
     /// <param name="file">Its path or its id.</param>
     public (NodeKind? Kind, IReadOnlyList<ShaderFault> Faults) Find(string file, string? function)
     {
         var path = files.Assets.PathOf(file) ?? file;
-        NodeFile? read;
+        (IReadOnlyList<NodeKind> Kinds, IReadOnlyList<ShaderFault> Faults) read;
         lock (_guard)
         {
             _asked.Add(path);
             if (!_read.TryGetValue(path, out read))
             {
                 if (!files.TryReadBytes(path, out var bytes)) return (null, []);
-                _read[path] = read = NodeFile.Read(path, System.Text.Encoding.UTF8.GetString(bytes), isOwn: true);
+                _read[path] = read = Read(path, System.Text.Encoding.UTF8.GetString(bytes));
             }
         }
         return (function is null ? read.Kinds.FirstOrDefault() : read.Kinds.FirstOrDefault(kind => kind.Function == function || kind.Name == function), read.Faults);
+    }
+
+    private (IReadOnlyList<NodeKind> Kinds, IReadOnlyList<ShaderFault> Faults) Read(string path, string text)
+    {
+        _good.TryGetValue(path, out var good);
+        if (good?.Text == text) return (good.Kinds, good.Faults);
+        var now = NodeFile.Read(path, text, isOwn: true);
+        if (now.Faults.Any(static fault => fault.IsFault)) return (good?.Kinds ?? now.Kinds, now.Faults);
+        _good[path] = now;
+        return (now.Kinds, now.Faults);
     }
 
     /// <summary>The files that were asked for, by their paths, those that are not there with them.</summary>

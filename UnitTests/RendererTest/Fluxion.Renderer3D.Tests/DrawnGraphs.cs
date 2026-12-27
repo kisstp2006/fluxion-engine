@@ -268,5 +268,10 @@ static class DrawnGraphs
         stage.Resources.FinishAll();
         var after = SurfaceShaders.Around(stage, SurfaceShaders.Draw(stage), Middle);
         check(SurfaceShaders.Close(after, half / 2), $"{path}: and changed it is another for all that have it: {SurfaceShaders.Said(after)}");
+        Lay(files, Functions, Halved("mistaken"));
+        stage.Resources.Reload([Functions]);
+        stage.Resources.FinishAll();
+        var mistaken = SurfaceShaders.Around(stage, SurfaceShaders.Draw(stage), Middle);
+        check(SurfaceShaders.Close(mistaken, half / 2), $"{path}: with a mistake in it the last good one is drawn: {SurfaceShaders.Said(mistaken)}");
     }
 }

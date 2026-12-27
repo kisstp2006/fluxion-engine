@@ -36,7 +36,7 @@ internal sealed class NodeFile
 
     private NodeFile(string name, string text, bool isOwn)
     {
-        (Name, _text) = (name, Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\n")));
+        (Name, Text, _text) = (name, text, Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\n")));
         Kinds = Read(isOwn);
     }
 
@@ -44,6 +44,8 @@ internal sealed class NodeFile
 
     /// <summary>The file's path, or its name among the engine's.</summary>
     public string Name { get; }
+    /// <summary>The file as it stands.</summary>
+    public string Text { get; }
     public IReadOnlyList<NodeKind> Kinds { get; }
     public IReadOnlyList<ShaderFault> Faults => _faults;
 

@@ -28,8 +28,9 @@ static class OwnNodeTests
         try
         {
             using var files = new GameFiles(folder, Path.Combine(folder, "user"));
-            Drawn(files);
             WithFaults(files);
+            Drawn(files);
+            WhileWritten(files);
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
@@ -69,8 +70,23 @@ static class OwnNodeTests
         Expect.True(own.Find(File, "dirt_below") is { Kind: null, Faults: [{ Line: > 0 }, ..] }, "a mistake says its line");
         Expect.True(wrong.Problems is [{ Fault: GraphFault.BadFunction or GraphFault.LostFunction, Node.Name: "dirt" }, ..], Graphs.Problems(wrong));
         Expect.True(Graphs.Write(wrong).Shader is var shader && (shader is null || Graphs.Fault(MaterialX.Target, shader) is null), "what is left is drawn:\n" + shader);
+
         files.Lay(File, null);
         var lost = Read(new OwnNodes(files));
         Expect.True(lost.Problems is [{ Fault: GraphFault.LostFunction, Node.Name: "dirt" }, ..], Graphs.Problems(lost));
+    }
+
+    /// <summary>What is made of a file that has a mistake by now goes on as it was, and is told.</summary>
+    private static void WhileWritten(GameFiles files)
+    {
+        files.Lay(File, Encoding.UTF8.GetBytes(Dirt));
+        var before = Graphs.ShaderText(Read(new OwnNodes(files)));
+        files.Lay(File, Encoding.UTF8.GetBytes(Dirt.Replace("smoothstep(", "smoothstop(")));
+        var wrong = Read(new OwnNodes(files));
+        Expect.True(wrong.Problems is [{ Fault: GraphFault.BadFunction, Node.Name: "dirt" }], Graphs.Problems(wrong));
+        Expect.Equal(Graphs.ShaderText(wrong), before, "it is drawn as it was without the mistake");
+        files.Lay(File, Encoding.UTF8.GetBytes(Dirt.Replace("23.0", "17.0")));
+        var mended = Read(new OwnNodes(files));
+        Expect.True(mended.Problems.Count == 0 && Graphs.ShaderText(mended).Contains("17.0"), "and mended it is the new one");
     }
 }
