@@ -252,9 +252,14 @@ internal sealed class GpuScene : IDisposable
             if (!_slots[_waiting[at]].Waiting) _waiting.RemoveAt(at);
         Bend(deformations, HasDecals(world.Entities), seconds);
         MoveCorners(seconds);
-        if (_materials.CutOutsMove) RestyleMovingCutOuts();
+        // By time and by where the camera stands they go; while neither does, their shadows are as they were.
+        if (_materials.CutOutsMove && (seconds, Eye) != _cutOutsAt) RestyleMovingCutOuts();
+        _cutOutsAt = (seconds, Eye);
         Settle();
     }
+
+    /// <summary>The time and the camera's place that moving holes were last cut by.</summary>
+    private (float Seconds, Vector3 Eye) _cutOutsAt = (float.NaN, default);
 
     /// <summary>Has the shadows of what is still, but whose holes move with its pictures, drawn again.</summary>
     private void RestyleMovingCutOuts()

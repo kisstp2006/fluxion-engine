@@ -220,6 +220,13 @@ static class ShaderHoles
             var after = Ground(stage, stage.Draw(StillFrames / 2));
             check(before.Left < before.Open / 2 && after.Left > after.Open / 2, $"{path}: a hole that opens as time goes lets the light by ({before.Left}, {after.Left}, {after.Open})");
         }
+        using (var stage = Lighting.Lit(graphics, files, path, out _))
+        {
+            UnderTheSun(graphics, files, path, Added(stage, Cut(stage, "held", "fragment {\n    ALPHA = TIME + CAMERA_POSITION.x < 11.0 ? 1.0 : 0.0;\n}\n")), stage);
+            stage.Draw(StillFrames);
+            stage.Draw(stage.Renderer.FramesToSettle);
+            check(stage.Renderer.Settled, $"{path}: while time and the camera stand still, holes that go by them do too, and the picture comes to rest");
+        }
     }
 
     /// <summary>A toon ball whose left half is a hole has no outline there, and one that is not there casts no shadow of its character's own.</summary>
