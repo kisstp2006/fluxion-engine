@@ -42,6 +42,9 @@ namespace Fluxion.Core.Scripting;
 /// made again. What a script hears by <see cref="IHears{TMessage}"/> is connected again as the newer code declares.
 /// The plugins' services, settings sections and systems are swapped too, and a system a plugin of the newer code
 /// lists that the world lacks is added.</para>
+/// <para>A component stays where it is while its fields are the same. One whose fields changed is given to its entities
+/// again, its fields kept by their names; one the newer code does not have is taken off them.</para>
+/// <para>What was renamed is known by the <see cref="FormerNameAttribute"/> of its type, its field or its enum's member.</para>
 /// <para>What the engine holds of the older code elsewhere is swapped too: the handlers of the engine's static events,
 /// of the application's frame, of the console's commands and of every setting, and the resources of the game's own types with their loaders,
 /// each kept in its slot so a handle to one still names it. A setting the older code made in a static field is taken
@@ -49,7 +52,7 @@ namespace Fluxion.Core.Scripting;
 /// </summary>
 [RequiresUnreferencedCode(Why)]
 [RequiresDynamicCode(Why)]
-public sealed class CodeReload
+public sealed partial class CodeReload
 {
     internal const string Why = "A reload matches the older code's types to the newer code's by name at run time, which only a build run by the JIT can do, never a NativeAOT one.";
     private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
@@ -62,13 +65,17 @@ public sealed class CodeReload
     private readonly Dictionary<Type, Type?> _newer = [];
     private readonly Dictionary<object, object?> _remade = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Type, Making?> _makings = [];
+    private readonly Dictionary<Type, InLine?> _inLine = [];
     private readonly List<string> _lost = [];
+    private readonly HashSet<string> _said = new(StringComparer.Ordinal);
     /// <summary>The scripts, systems, states and services made again, in the order they were.</summary>
     private readonly List<object> _told = [];
     private bool _begun;
 
     private static readonly MethodInfo TypeOfHandle = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle))!;
     private static readonly MethodInfo CarryValue = typeof(CodeReload).GetMethod(nameof(Carry), BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo ItemsInLine = typeof(CodeReload).GetMethod(nameof(ReadInLine), BindingFlags.Static | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo PutInLine = typeof(CodeReload).GetMethod(nameof(WriteInLine), BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly MethodInfo TypeOfObject = typeof(object).GetMethod(nameof(GetType))!;
     private static readonly MethodInfo SameType = typeof(Type).GetMethod("op_Equality", [typeof(Type), typeof(Type)])!;
 
@@ -191,7 +198,7 @@ public sealed class CodeReload
     }
 
     /// <summary>The newer code's type for one of the older: the type of the same name in the newer assembly of the same
-    /// name; for a type made of older ones, such as <c>List&lt;Guard&gt;</c>, the same made of the newer. The type itself
+    /// name, or the one that says it had that name; for a type made of older ones, such as <c>List&lt;Guard&gt;</c>, the same made of the newer. The type itself
     /// when it is not the older code's; null when the newer code has no such type.</summary>
     public Type? Newer(Type type)
     {
@@ -211,7 +218,7 @@ public sealed class CodeReload
             found = definition is null || Array.IndexOf(arguments, null) >= 0 ? null : definition.MakeGenericType(arguments!);
         }
         else if (type.HasElementType || type.FullName is null) found = null;
-        else found = _nextByName.TryGetValue(type.Assembly.GetName().Name!, out var next) ? next.GetType(type.FullName, throwOnError: false) : null;
+        else found = _nextByName.TryGetValue(type.Assembly.GetName().Name!, out var next) ? next.GetType(type.FullName, throwOnError: false) ?? Renamed(next, type) : null;
         return _newer[type] = found;
     }
 
@@ -267,13 +274,16 @@ public sealed class CodeReload
         return _makings[previous] = Newer(previous) is { } next ? new Making(next, MadeByConstructor(next), Emit(previous, next)) : null;
     }
 
-    private static bool MadeByConstructor(Type type) => !type.IsValueType && type.GetConstructor(AnyConstructor, Type.EmptyTypes) is not null;
+    private static bool MadeByConstructor(Type type) => type.GetConstructor(AnyConstructor, Type.EmptyTypes) is not null;
 
     /// <summary>Makes room to remember <paramref name="count"/> more objects made again.</summary>
     internal void Expect(int count) => _remade.EnsureCapacity(_remade.Count + count);
 
-    /// <summary>Says what was let go, and where.</summary>
-    internal void Lose(string what) => _lost.Add(what);
+    /// <summary>Says what was let go, and where: once, however many things it was let go of.</summary>
+    internal void Lose(string what)
+    {
+        if (_said.Add(what)) _lost.Add(what);
+    }
 
     /// <summary>An object of the newer code as its constructor makes it, so a field the older type did not have gets
     /// its own first value; one whose constructor needs arguments, or throws, with every field empty.</summary>
@@ -396,15 +406,29 @@ public sealed class CodeReload
     private FieldPair[] PairsOf(Type previous, Type next)
     {
         var olderLevels = new Dictionary<string, Type>(StringComparer.Ordinal);
-        for (var level = previous; level is not null && level != typeof(object); level = level.BaseType) olderLevels.TryAdd(LevelName(level), level);
+        for (var level = previous; level is not null && level != typeof(object); level = level.BaseType) olderLevels.TryAdd(LevelName(Newer(level) ?? level), level);
         var pairs = new List<FieldPair>();
         for (var level = next; level is not null && level != typeof(object); level = level.BaseType)
         {
             if (!olderLevels.TryGetValue(LevelName(level), out var older)) continue;
-            var olderFields = older.GetFields(InstanceFields).ToDictionary(field => field.Name, StringComparer.Ordinal);
+            var olderFields = older.GetFields(InstanceFields).ToDictionary(NameOf, StringComparer.Ordinal);
+            var left = older == level ? [] : new HashSet<FieldInfo>(olderFields.Values.Where(IsForAll));
+            var isOneNew = false;
             foreach (var field in level.GetFields(InstanceFields))
-                if (!field.IsDefined(typeof(NotCarriedOverAttribute), inherit: false) && olderFields.TryGetValue(field.Name, out var olderField) && (field.FieldType == olderField.FieldType || !IsAddress(field.FieldType) && !IsAddress(olderField.FieldType)))
-                    pairs.Add(new FieldPair(olderField, field));
+            {
+                if (field.IsDefined(typeof(NotCarriedOverAttribute), inherit: false)) continue;
+                if (OlderOf(field, olderFields) is not { } olderField)
+                {
+                    isOneNew |= IsForAll(field);
+                    continue;
+                }
+                left.Remove(olderField);
+                if (field.FieldType == olderField.FieldType || !IsAddress(field.FieldType) && !IsAddress(olderField.FieldType)) pairs.Add(new FieldPair(olderField, field));
+            }
+            // Only where another field came may it have been renamed; one that was only deleted is not worth a word.
+            if (!isOneNew) continue;
+            foreach (var field in left)
+                Lose($"{level.Name}.{NameOf(field)} is not in the newer code, so what it held is let go: [FormerName(\"{NameOf(field)}\")] on the field that took its place would keep it");
         }
         return [.. pairs];
     }
@@ -452,10 +476,7 @@ public sealed class CodeReload
         }
         var newer = Newer(type);
         if (newer is null) return false;
-        if (type.IsEnum)
-            converted = Enum.TryParse(newer, value.ToString(), ignoreCase: false, out var named)
-                ? named
-                : Enum.ToObject(newer, Convert.ChangeType(value, Enum.GetUnderlyingType(newer), CultureInfo.InvariantCulture));
+        if (type.IsEnum) converted = NewerMember(value, newer);
         else if (value is Array items)
         {
             var element = newer.GetElementType()!;
@@ -487,6 +508,14 @@ public sealed class CodeReload
         // theirs, such as a resource's handle, is data, copied field by field as the game's own.
         else if (type.IsConstructedGenericType && !type.IsValueType && !IsPrevious(type.GetGenericTypeDefinition()))
             converted = value is IEnumerable collection ? Rebuilt(collection, newer) : null;
+        // A handle to an entity's component holds the component's number, which the newer type has another of.
+        else if (value is IComponentHandle handle)
+            converted = Activator.CreateInstance(newer, BindingFlags.Instance | BindingFlags.NonPublic, null, [handle.Entity], null);
+        else if (InLineOf(type, newer) is { } inLine)
+        {
+            converted = Make(newer, MadeByConstructor(newer));
+            inLine.Write(converted, inLine.Read(value, inLine.Count));
+        }
         else if (type.IsValueType)
         {
             var making = MakingOf(type)!;
@@ -496,6 +525,35 @@ public sealed class CodeReload
         }
         else converted = Remake(value);
         return converted is not null && target.IsInstanceOfType(converted);
+    }
+
+    /// <summary>How the items that a struct holds in line, one after another, go over to the newer code's. What reads is made for the older type
+    /// and what writes for the newer: one made for both would hold the older code as long as the newer lives.</summary>
+    private sealed record InLine(int Count, Func<object, int, Array> Read, Action<object, Array> Write);
+
+    private InLine? InLineOf(Type previous, Type next)
+    {
+        if (_inLine.TryGetValue(previous, out var known)) return known;
+        var count = Math.Min(LengthOf(previous), LengthOf(next));
+        return _inLine[previous] = count == 0 ? null : new InLine(count,
+            ItemsInLine.MakeGenericMethod(previous, ItemOf(previous)).CreateDelegate<Func<object, int, Array>>(),
+            PutInLine.MakeGenericMethod(next, ItemOf(next)).CreateDelegate<Action<object, Array>>(this));
+
+        static int LengthOf(Type type) => type.GetCustomAttribute<InlineArrayAttribute>()?.Length ?? 0;
+        static Type ItemOf(Type inLine) => inLine.GetFields(InstanceFields)[0].FieldType;
+    }
+
+    private static Array ReadInLine<TInLine, TItem>(object previous, int count) where TInLine : struct =>
+        MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<TInLine, TItem>(ref Unsafe.Unbox<TInLine>(previous)), count).ToArray();
+
+    private void WriteInLine<TInLine, TItem>(object made, Array items) where TInLine : struct
+    {
+        var into = MemoryMarshal.CreateSpan(ref Unsafe.As<TInLine, TItem>(ref Unsafe.Unbox<TInLine>(made)), items.Length);
+        if (items is TItem[] same) same.CopyTo(into);
+        else
+            for (var index = 0; index < items.Length; index++)
+                if (TryConvert(items.GetValue(index), typeof(TItem), out var item)) into[index] = (TItem)item!;
+                else Lose($"an item of a {typeof(TInLine).Name} fits no {typeof(TItem).Name} of the newer code");
     }
 
     /// <summary>An empty collection of the newer type, with the older one's comparer when it has one of its own.</summary>

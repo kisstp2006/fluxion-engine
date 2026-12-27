@@ -39,6 +39,11 @@ void Check(bool condition, string what)
     checks++;
 }
 
+if (args is ["components"])
+{
+    ComponentRun.Run(Check);
+    return;
+}
 if (args is ["assets"])
 {
     AssetRun.Run(Check);
@@ -77,6 +82,7 @@ ConnectionsSaid();
 GraphsRun();
 GraphFilesReload();
 PluginsReload();
+ComponentRun.Run(Check);
 Console.WriteLine($"Fluxion.ScriptingPlugin: {checks} checks passed");
 return;
 
@@ -910,7 +916,8 @@ void ReloadBench()
         var took = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Count;
         world.Step();
         var first = world.Module<Scripts>().Count;
-        if (first != Count || scripting.Host.Diagnostics(module).Length != 0) throw new Exception("a reload lost scripts or fields");
+        // The older of the two has no Armor, and that is said.
+        if (first != Count || scripting.Host.Diagnostics(module).Any(said => !said.Message.Contains("Armor"))) throw new Exception("a reload lost scripts or fields");
         // The first run warms up.
         if (run > 0) best = Math.Min(best, took);
     }
@@ -1343,6 +1350,9 @@ internal static class Game
             [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)), .. more],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, deterministic: true));
 
+    /// <summary>The code of a game that a test writes.</summary>
+    public static byte[] CompileSource(string name, string source) => Build(name, source);
+
     private static byte[] Build(string name, string source, params MetadataReference[] more)
     {
         var parsing = new CSharpParseOptions(LanguageVersion.Preview);
@@ -1391,6 +1401,7 @@ internal static class Game
     {
         for (var round = 0; round < 10 && context.IsAlive; round++)
         {
+            if (round > 5) Thread.Sleep(200);
             GC.Collect();
             GC.WaitForPendingFinalizers();
         }

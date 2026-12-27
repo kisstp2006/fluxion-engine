@@ -353,9 +353,16 @@ public sealed class DevelopmentRun : IDisposable
             else Log.Warning($"{where}: {said.Message}");
         }
         if (Scripting.Host.Version(module) <= 1 && loaded) return;
-        if (loaded) Log.Info($"{name} reloaded: {Scripting.CSharp.CodeOf(module)?.Remade ?? 0} objects went on in the newer code");
+        if (loaded) Log.Info($"{name} reloaded: {WentOn(Scripting.CSharp.CodeOf(module))} went on in the newer code");
         else Log.Error($"{name} did not load, so the code before runs on");
     }
+
+    private static string WentOn(ProjectCode? code) => code switch
+    {
+        null => "nothing",
+        { RemadeComponents: 0 } => $"{code.Remade} objects",
+        _ => $"{code.Remade} objects and {code.RemadeComponents} components whose fields changed",
+    };
 
     public void Dispose()
     {

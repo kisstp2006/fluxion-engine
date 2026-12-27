@@ -42,6 +42,9 @@ public sealed class ProjectCode
     /// <summary>How many objects of the code before it were made again in it, when it took that code's place.</summary>
     public int Remade { get; internal set; }
 
+    /// <summary>How many components of entities were made again with it, as their fields changed.</summary>
+    public int RemadeComponents { get; internal set; }
+
     internal ScriptHost Host { get; }
 
     internal ProjectLoadContext Context { get; private set; }
@@ -314,7 +317,7 @@ public sealed class CSharpRuntime : IScriptRuntime
         foreach (var companion in newer.Companions) older.Retired.Add(companion.Code.Swap(companion));
         newer.Companions.Clear();
         reload.Finish();
-        newer.Remade = reload.Remade;
+        (newer.Remade, newer.RemadeComponents) = (reload.Remade, reload.RemadeComponents);
         foreach (var lost in reload.Lost) newer.Host.Report(newer.Module, Severity.Warning, lost, newer.Project);
     }
 

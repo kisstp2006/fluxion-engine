@@ -66,12 +66,13 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
 
     public TSystem AddSystem<TSystem>() where TSystem : GameSystem, new() => AddSystem(new TSystem());
 
-    /// <summary>A reload's newer code in place of the older: what the scripts hear let go first, then the modules,
-    /// systems, message handlers and scripts made again.</summary>
+    /// <summary>A reload's newer code in place of the older: the components whose fields changed first, then what the scripts
+    /// hear let go, and the modules, systems, message handlers and scripts made again.</summary>
     [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
     [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
     internal void SwapCode(Scripting.CodeReload reload)
     {
+        reload.SwapComponents(Entities);
         TryGetModule<Scripting.Scripts>(out var scripts);
         scripts?.LetGoOfHearing(reload);
         TryGetModule<Scenes.SceneConnections>(out var connections);

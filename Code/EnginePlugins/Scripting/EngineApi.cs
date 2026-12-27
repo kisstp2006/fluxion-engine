@@ -112,7 +112,7 @@ public sealed unsafe class EngineApi : IDisposable
                 }
                 Point(ref _calls, slot, null);
                 var newer = Take(ref _calls, ref _callCount, function.Invoke);
-                if (Attempt(part, name, () => _api.ReplaceFunction(Describe(name, function, newer)))) calls[name] = newer;
+                if (AttemptCall(part, name, newer, () => _api.ReplaceFunction(Describe(name, function, newer)))) calls[name] = newer;
                 changed = true;
             }
             else if (owner == null)
@@ -122,7 +122,7 @@ public sealed unsafe class EngineApi : IDisposable
             else if (olderClasses.ContainsKey(owner))
             {
                 var newer = Take(ref _calls, ref _callCount, function.Invoke);
-                if (Attempt(part, name, () => _api.AddMethod(_api.Class(owner), Describe(function.Name, function, newer)))) calls[name] = newer;
+                if (AttemptCall(part, name, newer, () => _api.AddMethod(_api.Class(owner), Describe(function.Name, function, newer)))) calls[name] = newer;
                 changed = true;
             }
         }
@@ -231,7 +231,7 @@ public sealed unsafe class EngineApi : IDisposable
     private bool AddFunction(ScriptApiPart part, ApiFunction function, Dictionary<string, int> calls)
     {
         var slot = Take(ref _calls, ref _callCount, function.Invoke);
-        if (!Attempt(part, function.Name, () => _api.AddFunction(Describe(function.Name, function, slot)))) return false;
+        if (!AttemptCall(part, function.Name, slot, () => _api.AddFunction(Describe(function.Name, function, slot)))) return false;
         calls.TryAdd(function.Name, slot);
         return true;
     }
@@ -241,7 +241,10 @@ public sealed unsafe class EngineApi : IDisposable
         var slots = owner.Methods.Select(method => Take(ref _calls, ref _callCount, method.Invoke)).ToArray();
         var methods = owner.Methods.Select((method, index) => Describe(method.Name, method, slots[index])).ToArray();
         if (!Attempt(part, owner.Name, () => _api.AddClass(owner.Name, ClassType(owner), doc: owner.Doc, methods: methods)))
+        {
+            foreach (var slot in slots) Point(ref _calls, slot, null);
             return false;
+        }
         for (var index = 0; index < slots.Length; index++) calls.TryAdd($"{owner.Name}.{owner.Methods[index].Name}", slots[index]);
         return true;
     }
@@ -250,7 +253,10 @@ public sealed unsafe class EngineApi : IDisposable
     {
         var slot = Take(ref _components, ref _componentCount, component);
         if (!Attempt(part, component.Name, () => _api.AddComponent(component.Name, TypeNamed(component.Type), &Find, &Add, &Remove, (void*)slot, component.Doc)))
+        {
+            Point(ref _components, slot, null);
             return false;
+        }
         components.TryAdd(component.Name, slot);
         return true;
     }
@@ -269,6 +275,15 @@ public sealed unsafe class EngineApi : IDisposable
     private ReflectType[] ParametersOf(ApiHook hook) => [.. hook.Parameters.Select(parameter => TypeNamed(parameter.Type))];
 
     private static string[] NamesOf(ApiHook hook) => [.. hook.Parameters.Select(parameter => parameter.Name)];
+
+    /// <summary>As <see cref="Attempt"/>, for a call that has its slot already: one that was not added leaves it, or the slot would hold the
+    /// part's code for good.</summary>
+    private bool AttemptCall(ScriptApiPart part, string name, int slot, Action add)
+    {
+        if (Attempt(part, name, add)) return true;
+        Point(ref _calls, slot, null);
+        return false;
+    }
 
     /// <summary>One thing of a part added, or why not logged: a name another part took already. Whether it was.</summary>
     private static bool Attempt(ScriptApiPart part, string name, Action add)

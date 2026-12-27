@@ -15,7 +15,7 @@ namespace Fluxion.Core.World;
 /// </code>
 /// Used after the entity died or lost the component, it throws, saying which. A system's query gives the columns
 /// straight, without handles.</summary>
-public readonly struct Component<T> : IEquatable<Component<T>> where T : unmanaged
+public readonly struct Component<T> : IEquatable<Component<T>>, IComponentHandle where T : unmanaged
 {
     /// <summary>The entities the component is among, held straight rather than through the game world: one step
     /// fewer each time it is read.</summary>
