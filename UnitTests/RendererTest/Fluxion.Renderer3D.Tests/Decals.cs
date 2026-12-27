@@ -247,6 +247,10 @@ static class Decals
         var middle = Around(stage, Draw(stage), Vector3.Zero);
         var half = Vector3.Lerp(Grey, Red, 0.5f);
         check(Close(middle, half), $"{path}: half a second from its end, a decal is half faded: {Said(half)} ({Said(middle)})");
+        stage.World.Paused = true;
+        for (var step = 0; step < 4; step++) stage.World.Step();
+        check(decal.IsAlive && decal.Get<Decal3D>().Value.Age == 1.5f, $"{path}: a decal grows no older in a paused world");
+        stage.World.Paused = false;
         // A step of a quarter second, twice: its time is up.
         stage.World.Step();
         stage.World.Step();

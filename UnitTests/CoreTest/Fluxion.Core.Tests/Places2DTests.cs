@@ -24,6 +24,12 @@ internal static partial class Program
         local.X = 20;
         Check(transforms.TryResolve(child.Id, local, 0.5f, out placed) && Vector2.Distance(placed.Position, new(100, 30)) < 1e-4f, $"and is half way between two steps: {placed.Position}");
 
+        world.Paused = true;
+        world.Step();
+        world.Step();
+        Check(transforms.TryResolve(child.Id, local, 0, out placed) && Vector2.Distance(placed.Position, new(100, 40)) < 1e-4f, $"in a paused world it stands where it was last put, and does not swing between two steps: {placed.Position}");
+        world.Paused = false;
+
         var seen = world.ModuleOrAdd<Viewpoint2D>();
         Check(seen.MiddleShown is null && !seen.TryFind(out _), "a world that nothing draws is seen from nowhere");
 

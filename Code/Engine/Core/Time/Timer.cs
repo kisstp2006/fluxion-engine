@@ -65,6 +65,7 @@ public abstract class TimerCounting(TimerClock clock) : GameSystem
     {
         var delta = Time.Delta;
         if (delta <= 0) return;
+        var running = new RunningEntities(World);
         foreach (var chunk in World.Entities.Query<Timer>())
         {
             var timers = chunk.Column<Timer>(0);
@@ -72,7 +73,7 @@ public abstract class TimerCounting(TimerClock clock) : GameSystem
             for (var row = 0; row < timers.Length; row++)
             {
                 ref var timer = ref timers[row];
-                if (timer.Clock != clock) continue;
+                if (timer.Clock != clock || !running.Has(entities[row])) continue;
                 if (!timer.Counted)
                 {
                     timer.Counted = true;
@@ -91,9 +92,9 @@ public abstract class TimerCounting(TimerClock clock) : GameSystem
 }
 
 /// <summary>Counts the timers of <see cref="TimerClock.Fixed"/> at the start of each fixed step.</summary>
-[RunIn(Phase.Fixed, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Fixed, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 public sealed class FixedTimers() : TimerCounting(TimerClock.Fixed);
 
 /// <summary>Counts the timers of <see cref="TimerClock.Update"/> before the game's frame.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 public sealed class FrameTimers() : TimerCounting(TimerClock.Update);

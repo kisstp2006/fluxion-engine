@@ -66,14 +66,14 @@ public sealed class AnimationPlayers : WorldModule
     {
         _said.Clear();
         _turns.Clear();
-        var flowing = delta > 0;
+        var running = new RunningEntities(World);
         foreach (var chunk in World.Entities.Query<AnimationPlayer>())
         {
             var players = chunk.Column<AnimationPlayer>(0);
             var entities = chunk.Entities;
             for (var row = 0; row < players.Length; row++)
             {
-                var moved = Advance(entities[row], ref players[row], delta, flowing);
+                var moved = Advance(entities[row], ref players[row], running.Has(entities[row]) ? delta : 0);
                 _turns.Add(new Turn(entities[row], BaseOf(entities[row], players[row]), players[row].Order, moved));
             }
         }
@@ -121,8 +121,9 @@ public sealed class AnimationPlayers : WorldModule
 
     /// <summary>Moves a player on by the frame's time: what it was asked, its autoplay, where it is and how far its
     /// fade has gone. Whether what it poses changed.</summary>
-    private bool Advance(EntityId entity, ref AnimationPlayer player, float delta, bool flowing)
+    private bool Advance(EntityId entity, ref AnimationPlayer player, float delta)
     {
+        var flowing = delta > 0;
         var moved = player.PosedLook != 0 && player.PosedLook != player.Look();
         switch (player.Request)
         {
@@ -476,7 +477,7 @@ public sealed class AnimationPlayers : WorldModule
 }
 
 /// <summary>Every player moved on and every group whose pose changed posed, before the game's systems.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 public sealed class AnimatePlayers : AnimatingSystem
 {
     private AnimationPlayers _players = null!;

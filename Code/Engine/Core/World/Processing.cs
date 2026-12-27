@@ -8,7 +8,7 @@ namespace Fluxion.Core.World;
 public enum ProcessingMode : byte { Inherit, Pausable, WhenPaused, Always, Disabled }
 
 /// <summary>Has an entity, and what hangs from it, run while the world is paused or not: its controls and its sounds,
-/// a pause menu's. A script says it for itself, by its <c>Pause</c>.</summary>
+/// a pause menu's, its timers, tweens and animations. A script says it for itself, by its <c>Pause</c>.</summary>
 [Component(Name = "Processing", SnakeCaseFields = true)]
 public struct Processing
 {
@@ -28,5 +28,35 @@ public struct Processing
                     _ => false,
                 };
         return !entity.World.Paused;
+    }
+}
+
+/// <summary>Which of a world's entities run in this pass of a system that goes over many of them, as <see cref="Processing.Runs"/> says of
+/// one. It costs next to nothing where no entity says a mode, and asks what several hang from once where they stand one after the other.
+/// <code>
+/// var running = new RunningEntities(World);
+/// foreach (var entity in chunk.Entities)
+///     if (running.Has(entity)) Move(entity, Time.Delta);
+/// </code></summary>
+public struct RunningEntities
+{
+    private readonly GameWorld _world;
+    private readonly bool _anySaysMode;
+    private EntityId _lastParent;
+    private bool _lastParentRuns;
+
+    public RunningEntities(GameWorld world)
+    {
+        (_world, _lastParentRuns) = (world, !world.Paused);
+        foreach (var chunk in world.Entities.Query<Processing>()) _anySaysMode |= chunk.Entities.Length > 0;
+    }
+
+    public bool Has(EntityId entity)
+    {
+        if (!_anySaysMode) return !_world.Paused;
+        if (_world.Entities.Has<Processing>(entity)) return Processing.Runs(_world.EntityOf(entity));
+        var parent = _world.Tree.ParentOf(entity);
+        if (parent != _lastParent) (_lastParent, _lastParentRuns) = (parent, Processing.Runs(_world.EntityOf(parent)));
+        return _lastParentRuns;
     }
 }

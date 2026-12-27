@@ -97,7 +97,7 @@ public struct Decal3D
 
 /// <summary>Every decal with a lifetime grows older by the frame's time, and those whose time is up are despawned with
 /// what hangs from them.</summary>
-[RunIn(Phase.Late)]
+[RunIn(Phase.Late, Pause = PauseBehavior.Always)]
 public sealed class AgeDecals : GameSystem
 {
     private readonly List<EntityId> _over = [];
@@ -105,6 +105,7 @@ public sealed class AgeDecals : GameSystem
     protected override void Update()
     {
         var delta = Time.Delta;
+        var running = new RunningEntities(World);
         foreach (var chunk in World.Entities.Query<Decal3D>())
         {
             var decals = chunk.Column<Decal3D>(0);
@@ -112,7 +113,7 @@ public sealed class AgeDecals : GameSystem
             for (var row = 0; row < decals.Length; row++)
             {
                 ref var decal = ref decals[row];
-                if (!(decal.Lifetime > 0)) continue;
+                if (!(decal.Lifetime > 0) || !running.Has(entities[row])) continue;
                 decal.Age += delta;
                 if (decal.Age >= decal.Lifetime) _over.Add(entities[row]);
             }

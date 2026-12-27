@@ -29,6 +29,7 @@ public sealed partial class AvatarWorld : WorldModule
 
     private SkeletonPoses _poses = null!;
     private Transforms3D _transforms = null!;
+    private RunningEntities _running;
 
     /// <summary>What a rig's, an expression set's and a morph set's handles are found through.</summary>
     public ResourceManager? Resources { get; set; }
@@ -44,6 +45,7 @@ public sealed partial class AvatarWorld : WorldModule
     /// <summary>Everything an avatar does each frame, <paramref name="delta"/> seconds on: see the type.</summary>
     public void Update(float delta)
     {
+        _running = new RunningEntities(World);
         Look();
         Constrain();
         Swing(delta);
@@ -156,7 +158,7 @@ public sealed partial class AvatarWorld : WorldModule
             var entities = chunk.Entities;
             for (var row = 0; row < entities.Length; row++)
             {
-                if (ResourcesNow?.Get(avatars[row].Rig) is not { } rig) continue;
+                if (!_running.Has(entities[row]) || ResourcesNow?.Get(avatars[row].Rig) is not { } rig) continue;
                 ref var look = ref looks[row];
                 if (look.Mode == LookMode.None)
                 {
@@ -251,7 +253,7 @@ public sealed partial class AvatarWorld : WorldModule
             var entities = chunk.Entities;
             for (var row = 0; row < entities.Length; row++)
             {
-                if (ResourcesNow?.Get(avatars[row].Rig) is not { Constraints.Count: > 0 } rig) continue;
+                if (!_running.Has(entities[row]) || ResourcesNow?.Get(avatars[row].Rig) is not { Constraints.Count: > 0 } rig) continue;
                 foreach (var constraint in rig.Constraints) Constrain(entities[row], constraint);
             }
         }
@@ -311,7 +313,7 @@ public sealed partial class AvatarWorld : WorldModule
             var weights = chunk.Column<Expressions3D>(0);
             var entities = chunk.Entities;
             for (var row = 0; row < entities.Length; row++)
-                if (ResourcesNow?.Get(weights[row].Set) is { } set) Apply(entities[row], set, weights[row], made);
+                if (_running.Has(entities[row]) && ResourcesNow?.Get(weights[row].Set) is { } set) Apply(entities[row], set, weights[row], made);
         }
     }
 
@@ -353,7 +355,7 @@ public sealed partial class AvatarWorld : WorldModule
 
 /// <summary>Every avatar looks, is constrained, swings and makes its faces, after the game's systems and before the
 /// skeletons are worked out for the frame.</summary>
-[RunIn(Phase.Late, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Late, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 [RunBefore(typeof(PoseSkeletonsLate))]
 public sealed class AnimateAvatars : GameSystem
 {

@@ -234,7 +234,7 @@ public sealed class SkeletonPoses : WorldModule
 
 /// <summary>Every skeleton's bones worked out where they moved, and what hangs from a bone moved to it: once after the
 /// animations, so the game's systems find them where they are.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 [RunAfter(typeof(Players.AnimatePlayers))]
 [RunAfter(typeof(Animators.AnimateAnimators))]
 public sealed class PoseSkeletons : GameSystem
@@ -247,7 +247,7 @@ public sealed class PoseSkeletons : GameSystem
 }
 
 /// <summary>What the game's systems and scripts moved of a skeleton worked out again, before the frame is drawn.</summary>
-[RunIn(Phase.Late, Band = SystemBand.EngineLast)]
+[RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
 [RunsStill]
 public sealed class PoseSkeletonsLate : GameSystem
 {

@@ -237,7 +237,7 @@ public sealed class AnimatedModels3D : WorldModule
 }
 
 /// <summary>Posed models handed to the 3D renderer once the frame's last poses are worked out.</summary>
-[RunIn(Phase.Late, Band = SystemBand.EngineLast)]
+[RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
 [RunsStill]
 [RunAfter(typeof(PoseSkeletonsLate))]
 public sealed class HandModelsToRenderer3D : GameSystem

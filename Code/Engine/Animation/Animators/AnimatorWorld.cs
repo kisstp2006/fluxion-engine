@@ -87,6 +87,7 @@ public sealed class AnimatorWorld : WorldModule
     {
         _frame++;
         _due.Clear();
+        var running = new RunningEntities(World);
         foreach (var chunk in World.Entities.Query<Animator>())
         {
             var animators = chunk.Column<Animator>(0);
@@ -96,7 +97,7 @@ public sealed class AnimatorWorld : WorldModule
                 ref var animator = ref animators[row];
                 if (InstanceFor(entities[row], ref animator) is not { } instance) continue;
                 instance.SeenFrame = _frame;
-                if (animator.Paused || !(delta > 0)) continue;
+                if (animator.Paused || !(delta > 0) || !running.Has(entities[row])) continue;
                 var turn = TurnOf(entities[row], animator, instance);
                 if (turn == Turn.Skipped) continue;
                 if (turn == Turn.Owed)
@@ -306,7 +307,7 @@ public sealed class AnimatorWorld : WorldModule
 }
 
 /// <summary>Every animator stepped and posed after the players, before the game's systems.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 [RunAfter(typeof(Players.AnimatePlayers))]
 public sealed class AnimateAnimators : AnimatingSystem
 {

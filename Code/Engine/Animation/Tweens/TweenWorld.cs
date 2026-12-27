@@ -154,6 +154,7 @@ public sealed class TweenWorld : WorldModule
     {
         _ended.Clear();
         _gone.Clear();
+        var running = new RunningEntities(World);
         foreach (var chunk in World.Entities.Query<Tween>())
         {
             var tweens = chunk.Column<Tween>(0);
@@ -166,7 +167,7 @@ public sealed class TweenWorld : WorldModule
                     _gone.Add(entities[row]);
                     continue;
                 }
-                if (tween.Paused || !(delta > 0)) continue;
+                if (tween.Paused || !(delta > 0) || !running.Has(entities[row])) continue;
                 // One with nothing in it has nothing to wait for.
                 if (!_plans.TryGetValue(entities[row], out var plan))
                 {
@@ -273,7 +274,7 @@ public sealed class TweenWorld : WorldModule
 }
 
 /// <summary>Every tween moved on, before the game's systems.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 public sealed class MoveTweens : AnimatingSystem
 {
     private TweenWorld _tweens = null!;

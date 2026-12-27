@@ -86,6 +86,7 @@ public sealed class Particles3DWorld : WorldModule
         (_frame, _elapsed) = (time.Frame, time.Elapsed);
         foreach (var emitter in _emitters.Values) emitter.Seen = false;
         _finished.Clear();
+        var running = new RunningEntities(World);
         foreach (var chunk in World.Entities.Query<Particles3D>())
         {
             var all = chunk.Column<Particles3D>(0);
@@ -94,7 +95,7 @@ public sealed class Particles3DWorld : WorldModule
             {
                 var emitter = EmitterOf(entities[row]);
                 emitter.Seen = true;
-                if (Step(emitter, ref all[row], delta)) _finished.Add(entities[row]);
+                if (Step(emitter, ref all[row], running.Has(entities[row]) ? delta : 0)) _finished.Add(entities[row]);
             }
         }
         foreach (var (entity, emitter) in _emitters)
@@ -190,7 +191,7 @@ public sealed class Particles3DWorld : WorldModule
 }
 
 /// <summary>Moves the 3D particles' cycles on, before the game's frame, so that what it does sees where they are.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 public sealed class AdvanceParticles3D : GameSystem
 {
     private Particles3DWorld _particles = null!;

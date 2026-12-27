@@ -285,7 +285,7 @@ public static class AnimatedSprite2DComponents
 }
 
 /// <summary>Plays the sprite animations, before the game's frame and before the animations that set a sprite's own.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 [RunBefore(typeof(AnimatingSystem))]
 public sealed class AnimateSprites2D : GameSystem
 {
@@ -298,7 +298,7 @@ public sealed class AnimateSprites2D : GameSystem
     protected override void Update()
     {
         if (_scene.Library is not { } library) return;
-        var delta = Time.Delta;
+        var running = new RunningEntities(World);
         foreach (var chunk in World.Entities.Query<AnimatedSprite2D>())
         {
             var sprites = chunk.Column<AnimatedSprite2D>(0);
@@ -306,6 +306,7 @@ public sealed class AnimateSprites2D : GameSystem
             for (var row = 0; row < sprites.Length; row++)
             {
                 ref var sprite = ref sprites[row];
+                var delta = running.Has(entities[row]) ? Time.Delta : 0;
                 var animation = library.SpriteFrames.Get(sprite.SpriteFrames)?.At(sprite.Animation);
                 var count = animation?.Frames.Count ?? -1;
                 if (count >= 0 && sprite.Frame > Math.Max(count - 1, 0)) sprite.Frame = Math.Max(count - 1, 0);
@@ -415,7 +416,7 @@ public sealed class AnimateSprites2D : GameSystem
 }
 
 /// <summary>Writes each animated sprite's frame into its <see cref="Sprite2D"/>, after the game's frame.</summary>
-[RunIn(Phase.Late, Band = SystemBand.EngineLast)]
+[RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
 [RunsStill]
 public sealed class ShowAnimatedSprites2D : GameSystem
 {

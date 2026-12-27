@@ -29,7 +29,7 @@ static class Particles
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [Cycle, Thrown, Bounded, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OutOfView, LinesCloseTogether, OneSided, CutSprite, Labels, DebugLines];
+            [Cycle, Paused, Thrown, Bounded, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OutOfView, LinesCloseTogether, OneSided, CutSprite, Labels, DebugLines];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -148,6 +148,23 @@ static class Particles
             .Select(place => $"{place} aged {particles[place].Place.W:0.####} of {particles[place].Velocity.W:0.####}"));
         check(AliveIn(particles) == Places, $"{path}: every place has its particle a cycle and a half in ({AliveIn(particles)} of {Places}; dead: {dead})");
         check(Limit.AtMost(worst, AgeTolerance), $"{path}: each place's particle is as old as its share of the cycle says");
+    }
+
+    /// <summary>In a paused world particles stand where they are, but for those of an emitter that says it runs: a pause menu's.</summary>
+    private static void Paused(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Before = 20, While = 30;
+        using var stage = Dark(graphics, files, path, out _);
+        var settings = new Particles3D { Amount = 1, Lifetime = 10, MinSpeed = 1, MaxSpeed = 1, Gravity = Vector3.Zero, Randomness = 0, Seed = 3 };
+        var (standing, running) = (Emitter(stage, new Vector3(-1, 0, 0), settings), Emitter(stage, new Vector3(1, 0, 0), settings));
+        running.Add(new Processing { Mode = ProcessingMode.Always });
+        Draw(stage, Before);
+        float AgeOf(Entity emitter) => Read(stage, emitter)[0].Place.W;
+        var (stood, ran) = (AgeOf(standing), AgeOf(running));
+        stage.World.Paused = true;
+        Draw(stage, While);
+        check(stood > 0 && Limit.AtMost(MathF.Abs(AgeOf(standing) - stood), AgeTolerance), $"{path}: a particle stands still in a paused world ({stood:0.###} s old, then {AgeOf(standing):0.###})");
+        check(Limit.AtMost(MathF.Abs(AgeOf(running) - ran - While * FrameSeconds), AgeTolerance), $"{path}: and goes on where its emitter says so ({ran:0.###} s old, then {AgeOf(running):0.###})");
     }
 
     /// <summary>Particles thrown up at 4 m/s under gravity: each as high as its age says, within the steps' error.</summary>

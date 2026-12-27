@@ -85,7 +85,7 @@ public sealed partial class AvatarWorld
             var bones = chunk.Column<SpringBones3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < entities.Length; row++)
-                if (ResourcesNow?.Get(avatars[row].Rig) is { Springs.Count: > 0 } rig) Swing(entities[row], rig, bones[row], delta);
+                if (_running.Has(entities[row]) && ResourcesNow?.Get(avatars[row].Rig) is { Springs.Count: > 0 } rig) Swing(entities[row], rig, bones[row], delta);
         }
     }
 

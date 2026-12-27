@@ -326,7 +326,7 @@ public sealed class Transforms3D : WorldModule
 
 /// <summary>Keeps where the interpolated 3D transforms are at the start of each fixed step, before anything moves
 /// them.</summary>
-[RunIn(Phase.Fixed, Band = SystemBand.EngineFirst), RunBefore(typeof(FixedTimers))]
+[RunIn(Phase.Fixed, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always), RunBefore(typeof(FixedTimers))]
 public sealed class SnapshotTransforms3D : GameSystem
 {
     private Transforms3D _transforms = null!;
