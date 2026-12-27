@@ -2,6 +2,9 @@
 **/bin/
 **/obj/
 
+# Where the libraries are on this computer, as the build of Code/Tools/ProjectTool notes it.
+/Fluxion.local.props
+
 # What Visual Studio keeps beside a solution or a project it opens.
 .vs/
 

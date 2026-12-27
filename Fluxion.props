@@ -1,6 +1,9 @@
-<Project>
+<Project InitialTargets="FluxionFindLibraries">
   <!-- What a game's projects build with, imported by the Directory.Build.props a new game is given: the engine's
        core and its generators, the project's folder for them, and the engine's namespaces. -->
+  <!-- Where the libraries are on this computer, when they are not beside the engine: noted as the engine's tool was built, so that
+       a game opened in an IDE by itself finds them too. -->
+  <Import Project="$(MSBuildThisFileDirectory)Fluxion.local.props" Condition="Exists('$(MSBuildThisFileDirectory)Fluxion.local.props')" />
   <!-- A game's project for a tool that follows its code: what it builds goes to a folder of its own, beside any build of
        an IDE's. -->
   <PropertyGroup Condition="'$(FluxionCodeFolder)' != '' and '$(FluxionProjectRoot)' != ''">
@@ -56,6 +59,7 @@
     <AssemblyMetadata Include="FluxionProjectRoot" Value="$(FluxionProjectRoot)" Condition="'$(FluxionExport)' != 'true'" />
     <Using Include="Fluxion.Core.Application" />
     <Using Include="Fluxion.Core.Assets" />
+    <Using Include="Fluxion.Core.Graphics" />
     <Using Include="Fluxion.Core.Input" />
     <Using Include="Fluxion.Core.Messages" />
     <Using Include="Fluxion.Core.Plugins" />
@@ -63,10 +67,18 @@
     <Using Include="Fluxion.Core.Resources" />
     <Using Include="Fluxion.Core.Scenes" />
     <Using Include="Fluxion.Core.Scripting" />
+    <Using Include="Fluxion.Core.Spatial" />
     <Using Include="Fluxion.Core.Time" />
     <Using Include="Fluxion.Core.World" />
     <Using Include="Fluxion.Ecs" />
+    <Using Include="System.Numerics" />
+    <!-- .NET has a Timer of its own among what every file sees. -->
+    <Using Include="Fluxion.Core.Time.Timer" Alias="Timer" />
   </ItemGroup>
+
+  <Target Name="FluxionFindLibraries" Condition="!Exists('$(FluxionDeps)fluxion-ecs')">
+    <Error Text="The libraries of the engine are not in $(FluxionDeps): build $(FluxionEngine)Code/Tools/ProjectTool with -p:FluxionDeps=&lt;their folder&gt;/ once, or set the environment variable FluxionDeps to it, with the slash at its end." />
+  </Target>
 
   <!-- A game in the making runs on the same optimised engine as the one that is given away, whatever it is built as itself: it is as
        fast, and the engine is built once for both. Whoever steps through the engine's own code sets FluxionEngineConfiguration to

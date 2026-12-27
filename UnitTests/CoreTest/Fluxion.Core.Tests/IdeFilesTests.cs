@@ -55,5 +55,28 @@ internal static partial class Program
         Check(Throws<FileNotFoundException>(() => IdeFiles.Add(NewFolder("no-game"))), "a folder of no game");
         File.WriteAllText(At("Directory.Build.props"), "<Project><PropertyGroup><FluxionEngine>$(MSBuildThisFileDirectory)gone</FluxionEngine></PropertyGroup></Project>");
         Check(Throws<DirectoryNotFoundException>(() => IdeFiles.EngineOf(folder)) || Environment.GetEnvironmentVariable("FLUXION_ENGINE") is not null, "an engine that is not there is not guessed");
+        FindsLibraries();
+    }
+
+    /// <summary>The libraries that an engine is built on are found as its build finds them.</summary>
+    private static void FindsLibraries()
+    {
+        const string Variable = "FluxionDeps";
+        var said = Environment.GetEnvironmentVariable(Variable);
+        try
+        {
+            var (engine, libraries) = (NewFolder("noted-engine/engine"), NewFolder("noted-libraries") + Path.DirectorySeparatorChar);
+            var beside = Path.GetDirectoryName(engine) + Path.DirectorySeparatorChar;
+            Environment.SetEnvironmentVariable(Variable, null);
+            Check(ProjectCatalog.LibrariesOf(engine) == beside, "beside the engine");
+            void Note(string folder) => File.WriteAllText(Path.Combine(engine, "Fluxion.local.props"), $"<Project><PropertyGroup><FluxionDeps Condition=\"true\">{folder.Replace('\\', '/')}</FluxionDeps></PropertyGroup></Project>");
+            Note(libraries);
+            Check(ProjectCatalog.LibrariesOf(engine) == libraries, "where the engine's tool noted them");
+            Note(libraries + "gone/");
+            Check(ProjectCatalog.LibrariesOf(engine) == beside, "a noted folder that is not there any more");
+            Environment.SetEnvironmentVariable(Variable, libraries);
+            Check(ProjectCatalog.LibrariesOf(engine) == libraries, "what the computer says goes before it");
+        }
+        finally { Environment.SetEnvironmentVariable(Variable, said); }
     }
 }

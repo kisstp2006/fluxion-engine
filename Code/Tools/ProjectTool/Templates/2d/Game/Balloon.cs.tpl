@@ -1,6 +1,5 @@
 namespace {{Namespace}};
 
-using System.Numerics;
 using Fluxion.Platform;
 using Fluxion.Renderer2D;
 

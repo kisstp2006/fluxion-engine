@@ -1,6 +1,5 @@
 namespace {{Namespace}};
 
-using Fluxion.Core.Spatial;
 using Fluxion.Platform;
 
 /// <summary>Turns the sails of the mill, and holds them when a key is pressed.</summary>

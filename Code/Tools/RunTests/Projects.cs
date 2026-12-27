@@ -54,6 +54,10 @@ sealed class Projects(string engine, string libraries)
             ? file.StartsWith(taken[..at], StringComparison.OrdinalIgnoreCase) && file.EndsWith(taken[(taken.LastIndexOf(Wildcard) + 1)..], StringComparison.OrdinalIgnoreCase)
             : taken.Equals(file, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The folder of the libraries that the build of the engine's tool noted for this computer; null where it noted none.</summary>
+    public static string? NotedLibraries(string engine) =>
+        File.Exists(engine + "Fluxion.local.props") ? XDocument.Load(engine + "Fluxion.local.props").Descendants("FluxionDeps").FirstOrDefault()?.Value : null;
+
     private Contents Read(string project)
     {
         if (_read.TryGetValue(project, out var contents)) return contents;

@@ -46,7 +46,7 @@ if (options.ContainsKey("all") && (options.ContainsKey("--only") || options.Cont
 var engine = Projects.Slashed(AppContext.BaseDirectory);
 while (!File.Exists(engine + "/Fluxion.props")) engine = Path.GetDirectoryName(engine)?.Replace('\\', '/') ?? throw new InvalidOperationException("run-tests is not in the engine's folder");
 engine += "/";
-var libraries = Projects.Slashed(Environment.GetEnvironmentVariable("FluxionDeps") is { Length: > 0 } given ? given : engine + "..").TrimEnd('/') + "/";
+var libraries = Projects.Slashed(Environment.GetEnvironmentVariable("FluxionDeps") is { Length: > 0 } given ? given : Projects.NotedLibraries(engine) ?? engine + "..").TrimEnd('/') + "/";
 var output = Projects.Slashed(options.GetValueOrDefault("--out") ?? Path.Combine(Path.GetTempPath(), "fluxion-tests")) + "/";
 Directory.CreateDirectory(output);
 

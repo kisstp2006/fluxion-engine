@@ -20,4 +20,14 @@
     <ProjectReference Include="../PluginKernel/Fluxion.Plugins.Kernel.csproj" />
     <ProjectReference Include="../SceneText/Fluxion.SceneText.csproj" />
   </ItemGroup>
+
+  <!-- Whoever builds this tool says where the libraries are, when they are not beside the engine. The games it makes are then
+       opened by an IDE that was told nothing: it is noted beside Fluxion.props, for this computer alone. -->
+  <Target Name="NoteLibraries" AfterTargets="Build" Condition="'$(FluxionDeps)' != ''">
+    <PropertyGroup>
+      <_Libraries>$([MSBuild]::NormalizeDirectory('$(FluxionDeps)').Replace('\', '/'))</_Libraries>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(MSBuildThisFileDirectory)../../../Fluxion.local.props" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="&lt;Project&gt;;  &lt;PropertyGroup&gt;;    &lt;FluxionDeps Condition=&quot;'%24(FluxionDeps)' == '' And Exists('$(_Libraries)fluxion-ecs')&quot;&gt;$(_Libraries)&lt;/FluxionDeps&gt;;  &lt;/PropertyGroup&gt;;&lt;/Project&gt;" />
+  </Target>
 </Project>

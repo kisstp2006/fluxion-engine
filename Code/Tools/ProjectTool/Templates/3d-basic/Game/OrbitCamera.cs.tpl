@@ -1,7 +1,5 @@
 namespace {{Namespace}};
 
-using System.Numerics;
-using Fluxion.Core.Spatial;
 using Fluxion.Platform;
 
 /// <summary>Turns the camera it is on round a thing with the arrow keys, always as far from it.</summary>

@@ -1,8 +1,6 @@
 namespace {{Namespace}};
 
 using System.ComponentModel;
-using System.Numerics;
-using Fluxion.Core.Spatial;
 using Fluxion.Plugins.Audio;
 
 /// <summary>A door that turns on its hinge. It is on the hinge, and the leaf hangs below it.</summary>

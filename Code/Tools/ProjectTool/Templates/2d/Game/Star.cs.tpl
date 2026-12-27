@@ -1,6 +1,5 @@
 namespace {{Namespace}};
 
-using System.Numerics;
 using Fluxion.Renderer2D;
 
 /// <summary>Floats in the air until the balloon touches it, and then flies to its slot. Copy one in the editor for one more star:

@@ -1,7 +1,6 @@
 namespace {{Namespace}};
 
 using System.ComponentModel;
-using Fluxion.Core.Graphics;
 using Fluxion.Plugins.UI;
 
 /// <summary>Shows a page as the controls of the screen say. In the scene, the slider, the check box and the button are connected to

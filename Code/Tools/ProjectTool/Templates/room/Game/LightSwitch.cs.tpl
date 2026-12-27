@@ -1,7 +1,5 @@
 namespace {{Namespace}};
 
-using System.Numerics;
-using Fluxion.Core.Spatial;
 using Fluxion.Plugins.Audio;
 
 /// <summary>A switch on the wall. It knows no lamp: in the scene, <see cref="Flipped"/> is connected to each that it lights.</summary>

@@ -1,4 +1,5 @@
 <Project>
+  <Import Project="../../Directory.Build.props" />
   <!-- What every sample is built with, so that a sample's own project only says which parts of the engine it uses. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

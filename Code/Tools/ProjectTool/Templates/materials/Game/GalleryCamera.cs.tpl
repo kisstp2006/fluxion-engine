@@ -1,8 +1,6 @@
 namespace {{Namespace}};
 
 using System.ComponentModel;
-using System.Numerics;
-using Fluxion.Core.Spatial;
 using Fluxion.Platform;
 using Fluxion.Plugins.UI;
 

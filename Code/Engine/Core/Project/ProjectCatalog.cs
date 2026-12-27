@@ -23,7 +23,7 @@ public sealed record ProjectModule(string Id, string Name, string Summary, strin
 /// <c>template.xml</c> and a module by the <c>FluxionModule</c> properties of its <c>.csproj</c>.</summary>
 public sealed class ProjectCatalog
 {
-    private const string EngineProps = "Fluxion.props";
+    private const string EngineProps = "Fluxion.props", LocalProps = "Fluxion.local.props", Libraries = "FluxionDeps";
     internal const string DescriptionFile = "template.xml", PreviewFile = "template.png";
     /// <summary>Sections a template adds to its project's file, such as the size of its window. It need not be there.</summary>
     internal const string SettingsFile = "template.settings.json";
@@ -39,6 +39,18 @@ public sealed class ProjectCatalog
     public IReadOnlyList<ProjectModule> Modules { get; }
 
     public static bool IsEngine(string folder) => File.Exists(Path.Combine(folder, EngineProps));
+
+    /// <summary>Where the libraries of an engine are, as its build finds them: where the computer says, else where the engine's tool noted it
+    /// as it was built, else beside the engine.</summary>
+    /// <returns>The folder, whole, with a slash at its end.</returns>
+    public static string LibrariesOf(string engineFolder)
+    {
+        var noted = Path.Combine(engineFolder, LocalProps);
+        var folder = Environment.GetEnvironmentVariable(Libraries) is { Length: > 0 } said ? said
+            : File.Exists(noted) && Load(noted).Descendants(Libraries).FirstOrDefault()?.Value is { } given && Directory.Exists(given) ? given
+            : Path.Combine(engineFolder, "..");
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+    }
 
     public static string FindEngine()
     {
@@ -148,6 +160,8 @@ public sealed class ProjectCatalog
         return projects.Order(StringComparer.Ordinal);
     }
 
+    private string? _libraries;
+
     // Read the engine's relative references and path properties without running project targets.
     private string[] References(string path)
     {
@@ -159,6 +173,7 @@ public sealed class ProjectCatalog
         {
             ["MSBuildThisFileDirectory"] = directory + Path.DirectorySeparatorChar,
             ["FluxionEngine"] = Path.TrimEndingDirectorySeparator(EngineFolder) + Path.DirectorySeparatorChar,
+            [Libraries] = _libraries ??= LibrariesOf(EngineFolder),
         };
         foreach (var property in project.Elements("PropertyGroup").Elements())
             properties.TryAdd(property.Name.LocalName, Environment.GetEnvironmentVariable(property.Name.LocalName) ?? property.Value);

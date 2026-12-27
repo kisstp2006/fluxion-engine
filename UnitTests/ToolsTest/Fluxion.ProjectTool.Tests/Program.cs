@@ -45,7 +45,21 @@ try
     var everything = Path.Combine(work.FullName, "everything");
     string[] modules = [.. starters.SelectMany(starter => starter.Requires).Distinct()];
     Invoke(0, ["new", "Everything", everything, .. modules.Length > 0 ? (string[])["--modules", string.Join(',', modules)] : []]);
-    Dotnet(0, "build", Path.Combine(everything, "Everything.slnx"), "-v", "q");
+    // As an IDE builds it that was started by itself: nothing says where the engine and its libraries are but the files.
+    File.WriteAllText(Path.Combine(everything, "Game", "EverydayNames.cs"), """
+        namespace Everything;
+
+        /// <summary>Names that a script uses without saying where they are from.</summary>
+        public sealed class EverydayNames : Script
+        {
+            public Color Tint = Color.White;
+            public Vector3 Way = Vector3.UnitY;
+            public Timer? Wait;
+
+            protected override void OnUpdate(float delta) => Entity.Get<Transform3D>().Value.RotateY(delta);
+        }
+        """);
+    IsToldNothing(() => Dotnet(0, "build", Path.Combine(everything, "Everything.slnx"), "-v", "q"));
     Said("the engine built for them");
     await JoinsTheEditor(everything);
     GivesAnOlderProjectWhatItLacks(everything);
@@ -205,6 +219,15 @@ void Check(bool ok, string detail)
 void Said(string what) => Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{watch.Elapsed.TotalSeconds,6:0.0} s  {what}"));
 
 string Invoke(int expected, params string[] arguments) => Dotnet(expected, [Path.Combine(AppContext.BaseDirectory, "fluxion.dll"), .. arguments]);
+
+// Runs what is started meanwhile without the variables that say where the engine and its libraries are.
+static void IsToldNothing(Action act)
+{
+    var said = ((string[])["FluxionDeps", "FluxionEngine", "FLUXION_ENGINE"]).Select(name => (Name: name, Value: Environment.GetEnvironmentVariable(name))).ToArray();
+    foreach (var (name, _) in said) Environment.SetEnvironmentVariable(name, null);
+    try { act(); }
+    finally { foreach (var (name, value) in said) Environment.SetEnvironmentVariable(name, value); }
+}
 
 string Dotnet(int expected, params string[] arguments)
 {

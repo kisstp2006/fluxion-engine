@@ -58,7 +58,10 @@ repository of its own: `fluxion-audio`, `-debugdraw`, `-ecs`, `-font`, `-graph`,
 `-reflect`, `-rhi`, `-scripting`, `-shader`, `-smooth`, `-ui`, `-vfs` and `-xr`.
 Those with a native core build it first, as fluxion-rhi does with `zig build native`.
 They are looked for beside this checkout, in the folder that holds it;
-`-p:FluxionDeps=<folder>/` (with its trailing slash) points at another:
+`-p:FluxionDeps=<folder>/` (with its trailing slash) points at another. Building
+`Code/Tools/ProjectTool` with it once notes the folder in `Fluxion.local.props`
+beside the engine, which git leaves out: every later build finds the libraries
+there, and so does a game that is opened in Visual Studio.
 
 ```bash
 dotnet build Fluxion.slnx -c Release

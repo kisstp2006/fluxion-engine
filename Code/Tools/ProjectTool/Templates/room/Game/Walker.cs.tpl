@@ -1,9 +1,6 @@
 namespace {{Namespace}};
 
 using System.ComponentModel;
-using System.Numerics;
-using Fluxion.Core.Input;
-using Fluxion.Core.Spatial;
 using Fluxion.Plugins.Physics3D;
 
 /// <summary>The player in the first person: walks and runs the body it is on, and looks round with its eyes. The keys are the
