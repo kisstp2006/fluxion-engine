@@ -31,6 +31,7 @@ static class OwnNodeTests
             WithFaults(files);
             Drawn(files);
             WhileWritten(files);
+            Choice(files);
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
@@ -41,6 +42,36 @@ static class OwnNodeTests
         <open_pbr_surface name="skin" type="surfaceshader"><input name="base_color" type="color3" nodename="dirt" /></open_pbr_surface>
         </materialx>
         """), "one.mtlx"), MaterialX.Target, own);
+
+    private static void Choice(GameFiles files)
+    {
+        const string lines = "res://lines.fxs";
+        files.Lay(lines, """
+            // Lines up or across.
+            [[node("lines"), name("Lines"), picture]]
+            float lines([[name("Way"), choice("across", "up", "aslant"), value(1)]] int way, [[engine, given(position)]] vec3 where) {
+                return fract(way == 0 ? where.x : way == 1 ? where.y : where.x + where.y);
+            }
+            """u8.ToArray());
+        MaterialGraph With(string input) => MaterialGraph.Read(MarkupText.Read(Encoding.UTF8.GetBytes($"""
+            <materialx version="1.39">
+            <fluxion_code name="lines" type="float" fluxion_file="{lines}" fluxion_function="lines">{input}</fluxion_code>
+            <open_pbr_surface name="skin" type="surfaceshader"><input name="specular_roughness" type="float" nodename="lines" /></open_pbr_surface>
+            </materialx>
+            """), "one.mtlx"), MaterialX.Target, new OwnNodes(files));
+        foreach (var (input, number) in ((string, int)[])[("", 1), ("<input name=\"way\" type=\"string\" value=\"across\" />", 0), ("<input name=\"way\" type=\"string\" value=\"aslant\" />", 2)])
+        {
+            var graph = With(input);
+            Expect.True(graph.Problems.Count == 0, Graphs.Problems(graph));
+            foreach (var isBeingEdited in (bool[])[false, true])
+            {
+                var shader = GraphWriter.Write(graph, graph.Materials[0], new() { IsBeingEdited = isBeingEdited }).Shader!;
+                Expect.True(shader.Contains($"lines({number}, ") && Graphs.Fault(MaterialX.Target, shader) is null, $"a word goes to the function as its place among them, {number}:\n{shader}");
+            }
+        }
+        var wrong = With("<input name=\"way\" type=\"string\" value=\"round\" />");
+        Expect.True(wrong.Problems is [{ Fault: GraphFault.WrongValue, Node.Name: "lines" }] && Graphs.ShaderText(wrong).Contains("lines(1, "), "another word is told, and the usual one counts: " + Graphs.Problems(wrong));
+    }
 
     private static void Drawn(GameFiles files)
     {

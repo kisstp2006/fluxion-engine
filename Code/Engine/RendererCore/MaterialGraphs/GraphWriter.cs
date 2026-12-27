@@ -445,6 +445,13 @@ public sealed partial class GraphWriter
     /// <summary>A number of an input as the shader has it: written, or given while somebody changes the graph.</summary>
     private Got Number(GraphInput input, Frame? frame)
     {
+        // One of some words is the word's place among them: a node's function takes it as a whole number.
+        if (input.About.Choices is { Count: > 0 } choices)
+        {
+            var chosen = input.Text is { } word ? choices.TakeWhile(other => other != word).Count() : -1;
+            if (chosen == choices.Count) chosen = -1;
+            return new((chosen < 0 ? (int)input.About.Usual[0] : chosen).ToString(CultureInfo.InvariantCulture), GraphType.Whole);
+        }
         var numbers = NumbersOf(input);
         var type = input.Type;
         return !_options.IsBeingEdited || input.About.IsAttribute ? new(GraphTypes.Literal(numbers, type), type) : Given(numbers, type, (frame, input));

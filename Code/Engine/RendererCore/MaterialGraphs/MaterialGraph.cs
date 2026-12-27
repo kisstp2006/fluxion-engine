@@ -472,6 +472,12 @@ public sealed class MaterialGraph
                 Say(GraphFault.WrongValue, element, node, input.Name, input.Name, text, type.Word());
                 input.Text = null;
             }
+            // An end's are told where it is written, which other programs have words of their own for.
+            else if (input is { Text: { } word, Offered: null, About.Choices: { Count: > 0 } choices } && node?.Kind is { IsEnd: false } && !choices.Contains(word))
+            {
+                Say(GraphFault.WrongValue, element, node, input.Name, input.Name, word, string.Join(", ", choices));
+                input.Text = null;
+            }
             return;
         }
         if (input.About.TakesAny || GraphTypes.Fits(wire.Type, input.Type) == GraphFit.Yes || wire.Node.Kind is null) input.Join(wire, fits: true);
