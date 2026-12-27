@@ -85,13 +85,13 @@ static class SkyTests
         var what = $"{path} on {graphics.Device.Backend}";
         var overhead = Vector3.Normalize(new Vector3(-0.2f, 0.9f, -0.5f));
         var bare = Sky3D.Clear with { StarBrightness = 0, MilkyWay = 0 };
-        float[] Picture(Sky3D sky, Vector3 forward, string name)
+        float[] Picture(Sky3D sky, Vector3 forward, string name, Vector3 at = default)
         {
             using var stage = new Stage(graphics, files, path);
             stage.Scene.DebugView = DebugView3D.None;
             stage.World.Spawn(sky);
             stage.Camera.Add(Exposure3D.At(-5));
-            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(forward) };
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(at.X, at.Y + 2, at.Z) with { Rotation = DarkAndBrightFacing(forward) };
             stage.Renderer.Output = Output3D.ScRgb;
             var target = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "night");
             try
@@ -137,6 +137,17 @@ static class SkyTests
         for (var at = 1; at < glow.Length; at += 4) brightestGlow = MathF.Max(brightestGlow, glow[at]);
         var (without, with) = (PointsBrighterThan(glow, brightestGlow * 1.5f), PointsBrighterThan(stars, brightestGlow * 1.5f));
         check(without == 0 && Limit.Above(with, 12), $"{what}: stars are points far brighter than the glow, {with} of them against {without} with none");
+
+        // Far from the world's middle a pixel's way has as many digits as near it: every star is where it was.
+        var fromFar = Picture(Sky3D.Clear with { MilkyWay = 0 }, overhead, "night-stars-far", new Vector3(90_000, 0, -70_000));
+        var (strayed, starlight) = (0.0, 0.0);
+        for (var value = 0; value < stars.Length; value++)
+        {
+            var (light, lightFromFar) = (MathF.Max(stars[value] - brightestGlow, 0), MathF.Max(fromFar[value] - brightestGlow, 0));
+            strayed += MathF.Abs(lightFromFar - light);
+            starlight += light;
+        }
+        check(Limit.Below((float)(strayed / starlight), 0.05f), $"{what}: the stars stand where they did, 114 km from the world's middle ({strayed / starlight * 100:0.0}% of their light strays)");
 
         // Along the galaxy's plane the band is brighter than the glow alone.
         var pole = Vector3.Normalize(new Vector3(0.3f, 0.88f, 0.36f));
@@ -369,6 +380,9 @@ static class SkyTests
         var open = GroundLight(Sky3D.Clear, "ground-open");
         var covered = GroundLight(Sky3D.Clear with { CloudCoverage = 1, CloudDensity = 3, CloudWindSpeed = 0 }, "ground-overcast");
         check(Limit.Below(covered, open * 0.7f) && Limit.Above(covered, open * 0.03f), $"{what}: an overcast sky shades the ground ({covered / open:0.00} of the open sky's light, not dark)");
+        // The world's middle, where a scene is built, starts out in the sun.
+        var usual = GroundLight(new Sky3D(), "ground-usual");
+        check(Limit.Above(usual, open * 0.75f), $"{what}: the usual clouds leave the world's middle in the sun ({usual / open:0.00} of the open sky's light)");
     }
 
     /// <summary>The room the probes see: a green box seen from inside, a red patch on its -x wall behind the camera, and a mirror ball

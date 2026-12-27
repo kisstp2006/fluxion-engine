@@ -84,7 +84,7 @@ const float sky_block_origin_y = 0.0;
 const float aerial_origin_x = 192.0;
 const float aerial_side = 32.0;
 const float aerial_slices = 32.0;
-// The clouds' coverage over a stretch of the ground, 128 across, for what the clouds shade (cloud-noise.fxs makes it).
+// The clouds' coverage over a stretch of the ground, 128 across, for what the clouds shade (cloud-coverage.fxs makes it).
 const float cloud_map_origin_x = 1216.0;
 const float cloud_map_origin_y = 0.0;
 const float cloud_map_side = 128.0;

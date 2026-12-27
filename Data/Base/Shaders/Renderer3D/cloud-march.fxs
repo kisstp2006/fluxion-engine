@@ -1,156 +1,203 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The clouds, marched at a part of the frame's size: a ray from the eye through each texel's place, jittered a little further
-// each frame, stepped through the layer until nothing more is seen through it, each step lit by the sun's and the moon's
-// light as the air lets it reach that height and the cloud in the way lets it through, and the sky's from above; then
-// dimmed and tinted by the air between the cloud and the camera (aerial perspective), and gathered over frames by where the
-// way was last frame. Written as light (rgb) and how much of what is behind is seen through (a), for the sky's draw to lay
-// over the sky. Slot 0 is the sky-view lookup, 1 the transmittance lookup, 2 the sky's atlas (sky-sample.fxs), 3 the noise
-// and 4 last frame's picture, and 5 the frame's depth: a texel with no sky in it or the ring round it is left alone (its
-// alpha is -1: nothing was marched there).
+// The clouds, marched at a part of the frame's size. Of each block of two by two texels one is marched a frame, each in its
+// turn, and the others are what they were, from where their way was last frame: a ray from the eye through the texel,
+// stepped through the layer until nothing more is seen through it, in long strides where there is no cloud and short ones
+// inside one. Each step is lit by the sun's and the moon's light as the air lets it reach that height and the cloud in the
+// way lets it through, and the sky's from above; then the whole is dimmed and tinted by the air between the cloud and the
+// camera (aerial perspective), and gathered with what the texel was. Written as light (rgb) and how much of what is behind
+// is seen through (a), for the sky's draw to lay over the sky. Slot 0 is the sky-view lookup, 1 the transmittance lookup,
+// 2 the sky's atlas (sky-sample.fxs), 3 the coverage and 6 the billows, 4 last frame's picture, and 5 the frame's depth: a
+// block with no sky in it or the ring round it is left alone.
 #include "noise.fxs"
 #include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
+#include "sky-motion.fxs"
 #include "sky-sample.fxs"
 #include "sky-atlas-read.fxs"
 
-texture2d cloud_noise : 3;
+texture2d cloud_coverage : 3;
 texture2d cloud_history : 4;
 texture2d frame_depth : 5;
-#include "cloud-shape.fxs"
+texture3d cloud_volume : 6;
+#include "cloud-body.fxs"
 
 image2d rgba16f cloud_out : 0;
 
-// How far the clouds' first light along a ray is taken to be, for the air between, once the ray has gone through them.
-const float least_seen = 0.015;
+// How little is seen through the clouds when a march ends.
+const float least_seen = 0.02;
 // How little of the picture a step may give the eye and not be lit.
 const float least_taken = 0.0005;
-// How far away the way is taken to be when the picture is moved by where it was: far enough that the eye's own motion does
-// not move it.
-const float far_away = 10000.0;
 const float most_cloud_light = 60000.0;
 // How much of the light a cloud is lit with is scattered on, as a cloud's albedo and its lack of a perfect phase leave it.
 const float cloud_albedo = 0.9;
+// The alpha where nothing was marched: so far under nought that it still is when it was read together with its neighbours.
+const float not_marched = -1000.0;
+// How many texels a block is across and down, and how many frames it takes to march each of them.
+const int block_side = 2;
+const uint block_texels = 4u;
+// As one of how many times a texel that is marched counts while the view moves.
+const float times_while_moving = 3.0;
+// After how many turns of a texel its places come again: as many as a share of one keeps its digits for.
+const uint turns_told_apart = 1024u;
+// A stride inside a cloud against one where there is none, and after how many without any it is out of it again.
+const float inner_stride = 0.4;
+const float strides_until_out = 4.0;
+// For how many strides inside a cloud the light that reaches it is worked out once.
+const float strides_per_light = 3.0;
+// How far away the wisps at a cloud's edges are seen, in metres: farther they are smaller than a stride.
+const float wisps_seen = 10000.0;
 
 // What one body's light gives a place in the cloud, for the ray's direction: its light at that height, as the air lets it
-// through, through the cloud toward it, in the cloud's phase.
-vec3 body_in_cloud(vec3 pos, vec3 toward, vec3 scaled_lux, float light_steps) {
+// through, through the cloud toward it, in the cloud's phases.
+vec3 body_in_cloud(vec3 pos, vec3 toward, vec3 scaled_lux, vec3 phases, float light_steps) {
     vec3 result = vec3(0.0);
     if (scaled_lux.r + scaled_lux.g + scaled_lux.b > 0.0 && toward.y > 0.0) {
         float radius = sky_planet.z + (pos.y - eye_place.y) * 0.001;
         result = scaled_lux * sample_level(transmittance_lut, transmittance_uv(radius, toward.y), 0.0).rgb
-            * cloud_light_through(pos, toward, light_steps);
+            * cloud_light_through(cloud_depth_toward(pos, toward, light_steps), phases);
     }
     return result;
 }
 
-// Whether a pixel under the texel `at` of the cloud picture, or under the ring of texels round it, shows sky (depth nought):
-// what the clouds are marched for. The ring is what the picture's bilinear reading at the sky's edge needs.
-bool sky_near(ivec2 at) {
+// Whether a pixel under a block, or under the ring of texels round it, shows sky (depth nought): what the clouds are marched
+// for. The ring is what the picture's bilinear reading at the sky's edge needs.
+bool sky_near(ivec2 corner) {
     vec2 pixels_per_texel = screen.xy / sky_clock.yz;
     bool found = false;
-    for (int row = -1; row <= 1; row = row + 1) {
-        for (int column = -1; column <= 1; column = column + 1) {
-            vec2 place = clamp((vec2(at) + vec2(0.5) + vec2(float(column), float(row))) * pixels_per_texel, vec2(0.0), screen.xy - vec2(1.0));
-            found = found || texel_fetch(frame_depth, ivec2(place), 0).r <= 0.0;
+    for (int row = -1; row <= block_side && !found; row = row + 1) {
+        for (int column = -1; column <= block_side && !found; column = column + 1) {
+            vec2 place = clamp((vec2(corner) + vec2(0.5) + vec2(float(column), float(row))) * pixels_per_texel, vec2(0.0), screen.xy - vec2(1.0));
+            found = texel_fetch(frame_depth, ivec2(place), 0).r <= 0.0;
         }
     }
     return found;
 }
 
-compute(8, 8) {
-    ivec2 at = ivec2(global_id.xy);
-    vec2 size = sky_clock.yz;
-    if (at.x < int(size.x) && at.y < int(size.y) && !sky_near(at)) {
-        cloud_out[at] = vec4(0.0, 0.0, 0.0, -1.0);
-    } else if (at.x < int(size.x) && at.y < int(size.y)) {
-        float frame = float(sky_frame);
-        vec2 within = vec2(fract(frame * 0.7548776662), fract(frame * 0.5698402910));
-        vec2 uv = (vec2(at) + within) / size;
-        vec4 ahead = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
-        vec3 dir = normalize(ahead.xyz / ahead.w - eye_place.xyz);
-        vec3 eye = eye_place.xyz;
+// The stretch of a way that is inside the layer; its end is before its start where there is none.
+vec2 layer_along(float height, float rise) {
+    float bottom = sky_cloud_layer.x;
+    float top = sky_cloud_layer.y;
+    float flat_rise = rise < 0.0 ? min(rise, -least_light) : max(rise, least_light);
+    float to_bottom = (bottom - height) / flat_rise;
+    float to_top = (top - height) / flat_rise;
+    float far_end = min(max(to_bottom, to_top), sky_cloud_march.z);
+    return vec2(max(min(to_bottom, to_top), 0.0), far_end);
+}
+
+// The clouds along a way: their light (rgb) and how much is seen through them (a). The noise is how far into its first
+// stride the march begins.
+vec4 clouds_along(vec3 dir, vec2 uv, float noise) {
+    vec3 eye = eye_place.xyz;
+    vec2 inside = layer_along(eye.y, dir.y);
+    vec3 light = vec3(0.0);
+    float seen = 1.0;
+    if (inside.x < inside.y) {
         float bottom = sky_cloud_layer.x;
         float top = sky_cloud_layer.y;
-        // The stretch of the ray inside the layer.
-        float t0 = 0.0;
-        float t1 = sky_cloud_march.z;
-        bool reaches = true;
-        if (eye.y < bottom) {
-            reaches = dir.y > 0.0;
-            t0 = (bottom - eye.y) / max(dir.y, least_light);
-            t1 = (top - eye.y) / max(dir.y, least_light);
-        } else if (eye.y > top) {
-            reaches = dir.y < 0.0;
-            t0 = (top - eye.y) / min(dir.y, -least_light);
-            t1 = (bottom - eye.y) / min(dir.y, -least_light);
-        } else if (dir.y > 0.0) {
-            t1 = (top - eye.y) / dir.y;
-        } else if (dir.y < 0.0) {
-            t1 = (bottom - eye.y) / dir.y;
-        }
-        t1 = min(t1, sky_cloud_march.z);
-        vec3 light = vec3(0.0);
-        float seen = 1.0;
+        float light_steps = sky_cloud_march.y;
+        float long_stride = (inside.y - inside.x) / sky_cloud_march.x;
+        float short_stride = long_stride * inner_stride;
+        // The light from above is the same all along the way, and so are the phases.
+        vec3 above = clear_sky_ambient() * cloud_albedo * sky_cloud_colour.rgb;
+        vec3 sun = sky_sun_lux.rgb * (cloud_albedo / sky_pi) * sky_cloud_colour.rgb;
+        vec3 moon = sky_moon_lux.rgb * (cloud_albedo / sky_pi) * sky_cloud_colour.rgb;
+        vec3 sun_phases = cloud_phases(dot(dir, sky_sun_toward.xyz));
+        vec3 moon_phases = cloud_phases(dot(dir, sky_moon_toward.xyz));
         float opaque_at = 0.0;
-        if (reaches && t0 < t1) {
-            float steps = sky_cloud_march.x;
-            float light_steps = sky_cloud_march.y;
-            float dt = (t1 - t0) / steps;
-            float noise = interleaved_noise(vec2(at), sky_frame);
-            float t = t0 + dt * noise;
-            vec3 above = clear_sky_ambient() * cloud_albedo * sky_cloud_colour.rgb;
-            // The phase is constant along the entire ray.
-            vec3 sun = sky_sun_lux.rgb * (cloud_phase(dot(dir, sky_sun_toward.xyz)) * cloud_albedo / sky_pi) * sky_cloud_colour.rgb;
-            vec3 moon = sky_moon_lux.rgb * (cloud_phase(dot(dir, sky_moon_toward.xyz)) * cloud_albedo / sky_pi) * sky_cloud_colour.rgb;
-            float opacity_sum = 0.0;
-            [[dont_unroll]] for (float step_number = 0.0; step_number < steps; step_number = step_number + 1.0) {
-                if (seen > least_seen) {
-                    vec3 pos = eye + dir * t;
-                    float cover = cloud_cover(pos.xz);
-                    if (cover > 0.0) {
-                        float density = cloud_density(pos, cover, 3);
-                        if (density > 0.0) {
-                            float kept = exp(-density * sky_cloud_layer.w * dt);
-                            float taken = seen * (1.0 - kept);
-                            // A step that gives the eye next to nothing is not lit.
-                            if (taken > least_taken) {
-                                float height = clamp((pos.y - bottom) / max(top - bottom, 1.0), 0.0, 1.0);
-                                vec3 lit = body_in_cloud(pos, sky_sun_toward.xyz, sun, light_steps)
-                                    + body_in_cloud(pos, sky_moon_toward.xyz, moon, light_steps)
-                                    + above * mix(0.35, 1.0, height);
-                                light = light + taken * lit;
-                                opaque_at = opaque_at + taken * t;
-                                opacity_sum = opacity_sum + taken;
-                            }
-                            seen = seen * kept;
+        float opacity_sum = 0.0;
+        float strides_out = strides_until_out;
+        float t = inside.x + long_stride * noise;
+        // Of short strides a way through clouds needs more than a clear way does of long ones.
+        float most = sky_cloud_march.x * 1.6;
+        float strides_lit = 0.0;
+        vec3 bodies = vec3(0.0);
+        [[dont_unroll]] for (float step_number = 0.0; step_number < most && seen > least_seen && t < inside.y; step_number = step_number + 1.0) {
+            vec3 pos = eye + dir * t;
+            float cover = cloud_cover(pos.xz);
+            bool was_out = strides_out >= strides_until_out;
+            float density = cover > 0.0 ? cloud_density(pos, cover, !was_out && t < wisps_seen) : 0.0;
+            if (density > 0.0 && was_out) {
+                // The cloud began somewhere on the long stride here: back over it in short ones.
+                t = max(t - long_stride + short_stride, inside.x);
+                strides_out = 0.0;
+            } else {
+                if (density > 0.0) {
+                    strides_out = 0.0;
+                    float kept = exp(-density * sky_cloud_layer.w * short_stride);
+                    float taken = seen * (1.0 - kept);
+                    // A step that gives the eye next to nothing is not lit.
+                    if (taken > least_taken) {
+                        if (strides_lit <= 0.0) {
+                            bodies = body_in_cloud(pos, sky_sun_toward.xyz, sun, sun_phases, light_steps)
+                                + body_in_cloud(pos, sky_moon_toward.xyz, moon, moon_phases, light_steps);
+                            strides_lit = strides_per_light;
                         }
+                        strides_lit = strides_lit - 1.0;
+                        float height = clamp((pos.y - bottom) / max(top - bottom, 1.0), 0.0, 1.0);
+                        light = light + taken * (bodies + above * mix(0.35, 1.0, height));
+                        opaque_at = opaque_at + taken * t;
+                        opacity_sum = opacity_sum + taken;
                     }
+                    seen = seen * kept;
+                } else {
+                    strides_out = strides_out + 1.0;
+                    strides_lit = 0.0;
                 }
-                t = t + dt;
-            }
-            if (opacity_sum > 0.0) {
-                // The air between the eye and the cloud: what it adds, and what it takes of the cloud's own light.
-                aerial_perspective(uv, opaque_at / opacity_sum * 0.001);
-                light = light * aerial_through + aerial_light * (1.0 - seen);
+                t = t + (strides_out >= strides_until_out ? long_stride : short_stride);
             }
         }
-        vec4 now = vec4(light, seen);
-        // Last frame's picture where the texel's middle was then: read along the jittered ray, the whole picture would move
-        // with the jitter every frame.
-        if (sky_cloud_march.w > 0.0) {
-            vec2 middle = (vec2(at) + vec2(0.5)) / size;
-            vec4 middle_ahead = inverse_view_projection * vec4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, 0.5, 1.0);
-            vec3 middle_dir = normalize(middle_ahead.xyz / middle_ahead.w - eye);
-            vec4 then = previous_view_projection * vec4(eye + middle_dir * far_away, 1.0);
-            if (then.w > least_length) {
-                vec2 before = vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5);
-                if (before.x > 0.0 && before.y > 0.0 && before.x < 1.0 && before.y < 1.0) {
-                    vec4 earlier = sample_level(cloud_history, before, 0.0);
-                    now = earlier.a < 0.0 ? now : mix(earlier, now, sky_cloud_march.w);
-                }
-            }
+        if (opacity_sum > 0.0) {
+            // The air between the eye and the cloud: what it adds, and what it takes of the cloud's own light.
+            aerial_perspective(uv, opaque_at / opacity_sum * 0.001);
+            light = light * aerial_through + aerial_light * (1.0 - seen);
         }
-        cloud_out[at] = vec4(min(now.rgb, vec3(most_cloud_light)), now.a);
+    }
+    return vec4(min(light, vec3(most_cloud_light)), seen);
+}
+
+// What was at a place of last frame's picture; not_marched where there is nothing of it.
+vec4 clouds_before(vec2 before) {
+    vec4 result = vec4(0.0, 0.0, 0.0, not_marched);
+    if (before.x > 0.0 && before.y > 0.0 && before.x < 1.0 && before.y < 1.0) {
+        result = sample_level(cloud_history, before, 0.0);
+    }
+    return result;
+}
+
+compute(8, 8) {
+    ivec2 corner = ivec2(global_id.xy) * block_side;
+    vec2 size = sky_clock.yz;
+    if (corner.x < int(size.x) && corner.y < int(size.y)) {
+        bool has_sky = sky_near(corner);
+        // Across the block before down it, so that two frames show it all roughly.
+        uint turn = sky_frame % block_texels;
+        ivec2 marched = turn == 0u ? ivec2(0, 0) : (turn == 1u ? ivec2(1, 1) : (turn == 2u ? ivec2(1, 0) : ivec2(0, 1)));
+        vec4 now = vec4(0.0, 0.0, 0.0, not_marched);
+        // What was marched counts as one of the times since the view held still; in a moving one more, where the picture blurs
+        // a little each time it is read between its texels.
+        float share = max(sky_cloud_march.w, 1.0 / (temporal.x / float(block_texels) + times_while_moving));
+        if (has_sky) {
+            // Turn after turn a texel's march begins elsewhere in its first stride, which they fill evenly.
+            float own_turn = float((sky_frame / block_texels) % turns_told_apart);
+            float start = fract(interleaved_noise(vec2(corner + marched), 0u) + own_turn * 0.6180339887);
+            vec2 uv = (vec2(corner + marched) + vec2(0.5)) / size;
+            now = clouds_along(way_through(uv), uv, start);
+        }
+        // The whole block was as far off last frame as its middle.
+        vec2 middle = (vec2(corner) + vec2(float(block_side) * 0.5)) / size;
+        vec3 middle_before = sky_place_before(middle);
+        bool has_before = sky_cloud_march.w < 1.0 && middle_before.z > 0.0;
+        for (int number = 0; number < int(block_texels); number = number + 1) {
+            ivec2 place = ivec2(number & 1, number >> 1);
+            vec4 result = now;
+            if (has_sky) {
+                vec2 uv = (vec2(corner + place) + vec2(0.5)) / size;
+                vec4 before = has_before ? clouds_before(middle_before.xy + uv - middle) : vec4(not_marched);
+                bool is_marched = place.x == marched.x && place.y == marched.y;
+                result = before.a < 0.0 ? now : (is_marched ? mix(before, now, share) : before);
+            }
+            cloud_out[corner + place] = result;
+        }
     }
 }

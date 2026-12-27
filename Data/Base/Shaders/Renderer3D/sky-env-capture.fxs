@@ -2,12 +2,12 @@
 // The sky's environment, first step: the light of the sky from every way, without the sun's and the moon's discs (they
 // are lights of their own), folded into an octahedral map, the scratch map's level 0; or that of the picture that is the
 // sky, held to what it lights with. The sky-view lookup is at slot 0, the transmittance lookup at slot 1, the sky's atlas
-// of the frame before at slot 2, the clouds' noise at slot 3 and the picture at slot 4.
+// of the frame before at slot 2, the clouds' coverage at slot 3 and the picture at slot 4.
 #include "lighting.fxs"
 #include "sky-sample.fxs"
 #include "octahedral.fxs"
 
-texture2d cloud_noise : 3;
+texture2d cloud_coverage : 3;
 #include "cloud-shape.fxs"
 texture2d sky_picture : 4;
 #include "sky-picture.fxs"

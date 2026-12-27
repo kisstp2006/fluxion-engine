@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What the clouds are carved out of, made once: a cube of 96 texels a side that tiles, of round cells (Worley 1996) in
+// each other as a cloud's billows are. Its red is their shape, loosened by a smooth noise (Perlin's) so that they are not
+// all balls; its green the finer cells that eat at a cloud's edges. Both are made even: as much of the cube is under a
+// share as the share says, so that how much of it is cloud can be asked for.
+#include "noise.fxs"
+
+image3d rgba8 volume_out : 0;
+
+const int volume_side = 96;
+// The mean of each sum below and how far it strays from it.
+const vec2 billows_spread = vec2(0.488, 0.112);
+const vec2 wisps_spread = vec2(0.479, 0.122);
+
+// The numbers of a cell of the cube, cut into `cells` a side.
+uvec3 numbers_of(ivec3 cell, int cells, uint salt) {
+    uvec3 inside = uvec3((cell + ivec3(cells)) % ivec3(cells));
+    uint first = stirred_bits(inside.x * 1597334677u + inside.y * 3812015801u + inside.z * 2798796415u + salt * 2891336453u);
+    return uvec3(first, hash_of(first), hash_of(first + 1u));
+}
+
+vec3 shares_of(uvec3 numbers) {
+    return vec3(share_of(numbers.x), share_of(numbers.y), share_of(numbers.z));
+}
+
+// One at the point that each cell has somewhere in it, falling to nought away from it.
+float round_cells(vec3 unit, int cells, uint salt) {
+    vec3 place = unit * float(cells);
+    ivec3 cell = ivec3(floor(place));
+    vec3 within = place - floor(place);
+    float nearest = 1.0;
+    for (int number = 0; number < 27; number = number + 1) {
+        ivec3 step_to = ivec3(number % 3, (number / 3) % 3, number / 9) - ivec3(1);
+        vec3 way = vec3(step_to) + shares_of(numbers_of(cell + step_to, cells, salt)) - within;
+        nearest = min(nearest, dot(way, way));
+    }
+    return 1.0 - sqrt(nearest);
+}
+
+// A smooth noise round nought: each corner of a cell rises some way.
+float smooth_noise(vec3 unit, int cells, uint salt) {
+    vec3 place = unit * float(cells);
+    ivec3 cell = ivec3(floor(place));
+    vec3 within = place - floor(place);
+    vec3 share = within * within * within * (within * (within * 6.0 - vec3(15.0)) + vec3(10.0));
+    float sum = 0.0;
+    for (int number = 0; number < 8; number = number + 1) {
+        ivec3 corner = ivec3(number & 1, (number >> 1) & 1, number >> 2);
+        vec3 of_corner = mix(vec3(1.0) - share, share, vec3(corner));
+        vec3 rise = shares_of(numbers_of(cell + corner, cells, salt)) * 2.0 - vec3(1.0);
+        sum = sum + dot(rise, within - vec3(corner)) * of_corner.x * of_corner.y * of_corner.z;
+    }
+    return sum;
+}
+
+compute(4, 4, 4) {
+    ivec3 at = ivec3(global_id);
+    if (at.x < volume_side && at.y < volume_side && at.z < volume_side) {
+        vec3 unit = (vec3(at) + vec3(0.5)) / float(volume_side);
+        float wide = round_cells(unit, 4, 31u);
+        float middling = round_cells(unit, 8, 32u);
+        float fine = round_cells(unit, 16, 33u);
+        float loose = clamp(0.5 + 1.1 * smooth_noise(unit, 4, 34u) + 0.55 * smooth_noise(unit, 8, 35u), 0.0, 1.0);
+        float billows = (wide * 0.6 + middling * 0.27 + fine * 0.13) * 0.65 + loose * 0.35;
+        volume_out[at] = vec4(evened(billows, billows_spread.x, billows_spread.y), evened(middling * 0.5 + fine * 0.5, wisps_spread.x, wisps_spread.y), 0.0, 1.0);
+    }
+}

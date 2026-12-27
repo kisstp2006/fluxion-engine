@@ -31,9 +31,9 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The most texels a texture may have down.</summary>
     private const uint MostAtlasHeight = 16384;
     private const uint ImageGroup = 8, MultiscatterDirections = 64, JobStride = 256, MipLevels = 4;
-    /// <summary>The clouds' noise picture's side, how many cells of a cloud's width the coverage picture spans, and how many
+    /// <summary>The sides of the clouds' coverage picture and of the volume their billows are in, how many cells of a cloud's width the coverage picture spans, and how many
     /// of its tiles the wind's offset is kept within so that it never loses precision however long the game runs.</summary>
-    private const uint NoiseSide = 256;
+    private const uint CoverageSide = 256, VolumeSide = 96, VolumeGroup = 4;
     /// <summary>How often the environment is made again when nothing it depends on changed, how many frames it is made on after a
     /// change, and how far the eye's height (in kilometres) may move before that counts as a change.</summary>
     private const int EnvironmentEveryFrames = 8, EnvironmentSettleFrames = 4;
@@ -50,7 +50,9 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>How much light a cloud takes from a metre of its thickest part, per metre.</summary>
     private const float CloudExtinction = 0.012f;
     /// <summary>The share of a frame's clouds that replaces the history's, with a history and without.</summary>
-    private const float CloudGather = 0.125f, CloudFirstGather = 1;
+    private const float CloudGather = 0.05f, CloudFirstGather = 1;
+    /// <summary>The side of a block of the clouds' picture, of which a frame marches one texel.</summary>
+    private const uint CloudBlock = 2;
     /// <summary>The colour of the night sky's own glow (the upper air's green line mixed with starlight's grey), of a luminance of one.</summary>
     private static readonly Vector3 AirglowColour = new(0.85f, 1.06f, 0.9f);
 
@@ -62,8 +64,8 @@ internal sealed class SkyRenderer3D : IDisposable
     private readonly uint _aerialTop;
     /// <summary>The first eye's sky, whose lookups, environment and atlas this one reads; none for a sky of its own.</summary>
     private readonly SkyRenderer3D? _leader;
-    private readonly Pipeline _transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch;
-    private readonly Texture _transmittanceLut, _multiscatterLut, _skyViewLut, _noise;
+    private readonly Pipeline _transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudCoverage, _cloudVolume, _cloudMarch;
+    private readonly Texture _transmittanceLut, _multiscatterLut, _skyViewLut, _coverage, _volume;
     private Texture _ownAtlas, _ownScratch, _atlasInGraph;
     private readonly Texture[] _clouds = new Texture[2];
     private readonly GpuBuffer _uniform;
@@ -76,7 +78,7 @@ internal sealed class SkyRenderer3D : IDisposable
     private SkyBlock _block;
     private SkyBlock _lastAir;
     private AtmosphereModel _model;
-    private bool _airChanged = true, _active, _cloudsOn, _noiseMade, _cloudHistory, _cloudsResized;
+    private bool _airChanged = true, _active, _cloudsOn, _cloudShapeMade, _cloudHistory, _cloudsResized;
     private uint _cloudWidth = 1, _cloudHeight = 1;
     private int _cloudNow, _environmentAge = int.MaxValue, _settleFrames;
     /// <summary>Whether the environment is made again for a sky that is another, and not only as every so often.</summary>
@@ -89,8 +91,8 @@ internal sealed class SkyRenderer3D : IDisposable
     private float _environmentHeight;
     private readonly GraphResource[] _gClouds = new GraphResource[2];
     private readonly int[] _cloudPasses = new int[2];
-    private int _noisePass;
-    private GraphResource _gNoise;
+    private int _coveragePass, _volumePass;
+    private GraphResource _gCoverage, _gVolume;
     private float _moonPhase = 1;
     private int _transmittancePass, _multiscatterPass, _skyViewPass, _aerialPass, _capturePass, _mipsPass, _filterPass;
     private GraphResource _gTransmittance, _gMultiscatter, _gSkyView, _gScratch;
@@ -135,18 +137,23 @@ internal sealed class SkyRenderer3D : IDisposable
         _uniform = device.CreateBuffer(BufferKind.Uniform, SkyBlock.Size, true, "3D sky");
         if (leader is not null)
         {
-            (_noise, _transmittanceLut, _multiscatterLut, _skyViewLut) = (leader._noise, leader._transmittanceLut, leader._multiscatterLut, leader._skyViewLut);
+            (_coverage, _volume, _transmittanceLut, _multiscatterLut, _skyViewLut) = (leader._coverage, leader._volume, leader._transmittanceLut, leader._multiscatterLut, leader._skyViewLut);
             return;
         }
-        // What only a sky of its own runs: the lookups, the environment and the clouds' noise.
+        // What only a sky of its own runs: the lookups, the environment and what the clouds are made of.
         _transmittance = shaders.CreateCompute("sky-transmittance");
         _multiscatter = shaders.CreateCompute("sky-multiscatter");
         _skyView = shaders.CreateCompute("sky-view");
         _capture = shaders.CreateCompute("sky-env-capture");
         _mips = shaders.CreateCompute("env-mips");
         _filter = shaders.CreateCompute("env-filter");
-        _cloudNoiseMaker = shaders.CreateCompute("cloud-noise");
-        _noise = Lookup(NoiseSide, NoiseSide, "3D cloud noise");
+        _cloudCoverage = shaders.CreateCompute("cloud-coverage");
+        _cloudVolume = shaders.CreateCompute("cloud-volume");
+        _coverage = Lookup(CoverageSide, CoverageSide, "3D cloud coverage");
+        _volume = device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D3, Width = VolumeSide, Height = VolumeSide, DepthOrLayers = VolumeSide, Format = Format.Rgba8Unorm, Usage = Usage.Storage | Usage.Sampled,
+        }, label: "3D cloud billows");
         _transmittanceLut = Lookup(TransmittanceWidth, TransmittanceHeight, "3D sky transmittance");
         _multiscatterLut = Lookup(MultiscatterSide, MultiscatterSide, "3D sky multiple scattering");
         _skyViewLut = Lookup(SkyViewWidth, SkyViewHeight * 2, "3D sky view");
@@ -182,7 +189,7 @@ internal sealed class SkyRenderer3D : IDisposable
             job[0] = new Vector4(slot % across * (side * 3 / 2), SkyBlockSide + slot / across * side, side, FilterSamples);
             _device.UpdateBuffer<Vector4>(_jobs, (nuint)((1 + slot) * JobStride), job);
         }
-        (_noiseMade, _environmentAge, _lastEnvironment) = (false, int.MaxValue, default);
+        (_cloudShapeMade, _environmentAge, _lastEnvironment) = (false, int.MaxValue, default);
         MakeEnvironmentAgain();
     }
 
@@ -346,12 +353,10 @@ internal sealed class SkyRenderer3D : IDisposable
     /// steps along a ray and the steps toward the light.</summary>
     private static (float Scale, float Steps, float LightSteps) Quality(in Sky3D sky) => sky.CloudQuality switch
     {
-        CloudQuality3D.Low => (0.25f, 24, 3),
-        // Keep the 64 view steps and six light steps at high quality. The temporal
-        // resolve fills the gaps between rays in the smaller cloud buffer.
-        CloudQuality3D.High => (7f / 16, 64, 6),
+        CloudQuality3D.Low => (0.5f, 24, 3),
+        CloudQuality3D.High => (7f / 8, 64, 6),
         CloudQuality3D.Custom => (Math.Clamp(sky.CloudResolution, LeastCloudResolution, 1), Math.Max(sky.CloudSteps, 1), Math.Max(sky.CloudLightSteps, 1)),
-        _ => (1f / 3, 40, 4),
+        _ => (2f / 3, 40, 4),
     };
 
     /// <summary>The moon's picture, the first eye's for what reads its sky.</summary>
@@ -376,7 +381,7 @@ internal sealed class SkyRenderer3D : IDisposable
         _cloudsOn = sky.CloudCoverage > 0 && sky.CloudDensity > 0 && sky.CloudTop > sky.CloudBottom && width > 0 && height > 0;
         if (!_cloudsOn) return;
         var (scale, steps, lightSteps) = Quality(sky);
-        var (pictureWidth, pictureHeight) = (Math.Max((uint)MathF.Round(width * scale), 1), Math.Max((uint)MathF.Round(height * scale), 1));
+        var (pictureWidth, pictureHeight) = (InBlocks(width * scale), InBlocks(height * scale));
         var resized = pictureWidth != _cloudWidth || pictureHeight != _cloudHeight;
         if (resized) ResizeClouds(pictureWidth, pictureHeight);
         else _cloudNow ^= 1;
@@ -392,6 +397,9 @@ internal sealed class SkyRenderer3D : IDisposable
         block.Clock = block.Clock with { Y = pictureWidth, Z = pictureHeight };
         block.Flags |= SkyBlock.HasClouds;
     }
+
+    /// <summary>A side of the clouds' picture, in whole blocks.</summary>
+    private static uint InBlocks(float side) => Math.Max((uint)MathF.Round(side / CloudBlock), 1) * CloudBlock;
 
     private void ResizeClouds(uint width, uint height)
     {
@@ -421,10 +429,12 @@ internal sealed class SkyRenderer3D : IDisposable
         _multiscatterPass = graph.AddPass("sky multiple scattering", Multiscatter).Reads(_gTransmittance).Writes(_gMultiscatter).Index;
         _skyViewPass = graph.AddPass("sky view", SkyView).Reads(_gTransmittance).Reads(_gMultiscatter).Writes(_gSkyView).Index;
         _aerialPass = graph.AddPass("aerial perspective", Aerial).Reads(_gTransmittance).Reads(_gMultiscatter).Writes(AtlasResource).Index;
-        _gNoise = graph.Import(_noise, "cloud noise", storage: true);
+        _gCoverage = graph.Import(_coverage, "cloud coverage", storage: true);
+        _gVolume = graph.Import(_volume, "cloud billows", storage: true);
         for (var at = 0; at < 2; at++) _gClouds[at] = graph.Import(_clouds[at], $"clouds {at}", storage: true);
-        _noisePass = graph.AddPass("cloud noise", CloudNoise).Writes(_gNoise).Writes(AtlasResource).Index;
-        _capturePass = graph.AddPass("sky environment", Capture).Reads(_gSkyView).Reads(_gTransmittance).Reads(AtlasResource).Reads(_gNoise).Writes(_gScratch).Index;
+        _coveragePass = graph.AddPass("cloud coverage", CloudCoverage).Writes(_gCoverage).Writes(AtlasResource).Index;
+        _volumePass = graph.AddPass("cloud billows", CloudVolume).Writes(_gVolume).Index;
+        _capturePass = graph.AddPass("sky environment", Capture).Reads(_gSkyView).Reads(_gTransmittance).Reads(AtlasResource).Reads(_gCoverage).Writes(_gScratch).Index;
         _mipsPass = graph.AddPass("sky environment mips", Mips).Writes(_gScratch).Index;
         _filterPass = graph.AddPass("sky environment filter", FilterEnvironment).Reads(_gScratch).Writes(AtlasResource).Index;
     }
@@ -437,7 +447,7 @@ internal sealed class SkyRenderer3D : IDisposable
         {
             var written = at;
             _cloudPasses[at] = graph.AddPass("clouds", list => CloudMarch(list, written))
-                .Reads(_gSkyView).Reads(_gTransmittance).Reads(AtlasResource).Reads(_gNoise).Reads(_gClouds[at ^ 1]).Reads(depth).Writes(_gClouds[at]).Index;
+                .Reads(_gSkyView).Reads(_gTransmittance).Reads(AtlasResource).Reads(_gCoverage).Reads(_gVolume).Reads(_gClouds[at ^ 1]).Reads(depth).Writes(_gClouds[at]).Index;
         }
     }
 
@@ -464,9 +474,11 @@ internal sealed class SkyRenderer3D : IDisposable
             for (var at = 0; at < 2; at++) graph.Replace(_gClouds[at], _clouds[at]);
             _cloudsResized = false;
         }
-        graph.SetEnabled(_noisePass, leads && _active && _cloudsOn && !_noiseMade);
+        var makesShape = leads && _active && _cloudsOn && !_cloudShapeMade;
+        graph.SetEnabled(_coveragePass, makesShape);
+        graph.SetEnabled(_volumePass, makesShape);
         for (var at = 0; at < 2; at++) graph.SetEnabled(_cloudPasses[at], _active && _cloudsOn && at == _cloudNow);
-        if (_active && _cloudsOn) _noiseMade = true;
+        if (_active && _cloudsOn) _cloudShapeMade = true;
         _cloudHistory = _active && _cloudsOn;
         var environment = leads && _active && RefreshEnvironment();
         graph.SetEnabled(_capturePass, environment);
@@ -595,19 +607,27 @@ internal sealed class SkyRenderer3D : IDisposable
         list.SetTexture(0, _skyViewLut, _linear);
         list.SetTexture(1, _transmittanceLut, _linear);
         list.SetTexture(2, Atlas, _linear);
-        list.SetTexture(3, _noise, _repeat);
+        list.SetTexture(3, _coverage, _repeat);
         list.SetTexture(4, SkyPictureNow.TextureOr(_transmittanceLut), _allRound);
         list.SetStorageTexture(0, _ownScratch);
         list.Dispatch(SkyBlockSide / ImageGroup, SkyBlockSide / ImageGroup);
     }
 
-    private void CloudNoise(CommandList list)
+    private void CloudCoverage(CommandList list)
     {
-        list.SetPipeline(_cloudNoiseMaker);
+        list.SetPipeline(_cloudCoverage);
         BindUniform(list);
-        list.SetStorageTexture(0, _noise);
+        list.SetStorageTexture(0, _coverage);
         list.SetStorageTexture(1, Atlas);
-        list.Dispatch(NoiseSide / ImageGroup, NoiseSide / ImageGroup);
+        list.Dispatch(CoverageSide / ImageGroup, CoverageSide / ImageGroup);
+    }
+
+    private void CloudVolume(CommandList list)
+    {
+        const uint Groups = VolumeSide / VolumeGroup;
+        list.SetPipeline(_cloudVolume);
+        list.SetStorageTexture(0, _volume);
+        list.Dispatch(Groups, Groups, Groups);
     }
 
     /// <summary>Marches the clouds into picture <paramref name="written"/>, gathering them with the other's.</summary>
@@ -619,11 +639,12 @@ internal sealed class SkyRenderer3D : IDisposable
         list.SetTexture(0, _skyViewLut, _linear);
         list.SetTexture(1, _transmittanceLut, _linear);
         list.SetTexture(2, Atlas, _linear);
-        list.SetTexture(3, _noise, _repeat);
+        list.SetTexture(3, _coverage, _repeat);
         list.SetTexture(4, _clouds[written ^ 1], _linear);
         list.SetTexture(5, DepthOf!(), _point);
+        list.SetTexture(6, _volume, _repeat);
         list.SetStorageTexture(0, _clouds[written]);
-        list.Dispatch(ThreadGroups.For(_cloudWidth, ImageGroup), ThreadGroups.For(_cloudHeight, ImageGroup));
+        list.Dispatch(ThreadGroups.For(_cloudWidth / CloudBlock, ImageGroup), ThreadGroups.For(_cloudHeight / CloudBlock, ImageGroup));
     }
 
     private void Mips(CommandList list) => MipsOf(list, 0, SkyBlockSide);
@@ -657,8 +678,8 @@ internal sealed class SkyRenderer3D : IDisposable
         _device.Destroy(_uniform);
         if (_leader is null)
         {
-            foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_transmittance, _multiscatter, _skyView, _capture, _mips, _filter, _cloudNoiseMaker]) _device.Destroy(pipeline);
-            foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, _ownAtlas, _ownScratch, _noise]) _device.Destroy(texture);
+            foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_transmittance, _multiscatter, _skyView, _capture, _mips, _filter, _cloudCoverage, _cloudVolume]) _device.Destroy(pipeline);
+            foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, _ownAtlas, _ownScratch, _coverage, _volume]) _device.Destroy(texture);
             _device.Destroy(_jobs);
         }
         _device.Destroy(_linear);

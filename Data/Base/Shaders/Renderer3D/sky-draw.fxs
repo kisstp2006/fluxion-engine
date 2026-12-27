@@ -75,7 +75,8 @@ vec3 sky_of_air(vec3 dir, float footprint, vec2 uv) {
             }
         }
     }
-    if (!meets_ground && (sky_flags & sky_has_clouds) != 0u) {
+    // Those under the camera hide the ground.
+    if ((sky_flags & sky_has_clouds) != 0u) {
         vec4 cloud = sample_level(cloud_picture, uv, 0.0);
         radiance = radiance * max(cloud.a, 0.0) + cloud.rgb;
     }
@@ -92,9 +93,7 @@ fragment {
     vec4 plain = motion_view_projection * vec4(eye_place.xyz + eye_forward.xyz * 16.0, 1.0);
     vec4 moved = view_projection * vec4(eye_place.xyz + eye_forward.xyz * 16.0, 1.0);
     vec2 jitter = moved.xy / moved.w - plain.xy / plain.w;
-    vec2 ndc = vec2(frag_coord.x * screen.z * 2.0 - 1.0, 1.0 - frag_coord.y * screen.w * 2.0) - jitter;
-    vec4 ahead = inverse_view_projection * vec4(ndc, 0.5, 1.0);
-    vec3 dir = normalize(ahead.xyz / ahead.w - eye_place.xyz);
+    vec3 dir = way_through(frag_coord.xy * screen.zw - jitter * vec2(0.5, -0.5));
     float footprint = max(length(ddx(dir)), length(ddy(dir)));
     vec3 radiance = vec3(0.0);
     if ((sky_flags & sky_is_picture) != 0u) {

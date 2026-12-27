@@ -32,3 +32,9 @@ uint stirred_bits(uint bits) {
 float share_of(uint hash) {
     return float(hash >> share_shift) / share_steps;
 }
+
+// A sum of noises, which strays about its mean as chance does, as a number that is as often in one place from nought to one
+// as in any other (the normal distribution's cumulative share, by a logistic curve).
+float evened(float value, float mean, float spread) {
+    return 1.0 / (1.0 + exp(-1.702 * (value - mean) / spread));
+}

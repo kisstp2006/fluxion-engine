@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The clouds' coverage over a stretch of the ground, made once: a square of 256 texels that tiles, a sum of noises that
+// tile, made even so that a coverage of a half covers about half the sky. The same is written again, a hundred and
+// twenty-eight across, into the atlas, where the surfaces under the clouds read it to know what the clouds shade.
+#include "noise.fxs"
+#include "sky.fxs"
+
+image2d rgba16f coverage_out : 0;
+image2d rgba16f sky_atlas_out : 1;
+
+const int coverage_side = 256;
+const float coverage_spread = 0.155;
+// Where the widest clear stretch is under half a cover. It is laid over the world's middle, so that what is built there
+// starts out in the sun.
+const vec2 clear_stretch = vec2(0.9434, 0.1465);
+
+uint coverage_hash(uvec2 cell, uint salt) {
+    return stirred_bits(cell.x * 1597334677u + cell.y * 3812015801u + salt * 2891336453u);
+}
+
+// A value noise that tiles over the square with `cells` cells across it.
+float tiling_noise(vec2 unit, int cells, uint salt) {
+    vec2 place = unit * float(cells);
+    ivec2 corner = ivec2(floor(place));
+    vec2 across = place - floor(place);
+    across = across * across * across * (across * (across * 6.0 - vec2(15.0)) + vec2(10.0));
+    float x0 = share_of(coverage_hash(uvec2(uint(corner.x % cells), uint(corner.y % cells)), salt));
+    float x1 = share_of(coverage_hash(uvec2(uint((corner.x + 1) % cells), uint(corner.y % cells)), salt));
+    float y0 = share_of(coverage_hash(uvec2(uint(corner.x % cells), uint((corner.y + 1) % cells)), salt));
+    float y1 = share_of(coverage_hash(uvec2(uint((corner.x + 1) % cells), uint((corner.y + 1) % cells)), salt));
+    return mix(mix(x0, x1, across.x), mix(y0, y1, across.x), across.y);
+}
+
+// Only what is wide: the billows of a cloud are in its volume (cloud-volume.fxs), and what is narrow here would stand as
+// an upright streak in it.
+float coverage_at(vec2 place) {
+    vec2 unit = place + clear_stretch;
+    return evened(tiling_noise(unit, 8, 21u) * 0.6 + tiling_noise(unit, 16, 22u) * 0.4, 0.5, coverage_spread);
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < coverage_side && at.y < coverage_side) {
+        coverage_out[at] = vec4(coverage_at((vec2(at) + vec2(0.5)) / float(coverage_side)), 0.0, 0.0, 1.0);
+    }
+    if (at.x < int(cloud_map_side) && at.y < int(cloud_map_side)) {
+        sky_atlas_out[at + ivec2(int(cloud_map_origin_x), int(cloud_map_origin_y))] = vec4(coverage_at((vec2(at) + vec2(0.5)) / cloud_map_side), 0.0, 0.0, 1.0);
+    }
+}

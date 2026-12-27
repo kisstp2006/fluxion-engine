@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How thick a cloud is at a place in it, and how light goes through it (cloud-shape.fxs says where the clouds are). The
+// includer declares the billows (cloud-volume.fxs makes them) as `texture3d cloud_volume : <slot>;`, read with a sampler
+// that repeats, before including this.
+#include "cloud-shape.fxs"
+
+// How many of the volume's cubes lie along the coverage's picture, and how many of the wisps' along one of those. With the
+// drift they come to whole numbers over the stretch the wind is kept within (SkyRenderer3D), where nothing may jump.
+const float cloud_cubes = 5.5;
+const float cloud_wisp_cubes = 4.75;
+// How much faster than the coverage the billows go with the wind, which has the clouds change.
+const float cloud_drift = 1.25;
+// Over how much of the volume's share a cloud thickens from its edge, and how deep the wisps eat into it.
+const float cloud_softness = 0.3;
+const float cloud_wisps = 0.24;
+// Toward a light each stride is this much longer than the one before.
+const float cloud_longer = 1.6;
+
+// How much of the layer is cloud at a height in it (nought to one), where the coverage is cover: flat underneath, the
+// thicker the coverage the higher it towers.
+float cloud_filled(float height, float cover) {
+    float top = mix(0.35, 1.0, cover);
+    return mix(0.42, 0.97, cover) * smoothstep(0.0, 0.02, cover) * smoothstep(0.0, 0.08, height) * (1.0 - smoothstep(top * 0.3, top, height));
+}
+
+// How thick the cloud is at pos, where the coverage is cover: nought to one. The wisps at its edges are only worked out
+// where asked, and else are taken at their mean.
+float cloud_density(vec3 pos, float cover, bool has_wisps) {
+    float height = clamp((pos.y - sky_cloud_layer.x) / max(sky_cloud_layer.y - sky_cloud_layer.x, 1.0), 0.0, 1.0);
+    float filled = cloud_filled(height, cover);
+    float result = 0.0;
+    if (filled > 0.0) {
+        vec3 place = (pos + vec3(sky_cloud_wind.x, 0.0, sky_cloud_wind.y) * cloud_drift) * (sky_cloud_wind.z * cloud_cubes);
+        float inside = sample_level(cloud_volume, place, 0.0).r - (1.0 - filled);
+        if (inside > 0.0) {
+            float eaten = 0.5;
+            if (has_wisps && inside < cloud_softness + cloud_wisps) {
+                // Billows bulge out above, and hang in shreds below.
+                float cells = sample_level(cloud_volume, place * cloud_wisp_cubes, 0.0).g;
+                eaten = mix(cells, 1.0 - cells, clamp(height * 5.0, 0.0, 1.0));
+            }
+            // Thinner toward its base, through which more of what is above it is seen.
+            result = clamp((inside - eaten * cloud_wisps) / cloud_softness, 0.0, 1.0) * mix(0.3, 1.0, clamp(height * 3.0, 0.0, 1.0));
+        }
+    }
+    return result;
+}
+
+// How much cloud a light goes through to reach pos, going toward it, as an optical depth.
+float cloud_depth_toward(vec3 pos, vec3 toward, float steps) {
+    float way = min((sky_cloud_layer.y - pos.y) / max(toward.y, 0.15), 3000.0);
+    float stride = way * (cloud_longer - 1.0) / (pow(cloud_longer, steps) - 1.0);
+    float depth = 0.0;
+    float along = 0.0;
+    [[dont_unroll]] for (float step_number = 0.0; step_number < steps; step_number = step_number + 1.0) {
+        vec3 at = pos + toward * (along + stride * 0.5);
+        float cover = cloud_cover(at.xz);
+        if (cover > 0.0) {
+            depth = depth + cloud_density(at, cover, false) * stride;
+        }
+        along = along + stride;
+        stride = stride * cloud_longer;
+    }
+    return depth * sky_cloud_layer.w;
+}
+
+float cloud_phase_at(float cosine, float g) {
+    float squared = g * g;
+    return (1.0 - squared) / (4.0 * sky_pi * pow(max(1.0 + squared - 2.0 * g * cosine, least_length), 1.5));
+}
+
+// The clouds' phase against an isotropic scatterer's, for light scattered once (x), a few times (y) and many times (z): a
+// silver lining round the light, a little thrown back, and the evener the oftener (Wrenninge, Kulla and Lundqvist 2013).
+vec3 cloud_phases(float cosine) {
+    vec3 result = vec3(1.0);
+    float bend = 1.0;
+    for (int time = 0; time < 3; time = time + 1) {
+        float phase = mix(cloud_phase_at(cosine, 0.78 * bend), cloud_phase_at(cosine, -0.25 * bend), 0.35) * 4.0 * sky_pi;
+        result = time == 0 ? vec3(phase, result.yz) : (time == 1 ? vec3(result.x, phase, result.z) : vec3(result.xy, phase));
+        bend = bend * 0.5;
+    }
+    return result;
+}
+
+// How much of a light gets through a depth of cloud, scattered once and oftener, each in its phase: the oftener, the
+// deeper it reaches.
+float cloud_light_through(float depth, vec3 phases) {
+    return dot(vec3(exp(-depth), exp(-depth * 0.35), exp(-depth * 0.08)) * vec3(0.55, 0.25, 0.2), phases);
+}

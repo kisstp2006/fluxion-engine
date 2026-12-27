@@ -200,7 +200,7 @@ static class Looks
             var said = With("steps-said", preset => preset with { ContactShadowSteps = 8, SoftShadowSamples = 64, SkySteps = 30 });
             check(Same(said, usual), $"{path}: a preset that says the usual numbers of steps draws as one that says none");
             check(Changed(With("steps-contact", preset => preset with { ContactShadowSteps = 2 }), usual) > 10, $"{path}: fewer steps of a contact shadow show");
-            check(Changed(With("steps-soft", preset => preset with { SoftShadowSamples = 8 }), usual) > 10, $"{path}: and fewer readings of a soft one");
+            check(Limit.Above(Changed(With("steps-soft", preset => preset with { SoftShadowSamples = 8 }), usual), 10), $"{path}: and fewer readings of a soft one");
             check(!Same(With("steps-sky", preset => preset with { SkySteps = 5 }), usual), $"{path}: and fewer steps through the air");
         }
         private Func<QualityPreset3D, QualityPreset3D>? _preset;
