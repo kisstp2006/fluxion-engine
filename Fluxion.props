@@ -68,6 +68,24 @@
     <Using Include="Fluxion.Ecs" />
   </ItemGroup>
 
+  <!-- A game in the making runs on the same optimised engine as the one that is given away, whatever it is built as itself: it is as
+       fast, and the engine is built once for both. Whoever steps through the engine's own code sets FluxionEngineConfiguration to
+       Debug. In a solution that names the engine's projects they are built as it says. -->
+  <PropertyGroup>
+    <FluxionEngineConfiguration Condition="'$(FluxionEngineConfiguration)' == ''">Release</FluxionEngineConfiguration>
+    <_FluxionEngineFolder>$([MSBuild]::NormalizeDirectory('$(FluxionEngine)'))</_FluxionEngineFolder>
+    <_FluxionLibraries>$([MSBuild]::NormalizeDirectory('$(FluxionDeps)'))</_FluxionLibraries>
+  </PropertyGroup>
+  <!-- After the references of the references were added. -->
+  <Target Name="FluxionTakeEngine" BeforeTargets="AssignProjectConfiguration" DependsOnTargets="ResolvePackageDependenciesForBuild">
+    <ItemGroup>
+      <ProjectReference Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$(_FluxionEngineFolder)', System.StringComparison.OrdinalIgnoreCase))
+                                   Or $([System.String]::Copy('%(FullPath)').StartsWith('$(_FluxionLibraries)', System.StringComparison.OrdinalIgnoreCase))">
+        <SetConfiguration>Configuration=$(FluxionEngineConfiguration)</SetConfiguration>
+      </ProjectReference>
+    </ItemGroup>
+  </Target>
+
   <!-- What the compiler was given, for a development run to compile a saved change in its own process with the same
        inputs: the sources, references, generators and their options, one "kind=value" a line. Then what else the program is
        made of, by which a tool knows whether it is still that of these files: where the engine is, the projects of the generators,

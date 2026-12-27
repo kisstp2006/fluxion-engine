@@ -74,6 +74,16 @@ public sealed record LiveThing(int World, ulong Id, string? Json, string? Own = 
 /// <param name="IsGone">The game ended before it answered.</param>
 public sealed record LiveCode(bool IsNewer, double Seconds, int Objects, int Components, IReadOnlyList<string> Lost, string? Wrong = null, bool IsGone = false);
 
+/// <summary>What became of files that a game was told to read again, by their <c>res://</c> paths. One that it holds nothing of is in no list.</summary>
+/// <param name="Seconds">From when the game heard of them until it had drawn what is made of them.</param>
+/// <param name="Read">All that it holds of these is as they are now.</param>
+/// <param name="Kept">It made something of these that is made only once, as a skeleton, and stays as it was.</param>
+/// <param name="Wrong">These could not be read: what was read of them before stays, and the game's log says why.</param>
+/// <param name="Loaded">Scenes that run already, each as it was when it was loaded.</param>
+/// <param name="Placed">Scenes and models that things of its world were made of: those stay as they are, and what is made from now on is as the file is.</param>
+/// <param name="IsGone">The game ended before it answered.</param>
+public sealed record LiveFiles(double Seconds, IReadOnlyList<string> Read, IReadOnlyList<string> Kept, IReadOnlyList<string> Wrong, IReadOnlyList<string> Loaded, IReadOnlyList<string> Placed, bool IsGone = false);
+
 /// <summary>What became of a change.</summary>
 /// <param name="Was">The JSON that was there before; null for nothing.</param>
 /// <param name="Now">What is there now, which may be less than was asked for.</param>

@@ -16,7 +16,8 @@ namespace Fluxion.Plugins.Scripting;
 /// <summary>
 /// A game run while it is developed, as <c>fluxion run</c> runs it. The project's Plugins and Game projects are built
 /// and loaded as the modules of a scripting host, and the Game assembly's own program runs. While it runs, each saved
-/// change to the project's C# files is built on another thread and loaded between two frames. The scripts, systems and
+/// change to the project's C# files is built on another thread and loaded between two frames, and what is made of its other files, as
+/// pictures and materials, is made again as they change. The scripts, systems and
 /// game state go on with the newer code, their fields kept; a build that fails is said with file, line and column,
 /// and the older code runs on.
 /// <para>A changed source is compiled in this process by the project's <see cref="ProjectCompiler"/>, made from what
@@ -41,10 +42,16 @@ public sealed class DevelopmentRun : IDisposable
     private readonly AutoResetEvent _changed = new(false);
     private readonly List<ulong> _ready = [];
     private readonly HashSet<string> _graphsChanged = new(StringComparer.OrdinalIgnoreCase), _graphsReady = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The project's other files, by their <c>res://</c> paths, and when each was written last: one that is written all the while holds up nothing.</summary>
+    private readonly Dictionary<string, long> _filesChanged = new(StringComparer.Ordinal);
+    /// <summary>Those that the game reads again just now.</summary>
+    private readonly List<(long Began, FilesReadAgain Files)> _reading = [];
     private FileSystemWatcher? _watcher;
     private Thread? _builder;
     private readonly Dictionary<string, ProjectCompiler> _compilers = new(StringComparer.OrdinalIgnoreCase);
     private bool _gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved, _idsChanged, _disposed;
+    /// <summary>Files came or were renamed whose ids the game does not know yet: what names them is read after that.</summary>
+    private bool _idsUnknown;
     private GameApplication? _application;
     private long _changedAt;
 
@@ -206,13 +213,18 @@ public sealed class DevelopmentRun : IDisposable
         {
             lock (_guard)
             {
-                _idsChanged = true;
+                _idsChanged = _idsUnknown = true;
                 _changedAt = Stopwatch.GetTimestamp();
             }
             _changed.Set();
             return;
         }
-        if (!extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)) return;
+        if (!extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+        {
+            if (change == WatcherChangeTypes.Deleted || relative.Split('/').SkipLast(1).Any(AssetDatabase.IsPassedOver)) return;
+            lock (_guard) _filesChanged[AssetDatabase.ProjectScheme + relative] = Stopwatch.GetTimestamp();
+            return;
+        }
         lock (_guard)
         {
             if (relative.StartsWith(ProjectTemplate.PluginsFolder + "/", StringComparison.OrdinalIgnoreCase)) _pluginsChanged = true;
@@ -260,6 +272,7 @@ public sealed class DevelopmentRun : IDisposable
             TakeAssets();
             (game, plugins) = (game || TakesIds(_game), plugins || TakesIds(_plugins));
         }
+        lock (_guard) _idsUnknown = _idsChanged;
         if (plugins && PluginsModule != 0)
         {
             var built = Build(_plugins, PluginsModule, restore, moved);
@@ -329,6 +342,8 @@ public sealed class DevelopmentRun : IDisposable
     /// <summary>Between two frames: each project built since is loaded, taking its older code's place.</summary>
     public void LoadBuilt()
     {
+        ReadFiles();
+        SayRead();
         ulong[] ready;
         string[] graphs;
         lock (_guard)
@@ -341,6 +356,33 @@ public sealed class DevelopmentRun : IDisposable
         foreach (var module in ready) Scripting.Host.Reload(module, []);
         foreach (var graph in graphs)
             if (Scripting.Graphs.ReloadFile(graph)) Log.Info($"{Path.GetFileName(graph)} reloaded");
+    }
+
+    /// <summary>Has the game read again what was written and is left alone by now.</summary>
+    private void ReadFiles()
+    {
+        string[] files;
+        lock (_guard)
+        {
+            if (_filesChanged.Count == 0 || _idsUnknown || _application is null) return;
+            files = [.. _filesChanged.Where(static file => Stopwatch.GetElapsedTime(file.Value) >= Quiet).Select(static file => file.Key)];
+            foreach (var file in files) _filesChanged.Remove(file);
+        }
+        if (files.Length > 0) _reading.Add((Stopwatch.GetTimestamp(), new(_application, files)));
+    }
+
+    /// <summary>Says which files were read again, once they were. Of one that could not be, the log says why.</summary>
+    private void SayRead()
+    {
+        for (var index = 0; index < _reading.Count; index++)
+        {
+            var (began, files) = _reading[index];
+            if (!files.Outcome.IsDone) continue;
+            _reading.RemoveAt(index--);
+            if (files.Outcome.Read is { Count: > 0 } read) Log.Info($"{read[0]}{(read.Count == 1 ? "" : $" and {read.Count - 1} more")} read again in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:F0} ms");
+            foreach (var kept in files.Outcome.Kept) Log.Info($"{kept} is read only once: start the game again to have it as it is now");
+            foreach (var scene in files.Loaded) Log.Info($"{scene} was changed: the running game keeps its own");
+        }
     }
 
     private void Said(ulong module, bool loaded)

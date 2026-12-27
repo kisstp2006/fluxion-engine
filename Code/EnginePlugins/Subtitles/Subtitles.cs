@@ -68,12 +68,12 @@ public sealed class Subtitles : WorldModule, IReloader
 
     protected override void Initialize() => _application.Resources.AddReloader(this);
 
-    IEnumerable<string> IReloader.Files => [];
+    /// <summary>The words files there were none of: one that is read already is read again by itself.</summary>
+    IEnumerable<string> IReloader.Files => World.TryGetModule<WorldSounds>(out var sounds) ? _words.Where(static known => known.Value.IsNone).Select(known => sounds.Sounds.PathOf(known.Key)).OfType<string>().Select(static path => Path.ChangeExtension(path, SoundWords.Extension)) : [];
 
-    /// <summary>A words file that is written while its sound is played already: looked for again. One that is read already is read again by itself.</summary>
+    /// <summary>One that is written while its sound is played already is looked for again.</summary>
     ReloadWork? IReloader.Reload(string path)
     {
-        if (!path.EndsWith(SoundWords.Extension, StringComparison.OrdinalIgnoreCase)) return null;
         foreach (var (clip, words) in _words)
             if (words.IsNone) _words.Remove(clip);
         return null;

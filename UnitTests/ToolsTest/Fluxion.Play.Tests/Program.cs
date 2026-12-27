@@ -159,6 +159,14 @@ void ReadsWhatIsSaid()
     const string Thrown = "It stopped: X\n   at Engine.Run() in C:\\Engine\\Run.cs:line 3\n   at Game.Door.Open() in C:\\Game\\Door.cs:line 12\n";
     Check(PlayText.PlaceIn(Thrown, @"c:\game\") == new PlayPlace(@"C:\Game\Door.cs", 12), "the project's own code before the engine's");
     Check(PlayText.PlaceIn(Thrown, @"D:\Other\") == new PlayPlace(@"C:\Engine\Run.cs", 3) && PlayText.PlaceIn("no code", "C:") is null, "or else the first");
+    // A file of the project that a message is about.
+    foreach (var (text, file, line, column) in ((string, string, int, int)[])[
+                 ("res://art/hero.png cannot be read again (torn): what was read of it before stays", @"C:\Game\art\hero.png", 0, 0),
+                 ("res://rust.shader3d:2:14: this value is vec2, and a vec3 was wanted", @"C:\Game\rust.shader3d", 2, 14),
+                 ("res://words/en.json:7: a comma is missing", @"C:\Game\words\en.json", 7, 0),
+                 ("a scene of res://my scenes/night 2.scene.json.", @"C:\Game\my scenes\night 2.scene.json", 0, 0)])
+        Check(PlayText.PlaceIn(text, @"C:\Game\") == new PlayPlace(file, line, column), $"{text}: {PlayText.PlaceIn(text, @"C:\Game\")}");
+    Check(PlayText.PlaceIn("res://art/hero.png " + Thrown, @"c:\game\") == new PlayPlace(@"C:\Game\Door.cs", 12), "where code threw goes before the file it was about");
     Check(PlayText.OfGame("{\"log\":not JSON", "") is { Speaker: PlaySpeaker.Program }, "a line that only begins like the log's");
 }
 

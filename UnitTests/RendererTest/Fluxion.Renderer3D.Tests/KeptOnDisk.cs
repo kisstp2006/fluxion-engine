@@ -125,6 +125,41 @@ static class KeptOnDisk
             && one.Distances.AsSpan().SequenceEqual(other.Distances) && one.Surfaces.AsSpan().SequenceEqual(other.Surfaces);
     }
 
+    /// <summary>What the smaller levels of a picture are, and that its blocks are the same however the work was shared out.</summary>
+    public static void LevelsMade(Action<bool, string> check)
+    {
+        const int Black = unchecked((int)0xFF000000), White = -1, HalfTheLight = 188, HalfTheByte = 128;
+        static byte[] Texels(int width, int height, Func<int, int, int> of)
+        {
+            var texels = new byte[width * height * 4];
+            var words = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(texels.AsSpan());
+            for (var at = 0; at < words.Length; at++) words[at] = of(at % width, at / width);
+            return texels;
+        }
+        var board = Texels(Side, Side, (x, y) => ((x + y) & 1) == 0 ? Black : White);
+        var colours = Picture.FromRgba(Side, Side, board);
+        check(colours.Levels[1..].All(level => level.AsSpan(0, 4).SequenceEqual((byte[])[HalfTheLight, HalfTheLight, HalfTheLight, 255])), $"black and white from afar give half the light: {colours.Levels[1][0]}");
+        var numbers = Picture.FromRgba(Side, Side, board, linear: true);
+        check(numbers.Levels[1..].All(level => level[0] == HalfTheByte), $"numbers are averaged as they are: {numbers.Levels[1][0]}");
+
+        // Leaning to the left and to the right by the same: from afar straight up, and as long as before.
+        const int Left = unchecked((int)0xFFDA8025), Right = unchecked((int)0xFFDA80DA);
+        var normals = Picture.FromRgba(Side, Side, Texels(Side, Side, (x, _) => (x & 1) == 0 ? Left : Right), PictureSampling.Smooth, PictureUse.Normal);
+        check(normals.Levels[1].AsSpan(0, 3) is [>= 126 and <= 129, >= 126 and <= 129, >= 254], $"normals stay whole ones: {string.Join(" ", normals.Levels[1][..3])}");
+
+        // Sides that are no power of two and no whole number of the pieces that the work is shared out in.
+        const int Width = 132, Height = 76;
+        var picture = Picture.FromRgba(Width, Height, Texels(Width, Height, (x, y) => (x * 73856093 ^ y * 19349663) | Black));
+        var blocks = PictureLevelsMade.Blocks(TextureFormat.Bc7, picture.Levels, Width, Height);
+        for (var level = 0; level < blocks.Length; level++)
+        {
+            var (across, down) = (Math.Max(Width >> level, 1), Math.Max(Height >> level, 1));
+            var whole = new byte[ImportedModel.CompressedSize(TextureFormat.Bc7, across, down)];
+            ImportedModel.Compress<byte>(TextureFormat.Bc7, picture.Levels[level], across, down, whole);
+            check(whole.AsSpan().SequenceEqual(blocks[level]), $"level {level} is the same made in pieces");
+        }
+    }
+
     public static void Pictures(Action<bool, string> check)
     {
         var folder = FolderOf("pictures");
@@ -151,7 +186,7 @@ static class KeptOnDisk
             using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
             {
                 hash.AppendData(files.ReadBytes("res://picture.png"));
-                hash.AppendData("Colour 1"u8);
+                hash.AppendData("Colour 2"u8);
                 var key = Convert.ToHexString(hash.GetHashAndReset());
                 check(Directory.GetFiles(cache, "*", SearchOption.AllDirectories).Any(file => Path.GetFileName(file).StartsWith(key, StringComparison.OrdinalIgnoreCase)),
                       $"under the name earlier runs kept it by: {key} among {string.Join(", ", Directory.GetFiles(cache).Select(Path.GetFileName))}");

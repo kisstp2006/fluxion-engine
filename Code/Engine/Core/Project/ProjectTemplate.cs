@@ -94,8 +94,7 @@ public static class ProjectTemplate
         // Resolve paths from Directory.Build.props, independently of the build's working directory.
         var engine = Path.GetRelativePath(folder, catalog.EngineFolder).Replace('\\', '/');
         if (!Path.IsPathRooted(engine)) engine = "$(MSBuildThisFileDirectory)" + engine;
-        var projects = catalog.SolutionProjects(enabled).Select(path =>
-            new XElement("Project", new XAttribute("Path", Path.GetRelativePath(folder, path).Replace('\\', '/'))));
+        var projects = catalog.SolutionProjects(enabled).Select(path => IdeFiles.LineOf(folder, path));
         var tokens = new Dictionary<string, string>
         {
             ["Namespace"] = name,

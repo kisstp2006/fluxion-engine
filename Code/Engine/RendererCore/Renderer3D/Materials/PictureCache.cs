@@ -12,7 +12,7 @@ namespace Fluxion.Renderer3D;
 internal static class PictureCache
 {
     /// <summary>Raised when the same file would be made another picture: by another compressor, or other smaller levels.</summary>
-    private const int Version = 1;
+    private const int Version = 2;
     /// <summary>More levels than a picture can have: what says so is no picture of ours.</summary>
     private const int MostLevels = 32;
 

@@ -15,6 +15,9 @@ public sealed partial class ResourceManager
     {
         public readonly string Path = path;
         public readonly ReloadOutcome Outcome = outcome;
+        public readonly List<ReloadWork> Work = [];
+        /// <summary>Something is held of it, whether that can be made again or not.</summary>
+        public bool IsHeld;
         public int Left;
         public bool WasTaken;
         /// <summary>Why something of it could not be made again, as it was last said: many are made of one file.</summary>
@@ -58,6 +61,15 @@ public sealed partial class ResourceManager
     /// <see cref="Update"/> ends. One that could not be read again is not among them.</summary>
     public event Action<IReadOnlyCollection<string>>? Reloaded;
 
+    /// <summary>Whether something is held that is made of the file at <paramref name="path"/> or of a part of it, and that <see cref="Reload"/> would make again
+    /// or tell of. With the path of an <c>.import</c> file that of the file it belongs to is asked for.</summary>
+    public bool Holds(string path)
+    {
+        var file = KeyOf(path);
+        if (file.EndsWith(ImportFile.Extension, StringComparison.OrdinalIgnoreCase)) file = file[..^ImportFile.Extension.Length];
+        return Array.Exists(_stores, store => store?.HoldsSomeOf(file) == true) || _reloaders.Exists(reloader => reloader.Files.Contains(file, StringComparer.Ordinal));
+    }
+
     public void AddReloader(IReloader reloader)
     {
         ArgumentNullException.ThrowIfNull(reloader);
@@ -92,7 +104,7 @@ public sealed partial class ResourceManager
         FollowMadeOf(files);
         foreach (var file in files) _files.ForgetInside(file);
         var outcome = new ReloadOutcome();
-        foreach (var file in files) ReloadFile(file, outcome);
+        ReloadFiles(files, outcome);
         if (presets.Count > 0) FollowPresets(presets, files, outcome);
         return outcome;
     }
@@ -106,18 +118,23 @@ public sealed partial class ResourceManager
         foreach (var store in _stores) store?.AddMadeOf(changed, files);
     }
 
-    private void ReloadFile(string path, ReloadOutcome outcome)
+    /// <summary>Has all that is made of these files made again. What is held is gone through once, however many they are.</summary>
+    private void ReloadFiles(IReadOnlyCollection<string> paths, ReloadOutcome outcome)
     {
-        var file = new ChangedFile(path, outcome);
-        var work = new List<ReloadWork>();
-        foreach (var store in _stores) store?.AddReloads(this, path, work);
+        var files = new Dictionary<string, ChangedFile>(paths.Count, StringComparer.Ordinal);
+        foreach (var path in paths) files[path] = new(path, outcome);
+        foreach (var store in _stores) store?.AddReloads(this, files);
         foreach (var reloader in _reloaders)
-            if (reloader.Reload(path) is { } more) work.Add(more);
-        if (work.Count > 0) outcome.Await();
-        else if (Array.Exists(_stores, store => store?.HasSomeOf(path) == true)) outcome.WasKept(path);
-        file.Left = work.Count;
-        _reloading += work.Count;
-        foreach (var piece in work) BackgroundWork.Run(new Reloading(this, piece, file).Read);
+            foreach (var path in reloader.Files.Where(files.ContainsKey).Distinct().ToArray())
+                if (reloader.Reload(path) is { } work) files[path].Work.Add(work);
+        foreach (var file in files.Values)
+        {
+            if (file.Work.Count > 0) outcome.Await();
+            else if (file.IsHeld) outcome.WasKept(file.Path);
+            file.Left = file.Work.Count;
+            _reloading += file.Work.Count;
+            foreach (var work in file.Work) BackgroundWork.Run(new Reloading(this, work, file).Read);
+        }
     }
 
     /// <summary>Looks behind the game through how each file held is brought in, for those that go on from one of
@@ -153,7 +170,7 @@ public sealed partial class ResourceManager
     {
         while (_followers.TryDequeue(out var followers))
         {
-            foreach (var path in followers.Files) ReloadFile(path, followers.Outcome);
+            ReloadFiles(followers.Files, followers.Outcome);
             followers.Outcome.Arrived();
             _reloading--;
         }
@@ -202,14 +219,14 @@ public sealed partial class ResourceManager
 
     private abstract partial class Store
     {
-        /// <summary>The work that makes again what this has of the file at <paramref name="path"/>.</summary>
-        internal abstract void AddReloads(ResourceManager owner, string path, List<ReloadWork> work);
+        /// <summary>Adds to each file the work that makes again what this has of it.</summary>
+        internal abstract void AddReloads(ResourceManager owner, Dictionary<string, ChangedFile> files);
 
         /// <summary>The files this has something of that could be read again.</summary>
         internal abstract void AddFiles(HashSet<string> files);
 
-        /// <summary>Whether this has something of the file at <paramref name="path"/>, whether it could be read again or not.</summary>
-        internal abstract bool HasSomeOf(string path);
+        /// <summary>Whether this has something of a file.</summary>
+        internal abstract bool HoldsSomeOf(string file);
 
         /// <summary>The files this has something of that is made of one of <paramref name="changed"/> as well.</summary>
         internal abstract void AddMadeOf(HashSet<string> changed, HashSet<string> files);
@@ -217,21 +234,24 @@ public sealed partial class ResourceManager
 
     private sealed partial class Store<T>
     {
-        internal override void AddReloads(ResourceManager owner, string path, List<ReloadWork> work)
+        internal override void AddReloads(ResourceManager owner, Dictionary<string, ChangedFile> files)
         {
+            var named = files.GetAlternateLookup<ReadOnlySpan<char>>();
             for (var slot = 0; slot < _used; slot++)
             {
                 ref var entry = ref _entries[slot];
-                if (entry.State == ResourceState.None || !IsOf(entry.Path, path, out var part) || !Loader.Reloads(part)) continue;
-                Loader.Reloading(path);
-                work.Add(new ReloadedResource<T>(owner, this, HandleAt(slot), ++entry.Reloads, entry.Path));
+                if (entry.State == ResourceState.None || !named.TryGetValue(FileIn(entry.Path, out var part), out var file)) continue;
+                file.IsHeld = true;
+                if (!Loader.Reloads(part)) continue;
+                Loader.Reloading(file.Path);
+                file.Work.Add(new ReloadedResource<T>(owner, this, HandleAt(slot), ++entry.Reloads, entry.Path));
             }
         }
 
-        internal override bool HasSomeOf(string path)
+        internal override bool HoldsSomeOf(string file)
         {
             for (var slot = 0; slot < _used; slot++)
-                if (_entries[slot].State != ResourceState.None && IsOf(_entries[slot].Path, path, out _)) return true;
+                if (_entries[slot] is { State: not ResourceState.None, Path: var key } && key.StartsWith(file, StringComparison.Ordinal) && (key.Length == file.Length || key[file.Length] == AssetDatabase.PartSeparator)) return true;
             return false;
         }
 
@@ -250,18 +270,16 @@ public sealed partial class ResourceManager
 
         private void AddFile(string key, HashSet<string> files)
         {
-            var split = key.IndexOf(AssetDatabase.PartSeparator);
-            if (Loader.Reloads(split < 0 ? "" : key[(split + 1)..])) files.Add(split < 0 ? key : key[..split]);
+            var file = FileIn(key, out var part);
+            if (Loader.Reloads(part)) files.Add(file.ToString());
         }
 
-        /// <summary>Whether <paramref name="key"/> is the file or a part of it, and which.</summary>
-        private static bool IsOf(string key, string file, out string part)
+        /// <summary>The file that <paramref name="key"/> names, and which part of it: nothing for all of it.</summary>
+        private static ReadOnlySpan<char> FileIn(string key, out string part)
         {
-            part = "";
-            if (!key.StartsWith(file, StringComparison.Ordinal)) return false;
-            if (key.Length == file.Length) return true;
-            part = key[(file.Length + 1)..];
-            return key[file.Length] == AssetDatabase.PartSeparator;
+            var split = key.IndexOf(AssetDatabase.PartSeparator);
+            part = split < 0 ? "" : key[(split + 1)..];
+            return split < 0 ? key : key.AsSpan(0, split);
         }
     }
 

@@ -22,7 +22,8 @@ public abstract class ReloadWork
 /// <see cref="ResourceManager.AddReloader"/>. All of it is called on the game's thread.</summary>
 public interface IReloader
 {
-    /// <summary>The files it holds something of now, as <c>res://</c> paths; one may be there more than once.</summary>
+    /// <summary>The files it holds something of now, or looked for in vain, as <c>res://</c> paths; one may be there more than once. Of no others is it asked to
+    /// read anything again.</summary>
     IEnumerable<string> Files { get; }
 
     /// <summary>The work that makes again what it holds of the file at <paramref name="path"/>; null where it holds nothing.</summary>

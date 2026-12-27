@@ -224,7 +224,7 @@ public static class MaterialX
         {
             return default;
         }
-        var made = Picture.FromRgba(decoded.Width, decoded.Height, decoded.Pixels, PictureSampling.Smooth, linear: use != PictureUse.Colour);
+        var made = Picture.FromRgba(decoded.Width, decoded.Height, decoded.Pixels, PictureSampling.Smooth, use);
         // The same file read as numbers is another picture than the one read as a colour.
         var name = use == PictureUse.Colour ? file : $"{file}{NameMark}{use}";
         return resources.Add(name, new Picture(made.Width, made.Height, made.Format, made.Kept) { Name = file, Source = bytes });

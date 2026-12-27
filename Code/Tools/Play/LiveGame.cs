@@ -30,6 +30,7 @@ public sealed class LiveGame : IDisposable
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveAnswer>> _asked = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveWay>> _sought = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveCode>> _given = new();
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveFiles>> _reread = new();
     private readonly ConcurrentDictionary<string, Action<JsonElement>> _handlers = new(StringComparer.Ordinal);
     private int _lastAsked;
 
@@ -110,6 +111,7 @@ public sealed class LiveGame : IDisposable
 
     private static readonly LiveWay Nowhere = new(0, []);
     private static readonly LiveCode Untaken = new(false, 0, 0, 0, [], IsGone: true);
+    private static readonly LiveFiles Unread = new(0, [], [], [], [], [], IsGone: true);
 
     /// <summary>Has the game go on in newer code of its own projects, before its next frame: its scripts, systems and components keep their values. To be
     /// asked of one that can <c>code</c>, and again only once this was answered.</summary>
@@ -122,6 +124,22 @@ public sealed class LiveGame : IDisposable
         foreach (var file in assemblies) json.WriteStringValue(file);
         json.WriteEndArray();
     }, Untaken);
+
+    /// <summary>Has the game make again what it holds of files that are others by now, or came, or were moved: to be asked of one that can <c>files</c>.</summary>
+    /// <param name="files">Each by its <c>res://</c> path, with its id, <c>uid://…</c>; null for one that has none.</param>
+    /// <returns>Once all that was made of them is shown.</returns>
+    public Task<LiveFiles> ReadAgainAsync(IReadOnlyCollection<(string Path, string? Id)> files) => Ask(_reread, LiveWire.Files, json =>
+    {
+        json.WriteStartArray("files");
+        foreach (var (path, id) in files)
+        {
+            json.WriteStartObject();
+            json.WriteString("path", path);
+            if (id is not null) json.WriteString("id", id);
+            json.WriteEndObject();
+        }
+        json.WriteEndArray();
+    }, Unread);
 
     /// <summary>Has all that these things have be told by <see cref="ThingCame"/>, now and each time that something of it is another.</summary>
     /// <param name="own">Also what their scripts hold that no scene has.</param>
@@ -240,6 +258,10 @@ public sealed class LiveGame : IDisposable
                 if (_given.TryRemove(message.WholeOf("n"), out var given))
                     given.TrySetResult(new(message.IsSet("newer"), message.NumberOf("seconds"), message.WholeOf("objects"), message.WholeOf("components"), [.. TextsOf(message, "lost")], message.TextOf("wrong")));
                 return;
+            case LiveWire.Reread:
+                if (_reread.TryRemove(message.WholeOf("n"), out var reread))
+                    reread.TrySetResult(new(message.NumberOf("seconds"), [.. TextsOf(message, "read")], [.. TextsOf(message, "kept")], [.. TextsOf(message, "wrong")], [.. TextsOf(message, "loaded")], [.. TextsOf(message, "placed")]));
+                return;
             case LiveWire.Way:
                 if (_sought.TryRemove(message.WholeOf("n"), out var sought)) sought.TrySetResult(new(message.WholeOf("world"), RowsOf(message)));
                 return;
@@ -288,6 +310,7 @@ public sealed class LiveGame : IDisposable
         Refuse(_asked, Gone);
         Refuse(_sought, Nowhere);
         Refuse(_given, Untaken);
+        Refuse(_reread, Unread);
         Tell(Changed);
     }
 

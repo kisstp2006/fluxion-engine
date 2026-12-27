@@ -19,7 +19,8 @@ internal static class Program
                      ("the ends of it", StateTests.Ends), ("plugins' own words", StateTests.PluginsWords),
                      ("lists", TreeTests.Lists), ("windows of long lists", TreeTests.Windows), ("looking for things", TreeTests.Search), ("where a thing hangs", TreeTests.Ways),
                      ("fields told", FieldTests.Told), ("fields changed", FieldTests.Changed), ("parts and scripts", FieldTests.PartsAndScripts), ("what is refused", FieldTests.Refused),
-                     ("private fields", FieldTests.Own), ("what it costs", CostTests.Run),
+                     ("private fields", FieldTests.Own), ("files read again", FileTests.ReadAgain), ("files that are scenes", FileTests.Scenes), ("files not saved yet", FileTests.LaidOver),
+                     ("what it costs", CostTests.Run),
                  ])
         {
             test();

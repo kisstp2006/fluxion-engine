@@ -51,12 +51,19 @@ internal sealed class Watched : IDisposable
         for (var watch = Stopwatch.StartNew(); watch.Elapsed.TotalSeconds < seconds; Thread.Sleep(1)) Application.RunFrame();
     }
 
-    public LiveAnswer Set(ulong id, string path, string? json)
+    public LiveAnswer Set(ulong id, string path, string? json) => Answer(Live.SetAsync(id, path, json));
+
+    /// <summary>Says that these files are others by now.</summary>
+    public LiveFiles ReadAgain(params (string Path, string? Id)[] files) => Answer(Live.ReadAgainAsync(files));
+
+    private T Answer<T>(Task<T> answer)
     {
-        var answer = Live.SetAsync(id, path, json);
         for (var watch = Stopwatch.StartNew(); !answer.IsCompleted && watch.Elapsed < Patience; Thread.Sleep(1)) Application.RunFrame();
         return answer.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
     }
+
+    /// <summary>Writes a file of the project.</summary>
+    public void Write(string path, string text) => File.WriteAllText(Path.Combine(_folder, path), text);
 
     /// <summary>Ends the game's end of the talk.</summary>
     public void Leave() => _host.Dispose();

@@ -152,7 +152,9 @@ The wizard makes a game from a window: pick a starter, a folder and the engine's
 from the terminal, `new --list` naming the starters and modules. Both make the game's folder: its project file,
 main scene, solution, and Game and Plugins projects built against this engine. A starter is a scene
 with short scripts on the things in it, whose values and connections are changed in the editor. `run` builds and
-runs it, reloading its C# as it changes. `export` makes a copy that runs on another computer: the program with .NET,
+runs it, reloading its C# as it changes and reading pictures, sounds and every other asset again as they are saved.
+The engine and its libraries are built optimised even where the game is built to be debugged, so a game runs as fast
+while it is made; `-p:FluxionEngineConfiguration=Debug` builds them to be stepped through too. `export` makes a copy that runs on another computer: the program with .NET,
 compiled ahead where this computer has the package for it, the scenes and assets, what a first start would wait for
 (shaders, pictures and meshes made ahead), and the licences, in a folder of its own.
 

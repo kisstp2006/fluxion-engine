@@ -504,6 +504,7 @@ run.Run("shader-names", TestRun.NoDevice, "the shaders a start compiles together
 run.Run("kept-on-disk", TestRun.NoDevice, "pictures compressed once, meshes cut once and their fields made once, kept on disk", () =>
 {
     KeptOnDisk.Pictures(Check);
+    KeptOnDisk.LevelsMade(Check);
     KeptOnDisk.Meshes(Check);
     KeptOnDisk.Fields(Check);
 });

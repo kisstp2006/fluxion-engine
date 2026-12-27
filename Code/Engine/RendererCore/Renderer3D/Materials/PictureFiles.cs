@@ -4,7 +4,6 @@ using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
-using Fluxion.Core.Threading;
 using Fluxion.Image;
 using Fluxion.Import;
 using Fluxion.Rhi;
@@ -135,7 +134,7 @@ public sealed class PictureFiles
         ArgumentNullException.ThrowIfNull(bytes);
         if (IsLight(name, bytes, use)) return OfLight(bytes, name, sampling, limits);
         var decoded = PictureFormats.Decode(name, bytes);
-        var plain = Picture.FromRgba(decoded.Width, decoded.Height, decoded.Pixels, sampling, linear: use != PictureUse.Colour).AtMost(limits.MaxSize);
+        var plain = Picture.FromRgba(decoded.Width, decoded.Height, decoded.Pixels, sampling, use).AtMost(limits.MaxSize);
         var (width, height) = (plain.Width, plain.Height);
         if (limits.Uncompressed || ((width | height) & (BlockSide - 1)) != 0 || Math.Min(width, height) < SmallestCompressed)
             return new Picture(width, height, plain.Format, plain.Kept) { Name = name, Sampling = sampling };
@@ -145,14 +144,7 @@ public sealed class PictureFiles
             PictureUse.Normal => (TextureFormat.Bc5, Format.Bc5RgUnorm),
             _ => (TextureFormat.Bc7, Format.Bc7RgbaUnorm),
         };
-        var levels = new byte[plain.Levels.Length][];
-        Parallel.For(0, levels.Length, BackgroundWork.SharedAlike, level =>
-        {
-            var (across, down) = (Math.Max(width >> level, 1), Math.Max(height >> level, 1));
-            levels[level] = new byte[ImportedModel.CompressedSize(blocks, across, down)];
-            ImportedModel.Compress<byte>(blocks, plain.Levels[level], across, down, levels[level]);
-        });
-        return new Picture(width, height, format, levels) { Name = name, Sampling = sampling, Source = bytes };
+        return new Picture(width, height, format, PictureLevelsMade.Blocks(blocks, plain.Levels, width, height)) { Name = name, Sampling = sampling, Source = bytes };
     }
 }
 

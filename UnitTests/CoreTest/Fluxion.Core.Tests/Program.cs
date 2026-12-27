@@ -405,6 +405,8 @@ internal static partial class Program
         FilesLaidOver();
         ResourcesReadAgain();
         MadeOfOthers();
+        ManyReadAgain();
+        AssetsFollowed();
         ReadOnceForAll();
         PluginsRegistered();
         PluginsStarted();

@@ -68,6 +68,15 @@ public sealed partial class SceneKept
     /// <summary>The file an entity is an instance of, with those that one is made around; null for none.</summary>
     public InstanceFile? FileOf(EntityId entity) => _instanceRoots.TryGetValue(entity, out var file) && World.Entities.IsAlive(entity) ? file : null;
 
+    /// <summary>The files that something in the world is an instance of, each as its <see cref="InstanceFile.Path"/>.</summary>
+    public HashSet<string> InstancedFiles()
+    {
+        var files = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (root, outermost) in _instanceRoots)
+            for (var file = World.Entities.IsAlive(root) ? outermost : null; file is not null && files.Add(file.Path); file = file.Inner) ;
+        return files;
+    }
+
     /// <summary>All that are instances of a file, those inside others too, and of files that are made around that one: with what that file
     /// is to each.</summary>
     /// <param name="path">As <see cref="InstanceFile.Path"/>.</param>

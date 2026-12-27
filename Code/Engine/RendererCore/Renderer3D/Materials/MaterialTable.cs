@@ -817,8 +817,8 @@ internal sealed class MaterialTable : IDisposable
     {
         // A picture that could not be read, or holds fewer texels than it says, is a white one.
         if (texels is null || texels.Length < width * height * TexelBytes) (texels, width, height) = ([255, 255, 255, 255], 1, 1);
-        var levels = new List<byte[]> { Picture.Shrunk(texels, width, height, layerSide, layerSide) };
-        for (var side = layerSide / 2; side >= 1; side /= 2) levels.Add(Picture.Shrunk(levels[^1], side * 2, side * 2, side, side));
+        var levels = new List<byte[]> { PictureLevelsMade.Shrunk(texels, width, height, layerSide, layerSide, PictureUse.Colour) };
+        for (var side = layerSide / 2; side >= 1; side /= 2) levels.Add(PictureLevelsMade.Shrunk(levels[^1], side * 2, side * 2, side, side, PictureUse.Colour));
         return [.. levels];
     }
 

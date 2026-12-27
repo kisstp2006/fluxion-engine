@@ -70,6 +70,10 @@ public static class IdeFiles
         done.Add($"{Path.GetFileName(solution)} lists {string.Join(", ", missing.Select(Path.GetFileNameWithoutExtension))} too.");
     }
 
+    /// <summary>What a solution says of a project of the engine: it is built optimised whatever the game is built as, as Fluxion.props has a game take it.</summary>
+    internal static string LineOf(string folder, string project) =>
+        $"<Project Path=\"{SecurityElement.Escape(Path.GetRelativePath(folder, project).Replace('\\', '/'))}\"><BuildType Project=\"Release\" /></Project>";
+
     /// <summary>A solution with every engine project that the game is built with; null where it lists them.</summary>
     internal static FileChange? WithProjects(string folder, string solution, ProjectCatalog catalog, IReadOnlyList<ProjectModule> modules) => WithProjects(folder, solution, catalog, modules, out _);
 
@@ -79,7 +83,7 @@ public static class IdeFiles
         var listed = file.Root.Descendants("Project").Attributes("Path").Select(path => Path.GetFullPath(path.Value.Replace('\\', '/'), folder)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         missing = [.. catalog.SolutionProjects(modules, listed).Where(project => !listed.Contains(project))];
         if (missing.Length == 0) return null;
-        var lines = missing.Select(project => $"<Project Path=\"{SecurityElement.Escape(Path.GetRelativePath(folder, project).Replace('\\', '/'))}\" />");
+        var lines = missing.Select(project => LineOf(folder, project));
         var within = file.Root.Elements("Folder").FirstOrDefault(each => (string?)each.Attribute("Name") == EngineFolderName);
         return new(solution, file.Bytes, within is not null ? file.With(within, lines)
             : file.With(file.Root, [$"<Folder Name=\"{EngineFolderName}\">", .. lines.Select(line => XmlFileText.Indent + line), "</Folder>"]));

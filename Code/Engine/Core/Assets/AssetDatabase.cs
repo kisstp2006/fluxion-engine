@@ -148,6 +148,28 @@ public sealed class AssetDatabase
         static string Plain(string path) => WithoutScheme(path).Replace(Path.DirectorySeparatorChar, Separator).Trim(Separator);
     }
 
+    /// <summary>Follows files that came, or were moved or renamed, as another that watches the project found them: each with its id and its path from the
+    /// project's root. Of two files with one id the one that had it keeps it for as long as it is there.</summary>
+    public void Follow(IReadOnlyList<(AssetId Id, string Path)> files)
+    {
+        lock (_guard)
+        {
+            _meanwhile?.Add(() => Follow(files));
+            if (!IsFilled) return;
+            foreach (var (id, path) in files)
+            {
+                if (_pathById.TryGetValue(id, out var before))
+                {
+                    if (before == path || File.Exists(Path.Combine(ProjectRoot, before))) continue;
+                    _pathById.Remove(id);
+                    _idByPath.Remove(before);
+                }
+                if (_idByPath.Remove(path, out var other)) _pathById.Remove(other);
+                Remember(id, path);
+            }
+        }
+    }
+
     /// <summary>Reads the <c>.uid</c> file of one asset that came, unless its id is another's.</summary>
     internal void TryAdd(string relative)
     {

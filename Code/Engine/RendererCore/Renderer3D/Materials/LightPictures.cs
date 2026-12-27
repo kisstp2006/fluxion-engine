@@ -19,34 +19,25 @@ internal static class LightPictures
     {
         var (width, height, texels) = (light.Width, light.Height, light.Pixels);
         while (maxSize > 0 && Math.Max(width, height) > maxSize) Halve(ref texels, ref width, ref height);
-        var levels = new List<(float[] Texels, int Width, int Height)> { (texels, width, height) };
+        var levels = new List<float[]> { texels };
         var (levelWidth, levelHeight) = (width, height);
         while (levelWidth > 1 || levelHeight > 1)
         {
             Halve(ref texels, ref levelWidth, ref levelHeight);
-            levels.Add((texels, levelWidth, levelHeight));
+            levels.Add(texels);
         }
-        var kept = new byte[levels.Count][];
-        Parallel.For(0, kept.Length, BackgroundWork.SharedAlike, level =>
+        if (!isCompressed) return (width, height, Format.Rgba16Float, [.. levels.Select(HalfFloats)]);
+        Parallel.ForEach(levels, BackgroundWork.SharedAlike, level =>
         {
-            var (from, across, down) = levels[level];
-            kept[level] = isCompressed ? Blocks(from, across, down) : HalfFloats(from);
+            foreach (ref var light in level.AsSpan()) light = Kept(light);
         });
-        return (width, height, isCompressed ? Format.Bc6hRgbUfloat : Format.Rgba16Float, kept);
+        return (width, height, Format.Bc6hRgbUfloat, PictureLevelsMade.Blocks(TextureFormat.Bc6h, levels, width, height));
     }
 
     /// <summary>How bright a texel is at most: half floats end there.</summary>
     private const float Brightest = 65504;
 
     private static float Kept(float light) => light > 0 ? MathF.Min(light, Brightest) : 0;
-
-    private static byte[] Blocks(float[] texels, int width, int height)
-    {
-        var limited = Array.ConvertAll(texels, Kept);
-        var blocks = new byte[ImportedModel.CompressedSize(TextureFormat.Bc6h, width, height)];
-        ImportedModel.Compress<float>(TextureFormat.Bc6h, limited, width, height, blocks);
-        return blocks;
-    }
 
     private static byte[] HalfFloats(float[] texels) => MemoryMarshal.AsBytes(Array.ConvertAll(texels, light => (Half)Kept(light)).AsSpan()).ToArray();
 

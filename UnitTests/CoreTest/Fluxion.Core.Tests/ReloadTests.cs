@@ -119,6 +119,48 @@ internal static partial class Program
         Check(both.Text == "due" && told.Count == 0, "no longer made of it, it is left alone");
     }
 
+    /// <summary>Thousands of files change at once, as where another branch is checked out, and the game goes through what it holds once.</summary>
+    private static void ManyReadAgain()
+    {
+        const int Held = 4000, Others = 16000;
+        using var files = ProjectOf("many", [.. Enumerable.Range(0, Held).Select(each => ($"level{each}.level", "old"))]);
+        using var resources = new ResourceManager(files);
+        var loader = new HeldLoader();
+        resources.AddLoader(loader);
+        var held = Enumerable.Range(0, Held).Select(each => resources.Load<Counted>($"res://level{each}.level")).ToArray();
+        for (var each = 0; each < Held; each++) files.WriteText($"res://level{each}.level", "new");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var outcome = resources.Reload([.. Enumerable.Range(0, Held).Select(each => $"res://level{each}.level"), .. Enumerable.Range(0, Others).Select(each => $"res://other{each}.level")]);
+        var asked = watch.Elapsed;
+        resources.FinishAll();
+        Console.WriteLine($"{Held + Others} files that changed at once, {Held} of them held: asked for in {asked.TotalMilliseconds:F1} ms, read in {watch.Elapsed.TotalMilliseconds:F0} ms");
+        Check(outcome.IsDone && outcome.Read.Count == Held && held.All(each => resources.Get(each)!.Text == "new"), "all that is held is read again, however many files changed");
+        Check(asked.TotalMilliseconds < 100, $"and looked for in one go: {asked.TotalMilliseconds:F1} ms");
+    }
+
+    /// <summary>What another found out about files that came and were moved is taken without looking at all of them.</summary>
+    private static void AssetsFollowed()
+    {
+        using var files = ProjectOf("followed", ("art/one.txt", "one"), ("art/two.txt", "two"));
+        var assets = files.Assets;
+        var (one, two) = (assets.EnsureId("res://art/one.txt"), assets.EnsureId("res://art/two.txt"));
+        string Whole(string path) => Path.Combine(files.ProjectRoot, path);
+        Directory.CreateDirectory(Whole("old"));
+        File.Move(Whole("art/one.txt"), Whole("old/one.txt"));
+        File.WriteAllText(Whole("art/three.txt"), "three");
+        var three = new AssetId(Fluxion.Id.Uuid.Random());
+        assets.Follow([(one, "old/one.txt"), (three, "art/three.txt")]);
+        Check(assets.PathOf(one) == "res://old/one.txt" && files.ReadText(three.ToString()) == "three", "one that was moved is found where it is, and one that came by its id");
+        File.Copy(Whole("art/two.txt"), Whole("art/copy.txt"));
+        assets.Follow([(two, "art/copy.txt")]);
+        Check(assets.PathOf(two) == "res://art/two.txt", "a copy with the same id does not take its place");
+        File.Delete(Whole("art/two.txt"));
+        File.Move(Whole("art/copy.txt"), Whole("art/two.txt"));
+        var other = new AssetId(Fluxion.Id.Uuid.Random());
+        assets.Follow([(other, "art/two.txt")]);
+        Check(assets.PathOf(other) == "res://art/two.txt" && assets.PathOf(two) is null, "another file of the same name is another asset");
+    }
+
     /// <summary>What many read at once is read once, for as long as one of them has it, and tried again where it could not be.</summary>
     private static void ReadOnceForAll()
     {
@@ -178,6 +220,7 @@ internal static partial class Program
         var made = resources.Add("res://one.level#made", new Counted("made", 0));
         string TextOf(Handle<Counted> handle) => resources.Get(handle)!.Text;
 
+        Check(resources.Holds("res://one.level") && resources.Holds("res://two.level.import") && !resources.Holds("res://one.lev") && !resources.Holds("res://base.preset"), "it knows of which files it holds something");
         files.WriteText("res://one.level", "uno");
         loader.MayDecode.Reset();
         var outcome = resources.Reload(["res://one.level", "res://nobody.level"]);

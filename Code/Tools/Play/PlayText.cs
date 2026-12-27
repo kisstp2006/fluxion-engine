@@ -17,6 +17,10 @@ internal static partial class PlayText
     [GeneratedRegex(@"^\s+at .* in (?<file>.+):line (?<line>\d+)\s*$", RegexOptions.Multiline)]
     private static partial Regex ThrownAt();
 
+    /// <summary><c>res://shaders/glow.fxs:12:5: …</c>, and a file without a line, whose name may have spaces in it.</summary>
+    [GeneratedRegex(@"res://(?<file>[^:*?""<>|\r\n]+?\.\w+)(?::(?<line>\d+)(?::(?<column>\d+))?)?(?![\w/]|[.:]\w)")]
+    private static partial Regex FileNamed();
+
     /// <summary>An error or a warning of a build; null for anything else it says.</summary>
     public static PlayLine? OfBuild(string line)
     {
@@ -48,7 +52,8 @@ internal static partial class PlayText
     private static PlayThing? ThingOf(JsonElement said) => !said.TryGetProperty("about", out var about) ? null
         : new(about.ThingOf("id"), about.WholeOf("world"), Guid.TryParse(about.TextOf("uuid"), out var uuid) ? uuid : null, about.TextOf("name") ?? "");
 
-    /// <summary>The first place in the project's code an exception went through, or else the first place at all.</summary>
+    /// <summary>The first place in the project's code an exception went through, or else the first place at all; where none did, the first file of the
+    /// project that is named.</summary>
     public static PlayPlace? PlaceIn(string text, string projectFolder)
     {
         PlayPlace? first = null;
@@ -58,6 +63,9 @@ internal static partial class PlayText
             if (place.File.StartsWith(projectFolder, StringComparison.OrdinalIgnoreCase)) return place;
             first ??= place;
         }
-        return first;
+        if (first is not null || FileNamed().Match(text) is not { Success: true } named) return first;
+        return new(Path.GetFullPath(Path.Combine(projectFolder, named.Groups["file"].Value)), Number(named.Groups["line"]), Number(named.Groups["column"]));
+
+        static int Number(Group group) => group.Success ? int.Parse(group.Value) : 0;
     }
 }
