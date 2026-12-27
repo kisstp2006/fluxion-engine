@@ -103,6 +103,16 @@ public sealed class UsedBesideAttribute(Type part) : FieldHintAttribute
     public Type Part { get; } = part;
 }
 
+/// <summary>A field that another part of the same thing fills in, as a simple shape does the mesh that draws it: it is not shown beside that part, as what is
+/// written there would not stay.
+/// <code>
+/// [UnusedBeside(typeof(PrimitiveMesh3D))] public Handle&lt;Mesh3D&gt; Mesh;
+/// </code></summary>
+public sealed class UnusedBesideAttribute(Type part) : FieldHintAttribute
+{
+    public Type Part { get; } = part;
+}
+
 /// <summary>On a whole number each bit of which is a layer: a tool shows it as the layers' names, as the project calls them
 /// (<see cref="Project.LayerNames"/>), each to be ticked.
 /// <code>

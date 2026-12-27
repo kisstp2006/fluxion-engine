@@ -20,7 +20,7 @@ public static class RenderLayers3D
 [Component(Name = "MeshInstance3D", SnakeCaseFields = true)]
 public struct MeshInstance3D
 {
-    public Handle<Mesh3D> Mesh;
+    [UnusedBeside(typeof(PrimitiveMesh3D))] public Handle<Mesh3D> Mesh;
     /// <summary>The render layers it is on: a camera draws it where its cull mask has one of them.</summary>
     [SavedAs("layers"), LayersOf(Core.Project.LayerKind.Render3D)] public uint RenderLayers = 1;
     public bool CastShadow = true;
