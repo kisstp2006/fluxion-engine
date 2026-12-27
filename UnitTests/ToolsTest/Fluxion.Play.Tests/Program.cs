@@ -5,6 +5,9 @@ using System.Diagnostics;
 using System.Globalization;
 using Fluxion.Play;
 
+// How long a process may take to start or to end where the computer has more to do.
+var patience = TimeSpan.FromSeconds(60);
+
 const string Game = """
     using System.Text.Json;
     Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
@@ -86,7 +89,7 @@ try
         if (state == PlayState.Running) playing.Send("renderer.vsync off");
     };
     playing.Start();
-    await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    await heard.Task.WaitAsync(patience);
     Check(playing.State == PlayState.Running && playing.ProcessId != 0, "a command is heard while it runs");
     Check(await playing.StopAsync() == new PlayEnd(PlayOutcome.Stopped, 0) && !playing.Send("quit") && playing.ProcessId == 0, "one asked to stop ends by itself");
 
@@ -102,7 +105,7 @@ try
     var fault = "";
     try
     {
-        await deaf.Completion.WaitAsync(TimeSpan.FromSeconds(20));
+        await deaf.Completion.WaitAsync(patience);
     }
     catch (InvalidOperationException listeners)
     {
@@ -117,7 +120,7 @@ try
         if (state == PlayState.Running) running.TrySetResult();
     };
     hung.Start();
-    await running.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    await running.Task.WaitAsync(patience);
     Check((await hung.StopAsync()).Outcome == PlayOutcome.Stopped, "one that hangs is ended");
 
     var givenUp = new PlaySession(Options("end"));

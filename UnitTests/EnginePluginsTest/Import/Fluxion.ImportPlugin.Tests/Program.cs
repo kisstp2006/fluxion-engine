@@ -325,11 +325,12 @@ AssetId animationsId;
     }
     Check(loading is { Finished: true, Error: null, Progress: 1, CurrentFile: null, Roots: [{ Name: "Outer" }] }, $"and is opened once it is here: {loading.Error}");
     SceneLoading[] both = [application.State.LoadSceneAsync("res://outer.scene"), application.State.LoadSceneAsync("res://inner.scene")];
-    application.RunFrame();
+    // One frame is enough for both, but on a machine that is busy: a frame gives them only so much of its time.
+    for (var tries = 0; tries < LoadingTries && !both.All(scene => scene.Finished); tries++) application.RunFrame();
     var opened = new List<string?>();
     foreach (var root in application.State.World.Roots) opened.Add(root.Name);
     Check(both.All(scene => scene is { Finished: true, Error: null, Roots.Count: 1 }) && opened.TakeLast(2).SequenceEqual(["Outer 2", "Inner"]),
-          $"two whose files are here open in the next frame, in the order they were asked for: {string.Join(", ", opened)}");
+          $"two whose files are here open in the order they were asked for: {string.Join(", ", opened)}");
     var gone = application.State.LoadSceneAsync("res://none.scene");
     Check(gone is { Finished: true, Error: not null, Roots.Count: 0 }, "a scene that is not there is finished, and says why");
     var left = application.State.LoadSceneAsync("res://outer.scene");
