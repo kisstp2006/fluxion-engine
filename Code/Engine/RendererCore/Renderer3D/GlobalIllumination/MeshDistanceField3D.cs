@@ -21,6 +21,13 @@ internal sealed class MeshDistanceField3D
     public const int VoxelsAcross = 48, UsualMostVoxels = 128, Margin = 2, MostVoxels = byte.MaxValue;
     /// <summary>The smallest voxel, in the mesh's units: finer only wastes memory on small things.</summary>
     public const float LeastVoxel = 0.02f;
+    /// <summary>The widest voxel that still keeps the light on its side of a usual wall, in metres of the world: a level or a house in one mesh,
+    /// whose voxels are wider, is worth a finer field (<see cref="FinerFor"/>).</summary>
+    private const float WallVoxel = 0.35f;
+    /// <summary>A finer field is made where its voxels are less than this much of those there are.</summary>
+    private const float WorthFiner = 0.75f;
+    /// <summary>The triangles of a box, which has no rooms the light could come into.</summary>
+    private const int BoxTriangles = 12;
     /// <summary>Voxels across a thin side of a mesh (a floor's, a wall's): its voxels are that much finer across it, so
     /// the half side every surface is thickened by keeps a broad thin slab (a ground under a floor) as thin as it is.</summary>
     private const float ThinVoxels = 4;
@@ -35,9 +42,10 @@ internal sealed class MeshDistanceField3D
     private const int PlaceBits = 24;
     public const int MostSurfaces = 1 << 32 - PlaceBits;
 
-    internal MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float deepest, Half[] distances, uint[] surfaces)
+    internal MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float cube, float finest, float deepest, Half[] distances, uint[] surfaces)
     {
-        (Width, Height, Depth, Corner, Voxel, Deepest, Distances, Surfaces) = (width, height, depth, corner, voxel, deepest, distances, surfaces);
+        (Width, Height, Depth, Corner, Voxel, Cube, Finest) = (width, height, depth, corner, voxel, cube, finest);
+        (Deepest, Distances, Surfaces) = (deepest, distances, surfaces);
     }
 
     public int Width { get; }
@@ -46,6 +54,9 @@ internal sealed class MeshDistanceField3D
     /// <summary>The middle of the first voxel, in the mesh's space, and a voxel's sides along x, y and z.</summary>
     public Vector3 Corner { get; }
     public Vector3 Voxel { get; }
+    /// <summary>The side its voxels have but across a thin side of the mesh, and the least that a field of the mesh can have.</summary>
+    public float Cube { get; }
+    public float Finest { get; }
     /// <summary>How far inside it its deepest voxel is, about half the thickness of its thickest part; nought for a mesh
     /// with no inside (a plane, or faces that show both sides), which is thickened where it is read.</summary>
     public float Deepest { get; }
@@ -61,7 +72,8 @@ internal sealed class MeshDistanceField3D
 
     /// <summary>The field of <paramref name="mesh"/>; which of its surfaces show both faces is in
     /// <paramref name="surfaceTwoSided"/>. Null for a mesh with no triangles.</summary>
-    public static MeshDistanceField3D? Make(Mesh3D mesh, bool[] surfaceTwoSided)
+    /// <param name="widest">The widest voxel it is to have, in the mesh's units, as far as it may have so many.</param>
+    public static MeshDistanceField3D? Make(Mesh3D mesh, bool[] surfaceTwoSided, float widest = float.PositiveInfinity)
     {
         var indices = mesh.Indices;
         var triangleCount = indices.Length / 3;
@@ -76,7 +88,9 @@ internal sealed class MeshDistanceField3D
         var detail = DetailOf(mesh);
         var most = (int)Math.Clamp(UsualMostVoxels * detail, LeastMostVoxels, MostVoxels);
         var cube = MathF.Max(largest / (VoxelsAcross * detail), LeastVoxel);
-        if (smallest < cube * ThinVoxels) cube = MathF.Max(largest / (most - 1 - 2 * Margin), LeastVoxel);
+        var finest = MathF.Max(largest / (most - 1 - 2 * Margin), LeastVoxel);
+        cube = smallest < cube * ThinVoxels ? finest : MathF.Max(MathF.Min(cube, widest), finest);
+        if (triangleCount <= BoxTriangles) finest = cube;
         var voxel = new Vector3(Side(size.X, cube), Side(size.Y, cube), Side(size.Z, cube));
         // The grid's voxels along each side, margin and all, kept under the most by larger voxels along it.
         while (Voxels(size.X, voxel.X) > most) voxel.X *= VoxelGrowth;
@@ -131,7 +145,19 @@ internal sealed class MeshDistanceField3D
             distances[at] = (Half)((inside ? -unsigned[at] : unsigned[at]) - least * 0.5f);
             if (inside) deepest = MathF.Max(deepest, unsigned[at] + least * 0.5f);
         }
-        return new MeshDistanceField3D(width, height, depth, corner, voxel, deepest, distances, surfaces);
+        return new MeshDistanceField3D(width, height, depth, corner, voxel, cube, finest, deepest, distances, surfaces);
+    }
+
+    /// <summary>The widest voxel of a field that keeps the light on its side of the walls where a unit of the mesh is <paramref name="metres"/>
+    /// long; null where this one does, or a finer one could do little more.</summary>
+    public float? FinerFor(float metres)
+    {
+        if (Cube * metres <= WallVoxel) return null;
+        // By whole steps of two, so that a field kept on the disk does for things of about the same size; never wider than a wall asks, but for a
+        // scale that is a step by all but its last digits.
+        const float LastDigits = 0.05f;
+        var widest = WallVoxel / MathF.Pow(2, MathF.Ceiling(MathF.Log2(metres) - LastDigits));
+        return MathF.Max(widest, Finest) < Cube * WorthFiner ? widest : null;
     }
 
     /// <summary>How fine <paramref name="mesh"/>'s field is made, within what a field can be.</summary>
@@ -161,7 +187,7 @@ internal sealed class MeshDistanceField3D
                     distances[at] = (Half)((float)Distances[from] - thickened);
                     surfaces[at] = Surfaces[from];
                 }
-        return new MeshDistanceField3D(width, height, depth, Corner, voxel, Deepest, distances, surfaces);
+        return new MeshDistanceField3D(width, height, depth, Corner, voxel, Cube * 2, Cube * 2, Deepest, distances, surfaces);
     }
 
     /// <summary>A voxel's side along a side of the mesh: the cube's, or finer across a thin side.</summary>

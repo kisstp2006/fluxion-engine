@@ -106,6 +106,9 @@ static class KeptOnDisk
             var finest = MeshDistanceField3D.Make(finer, oneSided)!;
             check(Math.Max(finest.Width, Math.Max(finest.Height, finest.Depth)) <= MeshDistanceField3D.MostVoxels, $"and never finer than the shaders read ({finest.Width} across)");
             foreach (var file in Directory.GetFiles(folder)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
+            var (small, large) = (expected.FinerFor(1), expected.FinerFor(100));
+            check(small is null && large is { } widest && MeshDistanceField3D.Make(Ball(true), oneSided, widest)! is var closer && closer.Cube < expected.Cube * 0.75f
+                  && closer.FinerFor(100) is null, $"a mesh drawn a hundred times as large is worth a finer field, and that no finer one: {expected.Cube}, {large}");
             var again = MeshFieldCache.FieldOf(Ball(true), oneSided)!;
             check(Alike(expected, again), "one cut short on disk is made again");
             var numbers = again.Surfaces.Select(word => word / (MeshDistanceField3D.PictureShift * MeshDistanceField3D.PictureShift)).Distinct().Order();

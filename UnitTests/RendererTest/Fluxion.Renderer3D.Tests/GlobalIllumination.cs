@@ -92,13 +92,15 @@ static class GlobalIllumination
         check(Limit.Below(MathF.Abs(usual / all - (float)Usual / Lamps), Tolerance), $"{graphics.Device.Backend} {path}: {Usual} of {Lamps} lamps bounced give {usual / all:P0} of the light");
     }
 
-    /// <summary>The closed room as a corner of a building forty metres long, all of it one mesh, under the sun: a voxel of its usual field is
-    /// thicker than its walls and light comes through; asked fine enough, the field keeps it out.</summary>
+    /// <summary>The closed room as a corner of a building of forty metres, and of one of a hundred, all of it one mesh, under the sun: the usual field
+    /// of the first keeps the light out, in centimetres as in metres; in the second a voxel is thicker than its walls, and it does when asked finer.</summary>
     private static void Building(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
     {
-        const float Length = 40, Post = 1, Detail = 4;
-        Span<float> leaked = stackalloc float[2];
-        for (var fine = 0; fine < leaked.Length; fine++)
+        const float Post = 1;
+        const float Centimetre = 0.01f;
+        ReadOnlySpan<(float Length, float Detail, float Unit)> buildings = [(40, 1, 1), (100, 1, 1), (100, Mesh3D.MostFieldDetail, 1), (40, 1, Centimetre)];
+        Span<float> leaked = stackalloc float[buildings.Length];
+        for (var each = 0; each < leaked.Length; each++)
         {
             using var stage = Lighting.Lit(graphics, files, path, out var environment);
             environment.Get<Environment3D>().Value.AmbientIntensity = SkyNits;
@@ -111,19 +113,21 @@ static class GlobalIllumination
                 (flat, Transform3D.At(0, -WallThickness / 2, 0)), (flat, Transform3D.At(0, RoomHeight + WallThickness / 2, 0)),
                 (side, Transform3D.At(-(RoomWidth + WallThickness) / 2, RoomHeight / 2, 0)), (side, Transform3D.At((RoomWidth + WallThickness) / 2, RoomHeight / 2, 0)),
                 (end, Transform3D.At(0, RoomHeight / 2, -(RoomDepth + WallThickness) / 2)), (end, Transform3D.At(0, RoomHeight / 2, (RoomDepth + WallThickness) / 2)),
-                (post, Transform3D.At(Length - (across + Post) / 2, Post / 2, 0)));
-            building.DistanceFieldDetail = fine == 1 ? Detail : 1;
-            stage.Place(stage.Mesh("building", building), Vector3.Zero);
+                (post, Transform3D.At(buildings[each].Length - (across + Post) / 2, Post / 2, 0)));
+            var unit = buildings[each].Unit;
+            if (unit != 1) building = Mesh3D.Joined((building, new Transform3D { Rotation = Quaternion.Identity, Scale = new Vector3(1 / unit) }));
+            building.DistanceFieldDetail = buildings[each].Detail;
+            stage.Place(stage.Mesh("building", building), Vector3.Zero, scale: new Vector3(unit));
             stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
             stage.Renderer.Output = Output3D.ScRgb;
             stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = DarkAndBright.Facing(new Vector3(0.3f, -0.8f, -0.4f)) }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
             Look(stage, new Vector3(0, 1.2f, 4), new Vector3(0, 1, -2));
-            Measure(stage, new Vector3(0, 1, -RoomDepth / 2), out var picture, folder, $"gi-building-{(fine == 1 ? "fine" : "usual")}");
-            leaked[fine] = Mean(stage, picture);
+            Measure(stage, new Vector3(0, 1, -RoomDepth / 2), out var picture, folder, $"gi-building-{each}");
+            leaked[each] = Mean(stage, picture);
         }
-        Console.WriteLine($"  {graphics.Device.Backend} {path}, a room in a building of one mesh: {leaked[0]:0.000} nits leak in with the usual field, {leaked[1]:0.000} with one {Detail} times as fine");
-        check(Limit.Below(leaked[1], LeakNits) && leaked[0] > leaked[1],
-            $"{graphics.Device.Backend} {path}, a room in a building of one mesh under the sun: {leaked[1]:0.000} nits leak in with a field {Detail} times as fine, {leaked[0]:0.000} with the usual");
+        Console.WriteLine($"  {graphics.Device.Backend} {path}, a room in a building of one mesh: {leaked[0]:0.000} nits leak in at {buildings[0].Length} m, {leaked[1]:0.000} at {buildings[1].Length} m, there {leaked[2]:0.000} with a field asked {buildings[2].Detail} times as fine; {leaked[3]:0.000} at {buildings[3].Length} m made in centimetres");
+        check(Limit.Below(leaked[0], LeakNits) && Limit.Below(leaked[2], LeakNits) && Limit.Below(leaked[3], LeakNits),
+            $"{graphics.Device.Backend} {path}, a room in a building of one mesh under the sun: {leaked[0]:0.000} nits leak in at {buildings[0].Length} m, {leaked[2]:0.000} at {buildings[2].Length} m with a field asked finer, {leaked[3]:0.000} at {buildings[3].Length} m made in centimetres");
     }
 
     /// <summary>Probes no surface reads are lit only to keep their light. Over a floor in the open, every probe of the

@@ -11,7 +11,7 @@ namespace Fluxion.Renderer3D;
 internal static class MeshFieldCache
 {
     /// <summary>Raised when a field is made or kept otherwise.</summary>
-    private const int Version = 1;
+    private const int Version = 2;
 
     /// <summary>What a kept file begins with, the voxels' distances and then their surfaces after it.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -19,24 +19,24 @@ internal static class MeshFieldCache
     {
         public int Width, Height, Depth;
         public Vector3 Corner, Voxel;
-        public float Deepest;
+        public float Cube, Finest, Deepest;
     }
 
     internal static DiskCache Disk { get; } = DiskCache.Shared("MeshFieldCache");
 
     /// <summary>The field of <paramref name="mesh"/>, as <see cref="MeshDistanceField3D.Make"/> makes it: an earlier
     /// run's, or made now.</summary>
-    public static MeshDistanceField3D? FieldOf(Mesh3D mesh, bool[] surfaceTwoSided)
+    public static MeshDistanceField3D? FieldOf(Mesh3D mesh, bool[] surfaceTwoSided, float widest = float.PositiveInfinity)
     {
-        if (!mesh.FromFile || mesh.Surfaces.Length > MeshDistanceField3D.MostSurfaces) return MeshDistanceField3D.Make(mesh, surfaceTwoSided);
-        var key = KeyOf(mesh, surfaceTwoSided);
+        if (!mesh.FromFile || mesh.Surfaces.Length > MeshDistanceField3D.MostSurfaces) return MeshDistanceField3D.Make(mesh, surfaceTwoSided, widest);
+        var key = KeyOf(mesh, surfaceTwoSided, widest);
         if (Disk.Read(key, Read) is { } kept) return kept;
-        var made = MeshDistanceField3D.Make(mesh, surfaceTwoSided);
+        var made = MeshDistanceField3D.Make(mesh, surfaceTwoSided, widest);
         if (made is not null) Disk.Write(key, file => Write(file, made));
         return made;
     }
 
-    private static byte[] KeyOf(Mesh3D mesh, bool[] surfaceTwoSided)
+    private static byte[] KeyOf(Mesh3D mesh, bool[] surfaceTwoSided, float widest)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData([Version]);
@@ -45,7 +45,7 @@ internal static class MeshFieldCache
         MeshletCache.Add<uint>(hash, mesh.Indices);
         MeshletCache.Add<bool>(hash, surfaceTwoSided);
         foreach (var surface in mesh.Surfaces) MeshletCache.Add<int>(hash, [surface.FirstIndex, surface.IndexCount]);
-        if (MeshDistanceField3D.DetailOf(mesh) is not 1 and var detail) MeshletCache.Add<float>(hash, [detail]);
+        MeshletCache.Add<float>(hash, [MeshDistanceField3D.DetailOf(mesh), widest]);
         return hash.GetHashAndReset();
     }
 
@@ -61,14 +61,15 @@ internal static class MeshFieldCache
         var surfaces = GC.AllocateUninitializedArray<uint>((int)voxels);
         file.ReadExactly(MemoryMarshal.AsBytes(distances.AsSpan()));
         file.ReadExactly(MemoryMarshal.AsBytes(surfaces.AsSpan()));
-        return new MeshDistanceField3D(header.Width, header.Height, header.Depth, header.Corner, header.Voxel, header.Deepest, distances, surfaces);
+        return new MeshDistanceField3D(header.Width, header.Height, header.Depth, header.Corner, header.Voxel, header.Cube, header.Finest, header.Deepest, distances, surfaces);
     }
 
     private static void Write(FileStream file, MeshDistanceField3D field)
     {
         var header = new Header
         {
-            Width = field.Width, Height = field.Height, Depth = field.Depth, Corner = field.Corner, Voxel = field.Voxel, Deepest = field.Deepest,
+            Width = field.Width, Height = field.Height, Depth = field.Depth, Corner = field.Corner, Voxel = field.Voxel, Cube = field.Cube, Finest = field.Finest,
+            Deepest = field.Deepest,
         };
         file.Write(MemoryMarshal.AsBytes(new ReadOnlySpan<Header>(in header)));
         file.Write(MemoryMarshal.AsBytes(field.Distances.AsSpan()));

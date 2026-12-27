@@ -96,6 +96,10 @@ internal sealed class DistanceFields3D : IDisposable
         /// <summary>The places in the pool it is for.</summary>
         public List<int> Places { get; } = [];
         public AtlasBox? Box;
+        /// <summary>Where the field it has is while a finer one is written into <see cref="Box"/>.</summary>
+        public AtlasBox? CoarserBox;
+        /// <summary>Whether a finer one is on its way.</summary>
+        public bool GrowsFiner;
         /// <summary>Once it is whole in the atlases.</summary>
         public MeshDistanceField3D? Field;
     }
@@ -380,6 +384,7 @@ internal sealed class DistanceFields3D : IDisposable
         shared.Places.Remove(at);
         if (shared.Places.Count > 0) return;
         if (shared.Box is { } box) _packer.GiveBack(box);
+        if (shared.CoarserBox is { } coarser) _packer.GiveBack(coarser);
         Forget(shared);
     }
 
@@ -425,20 +430,34 @@ internal sealed class DistanceFields3D : IDisposable
             var shared = _sharedOf[at] = new Shared(mesh, twoSided, _started++);
             shared.Places.Add(at);
             ofMesh.Add(shared);
-            _pending++;
-            BackgroundWork.Run(() =>
-            {
-                MeshDistanceField3D? field = null;
-                try
-                {
-                    field = MeshFieldCache.FieldOf(mesh, twoSided);
-                }
-                finally
-                {
-                    _made.Enqueue((shared, field));
-                }
-            });
+            MakeField(shared, float.PositiveInfinity);
         }
+    }
+
+    /// <summary>Has a field made beside the frames, whose voxels are no wider than <paramref name="widest"/> as far as the mesh may have so many.</summary>
+    private void MakeField(Shared shared, float widest)
+    {
+        _pending++;
+        BackgroundWork.Run(() =>
+        {
+            MeshDistanceField3D? field = null;
+            try
+            {
+                field = MeshFieldCache.FieldOf(shared.Mesh, shared.TwoSided, widest);
+            }
+            finally
+            {
+                _made.Enqueue((shared, field));
+            }
+        });
+    }
+
+    /// <summary>A mesh drawn so large that the light would come through its walls gets a finer field, and keeps the one it has until then.</summary>
+    private void MakeFinerFor(int mesh, float metres)
+    {
+        if (_sharedOf[mesh] is not { GrowsFiner: false } shared || shared.Field?.FinerFor(metres) is not { } widest) return;
+        shared.GrowsFiner = true;
+        MakeField(shared, widest);
     }
 
     internal FieldAtlases3D Atlases => _atlases;
@@ -518,6 +537,13 @@ internal sealed class DistanceFields3D : IDisposable
                 AskedVoxels -= Voxels(field);
                 return false;
             }
+            if (of.Field is not null)
+            {
+                // Without room for a finer field the one it has does.
+                AskedVoxels -= Voxels(field);
+                _pending--;
+                return false;
+            }
             if (!_warnedFull) Log.Warning("the 3D renderer's mesh distance field atlas is full: later meshes' fields are made coarser to fit");
             _warnedFull = true;
             if (field.Halved() is not { } coarser)
@@ -529,7 +555,7 @@ internal sealed class DistanceFields3D : IDisposable
             HalvedCount++;
             field = coarser;
         }
-        of.Box = box;
+        (of.CoarserBox, of.Box) = (of.Box, box);
         _writing = (of, field, box, 0);
         return true;
     }
@@ -555,6 +581,15 @@ internal sealed class DistanceFields3D : IDisposable
         _writing = (of, field, box, written);
         if (written < field.Depth) return false;
         _writing = null;
+        if (of.CoarserBox is { } coarser)
+        {
+            PlacedVoxels -= Voxels(of.Field!);
+            _packer.GiveBack(coarser);
+            (of.CoarserBox, of.GrowsFiner) = (null, false);
+            // What is drawn with it is composed anew.
+            for (var slot = 0; slot < _keptCount; slot++)
+                if (_keptIn[slot] && of.Places.Contains((int)_keptMesh[slot])) _keptMesh[slot] = NoMesh;
+        }
         of.Field = field;
         PlacedVoxels += Voxels(field);
         foreach (var at in of.Places) Have(at);
@@ -567,6 +602,7 @@ internal sealed class DistanceFields3D : IDisposable
     {
         var surfaceMaterials = _fieldOf[mesh]!.Materials;
         var count = Math.Min(surfaceMaterials.Length, MeshDistanceField3D.MostSurfaces);
+        if (_materials[mesh].Count > 0) Materials.GiveBack(_materials[mesh].At, _materials[mesh].Count);
         var first = count > 0 ? Materials.Reserve(count) : 0;
         for (var surface = 0; surface < count; surface++) Materials[first + surface] = (uint)surfaceMaterials[surface];
         _materials[mesh] = (first, count);
@@ -768,6 +804,7 @@ internal sealed class DistanceFields3D : IDisposable
         var least = MathF.Min(new Vector3(world.M11, world.M12, world.M13).Length(),
             MathF.Min(new Vector3(world.M21, world.M22, world.M23).Length(), new Vector3(world.M31, world.M32, world.M33).Length()));
         Instances.Set(slot, new GpuFieldInstance { InverseX = inverseX, InverseY = inverseY, InverseZ = inverseZ, Mesh = mesh, Material = gpu.Material, Scale = least });
+        MakeFinerFor((int)mesh, least);
         var field = _fields[(int)mesh]!;
         var size = new Vector3(field.Width - 1, field.Height - 1, field.Depth - 1) * field.Voxel;
         var (low, high) = WorldBox(world, field.Corner, field.Corner + size);
