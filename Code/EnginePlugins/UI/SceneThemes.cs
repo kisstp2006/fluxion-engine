@@ -39,6 +39,17 @@ internal sealed class SceneThemes(GameFiles files, string projectTheme)
         return false;
     }
 
+    /// <summary>The files read so far, as they were named.</summary>
+    public IEnumerable<string> Files => _themes.Keys;
+
+    /// <summary>Has the theme of a file read again when it is next asked for, and what was worked out by it.</summary>
+    public void Forget(string file)
+    {
+        foreach (var name in _themes.Keys)
+            if (InterfaceAssets.FileOf(files, name) == file) _themes.Remove(name);
+        _styles.Clear();
+    }
+
     public bool ActiveFor(string path) => path.Length > 0 || projectTheme.Length > 0;
 
     public Style Resolve(string path, string kind, string variation, byte state, bool focused)

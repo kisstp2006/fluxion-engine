@@ -16,6 +16,7 @@ public sealed class ControllerRuntime : IDisposable
     private readonly ResourceManager _resources;
     private readonly List<Handle<AnimationLibrary>> _held = [];
     private Handle<AnimatorController> _baseHandle;
+    private readonly AnimatorController? _base;
     private AnimationLibrary?[] _libraries = [];
     private int[] _revisions = [];
     private int _checkedFrame = -1;
@@ -28,7 +29,8 @@ public sealed class ControllerRuntime : IDisposable
         if (asset.Base is { } basePath)
         {
             _baseHandle = resources.Load<AnimatorController>(basePath);
-            if (resources.Get(_baseHandle) is { } found && !found.IsOverride) Graph = found;
+            _base = resources.Get(_baseHandle);
+            if (_base is { IsOverride: false }) Graph = _base;
             else Log.Warning($"{asset.Source}: its base {basePath} is no controller with a graph of its own: it plays nothing");
         }
         Clips = new AnimationClip?[Graph.Clips.Length];
@@ -48,6 +50,8 @@ public sealed class ControllerRuntime : IDisposable
     public AnimationMask?[] LayerMasks { get; }
     /// <summary>Moves on each time the clips are found again.</summary>
     public int Version { get; private set; }
+    /// <summary>Whether its base was read again since, so that its graph is no more the one there is.</summary>
+    internal bool IsStale => !_baseHandle.IsNone && !ReferenceEquals(_resources.Get(_baseHandle), _base);
     /// <summary>Whether a graph was found to play.</summary>
     public bool Playable => !Graph.IsOverride;
 

@@ -155,11 +155,15 @@ public sealed class AnimatorWorld : WorldModule
         var asset = resources.Get(animator.Controller);
         if ((uint)slot < (uint)_instances.Count && _instances[slot] is { } found && found.Entity == entity)
         {
-            if (found.Handle == animator.Controller && ReferenceEquals(asset, found.Controller)) return found;
-            Release(slot);
+            if (found.Handle == animator.Controller && ReferenceEquals(asset, found.Controller) && !found.Runtime.IsStale) return found;
         }
-        if (asset == null) return null;
-        if (!_runtimes.TryGetValue(asset, out var runtime))
+        else found = null;
+        if (asset == null)
+        {
+            if (found != null) Release(slot);
+            return null;
+        }
+        if (!_runtimes.TryGetValue(asset, out var runtime) || runtime.IsStale)
         {
             runtime = new ControllerRuntime(asset, resources);
             _runtimes[asset] = runtime;
@@ -168,6 +172,10 @@ public sealed class AnimatorWorld : WorldModule
         var made = _free.Count > 0 ? _free.Pop() : _instances.Count;
         if (made == _instances.Count) _instances.Add(null);
         var instance = new AnimatorInstance(World, entity, animator.Controller, runtime, _poses, resources) { Slot = made + 1, SeenFrame = _frame };
+        // The same controller, whose file was read again.
+        if (found != null && found.Handle == animator.Controller) instance.GoOnFrom(found);
+        // Once what it needs is held for the new one, so that nothing of it is read anew.
+        if (found != null) Release(slot);
         _instances[made] = instance;
         animator.Slot = made + 1;
         return instance;
@@ -186,7 +194,7 @@ public sealed class AnimatorWorld : WorldModule
             return;
         }
         _users.Remove(runtime);
-        _runtimes.Remove(runtime.Asset);
+        if (_runtimes.TryGetValue(runtime.Asset, out var held) && held == runtime) _runtimes.Remove(runtime.Asset);
         runtime.Dispose();
     }
 
@@ -323,6 +331,7 @@ public sealed class AnimateAnimators : AnimatingSystem
 public sealed class AnimatorControllerLoader : ResourceLoader<AnimatorController, AnimatorController>
 {
     public override IReadOnlyList<string> Endings => [AnimatorController.Extension];
+    public override bool Reloads(string part) => part.Length == 0;
 
     protected override AnimatorController Decode(byte[] bytes, string path) => AnimatorFile.Read(bytes, path);
 

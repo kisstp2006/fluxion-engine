@@ -14,7 +14,7 @@ using Font = Fluxion.RendererCore.Fonts.Font;
 namespace Fluxion.Plugins.UI;
 
 /// <summary>Resources shared by the interface's text measurement and its GPU batches.</summary>
-internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources, Font first) : IDisposable
+internal sealed partial class InterfaceAssets : IDisposable
 {
     /// <summary>The check mark's picture, in pixels a side; its stroke's three points and half its width, as shares of it.</summary>
     private const int CheckMarkSide = 64;
@@ -25,7 +25,9 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
     private const int LongestStackPath = 512;
     private readonly Dictionary<string, Picture?> _pictures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ushort> _fonts = new(StringComparer.Ordinal);
-    private readonly List<Font> _faces = [first];
+    private readonly List<Font> _faces;
+    /// <summary>The name of the first font's file; none for the system's.</summary>
+    private readonly string? _firstName;
     private readonly List<ushort> _fallbacks = [];
     private readonly List<ulong> _textures = [];
     private readonly Dictionary<ulong, uint> _external = [];
@@ -37,6 +39,17 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
     private int _textureCount;
     private Picture? _checkMark;
 
+    /// <param name="files">The game's files.</param>
+    /// <param name="resources">What reads them again as they change.</param>
+    /// <param name="first">The font of all that names none.</param>
+    /// <param name="firstName">Its file; null for the system's.</param>
+    public InterfaceAssets(GameFiles files, ResourceManager resources, Font first, string? firstName)
+    {
+        (Files, Resources, _faces, _firstName) = (files, resources, [first], firstName);
+        if (firstName is not null) _fonts[firstName] = 0;
+        resources.AddReloader(this);
+    }
+
     public nint Context => GCHandle.ToIntPtr(_context.IsAllocated ? _context : _context = GCHandle.Alloc(this));
 
     public void Attach(Device device, Batcher batcher)
@@ -45,12 +58,13 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
         _batcher = batcher;
     }
 
-    public ResourceManager Resources => resources;
+    public ResourceManager Resources { get; }
+    private GameFiles Files { get; }
 
     /// <summary>The texture a picture's slot names; none for one let go.</summary>
     public Texture TextureOf(Picture picture) => new(_textures[(int)picture.Slot]);
 
-    public Font Face(ushort slot) => slot < _faces.Count ? _faces[slot] : first;
+    public Font Face(ushort slot) => _faces[slot < _faces.Count ? slot : 0];
 
     public Picture External(Texture texture, uint width, uint height)
     {
@@ -80,7 +94,7 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
         {
             if (_faces.Count >= ushort.MaxValue) return 0;
             slot = (ushort)_faces.Count;
-            _faces.Add(new Font(files.ReadBytes(path)));
+            _faces.Add(new Font(Files.ReadBytes(path)));
         }
         catch (Exception problem) when (problem is IOException or Fluxion.RendererCore.Fonts.FontException)
         {
@@ -142,7 +156,7 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
         Picture? picture = null;
         try
         {
-            var image = PictureFormats.Read(files, path);
+            var image = PictureFormats.Read(Files, path);
             picture = AddPicture((uint)image.Width, (uint)image.Height, image.Pixels, path);
         }
         catch (Exception problem) when (problem is IOException or Fluxion.Image.ImageException)
@@ -155,14 +169,15 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
 
     private Picture AddPicture(uint width, uint height, ReadOnlySpan<byte> pixels, string label)
     {
-        var texture = _device!.CreateTexture(new TextureDesc
-        {
-            Width = width, Height = height, Format = Format.Rgba8Unorm, Usage = Usage.Sampled,
-        }, pixels, label);
         var picture = new Picture((uint)_textures.Count, width, height);
-        _textures.Add(texture.Bits);
+        _textures.Add(MakeTexture(width, height, pixels, label).Bits);
         return picture;
     }
+
+    private Texture MakeTexture(uint width, uint height, ReadOnlySpan<byte> pixels, string label) => _device!.CreateTexture(new TextureDesc
+    {
+        Width = width, Height = height, Format = Format.Rgba8Unorm, Usage = Usage.Sampled,
+    }, pixels, label);
 
     public Picture? CheckMark()
     {
@@ -222,6 +237,8 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
             _batcher.SetFaces(CollectionsMarshal.AsSpan(_faces));
             _batcher.SetFallbacks(CollectionsMarshal.AsSpan(_fallbacks));
             _fontCount = _faces.Count;
+            foreach (var older in _olderFaces) older.Dispose();
+            _olderFaces.Clear();
         }
         if (_textures.Count != _textureCount)
         {
@@ -232,10 +249,11 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
 
     public void Dispose()
     {
+        Resources.RemoveReloader(this);
         if (_context.IsAllocated) _context.Free();
         if (_device is not null)
             for (var index = 0; index < _textures.Count; index++)
                 if (!_externalSlots.Contains((uint)index) && _textures[index] != 0) _device.Destroy(new Texture(_textures[index]));
-        foreach (var font in _faces) font.Dispose();
+        foreach (var font in _faces.Concat(_olderFaces)) font.Dispose();
     }
 }

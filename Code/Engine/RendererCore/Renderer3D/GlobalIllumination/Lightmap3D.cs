@@ -136,6 +136,8 @@ public sealed class Lightmap3D
 /// <summary>Reads lightmap files (<see cref="Lightmap3D.Write"/>).</summary>
 internal sealed class LightmapLoader : ResourceLoader<Lightmap3D, Lightmap3D>
 {
+    public override bool Reloads(string part) => part.Length == 0;
+
     protected override Lightmap3D Decode(byte[] bytes, string path) => Lightmap3D.Read(bytes, path);
 
     protected override Lightmap3D Create(Lightmap3D decoded, string path) => decoded;

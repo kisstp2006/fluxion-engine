@@ -409,6 +409,13 @@ file static class TileRegistration
 internal sealed class TileSetLoader(Textures2D textures, GameFiles files) : ResourceLoader<TileSet, TileSetLoader.Decoded>
 {
     public override IReadOnlyList<string> Endings => [TileSet.Extension];
+    public override bool Reloads(string part) => part.Length == 0;
+
+    /// <summary>The sheets that could not be read: those that could are read again by themselves.</summary>
+    public override IReadOnlyList<string> MadeOf(TileSet resource) =>
+        [.. resource.Sources.Where(source => source is { TexturePath: not null, Texture.IsNone: true }).Select(source => PathOf(source.TexturePath!))];
+
+    private static string PathOf(string texture) => texture.Contains("://", StringComparison.Ordinal) ? texture : GameFiles.ProjectScheme + texture;
 
     internal sealed record Decoded(TileSet Set, PictureFile?[] Sheets, List<string> Problems);
 
@@ -422,7 +429,7 @@ internal sealed class TileSetLoader(Textures2D textures, GameFiles files) : Reso
             if (set.Sources[index].TexturePath is not { } texture) continue;
             try
             {
-                sheets[index] = PictureFile.Read(files, texture.Contains("://", StringComparison.Ordinal) ? texture : GameFiles.ProjectScheme + texture);
+                sheets[index] = PictureFile.Read(files, PathOf(texture));
             }
             catch (Exception failed) when (failed is IOException or Fluxion.Image.ImageException or UnauthorizedAccessException)
             {

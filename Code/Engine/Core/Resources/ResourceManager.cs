@@ -361,15 +361,16 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         ArgumentNullException.ThrowIfNull(resource);
         var store = StoreOf<T>();
         var key = KeyOf(name);
-        if (store.TryFind(key, out var slot))
-        {
-            ref var held = ref store.At(slot);
-            if (held.Resource is { } old && !ReferenceEquals(old, resource)) store.Loader.Release(old);
-            held.Holders++;
-        }
+        if (store.TryFind(key, out var slot)) store.At(slot).Holders++;
         else slot = store.Open(key, IdOfKey(key));
         ref var entry = ref store.At(slot);
+        var before = entry.Resource;
         (entry.Resource, entry.State, entry.Error) = (resource, ResourceState.Ready, null);
+        if (before is not null && !ReferenceEquals(before, resource))
+        {
+            store.Loader.Exchanged(resource, before);
+            store.Loader.Release(before);
+        }
         return Noted(store.HandleAt(slot));
     }
 

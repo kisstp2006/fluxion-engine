@@ -185,7 +185,7 @@ internal sealed class BillboardRenderer3D : IDisposable
         if (!world.TryGetModule<Texts2D>(out var texts)) return;
         // A world with no 2D renderer has its labels laid out in fonts of the renderer's own.
         var fonts = world.TryGetModule<Scene2D>(out var scene) && scene.Library is { } library ? library.Fonts 
-            : _ownFonts ??= new Fonts2D(_device, _resources.Files, world.ModuleOrAdd<Scene3D>().Text);
+            : OwnFonts(world);
         var before = (_quadCount, _batchCount);
         fonts.BeginPass();
         do
@@ -194,6 +194,12 @@ internal sealed class BillboardRenderer3D : IDisposable
             GatherLabels(world, texts, fonts, transforms, camera, alpha, layers, depthRow);
         }
         while (fonts.MustGatherAgain());
+    }
+
+    private Fonts2D OwnFonts(GameWorld world)
+    {
+        if (_ownFonts is null) _resources.AddReloader(_ownFonts = new Fonts2D(_device, _resources.Files, world.ModuleOrAdd<Scene3D>().Text));
+        return _ownFonts;
     }
 
     private void GatherLabels(GameWorld world, Texts2D texts, Fonts2D fonts, Transforms3D transforms, in CameraView3D camera, float alpha, uint layers, Vector4 depthRow)
@@ -407,6 +413,7 @@ internal sealed class BillboardRenderer3D : IDisposable
         if (!_buffer.IsNone) _device.Destroy(_buffer);
         foreach (var pipeline in _pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
+        if (_ownFonts is not null) _resources.RemoveReloader(_ownFonts);
         _ownFonts?.Dispose();
     }
 }

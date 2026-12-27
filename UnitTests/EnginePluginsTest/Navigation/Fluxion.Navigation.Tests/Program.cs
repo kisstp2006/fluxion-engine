@@ -544,6 +544,12 @@ void WantTowardNext(Entity agent, float speed)
     Scene.Load(copy, Encoding.UTF8.GetBytes(text), new SceneLoadOptions { Resources = other.Resources });
     var way = copy.Module<NavigationWorld3D>().FindPath(new Vector3(0, 0, -7), new Vector3(0, 0, 7));
     Check(way.Length >= 3 && LegsClear(way, 1.1f), "and another application reads it back from the file, a way round the pillar on it");
+    // Baked again without the pillar, by an editor: the game that has it goes straight.
+    other.Files.Lay("res://level.navmesh", Bake(Boxes((new Vector3(-10, -0.5f, -10), new Vector3(10, 0, 10), 0)), new NavigationBakeSettings()).Write());
+    other.Resources.Reload(["res://level.navmesh"]);
+    other.Resources.FinishAll();
+    Check(copy.Module<NavigationWorld3D>().FindPath(new Vector3(0, 0, -7), new Vector3(0, 0, 7)).Length == 2, "a mesh that is baked again is the one ways are found on");
+    other.Files.Lay("res://level.navmesh", null);
     var agent = copy.FindByName("Walker").Get<NavigationAgent3D>().Value;
     var link = copy.FindByName("Ladder").Get<NavigationLink3D>().Value;
     var obstacle = copy.FindByName("Guard").Get<NavigationObstacle3D>().Value;

@@ -264,7 +264,9 @@ public sealed partial class AnimatorInstance
     public void AddBehaviour(AnimatorState state, StateBehaviour behaviour)
     {
         var index = Graph.StateIndex(state.Hash);
-        if (index >= 0) (_behaviours[index] ??= []).Add(behaviour);
+        if (index < 0) return;
+        (_behaviours[index] ??= []).Add(behaviour);
+        (_added ??= []).Add((state.Hash, behaviour));
     }
 
     internal List<StateBehaviour>? BehavioursOf(int state) => (uint)state < (uint)_behaviours.Length ? _behaviours[state] : null;
@@ -314,6 +316,7 @@ public sealed partial class AnimatorInstance
             _bindings[clip] = found != null && library != null ? Bound(library, found, mirrored: false, again) : null;
             if (Graph.UsesMirror) _mirroredBindings[clip] = found != null && library != null ? Bound(library, found, mirrored: true, again) : null;
         }
+        Rig.KeepOnly(_clips);
         foreach (var run in _layers) run.SnapshotTaken = false;
         BindRoot(bones);
         BindIk(bones);

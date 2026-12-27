@@ -113,7 +113,7 @@ public sealed class Interface : WorldModule
 
 /// <summary>Feeds the interface the pointer, the wheel, typed text and the keys that edit a field; opens a frame
 /// before the world's systems and draws it over the world.</summary>
-public sealed class UserInterface : GameService
+public sealed partial class UserInterface : GameService
 {
     /// <summary>The smallest a display may say its things are drawn.</summary>
     private const float LeastDisplayScale = 0.1f;
@@ -220,10 +220,10 @@ public sealed class UserInterface : GameService
 
     protected override unsafe void Start()
     {
-        var primary = LoadFace();
+        var (primary, name) = LoadFace();
         if (primary is not null)
         {
-            _assets = new InterfaceAssets(_application.Files, _application.Resources, primary);
+            _assets = new InterfaceAssets(_application.Files, _application.Resources, primary, name);
             if (_text.FallbackFonts.Length > MostFallbackFonts)
                 Log.Warning($"the interface takes the first {MostFallbackFonts} of the project's {_text.FallbackFonts.Length} fallback fonts");
             foreach (var fallback in _text.FallbackFonts.AsSpan(0, Math.Min(_text.FallbackFonts.Length, MostFallbackFonts)))
@@ -246,20 +246,22 @@ public sealed class UserInterface : GameService
             !SceneThemes.IsSceneTheme(theme) && Ui.ApplyTheme(theme, out var problem) != 0)
             Log.Warning($"the theme {_themePath} was not taken: {problem}");
         _application.AddEventListener(_listener);
+        Resources.AddReloader(this);
     }
 
-    private FontFace? LoadFace()
+    /// <summary>The font of all that names none, and the name of its file where it is the project's.</summary>
+    private (FontFace? Face, string? Name) LoadFace()
     {
         try
         {
             var path = _settings.Font.Length > 0 ? _settings.Font : _text.Font.IsNone ? null : PathOf(_text.Font);
-            if (path is not null) return new FontFace(_application.Files.ReadBytes(path));
-            return File.Exists(Fonts2D.SystemFontPath) ? new FontFace(File.ReadAllBytes(Fonts2D.SystemFontPath)) : null;
+            if (path is not null) return (new FontFace(_application.Files.ReadBytes(path)), path);
+            return (File.Exists(Fonts2D.SystemFontPath) ? new FontFace(File.ReadAllBytes(Fonts2D.SystemFontPath)) : null, null);
         }
         catch (Exception failed) when (failed is IOException or Fluxion.RendererCore.Fonts.FontException)
         {
             Log.Warning($"the interface has no font ({failed.Message}): it is laid out and not drawn");
-            return null;
+            return default;
         }
     }
 

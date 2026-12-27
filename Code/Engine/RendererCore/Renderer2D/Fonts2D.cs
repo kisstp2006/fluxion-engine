@@ -118,7 +118,7 @@ internal sealed class FontFace(Fonts2D fonts, FontFile face, Device? device) : I
 }
 
 /// <summary>The 2D world's fonts: read from the game's files or the system's, each with its sheet of glyphs.</summary>
-public sealed class Fonts2D : IDisposable
+public sealed partial class Fonts2D : IDisposable
 {
     /// <summary>The system's font: the one Windows writes its own windows in.</summary>
     public static string SystemFontPath => OperatingSystem.IsWindows() ? SystemFontNamed("segoeui.ttf")
@@ -131,6 +131,7 @@ public sealed class Fonts2D : IDisposable
     // Index nought is the default's place; the default is one of the others.
     private readonly List<FontFace?> _faces = [null];
     private readonly List<AssetId> _assets = [AssetId.None];
+    private readonly List<string?> _paths = [null];
     private readonly Dictionary<AssetId, FontId> _byAsset = [];
     private readonly GameFiles _files;
     private readonly TextSettings _settings;
@@ -220,6 +221,7 @@ public sealed class Fonts2D : IDisposable
     {
         var made = FromBytes(files.ReadBytes(path));
         if (files.Assets.TryFindId(path, out var asset)) _assets[(int)made.Index] = asset;
+        _paths[(int)made.Index] = path;
         return made;
     }
 
@@ -245,6 +247,7 @@ public sealed class Fonts2D : IDisposable
     {
         _faces.Add(face);
         _assets.Add(asset);
+        _paths.Add(null);
         return new((uint)(_faces.Count - 1));
     }
 

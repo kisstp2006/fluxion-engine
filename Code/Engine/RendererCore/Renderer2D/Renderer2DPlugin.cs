@@ -33,6 +33,7 @@ public sealed class Graphics2D : GameService
         Textures = new Textures2D(device, application.Files) { DefaultFilter = settings.DefaultTextureFilter };
         application.Resources.AddReloader(Textures);
         Fonts = new Fonts2D(device, application.Files, application.Settings<TextSettings>());
+        application.Resources.AddReloader(Fonts);
         SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
         application.Resources.AddReloader(SpriteFrames);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
@@ -161,6 +162,7 @@ public sealed class Graphics2D : GameService
     {
         if (!disposing) return;
         Renderer?.Dispose();
+        Resources.RemoveReloader(Fonts);
         Fonts.Dispose();
         Resources.RemoveReloader(SpriteFrames);
         Resources.RemoveReloader(Textures);

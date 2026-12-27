@@ -22,7 +22,12 @@ public sealed class AnimationPlugin : GamePlugin;
 /// <summary>Reads <c>.anim</c> files: what a player's library handle loads.</summary>
 public sealed class AnimationLibraryLoader : ResourceLoader<AnimationLibrary, AnimationLibrary>
 {
+    /// <summary>A library took the place of another, of a file read again or of a model's clips: the players of each world go on by its names.</summary>
+    internal event Action<AnimationLibrary, AnimationLibrary>? HasExchanged;
+
     public override IReadOnlyList<string> Endings => [AnimationFile.Extension];
+    public override bool Reloads(string part) => part.Length == 0;
+    public override void Exchanged(AnimationLibrary now, AnimationLibrary before) => HasExchanged?.Invoke(now, before);
 
     protected override AnimationLibrary Decode(byte[] bytes, string path) => AnimationFile.Read(bytes, path);
 
@@ -45,12 +50,13 @@ public sealed class AnimationResources : GameService
 {
     private readonly GameApplication _application;
     private readonly AnimationSettings _settings;
+    private readonly AnimationLibraryLoader _libraries = new();
 
     public AnimationResources(GameApplication application, AnimationSettings settings)
     {
         _application = application;
         _settings = settings;
-        application.Resources.AddLoader(new AnimationLibraryLoader());
+        application.Resources.AddLoader(_libraries);
         application.Resources.AddKind<AnimationLibrary>(AnimationFile.Extension);
         application.Resources.AddLoader(new SkeletonLoader());
         application.Resources.AddLoader(new AnimatorControllerLoader());
@@ -62,7 +68,8 @@ public sealed class AnimationResources : GameService
     protected override void WorldMade(GameWorld world)
     {
         world.ModuleOrAdd<SkeletonPoses>().Resources = _application.Resources;
-        world.ModuleOrAdd<AnimationPlayers>().Resources = _application.Resources;
+        var players = world.ModuleOrAdd<AnimationPlayers>();
+        (players.Resources, players.Libraries) = (_application.Resources, _libraries);
         var avatars = world.ModuleOrAdd<AvatarWorld>();
         (avatars.Resources, avatars.SpringStepsPerSecond) = (_application.Resources, _settings.SpringStepsPerSecond);
         var animators = world.ModuleOrAdd<AnimatorWorld>();

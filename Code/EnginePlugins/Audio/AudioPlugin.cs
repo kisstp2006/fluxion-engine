@@ -155,7 +155,7 @@ public struct AudioListener2D
 }
 
 /// <summary>The device, the clips and the buses. Silent with no window: a server, a test, a captured run.</summary>
-public sealed class Sounds : GameService
+public sealed partial class Sounds : GameService
 {
     /// <summary>Quieter than this is silence.</summary>
     public const float SilentDb = -80;
@@ -184,6 +184,7 @@ public sealed class Sounds : GameService
         }
         Silent = Device.Info.Backend == Backend.None;
         application.HeldChanged += HoldOrLetGo;
+        application.Resources.AddReloader(this);
         HoldOrLetGo();
         Buses = new AudioBuses(Device, application.Plugins.TryGetSettings<AudioSettings>(out var settings) ? settings.Buses : []);
     }
@@ -298,6 +299,7 @@ public sealed class Sounds : GameService
     {
         if (!disposing) return;
         _application.HeldChanged -= HoldOrLetGo;
+        _application.Resources.RemoveReloader(this);
         Buses.Release();
         Device.Dispose();
     }
@@ -311,6 +313,9 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
     internal struct Voiced
     {
         public EntityId Entity;
+        /// <summary>What was asked for, and the clip that was as it began.</summary>
+        public AudioClipId Asked;
+        public Clip Clip;
         public bool Held;
         /// <summary>How loud it is where it is heard from, before its bus: nought to one, more for one turned up.</summary>
         public float Loudness;
@@ -322,7 +327,7 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
 
     public Sounds Sounds { get; } = sounds;
 
-    protected override void Initialize() { }
+    protected override void Initialize() => Sounds.Join(this);
 
     public static Sounds Of(SceneReader reader, string key)
     {
@@ -332,7 +337,15 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
 
     public void BeginPass() => _pass++;
 
-    public void Add(ulong voice, EntityId entity, bool held) => _voices[voice] = new Voiced { Entity = entity, Held = held };
+    public void Add(ulong voice, EntityId entity, AudioClipId asked, Clip clip, bool held) =>
+        _voices[voice] = new Voiced { Entity = entity, Asked = asked, Clip = clip, Held = held };
+
+    public bool Plays(Clip clip)
+    {
+        foreach (var voiced in _voices.Values)
+            if (voiced.Clip == clip) return true;
+        return false;
+    }
 
     /// <summary>The voice <paramref name="entity"/> plays; a null reference for one that is not its own, as a player
     /// copied from another's has.</summary>
@@ -352,6 +365,7 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
     {
         foreach (var (voice, voiced) in _voices)
             if (voiced.Pass != _pass) Stop(voice);
+        Sounds.LetOlderGo();
     }
 
     private void Stop(ulong voice)
@@ -363,6 +377,7 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
     public override void Dispose()
     {
         foreach (var voice in _voices.Keys) Stop(voice);
+        Sounds.Leave(this);
         base.Dispose();
     }
 }
@@ -371,6 +386,9 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
 [RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
 internal sealed class PlayAudio(Sounds sounds) : GameSystem
 {
+    /// <summary>Shorter than any clip that is one.</summary>
+    private const float LeastSeconds = 0.001f;
+
     private WorldSounds _voices = null!;
     private Transforms2D _transforms = null!;
     private Transforms3D _transforms3D = null!;
@@ -431,14 +449,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                 switch (player.Request)
                 {
                     case AudioRequest.Play when !startsNothing:
-                        var clip = sounds.ClipOf(player.Clip);
-                        player.Voice = clip.Handle == 0 ? 0 : device.Play(clip, new PlayDesc
-                        {
-                            Volume = 0, Pitch = player.Pitch, Speed = 1, Start = player.From, Output = sounds.SubmixOf(player.Bus),
-                            Loop = player.Loop, Paused = held,
-                        }).Handle;
-                        voice = new Voice(player.Voice);
-                        if (player.Voice != 0) _voices.Add(player.Voice, entity, held);
+                        voice = Begin(ref player, entity, player.Clip, player.From, held);
                         player.Request = AudioRequest.None;
                         break;
                     case AudioRequest.Stop:
@@ -456,6 +467,8 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                     player.Playing = player.Request == AudioRequest.Play;
                     continue;
                 }
+                if (player.Loop && _voices.Find(player.Voice, entity) is var playing && sounds.ClipOf(playing.Asked) is var clip && clip != playing.Clip && clip != default)
+                    voice = Begin(ref player, entity, playing.Asked, (float)device.Status(voice).Position % MathF.Max(sounds.SecondsOf(playing.Asked), LeastSeconds), held);
                 var status = device.Status(voice);
                 if (status.Ends > 0 || silent && !held)
                 {
@@ -479,6 +492,20 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
             }
         }
         _voices.EndPass();
+    }
+
+    /// <summary>Has <paramref name="player"/> play a clip in a voice of its own, unheard until its loudness is known. The voice it had is kept no more, and
+    /// so stops with this pass.</summary>
+    private Voice Begin(ref AudioPlayer player, EntityId entity, AudioClipId asked, float from, bool held)
+    {
+        var clip = sounds.ClipOf(asked);
+        var voice = clip == default ? default : sounds.Device.Play(clip, new PlayDesc
+        {
+            Volume = 0, Pitch = player.Pitch, Speed = 1, Start = from, Output = sounds.SubmixOf(player.Bus), Loop = player.Loop, Paused = held,
+        });
+        player.Voice = voice.Handle;
+        if (voice != default) _voices.Add(voice.Handle, entity, asked, clip, held);
+        return voice;
     }
 
     /// <summary>Where the 2D world is heard from: the first current listener, or the middle of what is shown; none where nothing draws

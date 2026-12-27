@@ -86,6 +86,7 @@ public sealed class SoundWords
 internal sealed class SoundWordsLoader : ResourceLoader<SoundWords, SoundWords>
 {
     public override IReadOnlyList<string> Endings => [SoundWords.Extension];
+    public override bool Reloads(string part) => part.Length == 0;
 
     protected override SoundWords Decode(byte[] bytes, string path) => SoundWords.Read(bytes, path);
 

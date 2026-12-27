@@ -172,6 +172,27 @@ using (var application = NewApplication("Renderer2D", "UI"))
     again.Despawn();
     Go(2);
     Check(Shown() == "Far away. | Who is there?", $"and the next when one of them is quieter: {Shown()}");
+    // Words that are written while the sounds they are of are played.
+    void Write(string name, string text)
+    {
+        File.WriteAllText(Path.Combine(folder, name + ".words"), $$"""{ "fluxion_words": 1, "lines": [ { "from": 0, "to": 4, "text": "{{text}}" } ] }""");
+        application.Resources.Reload([$"res://{name}.words"]);
+        application.Resources.FinishAll();
+        Go();
+        application.Resources.FinishAll();
+        Go();
+    }
+    guard.Get<AudioPlayer>().Value.Stop();
+    visitor.Get<AudioPlayer>().Value.Stop();
+    Write("far", "Nearer now.");
+    Check(Shown() == "Nearer now.", $"a line that was written anew: {Shown()}");
+    far.Get<AudioPlayer>().Value.Stop();
+    world.Spawn(new AudioPlayer { Clip = sounds.Load("res://wordless.wav"), Autoplay = true }).Name = "Wordless";
+    Go();
+    Check(Shown() == "", $"a sound with no words: {Shown()}");
+    Write("wordless", "Now it has some.");
+    Check(Shown() == "Now it has some.", $"and with its first: {Shown()}");
+    world.FindByName("Wordless").Despawn();
     subtitles.Translate = key => key == "guard_who" ? "Ki az?" : null;
     Go();
     subtitles.PlayerSize = 1.5f;

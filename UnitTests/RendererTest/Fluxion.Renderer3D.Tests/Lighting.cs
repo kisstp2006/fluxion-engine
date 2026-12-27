@@ -130,6 +130,21 @@ static class Lighting
         }, disc, "the same disc in lumens");
         Measure(Vector3.UnitZ, new AreaLight3D { Width = 1, Height = 2, Intensity = Nits, Unit = LightUnit3D.Nits, Range = FarAway },
             Rectangle(Nits, 1, 2, 1), "a rectangle of 100 nits, one by two, a metre away");
+
+        // A lamp's own file, that changes while it shines.
+        const string Lamp = "res://lamp.ies";
+        const float Middle = 0.1f;
+        byte[] Shining(float down, float aside) => System.Text.Encoding.ASCII.GetBytes(FormattableString.Invariant(
+            $"IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 4 1 1 2 0 0 0\n1 1 100\n0 45 90 180\n0\n{down} {down} {aside} {aside}\n"));
+        stage.Resources.AddLoader(new IesLoader());
+        files.Lay(Lamp, Shining(1000, 1000));
+        var profile = stage.Resources.Load<IesProfile>(Lamp);
+        var profiled = new PointLight3D { Intensity = Candela, Unit = LightUnit3D.Candela, Range = FarAway, Profile = profile };
+        Measure(Vector3.UnitZ, profiled, Candela, "a lamp whose file says that it shines alike to all sides");
+        files.Lay(Lamp, Shining(1000 * Middle, 1000));
+        stage.Resources.Reload([Lamp]);
+        stage.Resources.FinishAll();
+        Measure(Vector3.UnitZ, profiled, Candela * Middle, "the same lamp once its file says that it shines mostly to its sides");
     }
 
     /// <summary>A white metal floor shows a panel of light in it as bright as the panel is, however smooth it is and from

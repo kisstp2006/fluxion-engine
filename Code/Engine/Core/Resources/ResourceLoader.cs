@@ -44,6 +44,11 @@ public abstract class ResourceLoader<T> where T : class
     /// <paramref name="before"/> that took over all of the other, where more than handles hold on to it. The other is released.</summary>
     public virtual T Exchange(T made, T before) => made;
 
+    /// <summary>On the game's thread, once <paramref name="now"/> has the place of <paramref name="before"/> under its handle, as a file read again or another
+    /// resource added by the same name: for those who hold more than the handle, as a player does the place of the clip it plays. The other is released
+    /// after it.</summary>
+    public virtual void Exchanged(T now, T before) { }
+
     internal abstract object DecodeFile(byte[] bytes, string path);
     internal abstract T CreateFrom(object decoded, string path);
 

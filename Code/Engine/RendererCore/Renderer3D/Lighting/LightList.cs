@@ -480,7 +480,8 @@ internal sealed class LightList : IDisposable
 internal sealed class ProfileAtlas(LightingTables tables)
 {
     private readonly List<IesProfile> _profiles = [];
-    private int _written;
+    /// <summary>The bands whose profile is not in the tables yet.</summary>
+    private readonly List<int> _unwritten = [];
     private bool _warned;
 
     public float BandOf(IesProfile profile)
@@ -497,8 +498,19 @@ internal sealed class ProfileAtlas(LightingTables tables)
             band = _profiles.Count;
             profile.Places.Put(this, band);
             _profiles.Add(profile);
+            _unwritten.Add(band);
         }
         return band;
+    }
+
+    /// <summary>Has <paramref name="now"/>, read again from the same file, in the band of <paramref name="before"/>.</summary>
+    public void Exchange(IesProfile now, IesProfile before)
+    {
+        var band = before.Places.In(this);
+        before.Places.Forget(this);
+        now.Places.Put(this, band);
+        _profiles[band] = now;
+        _unwritten.Add(band);
     }
 
     /// <summary>The profiles stay, for another atlas to take in, and know this one no more.</summary>
@@ -509,6 +521,7 @@ internal sealed class ProfileAtlas(LightingTables tables)
 
     public void Upload()
     {
-        for (; _written < _profiles.Count; _written++) tables.WriteProfile(_written, _profiles[_written].Shares);
+        foreach (var band in _unwritten) tables.WriteProfile(band, _profiles[band].Shares);
+        _unwritten.Clear();
     }
 }

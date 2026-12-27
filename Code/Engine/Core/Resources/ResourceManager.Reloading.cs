@@ -11,9 +11,10 @@ namespace Fluxion.Core.Resources;
 public sealed partial class ResourceManager
 {
     /// <summary>A changed file, and how many of those who hold something of it have not made it again yet.</summary>
-    private sealed class ChangedFile(string path)
+    private sealed class ChangedFile(string path, ReloadOutcome outcome)
     {
         public readonly string Path = path;
+        public readonly ReloadOutcome Outcome = outcome;
         public int Left;
         public bool WasTaken;
         /// <summary>Why something of it could not be made again, as it was last said: many are made of one file.</summary>
@@ -45,7 +46,7 @@ public sealed partial class ResourceManager
     /// <summary>Read again on loading threads, waiting for the game's thread to take them.</summary>
     private readonly ConcurrentQueue<Reloading> _reread = new();
     /// <summary>The files found to go on from a preset that changed, waiting for the game's thread to have them read.</summary>
-    private readonly ConcurrentQueue<List<string>> _followers = new();
+    private readonly ConcurrentQueue<(List<string> Files, ReloadOutcome Outcome)> _followers = new();
     private Reloading? _taking;
     private readonly List<string> _taken = [];
     private int _reloading;
@@ -69,12 +70,14 @@ public sealed partial class ResourceManager
     /// handle once a loading thread has decoded it, by a later <see cref="Update"/>, and what was there is shown until then.
     /// A file that cannot be read any more is said in the log, and what was read of it before stays. A path may be an asset's,
     /// its <c>.import</c> file's, or a <c>.preset</c>'s, which reads again every file that goes on from it. Files nothing is
-    /// held of are passed over; sounds, fonts and scenes are not read again.
+    /// held of are passed over. What is made only once, as a skeleton, stays as it is, and a scene that was loaded does too: the next thing made of
+    /// its file is as the file is then.
     /// <code>
     /// files.Lay("res://art/hero.png.import", unsaved);
     /// resources.Reload(["res://art/hero.png.import"]);
     /// </code></summary>
-    public void Reload(IReadOnlyCollection<string> paths)
+    /// <returns>What becomes of each, as it comes about.</returns>
+    public ReloadOutcome Reload(IReadOnlyCollection<string> paths)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(paths);
@@ -88,8 +91,10 @@ public sealed partial class ResourceManager
         }
         FollowMadeOf(files);
         foreach (var file in files) _files.ForgetInside(file);
-        foreach (var file in files) ReloadFile(file);
-        if (presets.Count > 0) FollowPresets(presets, files);
+        var outcome = new ReloadOutcome();
+        foreach (var file in files) ReloadFile(file, outcome);
+        if (presets.Count > 0) FollowPresets(presets, files, outcome);
+        return outcome;
     }
 
     /// <summary>Adds to <paramref name="files"/> those of what is held that is made of one of them besides its own file.</summary>
@@ -101,13 +106,15 @@ public sealed partial class ResourceManager
         foreach (var store in _stores) store?.AddMadeOf(changed, files);
     }
 
-    private void ReloadFile(string path)
+    private void ReloadFile(string path, ReloadOutcome outcome)
     {
-        var file = new ChangedFile(path);
+        var file = new ChangedFile(path, outcome);
         var work = new List<ReloadWork>();
         foreach (var store in _stores) store?.AddReloads(this, path, work);
         foreach (var reloader in _reloaders)
             if (reloader.Reload(path) is { } more) work.Add(more);
+        if (work.Count > 0) outcome.Await();
+        else if (Array.Exists(_stores, store => store?.HasSomeOf(path) == true)) outcome.WasKept(path);
         file.Left = work.Count;
         _reloading += work.Count;
         foreach (var piece in work) BackgroundWork.Run(new Reloading(this, piece, file).Read);
@@ -115,13 +122,14 @@ public sealed partial class ResourceManager
 
     /// <summary>Looks behind the game through how each file held is brought in, for those that go on from one of
     /// <paramref name="presets"/>.</summary>
-    private void FollowPresets(HashSet<string> presets, HashSet<string> already)
+    private void FollowPresets(HashSet<string> presets, HashSet<string> already, ReloadOutcome outcome)
     {
         var held = new HashSet<string>(StringComparer.Ordinal);
         foreach (var store in _stores) store?.AddFiles(held);
         foreach (var reloader in _reloaders) held.UnionWith(reloader.Files);
         held.ExceptWith(already);
         _reloading++;
+        outcome.Await();
         BackgroundWork.Run(() =>
         {
             var found = new List<string>();
@@ -136,16 +144,17 @@ public sealed partial class ResourceManager
                 {
                     Log.Warning($"{file}: how it is brought in cannot be read ({failure.Message}), and it stays as it was");
                 }
-            _followers.Enqueue(found);
+            _followers.Enqueue((found, outcome));
         });
     }
 
     /// <summary>Takes what was read again until <paramref name="until"/>, a bit of one at least.</summary>
     private void TakeReloads(long until)
     {
-        while (_followers.TryDequeue(out var files))
+        while (_followers.TryDequeue(out var followers))
         {
-            foreach (var file in files) ReloadFile(file);
+            foreach (var path in followers.Files) ReloadFile(path, followers.Outcome);
+            followers.Outcome.Arrived();
             _reloading--;
         }
         while (_taking is not null || _reread.TryDequeue(out _taking))
@@ -155,7 +164,13 @@ public sealed partial class ResourceManager
             var file = _taking.File;
             _taking = null;
             _reloading--;
-            if (--file.Left == 0 && file.WasTaken) _taken.Add(file.Path);
+            if (--file.Left == 0)
+            {
+                if (file.WasTaken) _taken.Add(file.Path);
+                if (file.Problem is null) file.Outcome.WasRead(file.Path);
+                else file.Outcome.WentWrong(file.Path);
+                file.Outcome.Arrived();
+            }
             if (Stopwatch.GetTimestamp() >= until) break;
         }
         if (_taken.Count == 0) return;
@@ -193,6 +208,9 @@ public sealed partial class ResourceManager
         /// <summary>The files this has something of that could be read again.</summary>
         internal abstract void AddFiles(HashSet<string> files);
 
+        /// <summary>Whether this has something of the file at <paramref name="path"/>, whether it could be read again or not.</summary>
+        internal abstract bool HasSomeOf(string path);
+
         /// <summary>The files this has something of that is made of one of <paramref name="changed"/> as well.</summary>
         internal abstract void AddMadeOf(HashSet<string> changed, HashSet<string> files);
     }
@@ -208,6 +226,13 @@ public sealed partial class ResourceManager
                 Loader.Reloading(path);
                 work.Add(new ReloadedResource<T>(owner, this, HandleAt(slot), ++entry.Reloads, entry.Path));
             }
+        }
+
+        internal override bool HasSomeOf(string path)
+        {
+            for (var slot = 0; slot < _used; slot++)
+                if (_entries[slot].State != ResourceState.None && IsOf(_entries[slot].Path, path, out _)) return true;
+            return false;
         }
 
         internal override void AddFiles(HashSet<string> files)
@@ -271,7 +296,9 @@ public sealed partial class ResourceManager
             // Where its first reading is still on its way, that one finds it made and is thrown away.
             store.Made(slot, kept);
             (store.At(slot).Error, store.At(slot).Reload) = (null, number);
-            if (before is not null && !ReferenceEquals(before, made)) store.Loader.Release(ReferenceEquals(kept, made) ? before : made);
+            if (before is null || ReferenceEquals(before, made)) return true;
+            if (!ReferenceEquals(kept, before)) store.Loader.Exchanged(kept, before);
+            store.Loader.Release(ReferenceEquals(kept, made) ? before : made);
             return true;
         }
 

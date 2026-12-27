@@ -317,6 +317,7 @@ application.Graphics.SaveCapture(picture);
 LetterWeightTests.Run(application);
 ViewTests.Run(application, Path.GetDirectoryName(picture)!);
 StretchTests.Run(folder);
+ReadAgainTests.Run(Path.GetDirectoryName(picture)!);
 ControlShaderTests.Run(Path.GetDirectoryName(picture)!);
 OwnControlTests.Run(Path.GetDirectoryName(picture)!);
 Console.WriteLine($"Passed {Check.Count} checks. Capture {picture}");

@@ -15,7 +15,7 @@ namespace Fluxion.Animation.Players;
 /// then each layer that plays put on that, the lowest first. What a group put at its last pass and puts no more goes
 /// back to its rest.
 /// </summary>
-public sealed class AnimationPlayers : WorldModule
+public sealed partial class AnimationPlayers : WorldModule
 {
     private const int GroupsAtOnce = 8;
 

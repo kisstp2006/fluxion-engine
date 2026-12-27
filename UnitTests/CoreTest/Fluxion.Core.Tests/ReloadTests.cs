@@ -12,8 +12,11 @@ internal static partial class Program
     {
         public readonly ManualResetEventSlim MayDecode = new(true);
         public readonly List<string> Released = [];
+        /// <summary>What took the place of what, with how many were let go by then.</summary>
+        public readonly List<(string Now, string Before, int Released)> Exchanges = [];
 
         public override bool Reloads(string part) => part is "" or "loud";
+        public override void Exchanged(Counted now, Counted before) => Exchanges.Add((now.Text, before.Text, Released.Count));
 
         protected override string Decode(byte[] bytes, string path)
         {
@@ -177,22 +180,30 @@ internal static partial class Program
 
         files.WriteText("res://one.level", "uno");
         loader.MayDecode.Reset();
-        resources.Reload(["res://one.level", "res://nobody.level"]);
+        var outcome = resources.Reload(["res://one.level", "res://nobody.level"]);
         resources.Update();
-        Check(resources.IsReloading && TextOf(one) == "one" && resources.Loading.Finished, "what was there stays while it is read, and no loading screen counts it");
+        Check(!outcome.IsDone && resources.IsReloading && TextOf(one) == "one" && resources.Loading.Finished, "what was there stays while it is read, and no loading screen counts it");
         loader.MayDecode.Set();
         resources.FinishAll();
         Check(TextOf(one) == "uno" && TextOf(loud) == "UNO" && TextOf(made) == "made" && TextOf(two) == "two", "exchanged under its handles, the parts its loader reads again too");
         Check(resources.Get(one)!.MadeOn == Environment.CurrentManagedThreadId && loader.Released.Order(StringComparer.Ordinal).SequenceEqual(["ONE", "one"]), "made on the game's thread, and the old let go");
         Check(told.SequenceEqual(["res://one.level"]) && !resources.IsReloading, "told once: " + string.Join(", ", told));
+        Check(outcome is { IsDone: true, Read: ["res://one.level"], Kept: [], Wrong: [] }, "whoever asked knows of it, and nothing of a file that nobody holds");
+        Check(loader.Exchanges.SequenceEqual([("uno", "one", 0), ("UNO", "ONE", 1)]) || loader.Exchanges.SequenceEqual([("UNO", "ONE", 0), ("uno", "one", 1)]), "its loader is told of both while both are there: " + string.Join(", ", loader.Exchanges));
+        outcome = resources.Reload([]);
+        Check(outcome.IsDone, "and nothing is waited for where there is nothing to read");
+        var once = resources.Add("res://once.level#made", new Counted("made", 0));
+        outcome = resources.Reload(["res://once.level"]);
+        Check(outcome is { IsDone: true, Read: [], Kept: ["res://once.level"], Wrong: [] } && TextOf(once) == "made", "what is made only once is kept, and told of at once");
 
         files.WriteText("res://one.level", "bad");
         told.Clear();
         var said = WarningsOf(() =>
         {
-            resources.Reload(["res://one.level"]);
+            outcome = resources.Reload(["res://one.level"]);
             resources.FinishAll();
         });
+        Check(outcome is { IsDone: true, Read: [], Kept: [], Wrong: ["res://one.level"] }, "one with a mistake is told as wrong");
         Check(TextOf(one) == "uno" && resources.StateOf(one) == ResourceState.Ready && told.Count == 0 && said is [var fault] && fault.Contains("this file says bad"), "a broken file leaves the old, and is told of once however much is made of it: " + string.Join("; ", said));
         File.Delete(Path.Combine(files.ProjectRoot, "one.level"));
         WarningsOf(() =>
@@ -223,8 +234,10 @@ internal static partial class Program
         // A preset that changed reads again what goes on from it.
         files.Lay("res://two.level", "with it"u8.ToArray());
         told.Clear();
-        resources.Reload([preset.ToString()]);
+        outcome = resources.Reload([preset.ToString()]);
+        Check(!outcome.IsDone, "what goes on from a preset is looked for first");
         resources.FinishAll();
+        Check(outcome is { IsDone: true, Read: ["res://two.level"] }, "and then told of");
         Check(TextOf(two) == "with it" && told.SequenceEqual(["res://two.level"]), "what goes on from a preset: " + string.Join(", ", told));
         files.Lay("res://base.preset", "{ \"tile_size\": 9"u8.ToArray());
         var ofPreset = WarningsOf(() =>

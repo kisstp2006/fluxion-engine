@@ -151,6 +151,12 @@ public sealed class IesProfile
 internal sealed class IesLoader : ResourceLoader<IesProfile, IesProfile>
 {
     public override IReadOnlyList<string> Endings => [".ies"];
+    public override bool Reloads(string part) => part.Length == 0;
+
+    public override void Exchanged(IesProfile now, IesProfile before)
+    {
+        foreach (var atlas in before.Places.Tables) ((ProfileAtlas)atlas).Exchange(now, before);
+    }
 
     protected override IesProfile Decode(byte[] bytes, string path) => IesProfile.Parse(Encoding.Latin1.GetString(bytes), path);
 

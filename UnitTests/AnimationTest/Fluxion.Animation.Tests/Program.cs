@@ -13,6 +13,7 @@ PlayerTests.Run();
 TweenTests.Run();
 SpriteTests.Run();
 PauseTests.Run();
+ReadAgainTests.Run();
 AnimatorTests.Run();
 AnimatorPersonTests.Run();
 AnimatorCharacterTests.Run();

@@ -21,6 +21,7 @@ public sealed class NavigationPlugin : GamePlugin;
 public sealed class NavigationMeshLoader : ResourceLoader<NavigationMesh, NavigationMesh>
 {
     public override IReadOnlyList<string> Endings => [NavigationMesh.Extension];
+    public override bool Reloads(string part) => part.Length == 0;
 
     protected override NavigationMesh Decode(byte[] bytes, string path) => NavigationMesh.Read(bytes);
 

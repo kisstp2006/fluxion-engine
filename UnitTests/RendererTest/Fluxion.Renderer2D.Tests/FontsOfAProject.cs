@@ -52,6 +52,22 @@ static class FontsOfAProject
             fonts.Fallbacks = [fonts.Load(AssetId.Parse(Symbols))];
         });
         check(changed.AsSpan().SequenceEqual(both), "a running game names other such fonts, and what was seen before follows");
+        var wrong = Path.Combine(folder, "fonts-again", "arial.ttf");
+        var again = In("fonts-again", $$"""{ "font": "{{Latin}}", "fallback_fonts": ["{{Symbols}}"] }""", application =>
+        {
+            // The two change places while words are shown in them, and back again.
+            void Give(string arial, string symbols)
+            {
+                foreach (var (file, font) in ((string, string)[])[(wrong, arial), (wrong.Replace("arial", "seguisym"), symbols)]) File.Copy(Fonts2D.SystemFontNamed(font), file, overwrite: true);
+                application.Resources.Reload(["res://arial.ttf", "res://seguisym.ttf"]);
+                application.Resources.FinishAll();
+            }
+            Draw(application, "fonts-again-before");
+            Give("seguisym.ttf", "arial.ttf");
+            check(!Draw(application, "fonts-again-swapped").AsSpan().SequenceEqual(both), "a font whose file is another one by now is shown so");
+            Give("arial.ttf", "seguisym.ttf");
+        });
+        check(again.AsSpan().SequenceEqual(both), "and as it was, once the file is");
         check(In("fonts-gone", $$"""{ "font": "{{Gone}}", "fallback_fonts": ["{{Gone}}"] }""").AsSpan().SequenceEqual(systems), "and fonts that are not there leave the words in the system's");
     }
 

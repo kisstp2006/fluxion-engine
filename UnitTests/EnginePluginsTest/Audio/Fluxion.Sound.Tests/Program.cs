@@ -125,6 +125,45 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     Check(Hear().Left > 0.3f, "and sounds on when it is let go");
 }
 
+// A file that changes while its sound is played.
+{
+    const string Loud = "res://again.wav";
+    void Write(float level, uint samples)
+    {
+        var made = new float[samples];
+        Array.Fill(made, level);
+        File.WriteAllBytes(Path.Combine(folder, "again.wav"), Wav.Write<float>(made, WavEncoding.F32, 1, SampleRate));
+    }
+    void Change(float level, uint samples)
+    {
+        Write(level, samples);
+        application.Resources.Reload([Loud]);
+        application.Resources.FinishAll();
+    }
+    Write(0.4f, SampleRate * 4);
+    var world = NewWorld();
+    var clip = sounds.Load(Loud);
+    var loops = world.Spawn(new AudioPlayer { Clip = clip, Autoplay = true, Loop = true });
+    Near(0.4f, Hear().Left, 0.01f, "as the file was");
+    var before = loops.Get<AudioPlayer>().Value.Position;
+    Change(0.2f, SampleRate * 2);
+    Near(0.2f, Hear().Left, 0.01f, "one that loops goes on with what the file is now");
+    Check(loops.Get<AudioPlayer>().Value.Position > before && sounds.Load(Loud) == clip, "from where it was, under the same id");
+    Near(2, sounds.SecondsOf(clip), 0.001f, "and it says how long it is now");
+    loops.Get<AudioPlayer>().Value.Stop();
+    Hear();
+    var once = world.Spawn(new AudioPlayer { Clip = clip, Autoplay = true });
+    Near(0.2f, Hear().Left, 0.01f, "one that plays once");
+    Change(0.6f, SampleRate * 2);
+    Near(0.2f, Hear().Left, 0.01f, "goes on as it began");
+    once.Get<AudioPlayer>().Value.Play();
+    Near(0.6f, Hear().Left, 0.01f, "and is the new one when it is played again");
+    File.WriteAllText(Path.Combine(folder, "again.wav"), "no sound at all");
+    application.Resources.Reload([Loud]);
+    application.Resources.FinishAll();
+    Near(0.6f, Hear().Left, 0.01f, "a file that is none leaves what was there");
+}
+
 {
     var world = NewWorld();
     var player = world.Spawn(Transform3D.At(0, 0, -5), Humming(), new AudioSpatial3D());

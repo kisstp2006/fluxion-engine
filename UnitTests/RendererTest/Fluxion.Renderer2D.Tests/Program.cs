@@ -230,6 +230,27 @@ foreach (var rotation in (float[])[0f, -0f, 0.5f, -MathF.PI, float.Epsilon, floa
     application.RunFrame();
     Check(loader.Loaded == solid && loader.State == ResourceState.Ready, $"and a script loads the set by its name and finds it ready: {loader.Loaded}");
     world.RemoveSystem(loader);
+
+    // A set whose file changes: the map's tiles are solid as it says now.
+    const string Again = "res://again.tileset";
+    void Lay(string text)
+    {
+        application.Files.Lay(Again, Encoding.UTF8.GetBytes(text));
+        application.Resources.Reload([Again]);
+        application.Resources.FinishAll();
+        physics.Sync();
+    }
+    Lay(SolidTiles.Replace("full", "none"));
+    var ground = world.Spawn(Transform2D.At(0, 1000), TileMap2D.Of(graphics.LoadTileSet(Again)));
+    ground.SetTile(0, 0, TileCell.At(0, 0, 0));
+    physics.Sync();
+    bool IsSolid() => physics.CastRay(new Vector2(8, 990), new Vector2(8, 1024)) is { } met && met.Body == ground.Id;
+    Check(!IsSolid(), "a set whose tiles stop nothing");
+    Lay(SolidTiles);
+    Check(IsSolid(), "stops what falls on it once its file says that its tiles are solid");
+    Lay("{ broken");
+    Check(IsSolid(), "and a broken file leaves it so");
+    ground.Despawn();
     map.EraseTile(5, 5);
     map.EraseTile(0, 0);
     map.EraseTile(1, 0);

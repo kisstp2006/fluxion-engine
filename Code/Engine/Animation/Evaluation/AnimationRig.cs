@@ -123,6 +123,24 @@ public sealed class AnimationRig
         return BindingOf(library, clip, mirrored);
     }
 
+    /// <summary>Lets go of what was bound of a library that another took the place of.</summary>
+    internal void Forget(AnimationLibrary library)
+    {
+        foreach (var clip in library.Clips)
+        {
+            _bindings.Remove(clip);
+            _mirroredBindings.Remove(clip);
+        }
+    }
+
+    /// <summary>Lets go of what was bound of clips that are not among <paramref name="clips"/>.</summary>
+    internal void KeepOnly(AnimationClip?[] clips)
+    {
+        foreach (var bindings in (ReadOnlySpan<Dictionary<AnimationClip, ClipBinding>>)[_bindings, _mirroredBindings])
+            foreach (var clip in bindings.Keys)
+                if (!clips.Contains(clip)) bindings.Remove(clip);
+    }
+
     /// <summary>The clip's tracks bound for once, with no player: what an editor scrubbing through it puts.</summary>
     public ClipBinding BindOnce(AnimationClip clip)
     {

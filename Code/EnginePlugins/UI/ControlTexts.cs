@@ -123,6 +123,16 @@ public static class ControlExtensions
     public static void SetUiTexture(this Entity entity, string path) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Texture, path ?? "");
 
+    /// <summary>The font of a control's words, which its <see cref="ThemeOverride.OverrideFont"/> has count.</summary>
+    [ScriptApi]
+    public static void SetUiFont(this Entity entity, string path) =>
+        entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Font, path ?? "");
+
+    /// <summary>The theme of a control and of what is in it, over the project's.</summary>
+    [ScriptApi]
+    public static void SetUiTheme(this Entity entity, string path) =>
+        entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Theme, path ?? "");
+
     [ScriptApi]
     public static void SetTouchAction(this Entity entity, string name) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Action, name ?? "");

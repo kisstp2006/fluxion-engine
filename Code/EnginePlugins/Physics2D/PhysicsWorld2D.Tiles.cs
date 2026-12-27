@@ -2,7 +2,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Diagnostics;
-using Fluxion.Core.Resources;
 using Fluxion.Ecs;
 using Fluxion.Physics;
 using Fluxion.Renderer2D;
@@ -16,7 +15,7 @@ namespace Fluxion.Plugins.Physics2D;
 /// change; a shape names its map, so a ray or a contact with the tiles comes back as the map.</summary>
 public sealed partial class PhysicsWorld2D
 {
-    private readonly record struct TileSettings(Handle<TileSet> Tiles, uint TilesRevision, uint CollisionLayer, uint CollisionMask, float Friction, float Bounce);
+    private readonly record struct TileSettings(TileSet? Tiles, uint TilesRevision, uint CollisionLayer, uint CollisionMask, float Friction, float Bounce);
 
     private struct TileBody
     {
@@ -48,7 +47,7 @@ public sealed partial class PhysicsWorld2D
                 ref var local = ref _entities.Find<Transform2D>(map, _transformId);
                 if (Unsafe.IsNullRef(ref local) || !TryPlace(map, local, out var at)) continue;
                 var tiles = Drawings?.Resources.Get(held.TileSet);
-                var settings = new TileSettings(held.TileSet, tiles?.Revision ?? 0, held.CollisionLayer, held.CollisionMask, held.Friction, held.Bounce);
+                var settings = new TileSettings(tiles, tiles?.Revision ?? 0, held.CollisionLayer, held.CollisionMask, held.Friction, held.Bounce);
                 foreach (var chunk in maps.ChunksOf(map))
                 {
                     ref var link = ref CollectionsMarshal.GetValueRefOrAddDefault(_tileBodies, chunk, out var exists);

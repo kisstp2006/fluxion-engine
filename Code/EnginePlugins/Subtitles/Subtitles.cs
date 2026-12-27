@@ -20,7 +20,7 @@ namespace Fluxion.Plugins.Subtitles;
 /// subtitles.PlayerLevel = SubtitleLevel.SpeechAndSounds;   // the menu's choice, kept from run to run
 /// subtitles.PlayerSize = 1.5f;
 /// </code></summary>
-public sealed class Subtitles : WorldModule
+public sealed class Subtitles : WorldModule, IReloader
 {
     /// <summary>How small and how large a player may have them.</summary>
     public const float LeastPlayerSize = 0.5f, MostPlayerSize = 3;
@@ -66,7 +66,18 @@ public sealed class Subtitles : WorldModule
     /// the file has it.</summary>
     public Func<string, string?>? Translate { get; set; }
 
-    protected override void Initialize() { }
+    protected override void Initialize() => _application.Resources.AddReloader(this);
+
+    IEnumerable<string> IReloader.Files => [];
+
+    /// <summary>A words file that is written while its sound is played already: looked for again. One that is read already is read again by itself.</summary>
+    ReloadWork? IReloader.Reload(string path)
+    {
+        if (!path.EndsWith(SoundWords.Extension, StringComparison.OrdinalIgnoreCase)) return null;
+        foreach (var (clip, words) in _words)
+            if (words.IsNone) _words.Remove(clip);
+        return null;
+    }
 
     /// <summary>Looks at every sound for what is being said.</summary>
     internal void Listen()
@@ -178,6 +189,7 @@ public sealed class Subtitles : WorldModule
 
     public override void Dispose()
     {
+        _application.Resources.RemoveReloader(this);
         foreach (var words in _words.Values) _application.Resources.Release(words);
         base.Dispose();
     }
