@@ -44,6 +44,12 @@ if (args is ["components"])
     ComponentRun.Run(Check);
     return;
 }
+if (args is ["taken"])
+{
+    TakenRun.Run(Check);
+    Console.WriteLine($"{checks} checks of newer code in a running game passed");
+    return;
+}
 if (args is ["assets"])
 {
     AssetRun.Run(Check);
@@ -83,8 +89,17 @@ GraphsRun();
 GraphFilesReload();
 PluginsReload();
 ComponentRun.Run(Check);
+InAProgramOfItsOwn("taken");
 Console.WriteLine($"Fluxion.ScriptingPlugin: {checks} checks passed");
 return;
+
+// What it loads as a program has it from its beginning stays loaded.
+void InAProgramOfItsOwn(string run)
+{
+    using var program = System.Diagnostics.Process.Start(Environment.ProcessPath!, run);
+    program.WaitForExit();
+    Check(program.ExitCode == 0, $"the run \"{run}\" ends well");
+}
 
 void Reloads()
 {
@@ -1351,7 +1366,8 @@ internal static class Game
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, deterministic: true));
 
     /// <summary>The code of a game that a test writes.</summary>
-    public static byte[] CompileSource(string name, string source) => Build(name, source);
+    /// <param name="uses">Other code that it is compiled against.</param>
+    public static byte[] CompileSource(string name, string source, params byte[][] uses) => Build(name, source, [.. uses.Select(image => MetadataReference.CreateFromImage(image))]);
 
     private static byte[] Build(string name, string source, params MetadataReference[] more)
     {

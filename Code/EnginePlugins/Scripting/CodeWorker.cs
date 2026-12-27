@@ -53,13 +53,15 @@ public sealed class CodeWorker : IDisposable
     private readonly List<(int Number, TaskCompletionSource Done)> _waiting = [];
     /// <summary>Those who want to play, by the number they asked with.</summary>
     private readonly List<(int Number, TaskCompletionSource<string?> Given)> _players = [];
+    /// <summary>Those who play already, and want the newer code.</summary>
+    private readonly List<(int Number, TaskCompletionSource<GameAssemblies?> Given)> _playing = [];
     private readonly Thread _thread;
     /// <summary>The program that follows the code, and the one beside it that tries scripts known not to come back.</summary>
     private WorkerProcess? _program, _beside;
     private bool _isTrying;
     /// <summary>The files last described, until others are being seen to; and those whose code ended the program, for good and once.</summary>
     private string? _described, _leave, _endedLoading;
-    private int _asked, _settled, _programAsked, _endings;
+    private int _asked, _settled, _programAsked, _assembliesAsked, _endings;
     private volatile bool _stopping;
     private volatile CodeDescription? _latest;
     private volatile CodeWorkerState _state;
@@ -124,7 +126,21 @@ public sealed class CodeWorker : IDisposable
         }
     }
 
-    private WorkerTold Told() => new([.. _faults.Values], _leave, _asked, _programAsked);
+    /// <summary>The assemblies of the game's own projects of the files as they are now, for a game that runs to go on in. Null where the code has an error,
+    /// and where only a build of the project itself makes them whole.</summary>
+    public Task<GameAssemblies?> AssembliesAsync(CancellationToken stop)
+    {
+        lock (_guard)
+        {
+            if (_state == CodeWorkerState.Stopped) return Task.FromResult<GameAssemblies?>(null);
+            var given = new TaskCompletionSource<GameAssemblies?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _playing.Add((++_assembliesAsked, given));
+            _program?.Tell(Told());
+            return given.Task.WaitAsync(stop);
+        }
+    }
+
+    private WorkerTold Told() => new([.. _faults.Values], _leave, _asked, _programAsked, _assembliesAsked);
 
     internal static string DescriptionFile(string root) => Path.Combine(root, ".fluxion", "code", "description.json");
 
@@ -172,7 +188,8 @@ public sealed class CodeWorker : IDisposable
         }
         _state = CodeWorkerState.Stopped;
         Answer(int.MaxValue);
-        GiveProgram(int.MaxValue, null);
+        Give(_players, int.MaxValue, null);
+        Give(_playing, int.MaxValue, null);
     }
 
     /// <summary>Hears the program until it ends, and sees to it that the next one does not end of the same.</summary>
@@ -220,7 +237,10 @@ public sealed class CodeWorker : IDisposable
                 }
                 break;
             case WorkerSays.Program:
-                GiveProgram(said.Settle, said.Name);
+                Give(_players, said.Settle, said.Name);
+                break;
+            case WorkerSays.Assemblies:
+                Give(_playing, said.Settle, said.Assemblies);
                 break;
             case WorkerSays.Compiling:
                 lock (_guard) _described = null;
@@ -342,12 +362,13 @@ public sealed class CodeWorker : IDisposable
         Changed?.Invoke();
     }
 
-    private void GiveProgram(int number, string? program)
+    /// <summary>Answers all who asked until then.</summary>
+    private void Give<T>(List<(int Number, TaskCompletionSource<T> Given)> waiting, int number, T what)
     {
         lock (_guard)
         {
-            foreach (var (_, given) in _players.Where(player => player.Number <= number)) given.SetResult(program);
-            _players.RemoveAll(player => player.Number <= number);
+            foreach (var (_, given) in waiting.Where(one => one.Number <= number)) given.SetResult(what);
+            waiting.RemoveAll(one => one.Number <= number);
         }
     }
 

@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
+    <ProjectReference Include="../../../Code/Tools/Play/Fluxion.Play.csproj" />
   </ItemGroup>
 </Project>

@@ -75,7 +75,7 @@ public static partial class CodeWorkerProgram
         private Dictionary<string, string> _faults = [];
         private WorkerTold _told = new(null, null, 0);
         private long _changedAt;
-        private int _settled, _programAsked;
+        private int _settled, _programAsked, _assembliesAsked;
         private bool _isUnread;
         /// <summary>Whether the code followed last compiled.</summary>
         private bool _isCompiled;
@@ -122,6 +122,7 @@ public static partial class CodeWorkerProgram
                     }
                     Say(new(WorkerSays.Program) { Settle = _programAsked = told.Program, Name = program });
                 }
+                GiveAssemblies(told);
                 if (told.Settle != _settled) Say(new(WorkerSays.Settled) { Settle = _settled = told.Settle });
                 if (_code.IsCold) WarmUp();
                 GC.Collect();
@@ -133,6 +134,13 @@ public static partial class CodeWorkerProgram
 
         /// <summary>Whether the code is good, and its program, which is not whole, is to be built anew.</summary>
         private bool WantsProgram() => _isCompiled && !_isUnread && Asked(_code.WantsProgram);
+
+        /// <summary>For a game that runs. Where the code has an error, there are none.</summary>
+        private void GiveAssemblies(WorkerTold told)
+        {
+            if (told.Assemblies == _assembliesAsked) return;
+            Say(new(WorkerSays.Assemblies) { Settle = _assembliesAsked = told.Assemblies, Assemblies = _isCompiled && !_isUnread ? Asked(_code.Assemblies) : null });
+        }
 
         private string? ProgramNow() => _isCompiled && !_isUnread ? Asked(_code.Program) : null;
 
@@ -222,8 +230,9 @@ public static partial class CodeWorkerProgram
             {
                 isCalled = true;
                 var told = Volatile.Read(ref _told);
-                if (told.Program == _programAsked && told.Settle == _settled || !Asked(_code.IsAsSeen) || ProgramNow() is not { } program) continue;
+                if (told.Program == _programAsked && told.Settle == _settled && told.Assemblies == _assembliesAsked || !Asked(_code.IsAsSeen) || ProgramNow() is not { } program) continue;
                 Say(new(WorkerSays.Program) { Settle = _programAsked = told.Program, Name = program });
+                GiveAssemblies(told);
                 Say(new(WorkerSays.Settled) { Settle = _settled = told.Settle });
             }
             warming.GetAwaiter().GetResult();
@@ -392,7 +401,7 @@ public static partial class CodeWorkerProgram
 
 /// <summary>What the worker's program says it does.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<WorkerSays>))]
-internal enum WorkerSays { Compiling, Loading, Making, Ready, Failed, Settled, Program }
+internal enum WorkerSays { Compiling, Loading, Making, Ready, Failed, Settled, Program, Assemblies }
 
 /// <summary>A line of the worker's program.</summary>
 /// <param name="Says">What it does from now on.</param>
@@ -405,6 +414,9 @@ internal sealed record WorkerLine(WorkerSays Says)
     /// <summary>The files it is of.</summary>
     public string? Code { get; init; }
 
+    /// <summary>What a game that runs goes on in; null where there is nothing for it.</summary>
+    public GameAssemblies? Assemblies { get; init; }
+
     /// <summary>The number it was asked with.</summary>
     public int Settle { get; init; }
 }
@@ -414,7 +426,8 @@ internal sealed record WorkerLine(WorkerSays Says)
 /// <param name="Leave">The files whose code ended the program: they are left until one changes.</param>
 /// <param name="Settle">The number to answer when it has seen to the files as they are now.</param>
 /// <param name="Program">The number to answer when the game's program is of the files as they are now.</param>
-internal sealed record WorkerTold(IReadOnlyList<KnownFault>? Faults, string? Leave, int Settle, int Program = 0)
+/// <param name="Assemblies">The number to answer with the game's assemblies of the files as they are now, for one that runs.</param>
+internal sealed record WorkerTold(IReadOnlyList<KnownFault>? Faults, string? Leave, int Settle, int Program = 0, int Assemblies = 0)
 {
     /// <summary>Has it only make one of each of these scripts, in the code of the files <see cref="Code"/> stands for, and
     /// end.</summary>

@@ -31,11 +31,11 @@ static class LiveWire
     public const char Within = '/';
 
     /// <summary>The kinds. Of the game: that it is there, how it stands, what hangs from a thing, what was found, what a picked thing has, the
-    /// answer to a change, where a thing hangs, its figures.</summary>
-    public const string Live = "live", State = "state", Rows = "rows", Found = "found", Thing = "thing", Did = "did", Way = "way", Figures = "figures";
+    /// answer to a change, where a thing hangs, its figures, what became of newer code.</summary>
+    public const string Live = "live", State = "state", Rows = "rows", Found = "found", Thing = "thing", Did = "did", Way = "way", Figures = "figures", Took = "took";
     /// <summary>Of the editor: which figures it wants, whether an error is to hold the game, the list below a thing, what it looks for, what is
-    /// picked, a change, and where a thing hangs. How the game runs it is told as by its console.</summary>
-    public const string Watch = "watch", Faults = "hold-at-faults", Open = "open", Find = "find", Pick = "pick", Set = "set", Where = "where";
+    /// picked, a change, where a thing hangs, and the game's newer code. How the game runs it is told as by its console.</summary>
+    public const string Watch = "watch", Faults = "hold-at-faults", Open = "open", Find = "find", Pick = "pick", Set = "set", Where = "where", Code = "code";
 
     public static string? TextOf(this JsonElement message, string member) =>
         message.TryGetProperty(member, out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;

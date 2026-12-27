@@ -156,6 +156,8 @@ public sealed partial class Scripts
         using var scope = Enter();
         foreach (var (callback, state, script) in _running)
         {
+            // A task that older code awaited ended after newer code had taken its place.
+            if (LoadedCode.IsGone(state as Action ?? (Delegate)callback)) continue;
             _current = script;
             try
             {

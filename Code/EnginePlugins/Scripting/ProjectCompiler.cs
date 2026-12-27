@@ -38,6 +38,8 @@ public sealed partial class ProjectCompiler : IDisposable
     private readonly GeneratorContext _generators;
     private readonly EmitOptions _emit = new(debugInformationFormat: DebugInformationFormat.PortablePdb);
     private readonly HashSet<string> _allOf;
+    /// <summary>The first line of each source that is another than it was, until it is told.</summary>
+    private readonly Dictionary<string, int> _changed = new(StringComparer.OrdinalIgnoreCase);
     private CSharpCompilation _compilation;
     private GeneratorDriver _driver;
 
@@ -135,12 +137,14 @@ public sealed partial class ProjectCompiler : IDisposable
             {
                 _compilation = _compilation.RemoveSyntaxTrees(_sources[path].Tree);
                 _sources.Remove(path);
+                lock (_changed) _changed.Remove(path);
             }
             foreach (var path in sources.Except(here, StringComparer.OrdinalIgnoreCase))
             {
                 var source = new Source(Parse(path), File.GetLastWriteTimeUtc(path));
                 _sources[path] = source;
                 _compilation = _compilation.AddSyntaxTrees(source.Tree);
+                lock (_changed) _changed[path] = 1;
             }
         }
         foreach (var ending in _allOf)
@@ -194,6 +198,8 @@ public sealed partial class ProjectCompiler : IDisposable
             {
                 var tree = Parse(path);
                 _compilation = _compilation.ReplaceSyntaxTree(held.Tree, tree);
+                if (tree.GetChangedSpans(held.Tree) is [var first, ..])
+                    lock (_changed) _changed[path] = tree.GetLineSpan(first).StartLinePosition.Line + 1;
                 _sources[path] = new Source(tree, written);
             }
             catch (IOException unread)
@@ -221,6 +227,18 @@ public sealed partial class ProjectCompiler : IDisposable
         return emitted.Success
             ? new ProjectBuildResult(_project, problems, image.ToArray(), withSymbols ? symbols.ToArray() : null)
             : new ProjectBuildResult(_project, null, problems);
+    }
+
+    /// <summary>Where the project's sources were written anew since this was asked last: the first line of each, from one.</summary>
+    internal IReadOnlyList<(string File, int Line)> TakeChanged()
+    {
+        // It may be asked while the code is compiled to be quick the next time.
+        lock (_changed)
+        {
+            (string, int)[] changed = [.. _changed.Select(place => (place.Key, place.Value))];
+            _changed.Clear();
+            return changed;
+        }
     }
 
     /// <summary>The file and the line, from one, where the project's own sources declare a type, or a <paramref name="member"/> of

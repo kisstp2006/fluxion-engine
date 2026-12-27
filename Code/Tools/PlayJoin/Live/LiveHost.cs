@@ -29,6 +29,7 @@ internal sealed class LiveHost : IDisposable
     private readonly ConcurrentQueue<(string Kind, JsonElement Message)> _heard = new();
     private readonly LiveTree _tree;
     private readonly LiveThings _things;
+    private readonly CodeTaker _code;
     private readonly LiveFigureCounter _figures;
     private readonly LiveLook[] _looks;
     private volatile bool _isJoined, _isLeft;
@@ -41,7 +42,7 @@ internal sealed class LiveHost : IDisposable
         _application = application;
         _pipe = new(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         _talk = new(_pipe, Hear, Left, what => Log.Warning($"From the editor: {what}."));
-        (_tree, _things, _figures) = (new(_talk), new(_talk, application), new(_talk, application));
+        (_tree, _things, _figures, _code) = (new(_talk), new(_talk, application), new(_talk, application), new(_talk, application));
         _looks = [_tree.Lists, _things.Fields, _tree.Search];
         application.FrameStarting += Do;
         application.FrameDrawn += Look;
@@ -114,6 +115,10 @@ internal sealed class LiveHost : IDisposable
             // It may have changed what is seen, also in a game that is held still.
             _application.DrawAgain();
         }
+        if (!_code.Swap()) return;
+        _tree.Forget();
+        _things.Forget();
+        _application.DrawAgain();
     }
 
     /// <summary>Hears that something went wrong, whichever thread says it.</summary>
@@ -155,6 +160,7 @@ internal sealed class LiveHost : IDisposable
             if (_application.Graphics is { } graphics) json.WriteString("backend", graphics.Device.Backend.ToString());
             json.WriteStartArray("can");
             foreach (var can in (ReadOnlySpan<string>)["tree", "fields", "figures", "faults"]) json.WriteStringValue(can);
+            if (CodeTaker.CanTake) json.WriteStringValue(LiveWire.Code);
             json.WriteEndArray();
         });
     }
@@ -170,6 +176,7 @@ internal sealed class LiveHost : IDisposable
             case LiveWire.Where: _tree.TellWay(message); return;
             case LiveWire.Pick: _things.Pick(message); return;
             case LiveWire.Set: _things.Set(message); return;
+            case LiveWire.Code: _code.Take(message); return;
             default: Core.Diagnostics.Live.Tell(kind, message); return;
         }
     }

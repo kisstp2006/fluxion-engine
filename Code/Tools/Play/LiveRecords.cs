@@ -2,7 +2,7 @@
 namespace Fluxion.Play;
 
 /// <summary>Who a game is that tells what runs in it.</summary>
-/// <param name="Can">What it can be asked for: <c>tree</c>, <c>fields</c>, <c>figures</c>, … Only these are of use with it.</param>
+/// <param name="Can">What it can be asked for: <c>tree</c>, <c>fields</c>, <c>figures</c>, <c>code</c>, … Only these are of use with it.</param>
 /// <param name="Backend">What it draws with, as <c>D3D12</c>; null for one without a picture.</param>
 public sealed record LiveHello(int Version, int Process, bool HasDebugger, string? Backend, IReadOnlySet<string> Can);
 
@@ -63,6 +63,16 @@ public sealed record LiveWay(int World, IReadOnlyList<LiveRow> Rows)
 /// <param name="Json">Its object as a scene has it, with every field; null for one that is gone.</param>
 /// <param name="Own">What its scripts hold beside that, as words: an object for each script, by its place.</param>
 public sealed record LiveThing(int World, ulong Id, string? Json, string? Own = null);
+
+/// <summary>What became of newer code that a game was to go on in.</summary>
+/// <param name="IsNewer">It was other than what ran, and the game goes on in it.</param>
+/// <param name="Seconds">From when the game heard of it until it went on.</param>
+/// <param name="Objects">How many objects of its code, as scripts and systems, were made again.</param>
+/// <param name="Components">How many components of its entities were, as their fields changed.</param>
+/// <param name="Lost">What could not be carried over, in English: a field that is gone, a script without a type, a wait that ended.</param>
+/// <param name="Wrong">Why the game runs on in its older code, in English; with <paramref name="IsNewer"/>, what went wrong within.</param>
+/// <param name="IsGone">The game ended before it answered.</param>
+public sealed record LiveCode(bool IsNewer, double Seconds, int Objects, int Components, IReadOnlyList<string> Lost, string? Wrong = null, bool IsGone = false);
 
 /// <summary>What became of a change.</summary>
 /// <param name="Was">The JSON that was there before; null for nothing.</param>

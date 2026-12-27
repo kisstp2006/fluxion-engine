@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Fluxion.Core.Project;
+using Fluxion.Play;
 using Fluxion.Plugins.Scripting;
 
 // A game's code followed as an editor follows it, in a folder with spaces and accents: constructors that never come
@@ -61,6 +62,7 @@ try
     {
         using var alone = CodeWorker.Start(NewGame("Játék, most"), new CodeWorkerOptions());
         Played(alone, "Játék, most");
+        GoneOnIn(alone, "Játék, most");
         Console.WriteLine($"Fluxion code worker: {checks} checks passed");
         return;
     }
@@ -90,7 +92,11 @@ try
         LaterEnd(worker);
         ProjectFile(worker);
     }
-    using (var worker = CodeWorker.Start(NewGame("Játék"), new CodeWorkerOptions())) Played(worker, "Játék");
+    using (var worker = CodeWorker.Start(NewGame("Játék"), new CodeWorkerOptions()))
+    {
+        Played(worker, "Játék");
+        GoneOnIn(worker, "Játék");
+    }
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
         Check(Part(worker, "Meadow.Guard").Fields.Count == 2, "another worker knows at once what the last one knew");
     Console.WriteLine($"Fluxion code worker: {checks} checks passed");
@@ -342,6 +348,54 @@ try
             game.WaitForExit();
             Check(game.ExitCode == 0, $"the program runs {when}: {said.Result}");
         }
+    }
+
+    // A game that runs goes on in what was saved.
+    void GoneOnIn(CodeWorker worker, string title)
+    {
+        string root = Path.Combine(work.FullName, title), script = Path.Combine(root, "Game", "Walker.cs"), live = Path.Combine(root, ".fluxion", "code", "live");
+        File.WriteAllText(script, "namespace Meadow;\npublic sealed class Hops : Script\n{\n    public int High = 1;\n    private int _hopped;\n}\n");
+        var program = ProgramFrom(worker);
+        var given = AssembliesFrom(worker);
+        Check(given is { Files: [var plugins, var game] } && Path.GetFileName(plugins) == "Meadow.Plugins.dll" && game == Path.Combine(Path.GetDirectoryName(plugins)!, Path.GetFileName(program!)) && Path.GetDirectoryName(Path.GetDirectoryName(plugins)) == live,
+            "its assemblies, the one that is used first: " + string.Join(", ", given?.Files ?? []));
+        Check(given!.Files.All(file => File.Exists(file) && File.Exists(Path.ChangeExtension(file, ".pdb"))), "with their symbols");
+        Check(AssembliesFrom(worker) is { Changed: [] } same && same.Files.SequenceEqual(given.Files), "asked once more they are the same, and nothing was written since");
+
+        using var session = new PlaySession(new() { ProjectFolder = root, Program = program, Arguments = ["--headless"] });
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        session.Said += line => lines.Enqueue(line.Text);
+        session.Start();
+        Check(session.Live.Joined.WaitAsync(waitAtMost).GetAwaiter().GetResult() && session.Live.Can("code"), "the game runs, and says that it takes code: " + string.Join("\n", lines));
+        Check(Took(given) is { IsNewer: false, Wrong: null }, "it has this code already");
+
+        var watch = Stopwatch.StartNew();
+        File.WriteAllText(script, "namespace Meadow;\npublic sealed class Hops : Script\n{\n    public int High = 1;\n    private float _hopped;\n}\n");
+        var newer = AssembliesFrom(worker);
+        Check(newer is { Changed: [{ File: "Game/Walker.cs", Line: 5 }] } && newer.Files[0] != given.Files[0], "a save is given in another folder, with its place: " + string.Join(", ", newer?.Changed ?? []));
+        var took = Took(newer!);
+        Said($"a save went on in the running game after {watch.ElapsedMilliseconds} ms, of which the game took {took.Seconds * 1000:F0}");
+        Check(took is { IsNewer: true, Wrong: null, Lost: [] }, $"the game goes on in it: {took} {string.Join("; ", took.Lost)}");
+
+        File.WriteAllText(script, "namespace Meadow; public sealed class Hops : Script { int _wrong = missing; }");
+        Check(AssembliesFrom(worker) is null, "of code with an error there are none");
+        File.WriteAllText(script, "namespace Meadow; public sealed class Hops : Script;");
+        File.WriteAllText(Path.Combine(root, "Plugins", "Shoe.cs"), "namespace Meadow; public sealed class Shoe { public int Size; }");
+        newer = AssembliesFrom(worker);
+        Check(newer is { Changed.Count: 2 }, "mended there are, with every place since the last: " + string.Join(", ", newer?.Changed ?? []));
+        Check(Took(newer!) is { IsNewer: true, Wrong: null }, "both projects are taken in");
+        Check(Directory.GetDirectories(live).Length <= 2, "older folders are gone");
+        Check(!session.Completion.IsCompleted, "the game still runs");
+        session.StopAsync().Wait(waitAtMost);
+        Check(!lines.Any(line => line.Contains("Error", StringComparison.Ordinal)), "without a fault: " + string.Join("\n", lines));
+
+        LiveCode Took(GameAssemblies assemblies) => session.Live.TakeCodeAsync(assemblies.Files).WaitAsync(waitAtMost).GetAwaiter().GetResult();
+    }
+
+    GameAssemblies? AssembliesFrom(CodeWorker worker)
+    {
+        using var stop = new CancellationTokenSource(waitAtMost);
+        return worker.AssembliesAsync(stop.Token).GetAwaiter().GetResult();
     }
 
     string? ProgramFrom(CodeWorker worker)

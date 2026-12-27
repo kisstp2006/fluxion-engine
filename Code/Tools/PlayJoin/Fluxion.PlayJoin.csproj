@@ -15,6 +15,7 @@
     <Compile Include="../Play/PlayWire.cs" />
     <Compile Include="../Play/LiveWire.cs" />
     <InternalsVisibleTo Include="Fluxion.Live.Tests" />
+    <InternalsVisibleTo Include="Fluxion.ScriptingPlugin.Tests" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
   </ItemGroup>
 </Project>

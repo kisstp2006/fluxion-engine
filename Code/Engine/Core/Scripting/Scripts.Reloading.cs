@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 
 namespace Fluxion.Core.Scripting;
 
@@ -113,14 +114,18 @@ public sealed partial class Scripts
         _activeAt = ulong.MaxValue;
     }
 
-    /// <summary>What the older code's scripts awaited is its code's: it never comes back.</summary>
+    /// <summary>What the older code's scripts awaited is its code's: it never comes back, neither what waits here nor a task that ends later
+    /// (<see cref="RunPosted"/>).</summary>
     [RequiresUnreferencedCode(CodeReload.Why)]
     [RequiresDynamicCode(CodeReload.Why)]
     private void EndWaitsOf(CodeReload reload)
     {
         var kept = 0;
+        var ended = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var index = 0; index < _waitingCount; index++)
             if (!reload.IsPrevious(_waiting[index].Script.GetType())) _waiting[kept++] = _waiting[index];
+            else CollectionsMarshal.GetValueRefOrAddDefault(ended, MethodOf(_waiting[index]), out _)++;
+        foreach (var (method, count) in ended) reload.Lose(count == 1 ? $"a wait of {method} ended" : $"{count} waits of {method} ended");
         Array.Clear(_waiting, kept, _waitingCount - kept);
         _waitingCount = kept;
         lock (_postedGuard)
@@ -128,5 +133,14 @@ public sealed partial class Scripts
             _posted.RemoveAll(posted => posted.Script is { } script && reload.IsPrevious(script.GetType()));
             _postedCount = _posted.Count;
         }
+    }
+
+    /// <summary>The method that waits, as <c>Door.Open</c>. The compiler makes a type of an async method, <c>&lt;Open&gt;d__5</c>, which .NET keeps in a
+    /// generic one of its own.</summary>
+    private static string MethodOf(in Waiting waiting)
+    {
+        var script = waiting.Script.GetType().Name;
+        var name = waiting.Continuation.Target?.GetType().GenericTypeArguments is [.., var method] ? method.Name : "";
+        return name.IndexOf('>') is var end and > 1 && name[0] == '<' ? $"{script}.{name[1..end]}" : script;
     }
 }

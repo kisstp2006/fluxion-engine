@@ -29,6 +29,7 @@ public sealed class LiveGame : IDisposable
     private readonly TaskCompletionSource<bool> _joined = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveAnswer>> _asked = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveWay>> _sought = new();
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveCode>> _given = new();
     private readonly ConcurrentDictionary<string, Action<JsonElement>> _handlers = new(StringComparer.Ordinal);
     private int _lastAsked;
 
@@ -108,6 +109,19 @@ public sealed class LiveGame : IDisposable
     private Task<LiveWay> WhereAsync(Action<Utf8JsonWriter> which) => Ask(_sought, LiveWire.Where, which, Nowhere);
 
     private static readonly LiveWay Nowhere = new(0, []);
+    private static readonly LiveCode Untaken = new(false, 0, 0, 0, [], IsGone: true);
+
+    /// <summary>Has the game go on in newer code of its own projects, before its next frame: its scripts, systems and components keep their values. To be
+    /// asked of one that can <c>code</c>, and again only once this was answered.</summary>
+    /// <param name="assemblies">The assembly of each project, those that others use before them, with their symbols beside them. What is as it runs is left
+    /// as it is.</param>
+    /// <returns>Once the game goes on. One that is halted in a debugger answers when it does.</returns>
+    public Task<LiveCode> TakeCodeAsync(IReadOnlyList<string> assemblies) => Ask(_given, LiveWire.Code, json =>
+    {
+        json.WriteStartArray("files");
+        foreach (var file in assemblies) json.WriteStringValue(file);
+        json.WriteEndArray();
+    }, Untaken);
 
     /// <summary>Has all that these things have be told by <see cref="ThingCame"/>, now and each time that something of it is another.</summary>
     /// <param name="own">Also what their scripts hold that no scene has.</param>
@@ -222,6 +236,10 @@ public sealed class LiveGame : IDisposable
             case LiveWire.Did:
                 if (_asked.TryRemove(message.WholeOf("n"), out var asked)) asked.TrySetResult(new(JsonOrNone(message, "was"), JsonOrNone(message, "now"), message.TextOf("wrong"), message.IsSet("gone")));
                 return;
+            case LiveWire.Took:
+                if (_given.TryRemove(message.WholeOf("n"), out var given))
+                    given.TrySetResult(new(message.IsSet("newer"), message.NumberOf("seconds"), message.WholeOf("objects"), message.WholeOf("components"), [.. TextsOf(message, "lost")], message.TextOf("wrong")));
+                return;
             case LiveWire.Way:
                 if (_sought.TryRemove(message.WholeOf("n"), out var sought)) sought.TrySetResult(new(message.WholeOf("world"), RowsOf(message)));
                 return;
@@ -269,6 +287,7 @@ public sealed class LiveGame : IDisposable
         _joined.TrySetResult(false);
         Refuse(_asked, Gone);
         Refuse(_sought, Nowhere);
+        Refuse(_given, Untaken);
         Tell(Changed);
     }
 

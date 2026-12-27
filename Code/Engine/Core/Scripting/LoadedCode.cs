@@ -5,26 +5,69 @@ using System.Runtime.Loader;
 
 namespace Fluxion.Core.Scripting;
 
-/// <summary>What the engine's tables of types do when code handed to them is unloaded. A hot reload's code is in a
-/// collectible load context, and a table that kept its types would keep that code from going.</summary>
-internal static class LoadedCode
+/// <summary>Lets go of code that newer code took the place of. A hot reload's code is in a collectible load context, and a table of the
+/// engine's that kept its types would keep that code from going, or make things of the older code.</summary>
+public static class LoadedCode
 {
     private static readonly ConditionalWeakTable<Assembly, List<Action<Assembly>>> Watched = [];
+    private static readonly ConditionalWeakTable<Assembly, object> Gone = [];
+    /// <summary>.NET unloads a context that nobody holds, though its code still runs.</summary>
+    private static readonly HashSet<AssemblyLoadContext> Held = [];
+    private static volatile bool _isAnyGone;
 
-    /// <summary>Calls <paramref name="forget"/> with <paramref name="assembly"/> when its load context unloads: once for
-    /// each table, however often the table asks. Code that cannot unload is never forgotten.</summary>
-    public static void WhenUnloaded(Assembly assembly, Action<Assembly> forget)
+    /// <summary>Keeps a context loaded until its assembly is let go of.</summary>
+    internal static void Hold(AssemblyLoadContext context)
     {
-        if (!assembly.IsCollectible) return;
+        lock (Held) Held.Add(context);
+    }
+
+    /// <summary>Has the engine's tables forget the types of an assembly whose objects were made again in newer code, and unloads it where it can be. The
+    /// code a program was started with stays in memory.</summary>
+    public static void LetGo(Assembly assembly)
+    {
+        Gone.TryAdd(assembly, assembly.GetName());
+        _isAnyGone = true;
+        if (!assembly.IsCollectible)
+        {
+            Forget(assembly);
+            return;
+        }
+        if (AssemblyLoadContext.GetLoadContext(assembly) is not { } context) return;
+        lock (Held) Held.Remove(context);
+        // It has the tables forget as it does so.
+        context.Unload();
+    }
+
+    /// <summary>Whether code that was let go of would run, as what comes back from a task that it had begun.</summary>
+    internal static bool IsGone(Delegate code) => _isAnyGone && (IsGone(code.Method.Module.Assembly) || code.Target?.GetType() is { } target && IsGone(target));
+
+    private static bool IsGone(Type type) => IsGone(type.Assembly) || Array.Exists(type.GenericTypeArguments, IsGone);
+
+    private static bool IsGone(Assembly assembly) => Gone.TryGetValue(assembly, out _);
+
+    private static void Forget(Assembly assembly)
+    {
+        Action<Assembly>[] tables;
+        lock (Watched)
+        {
+            if (!Watched.TryGetValue(assembly, out var watching)) return;
+            tables = [.. watching];
+        }
+        foreach (var table in tables) table(assembly);
+    }
+
+    /// <summary>Calls <paramref name="forget"/> with <paramref name="assembly"/> when its load context unloads, or when newer code took its place: once
+    /// for each table, however often the table asks.</summary>
+    internal static void WhenUnloaded(Assembly assembly, Action<Assembly> forget)
+    {
+        // Nothing takes the place of code that was compiled ahead.
+        if (!RuntimeFeature.IsDynamicCodeSupported) return;
         lock (Watched)
         {
             if (!Watched.TryGetValue(assembly, out var tables))
             {
                 Watched.Add(assembly, tables = []);
-                AssemblyLoadContext.GetLoadContext(assembly)!.Unloading += _ =>
-                {
-                    foreach (var table in tables) table(assembly);
-                };
+                if (assembly.IsCollectible) AssemblyLoadContext.GetLoadContext(assembly)!.Unloading += _ => Forget(assembly);
             }
             if (!tables.Contains(forget)) tables.Add(forget);
         }
@@ -32,7 +75,7 @@ internal static class LoadedCode
 
     /// <summary>As <see cref="WhenUnloaded"/>, for each assembly <paramref name="type"/> is made of: a generic type of
     /// one closed with another's goes when either does.</summary>
-    public static void WhenAnyUnloaded(Type type, Action<Assembly> forget)
+    internal static void WhenAnyUnloaded(Type type, Action<Assembly> forget)
     {
         WhenUnloaded(type.Assembly, forget);
         if (type.HasElementType) WhenAnyUnloaded(type.GetElementType()!, forget);
@@ -42,7 +85,7 @@ internal static class LoadedCode
 
     /// <summary>Whether <paramref name="type"/> is of <paramref name="assembly"/>, or made of one of its types, such
     /// as a list of them.</summary>
-    public static bool Uses(Type type, Assembly assembly)
+    internal static bool Uses(Type type, Assembly assembly)
     {
         if (type.Assembly == assembly) return true;
         if (type.HasElementType) return Uses(type.GetElementType()!, assembly);

@@ -16,5 +16,6 @@
     <Compile Include="../../EnginePlugins/Scripting/SharedBuild.cs" />
     <InternalsVisibleTo Include="Fluxion.Play.Tests" />
     <InternalsVisibleTo Include="Fluxion.Live.Tests" />
+    <InternalsVisibleTo Include="Fluxion.ScriptingPlugin.Tests" />
   </ItemGroup>
 </Project>

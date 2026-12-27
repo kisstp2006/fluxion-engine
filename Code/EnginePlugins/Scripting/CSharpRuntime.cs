@@ -4,7 +4,6 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
-using System.Runtime.Loader;
 using Fluxion.Core.Application;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
@@ -16,12 +15,11 @@ namespace Fluxion.Plugins.Scripting;
 /// <summary>A C# project's code, loaded: a module's unit in the C# runtime.</summary>
 public sealed class ProjectCode
 {
-    internal ProjectCode(string project, ulong module, ScriptHost host, ProjectLoadContext context, Assembly assembly, string? outputFolder)
+    internal ProjectCode(string project, ulong module, ScriptHost host, Assembly assembly, string? outputFolder)
     {
         Project = project;
         Module = module;
         Host = host;
-        Context = context;
         Assembly = assembly;
         OutputFolder = outputFolder;
         Api = ScriptApiParts.Of(assembly.GetName().Name!);
@@ -47,8 +45,6 @@ public sealed class ProjectCode
 
     internal ScriptHost Host { get; }
 
-    internal ProjectLoadContext Context { get; private set; }
-
     /// <summary>What it gave the scripting API as it loaded, taken back as it goes.</summary>
     internal ScriptApiPart? Api { get; private set; }
 
@@ -56,34 +52,21 @@ public sealed class ProjectCode
     /// reload.</summary>
     internal List<Companion> Companions { get; } = [];
 
-    /// <summary>The contexts of the other projects' older code, unloaded with this one's.</summary>
-    internal List<ProjectLoadContext> Retired { get; } = [];
+    /// <summary>The other projects' older code, let go of with this one's.</summary>
+    internal List<Assembly> Retired { get; } = [];
 
-    /// <summary>Takes newer code in place: the context of the older, to be unloaded.</summary>
-    internal ProjectLoadContext Swap(Companion newer)
+    /// <summary>Takes newer code in place: the older, to be let go of.</summary>
+    internal Assembly Swap(Companion newer)
     {
-        var older = Context;
-        (Context, Assembly, OutputFolder) = (newer.Context, newer.Assembly, newer.OutputFolder ?? OutputFolder);
+        var older = Assembly;
+        (Assembly, OutputFolder) = (newer.Assembly, newer.OutputFolder ?? OutputFolder);
         Api = ScriptApiParts.Of(newer.Assembly.GetName().Name!);
         return older;
     }
 }
 
 /// <summary>Another project's newer code, loaded in a reload of the one it uses or that uses it.</summary>
-internal sealed record Companion(ProjectCode Code, ProjectLoadContext Context, Assembly Assembly, string? OutputFolder);
-
-/// <summary>Where a project's code is loaded: collectible, so newer code can take its place. The code of the other
-/// projects loaded, the Plugins project's for the Game project, comes from the assemblies given; the engine's comes
-/// from the default one.</summary>
-internal sealed class ProjectLoadContext(string name, IReadOnlyList<Assembly> others) : AssemblyLoadContext(name, isCollectible: true)
-{
-    protected override Assembly? Load(AssemblyName assemblyName)
-    {
-        foreach (var other in others)
-            if (string.Equals(other.GetName().Name, assemblyName.Name, StringComparison.Ordinal)) return other;
-        return null;
-    }
-}
+internal sealed record Companion(ProjectCode Code, Assembly Assembly, string? OutputFolder);
 
 /// <summary>
 /// The C# runtime of the scripting core's host. Each of its modules is a C# project, a <c>.csproj</c>, built with
@@ -176,40 +159,25 @@ public sealed class CSharpRuntime : IScriptRuntime
         }
         var projects = batch.Select(entry => entry.Code.Project).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var others = _live.Values.Where(code => !projects.Contains(code.Project)).Select(code => code.Assembly).ToList();
-        var loaded = new List<(ProjectLoadContext Context, Assembly Assembly)>(batch.Count);
-        object? Fail(string message)
-        {
-            foreach (var (context, _) in loaded) context.Unload();
-            host.Report(module, Severity.Error, message, path);
-            return null;
-        }
+        NewerCode loaded;
         try
         {
-            foreach (var (code, replaces) in batch)
-            {
-                var context = new ProjectLoadContext($"{Path.GetFileNameWithoutExtension(code.Project)} {host.Version(replaces?.Module ?? module) + 1}", [.. others]);
-                using var imageStream = new MemoryStream(code.Image, writable: false);
-                using var symbolsStream = code.Symbols is null ? null : new MemoryStream(code.Symbols, writable: false);
-                var assembly = context.LoadFromStream(imageStream, symbolsStream);
-                loaded.Add((context, assembly));
-                others.Add(assembly);
-                if (StaleAgainst(assembly, context) is { } stale) return Fail(stale);
-            }
-            // Hands their scripts, components and systems to the engine's tables before anything of them runs.
-            foreach (var (_, assembly) in loaded) RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+            loaded = NewerCode.Load(batch.Select(entry => new CodeImage($"{Path.GetFileNameWithoutExtension(entry.Code.Project)} {host.Version(entry.Replaces?.Module ?? module) + 1}", entry.Code.Image, entry.Code.Symbols)), others);
+            loaded.Begin();
         }
-        catch (Exception failure) when (failure is BadImageFormatException or FileLoadException or TypeInitializationException or IOException)
+        catch (CodeRefusedException refused)
         {
-            return Fail($"the built code does not load: {failure.InnerException?.Message ?? failure.Message}");
+            host.Report(module, Severity.Error, refused.Message, path);
+            return null;
         }
         ProjectCode? made = null;
         var companions = new List<Companion>();
         for (var index = 0; index < batch.Count; index++)
         {
             var ((project, _, _, outputFolder), replaces) = batch[index];
-            var (context, assembly) = loaded[index];
-            if (replaces is not null && replaces != previous) companions.Add(new Companion(replaces, context, assembly, outputFolder));
-            else made = new ProjectCode(path, module, host, context, assembly, outputFolder ?? previous?.OutputFolder);
+            var assembly = loaded.Assemblies[index];
+            if (replaces is not null && replaces != previous) companions.Add(new Companion(replaces, assembly, outputFolder));
+            else made = new ProjectCode(path, module, host, assembly, outputFolder ?? previous?.OutputFolder);
         }
         made!.Companions.AddRange(companions);
         _live[path] = made;
@@ -241,29 +209,6 @@ public sealed class CSharpRuntime : IScriptRuntime
 
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = LoadsAtRunTime)]
     private static string NameOf(ProjectCode code) => code.Assembly.GetName().Name!;
-
-    /// <summary>Why code built against another scripting API than the one it would run with is refused, or null. Each
-    /// assembly it was built against is the one its context gives for that name: another project's newer code loaded
-    /// with it, or the engine's, compared by the stamp it carries, whether or not its own code has run yet.</summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = LoadsAtRunTime)]
-    private static string? StaleAgainst(Assembly assembly, ProjectLoadContext context)
-    {
-        foreach (var against in assembly.GetCustomAttributes<BuiltAgainstAttribute>())
-        {
-            Assembly running;
-            try
-            {
-                running = context.LoadFromAssemblyName(new AssemblyName(against.Assembly));
-            }
-            catch (Exception missing) when (missing is FileNotFoundException or FileLoadException)
-            {
-                return $"it was built against {against.Assembly}, which is not here";
-            }
-            if (running.GetCustomAttribute<ScriptApiStampAttribute>() is { } stamp && stamp.Stamp != against.Stamp)
-                return $"it was built against another {against.Assembly} than the one running, whose scripting API differs: build it again";
-        }
-        return null;
-    }
 
     /// <summary>Another loaded project whose code uses <paramref name="code"/>'s, or null: the one a reload of it
     /// takes a newer build of, built against it.</summary>
@@ -326,8 +271,8 @@ public sealed class CSharpRuntime : IScriptRuntime
         var code = (ProjectCode)unit;
         if (_live.TryGetValue(code.Project, out var current) && current == code) _live.Remove(code.Project);
         if (code.Api is { } api) ScriptApiParts.Remove(api);
-        code.Context.Unload();
-        foreach (var retired in code.Retired) retired.Unload();
+        LoadedCode.LetGo(code.Assembly);
+        foreach (var retired in code.Retired) LoadedCode.LetGo(retired);
         code.Retired.Clear();
     }
 }
