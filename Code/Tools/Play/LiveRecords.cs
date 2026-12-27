@@ -38,7 +38,8 @@ public readonly record struct LiveFigures(double FramesPerSecond, double WorkMil
 /// <param name="InstanceOf">The scene or model it is made of, as the scene around names it; null for none.</param>
 /// <param name="Depth">In what was found: how many it hangs below, from the top.</param>
 /// <param name="IsPassed">In what was found: it is only there for what hangs from it.</param>
-public sealed record LiveRow(ulong Id, Guid? Uuid, string? Name, string Parts, int Children, bool IsOff, bool IsScripted, string? InstanceOf, int Depth = 0, bool IsPassed = false);
+/// <param name="At">In a <see cref="LiveWay"/>: its place among all that hangs from the same.</param>
+public sealed record LiveRow(ulong Id, Guid? Uuid, string? Name, string Parts, int Children, bool IsOff, bool IsScripted, string? InstanceOf, int Depth = 0, bool IsPassed = false, int At = 0);
 
 /// <summary>What hangs from a thing: a window of it, as there may be very many.</summary>
 /// <param name="Parent">Nought for the top of the world.</param>
@@ -50,6 +51,13 @@ public sealed record LiveRows(int World, ulong Parent, int From, int Count, IRea
 /// <param name="HasMore">There are more than were asked for, or it is still being looked for.</param>
 /// <param name="IsDone">All of the world was looked through, or as many are there as were asked for.</param>
 public sealed record LiveFound(int World, string Text, bool HasMore, bool IsDone, IReadOnlyList<LiveRow> Rows);
+
+/// <summary>Where a thing hangs: all from the top of the tree down to it. None for one that is not there.</summary>
+public sealed record LiveWay(int World, IReadOnlyList<LiveRow> Rows)
+{
+    /// <summary>The thing itself; null for one that is not there.</summary>
+    public LiveRow? Thing => Rows is [.., var last] ? last : null;
+}
 
 /// <summary>What a picked thing has.</summary>
 /// <param name="Json">Its object as a scene has it, with every field; null for one that is gone.</param>

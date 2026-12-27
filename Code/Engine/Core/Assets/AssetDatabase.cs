@@ -21,7 +21,8 @@ public sealed class AssetDatabase
     public const char PartSeparator = '#';
     /// <summary>The list an exported game has in place of its <c>.uid</c> files, at its root: a line for each asset, its id and its path.</summary>
     public const string ListFile = "fluxion-assets.list";
-    internal const string ProjectScheme = "res://";
+    /// <summary>What a path from the project's folder begins with.</summary>
+    public const string ProjectScheme = "res://";
     private const char Separator = '/';
     /// <summary>What a build makes.</summary>
     private static readonly string[] BuiltFolders = ["bin", "obj", "zig-out", "zig-pkg"];

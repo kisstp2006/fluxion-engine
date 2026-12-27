@@ -17,7 +17,7 @@ internal static class Program
                  [
                      ("joining", StateTests.Joins), ("held, a frame, speed", StateTests.HeldAndPaced), ("held by faults", StateTests.HeldByFaults), ("figures", StateTests.Figures), ("another world", StateTests.AnotherWorld),
                      ("the ends of it", StateTests.Ends), ("plugins' own words", StateTests.PluginsWords),
-                     ("lists", TreeTests.Lists), ("windows of long lists", TreeTests.Windows), ("looking for things", TreeTests.Search),
+                     ("lists", TreeTests.Lists), ("windows of long lists", TreeTests.Windows), ("looking for things", TreeTests.Search), ("where a thing hangs", TreeTests.Ways),
                      ("fields told", FieldTests.Told), ("fields changed", FieldTests.Changed), ("parts and scripts", FieldTests.PartsAndScripts), ("what is refused", FieldTests.Refused),
                      ("private fields", FieldTests.Own), ("what it costs", CostTests.Run),
                  ])

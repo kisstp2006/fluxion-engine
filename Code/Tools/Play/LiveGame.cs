@@ -28,6 +28,7 @@ public sealed class LiveGame : IDisposable
     private readonly CancellationTokenSource _leaving = new();
     private readonly TaskCompletionSource<bool> _joined = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveAnswer>> _asked = new();
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveWay>> _sought = new();
     private readonly ConcurrentDictionary<string, Action<JsonElement>> _handlers = new(StringComparer.Ordinal);
     private int _lastAsked;
 
@@ -94,6 +95,20 @@ public sealed class LiveGame : IDisposable
         json.WriteEndArray();
     });
 
+    /// <summary>Says where a thing hangs, as to bring it into sight.</summary>
+    public Task<LiveWay> WhereAsync(ulong id) => WhereAsync(json =>
+    {
+        json.WriteNumber("world", State.World);
+        json.WriteNumber("id", id);
+    });
+
+    /// <summary>The same for a thing by what its scene calls it, whichever number it has in the world that runs.</summary>
+    public Task<LiveWay> WhereAsync(Guid uuid) => WhereAsync(json => json.WriteString("uuid", uuid));
+
+    private Task<LiveWay> WhereAsync(Action<Utf8JsonWriter> which) => Ask(_sought, LiveWire.Where, which, Nowhere);
+
+    private static readonly LiveWay Nowhere = new(0, []);
+
     /// <summary>Has all that these things have be told by <see cref="ThingCame"/>, now and each time that something of it is another.</summary>
     /// <param name="own">Also what their scripts hold that no scene has.</param>
     public void Pick(IReadOnlyCollection<ulong> ids, bool own = false) => _talk.Send(LiveWire.Pick, json =>
@@ -114,24 +129,31 @@ public sealed class LiveGame : IDisposable
     public Task<LiveAnswer> SetAsync(ulong id, string path, string? json) => SetAsync(State.World, id, path, json);
 
     /// <param name="world">The world that the thing's number is of: in another it is refused.</param>
-    public Task<LiveAnswer> SetAsync(int world, ulong id, string path, string? json)
+    public Task<LiveAnswer> SetAsync(int world, ulong id, string path, string? json) => Ask(_asked, LiveWire.Set, message =>
+    {
+        message.WriteNumber("world", world);
+        message.WriteNumber("id", id);
+        message.WriteString("path", path);
+        if (json is null) return;
+        message.WritePropertyName("value");
+        message.WriteRawValue(json);
+    }, Gone);
+
+    private static readonly LiveAnswer Gone = new(null, null, null, IsGone: true);
+
+    /// <summary>Asks for something that is answered by its number, and with <paramref name="refusal"/> by a game that has left.</summary>
+    private Task<T> Ask<T>(ConcurrentDictionary<int, TaskCompletionSource<T>> waiting, string kind, Action<Utf8JsonWriter> members, T refusal)
     {
         var number = Interlocked.Increment(ref _lastAsked);
-        var answer = _asked[number] = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (HasLeft) Refuse();
-        else
-            _talk.Send(LiveWire.Set, message =>
+        var answer = waiting[number] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!HasLeft)
+            _talk.Send(kind, message =>
             {
                 message.WriteNumber("n", number);
-                message.WriteNumber("world", world);
-                message.WriteNumber("id", id);
-                message.WriteString("path", path);
-                if (json is null) return;
-                message.WritePropertyName("value");
-                message.WriteRawValue(json);
+                members(message);
             });
         // It may have left while that was sent.
-        if (HasLeft) Refuse();
+        if (HasLeft) Refuse(waiting, refusal);
         return answer.Task;
     }
 
@@ -200,6 +222,9 @@ public sealed class LiveGame : IDisposable
             case LiveWire.Did:
                 if (_asked.TryRemove(message.WholeOf("n"), out var asked)) asked.TrySetResult(new(JsonOrNone(message, "was"), JsonOrNone(message, "now"), message.TextOf("wrong"), message.IsSet("gone")));
                 return;
+            case LiveWire.Way:
+                if (_sought.TryRemove(message.WholeOf("n"), out var sought)) sought.TrySetResult(new(message.WholeOf("world"), RowsOf(message)));
+                return;
             default:
                 if (_handlers.TryGetValue(kind, out var hear)) Tell(hear, message);
                 return;
@@ -217,7 +242,7 @@ public sealed class LiveGame : IDisposable
             foreach (var kind in known.EnumerateObject())
                 if (int.TryParse(kind.Name, out var number) && kind.Value.ValueKind == JsonValueKind.String) kinds[number] = kind.Value.GetString()!;
         return [.. message.ListOf("rows").Select(row => new LiveRow(row.ThingOf("id"), Guid.TryParse(row.TextOf("uuid"), out var uuid) ? uuid : null, row.TextOf("name"),
-            kinds.GetValueOrDefault(row.WholeOf("kind"), ""), row.WholeOf("children"), row.IsSet("off"), row.IsSet("scripted"), row.TextOf("of"), row.WholeOf("depth"), row.IsSet("passed")))];
+            kinds.GetValueOrDefault(row.WholeOf("kind"), ""), row.WholeOf("children"), row.IsSet("off"), row.IsSet("scripted"), row.TextOf("of"), row.WholeOf("depth"), row.IsSet("passed"), row.WholeOf("at")))];
     }
 
     private void Tell(Action? listeners) => Tell(_ => listeners?.Invoke(), 0);
@@ -242,15 +267,16 @@ public sealed class LiveGame : IDisposable
         if (HasLeft) return;
         HasLeft = true;
         _joined.TrySetResult(false);
-        Refuse();
+        Refuse(_asked, Gone);
+        Refuse(_sought, Nowhere);
         Tell(Changed);
     }
 
     /// <summary>Nobody answers any more.</summary>
-    private void Refuse()
+    private static void Refuse<T>(ConcurrentDictionary<int, TaskCompletionSource<T>> waiting, T refusal)
     {
-        foreach (var number in _asked.Keys)
-            if (_asked.TryRemove(number, out var asked)) asked.TrySetResult(new(null, null, null, IsGone: true));
+        foreach (var number in waiting.Keys)
+            if (waiting.TryRemove(number, out var asked)) asked.TrySetResult(refusal);
     }
 
     /// <summary>Lets go of the game, which then runs on as it would by itself.</summary>

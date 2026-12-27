@@ -167,6 +167,7 @@ internal sealed class LiveHost : IDisposable
             case LiveWire.Faults: HoldAtFaults(message.IsSet("on")); return;
             case LiveWire.Open: _tree.Open(message); return;
             case LiveWire.Find: _tree.Find(message); return;
+            case LiveWire.Where: _tree.TellWay(message); return;
             case LiveWire.Pick: _things.Pick(message); return;
             case LiveWire.Set: _things.Set(message); return;
             default: Core.Diagnostics.Live.Tell(kind, message); return;

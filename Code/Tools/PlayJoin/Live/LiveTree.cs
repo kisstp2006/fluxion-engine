@@ -21,7 +21,7 @@ internal sealed class LiveTree
 
     /// <summary>A row as it was told.</summary>
     /// <param name="Kind">The table of the entity store it is in: all in it have the same components.</param>
-    private readonly record struct Row(EntityId Id, string? Name, int Kind, int Children, bool IsOff, bool IsScripted, Uuid Uuid, string? InstanceOf, int Depth = 0, bool IsPassed = false);
+    private readonly record struct Row(EntityId Id, string? Name, int Kind, int Children, bool IsOff, bool IsScripted, Uuid Uuid, string? InstanceOf, int Depth = 0, bool IsPassed = false, int At = 0);
 
     /// <summary>An unfolded list.</summary>
     private sealed class Window
@@ -200,9 +200,28 @@ internal sealed class LiveTree
             if (row.InstanceOf is { } file) json.WriteString("of", file);
             if (row.Depth > 0) json.WriteNumber("depth", row.Depth);
             if (row.IsPassed) json.WriteBoolean("passed", true);
+            if (row.At > 0) json.WriteNumber("at", row.At);
             json.WriteEndObject();
         }
         json.WriteEndArray();
+    }
+
+    /// <summary>Tells all from the top of the tree down to a thing, which is called by its number or by what its scene calls it.</summary>
+    public void TellWay(JsonElement message)
+    {
+        var way = new List<Row>();
+        if (_world is { } world)
+        {
+            var id = Uuid.TryParse(message.TextOf("uuid"), out var uuid) ? world.Tree.FindUuid(uuid) : message.WholeOf("world") == world.Number ? new EntityId(message.ThingOf("id")) : default;
+            for (; !id.IsNone && world.Entities.IsAlive(id); id = world.Tree.ParentOf(id)) way.Add(RowOf(world, id) with { At = world.EntityOf(id).SiblingIndex });
+            way.Reverse();
+        }
+        _talk.Send(LiveWire.Way, json =>
+        {
+            json.WriteNumber("n", message.WholeOf("n"));
+            json.WriteNumber("world", _world?.Number ?? 0);
+            Write(json, way);
+        });
     }
 
     // ---- Looking for something

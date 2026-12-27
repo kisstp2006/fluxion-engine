@@ -76,6 +76,35 @@ internal static class TreeTests
         game.Until(() => game.Rows.Last is { Parent: 0, Count: 6 } rows && Names(rows.Rows) == "Loose 1 Loose 2", "a window of what hangs from nothing");
     }
 
+    public static void Ways()
+    {
+        using var game = new Watched();
+        var street = game.World.Named("Street");
+        var house = game.World.Named("House");
+        for (var each = 0; each < 5; each++) game.World.Named("Tree " + each).SetParent(street);
+        var lamp = game.World.Named("Lamp");
+        lamp.SetParent(street);
+        var bulb = game.World.Named("Bulb");
+        bulb.SetParent(lamp);
+        var uuid = Guid.Parse("7a3f2f0e-6a3a-4a53-9a0c-1f0f5d2f8a11");
+        Check(game.World.Tree.TrySetUuid(bulb.Id, Fluxion.Id.Uuid.Parse(uuid.ToString())), "it is called so by nothing else");
+        game.Until(() => game.Live.State.World == game.World.Number, "the world is there");
+
+        LiveWay Of(Task<LiveWay> asked)
+        {
+            game.Until(() => asked.IsCompleted, "an answer");
+            return asked.Result;
+        }
+        string Shown(LiveWay way) => string.Join(' ', way.Rows.Select(row => $"{row.Name}@{row.At}"));
+        Same(Shown(Of(game.Live.WhereAsync(bulb.Id.Value))), "Street@0 Lamp@5 Bulb@0", "from the top down to it");
+        Same(Shown(Of(game.Live.WhereAsync(uuid))), "Street@0 Lamp@5 Bulb@0", "by what its scene calls it");
+        Check(Of(game.Live.WhereAsync(house.Id.Value)) is { Thing: { Name: "House", At: 1 }, Rows.Count: 1 } way && way.World == game.World.Number, "one that hangs from nothing");
+        Check(Of(game.Live.WhereAsync(Guid.NewGuid())) is { Thing: null, Rows: [] }, "one that no scene has");
+        var gone = lamp.Id.Value;
+        lamp.Despawn();
+        Check(Of(game.Live.WhereAsync(gone)).Thing is null && Of(game.Live.WhereAsync(uuid)).Thing is null, "one that is gone");
+    }
+
     public static void Search()
     {
         using var game = new Watched();
