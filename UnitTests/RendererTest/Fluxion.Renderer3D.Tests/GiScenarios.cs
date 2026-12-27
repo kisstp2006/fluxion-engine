@@ -56,7 +56,7 @@ static partial class GiScenarios
     }
 
     /// <summary>How much of a still picture's light may change from one frame to the next.</summary>
-    private const float MostFlicker = 0.03f;
+    private const float MostFlicker = 0.015f;
     /// <summary>The steps from frame to frame a still picture is watched over.</summary>
     private const int WatchedSteps = 24;
 

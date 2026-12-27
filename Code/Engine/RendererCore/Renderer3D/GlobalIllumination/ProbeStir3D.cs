@@ -24,6 +24,9 @@ internal sealed class ProbeStir3D
     private const float SwitchedHysteresis = 0.7f;
     /// <summary>The frames after a change before they are eased back: a room's walls hand the light round for so long.</summary>
     private const int Settling = 60;
+    /// <summary>Over how many times as many turns as the hysteresis has it a probe's light is the mean once it has settled, and the most of its last
+    /// light it keeps then.</summary>
+    private const float SettledTimes = 16, MostKept = 0.999f;
     /// <summary>The frames without a change after which one that went on is taken to have ended.</summary>
     private const int StillFrames = 3;
     /// <summary>How far past what moved its probes are stirred, as much as it is large, and at least, in metres.</summary>
@@ -104,9 +107,10 @@ internal sealed class ProbeStir3D
     private readonly (Box Where, float Keep, float Sure)[] _boxes = new (Box, float, float)[MostBoxes];
     private int _boxCount;
     private uint _frame;
-    private int _skyPrint;
+    private int _skyPrint, _surfaces, _quietFrames;
 
-    public void Update(GameWorld world, DistanceFields3D fields)
+    /// <param name="surfaces">Another number once a material or a mesh is another: what the probes' rays meet looks otherwise, wherever it is.</param>
+    public void Update(GameWorld world, DistanceFields3D fields, int surfaces)
     {
         _frame++;
         _field.Pass();
@@ -130,6 +134,9 @@ internal sealed class ProbeStir3D
         var skyPrint = sky.ToHashCode();
         if (skyPrint != _skyPrint) _sky.Happens(Whole);
         _skyPrint = skyPrint;
+        var isQuiet = surfaces == _surfaces && _field.IsOver && _glow.IsOver && _sky.IsOver;
+        foreach (var light in _lights.Values) isQuiet &= light.Change.IsOver;
+        (_surfaces, _quietFrames) = (surfaces, isQuiet ? _quietFrames + 1 : 0);
     }
 
     private static void Tell<TSky>(ref HashCode told, GameWorld world) where TSky : unmanaged
@@ -188,7 +195,7 @@ internal sealed class ProbeStir3D
     internal ReadOnlySpan<(Box Where, float Keep, float Sure)> Stirred => _boxes.AsSpan(0, _boxCount);
 
     /// <summary>The block's stirred boxes, each with what the probes in it keep of their last light against
-    /// <paramref name="hysteresis"/> elsewhere and how surely they are to; and what a probe that missed a turn keeps.</summary>
+    /// <paramref name="hysteresis"/> elsewhere and how surely they are to; what a probe that missed a turn keeps and one whose light has settled, and for how long nothing has changed.</summary>
     public void Fill(ref GiBlock block, float hysteresis)
     {
         _boxCount = 0;
@@ -202,8 +209,11 @@ internal sealed class ProbeStir3D
             block.StirLow[at] = new Vector4(Vector3.Clamp(where.Low, new Vector3(-Everywhere), new Vector3(Everywhere)), keep);
             block.StirHigh[at] = new Vector4(Vector3.Clamp(where.High, new Vector3(-Everywhere), new Vector3(Everywhere)), sure);
         }
-        block.Stir = new Vector4(_boxCount, Hysteresis, 0, 0);
+        block.Stir = new Vector4(_boxCount, Hysteresis, Settled(hysteresis), _quietFrames);
     }
+
+    /// <summary>What a probe keeps where the light has settled.</summary>
+    private static float Settled(float hysteresis) => MathF.Min(MathF.Pow(hysteresis, 1 / SettledTimes), MathF.Max(MostKept, hysteresis));
 
     private void Take(Change change, float hysteresis)
     {

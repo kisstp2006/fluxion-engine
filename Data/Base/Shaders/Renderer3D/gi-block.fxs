@@ -64,7 +64,8 @@ uniform GlobalIllumination : 7 {
     // tell (high's w).
     vec4 gi_stir_low[4];
     vec4 gi_stir_high[4];
-    // How many boxes there are, and what a probe lit again after it missed a turn keeps.
+    // How many boxes there are; what a probe lit again after it missed a turn keeps; what a probe whose light has settled
+    // keeps; and for how many frames nothing has changed anywhere.
     vec4 gi_stir;
     // Where the probes' places are counted from (xyz): it goes with the moving room the camera is in, and they with it.
     vec4 gi_probe_anchor;

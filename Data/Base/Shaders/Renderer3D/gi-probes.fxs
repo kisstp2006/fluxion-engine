@@ -13,8 +13,12 @@ struct ProbeState {
 }
 
 // What a probe remembers of its last turn, to tell by whether the light changed since: how bright each of the eight rays
-// it repeats came back, after them how much the light had changed of late, and how much what glows would give it.
-const uint probe_echo_floats = 10u;
+// it repeats came back, after them how much the light had changed of late, and how much what glows would give it; then for
+// each of the six sides of the world how bright it was from there over the last few turns, and how far a turn is from that,
+// squared.
+const uint probe_echo_floats = 22u;
+const uint probe_echo_sides = 10u;
+const uint probe_sides = 6u;
 
 const uint probe_irradiance_texels = 36u;
 const uint probe_moment_texels = 196u;
@@ -45,11 +49,15 @@ uint update_slot(uint update) {
 
 // The turns a cascade's probes have had: each run of frames in which every one of its probes is lit once (the
 // cascades after the first take turns, and a share of a cascade's probes is lit a frame) counted from the first.
-uint probe_turn(int cascade) {
+uint probe_turns_in(int cascade, uint frames) {
     uint lit = lit_per_cascade();
     uint spread = lit < probes_per_cascade() ? probes_per_cascade() / lit : 1u;
     uint taking_turns = cascade == 0 ? 1u : uint(gi_probe_grid.w) - 1u;
-    return gi_probe_update.w / (spread * taking_turns);
+    return frames / (spread * taking_turns);
+}
+
+uint probe_turn(int cascade) {
+    return probe_turns_in(cascade, gi_probe_update.w);
 }
 
 // The whole place in the world of the probe in a cascade's slot: the one of the window's that wraps to it.
@@ -66,13 +74,14 @@ vec3 probe_stands_at(int cascade, ivec3 place) {
 }
 
 // What a probe standing there keeps of its last light at the most, for the changes of late round it (the block's stirred
-// boxes): whatever its rays tell (x), and where they tell that the light changed there (y).
+// boxes): whatever its rays tell (x), and where they tell that the light changed there (y). Where nothing changed it is what
+// one keeps once it has settled (gi_stir.z).
 vec2 probe_stirred_keep(vec3 stands) {
-    vec2 keep = vec2(gi_settings.w);
+    vec2 keep = vec2(gi_stir.z);
     for (int box = 0; box < 4; box = box + 1) {
         vec3 inside = min(stands - gi_stir_low[box].xyz, gi_stir_high[box].xyz - stands);
         if (float(box) < gi_stir.x && min(inside.x, min(inside.y, inside.z)) >= 0.0) {
-            keep = min(keep, vec2(mix(gi_settings.w, gi_stir_low[box].w, gi_stir_high[box].w), gi_stir_low[box].w));
+            keep = min(keep, vec2(mix(gi_stir.z, gi_stir_low[box].w, gi_stir_high[box].w), gi_stir_low[box].w));
         }
     }
     return keep;

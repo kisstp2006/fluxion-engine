@@ -32,6 +32,9 @@ const uint drawn_parts = 8u;
 // for where no lobe goes.
 const float group_roughness = 0.25;
 const float any_way = 0.02;
+// How wide a part must be, in the field's voxels, for the field to hold some of it and all of it.
+const float held_least = 0.75;
+const float held_whole = 1.25;
 // The surfaces a thread tries, its own first, for one to weigh by.
 const uint tries = 4u;
 
@@ -46,6 +49,14 @@ float part_shown(uint at, vec3 toward) {
     float round_share = glows[at].place.w;
     return glow_shown(glows[at].along_x, against.x, round_share, toward) + glow_shown(glows[at].along_y, against.y, round_share, toward)
         + glow_shown(glows[at].along_z, against.z, round_share, toward);
+}
+
+// How surely a ray that goes to a part finds it: on the screen, or in the distance field where that has voxels as small as it.
+// What no ray finds is all asked for, or its glow would be dimmer once the eye looks away from it.
+float part_found(vec3 middle, float shown) {
+    int cascade = field_cascade_of(middle);
+    float held = cascade < int(gi_field_grid.y) ? smoothstep(held_least, held_whole, sqrt(shown) / gi_field_cascades[cascade].w) : 0.0;
+    return max(held, screen_edge_kept(screen_of(middle).xy));
 }
 
 compute(8, 8) {
@@ -135,7 +146,7 @@ compute(8, 8) {
                 vec3 to_place = aimed_at - p;
                 float squared = max(dot(to_place, to_place), least_squared);
                 float likely = lobe_likely(n, v, to_place / sqrt(squared), alpha);
-                float gives = likely * (1.0 - lobe_share(likely)) * shown / (squared + shown);
+                float gives = likely * (1.0 - lobe_share(likely) * part_found(middle, shown)) * shown / (squared + shown);
                 float bright = gives * glow_light[part].w * total / (part_weights[part] * float(drawn_parts));
                 gives_in_all = gives_in_all + bright;
                 if (bright > 0.0 && choice * gives_in_all < bright) {

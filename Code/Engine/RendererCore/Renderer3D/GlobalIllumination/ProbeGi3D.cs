@@ -28,7 +28,9 @@ internal sealed class ProbeGi3D : IDisposable
     public const int Width = ProbesPerRow * IrradianceSide, Height = IrradianceHeight + VisibilityHeight + DataHeight;
     /// <summary>Probes lit a frame: the nearest cascade's and one other's.</summary>
     public const int Updated = 2 * PerCascade;
-    private const int StateBytes = 32, RayBytes = 16, IrradianceBytes = 16, MomentBytes = 8, EchoBytes = (Repeated + 2) * sizeof(float), AtlasTexelBytes = 8;
+    private const int StateBytes = 32, RayBytes = 16, IrradianceBytes = 16, MomentBytes = 8, EchoBytes = (Repeated + 2 + 2 * Sides) * sizeof(float), AtlasTexelBytes = 8;
+    /// <summary>The sides of the world a probe holds the light of its last few turns apart by.</summary>
+    private const int Sides = 6;
     /// <summary>What a probe keeps of asking what glows a turn (gi-glows.fxs's glow_answers), and the threads of the pass that reads what they give off.</summary>
     private const int GlowAnswers = 17, GlowGroup = 64;
     /// <summary>The probes woken a group, and the words of a bit for each probe.</summary>
