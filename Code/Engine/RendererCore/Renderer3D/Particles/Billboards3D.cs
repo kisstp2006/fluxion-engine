@@ -2,6 +2,7 @@
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
 
@@ -47,7 +48,7 @@ public struct Sprite3D
     /// <summary>Drawn over everything, whatever is in front of it.</summary>
     public bool NoDepthTest;
     /// <summary>The render layers it is on.</summary>
-    [SavedAs("layers")] public uint RenderLayers = 1;
+    [SavedAs("layers"), LayersOf(Core.Project.LayerKind.Render3D)] public uint RenderLayers = 1;
 
     public Sprite3D() { }
 
@@ -76,7 +77,7 @@ public struct Text3D
     /// <summary>Whether it shows from behind too; one turned toward the camera always shows.</summary>
     public bool DoubleSided = true;
     public bool NoDepthTest;
-    [SavedAs("layers")] public uint RenderLayers = 1;
+    [SavedAs("layers"), LayersOf(Core.Project.LayerKind.Render3D)] public uint RenderLayers = 1;
 
     public Text3D() { }
 }
@@ -193,7 +194,7 @@ public struct Particles3D
     public float SoftDistance = 0.25f;
     public Billboard3D Billboard = Billboard3D.Enabled;
     public bool NoDepthTest;
-    [SavedAs("layers")] public uint RenderLayers = 1;
+    [SavedAs("layers"), LayersOf(Core.Project.LayerKind.Render3D)] public uint RenderLayers = 1;
 
     public Particles3D() { }
 

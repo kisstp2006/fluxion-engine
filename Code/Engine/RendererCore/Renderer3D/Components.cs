@@ -22,7 +22,7 @@ public struct MeshInstance3D
 {
     public Handle<Mesh3D> Mesh;
     /// <summary>The render layers it is on: a camera draws it where its cull mask has one of them.</summary>
-    [SavedAs("layers")] public uint RenderLayers = 1;
+    [SavedAs("layers"), LayersOf(Core.Project.LayerKind.Render3D)] public uint RenderLayers = 1;
     public bool CastShadow = true;
     public bool Visible = true;
     /// <summary>How it takes part in the light from everywhere.</summary>
@@ -85,7 +85,7 @@ public struct Camera3D
     public bool Current = true;
     public short Priority;
     /// <summary>The render layers it draws.</summary>
-    public uint CullMask = uint.MaxValue;
+    [LayersOf(Core.Project.LayerKind.Render3D)] public uint CullMask = uint.MaxValue;
     /// <summary>Moved by a part of a pixel each frame, a different part each, for temporal antialiasing to gather; a
     /// headset's eyes always are.</summary>
     public bool Jitter;

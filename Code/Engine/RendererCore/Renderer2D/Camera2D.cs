@@ -20,8 +20,8 @@ public struct Camera2D
     [Handle(HandleShape.Angle), Unit("°")] public float Rotation;
     public short Priority;
     [SavedAs("active")] public bool Current = true;
-    /// <summary>The render layers it sees.</summary>
-    public uint CullMask = uint.MaxValue;
+    /// <summary>The render layers it sees: a picture, a label or a tile map is drawn where one of its own is among them.</summary>
+    [LayersOf(Core.Project.LayerKind.Render2D)] public uint CullMask = uint.MaxValue;
     /// <summary>Where it looks, moved from where it is: a shake.</summary>
     [Handle(HandleShape.Offset)] public Vector2 Offset;
     /// <summary>The world's edges it never shows past.</summary>

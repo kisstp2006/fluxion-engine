@@ -21,7 +21,7 @@ public struct Mirror3D
     /// the part of it that is seen. More is finer from nearby and takes longer to draw.</summary>
     [Unit("px")] public uint PixelsHigh = 1024;
     /// <summary>The render layers it shows, whichever its viewer's camera draws.</summary>
-    public uint Layers = uint.MaxValue;
+    [LayersOf(Core.Project.LayerKind.Render3D)] public uint Layers = uint.MaxValue;
     /// <summary>How far from its viewer's place in it what it shows ends, or nought for as far as the viewer's camera sees.</summary>
     [Unit("m")] public float Reach;
     /// <summary>How much of each colour the glass throws back.</summary>

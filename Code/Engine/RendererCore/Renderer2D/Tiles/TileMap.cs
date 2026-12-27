@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer2D;
@@ -91,10 +92,12 @@ public struct TileMap2D
     [SavedAs("layer")] public short SortLayer;
     [SavedAs("order")] public float SortOrder;
     public bool Visible = true;
+    /// <summary>The render layers it is on: a camera draws it where its cull mask has one of them.</summary>
+    [LayersOf(Core.Project.LayerKind.Render2D)] public uint RenderLayers = 1;
     /// <summary>What draws its tiles otherwise than plainly: a shader of the game's, which has each tile for itself, a tint, a blend.</summary>
     public Handle<Material2D> Material;
     /// <summary>The layers its solid tiles are on, and those they stop: the map's own, not each tile's.</summary>
-    public uint CollisionLayer = 1, CollisionMask = 1;
+    [LayersOf(Core.Project.LayerKind.Physics2D)] public uint CollisionLayer = 1, CollisionMask = 1;
     /// <summary>How much its solid tiles grip what slides on them.</summary>
     public float Friction = 0.5f;
     /// <summary>How much what hits its solid tiles bounces off.</summary>

@@ -18,7 +18,7 @@ public struct XrGrabber3D
     /// <summary>How near a thing must be to the hand, in metres.</summary>
     public float Reach = 0.1f;
     /// <summary>The layers whose things it picks up.</summary>
-    public uint CollisionMask = uint.MaxValue;
+    [LayersOf(Core.Project.LayerKind.Physics3D)] public uint CollisionMask = uint.MaxValue;
     /// <summary>What the hand's buzz as it takes hold is multiplied by: 0 for none.</summary>
     [Usual(0, 2)] public float Buzz = 1;
 

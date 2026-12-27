@@ -62,7 +62,7 @@ public struct Collider2D
     /// <summary>Held only from above: what comes from below passes through.</summary>
     public bool OneWayCollision;
     /// <summary>The layers it is on, and the layers it meets.</summary>
-    public uint CollisionLayer = 1, CollisionMask = 1;
+    [LayersOf(Core.Project.LayerKind.Physics2D)] public uint CollisionLayer = 1, CollisionMask = 1;
 
     public Collider2D() { }
 }

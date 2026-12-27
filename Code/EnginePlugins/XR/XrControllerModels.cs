@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -15,7 +16,7 @@ namespace Fluxion.Plugins.XR;
 public struct XrControllerModel3D
 {
     /// <summary>The layers it is drawn on, for cameras to leave out.</summary>
-    [SavedAs("layers")] public uint RenderLayers = 1;
+    [SavedAs("layers"), LayersOf(Core.Project.LayerKind.Render3D)] public uint RenderLayers = 1;
     /// <summary>A mesh of the game's own held in the hand in place of the engine's controller, in the same space: its handle along z, the
     /// thumb's end at -z, the back of the hand's side at +y. Nothing on it moves with the fingers.</summary>
     public Handle<Mesh3D> Mesh;

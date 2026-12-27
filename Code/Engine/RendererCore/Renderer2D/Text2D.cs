@@ -29,6 +29,8 @@ public struct Text2D
     [SavedAs("layer")] public short SortLayer;
     [SavedAs("order")] public float SortOrder;
     public bool Visible = true;
+    /// <summary>The render layers it is on: a camera draws it where its cull mask has one of them.</summary>
+    [LayersOf(Core.Project.LayerKind.Render2D)] public uint RenderLayers = 1;
     /// <summary>What draws its letters otherwise than plainly: a shader of the game's, which has each letter for itself, a tint, a blend.</summary>
     public Handle<Material2D> Material;
 

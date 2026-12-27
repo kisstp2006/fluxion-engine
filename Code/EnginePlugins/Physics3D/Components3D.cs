@@ -65,7 +65,7 @@ public struct Collider3D
     /// <summary>Pushes nothing and is still heard: its contacts begin and end.</summary>
     public bool Sensor;
     /// <summary>The layers it is on, and the layers it meets.</summary>
-    public uint CollisionLayer = 1, CollisionMask = 1;
+    [LayersOf(Core.Project.LayerKind.Physics3D)] public uint CollisionLayer = 1, CollisionMask = 1;
 
     public Collider3D() { }
 
@@ -187,7 +187,8 @@ public struct Area3D
 public struct RayCast3D
 {
     [Handle(HandleShape.Offset), Unit("m")] public Vector3 Target = -Vector3.UnitY;
-    public uint CollisionMask = uint.MaxValue;
+    /// <summary>The layers it meets.</summary>
+    [LayersOf(Core.Project.LayerKind.Physics3D)] public uint CollisionMask = uint.MaxValue;
     /// <summary>Areas and sensors stop it too.</summary>
     public bool HitAreas;
     /// <summary>Looks through the body it is on.</summary>

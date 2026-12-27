@@ -643,6 +643,7 @@ ManyLetters.Run(() => Make(capture: true), Check);
     FramesOnTheirFeet.Run(application, Check);
     AnyWorld.Run(application, Check);
     ToolLooks.Run(application, Check);
+    LayersSeen.Run(application, Check);
     DeepTrees.Run(application, Check);
     Materials2D.Run(application, Check);
     Passes2D.Run(application, Check);

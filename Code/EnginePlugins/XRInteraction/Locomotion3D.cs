@@ -62,7 +62,7 @@ public struct XrLocomotion3D
     /// <summary>How wide the player is to the walls, in metres.</summary>
     public float BodyRadius = 0.2f;
     /// <summary>The layers whose colliders are floors and walls to the player.</summary>
-    public uint CollisionMask = 1;
+    [LayersOf(Core.Project.LayerKind.Physics3D)] public uint CollisionMask = 1;
 
     /// <summary>Whether walking goes where the head looks or where the moving hand points.</summary>
     public XrWalkingWay WalkingWay;

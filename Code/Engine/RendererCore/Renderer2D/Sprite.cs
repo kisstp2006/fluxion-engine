@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer2D;
@@ -61,6 +62,8 @@ public struct Sprite2D
     public float PivotX = 0.5f, PivotY = 0.5f;
     [SavedAs("layer")] public short SortLayer;
     public bool Visible = true;
+    /// <summary>The render layers it is on: a camera draws it where its cull mask has one of them.</summary>
+    [LayersOf(Core.Project.LayerKind.Render2D)] public uint RenderLayers = 1;
     public SpriteBlend Blend;
     /// <summary>What draws it otherwise than plainly: a shader of the game's, a tint, a blend that goes before its own.</summary>
     public Handle<Material2D> Material;

@@ -103,6 +103,16 @@ public sealed class UsedBesideAttribute(Type part) : FieldHintAttribute
     public Type Part { get; } = part;
 }
 
+/// <summary>On a whole number each bit of which is a layer: a tool shows it as the layers' names, as the project calls them
+/// (<see cref="Project.LayerNames"/>), each to be ticked.
+/// <code>
+/// [LayersOf(LayerKind.Physics3D)] public uint StoppedBy = 1;
+/// </code></summary>
+public sealed class LayersOfAttribute(Project.LayerKind kind) : FieldHintAttribute
+{
+    public Project.LayerKind Kind { get; } = kind;
+}
+
 /// <summary>On an <see cref="World.Entity"/> field: only things with this part fit, a component or a script. The field stays free to
 /// hold any other, and an editor offers those that fit. A <see cref="World.Component{T}"/> field says it by its type.
 /// <code>

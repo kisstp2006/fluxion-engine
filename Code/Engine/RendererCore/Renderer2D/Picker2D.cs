@@ -46,7 +46,7 @@ public sealed class Picker2D
 
     /// <summary>What is drawn at <paramref name="pixel"/> of the picture <paramref name="view"/> makes of
     /// <paramref name="world"/>, the topmost first, into <paramref name="found"/>. A pixel that is clear in a sprite's or a
-    /// tile's picture does not count; a label counts as a whole. What is hidden, or in a separate 2D world, is left
+    /// tile's picture does not count; a label counts as a whole. What is hidden, on none of the view's layers, or in a separate 2D world, is left
     /// out.</summary>
     public void PickAt(GameWorld world, in View2D view, Vector2 pixel, List<Entity> found)
     {
@@ -56,9 +56,9 @@ public sealed class Picker2D
         var point = view.ToWorld(pixel);
         var transforms = world.ModuleOrAdd<Transforms2D>();
         var separate = SpriteRenderer.HasSeparateWorlds(world);
-        PickSprites(world, transforms, point);
-        PickTiles(world, transforms, point);
-        PickTexts(world, transforms, point);
+        PickSprites(world, transforms, point, view.CullMask);
+        PickTiles(world, transforms, point, view.CullMask);
+        PickTexts(world, transforms, point, view.CullMask);
         // Of two of one rank, the one drawn later lies on top.
         _met.Sort(static (one, other) => (other.Rank, other.Order).CompareTo((one.Rank, one.Order)));
         foreach (var (_, _, entity) in _met)
@@ -89,7 +89,7 @@ public sealed class Picker2D
 
     private void Meet(GameWorld world, EntityId entity, UInt128 rank) => _met.Add((rank, _met.Count, world.EntityOf(entity)));
 
-    private void PickSprites(GameWorld world, Transforms2D transforms, Vector2 point)
+    private void PickSprites(GameWorld world, Transforms2D transforms, Vector2 point, uint layers)
     {
         var textures = _library.Textures;
         foreach (var chunk in world.Entities.Query<Transform2D, Sprite2D>())
@@ -101,7 +101,7 @@ public sealed class Picker2D
             for (var row = 0; row < sprites.Length; row++)
             {
                 ref readonly var sprite = ref sprites[row];
-                if (!sprite.Visible || sprite.Tint.A <= 0) continue;
+                if (!sprite.Visible || sprite.Tint.A <= 0 || (sprite.RenderLayers & layers) == 0) continue;
                 if (!transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed)) continue;
                 var shown = views.IsEmpty ? sprite.Texture : ShownBy(world.EntityOf(views[row].View)) ?? sprite.Texture;
                 if (BoxOf(sprite, shown, placed).Inside(point) is not { } at) continue;
@@ -112,7 +112,7 @@ public sealed class Picker2D
         }
     }
 
-    private void PickTiles(GameWorld world, Transforms2D transforms, Vector2 point)
+    private void PickTiles(GameWorld world, Transforms2D transforms, Vector2 point, uint layers)
     {
         if (!world.TryGetModule<TileMaps>(out var maps)) return;
         foreach (var chunk in world.Entities.Query<Transform2D, TileMap2D>())
@@ -123,7 +123,7 @@ public sealed class Picker2D
             for (var row = 0; row < tileMaps.Length; row++)
             {
                 ref readonly var map = ref tileMaps[row];
-                if (!map.Visible || map.Tint.A <= 0) continue;
+                if (!map.Visible || map.Tint.A <= 0 || (map.RenderLayers & layers) == 0) continue;
                 if (!transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed)) continue;
                 var set = _library.Resources.Get(map.TileSet);
                 if (placed.ScaleX == 0 || placed.ScaleY == 0) continue;
@@ -147,7 +147,7 @@ public sealed class Picker2D
         }
     }
 
-    private void PickTexts(GameWorld world, Transforms2D transforms, Vector2 point)
+    private void PickTexts(GameWorld world, Transforms2D transforms, Vector2 point, uint layers)
     {
         foreach (var chunk in world.Entities.Query<Transform2D, Text2D>())
         {
@@ -157,7 +157,7 @@ public sealed class Picker2D
             for (var row = 0; row < labels.Length; row++)
             {
                 ref readonly var label = ref labels[row];
-                if (!label.Visible || label.Color.A <= 0) continue;
+                if (!label.Visible || label.Color.A <= 0 || (label.RenderLayers & layers) == 0) continue;
                 if (!transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed)) continue;
                 if (BoxOf(world, entities[row], label, placed) is not { } box || box.Inside(point) is null) continue;
                 var font = label.Font.IsNone ? _library.Fonts.Default.Index : label.Font.Index;

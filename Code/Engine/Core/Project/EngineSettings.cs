@@ -281,6 +281,9 @@ public sealed class ReservedLayerAttribute(int layer, string name) : FieldHintAt
     public string Name { get; } = name;
 }
 
+/// <summary>The kinds of layers there are, each with 32 of its own: what collides with what, and which camera sees what.</summary>
+public enum LayerKind : byte { Physics2D, Physics3D, Render2D, Render3D }
+
 /// <summary>What the project calls its layers, the first name the first layer's.
 /// <code>
 /// var layers = Application.Settings&lt;LayerNames&gt;();
@@ -294,6 +297,12 @@ public sealed class LayerNames
     public LayerList Render2D = LayerList.Empty;
     /// <summary>The last two are the 3D renderer's own (<c>RenderLayers3D</c>).</summary>
     [ReservedLayer(OwnEyesLayer, OwnEyesName), ReservedLayer(OthersEyesLayer, OthersEyesName)] public LayerList Render3D = LayerList.Empty;
+
+    /// <summary>The layers of one kind.</summary>
+    public LayerList Of(LayerKind kind) => kind switch
+    {
+        LayerKind.Physics2D => Physics2D, LayerKind.Physics3D => Physics3D, LayerKind.Render2D => Render2D, _ => Render3D,
+    };
 
     /// <summary>The render layers, counted from nought, of what only a headset's eyes see and of what they alone do not, and what they are
     /// called wherever layers are shown.</summary>

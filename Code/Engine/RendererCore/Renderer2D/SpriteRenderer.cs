@@ -324,6 +324,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         var (left, top, right, bottom) = view.Bounds;
         var separate = _hasSeparateWorlds;
+        var layers = view.CullMask;
         var textures = _library.Textures;
         foreach (var chunk in world.Entities.Query<Transform2D, Sprite2D>())
         {
@@ -336,7 +337,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             {
                 ref readonly var sprite = ref sprites[row];
                 if (separate && !InDrawWorld(world, entities[row])) continue;
-                if (!sprite.Visible || sprite.Tint.A <= 0) continue;
+                if (!sprite.Visible || sprite.Tint.A <= 0 || (sprite.RenderLayers & layers) == 0) continue;
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 var shown = views.IsEmpty ? sprite.Texture : ViewTextureOf?.Invoke(world.EntityOf(views[row].View)) ?? sprite.Texture;
                 ref readonly var texture = ref textures.EntryOf(shown);
@@ -370,6 +371,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         if (!world.TryGetModule<TileMaps>(out var maps) || maps.Maps.IsEmpty) return;
         var (left, top, right, bottom) = view.Bounds;
         var separate = _hasSeparateWorlds;
+        var layers = view.CullMask;
         var textures = _library.Textures;
         var resources = _library.Resources;
         foreach (var chunk in world.Entities.Query<Transform2D, TileMap2D>())
@@ -381,7 +383,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             {
                 ref readonly var map = ref tileMaps[row];
                 if (separate && !InDrawWorld(world, entities[row])) continue;
-                if (!map.Visible || map.Tint.A <= 0) continue;
+                if (!map.Visible || map.Tint.A <= 0 || (map.RenderLayers & layers) == 0) continue;
                 var tiles = maps.ChunksOf(entities[row]);
                 if (tiles.IsEmpty || !transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 var set = resources.Get(map.TileSet);
@@ -465,6 +467,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         var (left, top, right, bottom) = view.Bounds;
         var separate = _hasSeparateWorlds;
+        var layers = view.CullMask;
         var fonts = _library.Fonts;
         foreach (var chunk in world.Entities.Query<Transform2D, Text2D>())
         {
@@ -477,7 +480,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var entity = entities[row];
                 if (separate && !InDrawWorld(world, entity)) continue;
                 var text = texts.Of(entity);
-                if (!label.Visible || text.IsEmpty || label.Color.A <= 0) continue;
+                if (!label.Visible || text.IsEmpty || label.Color.A <= 0 || (label.RenderLayers & layers) == 0) continue;
                 if (!transforms.TryResolve(entity, places[row], alpha, out var placed)) continue;
                 var fontIndex = label.Font.IsNone ? fonts.Default.Index : label.Font.Index;
                 if (fonts.FaceOf(label.Font) is not { } face) continue;

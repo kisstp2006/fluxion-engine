@@ -40,7 +40,7 @@ public struct Ragdoll3D
     [Range(0.01, 1)] public float Thickness = 0.2f;
     [Range(0, 1)] public float ShortestBone = 0.15f;
     /// <summary>The layers its bodies are on, and the layers they meet.</summary>
-    public uint CollisionLayer = 1, CollisionMask = 1;
+    [LayersOf(Core.Project.LayerKind.Physics3D)] public uint CollisionLayer = 1, CollisionMask = 1;
 
     public Ragdoll3D() { }
 }

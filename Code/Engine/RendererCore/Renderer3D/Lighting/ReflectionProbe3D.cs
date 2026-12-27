@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
@@ -39,7 +40,7 @@ public struct ReflectionProbe3D
     /// <summary>Whether the lights' live shadows are drawn into what it sees: off is quicker, and right where a lightmap holds them.</summary>
     public bool Shadows = true;
     /// <summary>The render layers it sees.</summary>
-    public uint CullMask = uint.MaxValue;
+    [LayersOf(Core.Project.LayerKind.Render3D)] public uint CullMask = uint.MaxValue;
     /// <summary>The nearest and the furthest it sees, in metres.</summary>
     public float Near = 0.1f, Far = 300;
 
