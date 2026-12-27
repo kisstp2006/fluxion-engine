@@ -621,6 +621,7 @@ ManyLetters.Run(() => Make(capture: true), Check);
     PicturesReadAgain.Run(application, Check);
     FramesOnTheirFeet.Run(application, Check);
     AnyWorld.Run(application, Check);
+    ToolLooks.Run(application, Check);
     DeepTrees.Run(application, Check);
     Materials2D.Run(application, Check);
     Passes2D.Run(application, Check);

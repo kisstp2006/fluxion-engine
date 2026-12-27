@@ -85,7 +85,32 @@ internal static partial class Program
         Check(application.RunFrame() && application.RunFrame() && level.World.Time.Frame == ran + 1 && level.World.Time.Delta == level.World.Time.FixedDelta, "but the one it is asked for, a fixed step long");
         application.Console.Execute("game.pause off");
         Check(application.RunFrame() && level.World.Time.Frame == ran + 2, "and goes on when it is let go");
+        application.Console.Execute("game.speed 0.25");
+        application.RunFrame();
+        Check(application.ToolSpeed == 0.25f && level.World.Time.ToolSpeed == 0.25f && level.World.Time.Scale == 1, "it runs slower when it is told to");
+        foreach (var refused in (string[])["game.speed", "game.speed 0", "game.speed -1", "game.speed fast", "game.speed NaN"]) application.Console.Execute(refused);
+        Check(application.ToolSpeed == 0.25f, "and says how fast it runs where no speed is given");
+        application.SetState(new LevelState([]));
+        application.RunFrame();
+        Check(application.State!.World.Time.ToolSpeed == 0.25f, "the next scene runs as fast");
         application.Console.Execute("quit");
         Check(!application.RunFrame(), "quit ends the game");
+
+        using var held = new GameApplication(GameApplicationOptions.FromArguments(["--held"], new GameApplicationOptions { Backend = Backend.None, UserRoot = TestUserFolder }));
+        var turns = 0;
+        held.HeldChanged += () => turns++;
+        held.RunFrame();
+        Check(!held.IsHeld, "a game that is to begin held waits for its first scene");
+        var first = new LevelState([]);
+        held.SetState(first);
+        held.RunFrame();
+        held.RunFrame();
+        held.RunFrame();
+        Check(held.IsHeld && turns == 1 && first.World.Time.Frame == 1, $"runs one frame of it, and stands: {first.World.Time.Frame}");
+        held.IsHeld = false;
+        held.IsHeld = false;
+        held.RunFrame();
+        held.RunFrame();
+        Check(!held.IsHeld && turns == 2 && first.World.Time.Frame == 3, "and once it is let go it goes on for good");
     }
 }

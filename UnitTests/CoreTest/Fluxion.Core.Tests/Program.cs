@@ -162,6 +162,20 @@ internal static partial class Program
         stopped.Time.StepOnce();
         stopped.Step();
         Check(stoppedSteps.Runs == 1, "step once moves a stopped world one step");
+
+        using var watched = TestWorld();
+        var (time, slowSteps) = (watched.Time, watched.AddSystem<FixedCounting>());
+        (time.ToolSpeed, time.Scale) = (0.25f, 0.5f);
+        for (var frame = 0; frame < 16; frame++) watched.Step();
+        Check(Math.Abs(time.UnscaledDelta - FrameSeconds / 4) < Tolerance && Math.Abs(time.Delta - FrameSeconds / 8) < Tolerance && time.Scale == 0.5f,
+              $"a tool slows the whole clock, a pause menu's too, and leaves the game's own scale: {time.UnscaledDelta}, {time.Delta}");
+        Check(slowSteps.Runs is 3 or 4, $"and the fixed steps with it: {slowSteps.Runs} in the time of thirty-two");
+        time.StepOnce();
+        watched.Step();
+        Check(time.Delta == time.FixedDelta, "one frame of a slowed game is a whole fixed step");
+        time.ToolSpeed = 100;
+        watched.Step();
+        Check(time.UnscaledDelta > FrameTime.DefaultMaxDelta, "and a hurried one is not held to the longest frame");
     }
 
     /// <summary>Sends a hit of each damage to its target every frame.</summary>

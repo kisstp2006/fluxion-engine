@@ -21,13 +21,34 @@ static class Views
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [CameraOnSprite, CamerasThatComeLater, CameraThatSmears, CamerasThatTakeTurns, WorldOnMesh];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [ToolLooks, CameraOnSprite, CamerasThatComeLater, CameraThatSmears, CamerasThatTakeTurns, WorldOnMesh];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             part(graphics, files, path, check);
             Console.WriteLine($"  {path}, {part.Method.Name}: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:0.0} s");
         }
+    }
+
+    /// <summary>A tool that flies about a running world: the picture is as from a camera there, and the world is told only of its own
+    /// camera, whose exposure and lens the picture keeps.</summary>
+    private static void ToolLooks(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Dark(graphics, files, path, out _);
+        Wall(stage, WallColour, -3);
+        stage.Place(stage.Mesh("red box", Mesh3D.Box(new Vector3(40, 40, 1), Unlit(stage, "red", new Vector3(1, 0, 0)))), new Vector3(0, 0, 80));
+        var seen = stage.World.ModuleOrAdd<Viewpoint3D>();
+        var own = Middle(stage, Draw(stage, 3), Vector3.Zero);
+        check(Limit.AtMost(Vector3.Distance(own, WallColour), 0.02), $"{path}: the world's camera shows the wall {Said(own)}");
+        seen.Tool = new ToolView3D(new Transform3D { Position = new Vector3(0, 0, 60), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) }, FieldOfView: 0.8f);
+        var shown = Middle(stage, Draw(stage, 3), Vector3.Zero);
+        check(Limit.AtMost(Vector3.Distance(shown, new Vector3(1, 0, 0)), 0.02), $"{path}: a tool that looks from elsewhere has the picture show the red box, as bright as through the camera {Said(shown)}");
+        check(seen.TryFind(out var viewer) && viewer.Position == new Vector3(0, 0, 5) && stage.Camera.Get<Camera3D>().Value.FieldOfView == stage.Lens.FieldOfView,
+              $"{path}: and the world is told of its own camera alone");
+        check(stage.Scene.Seen is { } picture && Vector3.Distance(picture.Eye, new Vector3(0, 0, 60)) < 1e-3f, $"{path}: what is shown can be asked, to pick in it");
+        seen.Tool = null;
+        own = Middle(stage, Draw(stage, 3), Vector3.Zero);
+        check(Limit.AtMost(Vector3.Distance(own, WallColour), 0.02), $"{path}: and the picture goes back to the camera {Said(own)}");
     }
 
     /// <summary>A second camera, behind the first and looking away from it at a red box, drawing into a picture of its

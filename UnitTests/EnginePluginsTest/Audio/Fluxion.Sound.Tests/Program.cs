@@ -116,6 +116,16 @@ GameWorld NewWorld()
 AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
 
 {
+    var player = NewWorld().Spawn(Transform2D.At(0, 0), Humming());
+    Check(Hear().Left > 0.3f, "a sound is heard");
+    application.IsHeld = true;
+    Check(Hear() == (0, 0), "a game held still is silent");
+    Check(player.Get<AudioPlayer>().Value.Playing, "though nothing in it was told so");
+    application.IsHeld = false;
+    Check(Hear().Left > 0.3f, "and sounds on when it is let go");
+}
+
+{
     var world = NewWorld();
     var player = world.Spawn(Transform3D.At(0, 0, -5), Humming(), new AudioSpatial3D());
     var whole = Hear();

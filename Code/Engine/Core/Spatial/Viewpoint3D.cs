@@ -13,6 +13,10 @@ public sealed class Viewpoint3D : WorldModule
     /// <summary>What <see cref="TryFind"/> asks.</summary>
     public Finder? Source { get; set; }
 
+    /// <summary>Where a tool looks from instead, as one that flies about a game while it runs; null for none. Only the main picture shows it: the
+    /// world's cameras, sounds and scripts notice nothing.</summary>
+    public ToolView3D? Tool { get; set; }
+
     public bool TryFind(out Transform3D placed)
     {
         placed = default;
@@ -21,3 +25,6 @@ public sealed class Viewpoint3D : WorldModule
 
     protected override void Initialize() { }
 }
+
+/// <summary>A tool's look at the 3D world: from where, facing its own -z, and how high it sees, in radians; null as the camera of the world does.</summary>
+public readonly record struct ToolView3D(Transform3D Placed, float? FieldOfView = null);

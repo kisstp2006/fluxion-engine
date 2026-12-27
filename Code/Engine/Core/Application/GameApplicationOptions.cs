@@ -64,6 +64,9 @@ public sealed class GameApplicationOptions
     /// <summary>A folder laid over the project's: a file in it is read instead of the project's of the same path, and one
     /// the project has not is there too. What an editor plays unsaved changes from; null for none.</summary>
     public string? OverlayRoot { get; set; }
+    /// <summary>Whether the game draws its first frame and then stands still until it is let go on (<see cref="GameApplication.IsHeld"/>): for a tool
+    /// that looks at how it begins.</summary>
+    public bool StartsHeld { get; set; }
     /// <summary>Whether another program plays the game and reads what it says: each log entry is then one line of JSON on
     /// the output (<see cref="Diagnostics.JsonLogWriter"/>), a line on the input is a command for the
     /// <see cref="GameApplication.Console"/>, and an error ends the game without waiting to be read in its window.</summary>
@@ -97,7 +100,7 @@ public sealed class GameApplicationOptions
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--cache FOLDER</c> where compiled shaders and the like are kept, <c>--console on|off</c> whether it has a console
     /// window, <c>--log on|off</c> whether its log goes to a file, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
     /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's. <c>--scene PATH</c> starts in that scene, <c>--overlay FOLDER</c> lays a
-    /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, and <c>--supervised</c> speaks JSON with the program that started it.
+    /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, <c>--held</c> has it stand still after its first frame, and <c>--supervised</c> speaks JSON with the program that started it.
     /// Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
@@ -173,6 +176,9 @@ public sealed class GameApplicationOptions
                 case "--at" when Application.StartPlace.TryParse(next, out var place):
                     options.StartPlace = place;
                     at++;
+                    break;
+                case "--held":
+                    options.StartsHeld = true;
                     break;
                 case "--supervised":
                     options.Supervised = true;

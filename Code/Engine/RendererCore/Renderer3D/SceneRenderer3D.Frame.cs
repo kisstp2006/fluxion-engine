@@ -113,7 +113,7 @@ public sealed partial class SceneRenderer3D
         var viewing = !ViewOf.IsNone;
         var inMirror = _mirrored;
         var main = capturing is null && !viewing && _owner is null;
-        var through = main && !_stereo ? Through : null;
+        var through = main && !_stereo ? CameraOfTool(scene) ?? Through : null;
         var hasCamera = capturing is not null || through is not null || inMirror is not null ? scene is not null
             : viewing ? scene is not null && scene.TryCamera(ViewOf, out frame.Camera, out frame.Lens, out frame.Placed)
             : scene is not null && scene.TryFindCamera(out frame.Camera, out frame.Lens, out frame.Placed);
@@ -135,6 +135,21 @@ public sealed partial class SceneRenderer3D
         _mirrorViews?.RemoveAll();
         _lastWorld = world;
         return true;
+    }
+
+    private ViewCamera3D? _cameraOfTool;
+
+    /// <summary>Where a tool looks at the running world from (<see cref="Core.Spatial.Viewpoint3D.Tool"/>), with the lens of the world's camera; null for nowhere.</summary>
+    private ViewCamera3D? CameraOfTool(Scene3D? scene)
+    {
+        if (scene is null || !scene.World.TryGetModule<Core.Spatial.Viewpoint3D>(out var seen) || seen.Tool is not { } tool) return null;
+        var lens = scene.TryFindCamera(out _, out var own, out _) ? own : Camera3D.Perspective();
+        (lens.Projection, lens.FieldOfView) = (Projection3D.Perspective, tool.FieldOfView ?? lens.FieldOfView);
+        // Its frames are gathered, as those of any tool's camera are.
+        lens.Jitter = true;
+        _cameraOfTool ??= new ViewCamera3D { Headlamp = false };
+        (_cameraOfTool.Lens, _cameraOfTool.Placed, _cameraOfTool.DebugView) = (lens, tool.Placed, scene.DebugView);
+        return _cameraOfTool;
     }
 
     /// <summary>What the frame shows, where an eye stands, and the size the world is drawn at.</summary>

@@ -42,6 +42,9 @@ public sealed class FrameTime : IScriptCurrent<FrameTime>
     [ScriptApi] public float FramesPerSecond { get; private set; }
     /// <summary>0.5 is slow motion, 0 is paused. Scales the fixed steps too.</summary>
     [ScriptApi] public float Scale { get; set; } = 1;
+    /// <summary>How fast the clock itself runs, for a tool that watches the game slowly or quickly: beside <see cref="Scale"/>, which stays as the game
+    /// set it, and over <see cref="UnscaledDelta"/> too, so a pause menu slows down with the rest.</summary>
+    public float ToolSpeed { get; set; } = 1;
     public float FixedDelta { get; set; } = DefaultFixedDelta;
     public float MaxDelta { get; set; } = DefaultMaxDelta;
     public int MaxFixedSteps { get; set; } = DefaultMaxFixedSteps;
@@ -70,14 +73,14 @@ public sealed class FrameTime : IScriptCurrent<FrameTime>
             rawSeconds = Frame == 0 || restarting ? 0 : (float)Stopwatch.GetElapsedTime(_lastTimestamp, now).TotalSeconds;
             _lastTimestamp = now;
         }
-        var scale = Scale;
+        var (scale, speed) = (Scale, ToolSpeed);
         if (_stepOnce)
         {
             _stepOnce = false;
             rawSeconds = FixedDelta;
-            scale = 1;
+            (scale, speed) = (1, 1);
         }
-        UnscaledDelta = MathF.Min(rawSeconds, MaxDelta);
+        UnscaledDelta = MathF.Min(rawSeconds, MaxDelta) * speed;
         Delta = UnscaledDelta * scale;
         Elapsed += Delta;
         Frame++;

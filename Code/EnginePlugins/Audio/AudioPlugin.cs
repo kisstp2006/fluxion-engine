@@ -183,12 +183,17 @@ public sealed class Sounds : GameService
             Device = new Device(Backend.None);
         }
         Silent = Device.Info.Backend == Backend.None;
+        application.HeldChanged += HoldOrLetGo;
+        HoldOrLetGo();
         Buses = new AudioBuses(Device, application.Plugins.TryGetSettings<AudioSettings>(out var settings) ? settings.Buses : []);
     }
 
     /// <summary>Whether the device plays nothing at all: a voice on it never says that it ended, and is taken to end
     /// as it starts.</summary>
     internal bool Silent { get; }
+
+    /// <summary>Has everything that sounds stand still with the game, and go on from there with it.</summary>
+    private void HoldOrLetGo() => Device.SetPaused(_application.IsHeld);
 
     /// <summary>Sounds on a device of one's own choosing: a test's, that mixes into what it is handed.</summary>
     internal static Sounds On(GameApplication application, Backend backend) => new(application, backend);
@@ -292,6 +297,7 @@ public sealed class Sounds : GameService
     protected override void Dispose(bool disposing)
     {
         if (!disposing) return;
+        _application.HeldChanged -= HoldOrLetGo;
         Buses.Release();
         Device.Dispose();
     }

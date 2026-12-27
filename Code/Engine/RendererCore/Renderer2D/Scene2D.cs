@@ -104,6 +104,17 @@ public sealed class Scene2D : WorldModule
         return TryFindCamera(worldRoot, out camera, out var lens, out var placed) ? View2D.Through(lens, placed, width, height, scale) : View2D.Screen(width, height, scale);
     }
 
+    /// <summary>What the main picture shows: what <see cref="ViewOn(float, float)"/> says, or where a tool looks instead (<see cref="Viewpoint2D.Tool"/>).</summary>
+    public View2D ShownOn(float width, float height) => ShownOn(default, width, height, out _);
+
+    /// <param name="camera">Whose passes are over it: the world's own, wherever the tool looks.</param>
+    internal View2D ShownOn(Entity worldRoot, float width, float height, out Entity camera)
+    {
+        var view = ViewOn(worldRoot, width, height, out camera);
+        if (!worldRoot.IsNone || !World.TryGetModule<Viewpoint2D>(out var seen) || seen.Tool is not { } tool) return view;
+        return view with { X = tool.Middle.X, Y = tool.Middle.Y, ZoomX = tool.Zoom, ZoomY = tool.Zoom, Rotation = tool.Rotation };
+    }
+
     /// <summary>What the world's camera sees on its picture.</summary>
     public View2D View => ViewOn(Width, Height);
 

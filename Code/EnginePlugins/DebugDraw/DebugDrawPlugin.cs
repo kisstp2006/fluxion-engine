@@ -66,7 +66,7 @@ public sealed class DebugGraphics : GameService
             _renderer3D.Draw([debug.Steps, debug.Frame], into with { Depth = world3D.Depth }, new View(world3D.ViewProjection, target.Width, target.Height, clip));
             return;
         }
-        var view = world.TryGetModule<Scene2D>(out var scene) ? scene.ViewOn(target.Width, target.Height) : View2D.Screen(target.Width, target.Height);
+        var view = world.TryGetModule<Scene2D>(out var scene) ? scene.ShownOn(target.Width, target.Height) : View2D.Screen(target.Width, target.Height);
         _renderer.Draw([debug.Steps, debug.Frame], into, new View(view.Matrix, target.Width, target.Height));
     }
 

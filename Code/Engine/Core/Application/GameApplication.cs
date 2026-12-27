@@ -44,8 +44,9 @@ public class GameApplication : IDisposable
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
         Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
+        Console.Add(new ConsoleCommand("game.speed", "Runs the game's clock faster or slower: game.speed 0.25; without a number it says how fast it runs", (console, words) => SayOrSetSpeed(console, words)));
         Console.Add(new ConsoleCommand("memory", "Says where the memory is, the computer's and the graphics card's", (console, _) => { foreach (var line in MemoryNow().Lines()) console.Print(line); }));
-        _frameLimit = options.FrameLimit;
+        (_frameLimit, _standsAfterFirst) = (options.FrameLimit, options.StartsHeld);
         var root = options.ProjectRoot;
         using var project = ReadProject(root, out var unreadable);
         var settings = project.Settings<ApplicationSettings>();
@@ -620,9 +621,42 @@ public class GameApplication : IDisposable
         {
             // The time it was held is not a frame.
             if (field && !value) State?.WorldIfActive?.Time.Restart();
+            var changes = field != value;
             field = value;
             DrawAgain();
+            if (changes) HeldChanged?.Invoke();
         }
+    }
+
+    /// <summary>Raised when the game is held still or let go on: for what goes on without the state, as sounds do.</summary>
+    public event Action? HeldChanged;
+
+    /// <summary>Whether it is held still once its state has run a frame.</summary>
+    private bool _standsAfterFirst;
+
+    /// <summary>How fast the clock of every world the game runs goes, for the program that plays it: see <see cref="FrameTime.ToolSpeed"/>. More than nought.</summary>
+    public float ToolSpeed
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = 1;
+
+    private void SayOrSetSpeed(CommandConsole console, IReadOnlyList<string> words)
+    {
+        if (words.Count > 0 && float.TryParse(words[0], System.Globalization.CultureInfo.InvariantCulture, out var speed) && speed > 0 && float.IsFinite(speed)) ToolSpeed = speed;
+        else console.Print(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ToolSpeed} times as fast as the clock"));
+    }
+
+    /// <summary>One frame of the state, as fast as it is told to run.</summary>
+    private void UpdateState()
+    {
+        if (State is not { } state) return;
+        if (state.WorldIfActive is { } world) world.Time.ToolSpeed = ToolSpeed;
+        state.Update();
     }
 
     private bool _runsOne;
@@ -668,13 +702,17 @@ public class GameApplication : IDisposable
         UpdatePreloads();
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         Plugins.Update();
-        if (!IsHeld) State?.Update();
+        if (!IsHeld)
+        {
+            UpdateState();
+            if (_standsAfterFirst && State?.WorldIfActive is not null) (_standsAfterFirst, IsHeld) = (false, true);
+        }
         else if (_runsOne)
         {
             _runsOne = false;
             DrawAgain();
             State?.WorldIfActive?.Time.StepOnce();
-            State?.Update();
+            UpdateState();
         }
         HoldPointer();
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();

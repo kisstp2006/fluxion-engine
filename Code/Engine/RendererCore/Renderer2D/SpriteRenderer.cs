@@ -215,7 +215,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         var view = View2D.Screen(target.Width, target.Height);
         var camera = Entity.None;
-        if (world is not null && world.TryGetModule<Scene2D>(out var scene)) view = scene.ViewOn(_drawWorld, target.Width, target.Height, out camera);
+        if (world is not null && world.TryGetModule<Scene2D>(out var scene)) view = scene.ShownOn(_drawWorld, target.Width, target.Height, out camera);
         DrawWorld(world, target, view, camera);
     }
 

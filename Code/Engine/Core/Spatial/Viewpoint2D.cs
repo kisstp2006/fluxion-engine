@@ -17,6 +17,10 @@ public sealed class Viewpoint2D : WorldModule
     /// <summary>What <see cref="MiddleShown"/> asks.</summary>
     public Func<Vector2>? Shown { get; set; }
 
+    /// <summary>Where a tool looks instead, as one that moves about a game while it runs; null for none. Only the main picture shows it: the
+    /// world's cameras, sounds and scripts notice nothing.</summary>
+    public ToolView2D? Tool { get; set; }
+
     public bool TryFind(out Vector2 middle)
     {
         middle = default;
@@ -29,3 +33,6 @@ public sealed class Viewpoint2D : WorldModule
 
     protected override void Initialize() { }
 }
+
+/// <summary>A tool's look at the 2D world: the middle of what it sees, how many pixels a unit is, and how far it is turned, in radians.</summary>
+public readonly record struct ToolView2D(Vector2 Middle, float Zoom = 1, float Rotation = 0);
