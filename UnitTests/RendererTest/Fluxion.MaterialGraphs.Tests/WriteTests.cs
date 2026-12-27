@@ -13,6 +13,7 @@ static class WriteTests
     {
         Plain();
         Keys();
+        Choices();
         Shaders();
         Offered();
         Edited();
@@ -76,6 +77,24 @@ static class WriteTests
         Expect.Equal(file["toon"]!.ToJsonString(), """{"part":"face","shading_toony":0.5,"outline_width_mode":"world"}""", "its file has them where a material's file has them, beside what stood there");
         var see = Graphs.Write(Graphs.Read("<surface_unlit name=\"glass\" type=\"surfaceshader\"><input name=\"opacity\" type=\"float\" value=\"0.5\" /></surface_unlit>"));
         Expect.True(see.Shader!.Contains("ALPHA = opacity_there(0.5);") && see.Says.Any(static one => one.Key == "transparency" && one.Value!.ToString() == "alpha"), "what is half there is seen through:\n" + see.Shader);
+    }
+
+    /// <summary>Each choice that an end offers is said in the material's file, and shown as it is.</summary>
+    private static void Choices()
+    {
+        foreach (var target in Graphs.Targets)
+            foreach (var end in NodeLibrary.Shared.EndsOf(target))
+                foreach (var input in end.Inputs.Where(static input => input.Choices.Count > 0 && input.Key is not null))
+                    foreach (var choice in input.Choices)
+                    {
+                        var (beside, inside) = input.IsAttribute ? ($"fluxion_{input.Name}=\"{choice}\"", "") : ("", $"<input name=\"{input.Name}\" type=\"string\" value=\"{choice}\" />");
+                        var graph = Graphs.Read(end.Name == "surfacematerial"
+                            ? $"<surface_unlit name=\"skin\" type=\"surfaceshader\" /><surfacematerial name=\"end\" type=\"material\" {beside}><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"skin\" /></surfacematerial>"
+                            : $"<{end.Name} name=\"end\" type=\"surfaceshader\" {beside}>{inside}</{end.Name}>", target);
+                        Expect.Equal(Graphs.Problems(graph), "", $"{end.Name}: nothing is wrong with {choice}");
+                        Expect.Equal(graph.Find("end")!.Inputs.First(one => one.Name == input.Name).Text, choice, $"{end.Name}: {input.Name}");
+                        Expect.Equal(Graphs.Write(graph).Says.FirstOrDefault(said => said.Key == input.Key).Value?.ToString(), choice, $"{end.Name}: {input.Name} as {input.Key}");
+                    }
     }
 
     private static void Shaders()

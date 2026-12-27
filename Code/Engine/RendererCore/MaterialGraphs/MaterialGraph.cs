@@ -416,7 +416,7 @@ public sealed class MaterialGraph
         }
         node.Inputs = inputs;
         foreach (var child in element.Children)
-            if (child.Name == GraphWords.Input && child[GraphWords.Name] is { } given && kind.Input(given) is null && !kind.Ignored.Contains(given))
+            if (child.Name == GraphWords.Input && child[GraphWords.Name] is { } given && kind.Input(given) is null or { IsAttribute: true } && !kind.Ignored.Contains(given))
                 _problems.Add(new(GraphFault.LostInput, child.Line, node, given, [name, given], IsFault: false));
         return node;
     }
