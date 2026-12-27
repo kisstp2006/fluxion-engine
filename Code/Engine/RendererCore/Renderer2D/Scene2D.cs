@@ -57,7 +57,7 @@ public sealed class Scene2D : WorldModule
         seen.Shown = () =>
         {
             var view = View;
-            return new(view.X, view.Y);
+            return new(new(view.X, view.Y), view.ZoomY, view.Rotation);
         };
     }
 

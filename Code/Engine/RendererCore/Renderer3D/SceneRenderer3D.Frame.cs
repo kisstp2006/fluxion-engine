@@ -240,7 +240,7 @@ public sealed partial class SceneRenderer3D
         if (MirrorsSeen is { } mirrors) mirrors.Find(frame.Graphics, frame.World, frame.Scene.Transforms, _camera, frame.Lens, frame.Camera, _owner is not null, shown: ShowsLight);
         if (!frame.IsMain) return;
         var (world, scene) = (frame.World, frame.Scene);
-        (scene.Seen, scene.SeenSize, scene.SeenThrough) = (_camera, new Vector2(_outWidth, _outHeight), frame.Effects ?? default);
+        (scene.Seen, scene.SeenSize, scene.SeenThrough, scene.SeenLayers) = (_camera, new Vector2(_outWidth, _outHeight), frame.Effects ?? default, _viewLayers);
         // The window only mirrors a headset's eyes: there a hand points, or nothing does.
         var mouse = world.Input.Mouse;
         PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);

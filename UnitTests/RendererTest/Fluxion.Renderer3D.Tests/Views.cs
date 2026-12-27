@@ -36,7 +36,7 @@ static class Views
     {
         using var stage = Dark(graphics, files, path, out _);
         Wall(stage, WallColour, -3);
-        stage.Place(stage.Mesh("red box", Mesh3D.Box(new Vector3(40, 40, 1), Unlit(stage, "red", new Vector3(1, 0, 0)))), new Vector3(0, 0, 80));
+        var box = stage.Place(stage.Mesh("red box", Mesh3D.Box(new Vector3(40, 40, 1), Unlit(stage, "red", new Vector3(1, 0, 0)))), new Vector3(0, 0, 80));
         var seen = stage.World.ModuleOrAdd<Viewpoint3D>();
         var own = Middle(stage, Draw(stage, 3), Vector3.Zero);
         check(Limit.AtMost(Vector3.Distance(own, WallColour), 0.02), $"{path}: the world's camera shows the wall {Said(own)}");
@@ -46,9 +46,38 @@ static class Views
         check(seen.TryFind(out var viewer) && viewer.Position == new Vector3(0, 0, 5) && stage.Camera.Get<Camera3D>().Value.FieldOfView == stage.Lens.FieldOfView,
               $"{path}: and the world is told of its own camera alone");
         check(stage.Scene.Seen is { } picture && Vector3.Distance(picture.Eye, new Vector3(0, 0, 60)) < 1e-3f, $"{path}: what is shown can be asked, to pick in it");
+        PicturedThings(stage, box, path, check);
         seen.Tool = null;
         own = Middle(stage, Draw(stage, 3), Vector3.Zero);
         check(Limit.AtMost(Vector3.Distance(own, WallColour), 0.02), $"{path}: and the picture goes back to the camera {Said(own)}");
+    }
+
+    /// <summary>What a tool finds in the picture that it looks at, of which a box fills all.</summary>
+    private static void PicturedThings(Stage stage, Entity box, GeometryPath3D path, Action<bool, string> check)
+    {
+        var things = new PictureThings3D(stage.Scene, new Picker3D(stage.Resources));
+        var (size, met, edges) = (stage.Scene.SeenSize, new List<SeenThing>(), new List<(Vector2 From, Vector2 To)>());
+        things.Ready(size / 2).Wait();
+        things.At(size / 2, met);
+        check(met is [{ Thing: var thing, Distance: var distance }] && thing == box && MathF.Abs(distance - 19.5f) < 0.2f, $"{path}: what is in the picture's middle is found there, as far away as it is: {met.Count}");
+        things.EdgesOf(box, edges);
+        var front = edges.Where(edge => MathF.Abs(edge.From.Y - edge.To.Y) < 0.01f).Select(edge => MathF.Abs(edge.From.X - edge.To.X)).DefaultIfEmpty().Max();
+        // 40 metres at 19.5, seen 0.8 radians high.
+        var wanted = 40 / (2 * 19.5f * MathF.Tan(0.4f)) * size.Y;
+        check(edges.Count == 12 && MathF.Abs(front - wanted) < 0.5f, $"{path}: its twelve edges are where it is drawn: {front} pixels, and {wanted} wanted");
+        var holder = stage.World.Spawn(Transform3D.At(0, 0, 0));
+        box.SetParent(holder);
+        edges.Clear();
+        things.EdgesOf(holder, edges);
+        check(edges.Count == 12, $"{path}: one that has nothing to see is framed by what hangs from it");
+        box.SetParent(Entity.None);
+        holder.Despawn();
+        // From within it, half of its edges lie behind the camera, and no line is drawn there.
+        var around = stage.Place(stage.Mesh("around", Mesh3D.Box(new Vector3(200, 200, 200), Unlit(stage, "around", new Vector3(0, 0, 1)))), new Vector3(0, 0, 60));
+        edges.Clear();
+        things.EdgesOf(around, edges);
+        check(edges.Count == 8 && edges.All(edge => float.IsFinite(edge.From.X) && float.IsFinite(edge.To.X)), $"{path}: of what is all round the camera only the part before it is framed: {edges.Count}");
+        around.Despawn();
     }
 
     /// <summary>A second camera, behind the first and looking away from it at a red box, drawing into a picture of its

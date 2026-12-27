@@ -384,7 +384,8 @@ public sealed class InputManager
 
     internal void EdgesAdded() => _frameEdgesHeld = _fixedEdgesHeld = true;
 
-    internal Vector2 ToArea(double windowX, double windowY) => (new Vector2((float)windowX, (float)windowY) - AreaOrigin) * AreaRatio;
+    /// <summary>Where a place of the window is in the game area, both in their own pixels.</summary>
+    public Vector2 ToArea(double windowX, double windowY) => (new Vector2((float)windowX, (float)windowY) - AreaOrigin) * AreaRatio;
 
     // --- Pointer events -----------------------------------------------------------------------------------------
 

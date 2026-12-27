@@ -40,6 +40,9 @@ public sealed class Scene3D : WorldModule
     /// <summary>The lens whose bend the picture had when it was <see cref="Seen"/>.</summary>
     internal Lens3D SeenThrough { get; set; }
 
+    /// <summary>The render layers that the picture had when it was <see cref="Seen"/>.</summary>
+    internal uint SeenLayers { get; set; }
+
     /// <summary>The paths each pixel of the last frame's picture was gathered from, where its camera has a
     /// <see cref="PathTracing3D"/>: done once they are its <see cref="PathTracing3D.Samples"/>.</summary>
     public int PathsTraced { get; internal set; }
@@ -54,7 +57,10 @@ public sealed class Scene3D : WorldModule
     protected override void Initialize()
     {
         _transforms = World.ModuleOrAdd<Transforms3D>();
-        World.ModuleOrAdd<Viewpoint3D>().Source = (out Transform3D placed) => TryFindCamera(out _, out _, out placed);
+        var viewpoint = World.ModuleOrAdd<Viewpoint3D>();
+        viewpoint.Source = (out Transform3D placed) => TryFindCamera(out _, out _, out placed);
+        viewpoint.Sight = () => TryFindCamera(out _, out var lens, out _) ? new(lens.FieldOfView, lens.Projection == Projection3D.Orthographic ? lens.Size : 0) : null;
+
     }
 
     /// <summary>Where the world's entities are, for the renderer to place its lights.</summary>

@@ -63,6 +63,17 @@ internal sealed class LiveThings
         Fields.Soon();
     }
 
+    public bool HasPicked => _picked.Count > 0;
+
+    /// <summary>Lays what is picked and still there into a list.</summary>
+    public void PickedNow(List<Entity> into)
+    {
+        into.Clear();
+        if (_world is null) return;
+        foreach (var picked in _picked)
+            if (_world.EntityOf(picked.Id) is { IsAlive: true } thing) into.Add(thing);
+    }
+
     private IEnumerable<bool> LookAtFields()
     {
         while (true)

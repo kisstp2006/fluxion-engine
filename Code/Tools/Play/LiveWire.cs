@@ -29,19 +29,22 @@ static class LiveWire
     public const string PipePrefix = "fluxion-live-";
     /// <summary>The member that says what a message is.</summary>
     public const string Kind = "is";
+    /// <summary>What a game's picture is seen by, as its member <c>camera</c> says; without that there is nothing to fly about in.</summary>
+    public const string OwnCamera = "own", FreeCamera = "free";
     /// <summary>What parts of a path are parted by, as in <c>PointLight3D/intensity</c>.</summary>
     public const char Within = '/';
 
     /// <summary>The kinds. Of the game: that it is there, how it stands, what hangs from a thing, what was found, what a picked thing has, the
     /// answer to a change, where a thing hangs, its figures, what became of newer code, of files it read again, whether it took the pictures it was given,
-    /// and the picture its pointer has.</summary>
+    /// the picture its pointer has, what was clicked on in its picture, and from where that is seen.</summary>
     public const string Live = "live", State = "state", Rows = "rows", Found = "found", Thing = "thing", Did = "did", Way = "way", Figures = "figures", Took = "took", Reread = "reread",
-        Shown = "shown", Cursor = "cursor";
+        Shown = "shown", Cursor = "cursor", Clicked = "clicked", Seen = "seen";
     /// <summary>Of the editor: which figures it wants, whether an error is to hold the game, the list below a thing, what it looks for, what is
     /// picked, a change, where a thing hangs, the game's newer code, files that are others by now, pictures to draw its frames into, that it is to be shown in
-    /// its own window, and files dropped on its picture. What is said about the pictures many times a second goes through a pipe of its own. How the game runs it is told as by its console.</summary>
+    /// its own window, files dropped on its picture, by which keys its picture is steered, whether it is seen by a camera that flies freely, and from where
+    /// it is seen. What is said about the pictures many times a second goes through a pipe of its own. How the game runs it is told as by its console.</summary>
     public const string Watch = "watch", Faults = "hold-at-faults", Open = "open", Find = "find", Pick = "pick", Set = "set", Where = "where", Code = "code", Files = "files",
-        Pictures = "pictures", Window = "window", Drop = "drop";
+        Pictures = "pictures", Window = "window", Drop = "drop", Steer = "steer", Free = "free", Eye = "eye";
 
     public static string? TextOf(this JsonElement message, string member) =>
         message.TryGetProperty(member, out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using System.Numerics;
 using System.Text.Json;
 
 namespace Fluxion.Play;
@@ -32,6 +33,7 @@ public sealed class LiveGame : IDisposable
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveCode>> _given = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveFiles>> _reread = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource<string?>> _shown = new();
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<LiveEye?>> _eyes = new();
     private readonly ConcurrentDictionary<string, Action<JsonElement>> _handlers = new(StringComparer.Ordinal);
     private int _lastAsked;
 
@@ -66,6 +68,8 @@ public sealed class LiveGame : IDisposable
     public event Action<LiveThing>? ThingCame;
     /// <summary>The game gave its pointer a picture; null for the arrow again.</summary>
     public event Action<LiveCursor?>? CursorCame;
+    /// <summary>Something was clicked on in its picture, or nothing: see <see cref="Steer"/>.</summary>
+    public event Action<LiveClick>? Clicked;
 
     // ---- What is asked of it
 
@@ -226,6 +230,33 @@ public sealed class LiveGame : IDisposable
         json.WriteNumber("y", y);
     });
 
+    // ---- From where it is seen
+
+    /// <summary>Tells the game by which keys its picture is steered while it is seen by a free camera, and clicked in while it is held still: to be told to one
+    /// that can <c>camera</c>, once it joined and as often as they are others.</summary>
+    public void Steer(LiveSteering steering) => _talk.Send(LiveWire.Steer, json =>
+    {
+        json.WriteStartArray("keys");
+        foreach (var (does, key, held) in steering.Keys)
+        {
+            json.WriteStartObject();
+            json.WriteString("does", does);
+            json.WriteString("key", key);
+            json.WriteNumber("held", held);
+            json.WriteEndObject();
+        }
+        json.WriteEndArray();
+        json.WriteNumber("accent", steering.Accent);
+        if (steering.Title is { } title) json.WriteString("title", title);
+    });
+
+    /// <summary>Has the game's picture be seen by a camera that is steered by hand, beginning where the game's own stands, or by that again. The game goes
+    /// on as it did, but for the mouse and the keys. What came of it <see cref="LiveState.Camera"/> says.</summary>
+    public void FlyFreely(bool on) => _talk.Send(LiveWire.Free, json => json.WriteBoolean("on", on));
+
+    /// <summary>Says from where the game's picture is seen now, whatever it is seen by; null for one that is seen from nowhere.</summary>
+    public Task<LiveEye?> EyeAsync() => Ask(_eyes, LiveWire.Eye, static _ => { }, null);
+
     /// <summary>Whether the game stands still, as told <c>game.pause on</c>, at the end of a frame in which an error was logged.</summary>
     public void HoldAtFaults(bool on) => _talk.Send(LiveWire.Faults, json => json.WriteBoolean("on", on));
 
@@ -272,7 +303,8 @@ public sealed class LiveGame : IDisposable
                 Tell(Changed);
                 return;
             case LiveWire.State:
-                State = new(message.WholeOf("world"), [.. TextsOf(message, "scenes")], message.IsSet("held"), message.IsSet("paused"), message.NumberOf("speed", 1), message.IsSet("locked"), message.IsSet("debugger"));
+                State = new(message.WholeOf("world"), [.. TextsOf(message, "scenes")], message.IsSet("held"), message.IsSet("paused"), message.NumberOf("speed", 1), message.IsSet("locked"), message.IsSet("debugger"),
+                    CameraOf(message.TextOf("camera")), message.IsSet("flat"));
                 Tell(Changed);
                 return;
             case LiveWire.Figures:
@@ -305,6 +337,13 @@ public sealed class LiveGame : IDisposable
             case LiveWire.Cursor:
                 Tell(CursorCame, CursorOf(message));
                 return;
+            case LiveWire.Clicked:
+                Tell(Clicked, new(message.WholeOf("world"), [.. message.ListOf("things").Select(thing => thing.ValueKind == JsonValueKind.Number && thing.TryGetUInt64(out var id) ? id : 0).Where(id => id != 0)],
+                    message.IsSet("adds"), message.IsSet("part"), message.IsSet("again")));
+                return;
+            case LiveWire.Seen:
+                if (_eyes.TryRemove(message.WholeOf("n"), out var eye)) eye.TrySetResult(EyeOf(message));
+                return;
             case LiveWire.Way:
                 if (_sought.TryRemove(message.WholeOf("n"), out var sought)) sought.TrySetResult(new(message.WholeOf("world"), RowsOf(message)));
                 return;
@@ -320,6 +359,15 @@ public sealed class LiveGame : IDisposable
         var (width, height) = (message.WholeOf("width"), message.WholeOf("height"));
         return width > 0 && height > 0 && message.TryGetProperty("pixels", out var text) && text.ValueKind == JsonValueKind.String && text.TryGetBytesFromBase64(out var pixels)
                && pixels.Length == (long)width * height * BytesOfPixel ? new(pixels, width, height, message.WholeOf("x"), message.WholeOf("y")) : null;
+    }
+
+    private static LiveCamera CameraOf(string? name) => name switch { LiveWire.OwnCamera => LiveCamera.Own, LiveWire.FreeCamera => LiveCamera.Free, _ => LiveCamera.None };
+
+    private static LiveEye? EyeOf(JsonElement message)
+    {
+        float[] NumbersOf(string member) => [.. message.ListOf(member).Where(item => item.ValueKind == JsonValueKind.Number).Select(item => item.GetSingle())];
+        return NumbersOf("place") is [var x, var y, var z] && NumbersOf("turn") is [var i, var j, var k, var w]
+            ? new(message.IsSet("flat"), new(x, y, z), new(i, j, k, w), (float)message.NumberOf("angle"), (float)message.NumberOf("distance"), (float)message.NumberOf("height")) : null;
     }
 
     private static IEnumerable<string> TextsOf(JsonElement message, string member) => message.ListOf(member).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!);
@@ -363,6 +411,7 @@ public sealed class LiveGame : IDisposable
         Refuse(_given, Untaken);
         Refuse(_reread, Unread);
         Refuse(_shown, NobodyShown);
+        Refuse(_eyes, null);
         Tell(Changed);
     }
 

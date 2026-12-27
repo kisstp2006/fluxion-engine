@@ -34,6 +34,8 @@ internal sealed class LiveHost : IDisposable
     private readonly CodeTaker _code;
     private readonly FileTaker _files;
     private readonly PictureTaker _pictures;
+    private readonly FreeCamera _camera;
+    private readonly PickedFrame _frame;
     private readonly LiveFigureCounter _figures;
     /// <summary>Something was heard or the editor left.</summary>
     private readonly AutoResetEvent _isTold = new(false);
@@ -50,6 +52,7 @@ internal sealed class LiveHost : IDisposable
         _pipe = new(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         _talk = new(_pipe, Hear, Left, what => Log.Warning($"From the editor: {what}."));
         (_tree, _things, _figures, _code, _files, _pictures) = (new(_talk), new(_talk, application), new(_talk, application), new(_talk, application), new(_talk, application), new(_talk, application));
+        (_camera, _frame) = (new(_talk, application), new(application, _things));
         _looks = [_tree.Lists, _things.Fields, _tree.Search];
         application.FrameStarting += Do;
         application.FrameDrawn += Look;
@@ -117,6 +120,8 @@ internal sealed class LiveHost : IDisposable
         if (!_isJoined) return;
         HearAll();
         _pictures.Do();
+        _camera.Do();
+        _frame.Show(_things.HasPicked && (_camera.IsFree || _application.IsHeld));
         if (_code.Swap())
         {
             _tree.Forget();
@@ -206,6 +211,7 @@ internal sealed class LiveHost : IDisposable
             foreach (var can in (ReadOnlySpan<string>)["tree", "fields", "figures", "faults", LiveWire.Files]) json.WriteStringValue(can);
             if (CodeTaker.CanTake) json.WriteStringValue(LiveWire.Code);
             if (PictureTaker.CanTake(_application)) json.WriteStringValue(LiveWire.Pictures);
+            if (_application.Graphics is not null) json.WriteStringValue("camera");
             json.WriteEndArray();
         });
     }
@@ -226,6 +232,12 @@ internal sealed class LiveHost : IDisposable
             case LiveWire.Pictures: _pictures.Take(message); return;
             case LiveWire.Window: _pictures.ShowItself(); return;
             case LiveWire.Drop: _pictures.Drop(message); return;
+            case LiveWire.Steer:
+                _camera.Learn(message);
+                _frame.Accent = (uint)message.WholeOf("accent");
+                return;
+            case LiveWire.Free: _camera.Set(message.IsSet("on")); return;
+            case LiveWire.Eye: _camera.TellEye(message); return;
             default: Core.Diagnostics.Live.Tell(kind, message); return;
         }
     }
@@ -248,7 +260,7 @@ internal sealed class LiveHost : IDisposable
         for (var idle = 0; idle < _looks.Length && Stopwatch.GetElapsedTime(began) < share; _turn = (_turn + 1) % _looks.Length) idle = _looks[_turn].Step() ? 0 : idle + 1;
     }
 
-    private sealed record Told(int World, string[] Scenes, bool IsHeld, bool IsPaused, float Speed, bool IsPointerLocked, bool HasDebugger);
+    private sealed record Told(int World, string[] Scenes, bool IsHeld, bool IsPaused, float Speed, bool IsPointerLocked, bool HasDebugger, string? Camera, bool IsFlat);
 
     /// <summary>Tells how the game stands, where that is otherwise than it was told.</summary>
     private void TellState()
@@ -259,12 +271,14 @@ internal sealed class LiveHost : IDisposable
             _world = world;
             _tree.Follow(world);
             _things.Follow(world);
+            _camera.Follow(world);
         }
+        _camera.Look();
         var isPaused = world?.Paused == true;
         var scenes = _application.State?.LoadedScenes ?? [];
         if (_told is { } told && told.World == (world?.Number ?? 0) && told.IsHeld == _application.IsHeld && told.IsPaused == isPaused && told.Speed == _application.ToolSpeed
-            && told.IsPointerLocked == _application.Input.Mouse.Locked && told.HasDebugger == Debugger.IsAttached && told.Scenes.Length == scenes.Count) return;
-        Tell(new(world?.Number ?? 0, [.. scenes], _application.IsHeld, isPaused, _application.ToolSpeed, _application.Input.Mouse.Locked, Debugger.IsAttached));
+            && told.IsPointerLocked == _application.Input.Mouse.Locked && told.HasDebugger == Debugger.IsAttached && told.Camera == _camera.Kind && told.IsFlat == _camera.IsFlat && told.Scenes.Length == scenes.Count) return;
+        Tell(new(world?.Number ?? 0, [.. scenes], _application.IsHeld, isPaused, _application.ToolSpeed, _application.Input.Mouse.Locked, Debugger.IsAttached, _camera.Kind, _camera.IsFlat));
     }
 
     private void Tell(Told state)
@@ -281,6 +295,8 @@ internal sealed class LiveHost : IDisposable
             json.WriteNumber("speed", state.Speed);
             json.WriteBoolean("locked", state.IsPointerLocked);
             json.WriteBoolean("debugger", state.HasDebugger);
+            if (state.Camera is { } camera) json.WriteString("camera", camera);
+            if (state.IsFlat) json.WriteBoolean("flat", true);
         });
     }
 
@@ -292,6 +308,8 @@ internal sealed class LiveHost : IDisposable
         Core.Diagnostics.Live.SendBy(null);
         HoldAtFaults(false);
         _pictures.ShowItself();
+        _camera.End();
+        _frame.Dispose();
         if (!_hasGreeted) return;
         (_application.IsHeld, _application.ToolSpeed) = (false, 1);
     }

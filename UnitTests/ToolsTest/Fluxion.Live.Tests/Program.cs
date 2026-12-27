@@ -25,6 +25,7 @@ internal static class Program
                      ("lists", TreeTests.Lists), ("windows of long lists", TreeTests.Windows), ("looking for things", TreeTests.Search), ("where a thing hangs", TreeTests.Ways),
                      ("fields told", FieldTests.Told), ("fields changed", FieldTests.Changed), ("parts and scripts", FieldTests.PartsAndScripts), ("what is refused", FieldTests.Refused),
                      ("private fields", FieldTests.Own), ("files read again", FileTests.ReadAgain), ("files that are scenes", FileTests.Scenes), ("files not saved yet", FileTests.LaidOver),
+                     ("a free camera", CameraTests.InSpace), ("a free camera in other worlds", CameraTests.Elsewhere),
                      ("what is done to a picture", PictureTests.Records), ("its picture shown here", PictureTests.Shown), ("its picture shown by nobody", PictureTests.NotShown),
                      ("what it costs", CostTests.Run),
                  ])

@@ -166,7 +166,10 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         _hasEveryPreset = true;
         if (_waitsForPresets) _settings.ApplyTo(_renderer!);
         _waitsForPresets = false;
-        world.ModuleOrAdd<Scene3D>().Text = _application.Settings<TextSettings>();
+        var scene = world.ModuleOrAdd<Scene3D>();
+        scene.Text = _application.Settings<TextSettings>();
+        world.ModuleOrAdd<Core.Spatial.Viewpoint3D>().Things = new PictureThings3D(scene, Picker);
+
         world.ModuleOrAdd<Deformations3D>();
         world.ModuleOrAdd<Particles3DWorld>();
     }

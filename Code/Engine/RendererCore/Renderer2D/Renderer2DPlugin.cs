@@ -137,6 +137,7 @@ public sealed class Graphics2D : GameService
     {
         var scene = world.ModuleOrAdd<Scene2D>();
         scene.Library = this;
+        world.ModuleOrAdd<Core.Spatial.Viewpoint2D>().Things = new PictureThings2D(scene, Picker);
         world.ModuleOrAdd<Texts2D>();
         world.ModuleOrAdd<TileMaps>();
         Fit(scene);

@@ -391,6 +391,8 @@ internal static partial class Program
         Saves();
         PlacesInTheWorld();
         PlacesInAFlatWorld();
+        FreeLooks();
+        InputLent();
         ScriptsByType();
         ScenesMadeReady();
         FilesOfFieldsReadAhead();

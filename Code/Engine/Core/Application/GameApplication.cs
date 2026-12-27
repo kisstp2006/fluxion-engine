@@ -665,6 +665,22 @@ public class GameApplication : IDisposable
 
     public bool RemoveEventListener(PlatformEventHandler listener) => _listeners.Remove(listener);
 
+    /// <summary>Hears what no listener took, before the game does: a tool that works in the game's own picture, as one that picks in it. What it answers with
+    /// true the game does not hear.</summary>
+    public PlatformEventHandler? ToolInput { get; set; }
+
+    /// <summary>Whether a tool has the mouse and the keys for itself: the game lets go of what is held down then, and a pointer that it has locked is free
+    /// until this is over. The tool takes what is to be kept from the game itself (<see cref="ToolInput"/>).</summary>
+    public bool IsInputLent
+    {
+        get;
+        set
+        {
+            if (value && !field) Input.ReleaseEverything();
+            field = value;
+        }
+    }
+
     /// <summary>How long the last frame took, from its start to the start of the next, in seconds.</summary>
     public double LastFrameSeconds { get; private set; }
 
@@ -834,10 +850,10 @@ public class GameApplication : IDisposable
     private bool _holdsPointer;
 
     /// <summary>Holds the pointer in the window, unseen, for as long as the game has it locked, and lets it go while the
-    /// game is held still. The window itself lets go of it while another program has the keyboard.</summary>
+    /// game is held still or a tool has it. The window itself lets go of it while another program has the keyboard.</summary>
     private void HoldPointer()
     {
-        var holds = Input.Mouse.Locked && !IsHeld;
+        var holds = Input.Mouse.Locked && !IsHeld && !IsInputLent;
         if (holds == _holdsPointer) return;
         _holdsPointer = holds;
         // The mode is set in a method of its own: a lambda here would take memory in each frame, also when nothing changes.
@@ -910,7 +926,7 @@ public class GameApplication : IDisposable
         }
         var taken = false;
         foreach (var listener in _listeners) taken |= listener(happened);
-        if (taken)
+        if (taken || ToolInput?.Invoke(happened) == true)
         {
             // The game does not hear the movement, but its pointer is still where the player sees it.
             if (happened.Kind == EventKind.Cursor) Input.Mouse.Follow(happened.Cursor);

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Numerics;
+
 namespace Fluxion.Play;
 
 /// <summary>Who a game is that tells what runs in it.</summary>
@@ -15,10 +17,51 @@ public sealed record LiveHello(int Version, int Process, bool HasDebugger, strin
 /// <param name="Speed">How fast a tool has it run: 1 is as it is played.</param>
 /// <param name="IsPointerLocked">It has the pointer for itself, unseen.</param>
 /// <param name="HasDebugger">A debugger holds it, so that its silence is no sign that it hangs.</param>
-public sealed record LiveState(int World, IReadOnlyList<string> Scenes, bool IsHeld, bool IsPaused, double Speed, bool IsPointerLocked, bool HasDebugger)
+/// <param name="Camera">What its picture is seen by.</param>
+/// <param name="IsFlat">What a hand steers of it is a world in 2D: it is slid and shown larger, and not flown about in.</param>
+public sealed record LiveState(int World, IReadOnlyList<string> Scenes, bool IsHeld, bool IsPaused, double Speed, bool IsPointerLocked, bool HasDebugger, LiveCamera Camera = LiveCamera.None, bool IsFlat = false)
 {
     public static LiveState None { get; } = new(0, [], false, false, 1, false, false);
 }
+
+/// <summary>What a game's picture is seen by.</summary>
+public enum LiveCamera
+{
+    /// <summary>It has no picture of a world, or one that a headset shows all round the player: there is nothing to fly about in.</summary>
+    None,
+    /// <summary>The game's own.</summary>
+    Own,
+    /// <summary>One that is steered by hand, of which the game knows nothing. The mouse and the keys are for that then.</summary>
+    Free,
+}
+
+/// <summary>A key that steers the game's picture, or something the mouse does.</summary>
+/// <param name="Does">As the edited view calls it: <c>fly</c>, <c>fly-forward</c>, <c>fly-back</c>, <c>fly-left</c>, <c>fly-right</c>, <c>fly-up</c>, <c>fly-down</c>, <c>slide</c>,
+/// <c>turn-about</c>, <c>nearer</c>, <c>pick-part</c>; and <c>free</c>, which has the camera fly freely, or gives the game its own back.</param>
+/// <param name="Key">The key's name, as <c>F8</c>; of the mouse <c>LeftClick</c>, <c>LeftDrag</c>, <c>MiddleDrag</c>, <c>RightDrag</c>, <c>Wheel</c>.</param>
+/// <param name="Held">What is held down with it: 1 Shift, 2 Control, 4 Alt, 8 the Windows key, added up.</param>
+public sealed record LiveKey(string Does, string Key, int Held = 0);
+
+/// <summary>How a game's picture is steered by hand.</summary>
+/// <param name="Accent">The colour of the lines round what is picked, 0xRRGGBB.</param>
+/// <param name="Title">What the title of the game's own window says beside its name while the camera flies freely.</param>
+public sealed record LiveSteering(IReadOnlyList<LiveKey> Keys, uint Accent, string? Title = null);
+
+/// <summary>What was clicked on in the game's picture, while it was held still or seen by a free camera.</summary>
+/// <param name="Things">All that is seen there, what lies before the others first; none beside everything.</param>
+/// <param name="Adds">It is to be picked beside what is picked already, or no more.</param>
+/// <param name="IsPart">The very thing is meant and not the whole that it belongs to.</param>
+/// <param name="IsAgain">It is the same place as the last time.</param>
+public sealed record LiveClick(int World, IReadOnlyList<ulong> Things, bool Adds, bool IsPart, bool IsAgain);
+
+/// <summary>From where a game's picture is seen.</summary>
+/// <param name="IsFlat">It is a look at a world in 2D.</param>
+/// <param name="Place">Where it is seen from; of a flat world, the middle of what is seen.</param>
+/// <param name="Turn">How the look is turned that faces its own -z.</param>
+/// <param name="Angle">How far a flat look is turned, in radians.</param>
+/// <param name="Distance">How far before it lies what it looks at.</param>
+/// <param name="Height">How much of the world is seen there from the bottom to the top.</param>
+public sealed record LiveEye(bool IsFlat, Vector3 Place, Quaternion Turn, float Angle, float Distance, float Height);
 
 /// <summary>How a game fares, over the last quarter of a second.</summary>
 /// <param name="FramesPerSecond">As a clock on the wall has it, whatever speed it runs at.</param>

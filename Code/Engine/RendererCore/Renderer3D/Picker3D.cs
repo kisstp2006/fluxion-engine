@@ -69,11 +69,15 @@ public sealed class Picker3D(ResourceManager resources)
     {
         ArgumentNullException.ThrowIfNull(camera);
         met.Clear();
-        if (camera.RayThrough(pointer, width, height) is not var (from, along)) return;
-        PickAt(world, from, along, met, camera.Lens.CullMask);
-        var seen = CameraView3D.From(camera.Lens, camera.Placed, width, height, 0);
-        PickFlat<Sprite3D>(world, seen, from, along, met, camera.Lens.CullMask);
-        PickFlat<Text3D>(world, seen, from, along, met, camera.Lens.CullMask);
+        if (camera.RayThrough(pointer, width, height) is var (from, along)) PickAt(world, CameraView3D.From(camera.Lens, camera.Placed, width, height, 0), from, along, met, camera.Lens.CullMask);
+    }
+
+    /// <summary>The same for a ray through the picture of <paramref name="seen"/>.</summary>
+    internal void PickAt(GameWorld world, in CameraView3D seen, Vector3 from, Vector3 along, List<Picked3D> met, uint layers)
+    {
+        PickAt(world, from, along, met, layers);
+        PickFlat<Sprite3D>(world, seen, from, along, met, layers);
+        PickFlat<Text3D>(world, seen, from, along, met, layers);
         met.Sort(static (one, other) => one.Distance.CompareTo(other.Distance));
     }
 
@@ -210,6 +214,19 @@ public sealed class Picker3D(ResourceManager resources)
         var met = new List<Picked3D>();
         PickAt(world, from, along, met, layers);
         return met.Count > 0 ? met[0] : null;
+    }
+
+    private readonly List<Entity> _below = [];
+
+    /// <summary>The upright box of the world round all that <paramref name="entity"/> and what hangs from it have to see; none where that is nothing.</summary>
+    /// <param name="most">Of a great many no more than so many are looked at.</param>
+    public (Vector3 Low, Vector3 High)? BoundsBelow(Entity entity, int most = int.MaxValue)
+    {
+        ThingsBelow.Gather(entity, most, _below);
+        (Vector3 Low, Vector3 High)? all = null;
+        foreach (var below in _below)
+            if (BoundsOf(below) is { Upright: var (low, high) }) all = all is var (least, highest) ? (Vector3.Min(least, low), Vector3.Max(highest, high)) : (low, high);
+        return all;
     }
 
     /// <summary>The box <paramref name="entity"/>'s own mesh, sprite or label fills; none for one with none of them. A hidden one

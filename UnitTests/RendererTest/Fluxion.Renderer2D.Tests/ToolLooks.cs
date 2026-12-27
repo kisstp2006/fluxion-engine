@@ -33,8 +33,35 @@ static class ToolLooks
               "and the game is told of nothing but its own camera");
         camera.Get<Camera2D>().Value.CullMask = 5;
         check(scene.ShownOn(scene.Width, scene.Height) is { X: 5000, Y: 3000, ZoomX: 2, Rotation: 0.5f, CullMask: 5 }, "what is shown can be asked, to pick in it, and is of the layers the camera sees");
+        PicturedThings(world, scene, seen, far, check);
         seen.Tool = null;
         check(Middle() is (255, 0, 0), "and the picture goes back to the camera");
         foreach (var made in (Entity[])[camera, here, far]) made.Despawn();
+    }
+
+    /// <summary>What a tool finds in the picture that it looks at.</summary>
+    private static void PicturedThings(GameWorld world, Scene2D scene, Viewpoint2D seen, Entity far, Action<bool, string> check)
+    {
+        var things = seen.Things!;
+        var middle = new Vector2(scene.Width, scene.Height) / 2;
+        List<SeenThing> met = [];
+        things.At(middle, met);
+        check(things.Ready(middle).IsCompleted && met is [{ Thing: var thing }] && thing == far, $"what is in the picture's middle is found there: {met.Count}");
+        met.Clear();
+        things.At(middle + new Vector2(200, 0), met);
+        check(met.Count == 0, "and nothing beside it");
+        List<(Vector2 From, Vector2 To)> edges = [];
+        things.EdgesOf(far, edges);
+        check(edges.Count == 4 && edges.All(edge => MathF.Abs(Vector2.Distance(edge.From, edge.To) - 80) < 0.1f && MathF.Abs(Vector2.Distance(edge.From, middle) - 40 * MathF.Sqrt(2)) < 0.1f), "its edges are where it is drawn, as large and turned as that");
+        var holder = world.Spawn(Transform2D.At(0, 0));
+        far.SetParent(holder);
+        edges.Clear();
+        things.EdgesOf(holder, edges);
+        check(edges.Count == 4, "one that has nothing to see is framed by what hangs from it");
+        far.SetParent(Entity.None);
+        holder.Despawn();
+        edges.Clear();
+        things.EdgesOf(holder, edges);
+        check(edges.Count == 0, "and one that is gone by nothing");
     }
 }
