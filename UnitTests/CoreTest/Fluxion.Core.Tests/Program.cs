@@ -421,6 +421,7 @@ internal static partial class Program
         ChangesInsideInstances();
         Prefabs();
         WorkGoesInTurns();
+        PartsOfFrames();
         SceneInSteps();
         LayersComeAndGo();
         NewProjects();

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 
@@ -75,7 +76,13 @@ public sealed class RenderGraph
     private Fence _lastFrame;
     /// <summary>Whether the frame being run has had work on the compute queue.</summary>
     private bool _computed;
-    private readonly string[] _profiled = new string[Fluxion.Rhi.Rhi.MaxTimestamps];
+    /// <summary>What the marks of a frame are of. The card tells of a frame when the next ones, with other passes, are already on their way,
+    /// so those of the last few frames asked about are kept.</summary>
+    private const int FramesOfNames = 4;
+    private readonly string[][] _namesOfFrames = [.. Enumerable.Range(0, FramesOfNames).Select(static _ => new string[Fluxion.Rhi.Rhi.MaxTimestamps])];
+    private int _framesAskedAbout;
+    private bool _isMarked;
+    private string[] _profiled => _namesOfFrames[_framesAskedAbout % FramesOfNames];
     private int _profiledFrom, _profiledTo, _passesSkipped;
 
     public RenderGraph(Device device)
@@ -109,18 +116,26 @@ public sealed class RenderGraph
     /// <summary>How many passes a frame times at most.</summary>
     public int MostProfiled => _profiled.Length - _profiledFrom - 1;
 
+    /// <summary>The marks written since the last time are now asked for (<see cref="Device.TryGetTimings"/>), and those of the next frame are others.</summary>
+    public void MarksAskedFor()
+    {
+        if (_isMarked) _framesAskedAbout++;
+        _isMarked = false;
+    }
+
     /// <summary>The GPU's time over each pass <paramref name="marks"/> holds, from the mark before it: the first from
-    /// the mark written just before it, in its own list.</summary>
+    /// the mark written just before it, in its own list. To be asked before the next frame is recorded.</summary>
     public List<(string Pass, double Milliseconds)> PassTimings(in Timings marks)
     {
         const double NanosecondsPerMillisecond = 1e6;
         var timings = new List<(string, double)>();
-        if (_profiledFrom <= 0 || (marks.Kept & (1u << _profiledFrom)) == 0) return timings;
+        if (_profiledFrom <= 0 || (marks.Kept & (1u << _profiledFrom)) == 0 || marks.FramesSince >= Math.Min(FramesOfNames, _framesAskedAbout)) return timings;
+        var names = _namesOfFrames[(_framesAskedAbout - 1 - (int)marks.FramesSince) % FramesOfNames];
         var before = marks.Marks[_profiledFrom];
-        for (var mark = _profiledFrom + 1; mark < _profiledTo; mark++)
+        for (var mark = _profiledFrom + 1; mark < names.Length; mark++)
         {
             if ((marks.Kept & (1u << mark)) == 0) continue;
-            timings.Add((_profiled[mark], (marks.Marks[mark] - before) / NanosecondsPerMillisecond));
+            timings.Add((names[mark], (marks.Marks[mark] - before) / NanosecondsPerMillisecond));
             before = marks.Marks[mark];
         }
         return timings;
@@ -388,7 +403,7 @@ public sealed class RenderGraph
         _late.Clear();
         _compute.Clear();
         if (firstMark >= 0) _early.Timestamp((uint)firstMark);
-        _profiledTo = _profiledFrom;
+        (_profiledTo, _isMarked) = (_profiledFrom, true);
         var (anyCompute, toSkip) = (false, _passesSkipped);
         _computed = false;
         for (var at = 0; at < _ordered.Count; at++)
@@ -411,10 +426,10 @@ public sealed class RenderGraph
                 Rest(list);
                 SubmitRecorded(anyCompute);
                 anyCompute = false;
-                work();
+                using (FrameParts.Of(pass.Name)) work();
                 continue;
             }
-            pass.Record(list);
+            using (FrameParts.Of(pass.Name)) pass.Record(list);
             if (pass.OnComputeQueue) HandOver(list, pass);
             else if (profiled && _profiledTo < _profiled.Length)
             {
@@ -431,6 +446,7 @@ public sealed class RenderGraph
     /// and the lists emptied for what comes after.</summary>
     private void SubmitRecorded(bool anyCompute)
     {
+        using var part = FrameParts.Of("handed to the card");
         _computed |= anyCompute;
         if (anyCompute)
         {

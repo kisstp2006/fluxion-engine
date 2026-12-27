@@ -4,6 +4,7 @@ using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.World;
 using Fluxion.Renderer3D;
+using Fluxion.Rhi;
 
 /// <summary>What an effect takes of a frame and of the card's memory, it takes only while it is on.</summary>
 static class OnlyWhileOn
@@ -12,6 +13,46 @@ static class OnlyWhileOn
     {
         ExposurePasses(graphics, files, path, check);
         Textures(graphics, files, path, check);
+        TimesOfPasses(graphics.Device, path, check);
+    }
+
+    /// <summary>The card tells of a frame a few frames late, when others with other passes were sent after it: what it tells is still said of the
+    /// passes that frame had. A few frames are sent together before they are waited for.</summary>
+    private static void TimesOfPasses(Device device, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Frames = 60, Side = 2048, Levels = 12, Heavy = 2, FirstMark = 1, Together = 4;
+        const string Seldom = "seldom";
+        var graph = new RenderGraph(device);
+        var picture = device.CreateTexture(new TextureDesc { Width = Side, Height = Side, MipLevels = Levels, Format = Format.Rgba8Unorm, Usage = Usage.RenderTarget | Usage.Sampled });
+        void Work(CommandList list) { for (var time = 0; time < Heavy; time++) list.GenerateMips(picture); }
+        graph.AddPass("first", Work);
+        var seldom = graph.AddPass(Seldom, static _ => { }).Index;
+        graph.AddPass("last", Work);
+        graph.Profile(FirstMark);
+        graph.Compile();
+        Span<byte> pixel = stackalloc byte[4];
+        var (told, late, wrong) = (0, 0u, new List<string>());
+        for (var frame = 0; frame < Frames; frame++)
+        {
+            graph.MarksAskedFor();
+            if (device.TryGetTimings(out var timings) && graph.PassTimings(timings) is { Count: > 0 } passes)
+            {
+                told++;
+                late = Math.Max(late, timings.FramesSince);
+                var of = frame - 1 - (int)timings.FramesSince;
+                string[] wanted = IsThere(of) ? ["first", Seldom, "last"] : ["first", "last"];
+                var names = passes.Select(static pass => pass.Pass).ToArray();
+                if (!names.SequenceEqual(wanted)) wrong.Add($"frame {of} as of {string.Join(", ", names)}");
+            }
+            graph.SetEnabled(seldom, IsThere(frame));
+            graph.Execute();
+            if (frame % Together == Together - 1) device.ReadTexture(picture, pixel, new Subresource(Levels - 1, 0));
+        }
+        graph.Dispose();
+        device.Destroy(picture);
+        check(wrong.Count == 0 && told > 0, $"{path}: the card's times are said of the passes of the frame they are from, {told} frames told of, up to {late} frames late{string.Concat(wrong.Select(static one => "; " + one))}");
+
+        static bool IsThere(int frame) => frame % 3 == 0;
     }
 
     /// <summary>Everything that takes textures of its own, by name, and how a stage has it on and off.</summary>

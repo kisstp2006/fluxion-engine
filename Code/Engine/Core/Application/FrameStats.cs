@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Fluxion.Core.Diagnostics;
 
@@ -7,8 +9,8 @@ namespace Fluxion.Core.Application;
 /// <summary>What each frame cost, kept while <c>--stats report.json</c> asks and written there as JSON when the game
 /// ends, its form numbered by <c>fluxion_frame_stats</c> for a script to read: how long each frame took from the one
 /// before, the work in it with the wait for the next left out, the game's systems and the draw; and the memory the
-/// frame's thread took, with how often the garbage collector ran; and where the memory is as the game ends (<see cref="MemoryReport"/>). The first <see cref="WarmUp"/> frames of a long
-/// enough run are left out: shaders are made and pictures read then.</summary>
+/// frame's thread took, with how often the garbage collector ran; what the parts of the frames took on the thread and on the graphics card (<see cref="FrameParts"/>);
+/// and where the memory is as the game ends (<see cref="MemoryReport"/>). The first <see cref="WarmUp"/> frames of a long enough run are left out: shaders are made and pictures read then.</summary>
 /// <example><code>game --stats d3d11.json --vsync off --frames 600</code></example>
 public sealed class FrameStats(string path, int expectedFrames)
 {
@@ -18,6 +20,8 @@ public sealed class FrameStats(string path, int expectedFrames)
     public const int Most = 60 * 60 * 60;
     /// <summary>How many of the slowest frames a report names.</summary>
     public const int SlowestKept = 12;
+    /// <summary>How many of the parts that took longest a report names, of all frames and of each of the slowest.</summary>
+    public const int PartsKept = 40, PartsOfSlowest = 6;
     /// <summary>The report's form, written as <c>fluxion_frame_stats</c>.</summary>
     public const int FormatVersion = 1;
 
@@ -54,13 +58,18 @@ public sealed class FrameStats(string path, int expectedFrames)
     // A collection of an older generation counts for the youngest too.
     private int _collectionsBefore = GC.CollectionCount(0);
 
+    /// <summary>What each part took in all frames after the warm-up, in ticks, in those of it, and in the slowest of all.</summary>
+    private readonly Dictionary<string, (long Ticks, int Times)> _parts = new(StringComparer.Ordinal), _partsOfWarmUp = new(StringComparer.Ordinal);
+    private readonly List<(int Frame, float WorkMs, (string Name, long Ticks)[] Parts)> _partsOfSlowest = [];
+
     public string Path { get; } = path;
 
     /// <summary>Every frame kept so far, the warm-up included.</summary>
     public ReadOnlySpan<Frame> Frames => _frames.AsSpan(0, _count);
 
     /// <summary>The frames a report is of: all but the warm-up, when there are enough.</summary>
-    public ReadOnlySpan<Frame> Kept => _count > WarmUp * 2 ? Frames[WarmUp..] : Frames;
+    public ReadOnlySpan<Frame> Kept => LeavesWarmUpOut ? Frames[WarmUp..] : Frames;
+    private bool LeavesWarmUpOut => _count > WarmUp * 2;
 
     /// <summary>Keeps a frame that ended just now, with the memory taken since the one before. Called on the thread the
     /// frames run on.</summary>
@@ -73,9 +82,34 @@ public sealed class FrameStats(string path, int expectedFrames)
             if (_count >= Most) return;
             Array.Resize(ref _frames, Math.Min(_count * 2, Most));
         }
+        AddParts(_count, whole.WorkMs);
         _frames[_count++] = whole;
         // Read again, so that room made for more frames is not taken for the game's.
         (_allocatedBefore, _collectionsBefore) = (GC.GetAllocatedBytesForCurrentThread(), collections);
+    }
+
+    private void AddParts(int frame, float workMs)
+    {
+        var parts = FrameParts.OfFrame;
+        if (parts.Count == 0) return;
+        AddTo(frame < WarmUp ? _partsOfWarmUp : _parts, parts);
+        var isRoom = _partsOfSlowest.Count < SlowestKept + WarmUp;
+        if (isRoom || workMs > _partsOfSlowest[^1].WorkMs)
+        {
+            if (!isRoom) _partsOfSlowest.RemoveAt(_partsOfSlowest.Count - 1);
+            var at = _partsOfSlowest.FindIndex(kept => kept.WorkMs < workMs);
+            _partsOfSlowest.Insert(at < 0 ? _partsOfSlowest.Count : at, (frame, workMs, [.. parts.Select(static part => (part.Key, part.Value.Ticks)).OrderByDescending(static part => part.Ticks).Take(PartsOfSlowest)]));
+        }
+        parts.Clear();
+    }
+
+    private static void AddTo(Dictionary<string, (long Ticks, int Times)> sums, Dictionary<string, (long Ticks, int Times)> parts)
+    {
+        foreach (var (name, (ticks, times)) in parts)
+        {
+            ref var whole = ref CollectionsMarshal.GetValueRefOrAddDefault(sums, name, out _);
+            whole = (whole.Ticks + ticks, whole.Times + times);
+        }
     }
 
     /// <summary>Writes the report to <see cref="Path"/> and says it in the log.</summary>
@@ -106,6 +140,11 @@ public sealed class FrameStats(string path, int expectedFrames)
             WriteSpread(writer, "allocated_bytes", allocatedBytes);
             writer.WriteNumber("collections", collections);
             WriteSlowest(writer, kept);
+            if (!LeavesWarmUpOut) AddTo(_parts, _partsOfWarmUp);
+            var counted = Math.Max(1, kept.Length);
+            WriteParts(writer, "parts_ms", _parts.Select(part => (part.Key, Milliseconds(part.Value.Ticks) / counted)));
+            WriteParts(writer, "card_ms", FrameParts.OfCard.Select(pass => (pass.Pass, pass.Mean * _parts.GetValueOrDefault(pass.Pass).Times / counted)));
+            WriteParts(writer, "card_most_ms", FrameParts.OfCard.Select(static pass => (pass.Pass, pass.Most)));
             memory?.Write(writer);
             writer.WriteEndObject();
         }
@@ -121,6 +160,17 @@ public sealed class FrameStats(string path, int expectedFrames)
         return Spread.Of(numbers.AsSpan(0, frames.Length));
     }
 
+    private static double Milliseconds(long ticks) => Stopwatch.GetElapsedTime(0, ticks).TotalMilliseconds;
+
+    /// <summary>The parts that took longest, those first.</summary>
+    private static void WriteParts(Utf8JsonWriter writer, string name, IEnumerable<(string Name, double Milliseconds)> parts)
+    {
+        const int Digits = 4;
+        writer.WriteStartObject(name);
+        foreach (var part in parts.OrderByDescending(static part => part.Milliseconds).Take(PartsKept)) writer.WriteNumber(part.Name, Math.Round(part.Milliseconds, Digits));
+        writer.WriteEndObject();
+    }
+
     private static void WriteSpread(Utf8JsonWriter writer, string name, in Spread spread)
     {
         writer.WriteStartObject(name);
@@ -133,7 +183,7 @@ public sealed class FrameStats(string path, int expectedFrames)
     }
 
     /// <summary>The frames that worked longest, the slowest first, each with what it spent its time on.</summary>
-    private static void WriteSlowest(Utf8JsonWriter writer, ReadOnlySpan<Frame> kept)
+    private void WriteSlowest(Utf8JsonWriter writer, ReadOnlySpan<Frame> kept)
     {
         var order = new int[kept.Length];
         for (var at = 0; at < order.Length; at++) order[at] = at;
@@ -150,6 +200,8 @@ public sealed class FrameStats(string path, int expectedFrames)
             writer.WriteNumber("draw_ms", frame.DrawMs);
             writer.WriteNumber("allocated_bytes", frame.AllocatedBytes);
             writer.WriteNumber("collections", frame.Collections);
+            var ofRun = at + _count - kept.Length;
+            if (_partsOfSlowest.Find(slow => slow.Frame == ofRun).Parts is { } parts) WriteParts(writer, "parts_ms", parts.Select(static part => (part.Name, Milliseconds(part.Ticks))));
             writer.WriteEndObject();
         }
         writer.WriteEndArray();

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Threading;
@@ -72,28 +73,33 @@ public sealed partial class SceneRenderer3D
             return false;
         }
         WorkInTurns.MayPause();
-        ChooseSizes(ref frame);
-        var remade = GatherScene(frame);
+        using (FrameParts.Of("3D sizes")) ChooseSizes(ref frame);
+        bool remade;
+        using (FrameParts.Of("3D things")) remade = GatherScene(frame);
         WorkInTurns.MayPause();
-        RemakeShading();
-        if (frame.IsMain) Materials.Send();
+        using (FrameParts.Of("3D shaders")) RemakeShading();
+        using (FrameParts.Of("3D materials"))
+            if (frame.IsMain) Materials.Send();
         WorkInTurns.MayPause();
-        PlaceCamera(ref frame, remade);
+        using (FrameParts.Of("3D camera")) PlaceCamera(ref frame, remade);
         WorkInTurns.MayPause();
-        GatherLights(ref frame);
+        using (FrameParts.Of("3D lights")) GatherLights(ref frame);
         WorkInTurns.MayPause();
-        PlanShadows(frame);
+        using (FrameParts.Of("3D shadows")) PlanShadows(frame);
         WorkInTurns.MayPause();
-        GatherDecals(frame);
+        using (FrameParts.Of("3D decals")) GatherDecals(frame);
         WorkInTurns.MayPause();
-        UploadLights(frame);
+        using (FrameParts.Of("3D light from everywhere")) UploadLights(frame);
         WorkInTurns.MayPause();
-        PreparePicture(ref frame);
-        WorkInTurns.MayPause();
-        EnableScenePasses(ref frame);
-        EnableTransparentPasses(ref frame);
-        EnableToonPasses(ref frame);
-        EnablePicturePasses(frame);
+        using (FrameParts.Of("3D passes chosen"))
+        {
+            PreparePicture(ref frame);
+            WorkInTurns.MayPause();
+            EnableScenePasses(ref frame);
+            EnableTransparentPasses(ref frame);
+            EnableToonPasses(ref frame);
+            EnablePicturePasses(frame);
+        }
         WorkInTurns.MayPause();
         Submit(frame);
         WorkInTurns.MayPause();
@@ -499,6 +505,7 @@ public sealed partial class SceneRenderer3D
         _views?.Render(frame.Graphics, frame.World);
         if (!_stereo) _views?.Show(frame.Graphics);
         if (frame.IsMain) CountQuietFrames(frame.World, frame.Scene.Transforms, frame.Through);
+        if (frame.IsMain && !_stereo && FrameParts.AreKept) KeepCardTimes();
     }
 
     /// <summary>The next frame is drawn as a first one: nothing of the ones before is in it.</summary>

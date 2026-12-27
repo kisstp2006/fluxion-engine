@@ -69,7 +69,11 @@ public class GameApplication : IDisposable
         Files = new GameFiles(root, options.UserRoot ?? GameFiles.DefaultUserRoot(settings.UserFolder.Length > 0 ? settings.UserFolder : title), options.ProgramRoot, overlayRoot: options.OverlayRoot);
         Resources = new ResourceManager(Files) { FinishBudget = loading.ResourceTime };
         _capturePath = options.CapturePath;
-        if (options.StatsPath is not null) _stats = new FrameStats(options.StatsPath, _frameLimit ?? StatsFramesExpected);
+        if (options.StatsPath is not null)
+        {
+            _stats = new FrameStats(options.StatsPath, _frameLimit ?? StatsFramesExpected);
+            FrameParts.Begin();
+        }
         _supervised = options.Supervised || options.Supervisor is not null;
         // The plugins start last, so their services find the window and the GPU.
         try
@@ -802,7 +806,7 @@ public class GameApplication : IDisposable
         Input.Gamepads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         if (Resources.IsChanging) DrawAgain();
-        Resources.Update();
+        using (FrameParts.Of("files read")) Resources.Update();
         UpdatePreloads();
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         Plugins.Update();
@@ -951,6 +955,7 @@ public class GameApplication : IDisposable
         if (_disposed) return;
         try
         {
+            FrameParts.End();
             _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none", MemoryNow());
             SetState(null);
         }

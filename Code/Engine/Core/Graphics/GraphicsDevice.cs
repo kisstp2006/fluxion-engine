@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
 using Fluxion.Core.Configuration;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Platform;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
@@ -417,8 +418,9 @@ public sealed class GraphicsDevice : IDisposable
     private void Show()
     {
         var began = Stopwatch.GetTimestamp();
-        if (_taker is { } taker) taker.Take(WaitsForScreen);
-        else if (!_surface.IsNone) Device.Present(_surface);
+        using (FrameParts.Of("the picture shown"))
+            if (_taker is { } taker) taker.Take(WaitsForScreen);
+            else if (!_surface.IsNone) Device.Present(_surface);
         SecondsToShow += Stopwatch.GetElapsedTime(began).TotalSeconds;
     }
 
@@ -457,7 +459,7 @@ public sealed class GraphicsDevice : IDisposable
             var surrounds = layer.Surrounds && Flat is not null;
             if (surrounds && !windowShown) continue;
             ref var target = ref surrounds ? ref window : ref flat;
-            layer.Render(this, target);
+            using (FrameParts.Of(layer)) layer.Render(this, target);
             if (layer.WritesTarget) target = target with { Clear = null };
         }
         if (inPicture) ShowPicture(flat, whole);

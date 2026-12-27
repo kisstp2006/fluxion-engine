@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -73,6 +74,29 @@ public sealed partial class SceneRenderer3D
     /// <summary>The GPU's time over each pass of the frame <see cref="ReadStats"/> last read, while
     /// <see cref="ProfilePasses"/>.</summary>
     public List<(string Pass, double Milliseconds)> ReadPassTimings() => _graph.PassTimings(_timings);
+
+    /// <summary>The marks of the newest frame that the card has finished, without waiting; false where none has since the last time.</summary>
+    private bool TakeTimings(out Timings timings)
+    {
+        _graph.MarksAskedFor();
+        return _device.TryGetTimings(out timings);
+    }
+
+    /// <summary>For how many frames the same passes are timed for a report.</summary>
+    private const int FramesOfPasses = 24;
+    private int _framesTimed;
+
+    /// <summary>Adds what the passes took on the card to the report that is kept (<see cref="FrameParts"/>). A frame times some of them; the rest come later.</summary>
+    private void KeepCardTimes()
+    {
+        if (!_profiling) ProfilePasses = true;
+        if (!TakeTimings(out _timings)) return;
+        var timings = ReadPassTimings();
+        foreach (var (pass, milliseconds) in timings) FrameParts.AddCard(pass, milliseconds);
+        if (++_framesTimed < FramesOfPasses) return;
+        _framesTimed = 0;
+        ProfiledPast = timings.Count == MostProfiledPasses ? ProfiledPast + timings.Count : 0;
+    }
 
     /// <summary>The renderers of the render views, for the tests.</summary>
     internal IEnumerable<SceneRenderer3D>? Views => _views?.Renderers;
@@ -182,7 +206,7 @@ public sealed partial class SceneRenderer3D
         Span<uint> counters = stackalloc uint[Counter.Count];
         _device.ReadBuffer(_counters, 0, counters);
         double culling = 0, frame = 0;
-        if (!_device.TryGetTimings(out _timings)) _timings = default;
+        if (!TakeTimings(out _timings)) _timings = default;
         ref readonly var timings = ref _timings;
         if ((timings.Kept & (1u << (int)MarkCulled)) != 0)
         {
@@ -209,7 +233,7 @@ public sealed partial class SceneRenderer3D
     public bool TryReadStereoMilliseconds(out double frame, out double eyes)
     {
         (frame, eyes) = (0, 0);
-        if (!_device.TryGetTimings(out var timings) || (timings.Kept & StereoMarks) != StereoMarks) return false;
+        if (!TakeTimings(out var timings) || (timings.Kept & StereoMarks) != StereoMarks) return false;
         var marks = timings.Marks;
         frame = (marks[(int)MarkFrameEnd] - marks[(int)MarkFrameStart]) / NanosecondsPerMillisecond;
         eyes = (marks[(int)MarkFirstEyeShaded] - marks[(int)MarkFirstEyeStart] + marks[(int)MarkShaded] - marks[(int)MarkStart]) / NanosecondsPerMillisecond;
