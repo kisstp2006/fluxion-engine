@@ -60,9 +60,12 @@ try
     File.WriteAllText(Path.Combine(root, "Game", "Where.cs"), WhereCode);
     if (args is [ProgramAlone])
     {
-        using var alone = CodeWorker.Start(NewGame("Játék, most"), new CodeWorkerOptions());
-        Played(alone, "Játék, most");
-        GoneOnIn(alone, "Játék, most");
+        using (var alone = CodeWorker.Start(NewGame("Játék, most"), new CodeWorkerOptions()))
+        {
+            Played(alone, "Játék, most");
+            GoneOnIn(alone, "Játék, most");
+        }
+        CopiedByHalf("Játék, most");
         Console.WriteLine($"Fluxion code worker: {checks} checks passed");
         return;
     }
@@ -97,6 +100,7 @@ try
         Played(worker, "Játék");
         GoneOnIn(worker, "Játék");
     }
+    CopiedByHalf("Játék");
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
         Check(Part(worker, "Meadow.Guard").Fields.Count == 2, "another worker knows at once what the last one knew");
     Console.WriteLine($"Fluxion code worker: {checks} checks passed");
@@ -390,6 +394,20 @@ try
         Check(!lines.Any(line => line.Contains("Error", StringComparison.Ordinal)), "without a fault: " + string.Join("\n", lines));
 
         LiveCode Took(GameAssemblies assemblies) => session.Live.TakeCodeAsync(assemblies.Files).WaitAsync(waitAtMost).GetAwaiter().GetResult();
+    }
+
+    // Windows gives a copy its whole length first: where the build is ended meanwhile, nothing or half is in it, and it is newer than what it is of.
+    void CopiedByHalf(string title)
+    {
+        var code = Path.Combine(work.FullName, title, ".fluxion", "code");
+        var library = Directory.GetFiles(Path.Combine(code, "Game", "bin"), "fluxion_rhi.dll", SearchOption.AllDirectories).Single();
+        var whole = File.ReadAllBytes(library);
+        File.WriteAllBytes(library, new byte[whole.Length]);
+        // It is there only where a build came to its end.
+        File.Delete(Path.Combine(code, "whole-program.txt"));
+        using var worker = CodeWorker.Start(Path.Combine(work.FullName, title), new CodeWorkerOptions());
+        Check(ProgramFrom(worker) is not null && File.ReadAllBytes(library).AsSpan().SequenceEqual(whole), "what a build that was ended left half copied beside the program is copied again");
+        Said("a library copied by half: copied again");
     }
 
     GameAssemblies? AssembliesFrom(CodeWorker worker)

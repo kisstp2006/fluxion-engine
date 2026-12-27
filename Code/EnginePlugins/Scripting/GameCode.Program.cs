@@ -27,7 +27,7 @@ internal sealed partial class GameCode
     /// beside the program is another by now. The next compile has MSBuild do so.</summary>
     public bool WantsProgram() => _isProgramWanted = _projects[^1].Compiler is not null && !NeedsMSBuild();
 
-    private string ProgramFile => Path.Combine(codeFolder, "program.txt");
+    private string ProgramFile => Path.Combine(codeFolder, "whole-program.txt");
 
     private bool IsProgramWhole() => File.Exists(ProgramFile) && File.Exists(_projects[^1].Compiler!.OutputPath) && File.ReadAllText(ProgramFile) == IdOf(ProgramSources());
 
@@ -35,10 +35,12 @@ internal sealed partial class GameCode
     /// that runs holds a file; what was wrong with a project file, or null.</summary>
     private ProjectBuildResult? Build()
     {
+        var didEnd = File.Exists(ProgramFile);
         File.Delete(ProgramFile);
         _programBegun = null;
         if (!SaysOnlyByMSBuild())
         {
+            if (!didEnd) TakeOutProgram();
             var begun = DateTime.UtcNow;
             if (ProjectBuild.BuildInto(codeFolder, _projects[^1].Path, inputsAlone: false).Succeeded)
             {
@@ -47,6 +49,18 @@ internal sealed partial class GameCode
             }
         }
         return WriteInputs();
+    }
+
+    /// <summary>Takes away the program of a build that is not known to have come to its end. A file that was being copied then has its whole length but
+    /// not all that belongs in it, and is newer than what it is a copy of, so MSBuild would leave it as it is for ever.</summary>
+    private void TakeOutProgram()
+    {
+        var folder = Path.Combine(codeFolder, Path.GetFileNameWithoutExtension(_projects[^1].Path), "bin");
+        if (!Directory.Exists(folder)) return;
+        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            try { File.Delete(file); }
+            // What a game that runs holds is whole.
+            catch (Exception held) when (held is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Remembers what the program was built of. One of which a file was written while it was built is not whole.</summary>

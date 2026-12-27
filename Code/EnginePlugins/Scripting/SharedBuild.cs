@@ -78,7 +78,8 @@ internal static class SharedBuild
         try
         {
             using var reader = new PEReader(assembly, PEStreamOptions.LeaveOpen);
-            return reader.PEHeaders.SectionHeaders.All(section => (long)section.PointerToRawData + section.SizeOfRawData <= assembly.Length);
+            // One that is all zeros, as after the computer lost its power, is read as an object file with nothing in it.
+            return !reader.PEHeaders.IsCoffOnly && reader.PEHeaders.SectionHeaders.All(section => (long)section.PointerToRawData + section.SizeOfRawData <= assembly.Length);
         }
         catch (BadImageFormatException) { return false; }
     }
