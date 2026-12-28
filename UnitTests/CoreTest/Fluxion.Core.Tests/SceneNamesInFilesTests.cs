@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 using Fluxion.Core.Files;
@@ -188,17 +187,18 @@ internal static partial class Program
         var kept = world.Module<SceneKept>();
         var roots = ((Entity[])[.. world.Roots]).Select(static root => root.Id).ToArray();
         var (deep, nowhere) = (Uuid.Parse(InsideOf(HouseDesk, DeskLamp, Bulb)), Uuid.Parse(SecondDesk));
-        var started = Stopwatch.GetTimestamp();
+        // Its own work, not the clock: other programs may hold the machine meanwhile.
+        var started = Environment.CpuUsage.TotalTime;
         foreach (var root in roots)
         {
             Check(world.Tree.UuidOf(kept.FindAsFileCalls(root, deep)).ToString() == InsideOf(world.Tree.UuidOf(root).ToString(), HouseDesk, DeskLamp, Bulb), "each house its own bulb");
             Check(kept.FindAsFileCalls(root, nowhere).IsNone, "and none has what no file has");
         }
-        var first = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        started = Stopwatch.GetTimestamp();
+        var first = (Environment.CpuUsage.TotalTime - started).TotalMilliseconds;
+        started = Environment.CpuUsage.TotalTime;
         foreach (var root in roots) kept.FindAsFileCalls(root, nowhere);
-        var again = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var again = (Environment.CpuUsage.TotalTime - started).TotalMilliseconds;
         Console.WriteLine($"{Houses} houses of {world.Entities.Count / Houses} entities each ask by a file's names: {first:0.0} ms, and again in vain {again:0.0} ms");
-        Check(first < MostMilliseconds, $"{Houses} instances are asked in {first:0} ms");
+        Check(first < MostMilliseconds, $"{Houses} instances are asked in {first:0} ms of work");
     }
 }
