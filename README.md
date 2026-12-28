@@ -133,9 +133,10 @@ and runs the tests that need no GPU or headset, the 3D renderer's quick tier on 
 
 ### 🖼️ Icons
 
-`Icons` has 424 icons as characters of one font, which the tool interface and a game's own interface both draw text
+`Icons` has 426 icons as characters of one font, which the tool interface and a game's own interface both draw text
 with: `$"{Icons.Rocket} Play"` is a button's text. They are the public domain [System UIcons](https://systemuicons.com/)
-by Corey Ginnivan. To add one, put its SVG under `Data/Base/Icons` and run the tool that makes the font and the names:
+by Corey Ginnivan, with a few of the engine's own in the same lines. To add one, put its SVG under `Data/Base/Icons` and
+run the tool that makes the font and the names:
 
 ```bash
 dotnet run --project Code/Tools/IconFontMaker -c Release -- Data/Base/Icons --code Code/Engine/Core/Graphics/Icons.Names.cs
