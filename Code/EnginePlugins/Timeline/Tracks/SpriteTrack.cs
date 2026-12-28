@@ -27,7 +27,7 @@ public sealed class SpriteTrack : TimelineTrack
         json.Text("animation", block.Animation);
     });
 
-    protected internal override TrackPlaying? Bind(TrackBinder binder) => null;
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => SpritePlaying.Of(this, binder);
 }
 
 /// <summary>An animation that a <see cref="SpriteTrack"/> plays.</summary>

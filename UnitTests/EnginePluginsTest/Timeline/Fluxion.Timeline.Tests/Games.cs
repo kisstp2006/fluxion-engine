@@ -42,7 +42,7 @@ public sealed class Door : Script, IHears<TimelinePlayer.MarkReached>, IHears<Ti
 
     [NonSerialized] public List<string> Heard = [];
 
-    public void OnMessage(in TimelinePlayer.MarkReached mark) => Heard.Add($"{mark.NameText} {mark.Number} {mark.TextValue}".TrimEnd());
+    public void OnMessage(in TimelinePlayer.MarkReached mark) => Heard.Add(string.Join(" ", ((string[])[mark.NameText, mark.Number == 0 ? "" : $"{mark.Number}", mark.TextValue]).Where(static part => part.Length > 0)));
 
     public void OnMessage(in TimelinePlayer.Finished message) => Heard.Add("finished");
 }

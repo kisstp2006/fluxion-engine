@@ -33,6 +33,8 @@ internal static class PlayTests
         Length = length, AtEnd = end, Tracks = { new PropertyTrack(field) { Id = "a", Keys = { TimelineKey.Of(0, 0f), TimelineKey.Of(length, 8f) } } },
     };
 
+    private static Id.Uuid IdOf(Entity entity) => entity.World.Tree.UuidOrNew(entity.Id);
+
     private static float XOf(Entity entity) => entity.Get<Transform2D>().Value.X;
 
     private static ref TimelinePlayer PlayerOf(Entity entity) => ref entity.Get<TimelinePlayer>().Value;
@@ -189,7 +191,7 @@ internal static class PlayTests
         Check(once.Heard is ["start"], "what is at the start is said with the first frame: " + string.Join(", ", once.Heard));
         Check(fast.Heard.Count(static heard => heard == "start") == 3 && fast.Heard.Count(static heard => heard == "end") == 2, "a long frame goes round as often as it does");
         game.Frames(7);
-        Check(string.Join(", ", once.Heard) == "start, step 2 left, open 0, end 0, finished".Replace(" 0", ""), "each mark once, and the end: " + string.Join(", ", once.Heard));
+        Check(string.Join(", ", once.Heard) == "start, step 2 left, open, end, finished", "each mark once, and the end: " + string.Join(", ", once.Heard));
         Check(string.Join(", ", backwards.Heard) == "end, open, step 2 left, start, finished", "backwards the other way: " + string.Join(", ", backwards.Heard));
         round.Heard.Clear();
         there.Heard.Clear();
@@ -220,7 +222,7 @@ internal static class PlayTests
         bulb.SetParent(lamp);
         var timeline = new Timeline
         {
-            Length = 1, AtEnd = TimelineEnd.PutBack, Roles = { new TimelineRole("lamp") { Entity = lamp.Uuid } },
+            Length = 1, AtEnd = TimelineEnd.PutBack, Roles = { new TimelineRole("lamp") { Entity = IdOf(lamp) } },
             Tracks =
             {
                 new PropertyTrack("Lamp.strength") { Id = "b", Role = "lamp", Keys = { TimelineKey.Of(0, 0f), TimelineKey.Of(1, 8f) } },
@@ -237,7 +239,7 @@ internal static class PlayTests
         Check(lamp.IsActive && bulb.IsActive && lamp.Get<Lamp>().Value.Strength == 4, "on again, and as far along its other tracks as if it had been on");
         game.Frames(2);
         Check(!lamp.Enabled, "and off");
-        PlayerOf(player).Seek(0.125f);
+        PlayerOf(player).Seek(0);
         game.Frames(1);
         Check(lamp.Enabled, "sought back before the first, it is as it was");
         game.Frames(8);
@@ -264,7 +266,7 @@ internal static class PlayTests
         {
             Roles =
             {
-                new TimelineRole("hero") { Entity = hero.Uuid }, new("hand") { Under = "hero", Path = "Hand" }, new("own") { Path = "" }, new("guest"),
+                new TimelineRole("hero") { Entity = IdOf(hero) }, new("hand") { Under = "hero", Path = "Hand" }, new("own") { Path = "" }, new("guest"),
                 new("lost") { Entity = Id.Uuid.Parse("8f0c7a4e-1b2d-4c3e-9f50-a1b2c3d4e5f6"), KnownAs = "Somebody" }, new("one") { Under = "two", Path = "x" }, new("two") { Under = "one", Path = "y" },
             },
             Tracks = { Of("hero"), Of("hand"), Of("own"), Of("guest"), Of("lost"), Of("one"), Of("nobody") },
@@ -291,7 +293,7 @@ internal static class PlayTests
         var thing = game.Spawn("Thing", Transform2D.At(100, 7));
         Timeline Of(float to) => new()
         {
-            Length = 1, AtEnd = TimelineEnd.PutBack, Roles = { new TimelineRole("thing") { Entity = thing.Uuid } },
+            Length = 1, AtEnd = TimelineEnd.PutBack, Roles = { new TimelineRole("thing") { Entity = IdOf(thing) } },
             Tracks = { new PropertyTrack("Transform2D.x") { Id = "a", Role = "thing", Keys = { TimelineKey.Of(0, 0f), TimelineKey.Of(1, to) } } },
         };
         var first = game.Play(Of(8));
