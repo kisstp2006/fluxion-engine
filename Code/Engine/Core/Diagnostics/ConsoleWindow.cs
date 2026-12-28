@@ -20,6 +20,10 @@ public static partial class ConsoleWindow
     /// <summary>Who is told what the game itself writes to the console, line by line.</summary>
     private static Action<LogLevel, string>? _hears;
     private static bool _isEchoed;
+    /// <summary>What writes to a console window; null until the log or the game begins.</summary>
+    private static ConsoleQueue? _queue;
+    /// <summary>How long the end of the game waits for its last lines, should its console be held just then.</summary>
+    private static readonly TimeSpan LastLines = TimeSpan.FromSeconds(1);
 
     /// <summary>Whether the game was built as a console program.</summary>
     public static bool BuiltWithConsole { get; } = ReadBuiltWithConsole();
@@ -80,7 +84,7 @@ public static partial class ConsoleWindow
         if (!HasWindow) return true;
         Span<uint> attached = stackalloc uint[2];
         if (!_allocated && GetConsoleProcessList(ref MemoryMarshal.GetReference(attached), (uint)attached.Length) > 1) return false;
-        Console.Out.Flush();
+        _queue?.Finish(LastLines);
         Bind(TextWriter.Null, TextWriter.Null);
         _allocated = false;
         return FreeConsole();
@@ -91,11 +95,22 @@ public static partial class ConsoleWindow
     internal static void Start(bool? show)
     {
         if (!IsSupported) return;
+        NeverHold();
         var wanted = show ?? ShowConsole.Value;
         if (wanted) Open();
         else if (HasWindow) Close();
         // A windowed game started from a terminal writes into it.
         else if (!OutputRedirected && AttachConsole(AttachParentProcess)) Rebind();
+    }
+
+    /// <summary>From here on nobody who writes to the console window is held by it: see <see cref="ConsoleQueue"/>.</summary>
+    internal static void NeverHold()
+    {
+        if (_queue is not null) return;
+        var queue = _queue = new ConsoleQueue(Paint);
+        Bind(Console.Out, Console.Error);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => queue.Finish(LastLines);
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => queue.Finish(LastLines);
     }
 
     /// <summary>The console's streams, after the game was given a console (those .NET made at the start went nowhere), or for a program that
@@ -114,13 +129,23 @@ public static partial class ConsoleWindow
         _hears = hears;
         if (hears is null || _isEchoed) return;
         _isEchoed = true;
-        Bind(Console.Out, Console.Error);
+        Console.SetOut(Heard(Console.Out, LogLevel.Info));
+        Console.SetError(Heard(Console.Error, LogLevel.Error));
     }
 
     private static void Bind(TextWriter output, TextWriter error)
     {
-        Console.SetOut(Heard(output, LogLevel.Info));
-        Console.SetError(Heard(error, LogLevel.Error));
+        Console.SetOut(Heard(NeverHeld(output, isError: false), LogLevel.Info));
+        Console.SetError(Heard(NeverHeld(error, isError: true), LogLevel.Error));
+    }
+
+    /// <summary>A stream into a console window, which text picked in it holds, by way of the queue; any other as it is.</summary>
+    private static TextWriter NeverHeld(TextWriter own, bool isError) => _queue is { } queue && own != TextWriter.Null && IsTerminal(isError) ? new QueuedConsole(queue, own) : own;
+
+    private static void Paint(ConsoleColor? colour)
+    {
+        if (colour is { } wanted) Console.ForegroundColor = wanted;
+        else Console.ResetColor();
     }
 
     private static TextWriter Heard(TextWriter own, LogLevel level) => _isEchoed ? new ConsoleEcho(own, line => _hears?.Invoke(level, line)) : own;

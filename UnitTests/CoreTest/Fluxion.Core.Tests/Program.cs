@@ -424,6 +424,7 @@ internal static partial class Program
         EntitiesNotSaved();
         Prefabs();
         WorkGoesInTurns();
+        ConsoleDoesNotHoldTheGame();
         PartsOfFrames();
         SceneInSteps();
         LayersComeAndGo();

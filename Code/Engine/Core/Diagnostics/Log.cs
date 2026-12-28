@@ -160,40 +160,30 @@ public sealed class ConsoleLogWriter : LogWriter
 {
     private const int Indent = 2;
 
+    public ConsoleLogWriter() => ConsoleWindow.NeverHold();
+
     public override void Write(in LogEntry entry)
     {
         var important = entry.Level <= LogLevel.Warning;
-        var stream = important ? Console.Error : Console.Out;
-        var coloured = SetColour(ColourOf(entry.Level), important);
+        QueuedConsole.Colour = ColourOf(entry.Level);
+        Line(important ? Console.Error : Console.Out, entry.Depth, entry.Said);
+        QueuedConsole.Colour = null;
+    }
+
+    public override void BeginGroup(string name, int depth) => Line(Console.Out, depth, $"+++++ {name} +++++");
+    public override void EndGroup(string name, int depth) => Line(Console.Out, depth, $"----- {name} -----");
+
+    private static void Line(TextWriter stream, int depth, string text)
+    {
         ConsoleEcho.IsOfLog = true;
         try
         {
-            stream.Write(new string(' ', entry.Depth * Indent));
-            stream.WriteLine(entry.Said);
+            stream.WriteLine(new string(' ', depth * Indent) + text);
         }
         catch (IOException)
         {
             // A console closed under the writer: the other writers still have it.
         }
-        finally
-        {
-            ConsoleEcho.IsOfLog = false;
-            if (coloured) ResetColour();
-        }
-    }
-
-    public override void BeginGroup(string name, int depth) => Line(depth, $"+++++ {name} +++++");
-    public override void EndGroup(string name, int depth) => Line(depth, $"----- {name} -----");
-
-    private static void Line(int depth, string text)
-    {
-        ConsoleEcho.IsOfLog = true;
-        try
-        {
-            Console.Out.Write(new string(' ', depth * Indent));
-            Console.Out.WriteLine(text);
-        }
-        catch (IOException) { }
         finally { ConsoleEcho.IsOfLog = false; }
     }
 
@@ -207,28 +197,4 @@ public sealed class ConsoleLogWriter : LogWriter
         LogLevel.Debug => ConsoleColor.DarkGray,
         _ => null,
     };
-
-    /// <summary>Colours only a console: a file or a pipe takes the text as it is.</summary>
-    private static bool SetColour(ConsoleColor? colour, bool important)
-    {
-        if (colour is null || !ConsoleWindow.IsTerminal(important)) return false;
-        try
-        {
-            Console.ForegroundColor = colour.Value;
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-    }
-
-    private static void ResetColour()
-    {
-        try
-        {
-            Console.ResetColor();
-        }
-        catch (IOException) { }
-    }
 }
