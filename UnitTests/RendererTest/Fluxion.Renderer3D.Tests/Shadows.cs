@@ -35,6 +35,7 @@ static class Shadows
         SunOnBox(graphics, files, path, check, "noon", 100_000, ShadowFilter3D.Moments);
         foreach (var (name, lumens) in (ReadOnlySpan<(string, float)>)[("dim", 20f), ("bright", 20_000f)]) LowLamp(graphics, files, path, check, name, lumens);
         foreach (var (ground, material) in GroundsOfEveryShading()) Spot(graphics, files, path, check, ground, material);
+        SmallCaster(graphics, files, path, check);
         Cube(graphics, files, path, check);
         LampBudget(graphics, files, path, check);
         SharedAtlas(graphics, files, path, check);
@@ -437,6 +438,25 @@ static class Shadows
         Capture(stage, path, $"spot-{ground.Replace(' ', '-')}", with);
         Compare(stage, without, with, [new(1, 0, 0), new(-1, 0, 0.5f), new(0.6f, 0, -1)], LitTolerance, [new(0, 0, 0), new(0.15f, 0, 0.1f)], Shadowed,
             $"{path}, a spot over a ball on {ground}", check);
+    }
+
+    /// <summary>A small cube over the ground under a lamp far larger than it: what looks for the shadow's caster has to find the cube also
+    /// where all of its readings round the point fall beside it.</summary>
+    private static void SmallCaster(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Side = 0.015f, Above = 0.03f, LampUp = 3;
+        var candela = 2000f / (4 * MathF.PI);
+        using var stage = Lit(graphics, files, path, new Vector3(0, 0.1f, 0.1f), Vector3.Zero, candela / (LampUp * LampUp) * Grey / MathF.PI);
+        Ground(stage);
+        var spot = stage.World.Spawn(Transform3D.At(0, LampUp, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+            new SpotLight3D { Intensity = 2000, Range = 10, Angle = 0.5f, Radius = 0.11f });
+        spot.Add(new Shadow3D());
+        var without = stage.Draw(StillFrames);
+        Box(stage, new Vector3(Side), new Vector3(0, Above, 0), "cube");
+        var with = stage.Draw(StillFrames);
+        Capture(stage, path, "small-caster", with);
+        Compare(stage, without, with, [new(0.02f, 0, 0), new(-0.02f, 0, 0)], LitTolerance, [new(0, 0, 0), new(0.002f, 0, 0), new(-0.002f, 0, 0)],
+            Shadowed, $"{path}, a spot over a small cube", check);
     }
 
     /// <summary>A point light a metre up among four boxes: a shadow behind each, the cube's every side used.</summary>

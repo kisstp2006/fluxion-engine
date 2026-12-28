@@ -121,8 +121,10 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
     if (how.w > 0.0 && shadow_atlas.w > hard_filter) {
         // What casts it, found: the shadow spreads with how far it falls.
         float search = clamp(radius + how.w / texel, least_search, most_search);
-        float blockers = 0.0;
-        float found = 0.0;
+        // What is right over the point first: a small caster may lie between the readings round it.
+        float nearest = sample_level(shadow_atlas_depths, shadow_place(view, here.xy), 0.0).x;
+        float found = nearest > here.z ? 1.0 : 0.0;
+        float blockers = nearest * found;
         // Vogel's spiral over a disc search texels round, turned by the pixel's turn.
         vec2 way = shadow_way;
         // A rotating disc gets a new set every frame. A still disc needs both sets at once.
