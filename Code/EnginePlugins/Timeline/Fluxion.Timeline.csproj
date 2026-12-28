@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Plugins.Timeline</RootNamespace>
+    <Description>Timelines: .timeline files that move the things of a scene along a line of time, by keys and curves on fields of components and scripts, clips, sprite animations, sounds, events, what is on or off, and other timelines; played on an entity, and posed in a still world for an editor.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Timeline</FluxionModule>
+    <FluxionModuleName>Timeline</FluxionModuleName>
+    <FluxionModuleGroup>Motion and sound</FluxionModuleGroup>
+    <FluxionModuleSummary>Moves, clips, sounds and events of a scene along a line of time.</FluxionModuleSummary>
+    <FluxionModuleRequires>Animation</FluxionModuleRequires>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fluxion.Timeline.Tests" />
+    <Using Include="System.Numerics" />
+    <ProjectReference Include="../../Engine/Animation/Fluxion.Animation.csproj" />
+    <ProjectReference Include="../../Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+    <ProjectReference Include="../Audio/Fluxion.Sound.csproj" />
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+</Project>

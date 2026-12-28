@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace Fluxion.Plugins.Timeline.Tracks;
+
+/// <summary>Plays clips of animation libraries on the role and what is under it, over what its own player or animator does.</summary>
+public sealed class ClipTrack : TimelineTrack
+{
+    internal const string KindName = "clip";
+
+    public override string Kind => KindName;
+
+    /// <summary>In the order they begin. Where one is still going as the next begins, the first goes over into the second across the time that they
+    /// share.</summary>
+    public List<ClipBlock> Blocks { get; } = [];
+
+    public override float End => Blocks.Count == 0 ? 0 : Blocks.Max(static block => block.At + block.Length);
+
+    protected internal override void Read(TimelineObject json)
+    {
+        foreach (var block in json.List("blocks"))
+        {
+            var made = new ClipBlock { Library = block.Asset("library"), Clip = block.Name("clip"), Fade = block.Seconds("fade") };
+            made.FadeOut = block.Has("fade_out") ? block.Seconds("fade_out") : made.Fade;
+            Blocks.Add(BlockFields.Read(block, made));
+        }
+        Sort(Blocks, static block => block.At);
+    }
+
+    protected internal override void Write(TimelineWriter json) => json.List("blocks", Blocks, static (json, block) =>
+    {
+        BlockFields.Write(json, block);
+        json.Text("library", block.Library);
+        json.Text("clip", block.Clip);
+        json.Number("fade", block.Fade);
+        json.Number("fade_out", block.FadeOut, block.Fade);
+    });
+}
+
+/// <summary>A clip that a <see cref="ClipTrack"/> plays.</summary>
+public sealed class ClipBlock : TimelineBlock
+{
+    /// <summary>The <c>.anim</c> library, <c>uid://…</c>, or a model's animations, <c>uid://…#animations</c>.</summary>
+    public string Library { get; set; } = "";
+    /// <summary>The clip's name in it.</summary>
+    public string Clip { get; set; } = "";
+    /// <summary>The seconds it takes to come in over what the role did.</summary>
+    public float Fade { get; set; }
+    /// <summary>The seconds it takes to go out again at its end; in a file the same as <see cref="Fade"/>, where it says nothing else.</summary>
+    public float FadeOut { get; set; }
+}
+
+/// <summary>What every block has in a file.</summary>
+internal static class BlockFields
+{
+    public static T Read<T>(TimelineObject json, T block) where T : TimelineBlock
+    {
+        (block.Id, block.At, block.Length, block.From, block.Speed) = (json.Text("id"), json.Time("at"), json.Seconds("length"), json.Seconds("from"), json.Number("speed", 1));
+        return block.Speed > 0 ? block : throw json.Wrong("speed", "has to be more than nought");
+    }
+
+    public static void Write(TimelineWriter json, TimelineBlock block)
+    {
+        json.Text("id", block.Id);
+        json.Json("at", TimelineText.Of(block.At));
+        json.Number("length", block.Length);
+        json.Number("from", block.From);
+        json.Number("speed", block.Speed, 1);
+    }
+}
