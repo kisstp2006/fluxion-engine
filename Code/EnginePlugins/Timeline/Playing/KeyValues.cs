@@ -55,7 +55,7 @@ internal static class KeyValues
         ValueKind.Vector2 => count == 2,
         ValueKind.Vector3 => count == 3,
         ValueKind.Color => count is 3 or 4,
-        ValueKind.Rotation => count == 4,
+        ValueKind.Rotation or ValueKind.Vector4 => count == 4,
         _ => false,
     };
 
@@ -93,6 +93,7 @@ internal static class KeyValues
         ValueKind.Vector2 => "two numbers",
         ValueKind.Vector3 => "three numbers",
         ValueKind.Rotation => "a rotation, four numbers",
+        ValueKind.Vector4 => "four numbers",
         ValueKind.Color => "a colour",
         ValueKind.Flag => "true or false",
         _ => "what the field holds",
