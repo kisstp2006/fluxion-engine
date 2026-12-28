@@ -17,6 +17,9 @@ public sealed class Viewpoint2D : WorldModule
     /// <summary>Tells what the current camera shows, held by its limits, and with no camera what is shown then.</summary>
     public Func<ToolView2D>? Shown { get; set; }
 
+    /// <summary>Tells how wide a part of the world that is, in units of the world.</summary>
+    public Func<float>? Width { get; set; }
+
     /// <summary>Tells what is seen where in the main picture; null where nothing draws the world.</summary>
     public IPictureThings? Things { get; set; }
 
@@ -33,6 +36,9 @@ public sealed class Viewpoint2D : WorldModule
     /// <summary>The middle of what is shown of the world: where the camera is held by its limits, that and not what it looks at, and with no
     /// camera the middle of the picture. Null where nothing draws the world.</summary>
     public Vector2? MiddleShown => Shown?.Invoke().Middle;
+
+    /// <summary>How wide a part of the world is shown, in its units. Null where nothing draws the world.</summary>
+    public float? WidthShown => Width?.Invoke();
 
     protected override void Initialize() { }
 }

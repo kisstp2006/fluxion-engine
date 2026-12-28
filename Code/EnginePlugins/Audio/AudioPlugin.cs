@@ -115,11 +115,12 @@ public struct AudioPlayer
         Playing = false;
     }
 
-    /// <summary>To <paramref name="to"/> seconds in, playing or held as it is.</summary>
+    /// <summary>To <paramref name="to"/> seconds in, playing or held as it is. One that was just asked to play starts there, and one that
+    /// was asked to stop stops.</summary>
     public void Seek(float to)
     {
         From = MathF.Max(to, 0);
-        if (Request != AudioRequest.Play) Request = AudioRequest.Seek;
+        if (Request == AudioRequest.None) Request = AudioRequest.Seek;
     }
 
     /// <summary>A clip that does not loop played to its end.</summary>
@@ -131,18 +132,28 @@ public struct AudioPlayer
 [Component(Name = "AudioSpatial2D", SnakeCaseFields = true)]
 public struct AudioSpatial2D
 {
-    internal const float LeastSideReach = 0.01f;
+    private const float LeastSideReach = 0.01f, LeastAttenuation = 0.01f;
 
-    /// <summary>Past this far from the listener it is not heard at all.</summary>
+    /// <summary>Past this far from the listener it is not heard at all; 0 is no limit, and it is as loud from anywhere.</summary>
     public float MaxDistance = 2000;
-    /// <summary>How it falls off: 1 evenly with the distance, more sooner, less later.</summary>
+    /// <summary>How it falls off on its way to <see cref="MaxDistance"/>: 1 evenly with the distance, more sooner, less later.</summary>
     public float Attenuation = 1;
-    /// <summary>The part of <see cref="MaxDistance"/> to a side at which it is panned all the way there.</summary>
+    /// <summary>The part of <see cref="MaxDistance"/> to a side at which it is panned all the way there. With no such limit it is a part of
+    /// the width that the camera shows: 0.5 is at the edge of the picture.</summary>
     [Range(LeastSideReach, 1)] public float SideReach = 0.5f;
     /// <summary>How far to the side it is panned, from none to all the way.</summary>
     [Range(0, 1)] public float Panning = 1;
 
     public AudioSpatial2D() { }
+
+    /// <summary>How loud, and how far to the side from -1 on the left to 1 on the right, a sound that is <paramref name="offset"/> away
+    /// from the listener is heard.</summary>
+    /// <param name="across">What <see cref="SideReach"/> is a part of.</param>
+    internal readonly (float Gain, float Pan) HeardFrom(Vector2 offset, float across)
+    {
+        var gain = MaxDistance > 0 ? MathF.Pow(Math.Clamp(1 - offset.Length() / MaxDistance, 0, 1), MathF.Max(Attenuation, LeastAttenuation)) : 1;
+        return (gain, Math.Clamp(offset.X / (across * MathF.Max(SideReach, LeastSideReach)), -1, 1) * Math.Clamp(Panning, 0, 1));
+    }
 }
 
 /// <summary>Where the sounds in the world are heard from, beside a <c>Transform2D</c>: the first found that is
@@ -332,7 +343,7 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
 
     public static Sounds Of(SceneReader reader, string key)
     {
-        if (!reader.World.TryGetModule<WorldSounds>(out var module)) reader.Fail(key, "no sound, as this world has none");
+        if (!reader.World.TryGetModule<WorldSounds>(out var module)) reader.FailWithoutService(key, "this world has no sound, as the Audio plugin is off");
         return module.Sounds;
     }
 
@@ -389,6 +400,8 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
 {
     /// <summary>Shorter than any clip that is one.</summary>
     private const float LeastSeconds = 0.001f;
+    /// <summary>How wide a part of the 2D world is taken to be seen where nothing draws it: a usual screen, a unit a pixel.</summary>
+    private const float UsualWidth = 1920;
 
     private WorldSounds _voices = null!;
     private Transforms2D _transforms = null!;
@@ -398,6 +411,8 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
     private ushort _transformId, _spatialId, _transform3DId, _spatial3DId;
     /// <summary>Where the 3D world is heard from this frame; none for nowhere.</summary>
     private Transform3D? _listener3D;
+    /// <summary>How wide a part of the 2D world is seen this frame; none until a sound asks.</summary>
+    private float? _widthSeen;
 
     protected override void OnAdded()
     {
@@ -421,6 +436,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         _voices.BeginPass();
         var listener = Listener();
         _listener3D = Listener3D();
+        _widthSeen = null;
         var master = sounds.MasterGain;
         foreach (var chunk in World.Entities.Query<AudioPlayer>())
         {
@@ -553,11 +569,8 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         if (listener is not { } ear2D || Unsafe.IsNullRef(ref spatial)) return (gain, 0);
         ref var local = ref World.Entities.Find<Transform2D>(entity, _transformId);
         if (Unsafe.IsNullRef(ref local) || !_transforms.TryResolve(entity, local, 1, out var at)) return (gain, 0);
-        var reach = MathF.Max(spatial.MaxDistance, 1);
-        float dx = at.X - ear2D.X, dy = at.Y - ear2D.Y;
-        var near = Math.Clamp(1 - MathF.Sqrt(dx * dx + dy * dy) / reach, 0, 1);
-        gain *= MathF.Pow(near, MathF.Max(spatial.Attenuation, 0.01f));
-        var pan = Math.Clamp(dx / (reach * MathF.Max(spatial.SideReach, AudioSpatial2D.LeastSideReach)), -1, 1) * Math.Clamp(spatial.Panning, 0, 1);
-        return (gain, pan);
+        var across = spatial.MaxDistance > 0 ? spatial.MaxDistance : _widthSeen ??= _viewpoint2D.WidthShown ?? UsualWidth;
+        var heard2D = spatial.HeardFrom(new Vector2(at.X, at.Y) - ear2D, across);
+        return (gain * heard2D.Gain, heard2D.Pan);
     }
 }

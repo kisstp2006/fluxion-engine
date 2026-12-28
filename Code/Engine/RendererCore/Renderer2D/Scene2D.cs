@@ -59,6 +59,7 @@ public sealed class Scene2D : WorldModule
             var view = View;
             return new(new(view.X, view.Y), view.ZoomY, view.Rotation);
         };
+        seen.Width = () => Width / View.ZoomX;
     }
 
     /// <summary>The active camera with the highest priority, placed where it is in the world; false for none, and the

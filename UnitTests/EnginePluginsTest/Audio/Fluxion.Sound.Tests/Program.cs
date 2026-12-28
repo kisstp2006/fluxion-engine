@@ -329,6 +329,19 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     Check(ended == 1 && !Player().Playing && Hear() == (0, 0), $"it ends once: {ended}");
     Player().Play();
     Check(Hear().Left > 0 && Player().Playing, "and plays again when asked");
+
+    // Asked for two things in one frame: a stop that waits is not undone by a seek, and a play goes where the seek after it says.
+    Player().Stop();
+    Player().Seek(0.5f);
+    Check(Hear() == (0, 0) && !Player().Playing, "a sound that was stopped does not go on for a seek");
+    Player().Seek(0.5f);
+    Check(Hear() == (0, 0) && !Player().Playing, "nor does one that does not play start");
+    Player().Play();
+    Player().Seek(1);
+    Check(Hear().Left > 0.4f && Player().Position >= 1, $"one asked to play and then to seek plays from there: {Player().Position}");
+    Player().Seek(0);
+    Player().Seek(0.5f);
+    Check(Hear().Left > 0.2f && Player().Position is >= 0.5f and < 1, $"and the last of two seeks holds: {Player().Position}");
     Player().Stop();
 
     void StopsWith(string what, Action<Entity> gone)
@@ -390,6 +403,35 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
           $"a scene is written with its bus's name and its clips' ids: {saved}");
 }
 
+// ---- With the plugins off
+
+// The scene opens all the same, and nothing that it says of sounds and pictures is lost.
+using (application = NewApplication())
+{
+    string[] parts =
+    [
+        $$"""{ "clip": "{{StepUid}}", "volume_db": -3.0 }""", """{ "bus": "Music" }""",
+        $$"""{ "texture": { "file": "{{GoneUid}}", "filter": "nearest" }, "tint": [1, 0, 0, 1] }""", $$"""{ "text": "To the door", "font": "{{GoneUid}}" }""",
+        $$"""{ "sprite_frames": "{{GoneUid}}" }""", $$"""{ "mesh": "{{GoneUid}}" }""",
+    ];
+    var json = $$"""
+        { "fluxion_scene": 3, "entities": [
+          { "name": "door", "Transform2D": { "x": 5 }, "AudioPlayer": {{parts[0]}}, "Sprite": {{parts[2]}}, "MeshInstance3D": {{parts[5]}} },
+          { "name": "sign", "AudioPlayer": {{parts[1]}}, "Text2D": {{parts[3]}}, "AnimatedSprite2D": {{parts[4]}} },
+          { "name": "bell", "AudioPlayer": { "volume_db": -6 } } ] }
+        """;
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    File.WriteAllText(Path.Combine(folder, "quiet.json"), json);
+    application.State.LoadScene("res://quiet.json");
+    var door = world.FindByName("door");
+    Check(door.Get<Transform2D>().Value.X == 5 && !door.Has<AudioPlayer>() && !door.Has<Sprite2D>() && !door.Has<MeshInstance3D>(), "a scene of a game without sound and pictures opens without them");
+    Check(world.FindByName("bell").Get<AudioPlayer>().Value.VolumeDb == -6, "a player that names nothing is there");
+    application.RunFrame();
+    var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources }));
+    foreach (var part in parts) Check(saved.Contains(part), $"and it is saved as it was: {part} in {saved}");
+}
+
 // ---- With nothing that draws in 2D
 
 {
@@ -415,6 +457,16 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
         listener.Get<Transform2D>().Value.X = 750;
         heard = Hear();
         Check(heard.Left > 0.1f && heard.Right < heard.Left, $"and to its left it is on the left, whether or not anything draws: {heard}");
+
+        // With no limit it is as loud from anywhere, and quite on its side at the edge of the picture, 64 units across, or of a usual one.
+        player.Get<AudioSpatial2D>().Value.MaxDistance = 0;
+        listener.Get<Transform2D>().Value.X = 1_000_000;
+        var far = Hear();
+        Check(far.Left > 0.3f && far.Right < Heard, $"with no limit it is heard from however far, on its side: {far}");
+        listener.Get<Transform2D>().Value.X = 500 + 32;
+        heard = Hear();
+        Check(draws ? heard.Right < Heard && MathF.Abs(heard.Left - far.Left) < Heard : heard.Right > 0.2f && heard.Right < heard.Left, $"with {string.Join(" and ", plugins)}, at the edge of the picture: {heard}");
+        (player.Get<AudioSpatial2D>().Value.MaxDistance, listener.Get<Transform2D>().Value.X) = (1000, 750);
         if (draws)
         {
             // Heard from where a camera is held by its limits, not from what it looks at.
