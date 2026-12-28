@@ -28,7 +28,7 @@ static class PictureEffects
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Glow, Grading, Focus, Blur, SlowBlur, Smaa, Upscaling, ThinLines, Fsr, Presets];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Glow, Grading, Focus, Blur, SlowBlur, LongBlur, TurningBlur, Smaa, Upscaling, ThinLines, Fsr, Presets];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -352,6 +352,132 @@ static class PictureEffects
                 check(Limit.AtMost(MathF.Abs(light.Min() - Aimed), 0.02f) && Limit.AtMost(MathF.Abs(light.Max() - Aimed), 0.02f),
                     $"{path}: a wall that slides by {slow} pixels a frame keeps its light all over ({light.Min():0.###} to {light.Max():0.###} of it)");
             }
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    /// <summary>A bright bar that moves as far in a frame as five tiles of the longest motions are wide, with the shutter open all the while: smeared
+    /// as far as it moved, its light kept, not cut off where the tiles round it end.</summary>
+    private static void LongBlur(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float FrameSeconds = 1f / 30, Nits = 500, Aimed = 1, PixelsPerFrame = 80;
+        const int Noises = 16;
+        using var stage = Linear(graphics, files, path, out _, out var target, FrameSeconds);
+        try
+        {
+            stage.Renderer.Antialiasing = Antialiasing3D.None;
+            stage.Camera.Get<Camera3D>().Value.Shutter = FrameSeconds;
+            Expose(stage, Nits, Aimed);
+            var pixelsPerMetre = graphics.Height / (2 * 5 * MathF.Tan(MathF.PI / 6));
+            var bar = stage.Place(stage.Mesh("bar", Mesh3D.Box(new Vector3(0.6f, 3, 0.1f), Glowing(stage, "bar", Nits))), Vector3.Zero);
+            // A row through the bar's middle, as the mean of a few frames, whose samples are strewn otherwise each.
+            float[] Smeared(float pixels)
+            {
+                var row = new float[graphics.Width];
+                for (var number = 0; number < Noises; number++)
+                {
+                    for (var before = 2; before >= 0; before--)
+                    {
+                        bar.Get<Transform3D>().Value.Position = new Vector3(-before * pixels / pixelsPerMetre, 0, 0);
+                        var picture = stage.DrawInto(target);
+                        if (before > 0) continue;
+                        var drawn = Row(picture, graphics.Width, (int)graphics.Height / 2);
+                        for (var at = 0; at < row.Length; at++) row[at] += drawn[at] / Noises;
+                    }
+                }
+                return row;
+            }
+            var still = Smeared(0);
+            stage.Camera.Add(new MotionBlur3D { MaxBlur = 0.5f });
+            var smeared = Smeared(PixelsPerFrame);
+            const float Seen = 0.05f;
+            var (wide, before) = (smeared.Count(value => value > smeared.Max() * Seen), still.Count(value => value > still.Max() * Seen));
+            check(Limit.AtMost(MathF.Abs(wide - before - PixelsPerFrame), PixelsPerFrame * 0.1f),
+                $"{path}: a bar that moves {PixelsPerFrame} pixels in a frame is smeared {wide - before} pixels wider");
+            check(Limit.AtMost(MathF.Abs(smeared.Sum() - still.Sum()), still.Sum() * 0.1f),
+                $"{path}: and its long smear keeps its light ({smeared.Sum():0.#} against {still.Sum():0.#})");
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    /// <summary>Glowing arms that turn quickly before a dim wall, so that each place of the picture moves another way and the arms' ends go farther than a tile of the
+    /// longest motions is wide: smeared nearly as the mean of many moments while the shutter is open, and no edge of a tile is seen in it.</summary>
+    private static void TurningBlur(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float FrameSeconds = 1f / 30, Nits = 500, Dim = 60, Aimed = 1, Turn = 30 * MathF.PI / 180, ArmLength = 2.4f, ArmWidth = 0.3f;
+        // Drawn at a few places, so that the hub and the arms lie each time otherwise to the tiles.
+        const int Arms = 5, Moments = 32, Noises = 8, Tile = 16, Places = 4;
+        using var stage = Linear(graphics, files, path, out _, out var target, FrameSeconds);
+        try
+        {
+            stage.Renderer.Antialiasing = Antialiasing3D.None;
+            stage.Camera.Get<Camera3D>().Value.Shutter = FrameSeconds;
+            Expose(stage, Nits, Aimed);
+            var pixelsPerMetre = graphics.Height / (2 * 5 * MathF.Tan(MathF.PI / 6));
+            stage.Place(stage.Mesh("wall", Mesh3D.Plane(40, Glowing(stage, "wall", Dim))), new Vector3(0, 0, -0.5f), FacingCamera);
+            var arm = stage.Mesh("arm", Mesh3D.Box(new Vector3(ArmLength, ArmWidth, 0.05f), Glowing(stage, "arm", Nits)));
+            var arms = Enumerable.Range(0, Arms).Select(_ => stage.Place(arm, Vector3.Zero)).ToArray();
+            var hub = Vector3.Zero;
+            float[] Drawn(float turn)
+            {
+                for (var at = 0; at < Arms; at++)
+                {
+                    var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn + at * MathF.Tau / Arms);
+                    ref var place = ref arms[at].Get<Transform3D>().Value;
+                    (place.Rotation, place.Position) = (rotation, hub + Vector3.Transform(new Vector3(ArmLength / 2, 0, 0), rotation));
+                }
+                return stage.DrawInto(target);
+            }
+            // The light of a few pictures' mean, each drawn after the turns before it.
+            float[] Mean(int pictures, Func<int, float[]> drawn)
+            {
+                var mean = new float[graphics.Width * graphics.Height];
+                for (var number = 0; number < pictures; number++)
+                {
+                    var picture = drawn(number);
+                    for (var at = 0; at < mean.Length; at++) mean[at] += picture[at * 4 + 1] / Shown / pictures;
+                }
+                return mean;
+            }
+            var width = (int)graphics.Width;
+            var (off, atEnds, elsewhere) = (0f, 0f, 0f);
+            for (var place = 0; place < Places; place++)
+            {
+                hub = new Vector3(place * Tile / Places + 1, place * Tile / Places + 2, 0) / pixelsPerMetre;
+                var real = Mean(Moments, moment => Drawn(((moment + 0.5f) / Moments - 0.5f) * Turn));
+                stage.Camera.Add(new MotionBlur3D { MaxBlur = 0.25f });
+                // The samples are strewn otherwise each frame.
+                var blurred = Mean(Noises, _ =>
+                {
+                    Drawn(-2 * Turn);
+                    Drawn(-Turn);
+                    return Drawn(0);
+                });
+                stage.Camera.Remove<MotionBlur3D>();
+                var wrong = real.Zip(blurred, static (wanted, seen) => seen - wanted).ToArray();
+                off += MathF.Sqrt(wrong.Average(static value => value * value)) / Places;
+                // How much the fault changes from one pixel to the next: where a tile ends, and at all other places.
+                var (atEndsHere, elsewhereHere) = (0f, 0f);
+                for (var y = 1; y < graphics.Height; y++)
+                {
+                    for (var x = 1; x < width; x++)
+                    {
+                        var (across, down) = (MathF.Abs(wrong[y * width + x] - wrong[y * width + x - 1]), MathF.Abs(wrong[y * width + x] - wrong[(y - 1) * width + x]));
+                        if (x % Tile == 0) atEndsHere += across; else elsewhereHere += across / (Tile - 1);
+                        if (y % Tile == 0) atEndsHere += down; else elsewhereHere += down / (Tile - 1);
+                    }
+                }
+                atEnds += atEndsHere;
+                elsewhere += elsewhereHere;
+            }
+            check(Limit.AtMost(off, 0.05f), $"{path}: arms that turn are smeared as the mean of many moments is, within {off:0.0000}");
+            check(Limit.AtMost(atEnds, elsewhere * 1.1f), $"{path}: and no edge of a tile is seen in it (its fault changes there {atEnds / elsewhere:0.00} times as much as elsewhere)");
         }
         finally
         {

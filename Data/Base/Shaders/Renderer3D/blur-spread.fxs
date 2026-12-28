@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Motion blur, second: the longest motion of the tiles whose smear comes as far as each tile, and the longest of those
+// that goes another way, both in the picture's pixels (nought: none). A smear longer than a tile is seen in every tile it crosses.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+#include "blur.fxs"
+
+texture2d tiles : 0;
+image2d rgba16f reaching : 0;
+
+// The most tiles a smear is looked for in each direction: more than half the longest smear is, but for a game that asks for smears
+// as long as half the picture.
+const float most_tiles = 16.0;
+
+// Whether the smear of a motion in a tile this many tiles away comes as far as here.
+bool reaches(vec2 motion, vec2 away, vec2 tile_size) {
+    vec2 gap = max(abs(away) - vec2(1.0), vec2(0.0)) * tile_size;
+    vec2 reach = 0.5 * abs(motion) + vec2(smear_end);
+    return gap.x <= reach.x && gap.y <= reach.y;
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 tile_count = texture_size(tiles, 0);
+    if (at.x < tile_count.x && at.y < tile_count.y) {
+        vec2 tile_size = vec2(shutter.w) * output_size.xy / render_size.xy;
+        int far = int(min(ceil((0.5 * shutter.y + smear_end) / min(tile_size.x, tile_size.y)), most_tiles));
+        vec4 longest = vec4(0.0);
+        // Twice over: which goes another way than the longest is known only once that is found.
+        for (int turn = 0; turn < 2; turn = turn + 1) {
+            float length_so_far = 0.0;
+            for (int dy = -far; dy <= far; dy = dy + 1) {
+                for (int dx = -far; dx <= far; dx = dx + 1) {
+                    ivec2 near = at + ivec2(dx, dy);
+                    if (near.x >= 0 && near.y >= 0 && near.x < tile_count.x && near.y < tile_count.y) {
+                        vec3 seen = texel_fetch(tiles, near, 0).xyz;
+                        if (seen.z > length_so_far && reaches(seen.xy, vec2(float(dx), float(dy)), tile_size)) {
+                            if (turn == 0) {
+                                longest = vec4(seen.xy, 0.0, 0.0);
+                                length_so_far = seen.z;
+                            } else if (same_way(longest.xy, seen.xy) < 0.5) {
+                                longest = vec4(longest.xy, seen.xy);
+                                length_so_far = seen.z;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        reaching[at] = longest;
+    }
+}

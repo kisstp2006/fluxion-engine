@@ -69,7 +69,7 @@ internal sealed class PostRenderer3D : IDisposable
 
     private readonly Device _device;
     private readonly Sampler _point, _linear;
-    private readonly Pipeline _focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker;
+    private readonly Pipeline _focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurSpread, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker;
     private readonly Pipeline _smaaEdges, _smaaWeights;
     private Pipeline _smaaBlend;
     private Format _smaaFormat;
@@ -84,7 +84,7 @@ internal sealed class PostRenderer3D : IDisposable
     /// <summary>What each effect works in, there while it is on; and the fields the passes name them by.</summary>
     private readonly WorkTextures _focusTextures, _blurTextures, _glowTextures, _smaaTextures;
     private readonly Texture _nothing;
-    private Texture _focusHalf, _focusTileTexture, _behind, _inFront, _blurTileTexture, _blurred, _toned, _edges, _weights;
+    private Texture _focusHalf, _focusTileTexture, _behind, _inFront, _blurTileTexture, _blurReaching, _blurred, _toned, _edges, _weights;
     private readonly Texture[] _glow = new Texture[2];
     private uint _width, _height, _outWidth, _outHeight, _glowLevels;
     private int _glowLevelsAsked, _glowStart = 1;
@@ -115,6 +115,7 @@ internal sealed class PostRenderer3D : IDisposable
         _blurTextures = new WorkTextures(device, () =>
         [
             Storage(Tiles(_width, BlurTile), Tiles(_height, BlurTile), LightFormat, "3D motion blur tiles"),
+            Storage(Tiles(_width, BlurTile), Tiles(_height, BlurTile), LightFormat, "3D motions that reach each tile"),
             Storage(_outWidth, _outHeight, LightFormat, "3D motion blurred"),
         ]);
         _glowTextures = new WorkTextures(device, () => [GlowOf(0), GlowOf(1)]);
@@ -128,6 +129,7 @@ internal sealed class PostRenderer3D : IDisposable
         _focusGather = shaders.CreateCompute("focus-gather");
         _focusApply = shaders.CreateCompute("focus-apply");
         _blurTiles = shaders.CreateCompute("blur-tiles");
+        _blurSpread = shaders.CreateCompute("blur-spread");
         _blurGather = shaders.CreateCompute("blur-gather");
         _glowDown = shaders.CreateCompute("glow-down");
         _glowUp = shaders.CreateCompute("glow-up");
@@ -214,7 +216,7 @@ internal sealed class PostRenderer3D : IDisposable
     private void TakeTextures()
     {
         (_focusHalf, _focusTileTexture, _behind, _inFront) = (_focusTextures[0], _focusTextures[1], _focusTextures[2], _focusTextures[3]);
-        (_blurTileTexture, _blurred) = (_blurTextures[0], _blurTextures[1]);
+        (_blurTileTexture, _blurReaching, _blurred) = (_blurTextures[0], _blurTextures[1], _blurTextures[2]);
         (_glow[0], _glow[1]) = (_glowTextures[0], _glowTextures[1]);
         (_edges, _weights, _toned) = (_smaaTextures[0], _smaaTextures[1], _smaaTextures[2]);
         if (_graph is not { } graph) return;
@@ -445,7 +447,7 @@ internal sealed class PostRenderer3D : IDisposable
         list.Dispatch(Groups(_width), Groups(_height));
     }
 
-    /// <summary>The longest motion in each tile, then each pixel gathered along the longest round it.</summary>
+    /// <summary>The longest motion in each tile, the longest whose smears come to each tile, then each pixel gathered along those.</summary>
     private void Blur(CommandList list)
     {
         var motions = MotionsOf();
@@ -455,11 +457,17 @@ internal sealed class PostRenderer3D : IDisposable
         list.SetStorageTexture(0, _blurTileTexture);
         list.Dispatch(Groups(_width, BlurTile), Groups(_height, BlurTile));
         list.Barrier(_blurTileTexture, Access.Read);
+        list.Barrier(_blurReaching, Access.Storage);
+        Begin(list, _blurSpread);
+        list.SetTexture(0, _blurTileTexture, _point);
+        list.SetStorageTexture(0, _blurReaching);
+        list.Dispatch(Groups(Tiles(_width, BlurTile)), Groups(Tiles(_height, BlurTile)));
+        list.Barrier(_blurReaching, Access.Read);
         Begin(list, _blurGather);
         list.SetTexture(0, GatheredOf(), _linear);
         list.SetTexture(1, DepthOf(), _point);
         list.SetTexture(2, motions, _point);
-        list.SetTexture(3, _blurTileTexture, _point);
+        list.SetTexture(3, _blurReaching, _point);
         list.SetStorageTexture(0, _blurred);
         list.Dispatch(Groups(_outWidth), Groups(_outHeight));
     }
@@ -581,7 +589,7 @@ internal sealed class PostRenderer3D : IDisposable
         _colorPicture.Dispose();
         _device.Destroy(_uniform);
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)
-                 [_focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker, _smaaEdges, _smaaWeights, _smaaBlend])
+                 [_focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurSpread, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker, _smaaEdges, _smaaWeights, _smaaBlend])
             if (!pipeline.IsNone) _device.Destroy(pipeline);
     }
 }

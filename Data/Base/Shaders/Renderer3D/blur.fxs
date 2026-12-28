@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What the passes of the motion blur share: how far a smear goes past its end, and whether two motions go the same way.
+
+// How far past its own end a smear's share falls to nothing, in pixels.
+const float smear_end = 0.5;
+
+// Motions are taken to go the same way, there or back, up to about twenty degrees from each other, and another way from forty-five.
+const float same_way_cosine = 0.94;
+const float other_way_cosine = 0.7;
+
+// One for two motions that go the same way, nought for two that do not, and between them in between.
+float same_way(vec2 one, vec2 other) {
+    float lengths = length(one) * length(other);
+    return lengths > 0.0 ? smoothstep(other_way_cosine, same_way_cosine, abs(dot(one, other)) / lengths) : 0.0;
+}
