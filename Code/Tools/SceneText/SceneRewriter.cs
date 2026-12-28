@@ -358,7 +358,7 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
         }
     }
 
-    private static byte[] Key(string name) => [(byte)'"', .. JsonEncodedText.Encode(name, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).EncodedUtf8Bytes, (byte)'"'];
+    public static byte[] Key(string name) => [(byte)'"', .. JsonEncodedText.Encode(name, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).EncodedUtf8Bytes, (byte)'"'];
 
     /// <summary>The colon as it is written beside, with the spaces about it.</summary>
     private static ReadOnlySpan<byte> ColonOf(ReadOnlySpan<byte> text, SceneItem item)

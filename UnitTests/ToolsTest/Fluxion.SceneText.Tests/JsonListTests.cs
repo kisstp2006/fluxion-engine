@@ -74,6 +74,7 @@ static class JsonListTests
         Expect.Throws<ArgumentException>(() => read.WithLists([new("length", [new(0)])]), "no list");
         Expect.Throws<ArgumentException>(() => read.WithLists([new(Keys, [new(JsonItem.New, "{ \"time\" 1 }")])]), "no JSON");
         foreach (var number in (string[])["1.2.3", "01", "-", "1-2", "", "1, 2"]) Expect.Throws<ArgumentException>(() => read.WithLists([new(Keys, [new(0, Fields: [new("time", number)])])]), "no number: " + number);
+        Fields();
         AnyOrder();
         Many();
     }
@@ -119,6 +120,31 @@ static class JsonListTests
                 foreach (var note in (string[])[$" a{item.From} ", $" a{item.From}\r", $" a{item.From}\n"])
                     if (text.ToString().Contains(note, StringComparison.Ordinal)) Expect.True(now.ToString().Contains(note, StringComparison.Ordinal), $"round {round}: the comment{note.TrimEnd()} of\n{text}\nis gone in\n{now}");
         }
+    }
+
+    /// <summary>The fields of an object change places as the items of a list do, with their keys.</summary>
+    private static void Fields()
+    {
+        const string Text = """
+            { "tracks": {
+              "a": { "n": 1 }, // first
+              "b": { "n": 2 },
+              "c": { "n": 3 }
+            } }
+            """;
+        Becomes(Text, [new("tracks", [new(2), new(0), new(JsonItem.New, "{ \"n\": 4 }", Key: "d"), new(1, Fields: [new("n", "5")])])], """
+            { "tracks": {
+              "c": { "n": 3 },
+              "a": { "n": 1 }, // first
+              "d": { "n": 4 },
+              "b": { "n": 5 }
+            } }
+            """, "fields in another order, one that comes and one that is changed");
+        Becomes("{ \"tracks\": {} }", [new("tracks", [new(JsonItem.New, "1", Key: "a")])], "{ \"tracks\": {\n    \"a\": 1\n  } }".Replace("\n    ", "\n  ").Replace("\n  }", "\n}"), "the first field of an empty object");
+        Becomes("{ \"a\": 1 }", [new("b", [new(JsonItem.New, "2", Key: "c")])], "{ \"a\": 1, \"b\": {\n  \"c\": 2\n} }", "an object that was not there");
+        var read = JsonText.Read(Encoding.UTF8.GetBytes(Text), "test");
+        Expect.Throws<ArgumentException>(() => read.WithLists([new("tracks", [new(JsonItem.New, "1")])]), "a field without a key");
+        Expect.Throws<ArgumentException>(() => read.WithLists([new("tracks", [new(0), new(JsonItem.New, "1", Key: "a")])]), "a key that is there");
     }
 
     /// <summary>A thousand of ten thousand keys are moved in one going over, and not in a thousand.</summary>
