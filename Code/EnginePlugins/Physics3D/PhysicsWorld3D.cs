@@ -60,7 +60,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     }
 
     /// <summary>Which making of which mesh a hull or a mesh is, and how it was scaled.</summary>
-    private readonly record struct MeshKey(AssetId Mesh, ulong Stamp, uint ScaleX, uint ScaleY, uint ScaleZ);
+    private readonly record struct MeshKey(ulong Stamp, uint ScaleX, uint ScaleY, uint ScaleZ);
 
     /// <summary>Everything a shape is made from: when any of it changes, the shape is made again.</summary>
     private struct Inputs

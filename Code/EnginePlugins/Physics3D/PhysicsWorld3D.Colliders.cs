@@ -166,7 +166,7 @@ public sealed partial class PhysicsWorld3D
         var shaped = collider;
         if (body.Role == Role.Area) shaped.Sensor = true;
         var stamp = 0UL;
-        if (collider.Shape is ColliderShape3D.Convex or ColliderShape3D.Mesh && _collisionMeshes.TryGet(collider.Mesh, out var mesh)) stamp = mesh.Stamp;
+        if (collider.Shape is ColliderShape3D.Convex or ColliderShape3D.Mesh && _collisionMeshes.TryGet(entity, collider, out var mesh)) stamp = mesh.Stamp;
         inputs = new Inputs { Collider = shaped, Place = frame, Stamp = stamp };
         return true;
     }
@@ -222,10 +222,10 @@ public sealed partial class PhysicsWorld3D
         Geometry geometry;
         if (collider.Shape is ColliderShape3D.Convex or ColliderShape3D.Mesh)
         {
-            if (inputs.Stamp == 0) return false;
-            var key = new MeshKey(collider.Mesh, inputs.Stamp, BitConverter.SingleToUInt32Bits(place.Scale.X),
+            if (inputs.Stamp == 0 || !_collisionMeshes.TryGet(entity, collider, out var held)) return false;
+            var key = new MeshKey(inputs.Stamp, BitConverter.SingleToUInt32Bits(place.Scale.X),
                                   BitConverter.SingleToUInt32Bits(place.Scale.Y), BitConverter.SingleToUInt32Bits(place.Scale.Z));
-            if (!(collider.Shape == ColliderShape3D.Convex ? TryHull(key, place.Scale, out geometry) : TryMesh(key, place.Scale, out geometry))) return false;
+            if (!(collider.Shape == ColliderShape3D.Convex ? TryHull(entity, key, held, place.Scale, out geometry) : TryMesh(key, held, place.Scale, out geometry))) return false;
             link.Key = key;
             link.HasKey = true;
         }
@@ -295,7 +295,7 @@ public sealed partial class PhysicsWorld3D
         return corners;
     }
 
-    private bool TryHull(MeshKey key, Vector3 scale, out Geometry geometry)
+    private bool TryHull(EntityId entity, MeshKey key, in CollisionMeshes3D.Held held, Vector3 scale, out Geometry geometry)
     {
         geometry = default;
         ref var made = ref CollectionsMarshal.GetValueRefOrNullRef(_hulls, key);
@@ -305,15 +305,15 @@ public sealed partial class PhysicsWorld3D
             geometry = Geometry.Of(made.Held);
             return true;
         }
-        if (!_collisionMeshes.TryGet(key.Mesh, out var mesh) || mesh.Vertices.Length == 0) return false;
+        if (held.Vertices.Length == 0) return false;
         Hull hull;
         try
         {
-            hull = new Hull(CornersOf(mesh, scale));
+            hull = new Hull(CornersOf(held, scale));
         }
         catch (PhysicsException failed) when (failed.Status == PhysicsStatus.FlatHull)
         {
-            Log.Warning($"the mesh of a convex collider, {key.Mesh}, is flat: no solid round it");
+            Log.Warning($"the mesh of the convex collider on {World.EntityOf(entity)} is flat: no solid round it");
             return false;
         }
         _hulls[key] = new Made<Hull> { Held = hull, Users = 1 };
@@ -321,7 +321,7 @@ public sealed partial class PhysicsWorld3D
         return true;
     }
 
-    private bool TryMesh(MeshKey key, Vector3 scale, out Geometry geometry)
+    private bool TryMesh(MeshKey key, in CollisionMeshes3D.Held held, Vector3 scale, out Geometry geometry)
     {
         geometry = default;
         ref var made = ref CollectionsMarshal.GetValueRefOrNullRef(_meshes, key);
@@ -331,7 +331,7 @@ public sealed partial class PhysicsWorld3D
             geometry = Geometry.Of(made.Held);
             return true;
         }
-        if (!_collisionMeshes.TryGet(key.Mesh, out var held) || held.Vertices.Length == 0) return false;
+        if (held.Vertices.Length == 0) return false;
         Mesh mesh;
         try
         {

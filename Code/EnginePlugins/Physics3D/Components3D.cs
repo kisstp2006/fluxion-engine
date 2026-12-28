@@ -54,7 +54,8 @@ public struct Collider3D
     [Handle(HandleShape.Radius), Unit("m"), UsedWhen(nameof(Shape), nameof(ColliderShape3D.Sphere), nameof(ColliderShape3D.Capsule), nameof(ColliderShape3D.Cylinder))] public float Radius = 0.5f;
     /// <summary>A capsule's from end to end, and a cylinder's, along its entity's y.</summary>
     [Handle(HandleShape.Height), Unit("m"), UsedWhen(nameof(Shape), nameof(ColliderShape3D.Capsule), nameof(ColliderShape3D.Cylinder))] public float Height = 2;
-    /// <summary>The mesh a convex or mesh collider is made from, as <see cref="CollisionMeshes3D"/> holds it.</summary>
+    /// <summary>The mesh a convex or mesh collider is made from, as <see cref="CollisionMeshes3D"/> holds it, unless the entity has one of its
+    /// own there.</summary>
     [UsedWhen(nameof(Shape), nameof(ColliderShape3D.Convex), nameof(ColliderShape3D.Mesh))] public AssetId Mesh;
     /// <summary>From its entity's place, in the entity's space.</summary>
     [Handle(HandleShape.Offset), Unit("m")] public Vector3 Offset;

@@ -191,7 +191,10 @@ var physics = world.Module<PhysicsWorld3D>();
 
 // A wall six metres wide, three high and a third thick, standing on the floor, and a doorway in it.
 const double wallHolds = 6 * 3 * 0.3, doorTakes = 1 * 2 * 0.3;
-var wallShape = world.Spawn(Transform3D.At(0, 1.5f, 0), new MeshInstance3D(), new Collider3D { Shape = ColliderShape3D.Mesh }, CsgShape3D.Box(new Vector3(6, 3, 0.3f)));
+// The collider has a mesh that its author gave it, a small tile, which it is made from only while there is no shape beside it.
+var tile = new Fluxion.Core.Assets.AssetId(Fluxion.Id.Uuid.FromUInt128(1));
+world.ModuleOrAdd<CollisionMeshes3D>().Set(tile, [new(0.5f, 0.5f, 0), new(1.5f, 0.5f, 0), new(1, 1.5f, 0)], [0, 1, 2]);
+var wallShape = world.Spawn(Transform3D.At(0, 1.5f, 0), new MeshInstance3D(), new Collider3D { Shape = ColliderShape3D.Mesh, Mesh = tile }, CsgShape3D.Box(new Vector3(6, 3, 0.3f)));
 var door = world.Spawn(Transform3D.At(0, -0.5f, 0), CsgShape3D.Box(new Vector3(1, 2, 1)).Cutting());
 door.SetParent(wallShape);
 Mesh3D Drawn(Entity entity) => resources.Get(entity.Get<MeshInstance3D>().Value.Mesh)!;
@@ -202,6 +205,7 @@ Check(shapes.MeshOf(door.Id).IsNone && shapes.MadeCount == 1, "the door has no m
 
 bool Blocked(float x) => physics.CastRay(new Vector3(x, 1, -3), new Vector3(x, 1, 3)) is not null;
 Check(!Blocked(0) && Blocked(2), "a ray goes through the doorway and not through the wall");
+Check(wallShape.Get<Collider3D>().Value.Mesh == tile, "and the mesh that the collider says is as its author has it");
 world.Step();
 Check(shapes.MadeCount == 1, "a wall that stays as it is is made once");
 door.Get<Transform3D>().Value.Position.X = 2;
@@ -298,6 +302,18 @@ foreach (var chunk in again.Entities.Query<CsgShape3D, MeshInstance3D>())
         volumes.Add(VolumeOf(resources.Get(instance.Mesh)!.Positions, resources.Get(instance.Mesh)!.Indices));
 volumes.Sort();
 Check(volumes.Any(volume => Math.Abs(volume - 1.5) < 1e-3) && volumes.Any(volume => Math.Abs(volume - (wallHolds - doorTakes)) < 1e-3), "a scene's shapes come back as they were");
+
+// A collider that the shape was taken from is made from what it says again.
+{
+    var bare = again.Spawn(Transform3D.At(0, 50, 0), new Collider3D { Shape = ColliderShape3D.Mesh }, CsgShape3D.Box(Vector3.One));
+    again.Step();
+    var other = again.Module<PhysicsWorld3D>();
+    Check(!other.ShapeOf(bare.Id).IsNone && bare.Get<Collider3D>().Value.Mesh.IsNone, "a collider that names no mesh has the shape's");
+    bare.Remove<CsgShape3D>();
+    again.Step();
+    again.Step();
+    Check(other.ShapeOf(bare.Id).IsNone, "and none without it");
+}
 
 // Gone with its entity.
 var temporary = again.Spawn(new Transform3D(), new MeshInstance3D(), new CsgShape3D());

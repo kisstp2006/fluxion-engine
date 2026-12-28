@@ -440,6 +440,23 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
     Steps(world, 150);
     Check(MathF.Abs(ball.Get<Transform3D>().Value.Position.Y - 0.5f) < 0.03f, $"a ball rests on a model's mesh: {ball.Get<Transform3D>().Value.Position.Y}");
     Check(asked == 2, $"each mesh is looked for once, there or not: {asked}");
+
+    // One that is made for a single collider goes before the mesh that the collider says, and is let go of with its entity.
+    var dug = world.Spawn(Transform3D.At(120, 0, 0), Collider3D.Triangles(ground));
+    world.Step();
+    var named = physics.CastRay(new Vector3(121, 5, 2), new Vector3(121, -5, 2))!.Value.Point.Y;
+    meshes.Set(dug.Id, [new(-10, -2, -10), new(10, -2, -10), new(10, -2, 10), new(-10, -2, 10)], [0, 2, 1, 0, 3, 2]);
+    world.Step();
+    var own = physics.CastRay(new Vector3(121, 5, 2), new Vector3(121, -5, 2))!.Value.Point.Y;
+    Check(MathF.Abs(named) < 0.01f && MathF.Abs(own + 2) < 0.01f && dug.Get<Collider3D>().Value.Mesh == ground, $"a collider is made from its entity's own mesh, and says what it said: {named}, {own}");
+    Check(meshes.Remove(dug.Id), "it is let go of when asked");
+    world.Step();
+    Check(MathF.Abs(physics.CastRay(new Vector3(121, 5, 2), new Vector3(121, -5, 2))!.Value.Point.Y) < 0.01f, "and the collider is as it says again");
+    meshes.Set(dug.Id, corners, []);
+    var held = meshes.Count;
+    dug.Despawn();
+    world.Step();
+    Check(meshes.Count == held - 1, "and with its entity");
 }
 
 // ---- Scenes and the scripting API ----------------------------------------------------------------

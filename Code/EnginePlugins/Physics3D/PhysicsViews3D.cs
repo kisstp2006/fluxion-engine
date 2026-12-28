@@ -70,7 +70,7 @@ public sealed class DrawPhysicsViews3D : GameSystem
             for (var row = 0; row < colliders.Length; row++)
             {
                 if (!_transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
-                DrawShape(pen, colliders[row], placed, ColourOf(entities[row]));
+                DrawShape(pen, entities[row], colliders[row], placed, ColourOf(entities[row]));
             }
         }
     }
@@ -89,7 +89,7 @@ public sealed class DrawPhysicsViews3D : GameSystem
         return Color.Green;
     }
 
-    private void DrawShape(Pen pen, in Collider3D collider, in Transform3D placed, Color colour)
+    private void DrawShape(Pen pen, EntityId entity, in Collider3D collider, in Transform3D placed, Color colour)
     {
         var scale = placed.Scale;
         var turn = placed.Rotation * collider.Rotation;
@@ -118,7 +118,7 @@ public sealed class DrawPhysicsViews3D : GameSystem
                 break;
             }
             default:
-                if (!_meshes.TryGet(collider.Mesh, out var mesh))
+                if (!_meshes.TryGet(entity, collider, out var mesh))
                 {
                     pen.Cross(centre, Reach, colour);
                     break;

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
-using Fluxion.Core.Assets;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
@@ -27,8 +26,8 @@ public sealed class CsgShapes3D : WorldModule
     {
         public Part[] Parts = [];
         public Handle<Mesh3D> Mesh;
-        /// <summary>What its collision mesh is kept under.</summary>
-        public readonly AssetId Collision = new(Uuid.Random());
+        /// <summary>What its mesh is called by, unlike any other's.</summary>
+        public readonly Uuid Name = Uuid.Random();
         /// <summary>The last look round the world that found it.</summary>
         public ulong SeenIn;
     }
@@ -65,7 +64,7 @@ public sealed class CsgShapes3D : WorldModule
             made.SeenIn = _look;
             _parts.Clear();
             Gather(top);
-            if (!IsAsMade(made)) Make(made);
+            if (!IsAsMade(made)) Make(top, made);
             Hand(top, made);
         }
         _tops.Clear();
@@ -104,7 +103,7 @@ public sealed class CsgShapes3D : WorldModule
         return true;
     }
 
-    private void Make(Made made)
+    private void Make(EntityId top, Made made)
     {
         made.Parts = [.. _parts];
         var materials = new List<Handle<Material>>();
@@ -115,9 +114,9 @@ public sealed class CsgShapes3D : WorldModule
         if (texels > 0 && solid.Indices.Length > 0) mesh = mesh.Unwrapped(texels);
 
         var old = made.Mesh;
-        made.Mesh = Resources.Add($"csg/{made.Collision}/{MadeCount}", mesh);
+        made.Mesh = Resources.Add($"csg/{made.Name}/{MadeCount}", mesh);
         Resources.Release(old);
-        _collisions.Set(made.Collision, solid.Positions, solid.Indices);
+        _collisions.Set(top, solid.Positions, solid.Indices);
         MadeCount++;
     }
 
@@ -168,14 +167,10 @@ public sealed class CsgShapes3D : WorldModule
         };
     }
 
-    /// <summary>Gives what is drawn and collided with beside <paramref name="top"/> its mesh.</summary>
+    /// <summary>Gives what is drawn beside <paramref name="top"/> its mesh.</summary>
     private void Hand(EntityId top, Made made)
     {
-        var entities = World.Entities;
-        if (entities.Has<MeshInstance3D>(top)) entities.Get<MeshInstance3D>(top).Mesh = made.Mesh;
-        if (!entities.Has<Collider3D>(top)) return;
-        ref var collider = ref entities.Get<Collider3D>(top);
-        if (collider.Shape is ColliderShape3D.Mesh or ColliderShape3D.Convex) collider.Mesh = made.Collision;
+        if (World.Entities.Has<MeshInstance3D>(top)) World.Entities.Get<MeshInstance3D>(top).Mesh = made.Mesh;
     }
 
     /// <summary>Lets go of the meshes of shapes that died or went under another.</summary>
@@ -187,7 +182,7 @@ public sealed class CsgShapes3D : WorldModule
         {
             _made.Remove(top, out var made);
             Resources.Release(made!.Mesh);
-            _collisions.Remove(made.Collision);
+            _collisions.Remove(top);
         }
         _gone.Clear();
     }
