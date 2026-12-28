@@ -176,11 +176,12 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     public IReadOnlyList<ProjectAsset> ListAssets(Type? kind = null) =>
         [.. Assets.List().Select(asset => new ProjectAsset(asset.Id, asset.Path, KindsOf(asset.Path))).Where(asset => kind is null || asset.Kinds.Contains(kind))];
 
-    /// <summary>The file at <paramref name="path"/> on its way in the background, asked for now or before; null for one
+    /// <summary>The file at <paramref name="path"/> on its way in the background, asked for now or before, so that what names it later waits for nothing: let go of
+    /// it (<see cref="LoadingFile.LetGo"/>) once what names it holds it. Null for one
     /// that is here already, and for one of which nothing says what it is read as: neither the component's field that can hold it, as a <see cref="Handle{T}"/> of
     /// what has a loader, nor <see cref="AddKind{T}"/> nor <see cref="AddSceneKind{T}"/>.</summary>
     /// <param name="component">The component that names it in a scene, by its name there.</param>
-    internal LoadingFile? LoadFile(string path, string component)
+    public LoadingFile? LoadFile(string path, string component)
     {
         var key = KeyOf(path);
         if (Scenes.SceneComponents.Find(component) is { } known)
@@ -478,13 +479,16 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     }
 
     /// <summary>A file on its way whose type only the resources know.</summary>
-    internal abstract class LoadingFile
+    public abstract class LoadingFile
     {
+        private protected LoadingFile() { }
+
+        /// <summary>Whether it is here, or cannot be had.</summary>
         public abstract bool Finished { get; }
         public abstract string Path { get; }
 
         /// <summary>Waits for it and makes it, reading it on this thread where no other has begun to.</summary>
-        public abstract void FinishNow();
+        internal abstract void FinishNow();
 
         /// <summary>Lets go of what was held of it since it was asked for; with <paramref name="onlyIfShared"/>, only where
         /// another holds it by now.</summary>
@@ -496,7 +500,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         public override bool Finished => owner.StateOf(handle) != ResourceState.Loading;
         public override string Path => owner.PathOf(handle) ?? "";
 
-        public override void FinishNow()
+        internal override void FinishNow()
         {
             var store = owner.StoreOf<T>();
             if (store.SlotOf(handle) is var slot and >= 0) owner.FinishNow(store, slot);

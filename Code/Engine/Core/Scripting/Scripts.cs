@@ -427,7 +427,7 @@ public sealed partial class Scripts : WorldModule
 
     /// <summary>The scripts' frame, before the game's: what waited comes back first.</summary>
     [RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
-    internal sealed class FrameScripts(Scripts scripts) : GameSystem
+    internal sealed class FrameScripts(Scripts scripts) : ScriptFrameSystem
     {
         protected override void Update() => scripts.RunUpdate();
     }

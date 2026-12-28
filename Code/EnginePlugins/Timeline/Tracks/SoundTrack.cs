@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Plugins.Audio;
+using Fluxion.Plugins.Timeline.Playing;
+
 namespace Fluxion.Plugins.Timeline.Tracks;
 
 /// <summary>Plays sounds where the role is, each by a player of its own that is there while the sound is: the role's own <c>AudioPlayer</c> is left
@@ -32,6 +35,14 @@ public sealed class SoundTrack : TimelineTrack
         json.Number("volume_db", block.VolumeDb);
         json.Flag("loop", block.Loop);
     });
+
+    protected internal override void ReadAhead(TimelineAssets assets)
+    {
+        if (!assets.Application.Plugins.TryGetService<Sounds>(out var sounds)) return;
+        foreach (var block in Blocks) assets.Later(() => SoundPlaying.Load(sounds, block.Sound, out _));
+    }
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => SoundPlaying.Of(this, binder);
 }
 
 /// <summary>A sound that a <see cref="SoundTrack"/> plays. Its speed is its pitch too.</summary>

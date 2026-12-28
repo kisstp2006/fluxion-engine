@@ -45,6 +45,9 @@ public sealed class Timeline
     /// <summary>In the file's order: of two that move one thing, the later has the last word.</summary>
     public List<TimelineTrack> Tracks { get; } = [];
 
+    /// <summary>What it is called in what is said of it: its file.</summary>
+    internal string Source { get; set; } = "a timeline";
+
     /// <summary>The role of that name, or null.</summary>
     public TimelineRole? RoleOf(string name) => Roles.Find(role => role.Name == name);
 

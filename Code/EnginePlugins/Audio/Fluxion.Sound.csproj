@@ -25,5 +25,6 @@
     <InternalsVisibleTo Include="Fluxion.Sound.Tests" />
     <InternalsVisibleTo Include="Fluxion.Subtitles" />
     <InternalsVisibleTo Include="Fluxion.Subtitles.Tests" />
+    <InternalsVisibleTo Include="Fluxion.Timeline.Tests" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Animation.Evaluation;
+using Fluxion.Animation.Players;
+using Fluxion.Animation.Skeletons;
+using Fluxion.Core.Application;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Plugins.Timeline.Playing;
+
+/// <summary>What a timeline and all those inside it share while one player or one tool plays them.</summary>
+internal sealed class TimelineStage
+{
+    private readonly Action<string>? _say;
+    private readonly SkeletonPoses _poses;
+    private readonly AnimationPlayers _players;
+    private readonly Dictionary<string, EntityId> _given = new(StringComparer.Ordinal);
+    private AnimationRig? _rig;
+    private ulong _structureSeen;
+    private int _posesSeen, _readSeen;
+
+    /// <param name="say">Tells of a problem while the game runs; null for a tool that shows a still world, and asks for the problems itself.</param>
+    public TimelineStage(GameApplication application, GameWorld world, EntityId player, Action<string>? say)
+    {
+        (Application, World, Player, _say) = (application, world, player, say);
+        Assets = new TimelineAssets(application, readsAtOnce: IsStill);
+        _poses = world.ModuleOrAdd<SkeletonPoses>();
+        _players = world.ModuleOrAdd<AnimationPlayers>();
+    }
+
+    public GameApplication Application { get; }
+    public GameWorld World { get; }
+    public EntityId Player { get; }
+    public bool IsStill => _say is null;
+    public TimelineAssets Assets { get; }
+
+    public AnimationRig Rig => _rig ??= _players.NewRig(Player);
+
+    /// <summary>Counts up when the scene, the skeletons or what is read of the files changed: what could not be bound before may be now.</summary>
+    public int Changes { get; private set; }
+
+    /// <summary>Counts up when a role was given to another.</summary>
+    public int Givings { get; private set; }
+
+    /// <summary>Looks at what changed since the last time: once a frame, before anything is bound.</summary>
+    public void Look()
+    {
+        if (_rig is { } rig && !rig.StillFits()) _rig = null;
+        if (_structureSeen == World.Entities.Structure && _posesSeen == _poses.Generation && _readSeen == Assets.Changes) return;
+        (_structureSeen, _posesSeen, _readSeen) = (World.Entities.Structure, _poses.Generation, Assets.Changes);
+        Changes++;
+    }
+
+    /// <summary>Tells what is wrong with a timeline, once all of its files were looked at.</summary>
+    public void Say(string problem, Timeline timeline)
+    {
+        if (Assets.AreRead) _say?.Invoke($"{timeline.Source}: {problem}");
+    }
+
+    /// <summary>Who is given a role in place of the one that the file names; none where nobody is.</summary>
+    public EntityId GivenTo(string role) => _given.GetValueOrDefault(role);
+
+    /// <summary>Gives the roles that a player's component says, and over them those of <paramref name="more"/>.</summary>
+    public void Give(in RolesGiven roles, IReadOnlyDictionary<string, EntityId>? more)
+    {
+        _given.Clear();
+        foreach (ref readonly var given in (ReadOnlySpan<RoleGiven>)roles)
+            if (given.Role.Number != 0 && !given.Entity.IsNone) _given[given.Role.ToString()] = given.Entity;
+        if (more is not null)
+            foreach (var (role, entity) in more) _given[role] = entity;
+        Givings++;
+        Changes++;
+    }
+}

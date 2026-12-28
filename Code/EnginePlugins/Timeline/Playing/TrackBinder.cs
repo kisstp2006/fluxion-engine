@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Animation.Evaluation;
+using Fluxion.Core.Application;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Plugins.Timeline.Playing;
+
+/// <summary>What a track is bound with: the world, who has its role, and the files that are read.</summary>
+public sealed class TrackBinder
+{
+    internal TrackBinder(TimelineBinding timeline) => Timeline = timeline;
+
+    internal TimelineBinding Timeline { get; }
+
+    /// <summary>Why the track moves nothing, as it said itself; null where it did not.</summary>
+    internal string? Why { get; set; }
+
+    public GameApplication Application => Timeline.Stage.Application;
+    public GameWorld World => Timeline.Stage.World;
+
+    /// <summary>What the timeline's files are asked for from.</summary>
+    public TimelineAssets Assets => Timeline.Stage.Assets;
+
+    /// <summary>The entity that plays the timeline; none where a tool shows one that nothing plays.</summary>
+    public EntityId Player => Timeline.Stage.Player;
+
+    /// <summary>Who has the track's role.</summary>
+    public EntityId Entity { get; internal set; }
+
+    /// <summary>Whether a tool shows a time of the timeline in a world that does not run: nothing is to be made then, no sound is to start, and
+    /// all that is changed must be given back to the byte.</summary>
+    public bool IsStill => Timeline.Stage.IsStill;
+
+    /// <summary>What finds a field, a bone, a morph or an expression by a track's words, and writes it. Another once a skeleton is another: what
+    /// is bound with it does not fit then (<see cref="TrackPlaying.StillFits"/>).</summary>
+    public AnimationRig Rig => Timeline.Stage.Rig;
+
+    /// <summary>Who has another role; none for one that nobody has.</summary>
+    public EntityId RoleOf(string name) => Timeline.RoleOf(name);
+
+    /// <summary>Says why the track moves nothing. It is tried again once the scene has changed.</summary>
+    /// <returns>Null, to be given back at once.</returns>
+    public TrackPlaying? Refuse(string why)
+    {
+        Why = why;
+        return null;
+    }
+}

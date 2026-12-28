@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
+using Fluxion.Plugins.Timeline.Playing;
 
 namespace Fluxion.Plugins.Timeline.Tracks;
 
@@ -87,6 +88,8 @@ public sealed class PropertyTrack(string field = "") : KeyedTrack
         json.Text("field", Field);
         base.Write(json);
     }
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => PropertyPlaying.Of(this, binder);
 }
 
 /// <summary>Moves a field of a C# script of the role: <c>Door</c>'s <c>speed</c>.</summary>
@@ -113,6 +116,8 @@ public sealed class ScriptTrack(string script = "", string field = "") : KeyedTr
         json.Text("field", Field);
         base.Write(json);
     }
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => null;
 }
 
 /// <summary>Switches the role on and off, with all that is under it: keys of <c>true</c> and <c>false</c>. What it was before the first of them it is
@@ -123,6 +128,8 @@ public sealed class SwitchTrack : KeyedTrack
     internal const string On = "true", Off = "false";
 
     public override string Kind => KindName;
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => SwitchPlaying.Of(this, binder);
 
     protected internal override void Read(TimelineObject json)
     {

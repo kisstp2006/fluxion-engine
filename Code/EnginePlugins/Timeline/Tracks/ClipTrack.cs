@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Animation.Clips;
+using Fluxion.Plugins.Timeline.Playing;
+
 namespace Fluxion.Plugins.Timeline.Tracks;
 
 /// <summary>Plays clips of animation libraries on the role and what is under it, over what its own player or animator does.</summary>
@@ -33,6 +36,13 @@ public sealed class ClipTrack : TimelineTrack
         json.Number("fade", block.Fade);
         json.Number("fade_out", block.FadeOut, block.Fade);
     });
+
+    protected internal override void ReadAhead(TimelineAssets assets)
+    {
+        foreach (var block in Blocks) assets.Of<AnimationLibrary>(block.Library);
+    }
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => ClipPlaying.Of(this, binder);
 }
 
 /// <summary>A clip that a <see cref="ClipTrack"/> plays.</summary>

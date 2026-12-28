@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
 using Fluxion.Plugins.Timeline;
+using Fluxion.Plugins.Timeline.Playing;
 using Fluxion.Plugins.Timeline.Tracks;
 using static Fluxion.Timelines.Tests.Checks;
 
@@ -167,6 +168,8 @@ internal static class FileTests
     /// <summary>A kind of track that a game adds.</summary>
     private sealed class ShakeTrack : TimelineTrack
     {
+        protected internal override TrackPlaying? Bind(TrackBinder binder) => null;
+
         public float Strength;
 
         public override string Kind => "shake";

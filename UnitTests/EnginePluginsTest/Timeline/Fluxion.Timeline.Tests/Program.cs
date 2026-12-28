@@ -6,6 +6,7 @@ using Fluxion.Timelines.Tests;
 (string Name, Action Run)[] groups =
 [
     ("file", FileTests.Run),
+    ("play", PlayTests.Run),
 ];
 foreach (var (name, run) in groups)
 {
