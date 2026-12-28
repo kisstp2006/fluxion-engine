@@ -19,6 +19,14 @@ internal sealed class InstanceSteps(byte[] step, InstanceSteps? next, bool isOfS
         return new(step, next, isOfScene: true);
     }
 
+    /// <summary>The UUID in the world of what a scene's file calls <paramref name="inFile"/>, for an instance of that file.</summary>
+    public static Uuid OneStep(Uuid instance, Uuid inFile)
+    {
+        Span<byte> step = stackalloc byte[UuidBytes];
+        inFile.WriteBytes(step);
+        return Uuid.FromName(instance, step);
+    }
+
     /// <summary>The part's UUID as it is seen where the instance has the UUID <paramref name="instance"/>.</summary>
     public Uuid From(Uuid instance)
     {

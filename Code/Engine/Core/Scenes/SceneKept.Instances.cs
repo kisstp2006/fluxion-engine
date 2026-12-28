@@ -28,17 +28,26 @@ public sealed partial class SceneKept
     private readonly Dictionary<EntityId, InstancePart> _insideInstances = [];
     /// <summary>The file that added a part to the instance of another that its own root is; what is not here is of the innermost one.</summary>
     private readonly Dictionary<(EntityId Instance, EntityId Part), InstanceFile> _addedBy = [];
+    /// <summary>Where a part of an instance stands in it, for the instances in a layer's own scene file: all that such a file made counts as the layer's.</summary>
+    private readonly Dictionary<EntityId, InstancePart> _insideLayerFiles = [];
+    /// <summary>The steps to a part by what the file at a path calls it, where the name says more than the one step to it: for a part of an instance inside the
+    /// file's, or of the file that it is a variant of. A name is made of the steps, so they are the same in every instance.</summary>
+    private readonly Dictionary<(string Path, Uuid InFile), InstanceSteps> _stepsTo = [];
+    /// <summary>The instances whose parts were noted in <see cref="_stepsTo"/>: once for each, until a layer brings more.</summary>
+    private readonly HashSet<EntityId> _named = [];
 
     /// <summary>Says that <paramref name="root"/> is an instance of <paramref name="file"/>, which made <paramref name="parts"/>: they come
     /// from that file, and are not written again. The file its root is an instance of, the <see cref="InstanceFile.Inner"/> one, was marked before.</summary>
     internal void MarkInstance(EntityId root, InstanceFile file, List<InstancePart> parts)
     {
         _instanceRoots[root] = file;
+        _named.Remove(root);
         // An instance inside another is marked first, so that its parts end as the outer one's.
         foreach (var (entity, steps) in parts)
         {
             if (entity == root) continue;
             if (file.Inner is not null && !(_insideInstances.TryGetValue(entity, out var before) && before.Entity == root)) _addedBy[(root, entity)] = file;
+            _insideLayerFiles.Remove(entity);
             _insideInstances[entity] = new(root, steps);
         }
     }
@@ -50,7 +59,11 @@ public sealed partial class SceneKept
     /// that has the layer.</summary>
     internal void MarkLayer(EntityId layer, List<EntityId> made)
     {
-        foreach (var entity in made) _insideInstances[entity] = new(layer, null);
+        foreach (var entity in made)
+        {
+            if (_insideInstances.TryGetValue(entity, out var place) && place.Steps is not null) _insideLayerFiles[entity] = place;
+            _insideInstances[entity] = new(layer, null);
+        }
     }
 
     /// <summary>Marks parts that a layer in the instance <paramref name="root"/> brought, their steps counted from that root: they are
@@ -58,8 +71,13 @@ public sealed partial class SceneKept
     internal void MarkLate(EntityId root, List<InstancePart> parts)
     {
         var isInside = TryPlaceOf(root, out var place);
+        var isInLayerFile = _insideLayerFiles.TryGetValue(root, out var there) || isInside && place.Steps is null;
+        _named.Clear();
         foreach (var (entity, steps) in parts)
+        {
             _insideInstances[entity] = isInside ? new(place.Entity, place.Steps?.Then(steps) ?? steps) : new(root, steps);
+            if (isInLayerFile) _insideLayerFiles[entity] = there.Steps is null ? new(root, steps) : new(there.Entity, there.Steps.Then(steps));
+        }
     }
 
     /// <summary>The scene an entity is an instance of, as the scene it is in names it, or null.</summary>
@@ -150,12 +168,94 @@ public sealed partial class SceneKept
         return file;
     }
 
+    /// <summary>The outermost instance that made an entity and its steps from there, also of one in a layer's own scene file.</summary>
+    private bool TryStandsIn(EntityId entity, out InstancePart place) => _insideLayerFiles.TryGetValue(entity, out place) || TryPlaceOf(entity, out place);
+
     /// <summary>The steps from an instance, which may be one inside another, to a part of it; null for what is not in it.</summary>
     private InstanceSteps? StepsIn(EntityId instance, EntityId part)
     {
-        if (!TryPlaceOf(part, out var place) || place.Steps is not { } steps) return null;
+        if (!TryStandsIn(part, out var place) || place.Steps is not { } steps) return null;
         if (place.Entity == instance) return steps;
-        return TryPlaceOf(instance, out var outer) && outer.Entity == place.Entity && outer.Steps is { } toInstance ? steps.Behind(toInstance) : null;
+        return TryStandsIn(instance, out var outer) && outer.Entity == place.Entity && outer.Steps is { } toInstance ? steps.Behind(toInstance) : null;
+    }
+
+    /// <summary>The entity that a scene's file calls <paramref name="inFile"/>, found from one that the file is of: how a file beside a prefab, as a movement
+    /// made for it, names the prefab's things and means those of each instance. The instances that <paramref name="near"/> is, was made in or hangs in are asked, also those inside
+    /// others and with the names of a file that theirs is a variant of; then the world. None for what is not there, or not yet, as a layer may bring it later: keep what is
+    /// found, and ask again once it is gone.</summary>
+    /// <param name="near">One of the same instance, as the root of it; none where there is only the world to ask.</param>
+    /// <param name="inFile">The UUID as it is seen when the file is opened by itself.</param>
+    public EntityId FindAsFileCalls(EntityId near, Uuid inFile)
+    {
+        if (inFile.IsNil) return default;
+        var found = default(EntityId);
+        foreach (var instance in InstancesAround(near))
+            if (!(found = FindInInstance(instance, inFile)).IsNone) break;
+        if (found.IsNone) found = World.Tree.FindUuid(inFile);
+        return IsStillMade(found, near) ? default : found;
+    }
+
+    private EntityId FindInInstance(EntityId instance, Uuid inFile)
+    {
+        for (var file = FileOf(instance); file is not null; file = file.Inner)
+            if (file.Root == inFile) return instance;
+        var uuid = World.Tree.UuidOrNew(instance);
+        var found = World.Tree.FindUuid(InstanceSteps.OneStep(uuid, inFile));
+        if (found.IsNone) found = FindByNames();
+        if (found.IsNone && _named.Add(instance))
+        {
+            LearnNames(instance);
+            found = FindByNames();
+        }
+        return found;
+
+        EntityId FindByNames()
+        {
+            for (var file = FileOf(instance); file is not null; file = file.Inner)
+                if (_stepsTo.TryGetValue((file.Path, inFile), out var steps)) return World.Tree.FindUuid(steps.From(uuid));
+            return default;
+        }
+    }
+
+    /// <summary>Whether something is still being made, by a scene or a layer on its way: then it is there only for what is made with it.</summary>
+    private bool IsStillMade(EntityId entity, EntityId near)
+    {
+        if (World.Tree.IsHidden(entity)) return !World.Tree.IsHidden(near);
+        if (!World.TryGetModule<SceneLayers>(out var layers)) return false;
+        for (var above = World.Tree.ParentOf(entity); !above.IsNone; above = World.Tree.ParentOf(above))
+            if (layers.IsHiding(above)) return !World.Tree.IsDescendantOf(near, above);
+        return false;
+    }
+
+    /// <summary>The instances that an entity is the root of, hangs in, or was made in wherever it hangs now.</summary>
+    private List<EntityId> InstancesAround(EntityId entity)
+    {
+        var around = new List<EntityId>();
+        for (var at = entity; !at.IsNone; at = World.Tree.ParentOf(at)) Add(at);
+        if (!TryStandsIn(entity, out var place)) return around;
+        Add(place.Entity);
+        // Each step but the last leads to an instance inside the one before.
+        var uuid = World.Tree.UuidOrNew(place.Entity);
+        for (var steps = place.Steps; steps is not null; steps = steps.Rest) Add(World.Tree.FindUuid(uuid = steps.First.From(uuid)));
+        return around;
+
+        void Add(EntityId at)
+        {
+            if (!at.IsNone && _instanceRoots.ContainsKey(at) && !around.Contains(at)) around.Add(at);
+        }
+    }
+
+    /// <summary>Notes the steps to each part of an instance by what the instance's files call it.</summary>
+    private void LearnNames(EntityId instance)
+    {
+        var outermost = TryStandsIn(instance, out var place) && place.Steps is not null ? place.Entity : instance;
+        foreach (var places in (ReadOnlySpan<Dictionary<EntityId, InstancePart>>)[_insideInstances, _insideLayerFiles])
+            foreach (var (part, at) in places)
+            {
+                if (at.Entity != outermost || StepsIn(instance, part) is not { } steps) continue;
+                for (var file = FileOf(instance); file is not null; file = file.Inner)
+                    if (UuidInFileOf(instance, part, file) is { } name && !(steps.IsLast && steps.InFile == name)) _stepsTo[(file.Path, name)] = steps;
+            }
     }
 
     /// <summary>The names from an instance to a part of it as they stand beside its UUID in a scene, for people: <c>Arm/Lamp#2</c>.</summary>
@@ -200,6 +300,7 @@ public sealed partial class SceneKept
         foreach (var part in inner)
             if (_insideInstances[part].Steps is { } steps && own.TryGetValue(steps.First.From(instanceUuid), out var holder)) _insideInstances[part] = new(holder, steps.Rest);
             else _insideInstances.Remove(part);
+        _named.Clear();
         foreach (var changed in own.Values.Append(instance))
         {
             // They are of parts that are not there, by names that nothing has here.
@@ -273,6 +374,8 @@ public sealed partial class SceneKept
     {
         foreach (var dead in _instanceRoots.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _instanceRoots.Remove(dead);
         foreach (var dead in _insideInstances.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _insideInstances.Remove(dead);
+        foreach (var dead in _insideLayerFiles.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _insideLayerFiles.Remove(dead);
+        _named.RemoveWhere(entity => !entities.IsAlive(entity));
         foreach (var dead in _addedBy.Keys.Where(held => !entities.IsAlive(held.Part)).ToList()) _addedBy.Remove(dead);
     }
 }
