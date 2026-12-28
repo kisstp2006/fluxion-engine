@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Commands;
 using System.Numerics;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Configuration;
@@ -137,16 +138,9 @@ public class GameApplication : IDisposable
         }
         catch (Exception failure)
         {
-            Stopped(failure);
-            Plugins.Dispose();
-            Resources.Dispose();
-            _diagnostics?.Dispose();
-            Graphics?.Dispose();
-            Window?.Destroy();
-            Context?.Dispose();
-            Files.Dispose();
-            _pacer.Dispose();
-            StopLogging();
+            var failed = ExceptionDispatchInfo.Capture(failure);
+            DoAll(ref failed, () => Stopped(failure));
+            LetGo(ref failed, savesSettings: false);
             throw;
         }
         Opened?.Invoke(this);
@@ -171,7 +165,7 @@ public class GameApplication : IDisposable
     private const string UntitledGame = "fluxion";
 
     /// <summary>The project of a folder. One that cannot be read counts as none until there is a window to say so in.</summary>
-    private static ProjectFile ReadProject(string root, out System.Runtime.ExceptionServices.ExceptionDispatchInfo? unreadable)
+    private static ProjectFile ReadProject(string root, out ExceptionDispatchInfo? unreadable)
     {
         unreadable = null;
         try
@@ -180,7 +174,7 @@ public class GameApplication : IDisposable
         }
         catch (Exception failure) when (failure is FormatException or IOException or UnauthorizedAccessException)
         {
-            unreadable = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure);
+            unreadable = ExceptionDispatchInfo.Capture(failure);
             return ProjectFile.Empty;
         }
     }
@@ -953,40 +947,42 @@ public class GameApplication : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        try
-        {
-            FrameParts.End();
-            _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none", MemoryNow());
-            SetState(null);
-        }
-        finally
-        {
-            _disposed = true;
-            // What draws goes before what it draws with: the plugins' services and the resources, then the GPU, then the window.
+        ExceptionDispatchInfo? failed = null;
+        DoAll(ref failed, FrameParts.End,
+            () => _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none", MemoryNow()),
+            () => SetState(null));
+        _disposed = true;
+        LetGo(ref failed, savesSettings: !IsGuest);
+        GC.SuppressFinalize(this);
+        failed?.Throw();
+    }
+
+    /// <summary>Lets go of all it holds. What draws goes before what it draws with: the plugins' services and the resources, then the GPU, then the
+    /// window. The log goes last, for what the others say.</summary>
+    private void LetGo(ref ExceptionDispatchInfo? failed, bool savesSettings) => DoAll(ref failed,
+        Plugins.Dispose, Resources.Dispose, () => _diagnostics?.Dispose(), () => Graphics?.Dispose(), _pacer.Dispose, () => Window?.Destroy(), () => Context?.Dispose(),
+        () => { if (savesSettings) SaveSettings(); }, Files.Dispose, StopLogging);
+
+    /// <summary>Writes the settings and the player's inputs, each where the run changed it.</summary>
+    private void SaveSettings()
+    {
+        if (CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
+        if (Input.Actions.Player.Write() != _bindingsAsLoaded) Input.Actions.Player.SaveTo(Files);
+    }
+
+    /// <summary>Does each of the <paramref name="steps"/>, whatever goes wrong in one before it.</summary>
+    /// <param name="failed">What went wrong first, for the caller to throw. The log says what does after it.</param>
+    private static void DoAll(ref ExceptionDispatchInfo? failed, params ReadOnlySpan<Action> steps)
+    {
+        foreach (var step in steps)
             try
             {
-                Plugins.Dispose();
-                Resources.Dispose();
-                _diagnostics?.Dispose();
-                Graphics?.Dispose();
+                step();
             }
-            finally
+            catch (Exception failure)
             {
-                StopLogging();
-                _pacer.Dispose();
-                Window?.Destroy();
-                Context.Dispose();
-                try
-                {
-                    if (!IsGuest && CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
-                    if (!IsGuest && Input.Actions.Player.Write() != _bindingsAsLoaded) Input.Actions.Player.SaveTo(Files);
-                }
-                finally
-                {
-                    Files.Dispose();
-                }
+                if (failed is null) failed = ExceptionDispatchInfo.Capture(failure);
+                else Log.Error($"As the game ended: {failure}");
             }
-            GC.SuppressFinalize(this);
-        }
     }
 }

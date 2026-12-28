@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Application;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Project;
 using Fluxion.Core.Threading;
 using Fluxion.Core.World;
@@ -25,6 +26,8 @@ public sealed class PluginManager : IDisposable
     private readonly List<GameService> _services = [];
     /// <summary>Where each plugin's services start in <see cref="_services"/>.</summary>
     private readonly List<int> _firstService = [];
+    /// <summary>How many of <see cref="_services"/> have finished their start: they start in the order they stand there.</summary>
+    private int _servicesStarted;
     private readonly Dictionary<Type, GameService> _serviceByType = [];
     private readonly Dictionary<Type, object> _settingsByType = [];
     private GameService[] _updated = [];
@@ -52,8 +55,7 @@ public sealed class PluginManager : IDisposable
             var plugin = descriptor.Create();
             _started.Add(descriptor);
             _plugins.Add(plugin);
-            var first = _services.Count;
-            _firstService.Add(first);
+            _firstService.Add(_services.Count);
             foreach (var service in descriptor.Services)
             {
                 var made = service.Create(context);
@@ -62,7 +64,7 @@ public sealed class PluginManager : IDisposable
                 WorkInTurns.MayPause();
             }
             plugin.Start(context);
-            for (var at = first; at < _services.Count; at++) _services[at].RunStart();
+            for (; _servicesStarted < _services.Count; _servicesStarted++) _services[_servicesStarted].RunStart();
             WorkInTurns.MayPause();
         }
         _updated = [.. _services];
@@ -222,7 +224,8 @@ public sealed class PluginManager : IDisposable
         }
     }
 
-    /// <summary>Each plugin's services stopped and then the plugin, the other way round from how they started.</summary>
+    /// <summary>Each plugin's services stopped and then the plugin, the other way round from how they started. What goes wrong with one is said in
+    /// the log, and the rest stop all the same. A service that never got through its start is only let go of.</summary>
     public void Dispose()
     {
         if (!_running) return;
@@ -230,19 +233,35 @@ public sealed class PluginManager : IDisposable
         _updated = [];
         for (var plugin = _plugins.Count - 1; plugin >= 0; plugin--)
         {
+            var name = _started[plugin].Name;
             var end = plugin + 1 < _firstService.Count ? _firstService[plugin + 1] : _services.Count;
             for (var at = end - 1; at >= _firstService[plugin]; at--)
             {
-                _services[at].RunStop();
-                _services[at].Dispose();
+                var service = _services[at];
+                if (at < _servicesStarted) Try(name, service, "stopped", service.RunStop);
+                Try(name, service, "let go of", service.Dispose);
             }
-            _plugins[plugin].Stop();
+            Try(name, _plugins[plugin], "stopped", _plugins[plugin].Stop);
         }
+        _servicesStarted = 0;
         _firstService.Clear();
         _services.Clear();
         _serviceByType.Clear();
         _plugins.Clear();
         _started.Clear();
         _settingsByType.Clear();
+    }
+
+    /// <summary>Does one step of the end; what goes wrong is said in the log with the plugin's name.</summary>
+    private static void Try(string plugin, object part, string step, Action act)
+    {
+        try
+        {
+            act();
+        }
+        catch (Exception failure)
+        {
+            Log.Error($"The plugin {plugin}: {part.GetType().Name} could not be {step}: {failure}");
+        }
     }
 }
