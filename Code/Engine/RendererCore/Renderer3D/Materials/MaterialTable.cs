@@ -115,7 +115,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>Whether the table can grow no more: a picture without a place in it has the one past its end.</summary>
     private bool _tableIsWhole;
     /// <summary>Tables outgrown, let go once no frame in flight reads them.</summary>
-    private readonly List<(Bindless Table, long Frame)> _outgrown = [];
+    private readonly LeavingThings<Bindless> _outgrown;
     private static int _made;
     /// <summary>Tells the names this table gives resources from another renderer's.</summary>
     internal readonly int Number = Interlocked.Increment(ref _made);
@@ -135,10 +135,8 @@ internal sealed class MaterialTable : IDisposable
     private readonly Dictionary<EntityId, Handle<Picture>> _viewPictures = [];
     /// <summary>Places a live picture moved out of or one let go had, and textures let go, given up once no frame in flight
     /// reads them.</summary>
-    private readonly List<(int Place, long Frame)> _leaving = [];
-    private readonly List<(Texture Texture, long Frame)> _dropping = [];
-    private const long LeavingFrames = 4;
-    private long _frame;
+    private readonly LeavingThings<int> _leaving;
+    private readonly LeavingThings<Texture> _dropping;
     private Texture _white;
     /// <summary>The material being written, whose pictures are told to the streaming; NotWriting otherwise.</summary>
     private int _writing = NotWriting;
@@ -147,6 +145,7 @@ internal sealed class MaterialTable : IDisposable
     {
         _device = device;
         _resources = resources;
+        (_outgrown, _leaving, _dropping) = (new LeavingThings<Bindless>(device, device.Destroy), new LeavingThings<int>(device, GivePlace), new LeavingThings<Texture>(device, device.Destroy));
         _pictureLayers = new PictureLayers3D(device, _layers, DefaultLayerSide, LayerFormat);
         Streaming = new PictureStreaming(device, this);
         using var halfMade = new HalfMade(this);
@@ -469,27 +468,9 @@ internal sealed class MaterialTable : IDisposable
     /// <param name="world">The world drawn, whose views they are.</param>
     public void PlaceLive(ViewPictures views, GameWorld world)
     {
-        _frame++;
-        for (var at = _outgrown.Count - 1; at >= 0; at--)
-        {
-            if (_frame - _outgrown[at].Frame < LeavingFrames) continue;
-            _device.Destroy(_outgrown[at].Table);
-            _outgrown.RemoveAt(at);
-        }
-        for (var at = _leaving.Count - 1; at >= 0; at--)
-        {
-            if (_frame - _leaving[at].Frame < LeavingFrames) continue;
-            GivePlace(_leaving[at].Place);
-            _leaving[at] = _leaving[^1];
-            _leaving.RemoveAt(_leaving.Count - 1);
-        }
-        for (var at = _dropping.Count - 1; at >= 0; at--)
-        {
-            if (_frame - _dropping[at].Frame < LeavingFrames) continue;
-            _device.Destroy(_dropping[at].Texture);
-            _dropping[at] = _dropping[^1];
-            _dropping.RemoveAt(_dropping.Count - 1);
-        }
+        _outgrown.NewFrame();
+        _leaving.NewFrame();
+        _dropping.NewFrame();
         if (!_bindless) return;
         var moved = false;
         foreach (var live in _live)
@@ -499,7 +480,7 @@ internal sealed class MaterialTable : IDisposable
             {
                 if (live.Copy.IsNone || live.Width != drawn.Width || live.Height != drawn.Height)
                 {
-                    if (!live.Copy.IsNone) _dropping.Add((live.Copy, _frame));
+                    if (!live.Copy.IsNone) _dropping.Add(live.Copy);
                     live.Copy = _device.CreateTexture(new TextureDesc
                     {
                         Width = drawn.Width, Height = drawn.Height, MipLevels = Rhi.Rhi.FullMips, Format = LayerFormat,
@@ -511,7 +492,7 @@ internal sealed class MaterialTable : IDisposable
             }
             else
             {
-                if (!live.Copy.IsNone) _dropping.Add((live.Copy, _frame));
+                if (!live.Copy.IsNone) _dropping.Add(live.Copy);
                 live.Copy = default;
                 if (_white.IsNone) _white = PictureStreaming.Texture(_device, Picture.Solid(255, 255, 255), 0);
                 wanted = _white;
@@ -604,7 +585,7 @@ internal sealed class MaterialTable : IDisposable
     private void Leave(Picture picture)
     {
         var place = picture.Places.In(this);
-        if (place < _tableSize) _leaving.Add((place, _frame));
+        if (place < _tableSize) _leaving.Add(place);
     }
 
     private int MostPlaces => (int)Math.Min(_device.Caps.Limits.MaxBindlessTextures, MostPictures);
@@ -624,14 +605,13 @@ internal sealed class MaterialTable : IDisposable
             try
             {
                 var larger = MakeTable(places);
-                _outgrown.Add((Table, _frame));
+                _outgrown.Add(Table);
                 (Table, _tableSize) = (larger, places);
             }
             catch (RhiException)
             {
                 _device.Wait(_device.SubmitTo(Queue.Graphics, new CommandList(capacity: 1)));
-                foreach (var (table, _) in _outgrown) _device.Destroy(table);
-                _outgrown.Clear();
+                _outgrown.LetAllGo();
                 _device.Destroy(Table);
                 try
                 {
@@ -936,7 +916,7 @@ internal sealed class MaterialTable : IDisposable
                 continue;
             }
             var texture = _pictureTextures.Remove(picture, out var whole) ? whole : Streaming.Remove(picture);
-            _dropping.Add((texture, _frame));
+            _dropping.Add(texture);
             Leave(picture);
             if (place < _pictures.Count) _pictures[place] = _pictures[0];
             picture.Places.Forget(this);
@@ -1316,7 +1296,7 @@ internal sealed class MaterialTable : IDisposable
         }
         foreach (var material in _materials) material.Places.Forget(this);
         foreach (var view in _viewPictures.Values) _resources.Release(view);
-        foreach (var (table, _) in _outgrown) _device.Destroy(table);
+        _outgrown.LetAllGo();
         foreach (var texture in _pictureTextures.Values) _device.Destroy(texture);
         foreach (var (picture, readied) in _readied)
         {
@@ -1327,7 +1307,7 @@ internal sealed class MaterialTable : IDisposable
         if (!_white.IsNone) _device.Destroy(_white);
         foreach (var live in _live)
             if (!live.Copy.IsNone) _device.Destroy(live.Copy);
-        foreach (var (texture, _) in _dropping) _device.Destroy(texture);
+        _dropping.LetAllGo();
         if (_bindless) _device.Destroy(Table);
         _device.Destroy(MaterialTexture);
         foreach (var sampler in _samplers) _device.Destroy(sampler);

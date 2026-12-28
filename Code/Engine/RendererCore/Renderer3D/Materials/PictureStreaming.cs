@@ -23,8 +23,6 @@ internal sealed class PictureStreaming : IDisposable
     private const int TailSide = 64;
     /// <summary>Levels finer than the texels a pixel say, for the sampler's anisotropy.</summary>
     private const int FinerBy = 1;
-    /// <summary>Frames until no frame in flight reads a texture or a place let go.</summary>
-    private const long RetireFrames = 4;
     /// <summary>Frames a picture keeps levels no meshlet seen has needed since, while there is room.</summary>
     private const long ForgetFrames = 60;
     private const long DefaultFrameBytes = 8 << 20;
@@ -49,7 +47,7 @@ internal sealed class PictureStreaming : IDisposable
     private readonly List<Streamed> _streamed = [];
     private readonly Dictionary<Picture, Streamed> _byPicture = new(ReferenceEqualityComparer.Instance);
     private readonly List<List<Streamed>?> _ofMaterial = [];
-    private readonly List<(Texture Texture, int Place, long Frame)> _retiring = [];
+    private readonly LeavingThings<(Texture Texture, int Place)> _retiring;
     private readonly uint[] _rates = new uint[Counter.MaterialRates];
     private Readback _readback;
     private bool _reading;
@@ -59,7 +57,15 @@ internal sealed class PictureStreaming : IDisposable
     private Streamed[] _finer = [], _coarser = [];
     private long[] _finerKeys = [], _coarserKeys = [];
 
-    public PictureStreaming(Device device, MaterialTable table) => (_device, _table) = (device, table);
+    public PictureStreaming(Device device, MaterialTable table)
+    {
+        (_device, _table) = (device, table);
+        _retiring = new LeavingThings<(Texture Texture, int Place)>(device, old =>
+        {
+            device.Destroy(old.Texture);
+            table.GivePlace(old.Place);
+        });
+    }
 
     /// <summary>Bytes of the GPU the pictures' levels may take; nought keeps every level of every picture.</summary>
     public long Budget { get; set; }
@@ -167,15 +173,7 @@ internal sealed class PictureStreaming : IDisposable
     public void Update()
     {
         _frame++;
-        for (var at = _retiring.Count - 1; at >= 0; at--)
-        {
-            var (texture, place, frame) = _retiring[at];
-            if (_frame - frame < RetireFrames) continue;
-            _device.Destroy(texture);
-            _table.GivePlace(place);
-            _retiring[at] = _retiring[^1];
-            _retiring.RemoveAt(_retiring.Count - 1);
-        }
+        _retiring.NewFrame();
         if (_streamed.Count == 0)
         {
             Stats = new PictureStreaming3D(0, Budget, 0, 0, 0, 0, 0);
@@ -225,7 +223,7 @@ internal sealed class PictureStreaming : IDisposable
             _device.Destroy(texture);
             return false;
         }
-        _retiring.Add((streamed.Texture, picture.Places.In(_table), _frame));
+        _retiring.Add((streamed.Texture, picture.Places.In(_table)));
         picture.Places.Put(_table, place);
         var isFiner = first < streamed.First;
         (streamed.Texture, streamed.First) = (texture, first);
@@ -264,6 +262,6 @@ internal sealed class PictureStreaming : IDisposable
     {
         if (_reading) _device.Drop(_readback);
         foreach (var streamed in _streamed) _device.Destroy(streamed.Texture);
-        foreach (var (texture, _, _) in _retiring) _device.Destroy(texture);
+        _retiring.LetAllGo();
     }
 }

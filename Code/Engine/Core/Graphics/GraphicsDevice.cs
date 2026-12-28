@@ -232,7 +232,10 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>What <see cref="ForWindow(Device, nint, uint, uint, bool)"/> draws with. It takes a second, and any thread may do it while that of
     /// the window does something else.</summary>
     public static Device OpenDevice(RhiBackend backend = RhiBackend.Auto, Adapter adapter = Adapter.HighPerformance, ulong card = 0) =>
-        Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, AdapterLuid = card, ShaderCache = ShaderCache.Hooks, Debug = IsWatched });
+        Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, AdapterLuid = card, ShaderCache = ShaderCache.Hooks, Debug = IsWatched }, SaysSlowCard);
+
+    /// <summary>A graphics card that does not answer for long, or stopped, is said in the log at once: the program itself may hear of it only later, or never.</summary>
+    private static void SaysSlowCard(string said) => Log.Warning($"the graphics card: {said}");
 
     /// <summary>With <c>FLUXION_WATCH_GPU=1</c> in its surroundings a program's device is watched: the API's own checks are on where they are installed, and
     /// should the card stop, the error says what it was drawing and whose memory it reached for. All drawing is slower for it.</summary>
@@ -270,7 +273,7 @@ public sealed class GraphicsDevice : IDisposable
         Device? device = null;
         try
         {
-            device = Device.Open(new DeviceDesc { Backend = backend, GlHooks = context.Pointer, ShaderCache = ShaderCache.Hooks });
+            device = Device.Open(new DeviceDesc { Backend = backend, GlHooks = context.Pointer, ShaderCache = ShaderCache.Hooks }, SaysSlowCard);
             var graphics = new GraphicsDevice(device, width, height, context);
             if (capture) graphics.MakeOffscreen();
             else
@@ -295,7 +298,7 @@ public sealed class GraphicsDevice : IDisposable
                                            Adapter adapter = Adapter.HighPerformance)
     {
         if (GlContext.IsGlBackend(backend)) return OpenGl(GlContext.Hidden(backend, width, height), backend, width, height, capture: true);
-        return ForWindow(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks, Debug = IsWatched }), 0, width, height, capture: true);
+        return ForWindow(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks, Debug = IsWatched }, SaysSlowCard), 0, width, height, capture: true);
     }
 
     /// <summary>One that draws with the GPU of <paramref name="host"/> beside it, with layers and pictures of its own and without

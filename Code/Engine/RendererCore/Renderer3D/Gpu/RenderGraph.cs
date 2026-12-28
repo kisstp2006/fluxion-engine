@@ -419,6 +419,8 @@ public sealed class RenderGraph
                 _profiled[_profiledTo] = string.Empty;
                 list.Timestamp((uint)_profiledTo++);
             }
+            // Should the card stop, the error says by this name what it was at.
+            list.Name(pass.Name);
             PlaceBarriers(list, pass);
             WorkInTurns.MayPause();
             if (pass.Between is { } work)
