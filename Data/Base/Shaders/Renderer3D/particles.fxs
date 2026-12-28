@@ -238,7 +238,7 @@ void particle_step(float dt) {
 // The particle worked on moved on by seconds, in steps no longer than particle_longest_step.
 void particle_move(float seconds) {
     if (seconds > 0.0 && particle_alive()) {
-        uint steps = uint(min(ceil(seconds / particle_longest_step), float(particle_most_steps)));
+        uint steps = loop_end(ceil(seconds / particle_longest_step), particle_most_steps);
         float dt = seconds / max(float(steps), 1.0);
         [[dont_unroll]] for (uint taken = 0u; taken < steps && particle_alive(); taken = taken + 1u) {
             particle_step(dt);

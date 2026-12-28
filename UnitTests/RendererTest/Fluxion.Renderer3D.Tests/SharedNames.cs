@@ -10,6 +10,8 @@ using Fluxion.ShaderCompiler;
 /// one side alone is found here, and so is a shader that no longer compiles.</summary>
 static partial class SharedNames
 {
+    private const int CubeSides = 6;
+
     public static void Run(Action<bool, string> check)
     {
         Same(check, "look.fxs", "material_texel_", NumbersOf(typeof(MaterialTexel)));
@@ -22,6 +24,22 @@ static partial class SharedNames
             check(flags.TryGetValue(name, out var flag) && flag == number, $"look.fxs's material flag {name} is {number}, the renderer's {flag}");
         check(ShaderNumbers("look.fxs", "materials_per_")["row"] == MaterialTable.MaterialsPerRow, "the shaders find a material's row as the renderer writes it");
         check(ShaderNumbers("picture-code.fxs", "samplers_per_")["picture"] == MaterialTable.SamplerKinds, "the shaders read a picture's sampler as the renderer writes it");
+        // The most of what a loop goes through: a shader with fewer would leave out the rest.
+        Most("numbers.fxs", "steps", QualityPreset3D.MostSteps);
+        Most("gi-screen-light.fxs", "slices", QualityPreset3D.MostSlices);
+        Most("cloud-body.fxs", "cloud_light_steps", SkyRenderer3D.MostCloudLightSteps);
+        Most("path-trace-body.fxs", "bounces", PathTracing3D.MostBounces);
+        Most("env-filter.fxs", "block_side", (int)ProbeRenderer3D.MostSide);
+        Most("fog-integrate.fxs", "slices", (int)FogRenderer3D.Slices, "fog_most_");
+        Most("gi-block.fxs", "cascades", ProbeGi3D.Cascades, "gi_most_");
+        Most("shadow-views.fxs", "light_views", Math.Max(CubeSides, ShadowPlanner.MostSunCascades));
+        Most("lights.fxs", "in_bins", Math.Max(LightList.MostBinned, DecalList3D.MostVisible));
+
+        void Most(string file, string what, int renderer, string prefix = "most_")
+        {
+            var shader = ShaderNumbers(file, prefix)[Plain(what)];
+            check(shader == renderer, $"{file} goes through {shader} {what} at the most, the renderer has {renderer}");
+        }
     }
 
     /// <summary>Every shader the renderer embeds that a pass is made of, compiled.</summary>

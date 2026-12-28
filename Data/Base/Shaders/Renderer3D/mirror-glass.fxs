@@ -12,7 +12,7 @@ texture2d mirrored : 0;
 varying vec2 on_glass;
 
 // The most samples across and down a pixel that takes more than one of the picture's is averaged from, each two of the picture's wide.
-const float most_samples = 4.0;
+const uint most_samples = 4u;
 
 vertex {
     on_glass = glass_corner(uint(vertex_index));
@@ -22,11 +22,13 @@ vertex {
 fragment {
     vec2 place = (glass_seen.zw - on_glass) / (glass_seen.zw - glass_seen.xy);
     vec2 pixel = abs(ddx(place)) + abs(ddy(place));
-    vec2 samples = clamp(ceil(pixel * vec2(texture_size(mirrored, 0)) * 0.5), vec2(1.0), vec2(most_samples));
+    vec2 samples = clamp(ceil(pixel * vec2(texture_size(mirrored, 0)) * 0.5), vec2(1.0), vec2(float(most_samples)));
     vec3 light = vec3(0.0);
-    for (float down = 0.0; down < samples.y; down = down + 1.0) {
-        for (float across = 0.0; across < samples.x; across = across + 1.0) {
-            light = light + sample_level(mirrored, place + ((vec2(across, down) + vec2(0.5)) / samples - vec2(0.5)) * pixel, 0.0).rgb;
+    uint rows = loop_end(samples.y, most_samples);
+    uint columns = loop_end(samples.x, most_samples);
+    for (uint down = 0u; down < rows; down = down + 1u) {
+        for (uint across = 0u; across < columns; across = across + 1u) {
+            light = light + sample_level(mirrored, place + ((vec2(float(across), float(down)) + vec2(0.5)) / samples - vec2(0.5)) * pixel, 0.0).rgb;
         }
     }
     target = vec4(light / (samples.x * samples.y) * glass_tint.rgb, 1.0);

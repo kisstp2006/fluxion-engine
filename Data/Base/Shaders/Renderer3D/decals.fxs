@@ -272,7 +272,7 @@ void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint 
         range.zw = vec2(max(range.z, held.x), min(range.w, held.y));
         if (range.z <= range.w) {
             uint first = uint(range.z + 0.5);
-            uint last = uint(range.w + 0.5);
+            uint last = loop_end(range.w + 0.5, most_in_bins);
             vec4 keys = vec4(-1.0);
             vec4 slots = vec4(0.0);
             for (uint word_at = first / bit_lanes; word_at <= last / bit_lanes; word_at = word_at + 1u) {

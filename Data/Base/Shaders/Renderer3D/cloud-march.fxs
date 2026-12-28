@@ -45,6 +45,9 @@ const float inner_stride = 0.4;
 const float strides_until_out = 4.0;
 // For how many strides inside a cloud the light that reaches it is worked out once.
 const float strides_per_light = 3.0;
+// Of short strides a way through clouds needs so many times as many as a clear way does of long ones; and the most it takes of either.
+const float strides_per_step = 1.6;
+const uint most_strides = 2u * most_steps;
 // How far away the wisps at a cloud's edges are seen, in metres: farther they are smaller than a stride.
 const float wisps_seen = 10000.0;
 
@@ -108,11 +111,10 @@ vec4 clouds_along(vec3 dir, vec2 uv, float noise) {
         float opacity_sum = 0.0;
         float strides_out = strides_until_out;
         float t = inside.x + long_stride * noise;
-        // Of short strides a way through clouds needs more than a clear way does of long ones.
-        float most = sky_cloud_march.x * 1.6;
+        uint most = loop_end(ceil(sky_cloud_march.x * strides_per_step), most_strides);
         float strides_lit = 0.0;
         vec3 bodies = vec3(0.0);
-        [[dont_unroll]] for (float step_number = 0.0; step_number < most && seen > least_seen && t < inside.y; step_number = step_number + 1.0) {
+        [[dont_unroll]] for (uint stride_number = 0u; stride_number < most && seen > least_seen && t < inside.y; stride_number = stride_number + 1u) {
             vec3 pos = eye + dir * t;
             float cover = cloud_cover(pos.xz);
             bool was_out = strides_out >= strides_until_out;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Numbers many shaders share.
+// Numbers many shaders share, and where a loop ends that a buffer's number asks for.
 const float two_pi = 6.2831853;
 
 // The least taken for something rather than nothing, so that nothing is divided by nought: of a length, a cosine or a
@@ -18,3 +18,13 @@ const float beyond_all = 1000000.0;
 const uint word_full = 4294967295u;
 const uint half_word_full = 65535u;
 const float half_word_steps = 65535.0;
+
+// The most steps a loop takes, however many are asked for: what the quality's numbers are kept to (QualityPreset3D).
+const uint most_steps = 512u;
+
+// Where a loop ends that a buffer's float asks for so many steps, or fewer: at a whole number, `most` at the most. Whatever the float is,
+// infinity or no number at all, the loop ends: counted in floats it would not, and the card would never be done.
+uint loop_end(float asked, uint most) {
+    uint whole = uint(max(asked, 0.0));
+    return whole < most ? whole : most;
+}

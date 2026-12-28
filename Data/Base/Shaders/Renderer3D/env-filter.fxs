@@ -14,6 +14,8 @@ const float filter_pi = 3.14159265;
 const float last_mip = 4.0;
 // How much wider than a sample's own width a source texel is let be, in levels.
 const float filter_blur_bias = 1.0;
+// The widest a block is (ProbeRenderer3D), which none of its levels is wider than.
+const uint most_block_side = 256u;
 
 float radical_inverse(uint bits) {
     bits = (bits << 16u) | (bits >> 16u);
@@ -57,9 +59,10 @@ vec3 prefiltered(vec3 n, float roughness) {
     float texel_angle = 4.0 * filter_pi / (base_side * base_side);
     vec3 total = vec3(0.0);
     float weight = 0.0;
-    [[dont_unroll]] for (float sample_number = 0.0; sample_number < env_job.w; sample_number = sample_number + 1.0) {
-        float turn = 2.0 * filter_pi * (sample_number + 0.5) / env_job.w;
-        float along = radical_inverse(uint(sample_number));
+    uint samples = loop_end(env_job.w, most_steps);
+    [[dont_unroll]] for (uint sample_number = 0u; sample_number < samples; sample_number = sample_number + 1u) {
+        float turn = 2.0 * filter_pi * (float(sample_number) + 0.5) / env_job.w;
+        float along = radical_inverse(sample_number);
         float cos_theta = sqrt((1.0 - along) / (1.0 + (alpha_squared - 1.0) * along));
         float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
         vec3 half_way = tangent * (sin_theta * cos(turn)) + bitangent * (sin_theta * sin(turn)) + n * cos_theta;
@@ -83,7 +86,7 @@ vec3 irradiance(vec3 n) {
     int block_side = int(env_job.z);
     level_of(block_side, 3);
     ivec2 corner = level_origin;
-    int side = level_side;
+    int side = int(loop_end(float(level_side), most_block_side));
     vec3 total = vec3(0.0);
     float weights = 0.0;
     [[dont_unroll]] for (int row = 0; row < side; row = row + 1) {

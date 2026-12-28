@@ -14,6 +14,8 @@ static class PastTheLimits
 {
     /// <summary>Frames for what is farther to give its place back and what is nearer to take it.</summary>
     private const int Settling = 4;
+    /// <summary>Frames for the lists' lengths to be read back twice, which is done now and then.</summary>
+    private const int FramesTillSaid = 24;
     private const float Far = 60;
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -24,6 +26,7 @@ static class PastTheLimits
         Probes(graphics, files, path, check);
         Geometry(graphics, files, path, check);
         ListRoom(graphics, files, path, check);
+        Runs(graphics, files, path, check);
     }
 
     /// <summary>The place of one of many far things, away from what the camera looks at.</summary>
@@ -174,5 +177,22 @@ static class PastTheLimits
         Console.WriteLine($"  {path}: {some} pixels of {expected:F0} with {FewClusters} meshlets at the most, {all} with as many as there are, of {stage.Renderer.ReadStats().Clusters}");
         check(Limit.Above(all, expected * 0.95f) && Limit.Below(some, all * 0.9), $"{path}: and many instances of one mesh are all drawn, their lists made longer ({all} pixels of {expected:F0})");
         graphics.Device.Destroy(target);
+    }
+
+    /// <summary>One draw takes so many groups at most, a run of meshlets each: it is asked for no more, and what is left out is said once.</summary>
+    private static void Runs(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Across = 24, Balls = Across * Across;
+        const uint Few = 100;
+        using var stage = new Stage(graphics, files, path);
+        stage.Scene.DebugView = DebugView3D.None;
+        stage.Renderer.MostListed = stage.Renderer.MostListed with { Items = Few };
+        var ball = stage.Mesh("ball", Mesh3D.Sphere(0.5f, 16, 8, stage.Colour("white", Vector4.One)));
+        for (var at = 0; at < Balls; at++) stage.Place(ball, new Vector3(at % Across - Across / 2 + 0.5f, at / Across - Across / 2 + 0.5f, 0));
+        stage.Camera.Get<Transform3D>().Value.Position = new Vector3(0, 0, Across);
+        var said = Log.WarningCount;
+        stage.Draw(FramesTillSaid);
+        check(stage.Renderer.MostItemGroups == Few && SaidOnce(said),
+              $"{path}: of {Balls} balls one draw asks for {stage.Renderer.MostItemGroups} groups where it may ask for {Few}, and that others are left out is said {Log.WarningCount - said} times");
     }
 }

@@ -4,6 +4,7 @@
 // followed at the speed toward bright or toward dark; at once when no time passed, as on the first frame metered.
 // Exposure set by hand passes through. It writes what the next frame is shaded with and keeps what this frame and the
 // one before were, for the temporal pass; and it empties the histogram and the local exposure grid for the next frame.
+#include "numbers.fxs"
 #include "lighting.fxs"
 
 buffer uint histogram : 0;
@@ -21,7 +22,7 @@ compute(256) {
     uint lane = local_index;
     counts[lane] = histogram[lane];
     histogram[lane] = 0u;
-    uint grid_words = uint(local_grid.w);
+    uint grid_words = loop_end(local_grid.w, buffer_length(local_counts));
     for (uint word = lane; word < grid_words; word = word + 256u) {
         local_counts[word] = 0u;
     }

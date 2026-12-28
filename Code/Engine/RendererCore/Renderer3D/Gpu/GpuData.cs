@@ -222,6 +222,8 @@ internal static class GpuConstants
     public const uint MeshletAway = 1u << 18, MeshletFinerAway = 1u << 19;
     public const int MeshletVertexLimit = 64, MeshletTriangleLimit = 124, MeshletLanes = 32;
     public const uint DispatchWidth = 1024;
+    /// <summary>The most groups one draw of mesh shaders may ask for, as Direct3D 12 and Vulkan have it.</summary>
+    public const uint MostMeshGroups = 1 << 22;
     public const uint FirstPhase = 0, SecondPhase = 1, SolidKind = 0, MaskedKind = 1;
     /// <summary>Which surfaces a shading draw takes: all, those whose materials have no extension, those OpenPBR draws with
     /// no more than its base, or the rest.</summary>

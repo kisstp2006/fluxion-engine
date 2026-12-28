@@ -24,6 +24,8 @@ image3d rgba16f fog_integrated : 0;
 const float fog_thin = 0.00001;
 const float fog_least_through = 0.000001;
 const int fog_runs = 8;
+// The most slices the cells have (FogRenderer3D).
+const uint fog_most_slices = 64u;
 
 // Each thread's run: its slices as integrated from the run's start, then the whole run's.
 shared vec4 fog_run_slices[512];
@@ -44,7 +46,7 @@ compute(8, 8) {
     ivec2 cell = ivec2(int(group_id.x) * 8 + int(local_id.x), int(group_id.y));
     int run = int(local_id.y);
     int lane = int(local_index);
-    int run_slices = int(fog_grid.z) / fog_runs;
+    int run_slices = int(loop_end(fog_grid.z, fog_most_slices)) / fog_runs;
     int first = run * run_slices;
     bool inside = cell.x < int(fog_grid.x) && cell.y < int(fog_grid.y);
     vec3 light = vec3(0.0);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
@@ -15,12 +16,16 @@ namespace Fluxion.Renderer3D;
 [Component(Name = "PathTracing3D", SnakeCaseFields = true)]
 public struct PathTracing3D
 {
+    /// <summary>The most <see cref="Bounces"/> there can be, so that no number keeps the graphics card at one path for ever. Between walls that are
+    /// nearly white some of the light would go farther, and is left out.</summary>
+    public const int MostBounces = 64;
+
     public PathTracing3D() { }
 
     /// <summary>The paths followed from each pixel before the picture is done: four times as many halve its noise.</summary>
     public int Samples = 256;
     /// <summary>How many surfaces light may go by on its way from the one that is seen to a light.</summary>
-    public int Bounces = 8;
+    [Range(0, MostBounces)] public int Bounces = 8;
     /// <summary>The most paths begun in one frame: fewer keep the frames coming on a slow graphics card, more have the
     /// picture done sooner.</summary>
     public int PathsAFrame = 1 << 18;

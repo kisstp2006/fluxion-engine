@@ -7,9 +7,8 @@
 // as the profile falls off and turned by the golden angle, a turn of its own a pixel and a frame, and kept to the same
 // profile and near the same depth; the rest it takes from itself or from the odd pixels beside it. Only the tiles of
 // eight by eight pixels with such a pixel are worked on: each is listed, with the count of them in the indirect draw
-// subsurface-back.fxs puts them back into the light by, alpha one plus the profile's reactivity, for temporal
-// antialiasing to gather. Each frame's draw has its own of two places, the frame's parity, and the pass clears the
-// other's count for the next frame.
+// subsurface-back.fxs puts them back into the light by (subsurface-reset.fxs empties it first), alpha one plus the profile's
+// reactivity, for temporal antialiasing to gather.
 #include "noise.fxs"
 #include "numbers.fxs"
 #include "view.fxs"
@@ -20,7 +19,7 @@ texture2d depth : 1;
 // Each profile a texel: the mean free path of red, green and blue in metres, and how reactive its surface is.
 texture2d profiles : 2;
 image2d rgba16f scattered : 0;
-// Two draws' arguments, a frame's each: corners a tile, tiles, first corner, first tile.
+// The draw's arguments: corners a tile, tiles, first corner, first tile.
 buffer uint tile_draws : 0;
 // The tiles worked on, each its column and its row times 65536.
 buffer uint tiles : 1;
@@ -29,9 +28,7 @@ const float subsurface_alpha = 64.0;
 // The first quarter of the samples are drawn from the profile's near exponential, the rest from its far one, three
 // times as long, as much of the profile as each holds.
 const uint samples_a_near_one = 4u;
-const uint corners_a_tile = 6u;
 const uint tile_side = 8u;
-const uint words_a_draw = 4u;
 const float golden_angle = 2.39996323;
 // Burley's shape over the mean free path, for an albedo of about skin's (their scaling for the search light).
 const float shape_over_path = 0.5;
@@ -63,11 +60,6 @@ ivec2 on_screen(ivec2 texel) {
 compute(8, 8) {
     ivec2 at = ivec2(global_id.xy);
     bool inside = at.x < int(screen.x) && at.y < int(screen.y);
-    uint slot = frame_index & 1u;
-    if (global_id.x == 0u && global_id.y == 0u) {
-        tile_draws[slot * words_a_draw] = corners_a_tile;
-        tile_draws[(slot ^ 1u) * words_a_draw + 1u] = 0u;
-    }
     if (local_index == 0u) {
         tile_spreads[0] = 0u;
     }
@@ -79,8 +71,10 @@ compute(8, 8) {
     group_barrier();
     if (tile_spreads[0] != 0u) {
         if (local_index == 0u) {
-            uint place = atomic_add(tile_draws[slot * words_a_draw + 1u], 1u);
-            tiles[place] = group_id.x | (group_id.y << 16u);
+            uint place = atomic_add(tile_draws[1], 1u);
+            if (place < buffer_length(tiles)) {
+                tiles[place] = group_id.x | (group_id.y << 16u);
+            }
         }
         vec4 result = vec4(0.0);
         if (here.a >= subsurface_alpha) {
@@ -114,7 +108,7 @@ compute(8, 8) {
                 rest = count > 0.0 ? sum / count : vec3(0.0);
             }
             // The light under the surface, gathered.
-            uint samples = uint(clock.w);
+            uint samples = loop_end(clock.w, most_steps);
             uint near_samples = samples / samples_a_near_one;
             float turn = interleaved_noise(middle, frame_index) * two_pi;
             vec3 gathered = vec3(0.0);

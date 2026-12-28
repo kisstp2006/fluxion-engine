@@ -25,7 +25,7 @@ static class Transparency
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Sorted, Layers, MeshChanges, Moving, Weighted, Glass, Frosted, Scattering, Leaf];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Sorted, Layers, MeshChanges, Moving, Weighted, Glass, Frosted, Scattering, ScatteredTiles, Leaf];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -291,6 +291,28 @@ static class Transparency
             for (var x = lit.X - 2; x < lit.X + 2; x++)
                 worst = MathF.Max(worst, MathF.Abs(spread[(y * (int)graphics.Width + x) * 4 + 1] - spread[(y * (int)graphics.Width + x + 1) * 4 + 1]));
         check(Limit.Below(worst, mean * 0.1f), $"{path}: no checkerboard is left where the spread light is put back: neighbours differ by {worst:0.####} at most of {mean:0.###}");
+    }
+
+    /// <summary>The tiles whose light scatters are counted anew each frame, though frames that scatter none come between: a list that went on
+    /// from an earlier count would be written past its end.</summary>
+    private static void ScatteredTiles(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Turns = 2;
+        using var stage = Dark(graphics, files, path);
+        var skin = stage.Resources.Add("skin", new Material { Name = "skin", Subsurface = 1, SubsurfaceRadius = new Vector3(0.08f, 0.04f, 0.02f) });
+        Quad(stage, "wall", skin, Vector3.Zero, 20);
+        Draw(stage);
+        var first = stage.Renderer.SubsurfaceTiles;
+        check(first.Listed > 0 && first.Listed <= first.Room, $"{path}: a wall whose light scatters has {first.Listed} tiles listed of the {first.Room} there are");
+        for (var turn = 0; turn < Turns; turn++)
+        {
+            stage.Scene.DebugView = DebugView3D.Overdraw;
+            Draw(stage, 1);
+            stage.Scene.DebugView = DebugView3D.None;
+            Draw(stage, 1);
+            var (listed, room) = stage.Renderer.SubsurfaceTiles;
+            check(listed == first.Listed, $"{path}: and as many after a frame that scattered none: {listed} of {room} on turn {turn}");
+        }
     }
 
     /// <summary>A thin leaf lit only from behind: as much of the sun as it lets through comes out of its front, a Lambert

@@ -58,7 +58,7 @@ vec2 field_march(vec3 origin, vec3 dir, float most) {
     float met = 0.0;
     int cascade = field_cascade_of(origin);
     int count = int(gi_field_grid.y);
-    int steps = int(gi_field_grid.w);
+    int steps = int(loop_end(gi_field_grid.w, most_steps));
     [[dont_unroll]] for (int step_count = 0; step_count < steps && met == 0.0 && cascade < count && along <= most; step_count = step_count + 1) {
         vec3 p = origin + dir * along;
         if (field_room(cascade, p) < 2.0) {

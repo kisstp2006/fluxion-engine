@@ -128,10 +128,10 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
         // Vogel's spiral over a disc search texels round, turned by the pixel's turn.
         vec2 way = shadow_way;
         // A rotating disc gets a new set every frame. A still disc needs both sets at once.
-        float sets = shadow_frame.x > 0.5 ? 1.0 : 2.0;
-        [[dont_unroll]] for (float part = 0.0; part < sets; part += 1.0) {
+        uint sets = shadow_frame.x > 0.5 ? 1u : 2u;
+        [[dont_unroll]] for (uint part = 0u; part < sets; part += 1u) {
             [[unroll]] for (float tap = 0.0; tap < search_taps; tap += 1.0) {
-                vec2 offset = way * (sqrt((part * search_taps + tap + 0.5) / (sets * search_taps)) * search);
+                vec2 offset = way * (sqrt((float(part) * search_taps + tap + 0.5) / (float(sets) * search_taps)) * search);
                 way = spiral_turned(way);
                 float drawn = sample_level(shadow_atlas_depths, shadow_place(view, here.xy + offset), 0.0).x;
                 if (drawn > here.z + dot(lean, offset)) {
@@ -176,13 +176,13 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
             // are gathered, which smooth what one frame leaves as grain.
             bool gathered = shadow_frame.x > 0.5;
             float wide = radius * radius * (gathered ? 0.35 : 1.3);
-            float groups = clamp(ceil(wide / group_taps), gathered ? 1.0 : 2.0, shadow_frame.w);
-            float count = groups * group_taps;
+            uint groups = loop_end(clamp(ceil(wide / group_taps), gathered ? 1.0 : 2.0, shadow_frame.w), most_steps);
+            float count = float(groups) * group_taps;
             float amount = 0.0;
             vec2 way = shadow_way;
-            [[dont_unroll]] for (float group = 0.0; group < groups; group += 1.0) {
+            [[dont_unroll]] for (uint group = 0u; group < groups; group += 1u) {
                 [[unroll]] for (float tap = 0.0; tap < group_taps; tap += 1.0) {
-                    vec2 offset = way * (sqrt((group * group_taps + tap + 0.5) / count) * radius);
+                    vec2 offset = way * (sqrt((float(group) * group_taps + tap + 0.5) / count) * radius);
                     way = spiral_turned(way);
                     amount = amount + shadow_compare(view, here.xy + offset, here.z + dot(lean, offset));
                 }
@@ -208,7 +208,7 @@ float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
         float fade = 0.0;
         if (sun) {
             float along = dot(p - eye_place.xyz, eye_forward.xyz);
-            uint count = uint(shadow.y + 0.5);
+            uint count = loop_end(shadow.y + 0.5, most_light_views);
             uint cascade = count;
             if (along < soft.x) {
                 float margin = soft.y + shadow.w + 4.0;
@@ -283,7 +283,9 @@ float contact_shadow(vec3 surface, vec3 normal, vec3 l, float reach) {
             // Four independent fetches per group. Test the gap in projected depth by
             // multiplying through the positive denominators of the two camera distances.
             float scale = reach / max(contact_depth.y, least_squared);
-            [[dont_unroll]] for (float base = 0.0; base < steps; base += step_taps) {
+            uint fetches = loop_end(ceil(steps / step_taps), most_steps);
+            [[dont_unroll]] for (uint group = 0u; group < fetches; group += 1u) {
+                float base = float(group) * step_taps;
                 [[unroll]] for (float tap = 1.0; tap <= step_taps; tap += 1.0) {
                     vec3 projected = first + stride * (base + tap - shadow_turn);
                     vec2 pixel = (projected.xy * vec2(0.5, -0.5) + vec2(0.5)) * screen.xy;

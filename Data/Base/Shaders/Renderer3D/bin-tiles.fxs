@@ -36,6 +36,8 @@ const uint pixels_a_thread = 4u;
 const float texels_under = 8.0;
 // The most texels of the coarse depth read each way over a rectangle.
 const float coarse_taps = 4.0;
+// And the most a loop over them takes, with room for what rounding adds.
+const uint most_taps = 8u;
 // How far round a point the shadow filters read past the light's own blur, in the atlas's texels, and a texel for the
 // rounding.
 const float sharp_reach = 3.0;
@@ -100,9 +102,11 @@ float still_over(uint view, vec2 low, vec2 high, float chosen_half) {
     int level = int(log2(size) + 0.5);
     float half_at = chosen_half * shadow_atlas.y / (texels_under * size);
     float least = 1.0;
-    [[dont_unroll]] for (float row = first.y; row <= last.y; row = row + 1.0) {
-        [[dont_unroll]] for (float column = first.x; column <= last.x; column = column + 1.0) {
-            least = min(least, texel_fetch(coarse_shadows, ivec2(int(half_at + column), int(row)), level).x);
+    uint rows = loop_end(last.y - first.y + 1.0, most_taps);
+    uint columns = loop_end(last.x - first.x + 1.0, most_taps);
+    [[dont_unroll]] for (uint down = 0u; down < rows; down = down + 1u) {
+        [[dont_unroll]] for (uint across = 0u; across < columns; across = across + 1u) {
+            least = min(least, texel_fetch(coarse_shadows, ivec2(int(half_at + first.x + float(across)), int(first.y + float(down))), level).x);
         }
     }
     return least;
@@ -132,7 +136,7 @@ bool drawn_over(uint view) {
 // Whether what stands still hides all of a sphere, away from a light's middle, from the light: a block's, which faces so.
 bool wholly_dark(uint light, vec4 sphere, vec4 facing, float away) {
     vec4 shadow = light_at(light, light_texel_shadow);
-    uint views = uint(shadow.y + 0.5);
+    uint views = loop_end(shadow.y + 0.5, most_light_views);
     bool dark = views > 0u && away > least_radii * sphere.w;
     if (dark) {
         vec4 soft = light_at(light, light_texel_soft);

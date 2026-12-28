@@ -38,7 +38,7 @@ public readonly record struct QualityPreset3D(
 
     private const float LeastRenderScale = 0.25f;
     /// <summary>The most a loop of the card's takes, so that no number makes it seem to hang.</summary>
-    private const int MostSteps = 512, MostSlices = 32;
+    internal const int MostSteps = 512, MostSlices = 32;
     private const int LeastShadowAtlas = 512, MostShadowAtlas = 16384, MostAnisotropy = 16, UsualAnisotropy = 8;
 
     /// <summary>What a renderer starts with until a preset is used.</summary>
@@ -64,8 +64,8 @@ public readonly record struct QualityPreset3D(
         RenderScale = Math.Clamp(RenderScale, LeastRenderScale, 1), ShadowAtlasSize = PowerOfTwo(ShadowAtlasSize, LeastShadowAtlas, MostShadowAtlas),
         MostShadowedLights = Math.Max(MostShadowedLights, 0), MostSunCascades = Math.Clamp(MostSunCascades, 1, ShadowPlanner.MostSunCascades),
         ProbeSpread = PowerOfTwo(ProbeSpread, 1, ProbeGi3D.MostSpread), FogCellPixels = BitOperations.RoundUpToPowerOf2(Math.Clamp(FogCellPixels, FogRenderer3D.LeastCellPixels, FogRenderer3D.MostCellPixels)),
-        FocusSamples = Math.Max(FocusSamples, 1), BlurSamples = Math.Max(BlurSamples, 2), GlowLevels = Math.Clamp(GlowLevels, 1, PostRenderer3D.MostGlowLevels),
-        GlowStart = Math.Clamp(GlowStart, 1, PostRenderer3D.MostGlowStart), SmaaSearch = Math.Max(SmaaSearch, 1), Anisotropy = Math.Clamp(Anisotropy, 1, MostAnisotropy),
+        FocusSamples = Math.Clamp(FocusSamples, 1, MostSteps), BlurSamples = Math.Clamp(BlurSamples, 2, MostSteps), GlowLevels = Math.Clamp(GlowLevels, 1, PostRenderer3D.MostGlowLevels),
+        GlowStart = Math.Clamp(GlowStart, 1, PostRenderer3D.MostGlowStart), SmaaSearch = Math.Clamp(SmaaSearch, 1, MostSteps), Anisotropy = Math.Clamp(Anisotropy, 1, MostAnisotropy),
         ContactShadowSteps = Math.Clamp(ContactShadowSteps, 1, MostSteps), SoftShadowSamples = Math.Clamp(SoftShadowSamples, 8, MostSteps),
         ScreenLightSlices = Math.Clamp(ScreenLightSlices, 1, MostSlices), ScreenLightSteps = Math.Clamp(ScreenLightSteps, 1, MostSteps),
         ReflectionSteps = Math.Clamp(ReflectionSteps, 1, MostSteps), SubsurfaceSamples = Math.Clamp(SubsurfaceSamples, 4, MostSteps), SkySteps = Math.Clamp(SkySteps, 4, MostSteps),

@@ -31,6 +31,10 @@ const float short_of_light = 0.999;
 // After so many surfaces a path that carries little light is ended by chance, the ones left counting for it.
 const uint always_followed = 3u;
 const float least_followed = 0.05;
+// However much light it carries, one path in twenty is ended so too: between white walls it would go on to the last surface there may be.
+const float most_followed = 0.95;
+// The most surfaces light goes by (PathTracing3D).
+const uint most_bounces = 64u;
 // The gloss is followed at least and at most so often, whatever it and the matt light share.
 const float least_choice = 0.1;
 
@@ -392,7 +396,7 @@ vec4 path_followed(vec3 origin, vec3 dir) {
     vec3 carried = vec3(1.0);
     float saw = 0.0;
     float likely = 0.0;
-    uint bounces = traced_rows.w;
+    uint bounces = traced_rows.w < most_bounces ? traced_rows.w : most_bounces;
     uint lights = traced_size.z;
     bool going = true;
     uint surfaces = 0u;
@@ -441,7 +445,7 @@ vec4 path_followed(vec3 origin, vec3 dir) {
                 carried = going ? carried * thrown / likely : vec3(0.0);
                 origin = lifted;
                 if (going && surfaces > always_followed) {
-                    float followed = clamp(max(carried.r, max(carried.g, carried.b)), least_followed, 1.0);
+                    float followed = clamp(max(carried.r, max(carried.g, carried.b)), least_followed, most_followed);
                     going = chance() < followed;
                     carried = carried / followed;
                 }

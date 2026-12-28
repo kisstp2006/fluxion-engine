@@ -17,9 +17,14 @@ namespace Fluxion.Renderer3D;
 // The frame's buffers and pictures by its size, and its passes: what each reads and writes, for the graph to order.
 public sealed partial class SceneRenderer3D
 {
-    /// <summary>What a frame's lists may hold at most: the clusters it draws and, where it draws them without mesh shaders, their vertices and
-    /// indices. What is past them is not drawn. Set apart from these by the tests alone.</summary>
-    internal (uint Clusters, uint Vertices, uint Indices) MostListed { get; set; } = (1 << 21, 1 << 22, 1 << 24);
+    /// <summary>What a frame's lists may hold at most: of the runs of meshlets it looks through those of one kind, the clusters it draws and, where it
+    /// draws them without mesh shaders, their vertices and indices. What is past them is not drawn. Set apart from these by the tests alone.</summary>
+    internal (uint Items, uint Clusters, uint Vertices, uint Indices) MostListed { get; set; } = (MostItemsOf(GeometryPath3D.Compute), 1 << 21, 1 << 22, 1 << 24);
+
+    /// <summary>The most runs of meshlets of one kind a frame may look through on a path: as many as a buffer has room for, and with mesh shaders
+    /// as many as one draw takes, a group for each.</summary>
+    internal static uint MostItemsOf(GeometryPath3D path) => path == GeometryPath3D.MeshShaders ? GpuConstants.MostMeshGroups : int.MaxValue / (WorkItemBytes * RegionCount);
+    private uint MostItems => Math.Min(MostListed.Items, MostItemsOf(Path));
 
     /// <summary>The words of the counters the lists' lengths are among, and every how many frames they are read back.</summary>
     private const int ListWords = Counter.FullCorners + 1, ListsReadEvery = 8;
@@ -46,16 +51,17 @@ public sealed partial class SceneRenderer3D
         {
             if (!TryTake(_device, _listsRead, _listLengths)) return;
             _readingLists = false;
-            var clusters = _listLengths[Counter.Clusters];
+            var (items, clusters) = (0u, _listLengths[Counter.Clusters]);
+            for (var region = 0; region < RegionCount; region++) items = Math.Max(items, _listLengths[region]);
             var most = MostListed;
             var (vertices, indices) = (_listLengths[Counter.Corners] + _listLengths[Counter.FullCorners], _listLengths[Counter.Indices]);
             (_clustersSeen, _cornersSeen, _indicesSeen) = (Math.Max(_clustersSeen, clusters), Math.Max(_cornersSeen, vertices), Math.Max(_indicesSeen, indices));
-            if (!_toldOfLists && (clusters > most.Clusters || Path == GeometryPath3D.Compute && (vertices > most.Vertices || indices > most.Indices)))
+            if (!_toldOfLists && (items > MostItems || clusters > most.Clusters || Path == GeometryPath3D.Compute && (vertices > most.Vertices || indices > most.Indices)))
             {
                 _toldOfLists = true;
                 static string Past(uint count, uint most, string what) => count > most ? $"{count} {what} of which it draws {most}, " : "";
                 Log.Warning("a frame has more geometry than the 3D renderer draws, and some of it is missing: "
-                    + Past(clusters, most.Clusters, "meshlets") + Past(vertices, most.Vertices, "vertices") + Past(indices, most.Indices, "indices") + "and a larger LodErrorPixels has fewer");
+                    + Past(items, MostItems, "runs of meshlets") + Past(clusters, most.Clusters, "meshlets") + Past(vertices, most.Vertices, "vertices") + Past(indices, most.Indices, "indices") + "and a larger LodErrorPixels has fewer");
             }
         }
         if (_frame - _listsAskedAt < ListsReadEvery) return;

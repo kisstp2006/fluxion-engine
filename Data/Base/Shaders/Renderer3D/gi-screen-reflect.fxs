@@ -122,7 +122,8 @@ compute(8, 8) {
                     float met = -1.0;
                     float met_depth = 0.0;
                     vec2 way_sign = vec2(across.x >= 0.0 ? 1.0 : 0.0, across.y >= 0.0 ? 1.0 : 0.0);
-                    [[dont_unroll]] for (int step_count = 0; step_count < int(gi_screen_trace.w); step_count = step_count + 1) {
+                    uint steps = loop_end(gi_screen_trace.w, most_steps);
+                    [[dont_unroll]] for (uint step_count = 0u; step_count < steps; step_count = step_count + 1u) {
                         if (met < 0.0 && k <= 1.0) {
                             vec2 place = from + across * k;
                             if (place.x < 0.0 || place.y < 0.0 || place.x >= gi_screen_size.z || place.y >= gi_screen_size.w) {

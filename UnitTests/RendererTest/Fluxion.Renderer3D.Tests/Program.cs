@@ -501,6 +501,9 @@ run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of
 run.Run("primitives", TestRun.NoDevice, "simple shapes from a scene, one mesh for equal ones, and what handles are told", () => Primitives.Run(Check));
 run.Run("shader-names", TestRun.NoDevice, "the numbers the renderer and its shaders share by name", () => SharedNames.Run(Check));
 run.Run("shader-names", TestRun.NoDevice, "the shaders a start compiles together", () => StartingShaders.Names(Check));
+run.Run("shader-names", TestRun.NoDevice, "every loop of the shaders has an end: a constant, a list's own length or a number that is kept to a most", () => CardLimits.Loops(Check));
+run.Run("shader-names", TestRun.NoDevice, "a path of light is ended by chance, however much of it is left", () => CardLimits.Paths(Check));
+run.Run("shader-names", TestRun.NoDevice, "what the graphics card is asked for is kept to what it can do", () => CardLimits.Settings(Check));
 run.Run("kept-on-disk", TestRun.NoDevice, "pictures compressed once, meshes cut once and their fields made once, kept on disk", () =>
 {
     KeptOnDisk.Pictures(Check);

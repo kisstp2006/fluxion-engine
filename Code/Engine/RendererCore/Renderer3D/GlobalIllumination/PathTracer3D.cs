@@ -149,7 +149,7 @@ internal sealed class PathTracer3D : IDisposable
         _now.Clear();
         _now.AddRange(frame);
         for (var light = 0; light < lights.DirectionalCount + lights.BinnedCount; light++) _now.AddRange(MemoryMarshal.AsBytes(lights.Uploaded(light)));
-        _now.AddRange(MemoryMarshal.AsBytes<int>([materials.WrittenRevision, settings.Bounces]));
+        _now.AddRange(MemoryMarshal.AsBytes<int>([materials.WrittenRevision, (int)BouncesOf(settings)]));
         if (!CollectionsMarshal.AsSpan(_now).SequenceEqual(_seen)) (Gathered, _row, _seen) = (0, 0, [.. _now]);
         Plan(settings, (uint)(lights.DirectionalCount + lights.BinnedCount));
         if (byCard && _pieces > 0) _rays!.Ready();
@@ -162,6 +162,9 @@ internal sealed class PathTracer3D : IDisposable
         _rays = null;
     }
 
+    /// <summary>How many surfaces a path goes by: as asked, no fewer than none and no more than there can be.</summary>
+    internal static uint BouncesOf(in PathTracing3D settings) => (uint)Math.Clamp(settings.Bounces, 0, PathTracing3D.MostBounces);
+
     /// <summary>The frame's dispatches: bands of rows from where the last frame's ended, one path a pixel each.</summary>
     private void Plan(in PathTracing3D settings, uint lights)
     {
@@ -171,7 +174,7 @@ internal sealed class PathTracer3D : IDisposable
             var rows = Math.Min(RowsAtOnce, _height - _row);
             var block = new Block
             {
-                FirstRow = _row, Rows = rows, Path = (uint)Gathered, Bounces = (uint)Math.Max(settings.Bounces, 0),
+                FirstRow = _row, Rows = rows, Path = (uint)Gathered, Bounces = BouncesOf(settings),
                 Width = _width, Height = _height, Lights = lights,
             };
             MemoryMarshal.Write(_blockBytes.AsSpan((int)(_pieces++ * BlockStride)), in block);

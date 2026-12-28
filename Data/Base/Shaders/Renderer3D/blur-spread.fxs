@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Motion blur, second: the longest motion of the tiles whose smear comes as far as each tile, and the longest of those
 // that goes another way, both in the picture's pixels (nought: none). A smear longer than a tile is seen in every tile it crosses.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "picture.fxs"
@@ -11,7 +12,7 @@ image2d rgba16f reaching : 0;
 
 // The most tiles a smear is looked for in each direction: more than half the longest smear is, but for a game that asks for smears
 // as long as half the picture.
-const float most_tiles = 16.0;
+const uint most_tiles = 16u;
 
 // Whether the smear of a motion in a tile this many tiles away comes as far as here.
 bool reaches(vec2 motion, vec2 away, vec2 tile_size) {
@@ -25,7 +26,7 @@ compute(8, 8) {
     ivec2 tile_count = texture_size(tiles, 0);
     if (at.x < tile_count.x && at.y < tile_count.y) {
         vec2 tile_size = vec2(shutter.w) * output_size.xy / render_size.xy;
-        int far = int(min(ceil((0.5 * shutter.y + smear_end) / min(tile_size.x, tile_size.y)), most_tiles));
+        int far = int(loop_end(ceil((0.5 * shutter.y + smear_end) / min(tile_size.x, tile_size.y)), most_tiles));
         vec4 longest = vec4(0.0);
         // Twice over: which goes another way than the longest is known only once that is found.
         for (int turn = 0; turn < 2; turn = turn + 1) {

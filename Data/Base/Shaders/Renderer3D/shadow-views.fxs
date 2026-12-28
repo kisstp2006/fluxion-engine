@@ -24,6 +24,8 @@ uniform Shadows : 3 {
     vec4 shadow_movers[100];
 }
 
+// The most views a light has: a sun's cascades, or a cube's sides.
+const uint most_light_views = 6u;
 // The blocker search reaches this far at least and at most, in texels, and the readings spread this far at most.
 const float least_search = 2.0;
 const float most_search = 24.0;

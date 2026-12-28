@@ -35,7 +35,7 @@ public sealed partial class SceneRenderer3D
             Screen = new Vector4(_width, _height, 1f / _width, 1f / _height),
             Pyramid = new Vector4(_pyramidWidth, _pyramidHeight, _pyramidLevels, _pyramidHolds ? 1 : 0),
             InstanceCount = (uint)Scene.Count, ViewLayers = _viewLayers, DebugView = (uint)_debugView, FrameIndex = (uint)_frame,
-            ItemCapacity = (uint)_items.Room, ClusterCapacity = (uint)_clusters.Room, CornerCapacity = CornerCapacity, IndexCapacity = (uint)_clusterIndices.Room,
+            ItemCapacity = Math.Min((uint)_items.Room, MostItems), ClusterCapacity = (uint)_clusters.Room, CornerCapacity = CornerCapacity, IndexCapacity = (uint)_clusterIndices.Room,
         };
         CameraView3D.Planes(_cullingPlain, view.Frustum);
         MemoryMarshal.Write(_uniformBytes, in view);
@@ -724,9 +724,13 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>The light under the surfaces gathered as each one's profile spreads it, from the checkerboard the
-    /// shading left.</summary>
+    /// shading left, and the tiles it is in counted from none.</summary>
     private void Subsurface(CommandList list)
     {
+        list.SetPipeline(_subsurfaceReset);
+        list.SetStorageBuffer(0, _subsurfaceDraws);
+        list.Dispatch(1);
+        list.Barrier(_subsurfaceDraws, Access.Storage);
         list.SetPipeline(_subsurface);
         BindView(list);
         BindLighting(list);
@@ -740,7 +744,7 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>The gathered light drawn back into the frame's over the tiles the subsurface pass listed, where it wrote
-    /// a pixel's; this frame's draw is the one of its parity.</summary>
+    /// a pixel's.</summary>
     private void SubsurfaceBack(CommandList list)
     {
         var pass = new PassDesc { ColorCount = 1 };
@@ -751,7 +755,7 @@ public sealed partial class SceneRenderer3D
         BindView(list);
         list.SetTexture(0, _graph.TextureOf(_gScattered), _point);
         list.SetVertexBuffer(0, _subsurfaceTiles);
-        list.DrawIndirect(_subsurfaceDraws, (uint)(_frame & 1) * SubsurfaceDrawWords * sizeof(uint));
+        list.DrawIndirect(_subsurfaceDraws);
         list.EndPass();
     }
 

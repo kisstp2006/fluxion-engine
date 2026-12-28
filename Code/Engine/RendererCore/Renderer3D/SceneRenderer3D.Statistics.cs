@@ -189,6 +189,31 @@ public sealed partial class SceneRenderer3D
     internal (long Bytes, uint FullCorners, GeometryPool.DrawnMost Drawable) ListRoom =>
         ((long)_clusters.Room * ClusterBytes + (long)_corners.Room * CornerBytes + (long)_clusterIndices.Room * sizeof(uint), _fullCorners, Scene.Drawable);
 
+    /// <summary>How many tiles the last frame listed whose light scatters under their surfaces, and how many the list has room for, for the tests.</summary>
+    internal (uint Listed, uint Room) SubsurfaceTiles
+    {
+        get
+        {
+            Span<uint> draw = stackalloc uint[(int)SubsurfaceDrawWords];
+            _device.ReadBuffer(_subsurfaceDraws, 0, draw);
+            return (draw[1], ThreadGroups.For(_width, SubsurfaceTileSide) * ThreadGroups.For(_height, SubsurfaceTileSide));
+        }
+    }
+
+    /// <summary>The most groups one of the last frame's draws or dispatches of runs of meshlets asked for, for the tests.</summary>
+    internal uint MostItemGroups
+    {
+        get
+        {
+            const int WordsASlot = (int)ArgumentSlot.Stride / sizeof(uint);
+            Span<uint> words = stackalloc uint[(int)RegionCount * WordsASlot];
+            _device.ReadBuffer(_arguments, ArgumentSlot.Offset(ArgumentSlot.Items), words);
+            var most = 0u;
+            for (var slot = 0; slot < words.Length; slot += WordsASlot) most = Math.Max(most, words[slot] * words[slot + 1]);
+            return most;
+        }
+    }
+
     /// <summary>How many times the renderer was sized again, for the tests.</summary>
     internal int Resizes { get; private set; }
 

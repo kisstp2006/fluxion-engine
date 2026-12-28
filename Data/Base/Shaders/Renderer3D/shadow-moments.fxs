@@ -77,7 +77,7 @@ float moment_shadow(uint light, bool sun, vec3 p, vec3 l) {
     float result = 1.0;
     if ((light_flags & lights_have_shadows) != 0u && shadow.y > 0.5) {
         uint first = uint(shadow.x + 0.5);
-        uint count = uint(shadow.y + 0.5);
+        uint count = loop_end(shadow.y + 0.5, most_light_views);
         if (sun) {
             uint cascade = count;
             for (uint index = 0u; index < count; index += 1u) {

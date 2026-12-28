@@ -205,7 +205,7 @@ vec3 gi_lightmap_light(vec2 uv, vec3 n) {
 // `mirrors` says whether the light toward `mirror` is wanted too.
 vec4 gi_probe_light(vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer, vec3 mirror, vec4 otherwise, float least_seen, bool mirrors) {
     gi_reflected = otherwise;
-    int count = int(gi_probe_grid.w);
+    int count = int(loop_end(gi_probe_grid.w, gi_most_cascades));
     int inner = count;
     float kept = 1.0;
     for (int cascade = 0; cascade < count; cascade = cascade + 1) {

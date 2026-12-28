@@ -101,7 +101,7 @@ public struct Sky3D
     public float CloudDistance = 40_000;
     public CloudQuality3D CloudQuality = CloudQuality3D.Medium;
     /// <summary>The share of the picture's width and height the clouds are seen at, of whose pixels each frame works out a quarter, the steps
-    /// along each ray through them, and the steps from each of those toward the light.</summary>
+    /// along each ray through them (512 at the most), and the steps from each of those toward the light (64 at the most).</summary>
     [UsedWhen(nameof(CloudQuality), nameof(CloudQuality3D.Custom)), Range(0.1, 1)] public float CloudResolution = 2f / 3;
     [UsedWhen(nameof(CloudQuality), nameof(CloudQuality3D.Custom)), Usual(8, 128)] public int CloudSteps = 40;
     [UsedWhen(nameof(CloudQuality), nameof(CloudQuality3D.Custom)), Usual(1, 12)] public int CloudLightSteps = 4;

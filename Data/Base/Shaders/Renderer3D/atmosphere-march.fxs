@@ -55,10 +55,11 @@ void march_sky(vec3 start, vec3 dir, vec3 toward_light, vec3 lux, float steps, f
     vec3 light = vec3(0.0);
     vec3 through = vec3(1.0);
     vec3 multi = vec3(0.0);
-    [[dont_unroll]] for (float step_number = 0.0; step_number < steps; step_number = step_number + 1.0) {
+    uint last = loop_end(steps, most_steps);
+    [[dont_unroll]] for (uint step_number = 0u; step_number < last; step_number = step_number + 1u) {
         // Segments grow with the square of how far along they are: the air is thick and its light changes fast near the start.
-        float t0 = step_number / steps;
-        float t1 = (step_number + 1.0) / steps;
+        float t0 = float(step_number) / steps;
+        float t1 = (float(step_number) + 1.0) / steps;
         t0 = t_max * t0 * t0;
         t1 = t_max * t1 * t1;
         float dt = t1 - t0;

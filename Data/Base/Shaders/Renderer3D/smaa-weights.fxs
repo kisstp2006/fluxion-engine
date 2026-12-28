@@ -46,7 +46,7 @@ compute(8, 8) {
     ivec2 at = ivec2(global_id.xy);
     if (at.x < int(output_size.x) && at.y < int(output_size.y)) {
         vec2 own = edge_at(at);
-        int reach = int(smaa.y);
+        int reach = int(loop_end(smaa.y, most_steps));
         vec4 result = vec4(0.0);
         if (own.y > 0.5) {
             int before = 0;

@@ -10,6 +10,9 @@ const uint gi_probes_per_row = 256u;
 const uint gi_pairs_per_row = 128u;
 const uint gi_data_per_row = 2048u;
 
+// The most cascades of probes there are (ProbeGi3D).
+const uint gi_most_cascades = 4u;
+
 uniform GlobalIllumination : 7 {
     // The atlas's width and height, and one over each.
     vec4 gi_atlas_size;

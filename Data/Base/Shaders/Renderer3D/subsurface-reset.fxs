@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The draw of the frame's tiles whose light scatters emptied before subsurface.fxs counts them into it: six corners a tile, and
+// no tile yet. A frame that scatters none leaves the pass out, so each empties its own.
+buffer uint tile_draws : 0;
+
+const uint corners_a_tile = 6u;
+
+compute(1) {
+    tile_draws[0] = corners_a_tile;
+    tile_draws[1] = 0u;
+    tile_draws[2] = 0u;
+    tile_draws[3] = 0u;
+}

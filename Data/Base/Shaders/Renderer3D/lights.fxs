@@ -56,6 +56,8 @@ const float profile_top = 96.0;
 const float profile_rows = 32.0;
 const float profile_columns = 64.0;
 const uint bit_lanes = 16u;
+// The most lights there are to bin, and the most decals (LightList, DecalList3D).
+const uint most_in_bins = 8192u;
 
 vec4 light_at(uint light, uint texel) {
     return texel_fetch(lights, ivec2(int((light % lights_per_row) * texels_per_light + texel), int(light / lights_per_row)), 0);

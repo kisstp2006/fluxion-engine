@@ -48,7 +48,6 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const int UniformBufferBytes = LightingOffset + LightingBlock.Size;
     private const uint GroupSize = 64, PyramidGroup = 8, VolumeGroup = 4;
     private const uint AfterInstances = 0, AfterMeshlets = 1, AfterEmission = 2;
-    private const uint MostItems = int.MaxValue / (WorkItemBytes * RegionCount);
     private const uint ItemsAtLeast = 4096, InstancesAtLeast = 1024, ClustersAtLeast = 1 << 14, CornersAtLeast = 1 << 15, IndicesAtLeast = 1 << 17;
     /// <summary>What the lists have room for without a guess, where the instances could draw so much: a crowd that comes at once is whole.</summary>
     private const uint AmpleClusters = 1 << 15, AmpleCorners = 3 << 19, AmpleIndices = 3 << 21;
@@ -167,7 +166,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private LitPipelines3D? _overdrawOf, _viewedOf;
 
     private bool _frameHasExtras;
-    private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
+    private readonly Pipeline _subsurfaceReset, _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
     private readonly TransparentDraws3D _after;
     private readonly ParticleRenderer3D _particles;
     private readonly BillboardRenderer3D _billboards;
@@ -202,8 +201,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The materials' subsurface profiles, a texel each, as the subsurface pass reads them; the revision of
     /// <see cref="MaterialTable.Profiles"/> they were written from, and the floats they were written through.</summary>
     private Texture _profiles;
-    /// <summary>The subsurface pass's two indirect draws, a frame's each, and the tiles of eight by eight pixels it
-    /// worked on, which the draw puts back into the light.</summary>
+    /// <summary>The subsurface pass's indirect draw, emptied each frame before its tiles are counted, and the tiles of eight by
+    /// eight pixels it worked on, which the draw puts back into the light.</summary>
     private GpuBuffer _subsurfaceDraws, _subsurfaceTiles;
     private int _profilesRevision = -1;
     private float[] _profileFloats = [];
@@ -470,6 +469,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _fsrMotion = _shaders.CreateCompute("fsr-motion");
         _fsrCoverage = _shaders.CreateCompute("fsr-coverage");
         _subsurface = _shaders.CreateCompute("subsurface");
+        _subsurfaceReset = _shaders.CreateCompute("subsurface-reset");
         _colourPyramidFirst = _shaders.CreateCompute("colour-pyramid");
         _giColourFirst = _shaders.CreateCompute("gi-colour-pyramid");
         if (Path == GeometryPath3D.Compute)
@@ -513,8 +513,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
         _histogramCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[HistogramBins], false, HistogramBins * sizeof(uint), "3D exposure histogram");
-        _subsurfaceDraws = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[2 * SubsurfaceDrawWords], false, 2 * SubsurfaceDrawWords * sizeof(uint),
-            "3D subsurface draws", BufferUsage.Indirect);
+        _subsurfaceDraws = _device.CreateBuffer(BufferKind.Storage, SubsurfaceDrawWords * sizeof(uint), false, "3D subsurface draws", BufferUsage.Indirect);
         ReadOnlySpan<float> starting = [Exposure(StartingEv100), Exposure(StartingEv100), Exposure(StartingEv100), StartingEv100];
         _exposureState = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = StateFormat, Usage = Usage.Storage | Usage.Sampled },
             MemoryMarshal.AsBytes(starting), "3D exposure");
@@ -641,7 +640,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
             _cullMeshlets, _emit, _prepass, _prepassMasked, _overdraw, _viewed, _meshPrepass, _meshPrepassMasked,
-            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
+            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _readTexels, _readVolume, _subsurfaceReset, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _giColourFirst, _composite, _overlayDepthCopy, _pictureLayer, _mirror,
         ];

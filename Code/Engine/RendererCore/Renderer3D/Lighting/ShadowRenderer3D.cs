@@ -66,7 +66,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     private const uint ArgumentSlots = 4 + MostJobs * 2, ArgumentStride = 32, DrawSlots = 4;
     private const uint ItemBytes = 16, ClusterBytes = 16, VertexBytes = 24, GroupSize = 64, ImageGroup = 8;
     private const uint ItemsAtFirst = 1 << 15, ClustersAtFirst = 1 << 16, VerticesAtFirst = 1 << 20, IndicesAtFirst = 3 << 20;
-    private const uint ItemLimit = 1 << 22, ClusterLimit = 1 << 21, VertexLimit = 1 << 23, IndexLimit = 1 << 25;
+    private const uint ItemLimit = GpuConstants.MostMeshGroups, ClusterLimit = 1 << 21, VertexLimit = 1 << 23, IndexLimit = 1 << 25;
     /// <summary>Frames between asking the counters back: each ask costs the device a buffer and a submission, and what
     /// it tells (the depth seen, whether a list ran out, what was drawn) keeps on the GPU until read.</summary>
     private const int HizShift = ShadowAtlas3D.HizShift, MomentShift = ShadowAtlas3D.MomentShift, ReadBackEvery = 8;

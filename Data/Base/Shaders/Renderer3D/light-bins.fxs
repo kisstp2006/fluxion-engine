@@ -54,7 +54,7 @@ void light_walk_start(vec3 p, vec2 pixel) {
         vec4 range = depth_bin_at(along);
         if (range.x <= range.y) {
             walk_first = uint(range.x + 0.5);
-            walk_last = uint(range.y + 0.5);
+            walk_last = loop_end(range.y + 0.5, most_in_bins);
             walk_tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
         }
     }

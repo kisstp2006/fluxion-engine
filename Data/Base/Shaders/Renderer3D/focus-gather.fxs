@@ -51,7 +51,8 @@ compute(8, 8) {
         float own_behind = max(own.a, 0.0);
         // Each pixel's light is spread over its circle, so a sample, standing for the aperture's area over the count,
         // brings that area's share of its circle; the texel's own light brings its own pixel's share of its own.
-        float count = max(focus.w, 1.0);
+        uint samples = loop_end(max(focus.w, 1.0), most_steps);
+        float count = float(samples);
         // One in front of the focus leaves what is behind it to the samples behind, when there are any.
         float own_weight = own.a <= -sharp_circle ? hidden_own_weight : 1.0 / (picture_pi * max(own_behind * own_behind, 1.0));
         vec3 far_sum = own.rgb * own_weight;
@@ -62,10 +63,10 @@ compute(8, 8) {
         float sample_area = reach * reach / count;
         if (reach >= 0.5) {
             float turn = interleaved_noise(vec2(at), picture_frame) * 2.0 * picture_pi;
-            [[dont_unroll]] for (float index = 0.0; index < count; index = index + 1.0) {
-                vec2 offset = aperture_point(index, count, bokeh.x, turn) * reach;
+            [[dont_unroll]] for (uint index = 0u; index < samples; index = index + 1u) {
+                vec2 offset = aperture_point(float(index), count, bokeh.x, turn) * reach;
                 // How far out the sample is in the aperture's own shape: a polygon's points as far out as its corners.
-                float distance_away = sqrt((index + 0.5) / count) * reach;
+                float distance_away = sqrt((float(index) + 0.5) / count) * reach;
                 // The nearest texel: a filtered read would mix the circles of texels apart in depth.
                 ivec2 from = ivec2(clamp(floor(vec2(at) + vec2(0.5) + offset), vec2(0.0), vec2(size - ivec2(1))));
                 vec4 seen = texel_fetch(prepared, from, 0);

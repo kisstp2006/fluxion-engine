@@ -27,6 +27,8 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>A block of the atlas as a probe's or the sky's holds its environment: the side of its level 0 (a block is one and a half
     /// of it across and one down), the levels of roughness it keeps and the roughness filter's samples.</summary>
     public const uint SkyBlockSide = 128, FilterSamples = 32, EnvironmentLevels = 6;
+    /// <summary>The most steps the clouds are worked out in, along a ray and from each of those toward the light.</summary>
+    internal const int MostCloudSteps = QualityPreset3D.MostSteps, MostCloudLightSteps = 64;
     /// <summary>The probes' sides next to each other in the atlas, whose width their blocks fit in then.</summary>
     private const uint ProbeSidesAcross = 1280;
     /// <summary>The most texels a texture may have down.</summary>
@@ -358,11 +360,11 @@ internal sealed class SkyRenderer3D : IDisposable
 
     /// <summary>How finely each <see cref="CloudQuality3D"/> works the clouds out: the picture's side against the frame's, the
     /// steps along a ray and the steps toward the light.</summary>
-    private static (float Scale, float Steps, float LightSteps) Quality(in Sky3D sky) => sky.CloudQuality switch
+    internal static (float Scale, float Steps, float LightSteps) Quality(in Sky3D sky) => sky.CloudQuality switch
     {
         CloudQuality3D.Low => (0.5f, 24, 3),
         CloudQuality3D.High => (7f / 8, 64, 6),
-        CloudQuality3D.Custom => (Math.Clamp(sky.CloudResolution, LeastCloudResolution, 1), Math.Max(sky.CloudSteps, 1), Math.Max(sky.CloudLightSteps, 1)),
+        CloudQuality3D.Custom => (Math.Clamp(sky.CloudResolution, LeastCloudResolution, 1), Math.Clamp(sky.CloudSteps, 1, MostCloudSteps), Math.Clamp(sky.CloudLightSteps, 1, MostCloudLightSteps)),
         _ => (2f / 3, 40, 4),
     };
 

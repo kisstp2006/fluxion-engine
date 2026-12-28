@@ -18,6 +18,8 @@ texture2d gi_atlas : 8;
 image2d rgba16f found : 0;
 
 const float pi = 3.14159265;
+// The most slices (QualityPreset3D).
+const uint most_slices = 32u;
 
 vec4 depth_texel(ivec2 at) {
     return texel_fetch(gi_atlas, ivec2(gi_screen_size.xy) + at, 0);
@@ -67,8 +69,8 @@ compute(8, 8) {
             // How many half-sized texels the radius spans here.
             float texels_a_metre = gi_screen_size.z / max(length(screen_across_ray) * here_texel.a, least_squared);
             float reach = radius * texels_a_metre;
-            int slices = int(gi_screen_gather.x);
-            int steps = int(gi_screen_gather.y);
+            int slices = int(loop_end(gi_screen_gather.x, most_slices));
+            int steps = int(loop_end(gi_screen_gather.y, most_steps));
             float unexposed = 1.0 / (screen_exposure_before() * gi_settings.y);
             vec3 light = vec3(0.0);
             float open = 0.0;
