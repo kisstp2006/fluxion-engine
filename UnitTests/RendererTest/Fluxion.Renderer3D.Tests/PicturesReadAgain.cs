@@ -71,7 +71,8 @@ static class PicturesReadAgain
             check(table.PicturesKept == kept && Limit.AtMost(table.PictureCount, places), $"{what} {ManyTimes} times leaves no picture behind ({table.PicturesKept} kept, {table.PictureCount} places)");
             var grown = GraphicsMemory.Used() - used;
             Console.WriteLine($"  {what} {ManyTimes} times: {grown / 1024} KB more on the graphics card, of {used / 1024} KB");
-            check(used > 0 && Limit.AtMost(grown, MostGrown), $"{what} {ManyTimes} times takes no more of the graphics card ({grown / 1024} KB more)");
+            // Windows does not count what Direct3D 11 draws on the processor.
+            check(used == 0 || Limit.AtMost(grown, MostGrown), $"{what} {ManyTimes} times takes no more of the graphics card ({grown / 1024} KB more)");
 
             if (streamed) continue;
             // A large one, uncompressed so that it is as much as can be, never holds a frame up.
