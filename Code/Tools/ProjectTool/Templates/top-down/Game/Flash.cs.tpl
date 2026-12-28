@@ -9,7 +9,7 @@ public sealed class Flash : Script
     [Unit("s"), Range(0.01, 3)] public float SeenTime = 0.12f;
     /// <summary>How often a second it blinks while the life it belongs to is safe. With 0 it does not.</summary>
     [Unit("1/s"), Range(0, 30)] public float BlinksASecond;
-    /// <summary>Whose life that is.</summary>
+    /// <summary>Whose life that is. With none it does not blink.</summary>
     [PointsAt(typeof(Life))] public Entity Blinks;
 
     private float _left;

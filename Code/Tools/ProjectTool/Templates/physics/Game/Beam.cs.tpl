@@ -11,9 +11,9 @@ public sealed class Beam : Script
 {
     /// <summary>A rod one metre long, which goes from here to -z.</summary>
     public Component<Transform3D> Rod;
-    /// <summary>What lies where the ray ends.</summary>
+    /// <summary>What lies where the ray ends. With none its end is not marked.</summary>
     public Component<Transform3D> Dot;
-    /// <summary>The words that say how far it is.</summary>
+    /// <summary>The words that say how far it is. With none it is not said.</summary>
     public Component<Text3D> Distance;
 
     /// <summary>Something came in the way.</summary>

@@ -10,9 +10,9 @@ public sealed class Comparison : Script
     /// <summary>What is there only without it.</summary>
     public Entity[] Without = [];
 
-    /// <summary>A thing that is switched off itself, whose parts the camera and the world take on while the stand is seen with it.</summary>
+    /// <summary>A thing that is switched off itself, whose parts the camera and the world take on while the stand is seen with it. With none they stay as they are.</summary>
     [Category("The whole picture")] public Entity LookWith;
-    /// <summary>The same for without it.</summary>
+    /// <summary>The same for without it. With none they stay as they are.</summary>
     [Category("The whole picture")] public Entity LookWithout;
 
     /// <summary>What is said while it is there.</summary>

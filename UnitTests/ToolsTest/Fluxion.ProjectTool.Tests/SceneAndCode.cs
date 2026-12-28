@@ -15,13 +15,13 @@ static class SceneAndCode
     {
         var faults = new List<string>();
         var used = new HashSet<string>();
-        var scenes = Directory.GetFiles(sceneFolder, "*.json").ToDictionary(file => file, EntitiesOf);
+        var scenes = Directory.GetFiles(sceneFolder, "*.json", SearchOption.AllDirectories).ToDictionary(file => file, EntitiesOf);
         var byId = scenes.Where(scene => File.Exists(scene.Key + IdEnding)).ToDictionary(scene => File.ReadAllText(scene.Key + IdEnding).Trim(), scene => scene.Value);
         foreach (var (file, entities) in scenes)
         {
             var before = faults.Count;
             CheckScene(entities);
-            for (var index = before; index < faults.Count; index++) faults[index] = $"{Path.GetFileName(file)}: {faults[index]}";
+            for (var index = before; index < faults.Count; index++) faults[index] = $"{Path.GetRelativePath(sceneFolder, file)}: {faults[index]}";
         }
         foreach (var part in code.Parts.Where(part => part is { IsScript: true, OfTheGame: true }))
         {
@@ -48,9 +48,9 @@ static class SceneAndCode
                         if (part.Fields.FirstOrDefault(known => known.Key == field.Name) is not { } known) faults.Add($"{name} has no field {field.Name}");
                         else if (known.Shape == FieldShape.Entity) CheckLink(entities, name, known, field.Value.GetString()!);
                     }
-                    // A link that is left empty in the scene is one the person would have to find out about.
-                    foreach (var link in part.Fields.Where(field => field.Shape == FieldShape.Entity && !script.TryGetProperty(field.Key, out _)))
-                        faults.Add($"{name}.{link.Key} points at nothing");
+                    // A link that is left empty is one the person would have to find out about, unless it says what happens then.
+                    foreach (var link in part.Fields.Where(field => field.Shape == FieldShape.Entity && !SaysWhatNoneDoes(field) && !IsSet(entity, name, field.Key)))
+                        faults.Add($"{name}.{link.Key} points at nothing, and does not say what it does with none");
                 }
                 if (entity.TryGetProperty(Instance, out var source) && !byId.ContainsKey(source.GetString()!)) faults.Add($"no scene has the id {source}");
                 if (entity.TryGetProperty(Connections, out var connections))
@@ -60,11 +60,21 @@ static class SceneAndCode
 
         PartDescription? PartOf(string name) => code.Parts.FirstOrDefault(part => part.Name == name);
 
+        // In the scene itself, in the one that it is an instance of, or in all scenes that have an instance of the entity's own.
+        bool IsSet(JsonElement entity, string script, string field)
+        {
+            if (Gives(entity, script, field)) return true;
+            if (entity.TryGetProperty(Instance, out var source)) return byId.TryGetValue(source.GetString()!, out var inside) && Gives(RootOf(inside), script, field);
+            var own = byId.FirstOrDefault(scene => RootOf(scene.Value).GetProperty("uuid").ValueEquals(entity.GetProperty("uuid").GetString())).Key;
+            var instances = scenes.Values.SelectMany(scene => scene.Values).Where(each => own is not null && each.TryGetProperty(Instance, out var of) && of.GetString() == own).ToArray();
+            return instances.Length > 0 && instances.All(instance => Gives(instance, script, field));
+        }
+
         // The components and scripts on it, by the names a scene gives them. An instance has those of the scene it is of too.
         HashSet<string> PartsOn(JsonElement entity) =>
         [
             .. entity.EnumerateObject().Select(key => key.Name), .. ScriptsOf(entity).Select(script => script.GetProperty(TypeKey).GetString()!),
-            .. entity.TryGetProperty(Instance, out var source) && byId.TryGetValue(source.GetString()!, out var inside) ? PartsOn(inside.Values.First(each => !each.TryGetProperty("parent", out _))) : [],
+            .. entity.TryGetProperty(Instance, out var source) && byId.TryGetValue(source.GetString()!, out var inside) ? PartsOn(RootOf(inside)) : [],
         ];
 
         void CheckLink(Dictionary<string, JsonElement> entities, string script, FieldDescription field, string uuid)
@@ -99,6 +109,13 @@ static class SceneAndCode
         using var scene = JsonDocument.Parse(File.ReadAllText(sceneFile));
         return scene.RootElement.GetProperty("entities").EnumerateArray().ToDictionary(entity => entity.GetProperty("uuid").GetString()!, entity => entity.Clone());
     }
+
+    private static JsonElement RootOf(Dictionary<string, JsonElement> scene) => scene.Values.First(each => !each.TryGetProperty("parent", out _));
+
+    private static bool Gives(JsonElement entity, string script, string field) =>
+        ScriptsOf(entity).Any(each => each.GetProperty(TypeKey).ValueEquals(script) && each.TryGetProperty(field, out _));
+
+    private static bool SaysWhatNoneDoes(FieldDescription link) => link.Doc?.Contains("With none", StringComparison.Ordinal) == true;
 
     private static IEnumerable<JsonElement> ScriptsOf(JsonElement entity) => entity.TryGetProperty(Scripts, out var scripts) ? scripts.EnumerateArray() : [];
 }

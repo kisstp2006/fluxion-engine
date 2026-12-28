@@ -12,7 +12,7 @@ public sealed class Facing : Script
     [Range(1, 64)] public int Rows = 3;
     /// <summary>About how long it takes to turn.</summary>
     [Unit("s"), Range(0, 2)] public float TurnTime = 0.08f;
-    /// <summary>What turns along with it, such as the light of a lamp.</summary>
+    /// <summary>What turns along with it, such as the light of a lamp. With none only the picture turns.</summary>
     [PointsAt(typeof(Transform2D))] public Entity TurnsAlong;
 
     private float _angle;
