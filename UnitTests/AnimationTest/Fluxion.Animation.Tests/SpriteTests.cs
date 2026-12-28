@@ -29,6 +29,8 @@ internal static class SpriteTests
         TheSpriteShowsItsFrame();
         AutoplayWaitsForTime();
         ACharacterPlaysItsFrames();
+        AnAnimationSaysWhatItShowsAfterATime();
+        StillAnimationsShowTheirFirst();
     }
 
     /// <summary>What a sprite said, a letter each: f finished, l looped, n another frame. A frame's messages come a kind
@@ -211,6 +213,57 @@ internal static class SpriteTests
         it.World.Time.Scale = 1;
         it.World.Step();
         Check(it.Of.Playing, "started once time goes by");
+    }
+
+    /// <summary>What an animation says it shows after a time is what a sprite shows that has played it for as long, frame by frame: every loop, forwards and backwards, frames of
+    /// one length and of many.</summary>
+    private static void AnAnimationSaysWhatItShowsAfterATime()
+    {
+        var (application, world) = Apps.QuarterSecondApp();
+        var library = application.Plugins.Service<Graphics2D>().SpriteFrames;
+        // Lengths a float holds exactly end where the frames of the game do; the others are near.
+        float[][] exact = [[1], [1, 1], [1, 1, 1, 1], [0.5f, 2, 1, 0.25f, 4]], near = [[0.3f, 1.7f, 0.9f], [1.1f]];
+        foreach (var loop in Enum.GetValues<AnimationLoop>())
+            foreach (var speed in (ReadOnlySpan<float>)[1, 2, 4, 0.5f, -1, -2, 1.3f, -0.7f])
+                foreach (var (lengths, isExact) in exact.Select(static lengths => (lengths, true)).Concat(near.Select(static lengths => (lengths, false))))
+                    Follows(loop, speed, lengths, isExact && speed is not (1.3f or -0.7f));
+
+        void Follows(AnimationLoop loop, float speed, float[] lengths, bool isExact)
+        {
+            var animation = new SpriteAnimation("it", speed, loop);
+            foreach (var length in lengths) animation.Frames.Add(new SpriteFrame(default, 0, 0, 1, 1, length));
+            var frames = new SpriteFrames("it.frames") { Animations = { animation } };
+            var entity = world.Spawn(new Sprite2D(), AnimatedSprite2D.Autoplaying(library.Add(frames), 0));
+            Near(lengths.Sum() / MathF.Abs(speed), animation.Seconds, "as long as its frames");
+            Check(animation.At(0) == (0, 0) && animation.At(-1) == (0, 0), "from its start");
+            for (var step = 1; step <= 60; step++)
+            {
+                world.Step();
+                ref readonly var sprite = ref entity.Get<AnimatedSprite2D>().Value;
+                var (frame, progress) = animation.At(step * Apps.QuarterSecond);
+                var what = $"{loop} at {speed} of [{string.Join(", ", lengths)}], {step * Apps.QuarterSecond} s in: {frame} and {progress}, a sprite {sprite.Frame} and {sprite.FrameProgress}";
+                if (lengths.Length == 1 && loop == AnimationLoop.PingPong) Check(frame == 0 && sprite.Frame == 0, what);
+                else if (isExact) Check(frame == sprite.Frame && progress == sprite.FrameProgress, what);
+                // The end of a frame and the start of the one beside it are the same place.
+                else Check(MathF.Abs(frame + progress - sprite.Frame - sprite.FrameProgress) < 1e-3f || IsTurn(progress) && IsTurn(sprite.FrameProgress), what);
+            }
+            entity.Despawn();
+        }
+
+        static bool IsTurn(float progress) => progress is < 1e-3f or > 1 - 1e-3f;
+    }
+
+    private static void StillAnimationsShowTheirFirst()
+    {
+        var none = new SpriteAnimation("none", 4);
+        Check(none.At(3) == (0, 0) && none.Seconds == 0, "one with no frames has none to show");
+        var still = new SpriteAnimation("still", 0) { Frames = { default, default } };
+        Check(still.At(3) == (0, 0) && still.Seconds == 0, "one with no speed stands on its first");
+        still.Speed = float.NaN;
+        Check(still.At(3) == (0, 0) && still.Seconds == 0, "nor one whose speed is no number");
+        still.Speed = 4;
+        Check(still.At(float.PositiveInfinity) == (0, 0) && still.At(float.NaN) == (0, 0), "a time that is none is its start");
+        Check(still.At(100000.125f).Frame == 0 && still.At(100000.375f).Frame == 1, "and after a day it is still where it should be");
     }
 
     private const string JumpText = """

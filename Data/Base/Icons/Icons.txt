@@ -422,3 +422,5 @@ zoom_cancel
 zoom_in
 zoom_out
 zoom_reset
+curve
+magnet

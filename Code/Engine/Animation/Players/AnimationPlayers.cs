@@ -171,24 +171,9 @@ public sealed partial class AnimationPlayers : WorldModule
         PassEvents(entity, library, playing, blend, startedAt, player.Position, player.Fresh);
         player.Fresh = false;
         var length = playing.Length;
-        var ended = false;
-        switch (playing.Loop)
-        {
-            case LoopMode.None:
-                // Ended at the end it goes toward, or past either.
-                if (player.Position >= length || player.Position < 0 || (player.Backwards && player.Position <= 0))
-                {
-                    player.Position = Math.Clamp(player.Position, 0, length);
-                    ended = true;
-                }
-                break;
-            case LoopMode.Repeat:
-                player.Position = length > 0 ? Wrapped(player.Position, length) : 0;
-                break;
-            default:
-                player.Position = length > 0 ? Wrapped(player.Position, length * 2) : 0;
-                break;
-        }
+        // Ended at the end it goes toward, or past either.
+        var ended = playing.Loop == LoopMode.None && (player.Position >= length || player.Position < 0 || (player.Backwards && player.Position <= 0));
+        player.Position = playing.Loop.InRound(player.Position, length);
         // What it fades out of goes on as it was, until the fade is done.
         if (player.FadeLength > 0)
         {
@@ -197,13 +182,7 @@ public sealed partial class AnimationPlayers : WorldModule
             if (!before.IsNone)
             {
                 player.FadingPosition += delta * player.Speed * direction * library.RateOf(before, blend);
-                var beforeLength = before.Length;
-                player.FadingPosition = before.Loop switch
-                {
-                    LoopMode.None => Math.Clamp(player.FadingPosition, 0, beforeLength),
-                    LoopMode.Repeat => beforeLength > 0 ? Wrapped(player.FadingPosition, beforeLength) : 0,
-                    _ => beforeLength > 0 ? Wrapped(player.FadingPosition, beforeLength * 2) : 0,
-                };
+                player.FadingPosition = before.Loop.InRound(player.FadingPosition, before.Length);
             }
         }
         if (!ended) return true;
@@ -244,13 +223,6 @@ public sealed partial class AnimationPlayers : WorldModule
     private readonly struct EventSink(List<(EntityId Entity, ClipEvent Passed)> reached, EntityId entity) : IClipEventSink
     {
         public void Reached(in ClipEvent passed) => reached.Add((entity, passed));
-    }
-
-    /// <summary>The floored remainder: never below nought, where <c>%</c> keeps the sign of the value.</summary>
-    private static float Wrapped(float value, float length)
-    {
-        var left = value % length;
-        return left < 0 ? left + length : left;
     }
 
     private void Start(EntityId entity, ref AnimationPlayer player, short animation, float from, float blend)
@@ -401,7 +373,7 @@ public sealed partial class AnimationPlayers : WorldModule
     {
         if (playable.Clip is { } clip)
         {
-            rig.Sample(clip, rig.BindingOf(library, clip), TimeIn(clip.Length, clip.Loop, position), 1, into);
+            rig.Sample(clip, rig.BindingOf(library, clip), clip.Loop.TimeShown(position, clip.Length), 1, into);
             return;
         }
         var space = playable.Space!;
@@ -409,7 +381,7 @@ public sealed partial class AnimationPlayers : WorldModule
         var clips = library.PointClips(space);
         Span<float> weights = stackalloc float[clips.Length];
         space.WeightsAt(blend, weights);
-        var through = TimeIn(1, space.Loop, position);
+        var through = space.Loop.TimeShown(position, 1);
         for (var at = 0; at < clips.Length; at++)
         {
             if (!(weights[at] > 0) || clips[at] is not { } played) continue;
@@ -418,18 +390,24 @@ public sealed partial class AnimationPlayers : WorldModule
         into.Settle(rig);
     }
 
-    /// <summary>Where in something that lasts <paramref name="length"/> a position is: back and forth for one that
-    /// goes back and forth.</summary>
-    private static float TimeIn(float length, LoopMode loop, float position) =>
-        loop == LoopMode.PingPong && position > length ? length * 2 - position : position;
+    /// <summary>A rig for what moves entities by tracks beside the players: tracks and clips are bound to any entity by it. With no <paramref name="root"/> each says itself what it is
+    /// bound to. Make another once it does not fit any more (<see cref="AnimationRig.StillFits"/>).</summary>
+    public AnimationRig NewRig(EntityId root) => new(World, _poses, ResourcesNow, root);
+
+    /// <summary>Has the player of the entity pose once more in the next pass, though nothing of it changed: after something else has moved what it moves, and moves it no longer.</summary>
+    public void PoseAgain(EntityId entity)
+    {
+        ref var player = ref World.Entities.FindEvenDisabled<AnimationPlayer>(entity);
+        if (!Unsafe.IsNullRef(ref player) && player.PosedLook != 0) player.PosedLook = NoLook;
+    }
 
     /// <summary>Poses <paramref name="root"/> and what is under it as <paramref name="clip"/> says they are
     /// <paramref name="time"/> seconds in, with no player: what an editor shows as it scrubs. What a track cannot move
     /// is passed over.</summary>
     public void Pose(EntityId root, AnimationClip clip, float time)
     {
-        var rig = new AnimationRig(World, _poses, ResourcesNow, root);
-        var binding = rig.BindOnce(clip);
+        var rig = NewRig(root);
+        var binding = rig.Bind(clip, root);
         rig.Posed.Clear();
         rig.Sample(clip, binding, time, 1, rig.Posed);
         rig.Posed.Put(rig);

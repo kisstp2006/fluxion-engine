@@ -10,6 +10,7 @@ JobsTests.Run();
 ClipTests.Run();
 PersonTests.Run();
 PlayerTests.Run();
+RigTests.Run();
 TweenTests.Run();
 SpriteTests.Run();
 PauseTests.Run();
