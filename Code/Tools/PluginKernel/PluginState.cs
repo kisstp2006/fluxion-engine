@@ -46,4 +46,7 @@ public sealed record PluginOrder(IReadOnlyList<PluginCard> Started, IReadOnlyDic
 {
     /// <summary>The plugins each one that is on was put after, as it needs them or works with them.</summary>
     internal IReadOnlyDictionary<string, IReadOnlyList<string>> BuiltOn { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>The plugins that are there and not on, by id.</summary>
+    internal IReadOnlyList<PluginCard> LeftOut { get; init; } = [];
 }

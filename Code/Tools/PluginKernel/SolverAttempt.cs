@@ -155,6 +155,7 @@ internal sealed class SolverAttempt
     public PluginOrder Order()
     {
         var left = _byId.Where(IsOn).ToList();
+        PluginCard[] leftOut = [.. _byId.Where(card => !IsOn(card))];
         var placed = new HashSet<string>();
         var order = new List<PluginCard>();
         var builtOn = new Dictionary<string, IReadOnlyList<string>>();
@@ -168,7 +169,7 @@ internal sealed class SolverAttempt
             placed.Add(next.Id);
             order.Add(next);
         }
-        return new(order, _states) { BuiltOn = builtOn };
+        return new(order, _states) { BuiltOn = builtOn, LeftOut = leftOut };
 
         bool IsPlaced(PluginCard card) => placed.Contains(card.Id);
 

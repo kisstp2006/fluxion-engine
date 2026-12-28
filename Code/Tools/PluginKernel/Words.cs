@@ -8,10 +8,11 @@ namespace Fluxion.Plugins.Kernel;
 /// <summary>The texts of the plugins in one language, by their ids. A text missing in the language is shown in English, and
 /// one that is nowhere as its id, so that nothing is ever blank.</summary>
 /// <remarks>A plugin's file, <c>words/en.json</c>, names its texts without the plugin's id. A translation is a row of the
-/// kind "words" with a language and a folder, in which each file is called after the plugin whose texts it has.</remarks>
+/// kind "words" with a language and a folder, in which each file is called after the plugin whose texts it has. A plugin that
+/// is not on has its titles all the same: by them a person is told what is off.</remarks>
 public sealed class Words
 {
-    private const string English = "en", FileEnd = ".json", RowKind = "words", Title = "title", Count = "count";
+    private const string English = "en", FileEnd = ".json", RowKind = "words", Title = "title", TitleEnd = "." + Title, Count = "count";
 
     /// <summary>A text by its forms; one that has no number in it has only <see cref="PluralRules.Other"/>.</summary>
     private sealed record Word(string Language, IReadOnlyDictionary<string, string> Forms)
@@ -34,7 +35,7 @@ public sealed class Words
         _words = In(language);
     }
 
-    /// <summary>Reads the words of the plugins that are on.</summary>
+    /// <summary>Reads the words of the plugins that are on, and the titles of the others.</summary>
     /// <param name="usersFile">Words of the user's own, by their whole ids, which win over all others.</param>
     public static Words Of(PluginOrder order, string language, string? usersFile) => new(order, language, usersFile);
 
@@ -76,30 +77,32 @@ public sealed class Words
             foreach (var row in card.Rows.Where(row => row.Kind == RowKind && row.Values.GetValueOrDefault("language") == language))
             {
                 var folder = Path.Combine(card.Folder, row.Values.GetValueOrDefault("folder", language));
-                foreach (var translated in _order.Started)
+                foreach (var translated in AllCards)
                     if (Path.Combine(folder, translated.Id + FileEnd) is var file && File.Exists(file)) Read(words, file, language, card.Id, translated.Id);
             }
         ReadOwn(words, language);
         return words;
     }
 
+    private IEnumerable<PluginCard> AllCards => _order.Started.Concat(_order.LeftOut);
+
     private Dictionary<string, Word> InEnglish()
     {
         var words = new Dictionary<string, Word>();
         ReadOwn(words, English);
         // What a plugin's attributes say is English too, until a file says otherwise.
-        foreach (var card in _order.Started)
+        foreach (var card in AllCards)
         {
-            words.TryAdd(card.Id + "." + Title, Plain(English, card.Title));
+            words.TryAdd(card.Id + TitleEnd, Plain(English, card.Title));
             foreach (var row in card.Rows)
-                if (row.Values.TryGetValue(Title, out var title)) words.TryAdd(row.Id + "." + Title, Plain(English, title));
+                if (row.Values.TryGetValue(Title, out var title)) words.TryAdd(row.Id + TitleEnd, Plain(English, title));
         }
         return words;
     }
 
     private void ReadOwn(Dictionary<string, Word> words, string language)
     {
-        foreach (var card in _order.Started)
+        foreach (var card in AllCards)
             if (card.Words is not null && Path.Combine(card.Folder, card.Words, language + FileEnd) is var file && File.Exists(file)) Read(words, file, language, card.Id, card.Id);
     }
 
@@ -107,15 +110,16 @@ public sealed class Words
     /// <param name="of">The plugin whose texts are in it.</param>
     private void Read(Dictionary<string, Word> words, string file, string language, string from, string of)
     {
+        var isOn = !_order.LeftOut.Any(card => card.Id == of);
         try
         {
             // First all, then taken: nothing of a file that is broken further down is used.
             foreach (var (id, word) in JsonFile.Read(file, root => JsonFile.Members(root, "a file of words").Select(member => (member.Name, Of(language, member))).ToArray()))
-                words.TryAdd(RowCard.FullId(of, id), word);
+                if (RowCard.FullId(of, id) is var fullId && (isOn || fullId.EndsWith(TitleEnd, StringComparison.Ordinal))) words.TryAdd(fullId, word);
         }
         catch (Exception error) when (error is PluginCardException or IOException or UnauthorizedAccessException)
         {
-            if (!_problems.Any(problem => problem.Fault.Message == error.Message)) _problems.Add(new(from, "reading its words", error, 1));
+            if (isOn && !_problems.Any(problem => problem.Fault.Message == error.Message)) _problems.Add(new(from, "reading its words", error, 1));
         }
     }
 
