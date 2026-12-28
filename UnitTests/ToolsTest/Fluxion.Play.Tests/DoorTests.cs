@@ -96,10 +96,10 @@ internal static class DoorTests
         check(await IsLetIn(), "and the next one comes in all the same");
         // Many that come and go at once: some are gone before the door has seen them.
         const int Knockers = 8, Knocks = 50;
-        await Task.WhenAll(Enumerable.Range(0, Knockers).Select(_ => Task.Run(() =>
+        await Task.WhenAll(Enumerable.Range(0, Knockers).Select(_ => Task.Factory.StartNew(() =>
         {
             for (var knock = 0; knock < Knocks; knock++) Knock(folder).Dispose();
-        }))).WaitAsync(Patience);
+        }, TaskCreationOptions.LongRunning))).WaitAsync(Patience);
         check(await IsLetIn(), "and after many that came and went");
 
         // Each is told a pipe of its own beside.

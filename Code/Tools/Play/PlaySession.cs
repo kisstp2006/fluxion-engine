@@ -279,10 +279,12 @@ public sealed class PlaySession : IPlayedGame
         return start;
     }
 
-    private static async Task EachLineAsync(StreamReader output, Action<string> read)
+    /// <summary>Reads on a thread of its own: Windows holds the thread that reads another program's output until that says something, and of those that all
+    /// share there are only as many as processors.</summary>
+    private static Task EachLineAsync(StreamReader output, Action<string> read) => Task.Factory.StartNew(() =>
     {
-        while (await output.ReadLineAsync().ConfigureAwait(false) is { } line) read(line);
-    }
+        while (output.ReadLine() is { } line) read(line);
+    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     private void Kill()
     {

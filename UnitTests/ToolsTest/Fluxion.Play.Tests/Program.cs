@@ -88,9 +88,13 @@ try
     {
         if (state == PlayState.Running) playing.Send("renderer.vsync off");
     };
+    for (var waited = Stopwatch.StartNew(); HeldThreads() > 1 && waited.Elapsed.TotalSeconds < 5;) await Task.Delay(20);
+    var held = HeldThreads();
     playing.Start();
     await heard.Task.WaitAsync(patience);
     Check(playing.State == PlayState.Running && playing.ProcessId != 0, "a command is heard while it runs");
+    for (var waited = Stopwatch.StartNew(); HeldThreads() > held && waited.Elapsed.TotalSeconds < 5;) await Task.Delay(20);
+    Check(HeldThreads() <= held, $"a game that says nothing holds none of the threads that all share, of which there are few: {HeldThreads()} after {held}");
     Check(await playing.StopAsync() == new PlayEnd(PlayOutcome.Stopped, 0) && !playing.Send("quit") && playing.ProcessId == 0, "one asked to stop ends by itself");
 
     // More than a pipe holds, so a game nobody read any more would never end.
@@ -133,6 +137,13 @@ try
     if (Environment.GetEnvironmentVariable("FLUXION_TEST_GAME") is { Length: > 0 } real) await PlayReal(real);
     Console.WriteLine($"Fluxion.Play: {checks} checks passed");
     return 0;
+
+    static int HeldThreads()
+    {
+        ThreadPool.GetMaxThreads(out var most, out _);
+        ThreadPool.GetAvailableThreads(out var free, out _);
+        return most - free;
+    }
 
     PlayOptions Options(string? scene, bool build = true) => new()
     {

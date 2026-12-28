@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,9 @@ internal sealed class WorkerProcess : IDisposable
     private const string Unhandled = "Unhandled exception. ", StackPlace = "   at ";
 
     private readonly Process _program;
+    private readonly Thread _errors;
+    /// <summary>What it said and nobody heard yet, with null at its end.</summary>
+    private readonly BlockingCollection<string?> _lines = [];
     private bool _saidPlace;
 
     /// <summary>How it ended: what it had said last, whether it was ended as it did not go on, and its exit code.</summary>
@@ -37,8 +41,28 @@ internal sealed class WorkerProcess : IDisposable
         _program = Process.Start(start) ?? throw new IOException("dotnet did not start");
         // It ends as its input does too, but in the middle of a build a busy computer takes long to let it know.
         EndsWithUs.Take(_program);
-        _program.ErrorDataReceived += (_, said) => HearError(said.Data);
-        _program.BeginErrorReadLine();
+        _errors = OnItsOwn("What the code worker says is wrong", _program.StandardError, HearError);
+        OnItsOwn("What the code worker says", _program.StandardOutput, _lines.Add);
+    }
+
+    /// <summary>Reads on a thread of its own, for as long as the program lives: Windows holds the thread that reads another program's output until that says
+    /// something, and of those that all share there are only as many as processors.</summary>
+    /// <param name="hear">Hears null at the end.</param>
+    private static Thread OnItsOwn(string name, StreamReader output, Action<string?> hear)
+    {
+        var reading = new Thread(() =>
+        {
+            string? line;
+            do
+            {
+                try { line = output.ReadLine(); }
+                catch (Exception closed) when (closed is IOException or ObjectDisposedException) { line = null; }
+                hear(line);
+            }
+            while (line is not null);
+        }) { Name = name, IsBackground = true };
+        reading.Start();
+        return reading;
     }
 
     private void HearError(string? line)
@@ -74,7 +98,6 @@ internal sealed class WorkerProcess : IDisposable
         var last = new WorkerLine(WorkerSays.Compiling);
         while (true)
         {
-            var line = _program.StandardOutput.ReadLineAsync();
             var before = Worked();
             var wait = last switch
             {
@@ -82,29 +105,36 @@ internal sealed class WorkerProcess : IDisposable
                 { Says: WorkerSays.Loading } => patience * LoadingPatience,
                 _ => Timeout.InfiniteTimeSpan,
             };
-            if (!line.Wait(wait) && !GoesOnLater(line, before + wait, patience))
+            if (!_lines.TryTake(out var line, wait) && !GoesOnLater(out line, before + wait, patience))
             {
                 Kill();
-                _program.WaitForExit();
+                WaitForEnd();
                 return new(last, Hung: true, 0);
             }
-            if (line.Result is not { } text) break;
-            if (Read(text) is not { } said) continue;
+            if (line is null) break;
+            if (Read(line) is not { } said) continue;
             if (said.Says is not (WorkerSays.Settled or WorkerSays.Program)) last = said;
             heard(said);
         }
-        _program.WaitForExit();
+        WaitForEnd();
         return new(last, Hung: false, _program.ExitCode);
+    }
+
+    /// <summary>Until it has ended and all is heard that it said was wrong.</summary>
+    private void WaitForEnd()
+    {
+        _program.WaitForExit();
+        _errors.Join();
     }
 
     /// <summary>Waits on for a program that had no answer in time, while it has not worked for that long.</summary>
     /// <returns>Whether it answered.</returns>
-    private bool GoesOnLater(Task<string?> line, TimeSpan mostWorked, TimeSpan patience)
+    private bool GoesOnLater(out string? line, TimeSpan mostWorked, TimeSpan patience)
     {
         const int Longer = 5, Looks = 4;
         for (var waited = Stopwatch.StartNew(); waited.Elapsed < patience * Longer && Worked() < mostWorked;)
-            if (line.Wait(patience / Looks)) return true;
-        return line.IsCompleted;
+            if (_lines.TryTake(out line, patience / Looks)) return true;
+        return _lines.TryTake(out line);
     }
 
     /// <summary>The time processors have worked for it.</summary>
