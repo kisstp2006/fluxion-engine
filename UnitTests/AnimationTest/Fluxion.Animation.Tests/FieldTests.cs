@@ -10,6 +10,7 @@ using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
+using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using static Fluxion.Animation.Tests.Checks;
@@ -29,7 +30,10 @@ namespace Fluxion.Animation.Tests
             WhatIsNoNumberIsRefused();
             OnlyWhatFitsIsWritten();
             KeysAreReadForTheirField();
+            AKeyTakesWhatASceneHas();
             NamesOfMembersEitherWay();
+            BytesAreKeptAndGivenBack();
+            AFieldIsGivenByItsTextInAScene();
         }
 
         private static Span<byte> BytesOf<T>(ref T value) where T : unmanaged => MemoryMarshal.AsBytes(new Span<T>(ref value));
@@ -155,6 +159,28 @@ namespace Fluxion.Animation.Tests
             }
         }
 
+        /// <summary>A scene has a component's vectors as objects and a script's as lists: either is a key's value as it stands there.</summary>
+        private static void AKeyTakesWhatASceneHas()
+        {
+            var (_, world) = Apps.QuarterSecondApp();
+            var turn = Quaternion.CreateFromYawPitchRoll(0.3f, 0.2f, 0.1f);
+            var it = world.Spawn(new Transform3D { Position = new(1, 2, 3), Rotation = turn, Scale = new(4, 5, 6) }, new Appearance { Modulate = new Color(0.1f, 0.2f, 0.3f, 0.4f) },
+                new Fields.Gauge { Value = 7, Margins = new(1, 2, 3, 4), Turn = turn, Tint = new Color(0.5f, 0.6f, 0.7f, 0.8f), Mix = Fields.Mixing.SlowlyOver, On = true });
+            foreach (var property in (string[])["Transform3D.position", "Transform3D.rotation", "Transform3D.scale", "Appearance.modulate", $"{Gauge}.Value", $"{Gauge}.Margins", $"{Gauge}.Turn", $"{Gauge}.Tint", $"{Gauge}.Mix", $"{Gauge}.On"])
+            {
+                var field = PropertyField.Resolve(property)!;
+                field.TryRead(world.Entities, it.Id, out var there);
+                using var scene = JsonDocument.Parse(SceneParts.Get(it, field.Component.Name)!);
+                var text = scene.RootElement.GetProperty(property[(property.LastIndexOf('.') + 1)..]);
+                Check(AnimationFile.ValueOf(text, field.Kind) is { } value && value.Kind == field.Kind, $"{property} of a scene, {text}, is a {field.Kind}");
+                field.Write(world.Entities, it.Id, AnimationFile.ValueOf(text, field.Kind)!.Value);
+                Check(field.TryRead(world.Entities, it.Id, out var after) && after == there, $"{property} is {after} by it, and was {there}");
+            }
+            using var parts = JsonDocument.Parse("""{ "short": { "x": 1, "y": 2 }, "list": [1, 2, 3] }""");
+            Check(AnimationFile.ValueOf(parts.RootElement.GetProperty("short"), ValueKind.Vector3) is null, "one with a part missing is none");
+            Check(AnimationFile.ValueOf(parts.RootElement.GetProperty("list"), ValueKind.Vector3) == TrackValue.Of(new Vector3(1, 2, 3)), "a list as before");
+        }
+
         private static void NamesOfMembersEitherWay()
         {
             var (_, world) = Apps.QuarterSecondApp();
@@ -167,6 +193,98 @@ namespace Fluxion.Animation.Tests
                 var before = GC.GetAllocatedBytesForCurrentThread();
                 for (var time = 0; time < 100; time++) mix.Write(world.Entities, it.Id, name);
                 Check(GC.GetAllocatedBytesForCurrentThread() == before, "and writing it leaves no garbage");
+            }
+        }
+
+        /// <summary>What a field held before something moved it goes back bit for bit, whatever is in it.</summary>
+        private static void BytesAreKeptAndGivenBack()
+        {
+            var (application, world) = Apps.QuarterSecondApp();
+            var friend = world.Spawn();
+            var start = new Fields.Gauge
+            {
+                Value = BitConverter.Int32BitsToSingle(0x7FC12345), Margins = new(1, 2, 3, 4), Turn = new Quaternion(9, 9, 9, 9), Mix = Fields.Mixing.Face, Layers = 0x89ABCDEF, Count = int.MaxValue, On = true,
+                Friend = friend.Id, Bones = application.Resources.Add("bones", new Skeleton([new Bone("Hips")])),
+            };
+            (start.Inner.Mask, start.Inner.Lean) = (0xFFFFFFFF, Quaternion.Identity);
+            var it = world.Spawn(start);
+            foreach (var (path, size) in ((string, int)[])[("Value", 4), ("Margins", 16), ("Turn", 16), ("Mix", 1), ("Layers", 4), ("Count", 4), ("On", 1), ("Friend", 8), ("Bones", 8), ("Inner.Mask", 4),
+                ("Inner.Held", 8), ("Inner", Unsafe.SizeOf<Fields.Part>()), ("Parts[1].Turns", 32), ("Value,Count", 8)])
+            {
+                var field = PropertyField.ResolveWhole($"{Gauge}.{path}")!;
+                Check(field.Size == size, $"{path} is {size} bytes: {field.Size}");
+                it.Get<Fields.Gauge>().Value = start;
+                var kept = new byte[field.Size];
+                Check(field.KeepBytes(world.Entities, it.Id, kept), $"{path} is kept");
+                byte[] others = [.. kept.Select(static part => (byte)(part ^ 1))];
+                Check(field.GiveBytes(world.Entities, it.Id, others), $"{path} is given another");
+                Check(!BytesOf(ref it.Get<Fields.Gauge>().Value).SequenceEqual(BytesOf(ref start)), $"{path} is another");
+                Check(field.GiveBytes(world.Entities, it.Id, kept) && BytesOf(ref it.Get<Fields.Gauge>().Value).SequenceEqual(BytesOf(ref start)), $"{path} is back, and nothing else was touched");
+            }
+            Check(PropertyField.ResolveWhole($"{Gauge}.Bones.Index") is null && PropertyField.ResolveWhole($"{Gauge}.Nothing") is null && PropertyField.ResolveWhole("Text2D.text") is null, "no half of a name, nothing that is not there or lies elsewhere");
+
+            // One that moves has bytes too, and one that is whole does not move.
+            var x = PropertyField.Resolve("Transform2D.x,y")!;
+            var whole = PropertyField.ResolveWhole($"{Gauge}.Value")!;
+            Check(x.Size == 8 && whole is { Kind: ValueKind.None } && !whole.Takes(ValueKind.None) && !whole.Takes(ValueKind.Number), "a field that is moved, and one that is only given");
+            Check(!whole.Write(world.Entities, it.Id, default) && !whole.TryRead(world.Entities, it.Id, out _), "which takes no value");
+
+            // Switched off it is there all the same, and what is put back is right once it is on.
+            world.Entities.SetEnabled<Fields.Gauge>(it.Id, false);
+            var count = PropertyField.Resolve($"{Gauge}.Count")!;
+            var number = 12;
+            Span<byte> four = stackalloc byte[4];
+            Check(count.KeepBytes(world.Entities, it.Id, four) && MemoryMarshal.Read<int>(four) == int.MaxValue && count.GiveBytes(world.Entities, it.Id, BytesOf(ref number)), "of a component that is off");
+            world.Entities.SetEnabled<Fields.Gauge>(it.Id, true);
+            Check(it.Get<Fields.Gauge>().Value.Count == 12, "given while it was off");
+            Check(!count.KeepBytes(world.Entities, friend.Id, four) && !count.GiveBytes(world.Entities, friend.Id, four), "an entity with no such component has none");
+            it.Despawn();
+            Check(!count.KeepBytes(world.Entities, it.Id, four) && !count.GiveBytes(world.Entities, it.Id, four), "nor one that is gone");
+            var isTold = false;
+            try
+            {
+                count.KeepBytes(world.Entities, friend.Id, four[..2]);
+            }
+            catch (ArgumentException)
+            {
+                isTold = true;
+            }
+            Check(isTold, "too little room is told");
+        }
+
+        private static void AFieldIsGivenByItsTextInAScene()
+        {
+            var (application, world) = Apps.QuarterSecondApp();
+            File.WriteAllText(Path.Combine(Apps.ProjectFolder, "given.anim"), """{ "fluxion_animation": 1, "animations": [ { "name": "given", "length": 1, "tracks": [] } ] }""");
+            var id = application.Files.Assets.EnsureId("res://given.anim");
+            var options = new SceneLoadOptions { Files = application.Files, Resources = application.Resources };
+            var it = world.Spawn(new Players.AnimationPlayer(), new Fields.Gauge());
+            var before = world.Entities.Count;
+            var held = new HeldResources();
+            var library = PropertyField.ResolveWhole("AnimationPlayer.library")!;
+            var given = library.BytesOf(world, $"\"{id}\"", options, held);
+            Check(world.Entities.Count == before, "nothing is left in the world by it");
+            Check(library.GiveBytes(world.Entities, it.Id, given), "given");
+            var handle = it.Get<Players.AnimationPlayer>().Value.Library;
+            Check(application.Resources.Get(handle)?.Clips[0].Name == "given" && it.Get<Players.AnimationPlayer>().Value.Speed == 1, "the resource that a scene would have there, and nothing else is changed");
+            Check(library.BytesOf(world, "null", options, held).All(static part => part == 0), "none");
+            held.LetGo();
+            Check(application.Resources.Get(handle) is null, "and gone once it is let go of");
+
+            Check(PropertyField.ResolveWhole($"{Gauge}.Mix")!.BytesOf(world, "\"slowly_over\"", options, held) is [(byte)Fields.Mixing.SlowlyOver], "any field by the text that a scene has");
+            Check(MemoryMarshal.Read<Quaternion>(PropertyField.ResolveWhole($"{Gauge}.Inner.Lean")!.BytesOf(world, """{ "X": 0, "Y": 1, "Z": 0, "W": 0 }""", options, held)) == new Quaternion(0, 1, 0, 0), "also one inside another");
+            foreach (var (path, text) in ((string, string)[])[("Mix", "\"nowhere\""), ("Turn", "true"), ("Parts[1].Lean", """{ "Y": 1 }"""), ("Value,Count", "1")])
+            {
+                var isTold = false;
+                try
+                {
+                    PropertyField.ResolveWhole($"{Gauge}.{path}")!.BytesOf(world, text, options, held);
+                }
+                catch (Exception wrong) when (wrong is SceneException or ArgumentException)
+                {
+                    isTold = true;
+                }
+                Check(isTold && world.Entities.Count == before, $"{path} by {text} is told, and leaves nothing in the world");
             }
         }
     }

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
+using System.Text;
+using System.Text.Json;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
 using Fluxion.Ecs;
 
 namespace Fluxion.Animation.Evaluation;
@@ -17,7 +21,7 @@ namespace Fluxion.Animation.Evaluation;
 /// </summary>
 public sealed unsafe class PropertyField
 {
-    private enum PartKind : byte { Floats, Double, Integer, Flag, Enum }
+    private enum PartKind : byte { Floats, Double, Integer, Flag, Enum, Whole }
 
     /// <summary>So many numbers beside each other, each of so many bytes, which are a value of <paramref name="Holds"/> together.</summary>
     private readonly record struct Part(int Offset, PartKind Kind, int Count, int Bytes, ValueKind Holds, bool Signed = false, IReadOnlyList<string>? Members = null);
@@ -30,18 +34,24 @@ public sealed unsafe class PropertyField
     private const int SingleBits = 32, DoubleBits = 64, EntityBytes = 8;
 
     private readonly SceneComponent _component;
+    private readonly string _path;
     private readonly Part[] _parts;
 
-    private PropertyField(SceneComponent component, Part[] parts, ValueKind kind)
+    private PropertyField(SceneComponent component, string path, Part[] parts, ValueKind kind)
     {
         _component = component;
+        _path = path;
         _parts = parts;
         Kind = kind;
+        Size = parts.Sum(static part => part.Count * part.Bytes);
     }
 
     /// <summary>The kind of value it holds: a number, a vector of as many numbers as its parts have, a rotation, a
-    /// colour, a flag, or a name for an enum.</summary>
+    /// colour, a flag, or a name for an enum. None for one that <see cref="ResolveWhole(string)"/> gave: it has only its bytes.</summary>
     public ValueKind Kind { get; }
+
+    /// <summary>How many bytes all its parts are: what <see cref="KeepBytes"/> needs room for.</summary>
+    public int Size { get; }
 
     /// <summary>The component it is a part of.</summary>
     public SceneComponent Component => _component;
@@ -50,12 +60,23 @@ public sealed unsafe class PropertyField
     public static PropertyField? Resolve(string property) => Resolve(property, out _);
 
     /// <summary>The same, with why there is none.</summary>
-    public static PropertyField? Resolve(string property, out TrackProblem problem)
+    public static PropertyField? Resolve(string property, out TrackProblem problem) => Find(property, FieldOf, out problem);
+
+    /// <summary>The field <paramref name="property"/> names whatever it holds, also a resource, an entity, a set of layers or a whole struct: its bytes are kept and given, and it
+    /// goes from one value to another at once. Found anew each time: keep it.</summary>
+    public static PropertyField? ResolveWhole(string property) => ResolveWhole(property, out _);
+
+    /// <summary>The same, with why there is none.</summary>
+    public static PropertyField? ResolveWhole(string property, out TrackProblem problem) => Find(property, WholeOf, out problem);
+
+    private delegate PropertyField? Finder(SceneComponent component, string path, out TrackProblem problem);
+
+    private static PropertyField? Find(string property, Finder fieldOf, out TrackProblem problem)
     {
         problem = TrackProblem.UnknownComponent;
         // The name of a component may have dots itself, and may go on from another's: MyGame.Health, MyGame.Health.Shield.
         for (var dot = property.IndexOf('.'); dot >= 0; dot = property.IndexOf('.', dot + 1))
-            if (SceneComponents.Find(property.AsSpan(0, dot)) is { } component && FieldOf(component, property[(dot + 1)..], out problem) is { } field) return field;
+            if (SceneComponents.Find(property.AsSpan(0, dot)) is { } component && fieldOf(component, property[(dot + 1)..], out problem) is { } field) return field;
         return null;
     }
 
@@ -67,24 +88,38 @@ public sealed unsafe class PropertyField
             problem = TrackProblem.None;
             if (known.TryGetValue(path, out var held)) return held;
             var parts = new List<Part>();
-            foreach (var one in path.Split(',', StringSplitOptions.TrimEntries))
+            foreach (var one in PathsIn(path))
             {
                 if (PartOf(component, one, out problem) is not { } part) return null;
                 parts.Add(part);
             }
             var kind = KindOf(component, path, parts);
-            if (kind != ValueKind.None) return known[path] = new PropertyField(component, [.. parts], kind);
+            if (kind != ValueKind.None) return known[path] = new PropertyField(component, path, [.. parts], kind);
             problem = TrackProblem.CannotMove;
             return null;
         }
     }
+
+    private static PropertyField? WholeOf(SceneComponent component, string path, out TrackProblem problem)
+    {
+        problem = TrackProblem.None;
+        var parts = new List<Part>();
+        foreach (var one in PathsIn(path))
+        {
+            if (PlaceOf(component, one, out problem) is not var (type, offset, _)) return null;
+            parts.Add(new Part(offset, PartKind.Whole, 1, LayoutOf(type).Size, ValueKind.None));
+        }
+        return new PropertyField(component, path, [.. parts], ValueKind.None);
+    }
+
+    private static string[] PathsIn(string path) => path.Split(',', StringSplitOptions.TrimEntries);
 
     private static ValueKind KindOf(SceneComponent component, string path, List<Part> parts)
     {
         if (parts.Count == 1) return parts[0].Holds;
         var numbers = parts.Sum(static part => part.Count);
         // A struct may be saved as a key for each of its numbers: it is that struct when all of them are named.
-        var keys = string.Join(", ", path.Split(',', StringSplitOptions.TrimEntries));
+        var keys = string.Join(", ", PathsIn(path));
         return KindOf(numbers, component.Fields.FirstOrDefault(field => field.Name == keys)?.Type);
     }
 
@@ -242,7 +277,7 @@ public sealed unsafe class PropertyField
 
     /// <summary>Whether it takes a value of <paramref name="kind"/>: its own; a number for a flag, the other way round, or for an enum's member; and any four numbers where
     /// they are neither a rotation nor a colour.</summary>
-    public bool Takes(ValueKind kind) => kind == Kind || Kind switch
+    public bool Takes(ValueKind kind) => kind != ValueKind.None && kind == Kind || Kind switch
     {
         ValueKind.Number => kind == ValueKind.Flag,
         ValueKind.Flag or ValueKind.Name => kind == ValueKind.Number,
@@ -289,11 +324,81 @@ public sealed unsafe class PropertyField
         return true;
     }
 
+    /// <summary>Copies what the entity's component holds there as it is, to be given back later: also of a component that is switched off. False where the entity has none.</summary>
+    /// <param name="into">Room for <see cref="Size"/> bytes.</param>
+    public bool KeepBytes(World world, EntityId entity, Span<byte> into)
+    {
+        CheckRoom(into.Length, nameof(into));
+        var bytes = (byte*)_component.AddressEvenDisabled(world, entity);
+        if (bytes == null) return false;
+        foreach (ref readonly var part in _parts.AsSpan())
+        {
+            var size = part.Count * part.Bytes;
+            new ReadOnlySpan<byte>(bytes + part.Offset, size).CopyTo(into);
+            into = into[size..];
+        }
+        return true;
+    }
+
+    /// <summary>Puts there what <see cref="KeepBytes"/> or <see cref="BytesOf"/> gave of this field, bit for bit: also in a component that is switched off. False where the
+    /// entity has none.</summary>
+    public bool GiveBytes(World world, EntityId entity, ReadOnlySpan<byte> from)
+    {
+        CheckRoom(from.Length, nameof(from));
+        var bytes = (byte*)_component.AddressEvenDisabled(world, entity);
+        if (bytes == null) return false;
+        foreach (ref readonly var part in _parts.AsSpan())
+        {
+            var size = part.Count * part.Bytes;
+            from[..size].CopyTo(new Span<byte>(bytes + part.Offset, size));
+            from = from[size..];
+        }
+        return true;
+    }
+
+    private void CheckRoom(int bytes, string name)
+    {
+        if (bytes < Size) throw new ArgumentException($"{_component.Name}.{_path} is {Size} bytes, not {bytes}", name);
+    }
+
+    /// <summary>What <see cref="GiveBytes"/> takes for the value that a scene writes as <paramref name="json"/>: <c>"uid://…"</c> for a resource, <c>[1, 0, 0]</c>, <c>"add"</c>. It is
+    /// read as a scene is, on an entity that is there for this call alone, so do not call it while a query runs. Whatever resources it takes are noted in
+    /// <paramref name="held"/>, and are there until those are let go of. A wrong value is a <see cref="SceneException"/>.</summary>
+    /// <param name="options">With the files and the resource manager for a field that holds a resource.</param>
+    public byte[] BytesOf(GameWorld world, string json, SceneLoadOptions options, HeldResources held)
+    {
+        if (_path.AsSpan().ContainsAny('[', ',')) throw new ArgumentException($"{_component.Name}.{_path} is not one field that a scene writes by itself", nameof(json));
+        var bytes = new byte[Size];
+        var reading = world.Spawn();
+        try
+        {
+            held.While(options.Resources, () =>
+            {
+                SceneParts.Set(reading, _component.Name, Around(_path, json), options);
+                return KeepBytes(world.Entities, reading.Id, bytes);
+            });
+        }
+        finally
+        {
+            reading.Despawn();
+        }
+        return bytes;
+    }
+
+    /// <summary>The fields a path leads through as objects around the value: <c>{"inner":{"turn":…}}</c>.</summary>
+    private static string Around(string path, string json)
+    {
+        var text = new StringBuilder(json);
+        foreach (var name in path.Split('.').Reverse()) text.Insert(0, $"{{\"{JsonEncodedText.Encode(name)}\":").Append('}');
+        return text.ToString();
+    }
+
     /// <summary>What the entity's component holds there, as a value of <see cref="Kind"/>: false where the entity has
     /// none of it.</summary>
     public bool TryRead(World world, EntityId entity, out TrackValue value)
     {
         value = default;
+        if (Kind == ValueKind.None) return false;
         var bytes = (byte*)_component.AddressOf(world, entity);
         if (bytes == null) return false;
         var numbers = Vector4.Zero;
