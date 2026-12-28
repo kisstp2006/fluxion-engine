@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Reflection;
 using Fluxion.Core.Scripting;
+using Fluxion.Plugins.Timeline.Playing;
 
 namespace Fluxion.Plugins.Timeline.Tracks;
 
@@ -27,6 +28,16 @@ public abstract class TimelineTrack
     /// <summary>Writes its own fields.</summary>
     protected internal abstract void Write(TimelineWriter json);
 
+    /// <summary>Whether it needs somebody who has its role: only then is it bound without one.</summary>
+    protected internal virtual bool NeedsRole => true;
+
+    /// <summary>Asks for the files that it names, to have them read before it plays.</summary>
+    protected internal virtual void ReadAhead(TimelineAssets assets) { }
+
+    /// <summary>Finds what it moves, for one player or one tool. Asked again when that is gone, or when the scene changed after it could not be found.</summary>
+    /// <returns>What moves it; null where there is nothing to do, and with <see cref="TrackBinder.Refuse"/> where it cannot.</returns>
+    protected internal abstract TrackPlaying? Bind(TrackBinder binder);
+
     /// <summary>In the order of their times, those of one time as they stood.</summary>
     protected static void Sort<T>(List<T> items, Func<T, float> time)
     {
@@ -52,6 +63,10 @@ public sealed class UnknownTrack(string kind) : TimelineTrack
     protected internal override void Read(TimelineObject json) => Json = json.AllJson;
 
     protected internal override void Write(TimelineWriter json) { }
+
+    protected internal override bool NeedsRole => false;
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => binder.Refuse($"nothing here plays a track of the kind \"{Kind}\"");
 }
 
 /// <summary>The kinds of tracks there are, by the names that files give them. A plugin or a game adds one of its own as it starts:

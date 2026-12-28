@@ -41,6 +41,7 @@ internal static partial class Program
                     while (things.Count < Things) things.Add(Thing());
                     break;
                 case 7: world.Step(); break;
+                case 8: transforms.Jumped(one.Id); break;
                 // Nothing at all: nothing but what is between two steps may be named.
                 default: break;
             }

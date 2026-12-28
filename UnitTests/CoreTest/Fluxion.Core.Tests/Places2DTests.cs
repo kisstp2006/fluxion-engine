@@ -23,6 +23,12 @@ internal static partial class Program
         ref var local = ref child.Get<Transform2D>().Value;
         local.X = 20;
         Check(transforms.TryResolve(child.Id, local, 0.5f, out placed) && Vector2.Distance(placed.Position, new(100, 30)) < 1e-4f, $"and is half way between two steps: {placed.Position}");
+        transforms.Jumped(child.Id);
+        Check(transforms.TryResolve(child.Id, local, 0.5f, out placed) && Vector2.Distance(placed.Position, new(100, 40)) < 1e-4f, $"one that jumped is where it is, not on its way: {placed.Position}");
+        world.Step();
+        local.X = 30;
+        Check(transforms.TryResolve(child.Id, local, 0.5f, out placed) && Vector2.Distance(placed.Position, new(100, 50)) < 1e-4f, $"until the next step: {placed.Position}");
+        local.X = 20;
 
         world.Paused = true;
         world.Step();

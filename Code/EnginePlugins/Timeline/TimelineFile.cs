@@ -62,7 +62,7 @@ public static class TimelineFile
         if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number)) throw file.Wrong(Header, "is no version");
         if (number > Version) throw new InvalidDataException($"{name} was written by a newer engine: it is of version {number}, and this one reads up to {Version}");
 
-        var timeline = new Timeline { Rate = file.Number("rate", Timeline.UsualRate) };
+        var timeline = new Timeline { Source = name, Rate = file.Number("rate", Timeline.UsualRate) };
         if (timeline.Rate <= 0) throw file.Wrong("rate", "has to be more than nought");
         if (file.Text("at_end") is { Length: > 0 } end)
         {

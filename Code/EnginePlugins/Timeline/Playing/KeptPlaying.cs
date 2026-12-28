@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text.Json;
+using Fluxion.Animation.Clips;
+using Fluxion.Animation.Evaluation;
+using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
+using Fluxion.Ecs;
+using Fluxion.Plugins.Timeline.Tracks;
+
+namespace Fluxion.Plugins.Timeline.Playing;
+
+/// <summary>Tells what a track would make of a field that a still world has only as a text, for none of the game's own code runs there: its scripts, and components of
+/// its own. Nothing is seen to move; an inspector shows the value.</summary>
+internal sealed class KeptPlaying : TrackPlaying
+{
+    private const string TypeKey = "type";
+
+    private readonly KeyedTrack _track;
+    private readonly EntityId _entity;
+    /// <summary>The keys on their way to each other; null where each is held until the next.</summary>
+    private readonly AnimationTrack? _way;
+    private readonly bool _isWhole;
+    private float _time;
+    private bool _isLaid;
+
+    private KeptPlaying(KeyedTrack track, EntityId entity, ValueKind kind, bool isWhole)
+    {
+        (_track, _entity, _isWhole) = (track, entity, isWhole);
+        if (!track.Steps && kind != ValueKind.None) _way = KeyValues.WayOf(track, at => KeyValues.ValueOf(track.Keys[at].Value, kind) ?? default);
+    }
+
+    /// <summary>Whether the entity's script of the track is there as a text alone.</summary>
+    public static bool IsKept(ScriptTrack track, TrackBinder binder) =>
+        binder.IsStill && binder.World.TryGetModule<SceneKept>(out var kept) && kept.UnknownScriptsOf(binder.Entity).Any(text => TypeOf(text) == track.Script);
+
+    /// <summary>Whether the entity's component of the track is there as a text alone.</summary>
+    public static bool IsKept(PropertyTrack track, TrackBinder binder) =>
+        binder.IsStill && binder.World.TryGetModule<SceneKept>(out var kept) && kept.UnknownOf(binder.Entity).Any(component => track.Field.StartsWith(component.Key + '.', StringComparison.Ordinal));
+
+    public static TrackPlaying? Of(ScriptTrack track, TrackBinder binder)
+    {
+        var type = ScriptTypes.Find(track.Script)?.Field(track.Field)?.ValueType;
+        return Of(track, binder, type is null ? null : ScriptValues.KindOf(type), type is not null && ScriptValues.IsWhole(type));
+    }
+
+    public static TrackPlaying? Of(PropertyTrack track, TrackBinder binder) => Of(track, binder, PropertyField.Resolve(track.Field, out _)?.Kind);
+
+    /// <param name="isWhole">Whether the field holds whole numbers only.</param>
+    /// <param name="kind">What the field holds; null where the code that has it is not here, and the keys themselves have to tell.</param>
+    private static TrackPlaying? Of(KeyedTrack track, TrackBinder binder, ValueKind? kind, bool isWhole = false)
+    {
+        var known = kind ?? KeyValues.KindOf(track);
+        if (known is ValueKind.Flag or ValueKind.Name) known = ValueKind.None;
+        if (known != ValueKind.None && track.Keys.FirstOrDefault(key => KeyValues.ValueOf(key.Value, known) is null) is { Value: not null } wrong)
+            return binder.Refuse(KeyValues.WhyNot(wrong, known));
+        return new KeptPlaying(track, binder.Entity, known, isWhole);
+    }
+
+    private static string? TypeOf(string script)
+    {
+        using var document = JsonDocument.Parse(script);
+        return document.RootElement.TryGetProperty(TypeKey, out var type) ? type.GetString() : null;
+    }
+
+    /// <summary>Whether a tool's name of a script's field, <c>scripts/Door</c> and <c>speed</c>, is the one that a track moves.</summary>
+    public static bool IsOf(ScriptTrack track, string part, string field) =>
+        part.StartsWith(TimelinePose.Scripts, StringComparison.Ordinal) && part.AsSpan(TimelinePose.Scripts.Length).SequenceEqual(track.Script) && field == track.Field;
+
+    public override void Lay(in TimelineMoment moment) => (_time, _isLaid) = (moment.Time, true);
+
+    public override void Lift() => _isLaid = false;
+
+    public override string? ValueOf(EntityId entity, string part, string field)
+    {
+        if (!_isLaid || entity != _entity) return null;
+        var isIt = _track switch
+        {
+            ScriptTrack script => IsOf(script, part, field),
+            PropertyTrack property => property.Field.Length == part.Length + 1 + field.Length && LaidSlot.IsPartOf(property.Field, part, field),
+            _ => false,
+        };
+        return isIt ? KeyValues.TextAt(_track, _way, _time, _isWhole) : null;
+    }
+}

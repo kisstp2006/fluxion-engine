@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Plugins.Timeline.Playing;
+
 namespace Fluxion.Plugins.Timeline.Tracks;
 
 /// <summary>Says something to the game at times of the timeline: <see cref="TimelinePlayer.MarkReached"/>, sent to the track's role, or without one to
@@ -29,6 +31,10 @@ public sealed class EventTrack : TimelineTrack
         json.Text("text", mark.Text);
         json.Flag("always", mark.Always);
     });
+
+    protected internal override bool NeedsRole => Role.Length > 0;
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => binder.IsStill ? null : new EventPlaying(binder.World, binder.Entity, this);
 }
 
 /// <summary>A time at which something is said to the game.</summary>
