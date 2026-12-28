@@ -14,6 +14,7 @@ internal struct GpuInstance
     public Vector4 PreviousX, PreviousY, PreviousZ;
     public Vector4 Sphere;
     public uint Mesh, Material, VertexBase, PreviousVertexBase, Flags, BoundsBase;
+    /// <summary>How much longer a length of its mesh is in the world, at most: its matrix's largest scale, times its bones' where it is bent.</summary>
     public float Scale;
     public uint Layers;
     /// <summary>Where its lightmap UVs are on the lightmap: times xy, plus zw, where its flags say it is lightmapped.</summary>
@@ -119,8 +120,8 @@ internal struct GpuBone
 internal struct GpuBoundsJob
 {
     public uint BoundsBase, FirstMeshlet, MeshletCount, BoneBase;
-    public float MorphWeight, Reach;
-    private readonly uint _unusedY, _unusedZ;
+    public float MorphWeight, Reach, Stretch;
+    private readonly uint _unused;
 }
 
 [StructLayout(LayoutKind.Sequential)]

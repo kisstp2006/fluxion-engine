@@ -42,6 +42,8 @@ internal sealed class GpuScene : IDisposable
         public bool Waiting;
         /// <summary>A bent instance's sphere in its mesh's space, from its bones as they last were.</summary>
         public Vector4 LocalSphere;
+        /// <summary>How much longer a bent instance's bones make a length of its mesh, at most.</summary>
+        public float Stretch;
         // Bent instances only.
         public bool Bent;
         /// <summary>The mesh it bends, and the room it took to.</summary>
@@ -612,6 +614,7 @@ internal sealed class GpuScene : IDisposable
             if (!kept.Bent) StartBending(slot, entry);
             flags |= InstanceFlags.Bent;
             gpu.Sphere = WorldSphere(Grown(kept.LocalSphere, movement), matrix, scale);
+            gpu.Scale = scale * kept.Stretch;
         }
         else
         {
@@ -766,6 +769,7 @@ internal sealed class GpuScene : IDisposable
         kept.WeightBase = rooms.Take(MorphWeights, Math.Max(entry.Mesh.MorphCount, 1));
         kept.BoundsBase = rooms.Take(Bounds, entry.MeshletCount);
         kept.LocalSphere = entry.Mesh.Bounds with { W = entry.Mesh.Bounds.W + entry.MorphReach };
+        kept.Stretch = 1;
         _bent.Add(slot);
     }
 
@@ -837,10 +841,12 @@ internal sealed class GpuScene : IDisposable
             _pool.Vertices.WrittenByPass(target, mesh.VertexCount);
             if (kept.Movement is { } movement) Corners.Move(movement, target, target, slot, strength: 1);
             Bounds.WrittenByPass(kept.BoundsBase, entry.MeshletCount);
+            kept.LocalSphere = BentSphere(entry, deformation, boneCount, heaviest, out kept.Stretch);
             BoundsJobs.Add(new GpuBoundsJob
             {
                 BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet)), FirstMeshlet = (uint)entry.FirstMeshlet,
                 MeshletCount = (uint)entry.MeshletCount, BoneBase = (uint)kept.BoneBase, MorphWeight = heaviest, Reach = kept.Movement?.Reach ?? 0,
+                Stretch = kept.Stretch,
             });
             _maxSkinChunks = Math.Max(_maxSkinChunks, ThreadGroups.For(mesh.VertexCount, SlotsPerChunk));
             _maxBoundsChunks = Math.Max(_maxBoundsChunks, ThreadGroups.For(entry.MeshletCount, SlotsPerChunk));
@@ -848,8 +854,10 @@ internal sealed class GpuScene : IDisposable
             gpu.PreviousVertexBase = first ? (uint)target : (uint)other;
             gpu.BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet));
             var (scale, _) = Shape(kept.World);
-            kept.LocalSphere = BentSphere(entry, deformation, boneCount, heaviest);
             gpu.Sphere = WorldSphere(Grown(kept.LocalSphere, kept.Movement), kept.World, scale);
+            // A model's mesh may have units of its own: its node scales them and its bones, which undo the node, scale them otherwise. What is drawn
+            // is as large as both together make it, and so are the errors of its levels and the texels of its pictures.
+            gpu.Scale = scale * kept.Stretch;
             Instances.Changed(slot, 1);
         }
     }
@@ -863,9 +871,12 @@ internal sealed class GpuScene : IDisposable
 
     /// <summary>A bent mesh's sphere in its own space: around each joint's vertices where the joint carries them, or the
     /// mesh's own grown by its morphs.</summary>
-    private static Vector4 BentSphere(GeometryPool.Entry entry, Deformations3D.Entry deformation, int boneCount, float heaviest)
+    /// <param name="stretch">How much longer a joint that carries vertices makes a length of the mesh, at most.</param>
+    private static Vector4 BentSphere(GeometryPool.Entry entry, Deformations3D.Entry deformation, int boneCount, float heaviest, out float stretch)
     {
+        stretch = 1;
         if (!entry.Mesh.Skinned) return entry.Mesh.Bounds with { W = entry.Mesh.Bounds.W + entry.MorphReach * heaviest };
+        var longest = 0f;
         var low = new Vector3(float.MaxValue);
         var high = new Vector3(float.MinValue);
         Span<Vector4> carried = entry.JointSpheres.Length <= 256 ? stackalloc Vector4[entry.JointSpheres.Length] : new Vector4[entry.JointSpheres.Length];
@@ -875,10 +886,14 @@ internal sealed class GpuScene : IDisposable
             if (sphere.W < 0) continue;
             var bone = joint < boneCount ? deformation.Bones[joint] : Matrix4x4.Identity;
             var center = Vector3.Transform(new Vector3(sphere.X, sphere.Y, sphere.Z), bone);
-            var radius = sphere.W * MathF.Sqrt(MathF.Max(MathF.Max(RowLength(bone, 0), RowLength(bone, 1)), RowLength(bone, 2)));
+            var longer = MathF.Sqrt(MathF.Max(MathF.Max(RowLength(bone, 0), RowLength(bone, 1)), RowLength(bone, 2)));
+            longest = MathF.Max(longest, longer);
+            var radius = sphere.W * longer;
             carried[joint] = new Vector4(center, radius);
             (low, high) = (Vector3.Min(low, center - new Vector3(radius)), Vector3.Max(high, center + new Vector3(radius)));
         }
+        // Bones that leave it no size are none to divide its meshlets' radii by.
+        if (longest > Least.Length) stretch = longest;
         if (low.X > high.X) return entry.Mesh.Bounds;
         var middle = (low + high) / 2;
         var reach = 0f;

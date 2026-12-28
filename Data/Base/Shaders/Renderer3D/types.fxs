@@ -24,7 +24,8 @@ struct Instance {
     uint flags;
     // The meshlet bounds of what bends or has its corners moved: bounds[bounds_base + meshlet].
     uint bounds_base;
-    // Its largest scale, which a meshlet's radius grows by.
+    // How much longer a length of its mesh is in the world, at most: its matrix's largest scale, times its bones' where
+    // it is bent. A meshlet's radius, its levels' errors and its pictures' texels grow by it.
     float scale;
     // The render layers it is on.
     uint layers;
@@ -215,8 +216,9 @@ struct BoundsJob {
     float morph_weight;
     // How far a custom surface shader moves a corner at most.
     float reach;
-    uint unused_y;
-    uint unused_z;
+    // How much longer the bones make a length of the mesh, at most: the instance's scale has it in it.
+    float stretch;
+    uint unused;
 }
 
 // The bones a meshlet's vertices hang from (in the meshlet bones), and the farthest its morphs move one of them.

@@ -18,6 +18,8 @@ static class StreamedPictures
     private const long Budget = 2 << 20;
     /// <summary>How much more a near board keeps than a far one, at the least.</summary>
     private const int Finer = 8;
+    /// <summary>How many of a skinned mesh's own units a metre is, where its node has a scale that its bones undo.</summary>
+    private const float OwnUnits = 12;
     private const int SameDrawing = 4;
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -40,6 +42,21 @@ static class StreamedPictures
         var differing = Pictures.Differing(picture, whole);
         check(Limit.AtMost(differing, SameDrawing), $"{path}: a streamed picture near is drawn as the whole one ({differing} pixels differ)");
         Slanted(graphics, files, path, check);
+        var (plain, own) = (Bent(graphics, files, path, 1), Bent(graphics, files, path, OwnUnits));
+        check(own.KeptBytes == plain.KeptBytes && own.Missing == 0,
+            $"{path}: a picture on a bent board is as fine whether its node or its bone makes the board that large ({own}, against {plain})");
+    }
+
+    /// <summary>What a near board keeps of its picture whose bone is scaled by <paramref name="bone"/> and whose node by as much less.</summary>
+    private static PictureStreaming3D Bent(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, float bone)
+    {
+        using var stage = Staged(graphics, files, path, Budget, skinned: true);
+        foreach (var chunk in stage.World.Entities.Query<Transform3D, MeshInstance3D>())
+        {
+            chunk.Column<Transform3D>(0)[0].Scale = new Vector3(1 / bone);
+            stage.Deformations.Bones(chunk.Entities[0], 1)[0] = Matrix4x4.CreateScale(bone);
+        }
+        return Seen(stage, Near).Stats;
     }
 
     /// <summary>A road to the horizon, whose lines the highest anisotropy keeps apart far off: no level it reads there is left out.</summary>
@@ -60,8 +77,8 @@ static class StreamedPictures
     }
 
     /// <summary>A board with a checked picture of 1024 texels a side, its levels streamed within
-    /// <paramref name="budget"/> bytes, or kept whole for none.</summary>
-    private static Stage Staged(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, long budget)
+    /// <paramref name="budget"/> bytes, or kept whole for none; with <paramref name="skinned"/>, one that hangs from a bone.</summary>
+    private static Stage Staged(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, long budget, bool skinned = false)
     {
         var stage = new Stage(graphics, files, path);
         stage.Renderer.TextureBudget = budget;
@@ -75,7 +92,15 @@ static class StreamedPictures
         }
         var checks = stage.Resources.Add("checks", Picture.FromRgba(Side, Side, texels));
         var look = stage.Resources.Add("checked", new Material { Name = "checked", Picture = checks });
-        stage.Place(stage.Mesh("board", Mesh3D.Box(new Vector3(2, 2, 0.2f), look)), Vector3.Zero);
+        var board = Mesh3D.Box(new Vector3(2, 2, 0.2f), look);
+        if (skinned)
+        {
+            const int jointsAVertex = 4;
+            var weights = new Vector4[board.VertexCount];
+            Array.Fill(weights, Vector4.UnitX);
+            board = new Mesh3D(board.Positions, board.Normals, board.Uvs, board.Indices, board.Surfaces) { Joints = new ushort[board.VertexCount * jointsAVertex], Weights = weights };
+        }
+        stage.Place(stage.Mesh("board", board), Vector3.Zero);
         return stage;
     }
 

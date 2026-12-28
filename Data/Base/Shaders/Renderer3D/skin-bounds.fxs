@@ -46,6 +46,8 @@ compute(64) {
             vec3 carried = placed(bones[at].x, bones[at].y, bones[at].z, sphere.xyz);
             reach = max(reach, distance(carried, middle) + radius * stretch(bones[at].x, bones[at].y, bones[at].z));
         }
-        bounds[jobs[job].bounds_base + meshlet] = vec4(middle, reach + jobs[job].reach);
+        // The radius in the mesh's own units, as an unbent meshlet's is: the instance's scale, which it grows by, has the
+        // bones' stretch in it.
+        bounds[jobs[job].bounds_base + meshlet] = vec4(middle, (reach + jobs[job].reach) / jobs[job].stretch);
     }
 }
