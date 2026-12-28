@@ -53,14 +53,14 @@
       "parent": "caafdf13-5657-4b89-8ade-e08d8d321690",
       "name": "Picture",
       "Transform2D": { "y": -8 },
-      "Sprite": { "texture": "{{Asset:Assets/Tortoise.png}}", "material": "{{Asset:Assets/Dusk.mat2d}}" }
+      "Sprite": { "texture": "{{Asset:Assets/Tortoise.png}}", "region": { "u1": 0.125, "v1": 0.3333 }, "material": "{{Asset:Assets/Dusk.mat2d}}" }
     },
     {
       "uuid": "f4e4cff5-787d-45a9-ab2b-3675c330e801",
       "parent": "caafdf13-5657-4b89-8ade-e08d8d321690",
       "name": "Flash",
       "Transform2D": { "y": -8 },
-      "Sprite": { "texture": "{{Asset:Assets/Tortoise.png}}", "visible": false, "order": 0.1, "blend": "additive" },
+      "Sprite": { "texture": "{{Asset:Assets/Tortoise.png}}", "region": { "u1": 0.125, "v1": 0.3333 }, "visible": false, "order": 0.1, "blend": "additive" },
       "scripts": [{ "type": "{{Namespace}}.Flash" }]
     },
     {
@@ -68,7 +68,7 @@
       "parent": "caafdf13-5657-4b89-8ade-e08d8d321690",
       "name": "Eyes that glow",
       "Transform2D": { "y": -8 },
-      "Sprite": { "texture": "{{Asset:Assets/TortoiseLights.png}}", "order": 0.2 }
+      "Sprite": { "texture": "{{Asset:Assets/TortoiseLights.png}}", "region": { "u1": 0.125, "v1": 0.3333 }, "order": 0.2 }
     },
     {
       "uuid": "8ade7a5c-33cc-4055-a7f1-cbf5ecaa2eec",

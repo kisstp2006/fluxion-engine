@@ -56,14 +56,14 @@
       "parent": "c0f9defb-bdbe-4b69-ad29-81cb68010fcd",
       "name": "Picture",
       "Transform2D": { "y": -8 },
-      "Sprite": { "texture": "{{Asset:Assets/Toad.png}}", "material": "{{Asset:Assets/Dusk.mat2d}}" }
+      "Sprite": { "texture": "{{Asset:Assets/Toad.png}}", "region": { "u1": 0.125, "v1": 0.3333 }, "material": "{{Asset:Assets/Dusk.mat2d}}" }
     },
     {
       "uuid": "56147557-d9e1-458a-acd3-10e54ac9f6c8",
       "parent": "c0f9defb-bdbe-4b69-ad29-81cb68010fcd",
       "name": "Flash",
       "Transform2D": { "y": -8 },
-      "Sprite": { "texture": "{{Asset:Assets/Toad.png}}", "visible": false, "order": 0.1, "blend": "additive" },
+      "Sprite": { "texture": "{{Asset:Assets/Toad.png}}", "region": { "u1": 0.125, "v1": 0.3333 }, "visible": false, "order": 0.1, "blend": "additive" },
       "scripts": [{ "type": "{{Namespace}}.Flash" }]
     },
     {
@@ -71,7 +71,7 @@
       "parent": "c0f9defb-bdbe-4b69-ad29-81cb68010fcd",
       "name": "Eyes that glow",
       "Transform2D": { "y": -8 },
-      "Sprite": { "texture": "{{Asset:Assets/ToadLights.png}}", "order": 0.2 }
+      "Sprite": { "texture": "{{Asset:Assets/ToadLights.png}}", "region": { "u1": 0.125, "v1": 0.3333 }, "order": 0.2 }
     },
     {
       "uuid": "76b31d06-2f92-4349-ad1f-16df8f03181c",
