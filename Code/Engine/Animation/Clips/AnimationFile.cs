@@ -32,6 +32,7 @@ public static class AnimationFile
     private static readonly string[] LoopNames = ["none", "repeat", "ping_pong"];
     private static readonly string[] UpdateNames = ["continuous", "discrete"];
     private static readonly string[] Quarters = ["x", "y", "z", "w"];
+    private static readonly string[] ColorParts = ["r", "g", "b", "a"];
     private const int TwoAxes = 2;
     private const int HexPairs = 2, ShortHexDigits = 3, ShortHexWithAlpha = 4, LongHexDigits = 6, LongHexWithAlpha = 8;
     private const float ByteScale = 1f / 255;
@@ -158,8 +159,8 @@ public static class AnimationFile
         return mask;
     }
 
-    /// <summary>A key's value as a file writes it, for a field that holds <paramref name="kind"/>: four numbers, in a list or as x, y, z and w, are a rotation, a colour or a
-    /// vector as the field is, and a text is a member's name or a colour. For no field that is known, a list of four is a colour, x, y, z and w a rotation, and a text a colour
+    /// <summary>A key's value as a file writes it, for a field that holds <paramref name="kind"/>: four numbers, in a list or by the names of their parts, are a rotation, a colour or a
+    /// vector as the field is, and a text is a member's name or a colour: a scene's value of the field is one as it stands there. For no field that is known, a list of four is a colour, x, y, z and w a rotation, and a text a colour
     /// when it starts with <c>#</c>, as another may be a name. What does not fit the field is kept as it is written. Null for what is no value.</summary>
     public static TrackValue? ValueOf(JsonElement given, ValueKind kind = ValueKind.None)
     {
@@ -191,13 +192,16 @@ public static class AnimationFile
                     _ => TrackValue.Raw(kind is ValueKind.Rotation or ValueKind.Vector4 ? kind : ValueKind.Color, numbers),
                 };
             case JsonValueKind.Object:
-                var quarters = Vector4.Zero;
-                for (var at = 0; at < Quarters.Length; at++)
+                // As a scene has a component's vectors and colours too, its parts spelt as code does or in small letters.
+                var isVector = kind is ValueKind.Vector2 or ValueKind.Vector3 or ValueKind.Vector4 or ValueKind.Color;
+                var names = kind == ValueKind.Color ? ColorParts : Quarters;
+                var parts = Vector4.Zero;
+                for (var at = 0; at < (isVector ? PartsOf(kind) : names.Length); at++)
                 {
-                    if (!given.TryGetProperty(Quarters[at], out var part) || part.ValueKind != JsonValueKind.Number) return null;
-                    quarters[at] = part.GetSingle();
+                    if (!given.TryGetProperty(names[at], out var part) && !given.TryGetProperty(names[at].ToUpperInvariant(), out part) || part.ValueKind != JsonValueKind.Number) return null;
+                    parts[at] = part.GetSingle();
                 }
-                return TrackValue.Raw(kind == ValueKind.Vector4 ? kind : ValueKind.Rotation, quarters);
+                return TrackValue.Raw(isVector ? kind : ValueKind.Rotation, parts);
             default:
                 return null;
         }
@@ -308,6 +312,9 @@ public static class AnimationFile
         json.WriteEndObject();
     }
 
+    /// <summary>How many numbers a value of <paramref name="kind"/> is written as.</summary>
+    private static int PartsOf(ValueKind kind) => kind switch { ValueKind.Vector2 => 2, ValueKind.Vector3 => 3, _ => 4 };
+
     /// <summary>A value as <see cref="ValueOf"/> reads it back.</summary>
     public static void WriteValue(Utf8JsonWriter json, in TrackValue value)
     {
@@ -328,9 +335,8 @@ public static class AnimationFile
                 json.WriteEndObject();
                 break;
             default:
-                var parts = value.Kind switch { ValueKind.Vector2 => 2, ValueKind.Vector3 => 3, _ => 4 };
                 json.WriteStartArray();
-                for (var at = 0; at < parts; at++) json.WriteNumberValue(value.Data[at]);
+                for (var at = 0; at < PartsOf(value.Kind); at++) json.WriteNumberValue(value.Data[at]);
                 json.WriteEndArray();
                 break;
         }

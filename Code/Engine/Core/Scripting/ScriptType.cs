@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Fluxion.Core.Scenes;
 
@@ -47,6 +49,18 @@ public abstract class ScriptField(string name, string member, Type valueType)
 
     public abstract void SetValue(Script script, object? value);
 
+    /// <summary>How many bytes <see cref="TryRead"/> gives; nought for a value that is no plain data, as a text, a list, or an entity with its world.</summary>
+    public virtual int Size => 0;
+
+    /// <summary>Copies its value's bytes with no garbage, for what knows neither the script's type nor the field's. False for a value that is no plain data, and for a script
+    /// of another type.</summary>
+    /// <param name="into">Room for <see cref="Size"/> bytes.</param>
+    public virtual bool TryRead(Script script, Span<byte> into) => false;
+
+    /// <summary>Sets its value from the bytes <see cref="TryRead"/> gave, with no garbage but what the script's own setter makes. A setter is the game's code: on the game's
+    /// thread only.</summary>
+    public virtual bool TryWrite(Script script, ReadOnlySpan<byte> from) => false;
+
     public override string ToString() => $"{Member}: {ValueType.Name}";
 }
 
@@ -61,6 +75,24 @@ public sealed class ScriptField<TScript, TValue>(string name, string member, Fun
     public override object? GetValue(Script script) => get((TScript)script);
 
     public override void SetValue(Script script, object? value) => set((TScript)script, (TValue)value!);
+
+    public override int Size => RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() ? 0 : Unsafe.SizeOf<TValue>();
+
+    public override bool TryRead(Script script, Span<byte> into)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() || script is not TScript owner) return false;
+        ArgumentOutOfRangeException.ThrowIfLessThan(into.Length, Unsafe.SizeOf<TValue>(), nameof(into));
+        Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(into), get(owner));
+        return true;
+    }
+
+    public override bool TryWrite(Script script, ReadOnlySpan<byte> from)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() || script is not TScript owner) return false;
+        ArgumentOutOfRangeException.ThrowIfLessThan(from.Length, Unsafe.SizeOf<TValue>(), nameof(from));
+        set(owner, Unsafe.ReadUnaligned<TValue>(ref MemoryMarshal.GetReference(from)));
+        return true;
+    }
 }
 
 /// <summary>The fields a script type of this assembly saves of its own, each by its member's name and then the key a

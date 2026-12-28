@@ -428,4 +428,6 @@ public static partial class Icons
     public const string ZoomIn = "\uF1A5";
     public const string ZoomOut = "\uF1A6";
     public const string ZoomReset = "\uF1A7";
+    public const string Curve = "\uF1A8";
+    public const string Magnet = "\uF1A9";
 }
