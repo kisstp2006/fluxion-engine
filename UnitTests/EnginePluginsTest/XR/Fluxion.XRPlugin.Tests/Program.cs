@@ -218,9 +218,11 @@ using (var application = Make())
         XrService.RuntimeForTests = null;
         using var application = Make();
         var camera = CameraOf(application.State!.World);
+        var warned = Fluxion.Core.Diagnostics.Log.WarningCount;
         RunFrames(application, Frames);
         var service = application.Plugins.Service<XrService>();
         Check(service.Headset is null, "with no runtime there is no headset");
+        Check(Fluxion.Core.Diagnostics.Log.WarningCount == warned, "which is told and not warned of");
         Check(service.MonitorReason?.Contains(manifest) == true, $"and the reason names the missing manifest: {service.MonitorReason}");
         Check(!application.Graphics!.PacedElsewhere, "and the game keeps its own pace");
         Check(!camera.Has<XrOrigin3D>() && camera.Children.Count == 0, "and its camera as it is, with no rig");
@@ -236,8 +238,10 @@ using (var application = Make())
 using (var run = WithHeadset())
 {
     run.Simulated.HeadsetConnected = false;
+    var warned = Fluxion.Core.Diagnostics.Log.WarningCount;
     RunFrames(run.Application, Frames);
     Check(run.Service.Headset is null, "with no headset connected there is none");
+    Check(Fluxion.Core.Diagnostics.Log.WarningCount == warned, "which is told and not warned of either");
     Check(run.Service.MonitorReason?.Contains("FormFactorUnavailable") == true,
           $"and the reason names the runtime's answer: {run.Service.MonitorReason}");
     Check(run.Simulated.LiveSessionCount == 0 && run.Simulated.LiveInstanceCount == 0 && !run.Application.Graphics!.PacedElsewhere,

@@ -110,7 +110,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         {
             var why = headset.LossReason!;
             Close();
-            OnMonitor(why);
+            OnMonitor(why, isFault: true);
             return;
         }
         // Frames are waited for only while the session runs: before the runtime readies it, and once it is stopped, the
@@ -169,24 +169,24 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         if (application.IsGuest) return;
         if (application.Graphics is not { } graphics)
         {
-            OnMonitor(NoGraphics);
+            OnMonitor(NoGraphics, isFault: false);
             return;
         }
         if (application.Plugins.Service<Graphics3D>().Renderer is not { } renderer)
         {
-            OnMonitor(NoRenderer);
+            OnMonitor(NoRenderer, isFault: true);
             return;
         }
         var runtime = RuntimeForTests;
         if (runtime is null && !XrRuntime.TryLoad(out runtime, out var missing))
         {
-            OnMonitor(missing);
+            OnMonitor(missing, isFault: false);
             return;
         }
-        Headset = XrHeadset.TryOpen(graphics, runtime, settings, out var why, sameCard: RuntimeForTests is null);
+        Headset = XrHeadset.TryOpen(graphics, runtime, settings, out var why, out var isFault, sameCard: RuntimeForTests is null);
         if (Headset is null)
         {
-            OnMonitor(why);
+            OnMonitor(why, isFault);
             return;
         }
         _renderer = renderer;
@@ -195,10 +195,14 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         Log.Info("The game shows in the headset, which sets the pace while its session runs.");
     }
 
-    private void OnMonitor(string why)
+    /// <summary>Says why the game is on the monitor: as a warning when a headset should have shown it, and as a plain
+    /// line when there is none to show it, which is how such a game is mostly built and tried.</summary>
+    private void OnMonitor(string why, bool isFault)
     {
         MonitorReason = why;
-        Log.Warning($"The game runs on the monitor: {why}");
+        var said = $"The game runs on the monitor: {why}";
+        if (isFault) Log.Warning(said);
+        else Log.Info(said);
     }
 
     /// <summary>Says in the log how the headset's frames came, lets go of the headset, its images first, and of what the

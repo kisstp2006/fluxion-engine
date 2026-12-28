@@ -903,7 +903,7 @@ static class Xr
                                      new SimulatedRuntime(RhiSwapchainImages.TestHeadset, images) { Head = new Posef { Orientation = Quaternion.Identity } });
             if (!depth) run.Simulated.Extensions.Remove(XrExtensions.Depth);
             if (!mask) run.Simulated.Extensions.Remove(XrExtensions.VisibilityMask);
-            var headset = XrHeadset.TryOpen(graphics, run.Simulated.Runtime, new XrSettings(), out var why, sameCard: false);
+            var headset = XrHeadset.TryOpen(graphics, run.Simulated.Runtime, new XrSettings(), out var why, out _, sameCard: false);
             if (headset is null) run.Dispose();
             check(headset is not null, $"{path}: the simulated headset opens on the device: {why}");
             run.Headset = headset!;

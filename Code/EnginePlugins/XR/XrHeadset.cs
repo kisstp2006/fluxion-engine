@@ -127,6 +127,9 @@ public sealed class XrHeadset : IDisposable
     /// <summary>How the frames came since the headset opened, with the GPU times <see cref="TimeFrame"/> took.</summary>
     public XrFrameTiming Timing => _record.Read(RefreshRate);
 
+    /// <summary>Whether the runtime has a headset, looked for as it is opened.</summary>
+    private bool _isThere;
+
     /// <summary>How many of the swapchains' images are wrapped as the device's textures.</summary>
     internal int LiveWrappers => _chains.Sum(chain => chain?.Wrapped ?? 0) + (_screen?.Wrapped ?? 0);
 
@@ -141,11 +144,13 @@ public sealed class XrHeadset : IDisposable
     /// <summary>
     /// Opens the headset on <paramref name="graphics"/>'s device, or answers null and says why: a backend with no XR binding,
     /// a runtime that refuses, no headset, a headset on another card, no colour format the eyes can be drawn in. Nothing
-    /// throws; whatever was made before the failure is let go of. Without <paramref name="sameCard"/> the runtime's card is
+    /// throws; whatever was made before the failure is let go of. <paramref name="isFault"/> is false when only no headset is
+    /// connected. Without <paramref name="sameCard"/> the runtime's card is
     /// not compared with the device's, as for the simulated runtime, which names a card no machine has.
     /// </summary>
-    public static XrHeadset? TryOpen(GraphicsDevice graphics, XrRuntime runtime, XrSettings settings, out string why, bool sameCard = true)
+    public static XrHeadset? TryOpen(GraphicsDevice graphics, XrRuntime runtime, XrSettings settings, out string why, out bool isFault, bool sameCard = true)
     {
+        isFault = true;
         var device = graphics.Device;
         if (device.Native is not { } native || BindingOf(device.Backend, native) is not { } binding)
         {
@@ -164,9 +169,11 @@ public sealed class XrHeadset : IDisposable
             if (headset.Open(binding, native, sameCard) is not { } refused)
             {
                 why = "";
+                isFault = false;
                 return headset;
             }
             why = refused;
+            isFault = headset._isThere;
         }
         catch (Exception failure)
         {
@@ -203,6 +210,7 @@ public sealed class XrHeadset : IDisposable
     {
         if (!_instance.TryGetSystem(FormFactor.HeadMountedDisplay, out var system, out var result))
             return $"the runtime has no headset ({result})";
+        _isThere = true;
         var requirements = binding.Api switch
         {
             GraphicsApi.D3D11 => system.D3D11Requirements(),

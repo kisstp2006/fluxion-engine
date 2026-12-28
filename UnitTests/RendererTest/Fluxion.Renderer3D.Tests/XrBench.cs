@@ -97,7 +97,7 @@ static class XrBench
         {
             RecommendedWidth = size.Width, RecommendedHeight = size.Height, MaxWidth = size.Width, MaxHeight = size.Height,
         }, new RhiSwapchainImages(device));
-        using var headset = XrHeadset.TryOpen(graphics, simulated.Runtime, new XrSettings(), out var why, sameCard: false) ??
+        using var headset = XrHeadset.TryOpen(graphics, simulated.Runtime, new XrSettings(), out var why, out _, sameCard: false) ??
                             throw new InvalidOperationException($"The simulated headset does not open: {why}");
         var marks = new CommandList();
         var frame = 0;
