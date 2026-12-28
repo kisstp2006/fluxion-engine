@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Animation;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Scripting;
@@ -11,6 +12,7 @@ namespace Fluxion.Plugins.ImmediateUI;
 /// by <c>"ImmediateUI"</c> in <c>plugins.enabled</c>.</summary>
 [Plugin("Immediate UI", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "Tool windows over the game: the console of commands and settings, metrics and the systems' profile.")]
+[UsesIfPresent(typeof(AnimationPlugin))]
 public sealed class ImmediateUIPlugin : GamePlugin;
 
 /// <summary>The keys that open the tool windows, and how large the interface is drawn.</summary>

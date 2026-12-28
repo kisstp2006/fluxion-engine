@@ -80,10 +80,18 @@ try
         return opened;
     }
     Check(Opened(Key.F1) && Opened(Key.GraveAccent), "the console opens by its two keys");
+    Check(tools.ConsoleKeyName == "F1", $"the menu says the first of them: {tools.ConsoleKeyName}");
     keys.SecondConsoleKey = Key.Unknown;
     Check(Opened(Key.F1) && !Opened(Key.GraveAccent), "a game with something else on the second goes without it");
     keys.SecondConsoleKey = Key.F10;
     Check(Opened(Key.F10), "or has another");
+    keys.ConsoleKey = Key.Unknown;
+    Check(tools.ConsoleKeyName == "F10", $"the menu says the second where there is no first: {tools.ConsoleKeyName}");
+    keys.SecondConsoleKey = Key.Unknown;
+    Check(tools.ConsoleKeyName is null, $"and nothing where there is neither: {tools.ConsoleKeyName}");
+    keys.ConsoleKey = Key.PageUp;
+    Check(tools.ConsoleKeyName == "Page Up", $"in words: {tools.ConsoleKeyName}");
+    (keys.ConsoleKey, keys.SecondConsoleKey) = (Key.F1, Key.F10);
 
     tools.Console.Open = tools.Metrics.Open = tools.Profile.Open = true;
     CommandWindow.Run(application.Console, "test_said 7");
@@ -105,7 +113,7 @@ try
           "layers": [ { "name": "Base", "machine": { "default": "Idle", "states": [ { "name": "Idle", "motion": "idle" } ] } } ] }
         """, "look.animator"));
     application.State!.World.Spawn(Fluxion.Core.Spatial.Transform3D.At(0, 0, 0), Animator.Of(controller)).Name = "Looked";
-    tools.Animators.Open = true;
+    tools.Animators!.Open = true;
     var drawn = false;
     tools.Draw += () => drawn = true;
     application.Run();
@@ -116,6 +124,20 @@ try
 finally
 {
     CVars.Unregister(said);
+}
+
+// Without the Animation plugin there are no animators to look at.
+using (var plain = new GameApplication(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, Width = Width, Height = Height, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["ImmediateUI"],
+    GraphicsBackend = options.GraphicsBackend,
+}))
+{
+    var tools = plain.Plugins.Service<ToolInterface>();
+    Check(tools.Animators is null && tools.Windows.All(window => window.Title != "Animators") && tools.Windows.Contains(tools.Profile), "a game without animation has every window but the animators'");
+    plain.SetState(new Empty());
+    tools.ConsoleOpen = true;
+    for (var frame = 0; frame < 3; frame++) plain.RunFrame();
 }
 
 // The menu bar's last menu opens the About window, which has the credits, and a click on a link opens it.

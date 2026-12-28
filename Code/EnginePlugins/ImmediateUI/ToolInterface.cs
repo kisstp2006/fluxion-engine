@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Animation;
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Input;
 using Fluxion.Core.Plugins;
 using Fluxion.Gui;
 using Fluxion.Platform;
@@ -81,6 +83,9 @@ public sealed class ToolInterface : GameService
     /// <summary>The mouse buttons held, by bit, and which of them the interface was pressed with.</summary>
     private uint _held, _taken;
     private bool _shown;
+    /// <summary>The console's key that was last given a name, which is worked out again only for another.</summary>
+    private Key _namedKey = Key.Unknown;
+    private string? _keyName;
 
     public ToolInterface(GameApplication application, ImmediateUISettings settings)
     {
@@ -93,7 +98,7 @@ public sealed class ToolInterface : GameService
         Log = Add(new LogWindow());
         Settings = Add(new SettingsWindow());
         Profile = Add(new ProfileWindow { ShownWithConsole = false });
-        Animators = Add(new AnimatorWindow { ShownWithConsole = false });
+        if (application.Plugins.TryGetService<AnimationResources>(out _)) Animators = Add(new AnimatorWindow { ShownWithConsole = false });
         About = Add(new AboutWindow { ShownWithConsole = false });
     }
 
@@ -102,7 +107,8 @@ public sealed class ToolInterface : GameService
     public SettingsWindow Settings { get; }
     public MetricsWindow Metrics { get; }
     public ProfileWindow Profile { get; }
-    public AnimatorWindow Animators { get; }
+    /// <summary>Null in a game without the Animation plugin.</summary>
+    public AnimatorWindow? Animators { get; }
     public AboutWindow About { get; }
     public IReadOnlyList<ToolWindow> Windows => _windows;
 
@@ -176,6 +182,17 @@ public sealed class ToolInterface : GameService
         Scripting.Gui.EndLeftOpen();
         Gui.Render();
         _frameOpen = false;
+    }
+
+    /// <summary>What the menu says opens the console: its key, the second where the first is none, and null for neither.</summary>
+    internal string? ConsoleKeyName
+    {
+        get
+        {
+            var key = _settings.ConsoleKey != Key.Unknown ? _settings.ConsoleKey : _settings.SecondConsoleKey;
+            if (key != _namedKey) (_namedKey, _keyName) = (key, key == Key.Unknown ? null : InputBinding.OfKey(key).ToString());
+            return _keyName;
+        }
     }
 
     /// <summary>The context, its font on the GPU and the window's backend, made the first time something is shown.</summary>
@@ -366,7 +383,7 @@ public sealed class ToolInterface : GameService
         }
         if (Gui.BeginMenu("Actions"))
         {
-            if (Gui.MenuItem(ConsoleLabel, "F1", ConsoleOpen)) ConsoleOpen = !ConsoleOpen;
+            if (Gui.MenuItem(ConsoleLabel, ConsoleKeyName, ConsoleOpen)) ConsoleOpen = !ConsoleOpen;
             // Ticked by what is there, which the command line may have decided; changing it is kept for the next start.
             var system = ConsoleWindow.HasWindow;
             if (Gui.MenuItem(ConsoleWindowLabel, null, ref system, ConsoleWindow.IsSupported))
