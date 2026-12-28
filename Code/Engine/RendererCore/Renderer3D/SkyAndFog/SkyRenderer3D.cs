@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
@@ -51,6 +52,10 @@ internal sealed class SkyRenderer3D : IDisposable
     private const float CloudExtinction = 0.012f;
     /// <summary>The share of a frame's clouds that replaces the history's, with a history and without.</summary>
     private const float CloudGather = 0.05f, CloudFirstGather = 1;
+    /// <summary>The share of it that replaces the history's once the clouds are others, and after how many frames of that nothing is left of
+    /// how they were.</summary>
+    private const float CloudChangedGather = 0.5f;
+    private const int FramesToForgetClouds = 32;
     /// <summary>The side of a block of the clouds' picture, of which a frame marches one texel.</summary>
     private const uint CloudBlock = 2;
     /// <summary>The colour of the night sky's own glow (the upper air's green line mixed with starlight's grey), of a luminance of one.</summary>
@@ -79,6 +84,8 @@ internal sealed class SkyRenderer3D : IDisposable
     private SkyBlock _lastAir;
     private AtmosphereModel _model;
     private bool _airChanged = true, _active, _cloudsOn, _cloudShapeMade, _cloudHistory, _cloudsResized;
+    private (Vector4 Layer, float Tile, Color Colour, float WindDirection) _lastClouds;
+    private int _framesOfClouds;
     private uint _cloudWidth = 1, _cloudHeight = 1;
     private int _cloudNow, _environmentAge = int.MaxValue, _settleFrames;
     /// <summary>Whether the environment is made again for a sky that is another, and not only as every so often.</summary>
@@ -393,9 +400,19 @@ internal sealed class SkyRenderer3D : IDisposable
         block.CloudLayer = new Vector4(sky.CloudBottom - sky.Altitude, MathF.Max(sky.CloudTop, sky.CloudBottom + 1) - sky.Altitude,
             Math.Clamp(sky.CloudCoverage, 0, 1), MathF.Max(sky.CloudDensity, 0) * CloudExtinction);
         block.CloudWind = new Vector4((float)-windX, (float)-windZ, (float)(1 / tile), Math.Clamp(sky.CloudShadows, 0, 1));
-        block.CloudMarch = new Vector4(steps, lightSteps, MathF.Max(sky.CloudDistance, 100), _cloudHistory && !resized ? CloudGather : CloudFirstGather);
+        block.CloudMarch = new Vector4(steps, lightSteps, MathF.Max(sky.CloudDistance, 100), GatherOfClouds(block.CloudLayer, (float)tile, sky, resized));
         block.Clock = block.Clock with { Y = pictureWidth, Z = pictureHeight };
         block.Flags |= SkyBlock.HasClouds;
+    }
+
+    /// <summary>How much of a frame's clouds replaces the history's: more for a while after what the clouds are was changed, by a tool or a game.</summary>
+    private float GatherOfClouds(Vector4 layer, float tile, in Sky3D sky, bool resized)
+    {
+        var clouds = (layer, tile, sky.CloudColor, sky.CloudWindDirection);
+        _framesOfClouds = clouds == _lastClouds ? Math.Min(_framesOfClouds + 1, FramesToForgetClouds) : 0;
+        _lastClouds = clouds;
+        if (!_cloudHistory || resized) return CloudFirstGather;
+        return _framesOfClouds < FramesToForgetClouds ? CloudChangedGather : CloudGather;
     }
 
     /// <summary>A side of the clouds' picture, in whole blocks.</summary>

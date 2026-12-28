@@ -262,9 +262,15 @@ static class EditorView
         check(renderer.Settled, $"{path}: where no wind blows it settles though time goes on, in {frames} frames");
         GoesOn(renderer.FramesToSettle);
         check(renderer.Settled, $"{path}: and stays so");
+        var fewer = Read(graphics, picture);
         foreach (var chunk in world.Entities.Query<Sky3D>()) chunk.Column<Sky3D>(0)[0].CloudCoverage = 0.8f;
         Drawn(graphics, renderer, world, view, picture, 1);
         check(!renderer.Settled, $"{path}: until its clouds are others");
+        const int Soon = 40, Late = 240;
+        var soon = Drawn(graphics, renderer, world, view, picture, Soon);
+        var late = Drawn(graphics, renderer, world, view, picture, Late);
+        var kept = Apart(soon, late) / Apart(fewer, late);
+        check(Limit.AtMost(kept, 0.2), $"{path}: other clouds are seen as they are after {Soon} frames, and not mixed with how they were ({kept:P0} of the change still to come)");
         Backdrop(graphics, renderer, world, view, picture, path, check);
 
         void GoesOn(int frames)
@@ -275,6 +281,14 @@ static class EditorView
                 Drawn(graphics, renderer, world, view, picture, 1);
             }
         }
+    }
+
+    /// <summary>How far two pictures are from each other, on the mean.</summary>
+    private static double Apart(byte[] one, byte[] other)
+    {
+        long sum = 0;
+        for (var at = 0; at < one.Length; at++) sum += Math.Abs(one[at] - other[at]);
+        return (double)sum / one.Length;
     }
 
     /// <summary>A colour of the tool's own behind a world with a sky, which goes on lighting it.</summary>
@@ -290,7 +304,8 @@ static class EditorView
         check(Pictures.At(alone, Width, corner) == (51, 153, 102), $"{path}: behind all is the tool's own colour, as it was given {Pictures.At(alone, Width, corner)}");
         check(Near(Middle(alone), Middle(before)), $"{path}: and the sky lights what is before it as it did {Middle(alone)}, {Middle(before)}");
         view.Backdrop = null;
-        check(Near(Pictures.At(Drawn(graphics, renderer, world, view, picture), Width, corner), Pictures.At(before, Width, corner)), $"{path}: without one the sky is there again");
+        var again = Drawn(graphics, renderer, world, view, picture);
+        check(Near(Pictures.At(again, Width, corner), Pictures.At(before, Width, corner)), $"{path}: without one the sky is there again {Pictures.At(again, Width, corner)}, {Pictures.At(before, Width, corner)}");
     }
 
     /// <summary>More pictures than a renderer's table begins with, in a renderer and in one made after it: those
