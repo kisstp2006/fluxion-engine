@@ -60,7 +60,7 @@ internal sealed class Inertializer
                 }
                 offset = new Offset { Slot = slot, Turn = true, Direction = new Vector4(axis, 0), Start = start, Speed = speed };
             }
-            else if (was.Kind is ValueKind.Number or ValueKind.Vector2 or ValueKind.Vector3 or ValueKind.Color)
+            else if (was.Kind is ValueKind.Number or ValueKind.Vector2 or ValueKind.Vector3 or ValueKind.Vector4 or ValueKind.Color)
             {
                 var difference = was.Data - target.Data;
                 var start = difference.Length();

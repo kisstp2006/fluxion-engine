@@ -4,7 +4,7 @@ using Fluxion.Core.World;
 namespace Fluxion.Animation.Clips;
 
 /// <summary>What a key's value is.</summary>
-public enum ValueKind : byte { None, Number, Vector2, Vector3, Rotation, Color, Flag, Name }
+public enum ValueKind : byte { None, Number, Vector2, Vector3, Rotation, Color, Flag, Name, Vector4 }
 
 /// <summary>
 /// A key's value, and what a pose holds of what a track moves: a number, a 2D or 3D vector, a rotation, a colour,
@@ -27,6 +27,7 @@ public readonly struct TrackValue : IEquatable<TrackValue>
     public static TrackValue Of(float number) => new(ValueKind.Number, new Vector4(number, 0, 0, 0));
     public static TrackValue Of(Vector2 vector) => new(ValueKind.Vector2, new Vector4(vector, 0, 0));
     public static TrackValue Of(Vector3 vector) => new(ValueKind.Vector3, new Vector4(vector, 0));
+    public static TrackValue Of(Vector4 vector) => new(ValueKind.Vector4, vector);
     public static TrackValue Of(Quaternion rotation) => new(ValueKind.Rotation, new Vector4(rotation.X, rotation.Y, rotation.Z, rotation.W));
     public static TrackValue Of(bool flag) => new(ValueKind.Flag, new Vector4(flag ? 1 : 0, 0, 0, 0));
     public static TrackValue OfColor(Vector4 rgba) => new(ValueKind.Color, rgba);
