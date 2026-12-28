@@ -16,13 +16,8 @@ public sealed partial class SceneRenderer3D
 
     private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
                             bool depthTarget = true, string? surfaces = null, uint stride = CornerBytes, VertexStep step = VertexStep.PerVertex,
-                            Format second = Format.None, Format third = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
-    {
-        var setup = RasterSetup(name, color, depth, blend, attributes, features, depthTarget, surfaces, stride, step, second, third, topology, optimization);
-        var pipeline = _device.CreatePipeline(setup);
-        _device.Destroy(setup.Shader);
-        return pipeline;
-    }
+                            Format second = Format.None, Format third = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full) =>
+        _device.MakePipeline(RasterSetup(name, color, depth, blend, attributes, features, depthTarget, surfaces, stride, step, second, third, topology, optimization));
 
     private static VertexBufferLayout[] StreamsOf(VertexAttribute[] attributes, uint stride, VertexStep step)
     {
@@ -59,7 +54,9 @@ public sealed partial class SceneRenderer3D
         var shaders = CompileShading(features);
         WorkInTurns.Await(shaders.Usable);
         var lit = new LitPipelines3D(_device, features, Materials.SurfacesRevision, shaders, _lit) { Surfaces = [.. Materials.AfterShaders] };
+        using var halfMade = new HalfMade(lit);
         BeginPipelines(lit);
+        halfMade.IsWhole();
         return lit;
     }
 

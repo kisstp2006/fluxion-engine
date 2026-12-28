@@ -121,11 +121,10 @@ public sealed partial class SceneRenderer3D
         if (_pictureLayer.IsNone)
         {
             var (shader, _) = _shaders.Create("picture-layer");
-            _pictureLayer = _device.CreatePipeline(new PipelineSetup
+            _pictureLayer = _device.MakePipeline(new PipelineSetup
             {
                 Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [MaterialTable.LayerFormat], Label = "picture-layer",
             });
-            _device.Destroy(shader);
         }
         Materials.DrawLive(list, _viewPictures!, World!, _pictureLayer, _linear);
     }
@@ -151,11 +150,10 @@ public sealed partial class SceneRenderer3D
         if (_overlayDepthCopy.IsNone)
         {
             var (shader, _) = _shaders.Create("overlay-depth", depthOnly: true);
-            _overlayDepthCopy = _device.CreatePipeline(new PipelineSetup
+            _overlayDepthCopy = _device.MakePipeline(new PipelineSetup
             {
                 Shader = shader, Depth = Overwrite, Cull = Cull.None, ColorFormats = [], DepthFormat = DepthFormat, Label = "overlay-depth",
             });
-            _device.Destroy(shader);
         }
         var pass = new PassDesc();
         pass.Depth = new DepthAttachment { Texture = _stereo ? _eye.Depth : HasDepthElsewhere ? DepthInto : _overlayDepth, Load = LoadOp.DontCare };

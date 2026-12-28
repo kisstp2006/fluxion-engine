@@ -139,7 +139,8 @@ public class GameApplication : IDisposable
         catch (Exception failure)
         {
             var failed = ExceptionDispatchInfo.Capture(failure);
-            DoAll(ref failed, () => Stopped(failure));
+            // One given up while it opened did not stop at a fault that somebody would have to be told of.
+            if (failure is not WorkGivenUpException) DoAll(ref failed, () => Stopped(failure));
             LetGo(ref failed, savesSettings: false);
             throw;
         }
@@ -978,6 +979,11 @@ public class GameApplication : IDisposable
             try
             {
                 step();
+            }
+            catch (Exception stopped) when (StoppedCard.IsWhy(stopped))
+            {
+                // What ends needs the graphics card no more.
+                Log.Warning($"As the game ended: {stopped.Message}");
             }
             catch (Exception failure)
             {

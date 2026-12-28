@@ -125,15 +125,15 @@ internal sealed class SkyRenderer3D : IDisposable
         _device = device;
         _leader = leader;
         (_moonPicture, _skyPicture) = (new NamedPicture3D(device, resources), new NamedPicture3D(device, resources));
+        using var halfMade = new HalfMade(this);
         _aerial = shaders.CreateCompute("sky-aerial");
         _cloudMarch = shaders.CreateCompute("cloud-march");
         var (drawShader, _) = shaders.Create("sky-draw");
-        _draw = device.CreatePipeline(new PipelineSetup
+        _draw = device.MakePipeline(new PipelineSetup
         {
             Shader = drawShader, Attributes = [], Buffers = [], Depth = new DepthState(true, false, Compare.Equal), Cull = Cull.None,
             ColorFormats = [Format.Rgba16Float], DepthFormat = Format.Depth32Float, Label = "sky",
         });
-        device.Destroy(drawShader);
         _linear = device.CreateSampler(Samplers3D.Linear);
         _point = device.CreateSampler(Samplers3D.Nearest);
         _smooth = device.CreateSampler(Samplers3D.Trilinear);
@@ -147,6 +147,7 @@ internal sealed class SkyRenderer3D : IDisposable
         if (leader is not null)
         {
             (_coverage, _volume, _transmittanceLut, _multiscatterLut, _skyViewLut) = (leader._coverage, leader._volume, leader._transmittanceLut, leader._multiscatterLut, leader._skyViewLut);
+            halfMade.IsWhole();
             return;
         }
         // What only a sky of its own runs: the lookups, the environment and what the clouds are made of.
@@ -167,6 +168,7 @@ internal sealed class SkyRenderer3D : IDisposable
         _multiscatterLut = Lookup(MultiscatterSide, MultiscatterSide, "3D sky multiple scattering");
         _skyViewLut = Lookup(SkyViewWidth, SkyViewHeight * 2, "3D sky view");
         LayOutProbes(ProbeRenderer3D.UsualSide, ProbeRenderer3D.UsualMost);
+        halfMade.IsWhole();
     }
 
     /// <summary>How many probes of a side the atlas can hold at most.</summary>

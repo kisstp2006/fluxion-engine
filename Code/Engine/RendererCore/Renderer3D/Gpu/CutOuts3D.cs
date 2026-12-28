@@ -125,10 +125,7 @@ internal sealed class CutOuts3D(Device device, ShaderLibrary3D shaders, Func<Cut
         {
             passes.IsOptimised = passes.Compiled.IsOptimised;
             foreach (var kind in passes.Kinds)
-            {
-                var setup = setupOf(kind, passes.Told, passes.IsOptimised ? HlslOptimization.Full : HlslOptimization.FastCompile);
-                passes.Making.Add(new BegunPipeline(setup.Shader, device.BeginPipeline(setup, BackgroundWork.Awaited)));
-            }
+                passes.Making.Add(BegunPipeline.Begin(device, setupOf(kind, passes.Told, passes.IsOptimised ? HlslOptimization.Full : HlslOptimization.FastCompile)));
         }
         if (now || passes.Making.TrueForAll(making => making.IsReady)) Finish(passes);
         return null;
@@ -140,16 +137,7 @@ internal sealed class CutOuts3D(Device device, ShaderLibrary3D shaders, Func<Cut
         {
             var making = passes.Making[0];
             passes.Making.RemoveAt(0);
-            try
-            {
-                // One that opens in steps has the frames go on meanwhile.
-                WorkInTurns.PauseUntil(() => making.IsReady);
-                passes.Made.Add(making.Finish());
-            }
-            finally
-            {
-                device.Destroy(making.Shader);
-            }
+            passes.Made.Add(making.Take(device));
         }
     }
 
@@ -157,17 +145,7 @@ internal sealed class CutOuts3D(Device device, ShaderLibrary3D shaders, Func<Cut
     {
         if (passes is not { } gone) return;
         passes = null;
-        while (gone.Making.Count > 0)
-        {
-            try
-            {
-                Finish(gone);
-            }
-            catch (RhiException)
-            {
-                // One that cannot be made is not there to be let go of.
-            }
-        }
+        foreach (var making in gone.Making) making.LetGo(device);
         foreach (var pipeline in gone.Made) device.Destroy(pipeline);
         // The better compiled ones of the same shaders are known by the same key.
         if (_drawn?.Key == gone.Key || _next?.Key == gone.Key) return;

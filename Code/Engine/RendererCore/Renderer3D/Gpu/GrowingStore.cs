@@ -103,7 +103,9 @@ internal sealed class TexturesInMaking
         {
             if (!now && !_making!.IsReady) return false;
             WorkInTurns.PauseUntil(() => _making!.IsReady);
-            (_made[_count++], _making) = (_making!.Finish(), null);
+            var ready = _making!;
+            _making = null;
+            _made[_count++] = ready.Finish();
             if (_count < _asked.Length) BeginNext();
         }
         return true;
@@ -112,7 +114,7 @@ internal sealed class TexturesInMaking
     /// <summary>Lets go of them, made or not.</summary>
     public void LetGo()
     {
-        if (_making is not null) _made[_count] = _making.Finish();
+        if (_making is not null) _made[_count] = _making.FinishOrNone();
         foreach (ref var texture in _made.AsSpan()) _device.Release(ref texture);
         _making = null;
     }
@@ -208,7 +210,9 @@ internal sealed class GrowingBuffer(Device device, BufferCopy3D? copy, BufferKin
     protected override bool Make(bool now)
     {
         if (!now && !_making!.IsReady) return false;
-        (_larger, _making) = (_making!.Finish(), null);
+        var ready = _making!;
+        _making = null;
+        _larger = ready.Finish();
         return true;
     }
 
@@ -224,7 +228,7 @@ internal sealed class GrowingBuffer(Device device, BufferCopy3D? copy, BufferKin
 
     protected override void Abandon()
     {
-        if (_making is not null) _larger = _making.Finish();
+        if (_making is not null) _larger = _making.FinishOrNone();
         device.Destroy(_larger);
         (_making, _larger) = (null, default);
         _writtenByPasses.Clear();

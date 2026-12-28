@@ -239,14 +239,19 @@ internal sealed class CharacterDecals3D : IDisposable
         _bindless = bindless;
         var name = bindless ? "decal-stamp" : "decal-stamp-array";
         var (shader, _) = _shaders.Create(name);
-        _pipelines[(int)Kind.LaysColour] = MakePipeline(shader, LaysColour, name);
-        _pipelines[(int)Kind.Scales] = MakePipeline(shader, Scales, name);
-        _pipelines[(int)Kind.Adds] = MakePipeline(shader, Adds, name);
-        _device.Destroy(shader);
+        try
+        {
+            _pipelines[(int)Kind.LaysColour] = MakePipeline(shader, LaysColour, name);
+            _pipelines[(int)Kind.Scales] = MakePipeline(shader, Scales, name);
+            _pipelines[(int)Kind.Adds] = MakePipeline(shader, Adds, name);
+        }
+        finally
+        {
+            _device.Destroy(shader);
+        }
         if (!_copy.IsNone) return;
         var (copy, _) = _shaders.Create("decal-sheet-copy");
-        _copy = _device.CreatePipeline(new PipelineSetup { Shader = copy, ColorFormats = [SheetFormat], Label = "decal-sheet-copy" });
-        _device.Destroy(copy);
+        _copy = _device.MakePipeline(new PipelineSetup { Shader = copy, ColorFormats = [SheetFormat], Label = "decal-sheet-copy" });
     }
 
     /// <summary>The array made large enough for every sheet, the last one kept to be copied into it by the next

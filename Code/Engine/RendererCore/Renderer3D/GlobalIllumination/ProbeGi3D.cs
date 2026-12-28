@@ -81,6 +81,7 @@ internal sealed class ProbeGi3D : IDisposable
     public ProbeGi3D(Device device, ShaderLibrary3D shaders, bool bindless)
     {
         _device = device;
+        using var halfMade = new HalfMade(this);
         _reset = shaders.CreateCompute("gi-probe-list-reset");
         _wake = shaders.CreateCompute("gi-probe-wake");
         _trace = shaders.CreateCompute("gi-probe-trace");
@@ -104,6 +105,7 @@ internal sealed class ProbeGi3D : IDisposable
         _read = device.CreateBuffer<uint>(BufferKind.Storage, new uint[Count], label: "3D probes read in the open");
         _glowLight = device.CreateBuffer(BufferKind.Storage, Glows3D.Most * 16, label: "3D glows' light");
         _rayWays = device.CreateBuffer(BufferKind.Uniform, RayWaysBytes, true, "3D probe rays' ways");
+        halfMade.IsWhole();
     }
 
     /// <summary>Makes what the probes are lit in, for the first world with this light; true where it did.</summary>

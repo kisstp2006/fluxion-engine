@@ -39,9 +39,10 @@ internal sealed class NextRenderer3D(SceneRenderer3D owner, Func<SceneRenderer3D
         return true;
     }
 
+    /// <summary>One half-made is made no further. What it shares with its owner it has only taken note of, so that the owner is as it was.</summary>
     public void Dispose()
     {
-        _making?.Dispose();
+        _making?.GiveUp();
         _made?.Dispose();
         (_making, _made) = (null, null);
     }

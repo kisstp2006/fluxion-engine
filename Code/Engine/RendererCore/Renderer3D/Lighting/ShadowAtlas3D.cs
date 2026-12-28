@@ -17,8 +17,10 @@ internal sealed class ShadowAtlas3D : GrowingStore, IDisposable
     public ShadowAtlas3D(Device device, int side)
     {
         _device = device;
+        using var halfMade = new HalfMade(this);
         Grow((uint)side);
         Step(0, now: true);
+        halfMade.IsWhole();
     }
 
     public Texture Still { get; private set; }

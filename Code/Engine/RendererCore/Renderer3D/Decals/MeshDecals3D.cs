@@ -186,7 +186,7 @@ internal sealed class MeshDecalRenderer3D : IDisposable
         _bindless = bindless;
         var name = bindless ? "mesh-decal" : "mesh-decal-array";
         var (shader, _) = _shaders.Create(name);
-        _pipeline = _device.CreatePipeline(new PipelineSetup
+        _pipeline = _device.MakePipeline(new PipelineSetup
         {
             Shader = shader,
             Attributes = Attributes,
@@ -198,7 +198,6 @@ internal sealed class MeshDecalRenderer3D : IDisposable
             DepthFormat = depthFormat,
             Label = name,
         });
-        _device.Destroy(shader);
     }
 
     public void Use(CommandList list) => list.SetPipeline(_pipeline);

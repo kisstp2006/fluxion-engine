@@ -326,9 +326,14 @@ internal sealed class ShaderLibrary3D(Device device)
     public Pipeline CreateCompute(string name, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full)
     {
         var (shader, _) = Create(name, surfaces: surfaces, optimization: optimization);
-        var pipeline = device.CreateComputePipeline(shader, name);
-        device.Destroy(shader);
-        return pipeline;
+        try
+        {
+            return device.CreateComputePipeline(shader, name);
+        }
+        finally
+        {
+            device.Destroy(shader);
+        }
     }
 
     /// <summary>The custom surface shaders <paramref name="surfaces"/> as custom-surfaces.fxs says them: each a

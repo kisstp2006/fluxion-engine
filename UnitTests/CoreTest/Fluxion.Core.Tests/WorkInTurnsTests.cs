@@ -71,6 +71,37 @@ internal static partial class Program
                 Check(said == "no such picture" && work.Finished, "and is thrown to who goes on with it, however often");
             }
         }
+        done = 0;
+        var isLetGo = false;
+        var unwanted = new WorkInTurns(() =>
+        {
+            try
+            {
+                Work();
+            }
+            finally
+            {
+                WorkInTurns.MayPause();
+                isLetGo = !WorkInTurns.Pause();
+            }
+        });
+        unwanted.Continue(TimeSpan.Zero);
+        unwanted.Continue(TimeSpan.Zero);
+        unwanted.GiveUp();
+        Check(done == 1 && unwanted.Finished && isLetGo, $"work given up ends where it was held, and is not held again as it lets go of what it has: {done} done");
+        Check(Throws<WorkGivenUpException>(() => unwanted.Continue(TimeSpan.Zero)), "and whoever goes on with it all the same is told");
+        unwanted.Dispose();
+        done = 0;
+        new WorkInTurns(Work).GiveUp();
+        Check(done == 0, "given up before it was begun it is not done");
+        var whole = new WorkInTurns(Work);
+        whole.Continue(Timeout.InfiniteTimeSpan);
+        whole.GiveUp();
+        Check(done == Pieces && whole.Continue(TimeSpan.Zero), "and done already it stays so");
+        var never = new WorkInTurns(static () => WorkInTurns.Await(new TaskCompletionSource().Task));
+        never.Continue(TimeSpan.Zero);
+        never.GiveUp();
+        Check(never.Finished, "what waits for others waits no more");
         Check(!WorkInTurns.Pause(), "elsewhere there is nobody to give a turn to");
         WorkInTurns.MayPause();
     }

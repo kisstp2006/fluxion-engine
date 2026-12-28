@@ -149,6 +149,7 @@ internal sealed class MaterialTable : IDisposable
         _resources = resources;
         _pictureLayers = new PictureLayers3D(device, _layers, DefaultLayerSide, LayerFormat);
         Streaming = new PictureStreaming(device, this);
+        using var halfMade = new HalfMade(this);
         _bindless = (device.Caps.Features & Fluxion.Rhi.Features.Bindless) != 0;
         MaterialTexture = MakeMaterialTexture();
         if (_bindless)
@@ -160,6 +161,7 @@ internal sealed class MaterialTable : IDisposable
         Default = new Material { Name = "default" };
         AddPicture(Picture.Solid(255, 255, 255));
         AddMaterial(Default);
+        halfMade.IsWhole();
     }
 
     /// <summary>The levels the materials' pictures are read at moved by this many, finer below nought: the log2 of how
@@ -1304,7 +1306,7 @@ internal sealed class MaterialTable : IDisposable
     public void Dispose()
     {
         // The table's places may be another table's as soon as it is gone: no frame may be reading them.
-        if (_bindless) _device.Wait(_device.SubmitTo(Queue.Graphics, new CommandList(capacity: 1)));
+        if (_bindless) WaitForFrames();
         Streaming.Dispose();
         // The pictures and the materials stay, for another renderer to take in, and know this one no more.
         foreach (var picture in _pictureTextures.Keys.Concat(_pictures))
@@ -1329,5 +1331,22 @@ internal sealed class MaterialTable : IDisposable
         if (_bindless) _device.Destroy(Table);
         _device.Destroy(MaterialTexture);
         foreach (var sampler in _samplers) _device.Destroy(sampler);
+    }
+
+    /// <summary>Waits until no frame reads the table any more. A graphics card that stopped reads nothing either, and is no reason not to close: the log says it.</summary>
+    private void WaitForFrames()
+    {
+        string? stopped = null;
+        try
+        {
+            _device.Wait(_device.SubmitTo(Queue.Graphics, new CommandList(capacity: 1)));
+            // One of Direct3D's that is not watched takes what it is given as if its card still went.
+            if (StoppedCard.IsOf(_device)) stopped = _device.Diagnostics;
+        }
+        catch (RhiException refused)
+        {
+            stopped = refused.Message;
+        }
+        if (stopped is not null) Log.Warning($"the 3D renderer closed without the graphics card: {stopped}");
     }
 }

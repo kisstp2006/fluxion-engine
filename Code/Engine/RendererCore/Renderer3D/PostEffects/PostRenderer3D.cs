@@ -124,6 +124,7 @@ internal sealed class PostRenderer3D : IDisposable
             Storage(_outWidth, _outHeight, EdgeFormat, "3D SMAA edges"), Storage(_outWidth, _outHeight, EdgeFormat, "3D SMAA weights"),
             (new TextureDesc { Width = _outWidth, Height = _outHeight, Format = _tonedFormat, Usage = Usage.RenderTarget | Usage.Sampled }, "3D toned picture"),
         ]);
+        using var halfMade = new HalfMade(this);
         _focusPrepare = shaders.CreateCompute("focus-prepare");
         _focusTiles = shaders.CreateCompute("focus-tiles");
         _focusGather = shaders.CreateCompute("focus-gather");
@@ -144,6 +145,7 @@ internal sealed class PostRenderer3D : IDisposable
             Usage = Usage.Storage | Usage.Sampled,
         }, label: "3D grading lookup");
         Resize(1, 1, 1, 1);
+        halfMade.IsWhole();
     }
 
     /// <summary>Binds the light the frame drew and the block of the frame's view and lighting: set by the renderer.</summary>

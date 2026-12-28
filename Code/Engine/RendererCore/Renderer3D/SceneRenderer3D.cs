@@ -370,6 +370,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _resources = resources;
         _owner = owner;
         _shaders = owner?._shaders ?? new ShaderLibrary3D(_device);
+        using var halfMade = new HalfMade(this);
         _bufferCopy = owner?._bufferCopy ?? new BufferCopy3D(_device, _shaders);
         _items = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D work items", (int)(RegionCount * WorkItemBytes));
         _retests = new GrowingBuffer(_device, null, BufferKind.Storage, BufferUsage.None, "3D retests", sizeof(uint));
@@ -468,8 +469,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _temporalUpscale = _shaders.CreateCompute("taa-upscale");
         _fsrMotion = _shaders.CreateCompute("fsr-motion");
         _fsrCoverage = _shaders.CreateCompute("fsr-coverage");
-        _subsurface = _shaders.CreateCompute("subsurface");
         _subsurfaceReset = _shaders.CreateCompute("subsurface-reset");
+        _subsurface = _shaders.CreateCompute("subsurface");
         _colourPyramidFirst = _shaders.CreateCompute("colour-pyramid");
         _giColourFirst = _shaders.CreateCompute("gi-colour-pyramid");
         if (Path == GeometryPath3D.Compute)
@@ -486,7 +487,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         }
         _litByOwner = secondEye || mirrors;
         if (_litByOwner) UseLit(owner!._lit);
-        else FinishShading(BeginShading(Materials.Features & MaterialFeatures.Compiled));
+        else FinishShading(_litNext = BeginShading(Materials.Features & MaterialFeatures.Compiled));
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
@@ -524,6 +525,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         Size(0, 0, 0);
         WorkInTurns.MayPause();
         Build();
+        halfMade.IsWhole();
     }
 
     /// <summary>What a nit is worth at an EV100.</summary>
@@ -634,7 +636,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         SecondEye?.Dispose();
         _mirrorViews?.Dispose();
         if (_exposedByOwner) _exposureState = default;
-        _graph.Dispose();
+        _graph?.Dispose();
         if (_readingLists) _device.Drop(_listsRead);
         ReadOnlySpan<Pipeline> pipelines =
         [
@@ -649,7 +651,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         if (!_litByOwner)
         {
             _litNext?.Dispose();
-            _lit.Dispose();
+            _lit?.Dispose();
         }
         ReadOnlySpan<GpuBuffer> buffers =
             [_uniforms, _counters, _arguments, _histogramCounts, _localCounts,
@@ -659,47 +661,48 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<Texture> textures = [_overlayDepth, _mirrorPicture, _pyramid, _exposureState, _localBlurred, _profiles, _surfaces];
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
-        _lights.Dispose();
-        _decals.Dispose();
-        _meshDecals.Dispose();
-        _characterDecals.Dispose();
-        _shadows.Dispose();
-        _tables.Dispose();
+        // One half-made (HalfMade) has not all of these yet.
+        _lights?.Dispose();
+        _decals?.Dispose();
+        _meshDecals?.Dispose();
+        _characterDecals?.Dispose();
+        _shadows?.Dispose();
+        _tables?.Dispose();
         _probes?.Dispose();
         if (_eyeGi is not null) _owner!._gi!.ReleaseSecondEye();
         _gi?.Dispose();
         _paths?.Dispose();
         _device.Destroy(_noGiBlock);
         _device.Destroy(_nothing);
-        foreach (var held in (ReadOnlySpan<WorkTextures>)[_gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _customTextures, _writableLight]) held.LetGo();
-        _sky.Dispose();
-        _fog.Dispose();
-        _post.Dispose();
-        _cameraPasses.Dispose();
-        foreach (var each in (ReadOnlySpan<PipelineOfEachFormat>)[_tone, _toneLens, _pictureOut]) each.Dispose();
-        if (_owner is null) _passPipelines.Dispose();
+        foreach (var held in (ReadOnlySpan<WorkTextures>)[_gatheredTextures, _fsrTextures, _scatteredTextures, _weightedTextures, _colourTextures, _customTextures, _writableLight]) held?.LetGo();
+        _sky?.Dispose();
+        _fog?.Dispose();
+        _post?.Dispose();
+        _cameraPasses?.Dispose();
+        foreach (var each in (ReadOnlySpan<PipelineOfEachFormat>)[_tone, _toneLens, _pictureOut]) each?.Dispose();
+        if (_owner is null) _passPipelines?.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_linear);
         _device.Destroy(_trilinear);
-        _after.Dispose();
-        _particles.Dispose();
-        _billboards.Dispose();
+        _after?.Dispose();
+        _particles?.Dispose();
+        _billboards?.Dispose();
         _views?.Dispose();
-        _toon.Dispose();
+        _toon?.Dispose();
         if (_owner is null)
         {
-            _custom.Dispose();
-            _movers.Dispose();
-            _cutOuts.Dispose();
+            _custom?.Dispose();
+            _movers?.Dispose();
+            _cutOuts?.Dispose();
         }
-        _lens.Dispose();
-        _lensEffects.Dispose();
-        foreach (var buffer in (ReadOnlySpan<GrowingBuffer>)[_items, _retests, _clusters, _corners, _clusterIndices]) buffer.Dispose();
+        _lens?.Dispose();
+        _lensEffects?.Dispose();
+        foreach (var buffer in (ReadOnlySpan<GrowingBuffer>)[_items, _retests, _clusters, _corners, _clusterIndices]) buffer?.Dispose();
         if (_owner is not null) return;
-        Scene.Dispose();
-        Materials.Dispose();
-        Pool.Dispose();
-        _bufferCopy.Dispose();
+        Scene?.Dispose();
+        Materials?.Dispose();
+        Pool?.Dispose();
+        _bufferCopy?.Dispose();
     }
 }
 

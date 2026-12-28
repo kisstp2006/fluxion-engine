@@ -9,8 +9,52 @@ namespace Fluxion.Renderer3D;
 /// <param name="Shader">What it is made of, let go once it is there.</param>
 internal readonly record struct BegunPipeline(Shader Shader, PipelineInMaking? Making, Pipeline Made = default)
 {
+    /// <summary>One begun on another thread, of a shader made for it alone.</summary>
+    public static BegunPipeline Begin(Device device, PipelineSetup setup)
+    {
+        try
+        {
+            return new(setup.Shader, device.BeginPipeline(setup, BackgroundWork.Awaited));
+        }
+        catch (RhiException)
+        {
+            device.Destroy(setup.Shader);
+            throw;
+        }
+    }
+
     public bool IsReady => Making?.IsReady ?? true;
-    public Pipeline Finish() => Making?.Finish() ?? Made;
+
+    /// <summary>It, waited for, for who has it nowhere else any more; its shader is let go of.</summary>
+    public Pipeline Take(Device device)
+    {
+        var begun = this;
+        try
+        {
+            // One that opens in steps has the frames go on meanwhile.
+            WorkInTurns.PauseUntil(() => begun.IsReady);
+        }
+        catch (WorkGivenUpException)
+        {
+            LetGo(device);
+            throw;
+        }
+        try
+        {
+            return Making?.Finish() ?? Made;
+        }
+        finally
+        {
+            device.Destroy(Shader);
+        }
+    }
+
+    /// <summary>Lets go of it, made or not, and of its shader.</summary>
+    public void LetGo(Device device)
+    {
+        device.Destroy(Making?.FinishOrNone() ?? Made);
+        device.Destroy(Shader);
+    }
 }
 
 /// <summary>
@@ -108,26 +152,13 @@ internal class ShaderRunners3D(Device device, ShaderLibrary3D shaders, string na
             runner.Making = begin(told(runner.Shader), runner.IsOptimised ? HlslOptimization.Full : HlslOptimization.FastCompile);
         }
         if (!now && !runner.Making.Value.IsReady) return null;
-        var pipeline = Finish(runner);
+        // Taken from the runner first, as a frame meanwhile may come by here too.
+        var making = runner.Making.Value;
+        runner.Making = null;
+        var pipeline = making.Take(device);
         device.Replace(ref runner.Pipeline, pipeline);
         _ready.Add(runner.Shader.Number);
         return null;
-    }
-
-    private Pipeline Finish(Runner runner)
-    {
-        var making = runner.Making!.Value;
-        runner.Making = null;
-        try
-        {
-            // One that opens in steps has the frames go on meanwhile.
-            WorkInTurns.PauseUntil(() => making.IsReady);
-            return making.Finish();
-        }
-        finally
-        {
-            device.Destroy(making.Shader);
-        }
     }
 
     /// <summary>Lets go of what runs shaders that nothing uses any more.</summary>
@@ -138,7 +169,7 @@ internal class ShaderRunners3D(Device device, ShaderLibrary3D shaders, string na
 
     private void LetGo(Runner runner)
     {
-        if (runner.Making is not null) device.Destroy(Finish(runner));
+        runner.Making?.LetGo(device);
         if (!runner.Pipeline.IsNone) device.Destroy(runner.Pipeline);
         _runners.Remove(runner.Shader.Number);
         _ready.Remove(runner.Shader.Number);

@@ -133,6 +133,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _materials = materials;
         _cutOuts = cutOuts;
         (_bindView, _bindLighting) = (bindView, bindLighting);
+        using var halfMade = new HalfMade(this);
         _point = device.CreateSampler(Samplers3D.Nearest);
         _compare = device.CreateSampler(new SamplerDesc
         {
@@ -156,6 +157,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             (_cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy) =
                 (lender._cullMeshlets, lender._emit, lender._sort, lender._drawSolid, lender._drawMasked, lender._clear, lender._copy);
             TakeLent();
+            halfMade.IsWhole();
             return;
         }
         _reset = shaders.CreateCompute("shadow-reset");
@@ -178,10 +180,11 @@ internal sealed class ShadowRenderer3D : IDisposable
             _sort = shaders.CreateCompute("shadow-sort");
             _drawSolid = Raster(shaders, "shadow-mesh", Casters, []);
         }
-        _drawMasked = Made(MaskedSetup(shaders, path, materials.Bindless));
+        _drawMasked = _device.MakePipeline(MaskedSetup(shaders, path, materials.Bindless));
         _clear = Raster(shaders, "shadow-clear", always, []);
         _copy = Raster(shaders, "shadow-copy", always, []);
         MakeOwn();
+        halfMade.IsWhole();
     }
 
     /// <summary>An atlas and lists of its own, the atlas a small one until a light casts a shadow.</summary>
@@ -206,7 +209,8 @@ internal sealed class ShadowRenderer3D : IDisposable
     {
         if (!_owns) return;
         _owns = false;
-        _atlas.Dispose();
+        // None yet where its making did not come to an end.
+        _atlas?.Dispose();
         DestroyLists();
     }
 
@@ -258,14 +262,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     public static PipelineSetup MaskedSetup(ShaderLibrary3D shaders, GeometryPath3D path, bool bindless, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full) =>
         Setup(shaders, MaskedVariant(path, bindless).Name, Casters, path == GeometryPath3D.Compute ? CasterAttributes : [], surfaces, optimization);
 
-    private Pipeline Raster(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes) => Made(Setup(shaders, name, depth, attributes));
-
-    private Pipeline Made(PipelineSetup setup)
-    {
-        var pipeline = _device.CreatePipeline(setup);
-        _device.Destroy(setup.Shader);
-        return pipeline;
-    }
+    private Pipeline Raster(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes) => _device.MakePipeline(Setup(shaders, name, depth, attributes));
 
     private static PipelineSetup Setup(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full)
     {

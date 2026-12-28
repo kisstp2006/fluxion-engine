@@ -20,6 +20,7 @@ internal sealed class ScreenWork3D : IDisposable
     {
         _device = device;
         _textures = new WorkTextures(device, Shapes);
+        using var halfMade = new HalfMade(this);
         Depth = shaders.CreateCompute("gi-screen-depth");
         Reduce = shaders.CreateCompute("gi-screen-reduce");
         Light = shaders.CreateCompute("gi-screen-light");
@@ -31,6 +32,7 @@ internal sealed class ScreenWork3D : IDisposable
         Point = device.CreateSampler(Samplers3D.Nearest);
         Linear = device.CreateSampler(Samplers3D.Trilinear);
         Repeat = device.CreateSampler(Samplers3D.Repeated);
+        halfMade.IsWhole();
     }
 
     public Pipeline Depth { get; }
@@ -81,8 +83,8 @@ internal sealed class ScreenWork3D : IDisposable
         var asked = wanted ? Width * Height : 0;
         if (_raysMaking is { } making && (making.IsReady || now))
         {
-            var made = making.Finish();
             _raysMaking = null;
+            var made = making.Finish();
             if (_raysComing == asked)
             {
                 ReleaseRays();
@@ -127,7 +129,7 @@ internal sealed class ScreenWork3D : IDisposable
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)[Depth, Reduce, Light, Reflect, Trace, Shade, Glow, Resolve]) _device.Destroy(pipeline);
         foreach (var sampler in (ReadOnlySpan<Sampler>)[Point, Linear, Repeat]) _device.Destroy(sampler);
         _textures.LetGo();
-        if (_raysMaking is not null) _device.Destroy(_raysMaking.Finish());
+        if (_raysMaking is not null) _device.Destroy(_raysMaking.FinishOrNone());
         ReleaseRays();
     }
 }

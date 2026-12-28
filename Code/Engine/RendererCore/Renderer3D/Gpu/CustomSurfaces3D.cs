@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -10,11 +9,7 @@ namespace Fluxion.Renderer3D;
 /// </summary>
 /// <param name="setup">The pipeline of the shaders told as custom-surfaces.fxs says them (<see cref="ShaderLibrary3D.Surfaces"/>).</param>
 internal sealed class CustomSurfaces3D(Device device, ShaderLibrary3D shaders, string name, Func<string, HlslOptimization, PipelineSetup> setup)
-    : ShaderRunners3D(device, shaders, name, shader => ShaderLibrary3D.Surfaces([shader]), (surfaces, optimization) =>
-    {
-        var made = setup(surfaces, optimization);
-        return new BegunPipeline(made.Shader, device.BeginPipeline(made, BackgroundWork.Awaited));
-    })
+    : ShaderRunners3D(device, shaders, name, shader => ShaderLibrary3D.Surfaces([shader]), (surfaces, optimization) => BegunPipeline.Begin(device, setup(surfaces, optimization)))
 {
     /// <summary>The surface's colour, the light it gives off, and its shape and material (custom-surface-pixel.fxs).</summary>
     public const int Layers = 3;

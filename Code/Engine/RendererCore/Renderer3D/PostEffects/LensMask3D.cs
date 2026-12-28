@@ -297,12 +297,11 @@ internal sealed class LensMask3D(Device device, ShaderLibrary3D shaders) : IDisp
         if (!pipeline.IsNone && format == madeFor) return pipeline;
         if (!pipeline.IsNone) device.Destroy(pipeline);
         var (shader, _) = shaders.Create(name, depthOnly: depthOnly);
-        pipeline = device.CreatePipeline(new PipelineSetup
+        pipeline = device.MakePipeline(new PipelineSetup
         {
             Shader = shader, Attributes = Corner, Buffers = [new VertexBufferLayout(CornerStride)], Depth = depth, Cull = Cull.None,
             ColorFormats = depthOnly ? [] : [format], DepthFormat = depthOnly ? format : Format.None, Label = name,
         });
-        device.Destroy(shader);
         madeFor = format;
         Made++;
         return pipeline;

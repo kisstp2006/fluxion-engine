@@ -63,11 +63,10 @@ public sealed partial class SceneRenderer3D
     {
         if (!_mirror.IsNone && format == _mirrorFormat) return;
         var (shader, _) = _shaders.Create("mirror");
-        _device.Replace(ref _mirror, _device.CreatePipeline(new PipelineSetup
+        _device.Replace(ref _mirror, _device.MakePipeline(new PipelineSetup
         {
             Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [format], Label = "mirror",
         }));
-        _device.Destroy(shader);
         _mirrorFormat = format;
         OutputsMade++;
     }

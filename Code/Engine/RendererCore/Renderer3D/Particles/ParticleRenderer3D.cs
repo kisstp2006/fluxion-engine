@@ -106,6 +106,7 @@ internal sealed class ParticleRenderer3D : IDisposable
     {
         _device = device;
         _makeDraw = makeDraw;
+        using var halfMade = new HalfMade(this);
         _move = shaders.CreateCompute("particles-move");
         _light = shaders.CreateCompute("particles-light");
         _keys = shaders.CreateCompute("particles-keys");
@@ -115,6 +116,7 @@ internal sealed class ParticleRenderer3D : IDisposable
         _expand = shaders.CreateCompute("particles-expand");
         _noOrder = device.CreateBuffer<uint>(BufferKind.Storage, [uint.MaxValue, uint.MaxValue], false, label: "3D particles, no order");
         _noLight = device.CreateBuffer<Vector4>(BufferKind.Storage, [Vector4.One], false, label: "3D particles, no light");
+        halfMade.IsWhole();
     }
 
     /// <summary>The emitters this frame.</summary>

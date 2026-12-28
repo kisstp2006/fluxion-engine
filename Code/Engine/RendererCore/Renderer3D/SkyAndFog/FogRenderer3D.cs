@@ -94,6 +94,7 @@ internal sealed class FogRenderer3D : IDisposable
     {
         _device = device;
         _partner = partner;
+        using var halfMade = new HalfMade(this);
         if (partner is not null)
             (_reach, _cells, _integrate, _apply, _backdrop) = (partner._reach, partner._cells, partner._integrate, partner._apply, partner._backdrop);
         else
@@ -102,9 +103,15 @@ internal sealed class FogRenderer3D : IDisposable
             // What the way to the surface gives off is added; the surface is dimmed by how much still shows; the frame's
             // alpha, which marks toon and subsurface pixels and the temporal pass's reactive ones, is kept. Over the
             // backdrop the fog's layer is written as it is, its light and how much it covers.
-            _apply = Apply(device, applyShader, lightFormat, new BlendState(true, BlendFactor.One, BlendFactor.SrcAlpha, BlendOp.Add, BlendFactor.Zero, BlendFactor.One, BlendOp.Add));
-            _backdrop = Apply(device, applyShader, lightFormat, default);
-            device.Destroy(applyShader);
+            try
+            {
+                _apply = Apply(device, applyShader, lightFormat, new BlendState(true, BlendFactor.One, BlendFactor.SrcAlpha, BlendOp.Add, BlendFactor.Zero, BlendFactor.One, BlendOp.Add));
+                _backdrop = Apply(device, applyShader, lightFormat, default);
+            }
+            finally
+            {
+                device.Destroy(applyShader);
+            }
             _reach = shaders.CreateCompute("fog-reach");
             _cells = shaders.CreateCompute("fog-inject");
             _integrate = shaders.CreateCompute("fog-integrate");
@@ -121,6 +128,7 @@ internal sealed class FogRenderer3D : IDisposable
         _reachMap = Reach(1, 1);
         _integrated = Grid(1, 1, 1, "3D fog integrated");
         for (var at = 0; at < 2; at++) _history[at] = Grid(1, 1, 1, "3D fog cells");
+        halfMade.IsWhole();
     }
 
     /// <summary>Whether the grid is worked out this frame: the fog everywhere, a volume or a light's dust, seen through a

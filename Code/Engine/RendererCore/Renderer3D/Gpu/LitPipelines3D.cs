@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -29,7 +28,7 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     /// <summary>The toon surfaces' outlines and own shadows; none until a material is toon.</summary>
     public Pipeline OutlinePrepass, Outline, OwnShadow;
 
-    private readonly List<(PipelineInMaking Making, Shader Shader, Action<Pipeline> Use)> _making = [];
+    private readonly List<(BegunPipeline Begun, Action<Pipeline> Use)> _making = [];
 
     /// <summary>The material extensions these draw.</summary>
     public MaterialFeatures Features => features;
@@ -49,11 +48,11 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     public LitPipelines3D? KeptOpaque => Kept is { } kept && ((kept.Features ^ Features) & ~MaterialFeatures.Custom) == 0 ? kept : null;
 
     /// <summary>Whether all are made, so that <see cref="Finish"/> returns at once.</summary>
-    public bool IsReady => _making.TrueForAll(part => part.Making.IsReady);
+    public bool IsReady => _making.TrueForAll(part => part.Begun.IsReady);
 
     /// <summary>Has a pipeline made on another thread, and given to <paramref name="use"/> with the rest; its shader is let go
     /// then.</summary>
-    public void Begin(PipelineSetup setup, Action<Pipeline> use) => _making.Add((device.BeginPipeline(setup, BackgroundWork.Awaited), setup.Shader, use));
+    public void Begin(PipelineSetup setup, Action<Pipeline> use) => _making.Add((BegunPipeline.Begin(device, setup), use));
 
     /// <summary>Waits for those not made yet, and puts these in the last set's place, which is let go.</summary>
     public void Finish()
@@ -87,18 +86,16 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     {
         while (_making.Count > 0)
         {
-            var (making, shader, use) = _making[^1];
+            var (begun, use) = _making[^1];
             _making.RemoveAt(_making.Count - 1);
-            // One that opens in steps has the frames go on meanwhile.
-            WorkInTurns.PauseUntil(() => making.IsReady);
-            use(making.Finish());
-            device.Destroy(shader);
+            use(begun.Take(device));
         }
     }
 
     public void Dispose()
     {
-        EndMaking();
+        foreach (var (begun, _) in _making) begun.LetGo(device);
+        _making.Clear();
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)
                  [Plain.Usual, Plain.WithExtras, OpenBase.Usual, OpenBase.WithExtras, Extended.Usual, Extended.WithExtras,
                   Transparent, Accumulate, Reveal, OutlinePrepass, Outline, OwnShadow])

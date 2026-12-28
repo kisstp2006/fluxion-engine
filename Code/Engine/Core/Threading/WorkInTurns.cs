@@ -14,6 +14,7 @@ namespace Fluxion.Core.Threading;
 /// // Each frame, until it is done:
 /// if (work.Continue(TimeSpan.FromMilliseconds(8))) Show();
 /// </code>
+/// Who lets go of it half-way says whether what it has begun is to be there in the end (<see cref="Dispose"/>) or not (<see cref="GiveUp"/>).
 /// </summary>
 public sealed class WorkInTurns : IDisposable
 {
@@ -25,6 +26,7 @@ public sealed class WorkInTurns : IDisposable
     private Thread? _thread;
     private ExceptionDispatchInfo? _fault;
     private long _until;
+    private bool _isGivenUp;
 
     /// <summary>Work begun with the first <see cref="Continue"/>.</summary>
     public WorkInTurns(Action work) => _work = work;
@@ -72,6 +74,7 @@ public sealed class WorkInTurns : IDisposable
         if (_here is not { } here || here._until == long.MaxValue) return false;
         here._paused.Release();
         here._go.Wait();
+        if (here._isGivenUp) throw new WorkGivenUpException();
         return true;
     }
 
@@ -104,6 +107,15 @@ public sealed class WorkInTurns : IDisposable
         _paused.Release();
     }
 
+    /// <summary>Has work whose outcome nobody wants any more end where it is held, for who closes and has no time for the rest of it:
+    /// <see cref="Pause"/> and <see cref="MayPause"/> throw a <see cref="WorkGivenUpException"/> there, on whose way out the work lets go of what it
+    /// has half made. It is held no more meanwhile. Not for work on things that live on, which would be left half changed.</summary>
+    public void GiveUp()
+    {
+        _isGivenUp = true;
+        Dispose();
+    }
+
     /// <summary>Work begun is done to its end, as nothing of it may be left half made; what it throws then is passed over.</summary>
     public void Dispose()
     {
@@ -118,3 +130,6 @@ public sealed class WorkInTurns : IDisposable
         _paused.Dispose();
     }
 }
+
+/// <summary>Ends work that is given up (<see cref="WorkInTurns.GiveUp"/>), out of the place it was held at. Nobody is told of it, as it is no fault.</summary>
+public sealed class WorkGivenUpException() : OperationCanceledException("the work was given up");

@@ -117,6 +117,7 @@ internal sealed class GiRenderer3D : IDisposable
     public GiRenderer3D(Device device, ShaderLibrary3D shaders, ResourceManager resources, bool bindless)
     {
         (_device, _resources) = (device, resources);
+        using var halfMade = new HalfMade(this);
         _lightmapCopy = shaders.CreateCompute("gi-lightmap-copy");
         Fields = new DistanceFields3D(device, shaders);
         Probes = new ProbeGi3D(device, shaders, bindless);
@@ -132,6 +133,7 @@ internal sealed class GiRenderer3D : IDisposable
         Atlas = MakeAtlas(_plan);
         Fields.BindBlock = Probes.BindBlock = Screen.BindBlock = Baker.BindBlock = BindBlock;
         UploadBlock();
+        halfMade.IsWhole();
     }
 
     public DistanceFields3D Fields { get; }
@@ -582,12 +584,13 @@ internal sealed class GiRenderer3D : IDisposable
 
     public void Dispose()
     {
-        Fields.Dispose();
-        Probes.Dispose();
+        // One half-made (HalfMade) has not all of these yet.
+        Fields?.Dispose();
+        Probes?.Dispose();
         ReleaseSecondEye();
-        Work.Dispose();
+        Work?.Dispose();
         _atlasComing?.LetGo();
-        Baker.Dispose();
+        Baker?.Dispose();
         _device.Destroy(_copy);
         _device.Destroy(_lightmapCopy);
         if (_lightmap is not null) _device.Destroy(_lightmapPlanes);

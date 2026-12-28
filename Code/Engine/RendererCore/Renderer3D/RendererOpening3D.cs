@@ -77,11 +77,12 @@ public sealed class RendererOpening3D : IDisposable
         }
     }
 
-    /// <summary>Lets go of a renderer that never came to be, half-made or failed; one that is there already is left to who asked.</summary>
+    /// <summary>Lets go of a renderer that never came to be, half-made or failed, at once: what is left to make of it is not made. One that is
+    /// there already is left to who asked.</summary>
     public void Dispose()
     {
         if (Renderer is not null) return;
-        _making.Dispose();
+        _making.GiveUp();
         _made?.Dispose();
         _made = null;
     }

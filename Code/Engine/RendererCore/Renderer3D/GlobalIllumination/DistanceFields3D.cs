@@ -178,6 +178,7 @@ internal sealed class DistanceFields3D : IDisposable
     public DistanceFields3D(Device device, ShaderLibrary3D shaders)
     {
         _device = device;
+        using var halfMade = new HalfMade(this);
         _compose = shaders.CreateCompute("gi-field-compose");
         _bufferCopy = new BufferCopy3D(device, shaders);
         _linear = device.CreateSampler(Samplers3D.LinearOfFirst);
@@ -198,6 +199,7 @@ internal sealed class DistanceFields3D : IDisposable
         _jobBuffer = device.CreateBuffer(BufferKind.Storage, _jobCapacity * JobBytes, false, "3D field jobs");
         _jobInstanceBuffer = device.CreateBuffer(BufferKind.Storage, _jobInstanceCapacity * sizeof(uint), false, "3D field job instances");
         _passes = device.CreateBuffer(BufferKind.Uniform, Cascades * PassBytes, true, "3D field passes");
+        halfMade.IsWhole();
     }
 
     /// <summary>What the fields are put and composed in: each cascade's two textures, and the atlases. They take 75 megabytes, and are a voxel each until a
@@ -1046,14 +1048,15 @@ internal sealed class DistanceFields3D : IDisposable
             _device.Destroy(Distances[cascade]);
             _device.Destroy(Owners[cascade]);
         }
-        _atlases.Dispose();
         _device.Destroy(_jobBuffer);
         _device.Destroy(_jobInstanceBuffer);
         _device.Destroy(_passes);
-        Instances.Dispose();
-        MeshFields.Dispose();
-        Materials.Dispose();
-        Glows.Dispose();
-        _bufferCopy.Dispose();
+        // One half-made (HalfMade) has not all of these yet.
+        _atlases?.Dispose();
+        Instances?.Dispose();
+        MeshFields?.Dispose();
+        Materials?.Dispose();
+        Glows?.Dispose();
+        _bufferCopy?.Dispose();
     }
 }

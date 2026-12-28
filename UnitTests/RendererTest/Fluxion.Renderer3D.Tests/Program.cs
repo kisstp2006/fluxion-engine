@@ -579,6 +579,10 @@ run.Run("graph", "Direct3D 11 WARP", "the render graph orders its passes and sha
     device.Destroy(buffer);
 });
 
+// ---- A card that stopped ------------------------------------------------------------------------
+
+run.Run("closed-without-card", "Direct3D 12 WARP", "a renderer is let go of though its graphics card stopped", () => ClosedWithoutCard.Run(files, folder, Check));
+
 // ---- Pictures on every device ------------------------------------------------------------------
 
 var hardware = Environment.GetEnvironmentVariable("FLUXION_TEST_GPU") != "0";
@@ -604,7 +608,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "placing", "editor-view", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "placing", "editor-view", "closed-while-opening", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -655,6 +659,7 @@ foreach (var (name, _, open) in setups)
             run.Run("views", place, "a second camera's picture on a sprite, a 2D world's on a mesh, and the pointer through the mesh's UVs",
                     () => Views.Run(graphics, files, path, Check));
             run.Run("editor-view", place, "any world drawn from outside it, settled, picked and outlined", () => EditorView.Run(graphics, files, path, Check));
+            run.Run("closed-while-opening", place, "a renderer let go of while it is made is gone at once and leaves nothing", () => ClosedWhileOpening.Run(graphics, files, path, Check));
             run.Run("xr", place, "two eyes, each from its own place, with its depth, without depth of field, motion blur or a lens, the left mirrored in the window",
                     () => Xr.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));

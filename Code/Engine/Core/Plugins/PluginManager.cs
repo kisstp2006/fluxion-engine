@@ -259,6 +259,11 @@ public sealed class PluginManager : IDisposable
         {
             act();
         }
+        catch (Exception stopped) when (Graphics.StoppedCard.IsWhy(stopped))
+        {
+            // What ends needs the graphics card no more.
+            Log.Warning($"The plugin {plugin}: {part.GetType().Name} was {step} without the graphics card: {stopped.Message}");
+        }
         catch (Exception failure)
         {
             Log.Error($"The plugin {plugin}: {part.GetType().Name} could not be {step}: {failure}");

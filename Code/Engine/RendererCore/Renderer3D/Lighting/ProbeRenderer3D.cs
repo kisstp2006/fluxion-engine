@@ -80,6 +80,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     public ProbeRenderer3D(Device device, ShaderLibrary3D shaders, SkyRenderer3D sky, ResourceManager resources, GeometryPath3D path, SceneRenderer3D owner)
     {
         (_device, _sky, _resources, _path, _owner) = (device, sky, resources, path, owner);
+        using var halfMade = new HalfMade(this);
         _copy = shaders.CreateCompute("probe-capture");
         _fold = shaders.CreateCompute("probe-fold");
         _point = device.CreateSampler(Samplers3D.Nearest);
@@ -93,6 +94,7 @@ internal sealed class ProbeRenderer3D : IDisposable
         }
         _uniform = device.CreateBuffer(BufferKind.Uniform, FoldOffset + FoldBytes, true, "3D reflection probe jobs");
         LayOut(UsualSide, UsualMost);
+        halfMade.IsWhole();
     }
 
     /// <summary>The side of a probe's map of the light round it, in texels, and that of a face it is folded from.</summary>
