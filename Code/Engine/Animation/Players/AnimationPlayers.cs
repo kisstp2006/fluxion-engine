@@ -390,13 +390,24 @@ public sealed partial class AnimationPlayers : WorldModule
         into.Settle(rig);
     }
 
+    /// <summary>A rig for what moves entities by tracks beside the players: tracks and clips are bound to any entity by it. With no <paramref name="root"/> each says itself what it is
+    /// bound to. Make another once it does not fit any more (<see cref="AnimationRig.StillFits"/>).</summary>
+    public AnimationRig NewRig(EntityId root) => new(World, _poses, ResourcesNow, root);
+
+    /// <summary>Has the player of the entity pose once more in the next pass, though nothing of it changed: after something else has moved what it moves, and moves it no longer.</summary>
+    public void PoseAgain(EntityId entity)
+    {
+        ref var player = ref World.Entities.FindEvenDisabled<AnimationPlayer>(entity);
+        if (!Unsafe.IsNullRef(ref player) && player.PosedLook != 0) player.PosedLook = NoLook;
+    }
+
     /// <summary>Poses <paramref name="root"/> and what is under it as <paramref name="clip"/> says they are
     /// <paramref name="time"/> seconds in, with no player: what an editor shows as it scrubs. What a track cannot move
     /// is passed over.</summary>
     public void Pose(EntityId root, AnimationClip clip, float time)
     {
-        var rig = new AnimationRig(World, _poses, ResourcesNow, root);
-        var binding = rig.BindOnce(clip);
+        var rig = NewRig(root);
+        var binding = rig.Bind(clip, root);
         rig.Posed.Clear();
         rig.Sample(clip, binding, time, 1, rig.Posed);
         rig.Posed.Put(rig);

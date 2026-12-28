@@ -53,7 +53,12 @@ public sealed class ClipBinding
     public int Count;
     public EntityId[] Entities = [];
     public int EntityCount;
+    /// <summary>The tracks that move nothing, in their order, with why.</summary>
+    public IReadOnlyList<StillTrack> Problems = [];
 }
+
+/// <summary>A clip's track that moves nothing, by its place in the clip.</summary>
+public readonly record struct StillTrack(int Track, TrackProblem Problem);
 
 /// <summary>
 /// What one player and the layers over it move, from its entity, the root their tracks' targets are found from: each
@@ -108,7 +113,7 @@ public sealed class AnimationRig
         var bindings = mirrored ? _mirroredBindings : _bindings;
         if (!bindings.TryGetValue(clip, out var binding)) bindings[clip] = binding = new ClipBinding();
         if (binding.Revision == library.Revision && AllAlive(binding)) return binding;
-        Bind(clip, binding, mirrored);
+        Bind(clip, binding, Root, mirrored);
         binding.Revision = library.Revision;
         FitPoses();
         return binding;
@@ -141,13 +146,23 @@ public sealed class AnimationRig
                 if (!clips.Contains(clip)) bindings.Remove(clip);
     }
 
-    /// <summary>The clip's tracks bound for once, with no player: what an editor scrubbing through it puts.</summary>
-    public ClipBinding BindOnce(AnimationClip clip)
+    /// <summary>The clip's tracks bound with no player, each target found from <paramref name="root"/>, which may be another one than <see cref="Root"/>: the binding is the
+    /// caller's, to be made again after a change to the clip, or once it is not <see cref="AllAlive"/>.</summary>
+    public ClipBinding Bind(AnimationClip clip, EntityId root, bool mirrored = false)
     {
         var binding = new ClipBinding();
-        Bind(clip, binding, mirrored: false);
+        Bind(clip, binding, root, mirrored);
         FitPoses();
         return binding;
+    }
+
+    /// <summary>One track bound to an entity itself, whatever path the track has: null when it cannot move anything of it. One whose component is not there is bound, and
+    /// <paramref name="problem"/> says so.</summary>
+    public BoundTrack? Bind(AnimationTrack track, EntityId target, out TrackProblem problem, bool mirrored = false)
+    {
+        var bound = BindTrack(track, target, mirrored, out problem);
+        FitPoses();
+        return bound;
     }
 
     /// <summary>Whether every entity the binding moves is still there.</summary>
@@ -167,17 +182,21 @@ public sealed class AnimationRig
     }
 
     /// <summary>The entity a track's target names from the root: the root for none, or <c>.</c>.</summary>
-    public EntityId TargetOf(string target) => _world.Entities.IsAlive(Root) ? _world.Tree.FindPath(Root, target) : default;
+    public EntityId TargetOf(string target) => TargetOf(Root, target);
 
-    private void Bind(AnimationClip clip, ClipBinding binding, bool mirrored)
+    private EntityId TargetOf(EntityId root, string target) => _world.Entities.IsAlive(root) ? _world.Tree.FindPath(root, target) : default;
+
+    private void Bind(AnimationClip clip, ClipBinding binding, EntityId root, bool mirrored)
     {
         var tracks = clip.Tracks;
         if (binding.Tracks.Length < tracks.Count) binding.Tracks = new BoundTrack[tracks.Count];
         binding.Count = 0;
         binding.EntityCount = 0;
+        List<StillTrack>? problems = null;
         for (var at = 0; at < tracks.Count; at++)
         {
-            var bound = BindTrack(tracks[at], mirrored);
+            var bound = BindTrack(tracks[at], TargetOf(root, tracks[at].Target), mirrored, out var problem);
+            if (problem != TrackProblem.None) (problems ??= []).Add(new(at, problem));
             if (bound is not { } found) continue;
             found.Track = at;
             binding.Tracks[binding.Count++] = found;
@@ -186,63 +205,72 @@ public sealed class AnimationRig
             if (binding.EntityCount == binding.Entities.Length) Array.Resize(ref binding.Entities, Math.Max(4, binding.EntityCount * 2));
             binding.Entities[binding.EntityCount++] = entity;
         }
+        binding.Problems = problems ?? (IReadOnlyList<StillTrack>)[];
     }
 
-    private BoundTrack? BindTrack(AnimationTrack track, bool mirrored)
+    private BoundTrack? BindTrack(AnimationTrack track, EntityId target, bool mirrored, out TrackProblem problem)
     {
-        var target = TargetOf(track.Target);
-        if (target.IsNone) return null;
+        problem = TrackProblem.None;
+        if (!_world.Entities.IsAlive(target)) return Not(TrackProblem.NoEntity, out problem);
         if (track.Morph.Length > 0)
         {
             ref var weights = ref _world.Entities.Find<MorphWeights3D>(target);
-            if (Unsafe.IsNullRef(ref weights) || _resources?.Get(weights.Morphs) is not { } morphs) return null;
+            if (Unsafe.IsNullRef(ref weights) || _resources?.Get(weights.Morphs) is not { } morphs) return Not(TrackProblem.NoMorphs, out problem);
             var index = morphs.Find(track.Morph);
-            if (index < 0 || index >= MorphWeights3D.MaxMorphs) return null;
+            if (index < 0 || index >= MorphWeights3D.MaxMorphs) return Not(TrackProblem.NoMorph, out problem);
             return new BoundTrack { Slot = SlotOf(new SlotKey(target, SlotKind.Morph, index, default, null)) };
         }
-        if (track.Humanoid.Length > 0) return BindHumanoid(track, target, mirrored);
+        if (track.Humanoid.Length > 0) return BindHumanoid(track, target, mirrored, out problem);
         if (track.Expression.Length > 0)
         {
             ref var weights = ref _world.Entities.Find<Expressions3D>(target);
-            if (Unsafe.IsNullRef(ref weights) || _resources?.Get(weights.Set) is not { } set) return null;
+            if (Unsafe.IsNullRef(ref weights) || _resources?.Get(weights.Set) is not { } set) return Not(TrackProblem.NoExpressions, out problem);
             var index = set.Find(track.Expression);
-            if (index < 0 || Unsafe.IsNullRef(ref weights.WeightOf(set, index))) return null;
+            if (index < 0 || Unsafe.IsNullRef(ref weights.WeightOf(set, index))) return Not(TrackProblem.NoExpression, out problem);
             var slot = SlotOf(new SlotKey(target, SlotKind.Expression, index, default, null));
             _slots[slot].Expressions = set;
             return new BoundTrack { Slot = slot };
         }
         if (track.Bone.Length > 0)
         {
-            if (!TrackProperties.TryChannel(track.Property, out var channel) || _poses.Of(target) is not { } pose) return null;
+            if (!TrackProperties.TryChannel(track.Property, out var channel)) return Not(TrackProblem.NoField, out problem);
+            if (_poses.Of(target) is not { } pose) return Not(TrackProblem.NoSkeleton, out problem);
             var index = pose.Skeleton.Find(track.Bone);
-            return index < 0 ? null : new BoundTrack { Slot = BoneSlot(target, pose, index, channel) };
+            return index < 0 ? Not(TrackProblem.NoBone, out problem) : new BoundTrack { Slot = BoneSlot(target, pose, index, channel) };
         }
-        return PropertySlot(target, track.Property) is { } property ? new BoundTrack { Slot = property } : null;
+        return PropertySlot(target, track.Property, out problem) is { } property ? new BoundTrack { Slot = property } : null;
     }
 
-    private BoundTrack? BindHumanoid(AnimationTrack track, EntityId target, bool mirrored)
+    private static BoundTrack? Not(TrackProblem why, out TrackProblem problem)
     {
-        if (!HumanBones.TryParse(track.Humanoid, out var bone)) return null;
+        problem = why;
+        return null;
+    }
+
+    private BoundTrack? BindHumanoid(AnimationTrack track, EntityId target, bool mirrored, out TrackProblem problem)
+    {
+        problem = TrackProblem.None;
+        if (!HumanBones.TryParse(track.Humanoid, out var bone)) return Not(TrackProblem.NoBone, out problem);
         if (mirrored) bone = HumanBones.MirrorOf(bone);
         HumanChannel channel;
         if (track.Property == TrackProperties.Rotation) channel = HumanChannel.Rotation;
         else if (track.Property == TrackProperties.Position) channel = HumanChannel.Position;
-        else return null;
+        else return Not(TrackProblem.NoField, out problem);
         ref var avatar = ref _world.Entities.Find<Avatar3D>(target);
-        if (Unsafe.IsNullRef(ref avatar) || _resources?.Get(avatar.Rig) is not { } rig) return null;
-        if (rig.FitOf(bone, channel) is not { } fit || rig.PlaceOf(bone) is not { } place) return null;
+        if (Unsafe.IsNullRef(ref avatar) || _resources?.Get(avatar.Rig) is not { } rig) return Not(TrackProblem.NoAvatar, out problem);
+        if (rig.FitOf(bone, channel) is not { } fit || rig.PlaceOf(bone) is not { } place) return Not(TrackProblem.NoBone, out problem);
         var entity = _world.Tree.FindPath(target, place.Path);
-        if (entity.IsNone) return null;
+        if (entity.IsNone) return Not(TrackProblem.NoBone, out problem);
         var rest = channel == HumanChannel.Rotation ? TrackValue.Of(fit.Onto(Quaternion.Identity)) : TrackValue.Of(fit.Onto(fit.RestPlace));
         int slot;
         if (place.Bone.Length > 0)
         {
-            if (_poses.Of(entity) is not { } pose) return null;
+            if (_poses.Of(entity) is not { } pose) return Not(TrackProblem.NoSkeleton, out problem);
             var index = pose.Skeleton.Find(place.Bone);
-            if (index < 0) return null;
+            if (index < 0) return Not(TrackProblem.NoBone, out problem);
             slot = BoneSlot(entity, pose, index, channel == HumanChannel.Rotation ? BoneChannel.Rotation : BoneChannel.Position);
         }
-        else if (PropertySlot(entity, channel == HumanChannel.Rotation ? RotationProperty : PositionProperty) is { } property) slot = property;
+        else if (PropertySlot(entity, channel == HumanChannel.Rotation ? RotationProperty : PositionProperty, out problem) is { } property) slot = property;
         else return null;
         ref var held = ref _slots[slot];
         if (!held.HasRest)
@@ -270,9 +298,10 @@ public sealed class AnimationRig
         return slot;
     }
 
-    private int? PropertySlot(EntityId entity, string property)
+    private int? PropertySlot(EntityId entity, string property, out TrackProblem problem)
     {
-        if (PropertyField.Resolve(property) is not { } field) return null;
+        if (PropertyField.Resolve(property, out problem) is not { } field) return null;
+        if (!field.IsThere(_world.Entities, entity)) problem = TrackProblem.NoComponent;
         var slot = SlotOf(new SlotKey(entity, SlotKind.Property, -1, default, property));
         _slots[slot].Field = field;
         return slot;
@@ -313,10 +342,13 @@ public sealed class AnimationRig
 
     /// <summary>What one of a clip's bound tracks says <paramref name="time"/> seconds in, fitted as a pose takes it,
     /// from where <paramref name="cursor"/> was left among its keys: none for nothing it can say.</summary>
-    public static TrackValue SampleTrack(AnimationClip clip, in BoundTrack bound, float time, ref int cursor)
+    public static TrackValue SampleTrack(AnimationClip clip, in BoundTrack bound, float time, ref int cursor) =>
+        (uint)bound.Track < (uint)clip.Tracks.Count ? SampleTrack(clip.Tracks[bound.Track], bound, time, ref cursor) : default;
+
+    /// <summary>What a track bound by itself says <paramref name="time"/> seconds in: see the other.</summary>
+    public static TrackValue SampleTrack(AnimationTrack track, in BoundTrack bound, float time, ref int cursor)
     {
-        if ((uint)bound.Track >= (uint)clip.Tracks.Count) return default;
-        var value = clip.Tracks[bound.Track].Sample(time, ref cursor);
+        var value = track.Sample(time, ref cursor);
         return value.IsNone || (bound.Fitted && !TryFit(bound, ref value)) ? default : value;
     }
 
@@ -359,19 +391,55 @@ public sealed class AnimationRig
             case SlotKind.Bone:
                 PutBone(target, value);
                 break;
-            case SlotKind.Morph:
-                if (value.Kind != ValueKind.Number) return;
-                ref var weights = ref _world.Entities.Find<MorphWeights3D>(target.Entity);
-                if (!Unsafe.IsNullRef(ref weights)) weights.Weights[target.Index] = value.Number;
-                break;
-            case SlotKind.Expression:
-                if (value.Kind != ValueKind.Number) return;
-                ref var expressions = ref _world.Entities.Find<Expressions3D>(target.Entity);
-                if (Unsafe.IsNullRef(ref expressions) || target.Index >= target.Expressions!.Count) return;
-                ref var weight = ref expressions.WeightOf(target.Expressions, target.Index);
-                if (!Unsafe.IsNullRef(ref weight)) weight = Math.Clamp(value.Number, 0, 1);
+            case SlotKind.Morph or SlotKind.Expression when value.Kind == ValueKind.Number:
+                ref var weight = ref WeightOf(target);
+                if (!Unsafe.IsNullRef(ref weight)) weight = target.Kind == SlotKind.Morph ? value.Number : Math.Clamp(value.Number, 0, 1);
                 break;
         }
+    }
+
+    /// <summary>What is there now, as <see cref="Put"/> takes it: false for an entity, a component or a bone that is gone.</summary>
+    public bool TryRead(int slot, out TrackValue value)
+    {
+        value = default;
+        ref readonly var target = ref _slots[slot];
+        switch (target.Kind)
+        {
+            case SlotKind.Property:
+                return target.Field!.TryRead(_world.Entities, target.Entity, out value);
+            case SlotKind.Bone:
+                var bones = target.Pose!.Locals;
+                if ((uint)target.Index >= (uint)bones.Length || !_world.Entities.IsAlive(target.Entity)) return false;
+                ref readonly var bone = ref bones[target.Index];
+                value = target.Channel switch
+                {
+                    BoneChannel.Position => TrackValue.Of(bone.Translation),
+                    BoneChannel.Rotation => TrackValue.Of(bone.Rotation),
+                    _ => TrackValue.Of(bone.Scale),
+                };
+                return true;
+            default:
+                ref readonly var weight = ref WeightOf(target);
+                if (Unsafe.IsNullRef(in weight)) return false;
+                value = TrackValue.Of(weight);
+                return true;
+        }
+    }
+
+    /// <summary>The weight of a morph or an expression where its entity has it; a null reference where it has none.</summary>
+    private ref float WeightOf(in SlotTarget target)
+    {
+        if (target.Kind == SlotKind.Morph)
+        {
+            ref var morphs = ref _world.Entities.Find<MorphWeights3D>(target.Entity);
+            if (!Unsafe.IsNullRef(ref morphs)) return ref morphs.Weights[target.Index];
+        }
+        else
+        {
+            ref var expressions = ref _world.Entities.Find<Expressions3D>(target.Entity);
+            if (!Unsafe.IsNullRef(ref expressions) && target.Index < target.Expressions!.Count) return ref expressions.WeightOf(target.Expressions, target.Index);
+        }
+        return ref Unsafe.NullRef<float>();
     }
 
     private static void PutBone(in SlotTarget target, in TrackValue value)
@@ -416,15 +484,15 @@ public sealed class AnimationRig
 
     /// <summary>Whether each bone it moves is still of the pose it was bound to: a rig whose skeleton was made again
     /// since is made anew. Looked at only once the poses changed.</summary>
-    internal bool StillFits()
+    public bool StillFits()
     {
         if (_posesSeen == _poses.Generation) return true;
-        _posesSeen = _poses.Generation;
         for (var at = 0; at < _count; at++)
         {
             ref readonly var slot = ref _slots[at];
             if (slot.Kind == SlotKind.Bone && _world.Entities.IsAlive(slot.Entity) && _poses.Of(slot.Entity) != slot.Pose) return false;
         }
+        _posesSeen = _poses.Generation;
         return true;
     }
 

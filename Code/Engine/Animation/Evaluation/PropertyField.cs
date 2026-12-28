@@ -19,7 +19,7 @@ public sealed unsafe class PropertyField
     private readonly record struct Part(int Offset, PartKind Kind, int Count, int Bytes, bool Signed, IReadOnlyList<string>? Members, bool Colour = false);
 
     private static readonly Lock Guard = new();
-    private static readonly Dictionary<string, PropertyField?> Known = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, (PropertyField? Field, TrackProblem Problem)> Known = new(StringComparer.Ordinal);
     private const int BitsPerByte = 8;
     private const int SingleBits = 32, DoubleBits = 64, EntityBytes = 8;
 
@@ -41,28 +41,31 @@ public sealed unsafe class PropertyField
     public SceneComponent Component => _component;
 
     /// <summary>The field <paramref name="property"/> names, found once and kept; null for one no component has.</summary>
-    public static PropertyField? Resolve(string property)
+    public static PropertyField? Resolve(string property) => Resolve(property, out _);
+
+    /// <summary>The same, with why there is none.</summary>
+    public static PropertyField? Resolve(string property, out TrackProblem problem)
     {
         lock (Guard)
         {
-            if (Known.TryGetValue(property, out var known)) return known;
-            var made = Find(property);
-            Known[property] = made;
-            return made;
+            if (!Known.TryGetValue(property, out var known)) Known[property] = known = (Find(property, out problem), problem);
+            problem = known.Problem;
+            return known.Field;
         }
     }
 
-    private static PropertyField? Find(string property)
+    private static PropertyField? Find(string property, out TrackProblem problem)
     {
+        problem = TrackProblem.UnknownComponent;
         var dot = property.IndexOf('.');
         if (dot <= 0 || SceneComponents.Find(property.AsSpan(0, dot)) is not { Schema: { } schema } component) return null;
         var parts = new List<Part>();
         foreach (var path in property[(dot + 1)..].Split(','))
         {
-            if (PartOf(schema, path.Trim()) is not { } part) return null;
+            if (PartOf(schema, path.Trim(), out problem) is not { } part) return null;
             parts.Add(part);
         }
-        return parts.Count == 0 ? null : new PropertyField(component, [.. parts], KindOf(parts));
+        return new PropertyField(component, [.. parts], KindOf(parts));
     }
 
     private static ValueKind KindOf(List<Part> parts)
@@ -81,8 +84,9 @@ public sealed unsafe class PropertyField
     }
 
     /// <summary>The part a path of field names leads to from <paramref name="root"/>, with its place.</summary>
-    private static Part? PartOf(SchemaType root, string path)
+    private static Part? PartOf(SchemaType root, string path, out TrackProblem problem)
     {
+        problem = TrackProblem.NoField;
         var type = root;
         var offset = 0;
         foreach (var step in path.Split('.'))
@@ -119,7 +123,9 @@ public sealed unsafe class PropertyField
                 offset += element * LayoutOf(type).Size;
             }
         }
-        return LeafOf(type, offset);
+        var leaf = LeafOf(type, offset);
+        problem = leaf is null ? TrackProblem.CannotMove : TrackProblem.None;
+        return leaf;
     }
 
     private static Part? LeafOf(SchemaType type, int offset)
@@ -185,6 +191,9 @@ public sealed unsafe class PropertyField
     }
 
     private static int AlignUp(int at, int alignment) => (at + alignment - 1) / alignment * alignment;
+
+    /// <summary>Whether the entity has the component now.</summary>
+    public bool IsThere(World world, EntityId entity) => _component.AddressOf(world, entity) != null;
 
     /// <summary>Puts <paramref name="value"/> in the entity's component, its numbers to the parts in turn: false where
     /// the entity has none of it.</summary>
