@@ -35,7 +35,7 @@ The engine is in development: Windows, .NET 10, and ready to be compiled ahead o
 | --- | --- |
 | `Code/Engine` | The engine's core, its 2D and 3D renderers, and animation |
 | `Code/EnginePlugins` | Its plugins: sound, debug drawing, the tool interface, import, navigation, 2D and 3D physics, ragdolls, CSG shapes, scripting, the game's interface, subtitles, and XR with the player's hands and body |
-| `Code/Samples` | A room for a headset and two large scenes to look round; the other samples are [templates](#-samples) |
+| `Code/Samples` | Two large scenes to look round; the samples are [templates](#-samples) |
 | `Code/Tools` | The `fluxion` command line, the project wizard, the source generators, the test runner and the benches; tools for the renderer's tables, icons and pictures; and the libraries an editor stands on, listed [below](#-libraries-for-tools) |
 | `UnitTests`, `Data/Base` | Its tests, and its shaders |
 | `Fluxion.slnx`, `Fluxion.props` | The solution, and what a game's projects import to build against the engine |
@@ -78,13 +78,13 @@ Each sample is a template: a project of your own to play, take apart and go on f
 | `top-down` | Waves of wind-up critters in a walled yard, which find their way round the walls |
 | `third-person` | A robot on an island in the sky: a camera that goes round it, moving platforms and lights to bring home |
 | `room` | First person: walk, open a door, light a lamp, carry a crate |
+| `vr` | A plain room to start a game for a headset from, also walked with mouse and keys |
 | `cards` | A memory game made of the game interface alone |
 | `materials` | A gallery of materials: plain, of nodes, toon and by hand |
 | `shaders` | Twenty-four shaders, one idea each, to read and to change |
 | `light` | Lamps, shadows, light from everywhere, fog, mirrors and the camera's own effects, each switched off and on |
 | `physics` | Towers, hinges, a chain, a doll, a cart and wind: what bodies and joints do |
-| `ui-basic`, `ui-advanced` | The game interface: a reading page, and a whole order form |
-| `immediate-basic`, `immediate-advanced` | The interface for tools: a number and its buttons, and a quote that follows its fields |
+| `ui-tour`, `immediate-tour` | The game interface and the one for tools, each explained on six small pages |
 
 `fluxion new --list` names them all, with the small ones to start from.
 
@@ -94,7 +94,7 @@ dotnet run --project ../Island/Game -c Release
 dotnet run --project ../Island/Game -c Release -- --backend vulkan --frames 300 --capture island.png
 ```
 
-`Code/Samples` holds `VrRoom`, a room to stand in with a headset on or to watch on the monitor without one, and two large models to look round: see [Scenes](#-scenes).
+`Code/Samples` holds the two large models that are looked round, on the monitor or in a headset: see [Scenes](#-scenes).
 
 A game takes `--backend d3d11|d3d12|vulkan`, `--size WxH`, `--frames N`,
 `--capture FILE.png`, `--stats FILE.json`, `--cache FOLDER`, `--headless` and `--plugin NAME`.

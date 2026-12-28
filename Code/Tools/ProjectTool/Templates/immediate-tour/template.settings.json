@@ -1,0 +1,4 @@
+{
+  "display": { "width": 1280, "height": 720, "min_width": 960, "min_height": 600 },
+  "immediate_ui": { "scale": 1.25 }
+}

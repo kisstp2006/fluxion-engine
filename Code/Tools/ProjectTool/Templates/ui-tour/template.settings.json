@@ -1,0 +1,4 @@
+{
+  "display": { "width": 1280, "height": 720, "min_width": 960, "min_height": 540, "stretch_mode": "canvas", "stretch_aspect": "expand" },
+  "ui": { "theme": "res://Assets/Light.json" }
+}

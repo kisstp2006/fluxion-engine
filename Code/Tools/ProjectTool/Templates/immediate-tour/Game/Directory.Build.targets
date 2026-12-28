@@ -1,0 +1,6 @@
+<Project>
+  <!-- Puts the file of each page into the program, which shows it below the page. -->
+  <ItemGroup>
+    <EmbeddedResource Include="*Page.cs" Exclude="IPage.cs" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

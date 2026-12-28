@@ -1,0 +1,8 @@
+Look first at `scenes/main.json` in the editor: the room, the table and what lies on it all stand there, and `scenes/player.json` is whoever plays. The low wall and the platform are there to stand on, and everything orange can be picked up. Empty the room, and build your own.
+
+- **The player** is `scenes/player.json`: `Head` is the camera, and each hand has an `Xr Controller Model 3D` that draws it and an `Xr Grabber 3D` that picks up. `Xr Locomotion 3D` on `Player` moves it: set its `Moving` to `walk`, or its `Turning` to `smooth`.
+- **A thing to pick up** is a body (`Rigid Body 3D` and `Collider 3D`) with an `Xr Grabbable 3D`. Copy a cube, or set `Throw Strength` on `Ball` to 2. It lies on the physics layer `things`, so that nobody teleports onto it; what one can stand on is on `room`.
+- **A thing to use** has a script that asks for the trigger of the hand that holds it: read `Game/Torch.cs`, and look at the two connections on `Torch` in `scenes/torch.json`.
+- **Without a headset**, `Game/Walker.cs` walks and `Game/MouseHand.cs` picks up, and `Game/MonitorScreen.cs` shows the keys. With one they rest: a game for headsets alone does without them.
+- **To keep a headset's pace**, `project.fluxion` has the quality `vr` under `rendering_3d`, and the room is lit by the sun and the sky alone. A `Global Illumination 3D` on `Sky` makes its shade softer, and takes more time.
+- **To make a 3D project of your own one for a headset**, add the plugins `XR` and `XRInteraction` to it as here, to `enabled` in `project.fluxion` and to `Plugins/Plugins.csproj`: its camera then follows the head. For the hands, copy `scenes/player.json` with its two scripts, its layers and its actions, and put it in the place of your camera.

@@ -31,6 +31,11 @@
     <Played Include="shaders" Called="Showcase" Shares="tour" />
     <Played Include="light" Called="LightTour" Shares="tour" />
     <Played Include="physics" Called="Playground" Shares="tour" />
+    <Played Include="vr" Called="VirtualReality" />
+    <Played Include="ui-tour" Called="InterfaceTour" />
+    <Played Include="immediate-tour" Called="ImmediateTour" />
+    <!-- What its pages show of themselves. -->
+    <EmbeddedResource Include="$(Templates)immediate-tour/Game/*Page.cs.tpl" LogicalName="%(Filename)" WithCulture="false" />
     <Compile Remove="*Play.cs" />
     <None Include="*Play.cs" />
   </ItemGroup>

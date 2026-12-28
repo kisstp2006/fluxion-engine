@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Virtual Reality" Description="A plain room for a headset: teleport, pick up and throw" Group="Games" Order="53"
+          Title="My VR Game" Requires="Renderer3D,Physics3D,UI,XR,XRInteraction"
+          Controls="In a headset, push the left stick to teleport and the right one to turn, pick things up with the grip and light the torch with the trigger. Without one, walk with W, A, S and D, look with the mouse, pick up and throw with its left button and light the torch with its right. A controller works too, and Esc quits." />

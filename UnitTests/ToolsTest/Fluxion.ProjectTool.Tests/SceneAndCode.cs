@@ -6,7 +6,7 @@ using Fluxion.Plugins.Scripting;
 /// there under that name, and to be explained to who changes it.</summary>
 static class SceneAndCode
 {
-    private const string Scripts = "scripts", Connections = "connections", Instance = "instance", TypeKey = "type", IdEnding = ".uid";
+    private const string Scripts = "scripts", Connections = "connections", Instance = "instance", TypeKey = "type", IdEnding = ".uid", AnyEntity = "Entity";
     private static readonly string[] OwnKeys = [TypeKey, "enabled", "pause"];
 
     /// <summary>What does not fit, each in a sentence; none for a good starter.</summary>
@@ -90,8 +90,10 @@ static class SceneAndCode
             if (message is null) faults.Add($"nothing on the sender sends {on}");
             var target = connection.TryGetProperty("to", out var to) ? entities.GetValueOrDefault(to.GetString()!) : sender;
             var (partName, method) = (call[..call.LastIndexOf('.')], call[(call.LastIndexOf('.') + 1)..]);
-            if (target.ValueKind != JsonValueKind.Object || !PartsOn(target).Contains(partName)) faults.Add($"{on} calls a thing without a {partName}");
-            else if (PartOf(partName)?.Answers.FirstOrDefault(answer => answer.Name == method) is not { } answer) faults.Add($"{partName} has no {method} that may be connected");
+            // Some things any entity does, whatever is on it.
+            var answers = partName == AnyEntity ? code.EntityAnswers : PartOf(partName)?.Answers;
+            if (target.ValueKind != JsonValueKind.Object || partName != AnyEntity && !PartsOn(target).Contains(partName)) faults.Add($"{on} calls a thing without a {partName}");
+            else if (answers?.FirstOrDefault(answer => answer.Name == method) is not { } answer) faults.Add($"{partName} has no {method} that may be connected");
             else
                 foreach (var parameter in answer.Parameters)
                     if (!connection.TryGetProperty("with", out var with) || !with.TryGetProperty(parameter.Key, out var given))

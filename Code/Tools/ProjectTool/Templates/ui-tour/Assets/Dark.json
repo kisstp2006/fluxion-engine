@@ -1,0 +1,65 @@
+{
+  "fluxion_theme": 1,
+  "font_color": "#E5EAF1",
+  "types": {
+    "Hint": { "font_color": "#9DAABA" },
+
+    "Panel": { "background": "#1F262F", "border_color": "#313B47" },
+    "Window": { "background": "#161B22" },
+    "Menu": { "background": "#1F262F" },
+    "Page": { "background": "#161B22" },
+    "Notes": { "background": "#1E2B40" },
+    "Box": { "background": "#27405F", "font_color": "#C9DDFF" },
+    "Frame": { "background": "#2C3641" },
+    "Row": { "background": "#29323D" },
+
+    "Button": {
+      "background": "#29323D", "border_color": "#465362",
+      "styles": {
+        "hover": { "background": "#34404E" },
+        "pressed": { "background": "#27405F" },
+        "focus": { "border_color": "#6EA3FF" },
+        "disabled": { "background": "#232B35", "border_color": "#313B47", "font_color": "#6B7887" }
+      }
+    },
+    "Primary": {
+      "base_type": "Button",
+      "background": "#6EA3FF", "border_color": "#6EA3FF", "font_color": "#10203A",
+      "styles": {
+        "hover": { "background": "#8DB7FF" },
+        "pressed": { "background": "#4F86E3" },
+        "focus": { "border_color": "#E5EAF1" }
+      }
+    },
+    "MenuButton": {
+      "base_type": "Button",
+      "background": "#1F262F",
+      "styles": {
+        "hover": { "background": "#29323D" },
+        "pressed": { "background": "#27405F", "font_color": "#C9DDFF" }
+      }
+    },
+    "CheckBox": {
+      "background": "#1F262F",
+      "styles": {
+        "hover": { "background": "#29323D" },
+        "focus": { "border_color": "#6EA3FF" }
+      }
+    },
+    "LineEdit": {
+      "background": "#161B22", "border_color": "#465362",
+      "styles": {
+        "focus": { "border_color": "#6EA3FF" }
+      }
+    },
+    "Slider": {
+      "background": "#36424F",
+      "styles": {
+        "focus": { "border_color": "#E5EAF1" }
+      }
+    },
+    "SliderFill": { "background": "#6EA3FF" },
+    "ProgressBar": { "background": "#36424F" },
+    "ProgressBarFill": { "background": "#33609F" }
+  }
+}

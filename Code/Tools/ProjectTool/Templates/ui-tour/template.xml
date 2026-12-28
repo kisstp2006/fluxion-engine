@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Interface, Explained" Description="Six small pages, each about one part of the interface" Group="Interface" Order="85"
+          Title="My Interface" Requires="UI"
+          Controls="Choose a page on the left and try what is on it. The mouse, the arrow keys with Enter, and a gamepad all work." />

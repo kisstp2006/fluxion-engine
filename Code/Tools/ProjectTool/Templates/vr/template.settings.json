@@ -1,0 +1,21 @@
+{
+  "display": { "width": 1280, "height": 720, "min_width": 640, "min_height": 360, "stretch_mode": "canvas", "stretch_aspect": "expand" },
+  "rendering_3d": { "quality": "vr", "shadow_atlas_size": 4096 },
+  "xr": { "refresh_rate": 72 },
+  "layer_names": { "physics_3d": ["room", "things", "player"] },
+  "input": {
+    "actions": [
+      { "name": "walk_forward", "bindings": [{ "type": "key", "key": "w" }, { "type": "key", "key": "up" }, { "type": "pad_axis", "axis": "left_y", "direction": "negative" }], "deadzone": 0.2 },
+      { "name": "walk_back", "bindings": [{ "type": "key", "key": "s" }, { "type": "key", "key": "down" }, { "type": "pad_axis", "axis": "left_y" }], "deadzone": 0.2 },
+      { "name": "walk_left", "bindings": [{ "type": "key", "key": "a" }, { "type": "key", "key": "left" }, { "type": "pad_axis", "axis": "left_x", "direction": "negative" }], "deadzone": 0.2 },
+      { "name": "walk_right", "bindings": [{ "type": "key", "key": "d" }, { "type": "key", "key": "right" }, { "type": "pad_axis", "axis": "left_x" }], "deadzone": 0.2 },
+      { "name": "look_up", "bindings": [{ "type": "pad_axis", "axis": "right_y", "direction": "negative" }], "deadzone": 0.15 },
+      { "name": "look_down", "bindings": [{ "type": "pad_axis", "axis": "right_y" }], "deadzone": 0.15 },
+      { "name": "look_left", "bindings": [{ "type": "pad_axis", "axis": "right_x", "direction": "negative" }], "deadzone": 0.15 },
+      { "name": "look_right", "bindings": [{ "type": "pad_axis", "axis": "right_x" }], "deadzone": 0.15 },
+      { "name": "grab", "bindings": [{ "type": "mouse_button", "button": "left" }, { "type": "pad_button", "button": "right_bumper" }] },
+      { "name": "use", "bindings": [{ "type": "mouse_button", "button": "right" }, { "type": "pad_axis", "axis": "right_trigger" }], "deadzone": 0.5 },
+      { "name": "quit", "bindings": [{ "type": "key", "key": "escape" }] }
+    ]
+  }
+}

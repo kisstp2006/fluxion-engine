@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Immediate UI, Explained" Description="Six small pages, each with the code that draws it" Group="Interface" Order="75"
+          Title="Immediate UI, Explained" Requires="ImmediateUI"
+          Controls="Choose a page on the left, try what it shows, and read below it the file that draws it." />

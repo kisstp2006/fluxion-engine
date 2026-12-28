@@ -11,6 +11,7 @@ Dictionary<string, Func<IEnumerable<(string File, byte[] Bytes)>>> samples = new
         ("Assets/Cards.png", CardPictures.Sheet()), ("template.png", CardPictures.Preview()),
         .. CardSounds.All().Select(each => ($"Assets/{each.Name}.wav", each.Sound.ToWav())),
     ],
+    ["immediate-tour"] = () => [("template.png", ImmediateTourPictures.Preview())],
     ["light"] = Fluxion.SampleMaker.Booths.BoothFiles.All,
     ["physics"] = Fluxion.SampleMaker.Playground.PlaygroundFiles.All,
     ["platformer"] = Fluxion.SampleMaker.Platformer.PlatformerFiles.All,
@@ -24,6 +25,8 @@ Dictionary<string, Func<IEnumerable<(string File, byte[] Bytes)>>> samples = new
         .. IslandSounds.All().Select(each => ($"Assets/Sounds/{each.Name}.wav", each.Sound.ToWav())),
     ],
     ["top-down"] = Fluxion.SampleMaker.TopDown.TopDownFiles.All,
+    ["ui-tour"] = InterfaceTourPictures.All,
+    ["vr"] = () => [("Assets/Floor.png", VrPictures.Floor()), ("template.png", VrPictures.Preview())],
 };
 if (args is not [var templates, .. var named] || !Directory.Exists(templates) || named.Except(samples.Keys).Any())
 {
