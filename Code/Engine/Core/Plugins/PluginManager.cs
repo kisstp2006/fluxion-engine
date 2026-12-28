@@ -9,7 +9,11 @@ namespace Fluxion.Core.Plugins;
 /// <summary>Why a plugin that a project turns on cannot be on.</summary>
 /// <param name="Lacking">Its name, where another one has to be turned on for it.</param>
 /// <param name="Needed">The id of that other one.</param>
-public sealed record UnfitPlugin(string Message, string? Lacking = null, string? Needed = null);
+public sealed record UnfitPlugin(string Message, string? Lacking = null, string? Needed = null)
+{
+    /// <summary>The plugin that is turned on and that this program knows nothing of. A tool that is not the game itself has fewer than the game may have.</summary>
+    public string? Unknown { get; init; }
+}
 
 /// <summary>The plugins a project turns on, started in the order they need each other, with their services and the
 /// settings sections of the engine, the game and the plugins that are on. What is wrong (a plugin not built in, one
@@ -77,7 +81,7 @@ public sealed class PluginManager : IDisposable
         var wanted = new List<PluginDescriptor>();
         foreach (var id in enabled)
         {
-            if (PluginCatalog.Find(id) is not { } plugin) problems.Add(new($"the plugin {id} is turned on but is not built into the game"));
+            if (PluginCatalog.Find(id) is not { } plugin) problems.Add(new($"the plugin {id} is turned on but is not built into the game") { Unknown = id });
             else if (!wanted.Contains(plugin)) wanted.Add(plugin);
         }
         var unfit = new List<PluginDescriptor>();
