@@ -344,10 +344,8 @@ public sealed class AnimateSprites2D : GameSystem
         for (var steps = 0; remaining > 0; steps++)
         {
             if (steps > count) return;
-            var shown = frames[Math.Clamp(sprite.Frame, 0, last)];
-            var speed = (double)animation.Speed * sprite.Speed * sprite.CustomSpeed / shown.Length;
+            var speed = (double)animation.Speed * sprite.Speed * sprite.CustomSpeed;
             if (speed == 0 || !double.IsFinite(speed)) return;
-            var pace = Math.Abs(speed);
             if (!double.IsNegative(speed))
             {
                 if (sprite.FrameProgress >= 1)
@@ -376,9 +374,7 @@ public sealed class AnimateSprites2D : GameSystem
                     sprite.FrameProgress = 0;
                     _said.Add((entity, SaidFrame));
                 }
-                var taken = Math.Min((1 - (double)sprite.FrameProgress) / pace, remaining);
-                sprite.FrameProgress = (float)(sprite.FrameProgress + taken * pace);
-                remaining -= taken;
+                PlayOn(ref sprite, 1 - (double)sprite.FrameProgress, 1);
             }
             else
             {
@@ -408,9 +404,16 @@ public sealed class AnimateSprites2D : GameSystem
                     sprite.FrameProgress = 1;
                     _said.Add((entity, SaidFrame));
                 }
-                var taken = Math.Min(sprite.FrameProgress / pace, remaining);
-                sprite.FrameProgress = (float)(sprite.FrameProgress - taken * pace);
-                remaining -= taken;
+                PlayOn(ref sprite, sprite.FrameProgress, 0);
+            }
+
+            // Through the frame that is shown now, which may last longer than the one before it: to its end, exactly, where the time is enough.
+            void PlayOn(ref AnimatedSprite2D now, double left, float end)
+            {
+                var pace = Math.Abs(speed) / frames[Math.Clamp(now.Frame, 0, last)].Length;
+                var needed = left / pace;
+                now.FrameProgress = needed <= remaining ? end : (float)(now.FrameProgress + Math.Sign(speed) * remaining * pace);
+                remaining = Math.Max(remaining - needed, 0);
             }
         }
     }
