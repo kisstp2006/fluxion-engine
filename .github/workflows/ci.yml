@@ -16,7 +16,8 @@ on:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 45
+    # Drawing 3D without a graphics card is slow: all of it takes about 50 minutes.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: fluxion-engine
