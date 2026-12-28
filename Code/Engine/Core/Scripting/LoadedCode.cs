@@ -58,7 +58,7 @@ public static class LoadedCode
 
     /// <summary>Calls <paramref name="forget"/> with <paramref name="assembly"/> when its load context unloads, or when newer code took its place: once
     /// for each table, however often the table asks.</summary>
-    internal static void WhenUnloaded(Assembly assembly, Action<Assembly> forget)
+    public static void WhenUnloaded(Assembly assembly, Action<Assembly> forget)
     {
         // Nothing takes the place of code that was compiled ahead.
         if (!RuntimeFeature.IsDynamicCodeSupported) return;
