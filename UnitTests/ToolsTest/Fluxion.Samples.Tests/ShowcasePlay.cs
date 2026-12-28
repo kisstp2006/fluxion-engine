@@ -18,8 +18,9 @@ internal static class ShowcasePlay
 
     public static void Run(GameApplicationOptions options, string? pictures)
     {
-        var warnings = Log.WarningCount;
         using var game = new PlayedGame(options);
+        // That nothing is drawn without a graphics card is told as it starts.
+        var warnings = Log.WarningCount;
         game.Start();
         var world = game.State!.World;
         var camera = world.FindScript<TourCamera>()!;

@@ -61,7 +61,7 @@
       "Transform3D": { "position": { "x": 0.38, "y": 0.22, "z": -0.35 }, "rotation": { "x": 0, "y": 0.29404, "z": 0, "w": 0.95579 } }
     },
     {
-      "uuid": "20512f63-200e-4f70-a290-6cb57f24e4cb",
+      "uuid": "4aca0100-56a7-4a9b-a6c4-3077ef8d9dc4",
       "parent": "08310a8d-2a19-46a4-a842-4dd82004bfc9",
       "name": "Flame",
       "MeshInstance3D": { "mesh": "{{Asset:Assets/Forms/Flame.glb}}#mesh/0", "cast_shadow": false },
@@ -100,7 +100,7 @@
       "Transform3D": { "position": { "x": -0.1, "y": 0.44, "z": -0.65 }, "rotation": { "x": 0, "y": -0.07846, "z": 0, "w": 0.99692 } }
     },
     {
-      "uuid": "20512f63-200e-4f70-a290-6cb57f24e4cb",
+      "uuid": "5ed84826-e647-4441-b373-547efc7a9cc3",
       "parent": "8bf76aa2-ecdd-4dae-bf6a-30730370cd5a",
       "name": "Flame",
       "MeshInstance3D": { "mesh": "{{Asset:Assets/Forms/Flame.glb}}#mesh/0", "cast_shadow": false },
@@ -116,7 +116,7 @@
       "Transform3D": { "position": { "x": 0.62, "y": 0.44, "z": -0.65 }, "rotation": { "x": 0, "y": 0.46793, "z": 0, "w": 0.88377 } }
     },
     {
-      "uuid": "d79db084-afae-4ea4-a2ab-85a1f4edeede",
+      "uuid": "8265153a-5639-4cf9-bdbe-a638aa61a69b",
       "parent": "303fb2a1-fbea-4103-92b1-6a5887666d8a",
       "name": "Flame",
       "MeshInstance3D": { "mesh": "{{Asset:Assets/Forms/Flame.glb}}#mesh/0", "cast_shadow": false },
@@ -139,7 +139,7 @@
       "Transform3D": { "position": { "x": 0.18, "y": 0.66, "z": -0.95 }, "rotation": { "x": 0, "y": 0.1409, "z": 0, "w": 0.99002 } }
     },
     {
-      "uuid": "d79db084-afae-4ea4-a2ab-85a1f4edeede",
+      "uuid": "065755fc-1941-4bb4-afdc-7fd8ec438838",
       "parent": "5a8f9bcc-6e50-4be7-ac77-8e7fe216de78",
       "name": "Flame",
       "MeshInstance3D": { "mesh": "{{Asset:Assets/Forms/Flame.glb}}#mesh/0", "cast_shadow": false },
@@ -155,7 +155,7 @@
       "Transform3D": { "position": { "x": 0.78, "y": 0.66, "z": -0.95 }, "rotation": { "x": 0, "y": 0.57501, "z": 0, "w": 0.81815 } }
     },
     {
-      "uuid": "20512f63-200e-4f70-a290-6cb57f24e4cb",
+      "uuid": "922ad150-89a2-49bd-b3a2-b6a8fe1f0137",
       "parent": "0423d4e2-84ab-443e-b673-943a6a7530f1",
       "name": "Flame",
       "MeshInstance3D": { "mesh": "{{Asset:Assets/Forms/Flame.glb}}#mesh/0", "cast_shadow": false },
@@ -171,7 +171,7 @@
       "Transform3D": { "position": { "x": -0.2, "y": 0.88, "z": -1.25 }, "rotation": { "x": 0, "y": -0.15643, "z": 0, "w": 0.98769 } }
     },
     {
-      "uuid": "d79db084-afae-4ea4-a2ab-85a1f4edeede",
+      "uuid": "9984a655-539b-4f4f-b2e6-a72fc0f86e12",
       "parent": "dd4c64a2-40b5-4060-b892-f7be61757a90",
       "name": "Flame",
       "MeshInstance3D": { "mesh": "{{Asset:Assets/Forms/Flame.glb}}#mesh/0", "cast_shadow": false },

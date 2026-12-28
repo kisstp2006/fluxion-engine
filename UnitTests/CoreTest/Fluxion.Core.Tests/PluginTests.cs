@@ -304,9 +304,15 @@ internal static partial class Program
             foreach (System.Text.RegularExpressions.Match script in System.Text.RegularExpressions.Regex.Matches(scene, "\"type\": \"Paper\\.(\\w+)\""))
                 Check(File.ReadAllText(Path.Combine(ui.Folder, "Game", script.Groups[1].Value + ".cs")).Contains($"public sealed class {script.Groups[1].Value} : Script"), $"{id}'s scene has the script {script.Groups[1].Value}, which stands in the file called so");
             // A scene may have what others have in them, and materials what they are made of. What is for people is named by nothing.
-            var named = string.Concat(ui.Files.Where(p => Path.GetExtension(p) is ".json" or ".mat3d" or ".mtlx").Select(p => File.ReadAllText(Path.Combine(ui.Folder, p))));
+            var named = string.Concat(ui.Files.Where(p => Path.GetExtension(p) is ".json" or ".mat3d" or ".mat2d" or ".matpass" or ".mtlx" or ".frames" or ".tileset").Select(p => File.ReadAllText(Path.Combine(ui.Folder, p))));
             Check(!scene.Contains("res://") && !named.Contains("{{") && ui.Files.Where(p => p.StartsWith("Assets/") && p.EndsWith(".uid") && !p.EndsWith(".md.uid") && !p.EndsWith(".txt.uid"))
                   .All(p => named.Contains(File.ReadAllText(Path.Combine(ui.Folder, p)).Trim())), $"{id}'s scene names its assets by their ids");
+        }
+        foreach (var file in catalog.Starters.SelectMany(s => s.Shares.Prepend(s.Folder)).Distinct().SelectMany(from => Directory.EnumerateFiles(from, "*.json.tpl", SearchOption.AllDirectories)))
+        {
+            // An entity's own line is indented as far as this in every scene; what a scene used in it changes stands deeper.
+            var ids = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), "(?m)^ {6}\"uuid\": \"([^\"]+)\"").Select(line => line.Groups[1].Value).ToList();
+            Check(ids.Distinct().Count() == ids.Count, $"every entity in {file} has a UUID of its own");
         }
         var tour = catalog.Starters.First(s => s.Shares.Count > 0);
         var toured = ProjectTemplate.Plan(catalog, folder + " tour", "A \"Tour\" & more", tour.Id);
