@@ -3,8 +3,8 @@
 // ways and jittered (after McGuire et al. 2012). Each moving pixel's light is spread evenly along its own motion as the
 // shutter saw it, so a pixel takes from each moving sample not behind it that reaches it a share of its light, its own
 // included; what is still shows in the share of the shutter nothing moving covered it: the pixel itself where it is
-// still, or what is still behind it round it where it moves. The light moved is kept. What is still and has nothing
-// moving round it is copied as it is.
+// still, or what is still behind it round it where it moves, or, where nothing still shows, more of what moves. The light
+// moved is kept. What is still and has nothing moving round it is copied as it is.
 #include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
@@ -26,6 +26,8 @@ float in_front_of(float nearer, float farther) {
 
 // Under this many pixels of half its smear, a pixel counts as still.
 const float still_reach = 0.5;
+// How far past its own end a smear's share falls to nothing, in pixels.
+const float smear_end = 0.5;
 
 // The drawn world's pixel under a place on the picture: its depth along the view, and half the length of its smear
 // in the picture's pixels as the shutter sees it.
@@ -59,8 +61,11 @@ compute(8, 8) {
             bool moving = here.y >= still_reach;
             float count = max(shutter.z, 2.0);
             float jitter = interleaved_noise(vec2(at), picture_frame) - 0.5;
+            // The line goes as far as a smear as long as the longest gives any share: ended sooner, a short one would lose light.
+            float line_length = longest.z + 2.0 * smear_end;
+            vec2 across = longest.xy * (line_length / longest.z);
             // Each sample stands for this many pixels of the line; a moving pixel's light is spread over twice its reach.
-            float step_length = longest.z / count;
+            float step_length = line_length / count;
             // The pixel's own light comes in by the samples by it, as any other's.
             vec3 moved = vec3(0.0);
             float covered = 0.0;
@@ -68,13 +73,13 @@ compute(8, 8) {
             float still_count = 0.0;
             [[dont_unroll]] for (float index = 0.0; index < count; index = index + 1.0) {
                 float along = (index + 0.5 + jitter) / count - 0.5;
-                vec2 offset = longest.xy * along;
+                vec2 offset = across * along;
                 float away = length(offset);
                 vec2 seen_uv = uv + offset * output_size.zw;
                 vec3 there = depth_and_motion(seen_uv);
                 vec3 seen = max(sample_level(frame_light, seen_uv, 0.0).rgb, vec3(0.0));
                 if (there.y >= still_reach) {
-                    float share = clamp(there.y - away + 0.5, 0.0, 1.0) * in_front_of(there.x, here.x) * step_length / (2.0 * there.y);
+                    float share = clamp(there.y - away + smear_end, 0.0, 1.0) * in_front_of(there.x, here.x) * step_length / (2.0 * there.y);
                     moved = moved + seen * share;
                     covered = covered + share;
                 } else if (moving && in_front_of(here.x, there.x) > 0.5) {
@@ -82,7 +87,12 @@ compute(8, 8) {
                     still_count = still_count + 1.0;
                 }
             }
-            vec3 still = moving ? (still_count > 0.0 ? still_behind / still_count : vec3(0.0)) : max(centre.rgb, vec3(0.0));
+            vec3 still = max(centre.rgb, vec3(0.0));
+            if (moving && still_count > 0.0) {
+                still = still_behind / still_count;
+            } else if (moving && covered > 0.0) {
+                still = moved / covered;
+            }
             vec3 light = covered > 1.0 ? moved / covered : moved + still * (1.0 - covered);
             result = vec4(light, centre.a);
         }

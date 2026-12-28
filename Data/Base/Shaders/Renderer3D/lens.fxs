@@ -140,6 +140,11 @@ vec3 flare_of(vec3 lamp_colour, vec2 lamp, vec2 at) {
     return flare * flare_colour.rgb * lamp_colour;
 }
 
+// The film's grain at a pixel, from nought to one: by chance, for an ordered noise, as even as it is, shows as rows of dots.
+float grain_at(vec2 pixel) {
+    return share_of(hash_of(uint(pixel.x) ^ hash_of(uint(pixel.y) ^ hash_of(picture_frame))));
+}
+
 // The toned light with its corners darkened, and the film's grain over it as the picture is encoded: another each
 // frame, most in the middle tones.
 vec3 lens_finished(vec3 colour, vec2 pixel) {
@@ -150,7 +155,7 @@ vec3 lens_finished(vec3 colour, vec2 pixel) {
         vec3 kept = encoded(max(result, vec3(0.0)));
         float tone = dot(min(kept, vec3(1.0)), vec3(1.0 / 3.0));
         float height = lens_strengths.y * grain_height * (grain_ends + grain_middle * tone * (1.0 - tone));
-        result = decoded(max(kept + vec3((interleaved_noise(pixel, picture_frame) - 0.5) * height), vec3(0.0)));
+        result = decoded(max(kept + vec3((grain_at(pixel) - 0.5) * height), vec3(0.0)));
     }
     return result;
 }

@@ -28,7 +28,7 @@ static class PictureEffects
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Glow, Grading, Focus, Blur, Smaa, Upscaling, ThinLines, Fsr, Presets];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Glow, Grading, Focus, Blur, SlowBlur, Smaa, Upscaling, ThinLines, Fsr, Presets];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -316,6 +316,42 @@ static class PictureEffects
                 $"{path}: a bar moving {PixelsPerFrame} pixels a frame with the shutter open half of it is smeared {wider} pixels wider ({Expected})");
             check(Limit.AtMost(MathF.Abs(blurred.Sum - still.Sum), still.Sum * 0.1f),
                 $"{path}: the smeared bar keeps its light ({blurred.Sum:0.#} against {still.Sum:0.#})");
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    /// <summary>A glowing wall over the whole picture that slides aside slowly, a fast bar before a part of it: nothing of the wall is
+    /// darker or brighter for its smear, however short it is and however long the longest smear round a place is.</summary>
+    private static void SlowBlur(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float FrameSeconds = 1f / 30, Nits = 500, Aimed = 1, FastPixels = 40;
+        using var stage = Linear(graphics, files, path, out _, out var target, FrameSeconds);
+        try
+        {
+            stage.Renderer.Antialiasing = Antialiasing3D.None;
+            stage.Camera.Get<Camera3D>().Value.Shutter = FrameSeconds / 2;
+            stage.Camera.Add(new MotionBlur3D { MaxBlur = 0.25f });
+            Expose(stage, Nits, Aimed);
+            // The camera at z = 5 with sixty degrees from top to bottom: a metre at z = 0 is this many pixels, and a little more nearer.
+            var pixelsPerMetre = graphics.Height / (2 * 5 * MathF.Tan(MathF.PI / 6));
+            var wall = stage.Place(stage.Mesh("wall", Mesh3D.Plane(40, Glowing(stage, "wall", Nits))), Vector3.Zero, FacingCamera);
+            var bar = stage.Place(stage.Mesh("bar", Mesh3D.Box(new Vector3(0.1f, 0.4f, 0.02f), Glowing(stage, "bar", Nits))), new Vector3(0, 0, 0.1f));
+            foreach (var slow in (ReadOnlySpan<float>)[1.2f, 2, 4, 8])
+            {
+                float[] picture = [];
+                for (var frame = 0; frame < 4; frame++)
+                {
+                    wall.Get<Transform3D>().Value.Position = new Vector3((frame - 3) * slow / pixelsPerMetre, 0, 0);
+                    bar.Get<Transform3D>().Value.Position = new Vector3((frame - 3) * FastPixels / pixelsPerMetre, 0, 0.1f);
+                    picture = stage.DrawInto(target);
+                }
+                var light = picture.Where((_, at) => at % 4 == 1).Select(value => value / Shown).ToArray();
+                check(Limit.AtMost(MathF.Abs(light.Min() - Aimed), 0.02f) && Limit.AtMost(MathF.Abs(light.Max() - Aimed), 0.02f),
+                    $"{path}: a wall that slides by {slow} pixels a frame keeps its light all over ({light.Min():0.###} to {light.Max():0.###} of it)");
+            }
         }
         finally
         {

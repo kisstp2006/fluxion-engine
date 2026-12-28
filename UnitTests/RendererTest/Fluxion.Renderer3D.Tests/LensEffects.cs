@@ -128,6 +128,20 @@ static class LensEffects
         var expected = Strength * 0.2f * (0.35f + 1.3f * plain * (1 - plain)) / MathF.Sqrt(12);
         var spread = MathF.Sqrt(first.Average(value => (value - plain) * (value - plain)));
         check(Limit.AtMost(MathF.Abs(spread / expected - 1), 0.05f), $"{path}: a grain of {Strength} spreads grey by {spread:0.####} of white ({expected:0.####})");
+        // What two pixels so far apart have in common, nought where the grain falls by chance: a pattern shows as rows of dots.
+        const int Farthest = 8;
+        var (width, height, strongest, where) = ((int)graphics.Width, (int)graphics.Height, 0f, (X: 0, Y: 0));
+        for (var y = 0; y <= Farthest; y++)
+            for (var x = y == 0 ? 1 : -Farthest; x <= Farthest; x++)
+            {
+                var (sum, pairs) = (0.0, 0);
+                for (var row = 0; row < height - y; row++)
+                    for (var column = Math.Max(0, -x); column < width - Math.Max(0, x); column++, pairs++)
+                        sum += (first[row * width + column] - plain) * (first[(row + y) * width + column + x] - plain);
+                var common = (float)(sum / pairs) / (spread * spread);
+                if (MathF.Abs(common) > MathF.Abs(strongest)) (strongest, where) = (common, (x, y));
+            }
+        check(Limit.AtMost(MathF.Abs(strongest), 0.05f), $"{path}: the grain has no pattern (pixels {where.X}, {where.Y} apart have {strongest:0.###} in common)");
     });
 
     /// <summary>The middle of the light of a channel along a row, between two columns.</summary>
