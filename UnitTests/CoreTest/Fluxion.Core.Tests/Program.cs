@@ -5,6 +5,8 @@
 // application running a game state on the headless platform, and the game's
 // files and assets by id. Run with
 // `dotnet run --project UnitTests/CoreTest/Fluxion.Core.Tests -c Release`.
+using System.Diagnostics;
+
 [Component] internal struct Position { public float X, Y; }
 [Component] internal struct Velocity { public float X, Y; }
 internal readonly record struct Hit(int Damage);
@@ -14,6 +16,8 @@ internal static partial class Program
 {
     private const float FrameSeconds = 1f / 30f;
     private const float Tolerance = 1e-5f;
+    /// <summary>A test that takes this many seconds is told with its time.</summary>
+    private const double WorthTelling = 2;
     private static int _checks;
 
     private static void Check(bool condition, string what)
@@ -347,156 +351,170 @@ internal static partial class Program
         return false;
     }
 
-    private static int Main()
-    {
-        Order();
-        Pausing();
-        FixedSteps();
-        MessagesHeard();
-        Modules();
-        NothingAllocated();
-        EntityHandles();
-        Tree();
-        NamesAndPaths();
-        GroupsAndUuids();
-        SwitchedOff();
-        Death();
-        Connections();
-        WalksWhileTheTreeChanges();
-        HandlesAllocateNothing();
-        KeysAndButtons();
-        Controllers();
-        HeadsetPad();
-        Actions();
-        FixedClock();
-        InputMapFile();
-        PlayerInputs();
-        PlayerInputsKept();
-        WaitsForAKey();
-        Fingers();
-        Background();
-        PointerEventsHeard();
-        HandsOfAProject();
-        AxesAndWords();
-        Settings();
-        ConsoleCommands();
-        Application();
-        ScriptsReachTheGame();
-        InputAllocatesNothing();
-        FilesBySchemes();
-        Credits();
-        AssetIds();
-        GeneratedAssets();
-        PlayerSettingsFile();
-        Saves();
-        PlacesInTheWorld();
-        PlacesInAFlatWorld();
-        FreeLooks();
-        InputLent();
-        ScriptsByType();
-        ScenesMadeReady();
-        FilesOfFieldsReadAhead();
-        ResourcesLoaded();
-        ResourcesInTheBackground();
-        ImportsRead();
-        AssetFieldsRead();
-        FilesInFiles();
-        DescribedWrittenDown();
-        ShaderFilesRead();
-        FormatsRead();
-        FilesLaidOver();
-        ResourcesReadAgain();
-        MadeOfOthers();
-        ManyReadAgain();
-        AssetsFollowed();
-        ReadOnceForAll();
-        PluginsRegistered();
-        PluginsStarted();
-        PluginsStopAllTheSame();
-        TransformChanges();
-        FollowedComponents();
-        ScenesWrittenAndRead();
-        ListsOfThingsWrittenAndRead();
-        MadeInMemoryIsLeftOut();
-        OldScenesRead();
-        ChangesInsideInstances();
-        PluginsOffKeepTheirComponents();
-        EntitiesNotSaved();
-        Prefabs();
-        NamesInFiles();
-        WorkGoesInTurns();
-        ConsoleDoesNotHoldTheGame();
-        PartsOfFrames();
-        SceneInSteps();
-        LayersComeAndGo();
-        NewProjects();
-        OlderProjectsForIdes();
-        PluginsForProjects();
-        StarterOfAnother();
-        GraphicsCaptured();
-        FlatLayersApart();
-        HeldStill();
-        PaceOutOfSight();
-        ProjectObeyed();
-        SettingsExplained();
-        ProjectWrittenBack();
-        MainSceneOpened();
-        StillWorldLooked();
-        PlayedAsAsked();
-        StartPlaces();
-        StartChangedByATool();
-        SupervisedOverAStream();
-        SupervisorThatDoesNotRead();
-        StretchPlaced();
-        StretchDrawn();
-        WindowAsAsked();
-        OtherBackendsTried();
-        PluginsSayWhatDrawsBest();
-        PointerLocked();
-        FramesShownElsewhere();
-        WindowUnseen();
-        ShadersKeptOnDisk();
-        PipelinesKeptOnDisk();
-        UnusedShadersTrimmed();
-        KeptOnDisk();
-        KeptWhereToldAndMemorySaid();
-        MadeAheadIsFoundAndCopied();
-        ScenesDrawnForAnExport();
-        ScriptsRun();
-        ScriptsStop();
-        ScriptsAddedAndHeard();
-        ScriptFailures();
-        ScriptsAllocateNothing();
-        ScriptInput();
-        ScriptMessages();
-        ScriptsWait();
-        ScriptTypesTyped();
-        ScriptsSavedAndLoaded();
-        ScriptScenesKeptAndRefused();
-        ScriptsMadeOtherwise();
-        ScriptsOnInstances();
-        EveryComponentByName();
-        WhatAWorldHas();
-        OneFieldGiven();
-        OneSwitch();
-        FormerNamesRead();
-        EnumsWithGaps();
-        EveryFieldOfAScript();
-        FormerNamesClaimedTwice();
+    /// <summary>All tests, in the order they run.</summary>
+    private static readonly Action[] Tests =
+    [
+        Order,
+        Pausing,
+        FixedSteps,
+        MessagesHeard,
+        Modules,
+        NothingAllocated,
+        EntityHandles,
+        Tree,
+        NamesAndPaths,
+        GroupsAndUuids,
+        SwitchedOff,
+        Death,
+        Connections,
+        WalksWhileTheTreeChanges,
+        HandlesAllocateNothing,
+        KeysAndButtons,
+        Controllers,
+        HeadsetPad,
+        Actions,
+        FixedClock,
+        InputMapFile,
+        PlayerInputs,
+        PlayerInputsKept,
+        WaitsForAKey,
+        Fingers,
+        Background,
+        PointerEventsHeard,
+        HandsOfAProject,
+        AxesAndWords,
+        Settings,
+        ConsoleCommands,
+        Application,
+        ScriptsReachTheGame,
+        InputAllocatesNothing,
+        FilesBySchemes,
+        Credits,
+        AssetIds,
+        GeneratedAssets,
+        PlayerSettingsFile,
+        Saves,
+        PlacesInTheWorld,
+        PlacesInAFlatWorld,
+        FreeLooks,
+        InputLent,
+        ScriptsByType,
+        ScenesMadeReady,
+        FilesOfFieldsReadAhead,
+        ResourcesLoaded,
+        ResourcesInTheBackground,
+        ImportsRead,
+        AssetFieldsRead,
+        FilesInFiles,
+        DescribedWrittenDown,
+        ShaderFilesRead,
+        FormatsRead,
+        FilesLaidOver,
+        ResourcesReadAgain,
+        MadeOfOthers,
+        ManyReadAgain,
+        AssetsFollowed,
+        ReadOnceForAll,
+        PluginsRegistered,
+        PluginsStarted,
+        PluginsStopAllTheSame,
+        TransformChanges,
+        FollowedComponents,
+        ScenesWrittenAndRead,
+        ListsOfThingsWrittenAndRead,
+        MadeInMemoryIsLeftOut,
+        OldScenesRead,
+        ChangesInsideInstances,
+        PluginsOffKeepTheirComponents,
+        EntitiesNotSaved,
+        Prefabs,
+        NamesInFiles,
+        WorkGoesInTurns,
+        ConsoleDoesNotHoldTheGame,
+        PartsOfFrames,
+        SceneInSteps,
+        LayersComeAndGo,
+        NewProjects,
+        OlderProjectsForIdes,
+        PluginsForProjects,
+        StarterOfAnother,
+        GraphicsCaptured,
+        FlatLayersApart,
+        HeldStill,
+        PaceOutOfSight,
+        ProjectObeyed,
+        SettingsExplained,
+        ProjectWrittenBack,
+        MainSceneOpened,
+        StillWorldLooked,
+        PlayedAsAsked,
+        StartPlaces,
+        StartChangedByATool,
+        SupervisedOverAStream,
+        SupervisorThatDoesNotRead,
+        StretchPlaced,
+        StretchDrawn,
+        WindowAsAsked,
+        OtherBackendsTried,
+        PluginsSayWhatDrawsBest,
+        PointerLocked,
+        FramesShownElsewhere,
+        WindowUnseen,
+        ShadersKeptOnDisk,
+        PipelinesKeptOnDisk,
+        UnusedShadersTrimmed,
+        KeptOnDisk,
+        KeptWhereToldAndMemorySaid,
+        MadeAheadIsFoundAndCopied,
+        ScenesDrawnForAnExport,
+        ScriptsRun,
+        ScriptsStop,
+        ScriptsAddedAndHeard,
+        ScriptFailures,
+        ScriptsAllocateNothing,
+        ScriptInput,
+        ScriptMessages,
+        ScriptsWait,
+        ScriptTypesTyped,
+        ScriptsSavedAndLoaded,
+        ScriptScenesKeptAndRefused,
+        ScriptsMadeOtherwise,
+        ScriptsOnInstances,
+        EveryComponentByName,
+        WhatAWorldHas,
+        OneFieldGiven,
+        OneSwitch,
+        FormerNamesRead,
+        EnumsWithGaps,
+        EveryFieldOfAScript,
+        FormerNamesClaimedTwice,
         // Before the tests' own code is read a second time, whose tables then stand for it.
-        MarkedMethods();
-        PartsPointedAt();
-        ConnectionsCall();
-        ConnectionsComeAfterCode();
-        ConnectionsKept();
-        OldConnectionsKept();
-        ConnectionsInInstances();
-        ConnectionsOfLayers();
-        ConnectionsFollow();
-        ConnectionsAllocateNothing();
-        FaultsListed();
-        WrongScriptsPlayed();
-        ReadWithoutCode();
+        MarkedMethods,
+        PartsPointedAt,
+        ConnectionsCall,
+        ConnectionsComeAfterCode,
+        ConnectionsKept,
+        OldConnectionsKept,
+        ConnectionsInInstances,
+        ConnectionsOfLayers,
+        ConnectionsFollow,
+        ConnectionsAllocateNothing,
+        FaultsListed,
+        WrongScriptsPlayed,
+        ReadWithoutCode,
+    ];
+
+    /// <summary>Runs all, or with "2/3" the second third of them, so that several of these programs share them out.</summary>
+    private static int Main(string[] args)
+    {
+        int[] part = [.. (args is [var asked] ? asked : "1/1").Split('/').Select(int.Parse)];
+        var (first, end) = (Tests.Length * (part[0] - 1) / part[1], Tests.Length * part[0] / part[1]);
+        foreach (var test in Tests[first..end])
+        {
+            var started = Stopwatch.GetTimestamp();
+            test();
+            if (Stopwatch.GetElapsedTime(started) is { TotalSeconds: >= WorthTelling } time) Console.WriteLine($"{test.Method.Name} took {time.TotalSeconds:0.0} s");
+        }
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }
