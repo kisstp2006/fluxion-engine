@@ -51,7 +51,7 @@ public struct NavigationRegion3D
     [Range(0, 10)] public float AgentRadius = NavigationBakeSettings.DefaultAgentRadius;
     [SavedAs("agent_max_climb")] [Range(0, 10)] public float MaxStepHeight = NavigationBakeSettings.DefaultAgentMaxClimb;
     /// <summary>The steepest slope an agent walks up, in radians.</summary>
-    [SavedAs("agent_max_slope")] public float MaxFloorAngle = NavigationBakeSettings.DefaultAgentMaxSlope;
+    [Unit("°"), Range(0, MathF.PI / 2)] [SavedAs("agent_max_slope")] public float MaxFloorAngle = NavigationBakeSettings.DefaultAgentMaxSlope;
     /// <summary>Pieces of floor smaller than this, in square metres, are left out.</summary>
     public float MinRegionArea = NavigationBakeSettings.DefaultMinRegionArea;
     /// <summary>How long an edge along a wall may be (nought for any), and how far, in cells, it may stray from them.</summary>

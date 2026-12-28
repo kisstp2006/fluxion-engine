@@ -40,7 +40,7 @@ public struct XrLocomotion3D
     /// <summary>How much the view's edges darken while the player walks or turns smoothly, from 0 to 1.</summary>
     public float Vignette = 0.5f;
     /// <summary>Where that dark would be full at 1, in degrees from straight ahead: narrower is easier on the stomach. And its colour.</summary>
-    [Range(12, 60), Unit("°")] public float VignetteOpening = XrTracking3D.UsualVignetteOpening;
+    [Range(12, 60)] public float VignetteOpening = XrTracking3D.UsualVignetteOpening;
     public Color VignetteColor = Color.Black;
     /// <summary>How fast a teleport's arc leaves the hand, in metres a second: how far it reaches.</summary>
     public float ArcSpeed = 7;

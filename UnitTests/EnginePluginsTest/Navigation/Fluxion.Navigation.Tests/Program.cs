@@ -797,6 +797,8 @@ void WantTowardNext(Entity agent, float speed)
     string[] events = ["NavigationAgent3D.PathChanged", "NavigationAgent3D.TargetReached", "NavigationAgent3D.NavigationFinished", "NavigationAgent3D.VelocityComputed",
                        "NavigationAgent3D.LinkReached"];
     Check(events.All(name => api.Events.Any(heard => heard.Name == name)), "and its messages, as events a graph hears");
+    var steepest = SceneComponents.Find("NavigationRegion3D")!.Fields.Single(field => field.Member == nameof(NavigationRegion3D.MaxFloorAngle)).Hints;
+    Check(steepest.Get<UnitAttribute>()?.Unit == "\u00b0" && steepest.Get<RangeAttribute>() is { Minimum: 0, Maximum: > 1.57 and < 1.58 }, "a region's steepest floor is an angle, up to upright");
     var walker = Walker(world, new Vector3(0, 0, -7), NavigationAgent3D.To(new Vector3(0, 0, 7)));
     var script = world.AddSystem(new WalkerScript(walker, region));
     var probe = world.AddSystem(new ClosestProbe(api.Functions.Single(function => function.Name == "NavigationWorld3D.ClosestPoint"), new Vector3(20, 3, 0)));
