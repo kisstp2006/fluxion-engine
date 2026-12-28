@@ -56,7 +56,7 @@ public struct RunningEntities
         if (!_anySaysMode) return !_world.Paused;
         if (_world.Entities.Has<Processing>(entity)) return Processing.Runs(_world.EntityOf(entity));
         var parent = _world.Tree.ParentOf(entity);
-        if (parent != _lastParent) (_lastParent, _lastParentRuns) = (parent, Processing.Runs(_world.EntityOf(parent)));
+        if (parent != _lastParent) (_lastParent, _lastParentRuns) = (parent, parent.IsNone ? !_world.Paused : Processing.Runs(_world.EntityOf(parent)));
         return _lastParentRuns;
     }
 }

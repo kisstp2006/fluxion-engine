@@ -81,6 +81,12 @@ internal static class PauseTests
             counter.Put(entity);
             return entity;
         }
+        Entity OnItsOwn()
+        {
+            var entity = world.Spawn(Transform2D.At(0, 0));
+            counter.Put(entity);
+            return entity;
+        }
         float[] CountedOf(Entity[] all) => [.. all.Select(counter.Counted)];
 
         // Alone in its world first: no entity says a mode.
@@ -91,13 +97,13 @@ internal static class PauseTests
         Apps.Steps(world, Paused);
         Near(Running * Second, counter.Counted(plain), $"{what} stands still while its world is paused", Close);
 
-        Entity[] all = [plain, Under(ProcessingMode.Always), Under(ProcessingMode.WhenPaused), Under(ProcessingMode.Disabled), Under(ProcessingMode.Pausable), Under(ProcessingMode.Inherit)];
+        Entity[] all = [plain, Under(ProcessingMode.Always), Under(ProcessingMode.WhenPaused), Under(ProcessingMode.Disabled), Under(ProcessingMode.Pausable), Under(ProcessingMode.Inherit), OnItsOwn()];
         Apps.Steps(world, Paused);
-        float[] paused = [Running * Second, Paused * Second, Paused * Second, 0, 0, 0];
+        float[] paused = [Running * Second, Paused * Second, Paused * Second, 0, 0, 0, 0];
         Same(paused, CountedOf(all), $"{what} in a paused world runs where something above it says so");
         world.Paused = false;
         Apps.Steps(world, Running);
-        float[] after = [2 * Running * Second, (Paused + Running) * Second, Paused * Second, 0, Running * Second, Running * Second];
+        float[] after = [2 * Running * Second, (Paused + Running) * Second, Paused * Second, 0, Running * Second, Running * Second, Running * Second];
         Same(after, CountedOf(all), $"{what} goes on where its mode says so once it is paused no more");
     }
 
