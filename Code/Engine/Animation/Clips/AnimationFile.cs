@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Animation.Evaluation;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 
@@ -18,8 +19,9 @@ namespace Fluxion.Animation.Clips;
 ///   "masks": [ { "name": "upper_body", "humanoid": ["spine"] } ] }
 /// </code>
 /// A key's value is a number, <c>[x, y]</c>, <c>[x, y, z]</c>, a colour as <c>[r, g, b, a]</c> or <c>"#rrggbbaa"</c>,
-/// a rotation as <c>{ "x", "y", "z", "w" }</c>, true or false, or a name. What makes no sense is passed over and said
-/// in the log; what holds its default is not written.
+/// a rotation as <c>{ "x", "y", "z", "w" }</c>, true or false, or a name. Where the track's field says what it holds, four numbers are
+/// what it holds however they are written, and a text is a name for a member and a colour for a colour. What makes no sense is passed
+/// over and said in the log; what holds its default is not written.
 /// </summary>
 public static class AnimationFile
 {
@@ -73,9 +75,10 @@ public static class AnimationFile
                 Expression = Text(trackJson, "expression") ?? "",
                 Update = (TrackUpdate)Math.Max(Array.IndexOf(UpdateNames, Text(trackJson, "update") ?? ""), 0),
             };
+            var kind = KindOf(track);
             foreach (var keyJson in Items(trackJson, "keys"))
             {
-                if (!keyJson.TryGetProperty("value", out var valueJson) || ValueOf(valueJson) is not { } value)
+                if (!keyJson.TryGetProperty("value", out var valueJson) || ValueOf(valueJson, kind) is not { } value)
                 {
                     Log.Warning($"{library.Source}: a key of {name}'s {property} has no value that moves");
                     continue;
@@ -92,6 +95,14 @@ public static class AnimationFile
         }
         clip.Events.Sort((first, second) => first.Time.CompareTo(second.Time));
         library.Clips.Add(clip);
+    }
+
+    /// <summary>The kind of value what the track moves holds; none where no component that is loaded has it.</summary>
+    private static ValueKind KindOf(AnimationTrack track)
+    {
+        if (track.Morph.Length > 0 || track.Expression.Length > 0) return ValueKind.Number;
+        if (track.Bone.Length > 0 || track.Humanoid.Length > 0) return track.Property == TrackProperties.Rotation ? ValueKind.Rotation : ValueKind.Vector3;
+        return PropertyField.Resolve(track.Property)?.Kind ?? ValueKind.None;
     }
 
     private static void ReadSpace(AnimationLibrary library, JsonElement given)
@@ -147,10 +158,10 @@ public static class AnimationFile
         return mask;
     }
 
-    /// <summary>A key's value as a file writes it: a string is a colour when it reads as one and a name otherwise; two
-    /// numbers are a 2D vector, three a 3D one, four a colour; an object of x, y, z and w a rotation. Null for none of
-    /// these.</summary>
-    public static TrackValue? ValueOf(JsonElement given)
+    /// <summary>A key's value as a file writes it, for a field that holds <paramref name="kind"/>: four numbers, in a list or as x, y, z and w, are a rotation, a colour or a
+    /// vector as the field is, and a text is a member's name or a colour. For no field that is known, a list of four is a colour, x, y, z and w a rotation, and a text a colour
+    /// when it starts with <c>#</c>, as another may be a name. What does not fit the field is kept as it is written. Null for what is no value.</summary>
+    public static TrackValue? ValueOf(JsonElement given, ValueKind kind = ValueKind.None)
     {
         switch (given.ValueKind)
         {
@@ -161,7 +172,8 @@ public static class AnimationFile
                 return TrackValue.Of(given.ValueKind == JsonValueKind.True);
             case JsonValueKind.String:
                 var text = given.GetString()!;
-                return TryColor(text, out var color) ? TrackValue.OfColor(color) : TrackValue.OfName(text);
+                var mayBeColor = kind is ValueKind.Color or ValueKind.Vector4 || (kind != ValueKind.Name && text.StartsWith('#'));
+                return mayBeColor && TryColor(text, out var color) ? TrackValue.OfColor(color) : TrackValue.OfName(text);
             case JsonValueKind.Array:
                 var count = given.GetArrayLength();
                 if (count is < 2 or > 4) return null;
@@ -176,7 +188,7 @@ public static class AnimationFile
                 {
                     2 => TrackValue.Of(new Vector2(numbers.X, numbers.Y)),
                     3 => TrackValue.Of(new Vector3(numbers.X, numbers.Y, numbers.Z)),
-                    _ => TrackValue.OfColor(numbers),
+                    _ => TrackValue.Raw(kind is ValueKind.Rotation or ValueKind.Vector4 ? kind : ValueKind.Color, numbers),
                 };
             case JsonValueKind.Object:
                 var quarters = Vector4.Zero;
@@ -185,7 +197,7 @@ public static class AnimationFile
                     if (!given.TryGetProperty(Quarters[at], out var part) || part.ValueKind != JsonValueKind.Number) return null;
                     quarters[at] = part.GetSingle();
                 }
-                return TrackValue.Raw(ValueKind.Rotation, quarters);
+                return TrackValue.Raw(kind == ValueKind.Vector4 ? kind : ValueKind.Rotation, quarters);
             default:
                 return null;
         }

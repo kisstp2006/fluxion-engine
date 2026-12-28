@@ -17,7 +17,15 @@ public delegate void SceneFieldsWriter<T>(SceneWriter writer, in T value, in T d
 
 /// <summary>A field of a component, for an inspector: what a scene keys it by, its name in code, its type, its doc and
 /// hints.</summary>
-public sealed record SceneField(string Name, string Member, Type Type, FieldHints Hints);
+public sealed record SceneField(string Name, string Member, Type Type, FieldHints Hints)
+{
+    /// <summary>Whether a scene holds it as one name, of an entity, an asset or what else a plugin names: what numbers it is made of means nothing by itself.</summary>
+    public bool IsNamed { get; init; }
+
+    /// <summary>What is inside its struct or list and is more than a number, an enum or a flag with no hints, however deep: each by its path from here, <c>turn</c>,
+    /// <c>[].turn</c> of each of a list, <c>[]</c> for each itself. What the component's <see cref="SceneComponent.Schema"/> does not know of it.</summary>
+    public IReadOnlyList<SceneField> Inside { get; init; } = [];
+}
 
 /// <summary>A component a scene can hold, under the name a scene keys it by: every <c>[Component]</c> struct, written
 /// down by the generator.</summary>
@@ -42,6 +50,9 @@ public abstract class SceneComponent(string name, Type type)
     /// <summary>Where the entity's component is, in place, or null when it has none: what an animation track writes a
     /// field through, until the world's next change of what an entity has.</summary>
     public abstract unsafe void* AddressOf(Ecs.World world, EntityId entity);
+
+    /// <summary>The same, also of a component that is switched off.</summary>
+    public abstract unsafe void* AddressEvenDisabled(Ecs.World world, EntityId entity);
 
     /// <summary>Its fields kept outside of its value, or null when it has none.</summary>
     internal abstract SceneFieldsBeside? Beside { get; }
@@ -77,6 +88,12 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
     public override unsafe void* AddressOf(Ecs.World world, EntityId entity)
     {
         ref var found = ref world.Find<T>(entity);
+        return Unsafe.IsNullRef(ref found) ? null : Unsafe.AsPointer(ref found);
+    }
+
+    public override unsafe void* AddressEvenDisabled(Ecs.World world, EntityId entity)
+    {
+        ref var found = ref world.FindEvenDisabled<T>(entity);
         return Unsafe.IsNullRef(ref found) ? null : Unsafe.AsPointer(ref found);
     }
 

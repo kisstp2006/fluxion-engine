@@ -8,6 +8,7 @@ using Fluxion.Animation.Tests;
 
 JobsTests.Run();
 ClipTests.Run();
+FieldTests.Run();
 PersonTests.Run();
 PlayerTests.Run();
 RigTests.Run();

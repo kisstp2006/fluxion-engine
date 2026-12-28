@@ -176,7 +176,7 @@ public sealed class Pose
                 var from = rest.Kind == ValueKind.Rotation ? rest.Rotation : Quaternion.Identity;
                 var more = Rotations.Slerp(Quaternion.Identity, Quaternion.Normalize(Quaternion.Conjugate(from) * layer.Rotation), weight);
                 return TrackValue.Of(Quaternion.Normalize(under.Rotation * more));
-            case ValueKind.Number or ValueKind.Vector2 or ValueKind.Vector3 or ValueKind.Color:
+            case ValueKind.Number or ValueKind.Vector2 or ValueKind.Vector3 or ValueKind.Vector4 or ValueKind.Color:
                 if (under.Kind != layer.Kind) return under;
                 var origin = rest.Kind == layer.Kind ? rest.Data : Vector4.Zero;
                 return TrackValue.Raw(layer.Kind, under.Data + (layer.Data - origin) * weight);
