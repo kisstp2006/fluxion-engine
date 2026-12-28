@@ -71,21 +71,27 @@ public sealed partial class SceneReader
     {
         var outer = _nested;
         _nested += "/" + key;
-        while (NextField(ref json))
+        try
         {
-            var field = json;
-            var before = value;
-            try
+            while (NextField(ref json))
             {
-                if (!read(this, ref json, ref value)) PassOverUnknown(ref json, key);
-            }
-            catch (Exception wrong)
-            {
-                value = before;
-                PassOver(ref json, field, wrong);
+                var field = json;
+                var before = value;
+                try
+                {
+                    if (!read(this, ref json, ref value)) PassOverUnknown(ref json, key);
+                }
+                catch (Exception wrong) when (!_readsComponent || wrong is not SceneException { IsWithoutService: true })
+                {
+                    value = before;
+                    PassOver(ref json, field, wrong);
+                }
             }
         }
-        _nested = outer;
+        finally
+        {
+            _nested = outer;
+        }
     }
 
     /// <summary>A nested struct read over <paramref name="value"/>, as a script's field holds one.</summary>
@@ -316,6 +322,7 @@ public sealed partial class SceneReader
         var id = AssetNamed(ref json, key);
         if (id.IsNone) return Resources.Handle<T>.None;
         var resources = _options.Resources ?? throw Wrong(key, "a resource, which a scene read without a resource manager cannot load");
+        if (!resources.Loads<T>()) FailWithoutService(key, $"nothing here loads a {typeof(T).Name}, as the plugin that does is off");
         var resource = resources.Load<T>(id);
         if (ListsProblems && resources.ErrorOf(resource) is { } error) AddProblem(PlaceOf(key), error, SceneProblemKind.MissingFile);
         return resource;

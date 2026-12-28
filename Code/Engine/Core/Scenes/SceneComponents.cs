@@ -121,7 +121,7 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
             {
                 if (!ReadField(reader, entity, ref json, ref value, ref on)) reader.PassOverUnknown(ref json, Name);
             }
-            catch (Exception wrong)
+            catch (Exception wrong) when (wrong is not SceneException { IsWithoutService: true })
             {
                 (value, on) = (valueBefore, onBefore);
                 reader.PassOver(ref json, field, wrong);

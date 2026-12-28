@@ -24,7 +24,8 @@ public sealed class SceneLoadOptions
     /// <summary>Takes each fault of the scene, which then opens with the rest of it right: a wrong value leaves its field
     /// as it was, and an instance whose scene cannot be read is an empty entity in its place. Only what is no scene at all
     /// is thrown. Null, as a game has it: a script's field with a wrong value has what it has without it, a script whose constructor throws is not
-    /// there, and the log says so once; any other fault is thrown, and the world is left as it was.</summary>
+    /// there, and the log says so once; any other fault is thrown, and the world is left as it was. A component that needs a plugin which is off is a
+    /// fault for a tool alone: it is not on its entity, and is written back as it was.</summary>
     public ICollection<SceneProblem>? Problems { get; init; }
     /// <summary>Runs none of the game's code: no script is made, and no component of code that can be unloaded is put on.
     /// Their text is kept, in order, and written back; whether the game has them is not asked.</summary>
@@ -256,11 +257,12 @@ public sealed partial class SceneKept : WorldModule
         else kept.Add(new(key, json));
     }
 
+    /// <summary>The text a component of the entity's is kept as; null for one that is not.</summary>
+    internal string? TextOf(EntityId entity, string key) => _unknown.TryGetValue(entity, out var kept) && kept.FindIndex(held => held.Key == key) is >= 0 and var at ? kept[at].Value : null;
+
     /// <summary>Forgets a component's text: an instance is without what its own scene gave it.</summary>
-    internal void Drop(EntityId entity, string key)
-    {
-        if (_unknown.TryGetValue(entity, out var kept)) kept.RemoveAll(held => held.Key == key);
-    }
+    /// <returns>Whether there was one.</returns>
+    internal bool Drop(EntityId entity, string key) => _unknown.TryGetValue(entity, out var kept) && kept.RemoveAll(held => held.Key == key) > 0;
 
     internal void DropScripts(EntityId entity) => _unknownScripts.Remove(entity);
 
@@ -285,7 +287,7 @@ public sealed partial class SceneKept : WorldModule
     public IReadOnlyList<string> UnknownScriptsOf(EntityId entity) =>
         _unknownScripts.TryGetValue(entity, out var kept) && World.Entities.IsAlive(entity) ? kept : [];
 
-    /// <summary>The keys of an entity's that no assembly here knew, with their JSON.</summary>
+    /// <summary>The keys of an entity's that no assembly here knew, or whose plugin is off, with their JSON.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> UnknownOf(EntityId entity) =>
         _unknown.TryGetValue(entity, out var kept) && World.Entities.IsAlive(entity) ? kept : [];
 

@@ -104,7 +104,7 @@ public sealed class Graphics2D : GameService
     internal static Graphics2D Of(SceneReader reader, string key)
     {
         if (Of(reader.World) is { } graphics) return graphics;
-        reader.Fail(key, "nothing here, as the world has no 2D renderer: turn on the Renderer2D plugin");
+        reader.FailWithoutService(key, "this world has no 2D renderer, as the Renderer2D plugin is off");
         throw new System.Diagnostics.UnreachableException();
     }
 

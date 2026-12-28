@@ -17,16 +17,16 @@ namespace Fluxion.Core.Scenes;
 public static class SceneParts
 {
     /// <summary>The entity's component as a scene has it, without the fields that hold their defaults, on one line unless
-    /// <paramref name="options"/> say otherwise; null when it has none.</summary>
+    /// <paramref name="options"/> say otherwise; one that is kept as its text, as its plugin is off, as it was written. Null when it has none.</summary>
     public static string? Get(Entity entity, string component, SceneSaveOptions? options = null)
     {
         var part = Known(component);
-        if (part.IsEnabled(entity.World.Entities, entity.Id) is not { } on) return null;
+        if (part.IsEnabled(entity.World.Entities, entity.Id) is not { } on) return KeptText(entity, part);
         return Written(entity.World, options, writesAll: false, writer => part.Write(writer, entity.Id, disabled: !on));
     }
 
     /// <summary>The names of the components an entity has, those switched off too: also of one inside an instance, of which no scene's text
-    /// tells.</summary>
+    /// tells. One that is kept as its text does nothing there, and is not among them.</summary>
     public static IReadOnlyList<string> On(Entity entity)
     {
         var names = new List<string>();
@@ -36,8 +36,9 @@ public static class SceneParts
         return names;
     }
 
-    /// <summary>Whether an entity has a component, on or off, by the name scenes have for it.</summary>
-    public static bool Has(Entity entity, string component) => entity.IsAlive && SceneComponents.Find(component)?.IsEnabled(entity.World.Entities, entity.Id) is not null;
+    /// <summary>Whether an entity has a component, on or off or kept as its text, by the name scenes have for it.</summary>
+    public static bool Has(Entity entity, string component) =>
+        entity.IsAlive && SceneComponents.Find(component) is { } part && (part.IsEnabled(entity.World.Entities, entity.Id) is not null || KeptText(entity, part) is not null);
 
     /// <summary>All that an entity has, as the object a scene would have for it if it stood there by itself: its name, whether it is on, its
     /// groups, each component with all its fields, its scripts and what is kept beside them. What an instance is made of is told so, as no
@@ -58,7 +59,7 @@ public static class SceneParts
 
     /// <summary>Gives the entity's component the fields in <paramref name="json"/>, and leaves its others as they are; an
     /// entity that has none is given one, its others at their defaults. A wrong value is a <see cref="SceneException"/>
-    /// that says where, and changes no field of the component.</summary>
+    /// that says where, and changes no field of the component. One that needs a plugin which is off is kept as its text, as in a scene.</summary>
     public static void Set(Entity entity, string component, string json, SceneLoadOptions? options = null)
     {
         var part = Known(component);
@@ -83,23 +84,27 @@ public static class SceneParts
         }
     }
 
-    /// <summary>Takes the component off the entity: whether it had one.</summary>
+    /// <summary>Takes the component off the entity, one that is kept as its text too: whether it had one.</summary>
     public static bool Remove(Entity entity, string component)
     {
         var part = Known(component);
-        if (part.IsEnabled(entity.World.Entities, entity.Id) is null) return false;
+        if (part.IsEnabled(entity.World.Entities, entity.Id) is null) return entity.World.TryGetModule<SceneKept>(out var kept) && kept.Drop(entity.Id, part.Name);
         part.Remove(entity.World.Entities, entity.Id);
         part.Beside?.Forget(entity.World, entity.Id);
         return true;
     }
 
-    /// <summary>Switches the entity's component on or off; it keeps its fields.</summary>
+    /// <summary>Switches the entity's component on or off, one that is kept as its text there; it keeps its fields.</summary>
     public static void SetEnabled(Entity entity, string component, bool on)
     {
         var part = Known(component);
-        if (part.IsEnabled(entity.World.Entities, entity.Id) is null) throw new InvalidOperationException($"the entity has no {component} to switch {(on ? "on" : "off")}");
-        part.SetEnabled(entity.World.Entities, entity.Id, on);
+        var entities = entity.World.Entities;
+        if (part.IsEnabled(entities, entity.Id) is not null) part.SetEnabled(entities, entity.Id, on);
+        else if (KeptText(entity, part) is not { } text) throw new InvalidOperationException($"the entity has no {component} to switch {(on ? "on" : "off")}");
+        else if (SceneText.IsOn(text) != on) entity.World.Module<SceneKept>().Keep(entity.Id, part.Name, $$"""{"{{Scene.EnabledKey}}":{{(on ? "true" : "false")}}}""", over: true);
     }
+
+    private static string? KeptText(Entity entity, SceneComponent part) => entity.World.TryGetModule<SceneKept>(out var kept) ? kept.TextOf(entity.Id, part.Name) : null;
 
     /// <summary>Every field of a component with its default.</summary>
     public static string Defaults(string component)

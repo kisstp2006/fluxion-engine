@@ -150,6 +150,28 @@ internal static class FieldTests
         Check(!stone.IsAlive && answer.Now is null && At(answer.Was, "name")?.GetValue<string>() == "Stone", "the whole thing gone, and what it was: " + answer);
     }
 
+    /// <summary>A component that needs a plugin which is off is there as its text, and is changed like any other.</summary>
+    public static void PartsOfPluginsThatAreOff()
+    {
+        using var game = new Watched();
+        var stone = game.World.Named("Stone");
+        var id = stone.Id.Value;
+        var answer = game.Set(id, "MusicBox", """{"tune":"uid://0f8fad5b-d9cb-469f-a165-70867728950e"}""");
+        Check(answer is { Was: null, Wrong: null } && At(answer.Now, "tune") is not null && !stone.Has<MusicBox>(), "one put on: " + answer);
+        answer = game.Set(id, "MusicBox/volume", "0.5");
+        Check(answer is { Now: "0.5", Wrong: null }, "a field of it: " + answer);
+        answer = game.Set(id, "MusicBox/enabled", "false");
+        Check(answer is { Was: "true", Now: "false", Wrong: null }, "switched off: " + answer);
+        answer = game.Set(id, "MusicBox/enabled", null);
+        Check(answer is { Was: "false", Now: "true", Wrong: null }, "and on: " + answer);
+        answer = game.Set(id, "MusicBox", """{"tune":"uid://0f8fad5b-d9cb-469f-a165-70867728950e","volume":3}""");
+        Check(At(answer.Now, "volume")?.GetValue<float>() == 3 && answer.Wrong is null, "a whole other one: " + answer);
+        answer = game.Set(id, "MusicBox", null);
+        Check(answer is { Now: null, Wrong: null }, "and taken off: " + answer);
+        answer = game.Set(id, "MusicBox/volume", "2");
+        Check(answer.Wrong?.Contains("MusicBox") == true, "then it has none: " + answer);
+    }
+
     public static void Refused()
     {
         using var game = new Watched();

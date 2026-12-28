@@ -135,9 +135,12 @@ public sealed partial class SceneReader
                 if (World.TryGetModule<SceneKept>(out var scripts)) scripts.DropScripts(entity);
                 return;
         }
-        if (SceneComponents.Find(name) is { } component && MayUse(component.Type)) component.Remove(World.Entities, entity);
+        var component = SceneComponents.Find(name);
+        if (component is not null && MayUse(component.Type)) component.Remove(World.Entities, entity);
         else if (SceneBeside.Find(name) is { } beside && MayUse(beside.GetType())) beside.TakeOff(World, entity);
-        else if (World.TryGetModule<SceneKept>(out var kept)) kept.Drop(entity, name);
+        if (!World.TryGetModule<SceneKept>(out var kept)) return;
+        kept.Drop(entity, name);
+        if (component is not null) kept.Drop(entity, component.Name);
     }
 
     private void LeaveGroups(EntityId entity)

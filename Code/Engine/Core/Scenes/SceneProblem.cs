@@ -10,6 +10,7 @@ public enum SceneProblemKind
     WrongValue,
     /// <summary>An asset or an instance's scene that is not there, or cannot be read.</summary>
     MissingFile,
+    /// <summary>A component that no code here has, or whose plugin is off: its text is kept.</summary>
     UnknownComponent,
     UnknownScript,
     UnknownField,

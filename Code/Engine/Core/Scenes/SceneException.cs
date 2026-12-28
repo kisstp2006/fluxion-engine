@@ -9,4 +9,6 @@ public sealed class SceneException(string message) : FormatException(message)
     internal string? Place { get; init; }
     internal string Reason { get; init; } = message;
     internal SceneProblemKind Kind { get; init; }
+    /// <summary>Nothing is wrong but that a plugin is off: see <see cref="SceneReader.FailWithoutService"/>.</summary>
+    internal bool IsWithoutService { get; init; }
 }

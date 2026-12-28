@@ -176,7 +176,7 @@ public sealed partial class SceneReader
         const string Source = "a component";
         fixed (byte* whole = json)
         {
-            var reader = new SceneReader(entity.World, options, Source, [], []) { _whole = whole, _length = json.Length, _component = component.Name };
+            var reader = new SceneReader(entity.World, options, Source, [], []) { _whole = whole, _length = json.Length };
             try
             {
                 // Read through before anything of it is taken.
@@ -185,7 +185,7 @@ public sealed partial class SceneReader
                 var from = new Utf8JsonReader(json, HandWrittenJson.Reader);
                 from.Read();
                 if (reader.ListsProblems) reader._entity = entity.World.Tree.UuidOrNew(entity.Id);
-                component.Read(reader, entity.Id, ref from, overriding: true);
+                reader.ReadComponent(component, entity.Id, ref from, isInstance: true);
             }
             catch (JsonException wrong)
             {
@@ -841,12 +841,7 @@ public sealed partial class SceneReader
                 ReadChanges(ref json, entity);
                 return;
         }
-        if (SceneComponents.Find(name) is { } component && MayUse(component.Type))
-        {
-            _component = component.Name;
-            component.Read(this, entity, ref json, instance);
-            _component = "";
-        }
+        if (SceneComponents.Find(name) is { } component && MayUse(component.Type)) ReadComponent(component, entity, ref json, instance);
         else if (SceneBeside.Find(name) is { } beside && MayUse(beside.GetType()))
         {
             _component = beside.Key;

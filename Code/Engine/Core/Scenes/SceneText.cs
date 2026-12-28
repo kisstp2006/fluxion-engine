@@ -53,6 +53,13 @@ internal static class SceneText
             && type.ValueKind == JsonValueKind.String ? type.GetString() : null;
     }
 
+    /// <summary>Whether a component is switched on in its text, as one is that does not say it.</summary>
+    public static bool IsOn(string component)
+    {
+        using var parsed = JsonDocument.Parse(component, HandWrittenJson.Document);
+        return parsed.RootElement.ValueKind != JsonValueKind.Object || !parsed.RootElement.TryGetProperty(Scene.EnabledKey, out var on) || on.ValueKind != JsonValueKind.False;
+    }
+
     private static void WriteOver(Utf8JsonWriter writer, JsonElement below, JsonElement above)
     {
         if (below.ValueKind != JsonValueKind.Object || above.ValueKind != JsonValueKind.Object)

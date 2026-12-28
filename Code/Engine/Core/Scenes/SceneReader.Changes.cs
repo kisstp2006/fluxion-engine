@@ -49,7 +49,8 @@ public sealed partial class SceneReader
         var forgotten = new List<string>();
         foreach (var name in names)
         {
-            if (SceneComponents.Find(name) is { } component) component.Remove(World.Entities, entity);
+            var component = SceneComponents.Find(name);
+            if (component is not null) component.Remove(World.Entities, entity);
             else if (SceneBeside.Find(name) is { } beside && MayUse(beside.GetType())) beside.TakeOff(World, entity);
             else
             {
@@ -58,6 +59,7 @@ public sealed partial class SceneReader
                 else if (kept?.UnknownScriptsOf(entity).Where(text => SceneText.TypeOf(text) == type).ElementAtOrDefault(place) is { } text) forgotten.Add(text);
             }
             kept?.Drop(entity, name);
+            if (component is not null) kept?.Drop(entity, component.Name);
         }
         foreach (var script in stopping) module!.Remove(script);
         foreach (var text in forgotten) kept!.DropScript(entity, text);

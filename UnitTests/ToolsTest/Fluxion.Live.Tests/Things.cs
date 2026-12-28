@@ -26,6 +26,18 @@ public struct Weight
     public int Grams;
 }
 
+/// <summary>What a plugin that is off would read.</summary>
+public sealed class Tune;
+
+[Component(Name = "MusicBox", SnakeCaseFields = true)]
+public struct MusicBox
+{
+    public Core.Resources.Handle<Tune> Tune;
+    public float Volume = 1;
+
+    public MusicBox() { }
+}
+
 public sealed class Door : Script
 {
     public int Keys = 2;

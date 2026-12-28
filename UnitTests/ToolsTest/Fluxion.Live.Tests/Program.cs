@@ -24,6 +24,7 @@ internal static class Program
                      ("the ends of it", StateTests.Ends), ("plugins' own words", StateTests.PluginsWords),
                      ("lists", TreeTests.Lists), ("windows of long lists", TreeTests.Windows), ("looking for things", TreeTests.Search), ("where a thing hangs", TreeTests.Ways),
                      ("fields told", FieldTests.Told), ("fields changed", FieldTests.Changed), ("parts and scripts", FieldTests.PartsAndScripts), ("what is refused", FieldTests.Refused),
+                     ("parts of plugins that are off", FieldTests.PartsOfPluginsThatAreOff),
                      ("private fields", FieldTests.Own), ("files read again", FileTests.ReadAgain), ("files that are scenes", FileTests.Scenes), ("files not saved yet", FileTests.LaidOver),
                      ("a free camera", CameraTests.InSpace), ("a free camera in other worlds", CameraTests.Elsewhere),
                      ("what is done to a picture", PictureTests.Records), ("its picture shown here", PictureTests.Shown), ("its picture shown by nobody", PictureTests.NotShown),
