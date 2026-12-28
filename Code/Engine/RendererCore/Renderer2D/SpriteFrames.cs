@@ -70,6 +70,52 @@ public sealed class SpriteAnimation(string name, float speed = SpriteAnimation.D
     public float Speed { get; set; } = speed;
     public AnimationLoop Loop { get; set; } = loop;
     public List<SpriteFrame> Frames { get; } = [];
+
+    /// <summary>How long one pass through its frames takes; nought where it has none, or no speed.</summary>
+    public float Seconds => MathF.Abs(Speed) is > 0 and < float.PositiveInfinity and var speed ? (float)(AllLengths() / speed) : 0;
+
+    /// <summary>The frame it shows <paramref name="seconds"/> after its start, and how far through that one it is, from nought to one: what an <see cref="AnimatedSprite2D"/> shows
+    /// that has played it for so long. Right when one frame ends, it is at the end of that one.</summary>
+    public (int Frame, float Progress) At(float seconds)
+    {
+        // Counted in lengths of frames, as the speed is.
+        var passed = (double)seconds * Math.Abs(Speed);
+        if (Frames.Count == 0 || !(passed > 0) || !double.IsFinite(passed)) return (0, 0);
+        var isBackwards = Speed < 0;
+        var all = AllLengths();
+        if (Loop == AnimationLoop.None) return isBackwards ? (0, 0) : FrameAfter(passed, isBackwards);
+        if (Loop == AnimationLoop.Linear) return FrameAfter(IntoRound(passed, all), isBackwards);
+
+        // Back and forth: once through all, then back without the last and forth without the first, as either end is shown once at a turn.
+        var (first, last) = (Frames[0].Length, Frames[^1].Length);
+        if (isBackwards) passed += first;
+        if (passed <= all || Frames.Count == 1) return FrameAfter(passed, false);
+        var back = all - last;
+        var into = IntoRound(passed - all, back + all - first);
+        return into <= back ? FrameAfter(last + into, true) : FrameAfter(first + into - back, false);
+    }
+
+    private static double IntoRound(double passed, double round) => passed % round is > 0 and var into ? into : round;
+
+    private double AllLengths()
+    {
+        var all = 0.0;
+        foreach (var frame in Frames) all += frame.Length;
+        return all;
+    }
+
+    /// <summary>Where play is once so much has passed since the first frame's start, or backwards since the last one's end; the last it comes to where more has.</summary>
+    private (int Frame, float Progress) FrameAfter(double passed, bool isBackwards)
+    {
+        for (var gone = 0; gone < Frames.Count; gone++)
+        {
+            var frame = isBackwards ? Frames.Count - 1 - gone : gone;
+            var length = Frames[frame].Length;
+            if (passed <= length) return (frame, (float)(isBackwards ? 1 - passed / length : passed / length));
+            passed -= length;
+        }
+        return isBackwards ? (0, 0) : (Frames.Count - 1, 1);
+    }
 }
 
 /// <summary>An animation of cells of a grid, counted across and then down.</summary>
