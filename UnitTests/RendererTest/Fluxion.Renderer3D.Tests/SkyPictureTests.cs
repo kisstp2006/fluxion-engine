@@ -37,6 +37,7 @@ static class SkyPictureTests
             File.WriteAllBytes(Path.Combine(project.FullName, "even.hdr"), Radiance((_, _) => Vector3.One));
             var files = new GameFiles(project.FullName, project.FullName);
             Reading(files, what, check);
+            Shipped(files, what, check);
             Seen(graphics, files, path, target, folder, what, check);
             Lighting(graphics, files, path, target, what, check);
             Changes(graphics, files, path, target, what, check);
@@ -118,6 +119,25 @@ static class SkyPictureTests
         var even = SkyPictures.IlluminanceOf(sunny, sky);
         check(MathF.Abs(even / (MathF.PI * Luminance) - 1) < 0.02f, $"{what}: what falls on a thing from all sides is told, without the sun ({even:0} lux)");
     }
+
+    /// <summary>The skies that come with the engine are read whole, and light a world as a day outside does.</summary>
+    private static void Shipped(GameFiles files, string what, Action<bool, string> check)
+    {
+        var skies = Directory.GetFiles(Path.Combine(EngineFolder(), "Data", "Base", "Skies"), "*.hdr");
+        check(skies.Length > 0, $"{what}: the engine brings skies");
+        foreach (var path in skies)
+        {
+            var (name, sky) = (Path.GetFileName(path), new SkyPicture3D());
+            var picture = new PictureFiles(files).Read(path, PictureUse.Colour);
+            check(picture is { Format: Format.Bc6hRgbUfloat } && picture.Width == 2 * picture.Height, $"{what}: {name} is light from all round ({picture.Width} x {picture.Height}, {picture.Format})");
+            var (around, sun) = (SkyPictures.IlluminanceOf(picture, sky), SkyPictures.SunOf(picture, sky));
+            check(around is > 2_000 and < 40_000, $"{what}: {name} gives the light of a day's sky ({around:0} lux)");
+            check(sun is { Light.Illuminance: > 20_000 and < 200_000 }, $"{what}: {name} has a sun ({sun?.Light.Illuminance:0} lux)");
+            check(sun is { } found && Vector3.Transform(-Vector3.UnitZ, found.Rotation).Y < -0.2f, $"{what}: {name} has it well above the ground");
+        }
+    }
+
+    private static string EngineFolder([System.Runtime.CompilerServices.CallerFilePath] string here = "") => Path.GetFullPath(Path.Combine(here, "../../../.."));
 
     private static Vector3 SunWay(float turn) =>
         Vector3.Transform(new Vector3(MathF.Cos(SunUp) * MathF.Sin(SunRound), MathF.Sin(SunUp), -MathF.Cos(SunUp) * MathF.Cos(SunRound)), Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn));

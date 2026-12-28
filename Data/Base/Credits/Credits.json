@@ -72,6 +72,11 @@
       "name": "minimp3", "use": "Reads MP3 sounds.", "author": "lieff",
       "licence": "CC0 1.0", "link": "https://github.com/lieff/minimp3", "publicDomain": true, "text": "Minimp3.txt",
       "covers": ["../fluxion-audio/Code/ThirdParty/minimp3/"]
+    },
+    {
+      "name": "Poly Haven", "use": "The picture of a cloudy sky.", "author": "Greg Zaal and Jarod Guest",
+      "licence": "CC0 1.0", "link": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky", "publicDomain": true, "text": "PolyHaven.txt",
+      "covers": ["Data/Base/Skies/"]
     }
   ]
 }
