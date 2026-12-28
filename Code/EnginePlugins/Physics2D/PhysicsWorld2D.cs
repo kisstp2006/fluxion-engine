@@ -729,27 +729,6 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         return true;
     }
 
-    private void Hear()
-    {
-        _begunStep.Clear();
-        _endedStep.Clear();
-        Collect(Physics.BeginEvents, _begunStep);
-        Collect(Physics.EndEvents, _endedStep);
-        _begunFrame.AddRange(_begunStep);
-        _endedFrame.AddRange(_endedStep);
-        _departed.Clear();
-    }
-
-    private void Collect(ReadOnlySpan<ContactEvent> events, List<Contact2D> into)
-    {
-        foreach (ref readonly var happened in events)
-        {
-            var a = EntityOf(happened.ShapeA);
-            var b = EntityOf(happened.ShapeB);
-            if (!a.IsNone && !b.IsNone) into.Add(new Contact2D(a, b, happened.Sensor));
-        }
-    }
-
     private void Reserve(int index)
     {
         if (index < _bodies.Length) return;

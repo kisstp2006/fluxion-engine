@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Messages;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
@@ -65,6 +66,13 @@ public struct Collider2D
     [LayersOf(Core.Project.LayerKind.Physics2D)] public uint CollisionLayer = 1, CollisionMask = 1;
 
     public Collider2D() { }
+
+    /// <summary>Sent to a body, a collider's own static body or a tile map as one of its colliders begins touching another
+    /// object's: the other object, the two colliders, and whether either is a sensor.</summary>
+    [Message] public readonly record struct ContactBegan(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
+
+    /// <summary>Sent as two colliders stop touching, the other side already gone or not.</summary>
+    [Message] public readonly record struct ContactEnded(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
 }
 
 /// <summary>Two colliders that began or stopped touching, by their entities.</summary>

@@ -86,6 +86,7 @@ sealed class Runs(string engine, string libraries)
         new("Icons", "Fluxion.IconFontMaker.Tests", 5),
         new("Import", "Fluxion.ImportPlugin.Tests", 5),
         new("Navigation", "Fluxion.Navigation.Tests", 5),
+        new("Physics2D", "Fluxion.Physics2D.Tests", 5),
         new("Physics3D", "Fluxion.Physics3DPlugin.Tests", 5),
         new("Ragdoll", "Fluxion.RagdollPlugin.Tests", 5),
         new("Sound", "Fluxion.Sound.Tests", 5),

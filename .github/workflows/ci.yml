@@ -102,6 +102,8 @@ jobs:
         run: dotnet run --project UnitTests/EnginePluginsTest/Import/Fluxion.ImportPlugin.Tests -c Release --no-build
       - name: Navigation
         run: dotnet run --project UnitTests/EnginePluginsTest/Navigation/Fluxion.Navigation.Tests -c Release --no-build
+      - name: 2D physics
+        run: dotnet run --project UnitTests/EnginePluginsTest/Physics2D/Fluxion.Physics2D.Tests -c Release --no-build
       - name: 3D physics
         run: dotnet run --project UnitTests/EnginePluginsTest/Physics3D/Fluxion.Physics3DPlugin.Tests -c Release --no-build
       - name: Ragdolls
