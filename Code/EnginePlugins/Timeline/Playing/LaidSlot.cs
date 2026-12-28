@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text.Json;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Timeline.Playing;
 
@@ -8,24 +11,66 @@ namespace Fluxion.Plugins.Timeline.Playing;
 /// (<see cref="Of"/>). Lifted, it leaves what others wrote there since; what they wrote is what it lies over next.</summary>
 public sealed class LaidSlot
 {
+    private const string PlaceComponent = "Transform3D.", MorphField = "MorphWeights3D.weights", ExpressionComponent = "Expressions3D.";
+
     private readonly AnimationRig _rig;
     private readonly int _slot;
     private readonly LaidPlace? _place;
+    /// <summary>The field that it lies over, by the names of a scene, <c>Transform2D.x,y</c>; empty for a bone, which is no part of a component.</summary>
+    private readonly string _name;
     private TrackValue _under, _laid;
     private bool _isLaid;
 
-    internal LaidSlot(AnimationRig rig, int slot, LaidPlace? place) => (_rig, _slot, _place) = (rig, slot, place);
+    internal LaidSlot(GameWorld world, AnimationRig rig, AnimationTrack track, in BoundTrack bound)
+    {
+        (_rig, _slot, _place) = (rig, bound.Slot, LaidPlace.Of(world, rig, bound.Slot));
+        _name = rig.SlotAt(bound.Slot).Kind switch
+        {
+            // A person's bone that is an entity of its own is moved by its transform.
+            SlotKind.Property => bound.Fitted ? PlaceComponent + track.Property : track.Property,
+            SlotKind.Morph => MorphField,
+            SlotKind.Expression => ExpressionComponent + NameOf(rig.SlotAt(bound.Slot)),
+            _ => "",
+        };
+    }
+
+    /// <summary>The field that an expression's weight is kept in.</summary>
+    private static string NameOf(in SlotTarget expression) =>
+        expression.Expressions!.Expressions[expression.Index].Preset is { } preset ? JsonNamingPolicy.SnakeCaseLower.ConvertName(preset.ToString()) : "custom";
 
     /// <summary>What lays over a field of the role, <c>Camera3D.field_of_view</c>; null where it has none, which the binder is told.</summary>
     public static LaidSlot? Of(TrackBinder binder, string field)
     {
-        var bound = binder.Rig.Bind(new AnimationTrack("", field), binder.Entity, out var problem);
+        var track = new AnimationTrack("", field);
+        var bound = binder.Rig.Bind(track, binder.Entity, out var problem);
         if (problem != TrackProblem.None) binder.Refuse($"{field}: {problem.Reason()}");
-        return bound is { } found ? new LaidSlot(binder.Rig, found.Slot, LaidPlace.Of(binder.World, binder.Rig, found.Slot)) : null;
+        return bound is { } found ? new LaidSlot(binder.World, binder.Rig, track, found) : null;
     }
 
     /// <summary>The value that is there; none where nothing can hold it now.</summary>
     public TrackValue Now => _rig.TryRead(_slot, out var value) ? value : default;
+
+    /// <summary>Whether it lies now over a field of a component, or over a part of it.</summary>
+    public bool Moves(EntityId entity, string component, string field)
+    {
+        if (!_isLaid || _rig.SlotAt(_slot).Entity != entity) return false;
+        return IsPartOf(_name, component, field);
+    }
+
+    /// <summary>Whether what a track calls <c>Transform2D.x,y</c> is a field of a component, a part of it, or what it is a part of.</summary>
+    internal static bool IsPartOf(string name, string component, string field)
+    {
+        if (!name.StartsWith(component, StringComparison.Ordinal) || name.Length <= component.Length || name[component.Length] != '.') return false;
+        foreach (var range in name.AsSpan(component.Length + 1).Split(','))
+        {
+            var part = name.AsSpan(component.Length + 1)[range].Trim();
+            if (IsUnder(part, field) || IsUnder(field, part)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsUnder(ReadOnlySpan<char> name, ReadOnlySpan<char> over) =>
+        name.StartsWith(over, StringComparison.Ordinal) && (name.Length == over.Length || name[over.Length] is '.' or '[');
 
     /// <summary>Lays <paramref name="value"/> over what is there, part of the way to it with a <paramref name="weight"/> under one. Once between two
     /// lifts.</summary>

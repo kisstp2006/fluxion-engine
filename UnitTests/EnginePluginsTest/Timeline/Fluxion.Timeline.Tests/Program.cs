@@ -7,6 +7,8 @@ using Fluxion.Timelines.Tests;
 [
     ("file", FileTests.Run),
     ("play", PlayTests.Run),
+    ("pose", PoseTests.Run),
+    ("clip", ClipTests.Run),
 ];
 foreach (var (name, run) in groups)
 {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
+using Fluxion.Ecs;
 using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
@@ -18,7 +19,7 @@ internal sealed class PropertyPlaying : TrackPlaying
     private PropertyPlaying(TimelineStage stage, AnimationTrack keys, in BoundTrack bound)
     {
         (_stage, _rig, _keys, _bound) = (stage, stage.Rig, keys, bound);
-        _laid = new LaidSlot(_rig, bound.Slot, LaidPlace.Of(stage.World, _rig, bound.Slot));
+        _laid = new LaidSlot(stage.World, _rig, keys, bound);
     }
 
     public static TrackPlaying? Of(PropertyTrack track, TrackBinder binder)
@@ -46,4 +47,6 @@ internal sealed class PropertyPlaying : TrackPlaying
     public override void Lift() => _laid.Lift();
 
     public override void Leave() => _laid.Leave();
+
+    public override string? ValueOf(EntityId entity, string part, string field) => _laid.Moves(entity, part, field) ? "" : null;
 }

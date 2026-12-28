@@ -5,11 +5,12 @@ using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
 
-/// <summary>The keys of a track as values of the kind that its field holds, each read as a scene writes one: a rotation as the list of its four
-/// numbers, a colour as a list too or as <c>#ffcc66</c>.</summary>
+/// <summary>The keys of a track as values of the kind that its field holds, each read as a scene writes one: a vector and a rotation as
+/// <c>{ "x": 1, "y": 2 }</c> with all of their numbers, or as the list of them, and a colour as a list too or as <c>#ffcc66</c>.</summary>
 internal static class KeyValues
 {
     private const int MostNumbers = 4;
+    private static readonly string[] Members = ["x", "y", "z", "w"];
 
     /// <summary>The track's keys to be sampled; null where one is no value of the kind, said in <paramref name="wrong"/>.</summary>
     public static AnimationTrack? Of(PropertyTrack track, ValueKind kind, out string wrong)
@@ -58,9 +59,10 @@ internal static class KeyValues
         _ => false,
     };
 
-    /// <summary>How many numbers the list holds; nought for what is no list of at most four.</summary>
+    /// <summary>How many numbers a list or an object of x, y, z and w holds; nought for what is neither.</summary>
     private static int TryNumbers(JsonElement given, ref Vector4 numbers)
     {
+        if (given.ValueKind == JsonValueKind.Object) return TryMembers(given, ref numbers);
         if (given.ValueKind != JsonValueKind.Array || given.GetArrayLength() > MostNumbers) return 0;
         var count = 0;
         foreach (var part in given.EnumerateArray())
@@ -71,12 +73,26 @@ internal static class KeyValues
         return count;
     }
 
+    private static int TryMembers(JsonElement given, ref Vector4 numbers)
+    {
+        var count = 0;
+        foreach (var part in given.EnumerateObject())
+        {
+            var at = Array.IndexOf(Members, part.Name);
+            if (at < 0 || part.Value.ValueKind != JsonValueKind.Number) return 0;
+            numbers[at] = part.Value.GetSingle();
+            count++;
+        }
+        // One left out is not known to be nought: a size's is one.
+        return count > 0 && given.TryGetProperty(Members[count - 1], out _) ? count : 0;
+    }
+
     private static string NameOf(ValueKind kind) => kind switch
     {
         ValueKind.Number => "a number",
-        ValueKind.Vector2 => "a list of two numbers",
-        ValueKind.Vector3 => "a list of three numbers",
-        ValueKind.Rotation => "a rotation, a list of four numbers",
+        ValueKind.Vector2 => "two numbers",
+        ValueKind.Vector3 => "three numbers",
+        ValueKind.Rotation => "a rotation, four numbers",
         ValueKind.Color => "a colour",
         ValueKind.Flag => "true or false",
         _ => "what the field holds",

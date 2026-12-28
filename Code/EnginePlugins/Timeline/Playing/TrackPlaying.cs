@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Ecs;
+
 namespace Fluxion.Plugins.Timeline.Playing;
 
 /// <summary>Where a timeline is as its tracks are laid over the scene.</summary>
@@ -47,6 +49,12 @@ public abstract class TrackPlaying
 
     /// <summary>Told of each way that play goes, before the moment at its end is laid; nothing is told while someone only looks at a time.</summary>
     public virtual void Pass(in TimelineLeg leg) { }
+
+    /// <summary>What a field is while the track lies over it, for a tool that shows it: null for one that it leaves alone, and empty for one of a component, which
+    /// has it itself.</summary>
+    /// <param name="part">The component's name in a scene, <c>scripts/</c> and a script's, or nothing for the entity's own.</param>
+    /// <param name="field">The field's name there.</param>
+    public virtual string? ValueOf(EntityId entity, string part, string field) => null;
 
     /// <summary>Whether what it was bound to is still there and the same. Where it is not, it is put back and the track bound anew.</summary>
     public virtual bool StillFits => true;

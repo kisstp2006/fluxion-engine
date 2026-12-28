@@ -123,10 +123,13 @@ internal sealed class TimelineBinding
             if (place.Why is { } why) yield return new(place.Track.Id, why);
     }
 
-    public TrackPlaying? PlayingOf(string track) => Array.Find(_places, place => place.Track.Id == track)?.Playing;
-
-    /// <summary>All that plays its tracks now.</summary>
-    public IEnumerable<TrackPlaying> AllPlaying() => _places.Select(place => place.Playing).OfType<TrackPlaying>();
+    /// <summary>What a field is while a track lies over it: see <see cref="TrackPlaying.ValueOf"/>.</summary>
+    public string? ValueOf(EntityId entity, string part, string field)
+    {
+        string? value = null;
+        foreach (var place in _places) value = place.Playing?.ValueOf(entity, part, field) ?? value;
+        return value;
+    }
 
     private static Place[] PlacesOf(Timeline timeline) =>
         [.. timeline.Tracks.Where(track => !track.IsOff).OrderBy(track => track is SwitchTrack ? 0 : 1).Select(track => new Place(track))];
@@ -139,6 +142,8 @@ internal sealed class TimelineBinding
 
     private void Bind(Place place)
     {
+        // The last pass after a player is gone leaves what it had; nothing more is looked for.
+        if (!Stage.Player.IsNone && !Stage.World.Entities.IsAlive(Stage.Player)) return;
         var track = place.Track;
         place.Entity = RoleOf(track.Role);
         (_binder.Entity, _binder.Why) = (place.Entity, null);

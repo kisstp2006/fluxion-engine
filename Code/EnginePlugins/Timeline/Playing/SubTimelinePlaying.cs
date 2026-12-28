@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Ecs;
 using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
@@ -75,6 +76,13 @@ internal sealed class SubTimelinePlaying : TrackPlaying
     public override void Leave()
     {
         foreach (var block in _blocks) block.Inner?.Leave();
+    }
+
+    public override string? ValueOf(EntityId entity, string part, string field)
+    {
+        string? value = null;
+        foreach (var block in _blocks) value = block.Inner?.ValueOf(entity, part, field) ?? value;
+        return value;
     }
 
     /// <summary>Where in the inner one a time of the outer is.</summary>

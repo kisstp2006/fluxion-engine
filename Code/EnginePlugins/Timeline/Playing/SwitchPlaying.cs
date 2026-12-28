@@ -9,6 +9,9 @@ namespace Fluxion.Plugins.Timeline.Playing;
 /// it somewhere else.</summary>
 internal sealed class SwitchPlaying : TrackPlaying
 {
+    /// <summary>What a scene calls it.</summary>
+    private const string EnabledField = "enabled";
+
     private readonly GameWorld _world;
     private readonly EntityId _entity;
     private readonly (float Time, bool On)[] _keys;
@@ -53,6 +56,9 @@ internal sealed class SwitchPlaying : TrackPlaying
     }
 
     public override void Leave() => _isLaid = false;
+
+    public override string? ValueOf(EntityId entity, string part, string field) =>
+        _isLaid && entity == _entity && part.Length == 0 && field == EnabledField ? _world.Tree.IsEnabled(entity) ? SwitchTrack.On : SwitchTrack.Off : null;
 
     private void Switch(bool on)
     {

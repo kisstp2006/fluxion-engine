@@ -2,6 +2,7 @@
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
 using Fluxion.Core.Resources;
+using Fluxion.Ecs;
 using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
@@ -85,7 +86,7 @@ internal sealed class ClipPlaying : TrackPlaying
         for (var at = 0; at < binding.Count; at++)
         {
             var bound = binding.Tracks[at];
-            block.Moves[at] = new Moved { Bound = bound, Laid = new LaidSlot(binder.Rig, bound.Slot, LaidPlace.Of(binder.World, binder.Rig, bound.Slot)) };
+            block.Moves[at] = new Moved { Bound = bound, Laid = new LaidSlot(binder.World, binder.Rig, clip.Tracks[bound.Track], bound) };
         }
         return null;
     }
@@ -158,5 +159,13 @@ internal sealed class ClipPlaying : TrackPlaying
     {
         foreach (var block in _blocks)
             foreach (ref readonly var move in block.Moves.AsSpan()) move.Laid.Leave();
+    }
+
+    public override string? ValueOf(EntityId entity, string part, string field)
+    {
+        foreach (var block in _blocks)
+            foreach (ref readonly var move in block.Moves.AsSpan())
+                if (move.Laid.Moves(entity, part, field)) return "";
+        return null;
     }
 }

@@ -101,5 +101,8 @@ internal sealed class SpritePlaying : TrackPlaying
         if (!Unsafe.IsNullRef(ref picture)) picture = before;
     }
 
+    public override string? ValueOf(EntityId entity, string part, string field) =>
+        _isLaid && entity == _entity && part == "AnimatedSprite2D" && field is "animation" or "frame" or "frame_progress" or "playing" ? "" : null;
+
     public override void Leave() => (_isLaid, _picture) = (false, null);
 }
