@@ -9,6 +9,8 @@ using Fluxion.Core.Configuration;
 using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
+using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Platform;
@@ -110,6 +112,10 @@ IEnumerable<Component<MeshInstance3D>> MeshesOf(Entity entity)
     foreach (var child in ChildrenOf(entity))
         foreach (var below in MeshesOf(child)) yield return below;
 }
+
+string Saved(HeadsetRun run) => System.Text.Encoding.UTF8.GetString(Scene.Save(run.World, new SceneSaveOptions { Resources = run.Application.Resources, Indent = 0 }));
+
+int EntitiesIn(string scene) => System.Text.Json.JsonDocument.Parse(scene).RootElement.GetProperty("entities").GetArrayLength();
 
 List<Entity> ChildrenOf(Entity entity)
 {
@@ -659,6 +665,34 @@ using (var run = WithHeadset())
     Check(origin.Has<XrOrigin3D>() && head.Has<XrCamera3D>() && head.Has<Camera3D>() && head.Parent == origin, "and the game's rig keeps its components");
 }
 
+// ---- AHeadThatIsOffIsAHeadAllTheSame -------------------------------------------------------------
+
+// As while a game shows a scene of its own: the head is off, or only its component, right under the origin or further down.
+foreach (var isFurtherDown in (bool[])[false, true])
+    foreach (var isAllOff in (bool[])[false, true])
+        using (var run = WithHeadset())
+        {
+            var world = run.World;
+            var shown = world.Spawn(Transform3D.At(0, 1, 5), Camera3D.Perspective(MathF.PI / 3, Near, Far));
+            world.Spawn(new Transform3D(), new XrOrigin3D());
+            var origin = world.Spawn(new Transform3D(), new XrOrigin3D());
+            var head = world.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(MathF.PI / 3, Near, Far) with { Priority = 1 });
+            var above = origin;
+            if (isFurtherDown)
+            {
+                above = world.Spawn(new Transform3D());
+                above.SetParent(origin);
+            }
+            head.SetParent(above);
+            RunFrames(run.Application, StartingFrames);
+            if (isAllOff) head.Enabled = false;
+            else world.Entities.SetEnabled<XrCamera3D>(head.Id, false);
+            RunFrames(run.Application, Frames);
+            var heads = world.Entities.Query<XrCamera3D>().Count();
+            Check(heads == 0 && world.Module<Scene3D>().TryFindCamera(out var current, out _, out _) && current == (isAllOff ? shown : head),
+                  $"further down {isFurtherDown}, all of it off {isAllOff}, no other head takes the picture: {heads}");
+        }
+
 // ---- ARecentringAskedEarlyWaitsForTheHead --------------------------------------------------------
 
 using (var run = WithHeadset())
@@ -966,6 +1000,45 @@ using (var run = WithHeadset())
           "and a hand out of sight is gone");
 }
 
+// ---- ASavedGameHoldsNothingThatIsMadeAnew --------------------------------------------------------
+
+// Saved in the middle of the game and loaded again, as it is and as older versions saved it, with the parts in the file.
+foreach (var isOlder in (bool[])[false, true])
+    using (var run = WithHeadset())
+    {
+        var hand = run.World.Spawn(new Transform3D(), new XrController3D { Hand = XrHand.Right, Pose = XrHandPose.Grip }, new XrControllerModel3D());
+        hand.SetParent(CameraOf(run.World));
+        run.Simulated.SetHandJoints(left: false, BareHand.At(left: false, Yawed(new Vector3(0.2f, 1.2f, -0.4f), 0), 0.05f));
+        RunFrames(run.Application, FocusedFrames);
+        run.Simulated.SetControllerHeld(left: false, false);
+        RunFrames(run.Application, OneFrame);
+        var (made, handParts) = (hand.Children.Count, ChildrenOf(hand).Count(part => part.Has<XrHandPart3D>()));
+        Check(made == 6 + handParts && handParts > 0, $"a controller has the parts of both: {made}, {handParts}");
+        if (isOlder)
+            foreach (var thing in ChildrenOf(hand).Append(HeadOf(hand.Parent))) thing.IsSaved = true;
+        var saved = Saved(run);
+        Check(isOlder || EntitiesIn(saved) == 2, $"the camera and the controller are all that is saved, not {EntitiesIn(saved)} things");
+
+        run.Application.SetState(new Empty());
+        run.Simulated.SetControllerHeld(left: false, true);
+        Scene.Load(run.World, System.Text.Encoding.UTF8.GetBytes(saved), new SceneLoadOptions { Resources = run.Application.Resources, Files = run.Application.Files });
+        RunFrames(run.Application, FocusedFrames);
+        foreach (var chunk in run.World.Entities.Query<XrController3D>()) hand = run.World.EntityOf(chunk.Entities[0]);
+        var parts = ChildrenOf(hand);
+        Check(parts.Count == 6 && parts.TrueForAll(part => !part.IsSaved), $"loaded with the controller held, older {isOlder}, nothing is left of a bare hand in the file: {parts.Count} parts");
+        run.Simulated.SetControllerHeld(left: false, false);
+        RunFrames(run.Application, OneFrame);
+        parts = ChildrenOf(hand);
+        Check(parts.Count == made && parts.Count(part => part.Has<XrHandPart3D>()) == handParts && parts.TrueForAll(part => !part.IsSaved),
+              $"loaded again, older {isOlder}, it has its parts once: {parts.Count} of {made}");
+        Check(parts.Count(part => part.Get<MeshInstance3D>().Value is { Visible: true, Mesh.IsNone: false }) == handParts, "and the bare hand is drawn");
+        run.Simulated.SetControllerHeld(left: false, true);
+        RunFrames(run.Application, OneFrame);
+        Check(parts.Count(part => part.Get<MeshInstance3D>().Value is { Visible: true, Mesh.IsNone: false }) == 6, "and the controller once it is held");
+        var heads = ChildrenOf(hand.Parent).Count(child => child.Has<XrCamera3D>());
+        Check(heads == 1 && run.World.Module<Scene3D>().TryFindCamera(out var current, out _, out _) && current == HeadOf(hand.Parent), $"and one head, which is the camera: {heads}");
+    }
+
 // ---- TheVignetteDarkensTheEdges ------------------------------------------------------------------
 
 using (var run = WithHeadset())
@@ -1072,6 +1145,7 @@ using (var run = WithHeadset(interaction))
     Check(aim.Aiming && aim.CanLand && Vector3.Distance(aim.Target, target) < 0.1f, $"a stick pushed forward aims where a throw lands: {aim.Target}, reckoned {target}");
     Check(Placed(origin).Position == Vector3.Zero, "and nobody moves yet");
     Check(world.Entities.Query<Material3D, MeshInstance3D>().Count() == 33, "the arc and its ring are drawn");
+    Check(EntitiesIn(Saved(run)) == 3, $"and are no part of what is saved: {EntitiesIn(Saved(run))} things");
     run.Simulated.SetInput(LeftStick, default(Vector2));
     var landing = aim.Target;
     Vector3? told = null;
@@ -1187,6 +1261,9 @@ HeadsetRun WithControllers(string profile)
 }
 
 // ---- TheGameAndThePlayerSayHowMovingFeels --------------------------------------------------------
+
+// What is held in degrees has no unit of an angle, which is held in radians: a tool would show thirty degrees as 1719.
+Check(SceneComponents.Find("XrLocomotion3D")!.Fields.All(field => field.Hints.Get<UnitAttribute>()?.Unit is not "\u00b0"), "no angle of moving about is taken for radians");
 
 using (var run = WithHeadset(interaction))
 {
@@ -1609,6 +1686,7 @@ using (var run = WithHeadset("Animation", "Import", "XRBody"))
     {
         var avatar = world.EntityOf(origin.Get<XrBody3D>().Value.Worn);
         Check(avatar.IsAlive, "the game's avatar is worn");
+        Check(EntitiesIn(Saved(run)) == 2, "and is no part of what is saved");
         var rig = resources.Get(avatar.Get<Avatar3D>().Value.Rig)!;
         var (head, hips) = (rig.PlaceOf(HumanBone.Head)!.Value, rig.PlaceOf(HumanBone.Hips)!.Value);
         var pose = world.Module<SkeletonPoses>().Of(avatar.FindPath(hips.Path).Id)!;

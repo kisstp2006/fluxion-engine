@@ -138,6 +138,7 @@ public sealed partial class SceneWriter
                 AddChange(uuid, path, change);
                 continue;
             }
+            if (!tree.IsSaved(part)) continue;
             if (tree.ParentOf(part) != partAbove) Log.Warning($"{path} hangs from another part of its instance now, which no scene can say: it is saved where the instance's own file has it");
             if (!IsAsIn(child.Id, part) && Differences(part, child.Id) is { Count: > 0 } differences) AddChange(uuid, path, differences);
             // What is in a layer that is away is as it was.

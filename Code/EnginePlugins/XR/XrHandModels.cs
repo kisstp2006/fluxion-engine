@@ -41,7 +41,7 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
             for (var row = 0; row < chunk.Length; row++)
             {
                 var controller = World.EntityOf(chunk.Entities[row]);
-                if (_tracking.Hand(chunk.Column<XrController3D>(1)[row].Hand).Bare && !HasParts(controller))
+                if (_tracking.Hand(chunk.Column<XrController3D>(1)[row].Hand).Bare && !DrawXrControllers.HasParts<XrHandPart3D>(controller))
                     _without.Add((controller, chunk.Column<XrControllerModel3D>(0)[row].RenderLayers));
             }
         foreach (var (controller, layers) in _without) AddParts(controller, layers);
@@ -96,13 +96,6 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
         return place with { Position = Vector3.Transform(place.Position - controller.Position, back), Rotation = Quaternion.Normalize(back * place.Rotation) };
     }
 
-    private static bool HasParts(Entity controller)
-    {
-        foreach (var child in controller.Children)
-            if (child.Has<XrHandPart3D>()) return true;
-        return false;
-    }
-
     private void AddParts(Entity controller, uint layers)
     {
         if (_ball.IsNone)
@@ -119,9 +112,12 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
             if (joint > HandJoint.Wrist) Add(StartsFinger(joint) ? HandJoint.Wrist : joint - 1, joint, _limb);
         }
 
-        void Add(HandJoint from, HandJoint to, Handle<Mesh3D> mesh) =>
-            World.Spawn(new Transform3D(), new XrHandPart3D { From = from, To = to }, MeshInstance3D.Of(mesh) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false }, Material3D.Of(_skin))
-                 .SetParent(controller);
+        void Add(HandJoint from, HandJoint to, Handle<Mesh3D> mesh)
+        {
+            var made = World.Spawn(new Transform3D(), new XrHandPart3D { From = from, To = to }, MeshInstance3D.Of(mesh) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false }, Material3D.Of(_skin));
+            made.IsSaved = false;
+            made.SetParent(controller);
+        }
     }
 
     private static bool StartsFinger(HandJoint joint) => joint is HandJoint.ThumbMetacarpal or HandJoint.IndexMetacarpal or HandJoint.MiddleMetacarpal

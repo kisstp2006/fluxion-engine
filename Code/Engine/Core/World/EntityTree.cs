@@ -69,6 +69,8 @@ public sealed partial class EntityTree
         public bool Connected;
         /// <summary>Has scripts to stop when it dies.</summary>
         public bool Scripted;
+        /// <summary>Left out of a saved scene, with all that hangs from it.</summary>
+        public bool Unsaved;
         public Family Children;
         /// <summary>Its name's roster: what it is called, and who else is.</summary>
         public Roster? Named;
@@ -603,6 +605,21 @@ public sealed partial class EntityTree
             foreach (var child in node.Children.Slots)
                 if (!child.IsNone && SettleOne(child, parentOff)) _settling.Push(child);
         }
+    }
+
+    // ---- Saved or not -----------------------------------------------------------------------------
+
+    /// <summary>Whether an entity is saved with its scene, as far as it says itself: see <see cref="Entity.IsSaved"/>. False for one not alive.</summary>
+    public bool IsSaved(EntityId entity)
+    {
+        ref var node = ref NodeOf(entity);
+        return Entities.IsAlive(entity) && (Unsafe.IsNullRef(ref node) || !node.Unsaved);
+    }
+
+    public void SetSaved(EntityId entity, bool saved)
+    {
+        RequireAlive(entity);
+        if (saved != IsSaved(entity)) Track(entity).Unsaved = !saved;
     }
 
     // ---- Hidden while a scene is on its way -----------------------------------------------------------

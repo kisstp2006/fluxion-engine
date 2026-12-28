@@ -73,8 +73,12 @@ internal sealed class DrawTeleport3D(ResourceManager resources) : GameSystem
         (_landing, _blocked) = (Material3D.Of(can), Material3D.Of(cannot));
         var bead = resources.Add("teleport bead", Mesh3D.Sphere(BeadRadius, BeadSegments, BeadRings, can));
         var ring = resources.Add("teleport ring", Mesh3D.Torus(RingRadius, RingTube, material: can));
-        Entity Hidden(Handle<Mesh3D> mesh) =>
-            World.Spawn(new Transform3D(), MeshInstance3D.Of(mesh) with { Visible = false, CastShadow = false, GiMode = GiMode3D.Off }, _landing);
+        Entity Hidden(Handle<Mesh3D> mesh)
+        {
+            var shown = World.Spawn(new Transform3D(), MeshInstance3D.Of(mesh) with { Visible = false, CastShadow = false, GiMode = GiMode3D.Off }, _landing);
+            shown.IsSaved = false;
+            return shown;
+        }
         for (var at = 0; at < Beads; at++) _beads[at] = Hidden(bead);
         _ring = Hidden(ring);
     }

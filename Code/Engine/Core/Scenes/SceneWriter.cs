@@ -27,6 +27,8 @@ public sealed partial class SceneWriter
     private readonly List<(SceneComponent Component, bool Disabled)> _written = [];
     /// <summary>The script types this save met that no scene can make, each said once.</summary>
     private readonly HashSet<ScriptType> _notMade = [];
+    /// <summary>Whether a scene is written, which leaves out what is not saved, and not one thing told as it is.</summary>
+    private bool _isScene;
     private SceneKept? _kept;
     private Scripts? _scripts;
 
@@ -50,6 +52,7 @@ public sealed partial class SceneWriter
 
     internal void WriteWhole()
     {
+        _isScene = true;
         World.Tree.PlaceTheRest();
         _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
         _layers = World.TryGetModule<SceneLayers>(out var layers) ? layers : null;
@@ -102,10 +105,24 @@ public sealed partial class SceneWriter
         {
             var entity = ahead[^1];
             ahead.RemoveAt(ahead.Count - 1);
-            if (_layers?.IsHalfMade(entity) == true || World.Tree.IsHiddenItself(entity)) continue;
+            if (_layers?.IsHalfMade(entity) == true || World.Tree.IsHiddenItself(entity) || !IsSaved(entity)) continue;
             WriteOne(entity, writeParent: entity != top);
             World.Tree.AddChildrenAhead(entity, ahead);
         }
+    }
+
+    /// <summary>The one that is asked for is written whatever it says.</summary>
+    private bool IsSaved(EntityId entity) => entity == _options.Root || World.Tree.IsSaved(entity);
+
+    /// <summary>Whether the scene written will not have the entity, which is not to be saved or hangs from one that is not. What an
+    /// instance's file gives it is there all the same.</summary>
+    internal bool LeavesOut(EntityId entity)
+    {
+        if (!_isScene) return false;
+        var isPart = _kept?.IsInsideInstance(entity) == true;
+        for (var at = entity; !at.IsNone && at != _options.Root; at = World.Tree.ParentOf(at))
+            if (!World.Tree.IsSaved(at) && !(isPart && _kept!.IsInsideInstance(at))) return true;
+        return false;
     }
 
     private void WriteOne(EntityId entity, bool writeParent)
@@ -242,7 +259,7 @@ public sealed partial class SceneWriter
     /// <summary>An entity by its UUID, given one when it has none; <c>null</c> for none.</summary>
     public void Entity(string key, EntityId entity)
     {
-        if (entity.IsNone || !World.Entities.IsAlive(entity)) Json.WriteNull(key);
+        if (IsNone(entity)) Json.WriteNull(key);
         else Json.WriteString(key, UuidInFile(entity).ToString());
     }
 
@@ -319,9 +336,11 @@ public sealed partial class SceneWriter
     /// <summary>An entity by its UUID, given one when it has none; <c>null</c> for none.</summary>
     public void EntityValue(EntityId entity)
     {
-        if (entity.IsNone || !World.Entities.IsAlive(entity)) Json.WriteNullValue();
+        if (IsNone(entity)) Json.WriteNullValue();
         else Json.WriteStringValue(UuidInFile(entity).ToString());
     }
+
+    private bool IsNone(EntityId entity) => entity.IsNone || !World.Entities.IsAlive(entity) || LeavesOut(entity);
 
     /// <summary>An entity of this world by its UUID; <c>null</c> for none, or one of another world.</summary>
     public void EntityValue(GameEntity entity) =>

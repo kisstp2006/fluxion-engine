@@ -127,7 +127,9 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
 {
     private readonly List<(Entity Controller, uint Layers)> _bare = [];
     private XrTracking3D _tracking = null!;
-    private XrControllerMeshes? _meshes;
+    private XrControllerMeshes? _made;
+
+    private XrControllerMeshes Meshes => _made ??= new XrControllerMeshes(resources);
 
     protected override void OnAdded() => _tracking = World.ModuleOrAdd<XrTracking3D>();
 
@@ -137,9 +139,13 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
             for (var row = 0; row < chunk.Length; row++)
             {
                 var controller = World.EntityOf(chunk.Entities[row]);
-                if (!HasParts(controller)) _bare.Add((controller, chunk.Column<XrControllerModel3D>(0)[row].RenderLayers));
+                if (!HasParts<XrControllerPart3D>(controller)) _bare.Add((controller, chunk.Column<XrControllerModel3D>(0)[row].RenderLayers));
             }
-        foreach (var (controller, layers) in _bare) AddParts(controller, layers);
+        foreach (var (controller, layers) in _bare)
+        {
+            RemoveOldParts(controller);
+            AddParts(controller, layers);
+        }
         _bare.Clear();
 
         foreach (var chunk in World.Entities.Query<XrControllerPart3D, Transform3D, MeshInstance3D>())
@@ -153,7 +159,7 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
                 if (!held.TryGet<XrController3D>(out var controller)) continue;
                 var own = held.TryGet<XrControllerModel3D>(out var model) ? model.Value.Mesh : default;
                 var isBody = parts[row].Part == XrControllerPart.Body;
-                if (isBody) meshes[row].Mesh = own.IsNone ? _meshes![XrControllerPart.Body] : own;
+                if (isBody) meshes[row].Mesh = own.IsNone ? Meshes[XrControllerPart.Body] : own;
                 var hand = controller.Value.Hand;
                 meshes[row].Visible = controller.Value.Tracked && !_tracking.Hand(hand).Bare && (isBody || own.IsNone);
                 places[row] = XrControllerMeshes.PlaceOf(parts[row].Part, hand, _tracking.Hand(hand));
@@ -161,20 +167,30 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
         }
     }
 
-    private static bool HasParts(Entity controller)
+    /// <summary>Whether a controller has its parts of a kind. Those that it was read with, from a scene of an older version which
+    /// saved them, are not counted: they have no meshes.</summary>
+    internal static bool HasParts<TPart>(Entity controller) where TPart : unmanaged
     {
         foreach (var child in controller.Children)
-            if (child.Has<XrControllerPart3D>()) return true;
+            if (child.Has<TPart>()) return !child.IsSaved;
         return false;
+    }
+
+    /// <summary>Takes away the parts that such a controller was read with, those of its bare hand too, whether or not the hand is bare now.</summary>
+    private static void RemoveOldParts(Entity controller)
+    {
+        foreach (var child in controller.Children)
+            if (child.Has<XrControllerPart3D>() || child.Has<XrHandPart3D>()) child.Despawn();
     }
 
     private void AddParts(Entity controller, uint layers)
     {
-        _meshes ??= new XrControllerMeshes(resources);
         for (var part = XrControllerPart.Body; part <= XrControllerPart.Secondary; part++)
         {
-            var mesh = MeshInstance3D.Of(_meshes[part]) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false };
-            World.Spawn(new Transform3D(), new XrControllerPart3D { Part = part }, mesh).SetParent(controller);
+            var mesh = MeshInstance3D.Of(Meshes[part]) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false };
+            var made = World.Spawn(new Transform3D(), new XrControllerPart3D { Part = part }, mesh);
+            made.IsSaved = false;
+            made.SetParent(controller);
         }
     }
 }

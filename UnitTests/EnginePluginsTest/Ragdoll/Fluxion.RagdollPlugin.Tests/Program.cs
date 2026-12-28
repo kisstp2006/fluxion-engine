@@ -7,6 +7,7 @@ using Fluxion.Animation.Avatars;
 using Fluxion.Animation.Humanoid;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Application;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -156,6 +157,23 @@ foreach (var turnedBones in (bool[])[false, true])
     root.Despawn();
     Steps(world, 2);
     Check(world.ModuleOrAdd<PhysicsWorld3D>().BodyCount == before - 16, "one destroyed takes its bodies with it");
+}
+
+{
+    // Saved while it is limp, its bodies are not in the scene; and one that has them from an older scene is given its own in their place.
+    var world = Fresh();
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    var (root, _) = Person(world, Transform3D.At(0, 0, 0));
+    var (other, _) = Person(world, Transform3D.At(4, 0, 0));
+    foreach (var whose in (Entity[])[root, other]) world.Spawn(Transform3D.At(0, 5, 0), new RigidBody3D(), Collider3D.Sphere(0.1f), new PhysicalBone3D { Character = whose.Id });
+    world.Step();
+    var before = physics.BodyCount;
+    root.Get<Ragdoll3D>().Value.Active = true;
+    Steps(world, 2);
+    Check(world.ModuleOrAdd<Ragdolls3D>().BodiesOf(root.Id).Length == 16 && physics.BodyCount == before - 1 + 16, $"the bodies of an older scene make way: {physics.BodyCount} after {before}");
+    var saved = System.Text.Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources, Indent = 0 }));
+    // The floor, two people of two entities, and the body that nothing has made way for.
+    Check(System.Text.Json.JsonDocument.Parse(saved).RootElement.GetProperty("entities").GetArrayLength() == 6 && saved.Contains("\"active\":true"), $"no body of a limp character is saved: {saved}");
 }
 
 {

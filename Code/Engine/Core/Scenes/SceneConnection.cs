@@ -177,7 +177,8 @@ internal sealed class ConnectionRow
             if (link.Start < start || link.Start >= end || nameOf(link.Uuid) is var named && named == link.Uuid) continue;
             changed ??= new(end - start);
             changed.Write(_text.AsSpan(written, link.Start - written));
-            changed.Write(Encoding.UTF8.GetBytes($"\"{named}\""));
+            // An entity that is not saved is none.
+            changed.Write(named.IsNil ? "null"u8 : Encoding.UTF8.GetBytes($"\"{named}\""));
             written = link.Start + link.Length;
         }
         if (changed is null) return _text.AsSpan(start, end - start);
@@ -190,7 +191,7 @@ internal sealed class ConnectionRow
     private Uuid NameOf(Uuid uuid, SceneWriter writer)
     {
         var entity = Find(uuid, writer.World);
-        if (!entity.IsNone) return writer.UuidInFile(entity);
+        if (!entity.IsNone) return writer.LeavesOut(entity) ? default : writer.UuidInFile(entity);
         return Scope is { Instance: not null, Root: { IsNone: false } root } && !uuid.IsNil && writer.World.Entities.IsAlive(root)
             ? InstanceSteps.Of(uuid, null).From(writer.UuidInFile(root)) : uuid;
     }

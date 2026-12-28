@@ -412,6 +412,7 @@ internal static partial class Program
         ReadOnceForAll();
         PluginsRegistered();
         PluginsStarted();
+        PluginsStopAllTheSame();
         TransformChanges();
         FollowedComponents();
         ScenesWrittenAndRead();
@@ -419,6 +420,8 @@ internal static partial class Program
         MadeInMemoryIsLeftOut();
         OldScenesRead();
         ChangesInsideInstances();
+        PluginsOffKeepTheirComponents();
+        EntitiesNotSaved();
         Prefabs();
         WorkGoesInTurns();
         PartsOfFrames();

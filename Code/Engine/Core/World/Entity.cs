@@ -83,6 +83,20 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
         set => Tree.SetEnabled(Id, value);
     }
 
+    /// <summary>Whether it is saved with its scene, itself, whatever is above it: true unless said otherwise. For what is made while the
+    /// game runs and is made again after loading, as the beads along a throw or the rows of a menu: set to false, it and all
+    /// that hangs from it are left out of a scene that is saved, and what points at one of them there points at none. A part
+    /// that an instance's file gives it is there again as the file has it.
+    /// <code>
+    /// var spark = world.Spawn(new Transform2D());
+    /// spark.IsSaved = false;
+    /// </code></summary>
+    public bool IsSaved
+    {
+        get => _world is not null && Tree.IsSaved(Id);
+        set => Tree.SetSaved(Id, value);
+    }
+
     // ---- Components -------------------------------------------------------------------------------
 
     /// <summary>A handle to its <typeparamref name="T"/>, which it must have.</summary>

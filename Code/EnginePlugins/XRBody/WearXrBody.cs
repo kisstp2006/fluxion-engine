@@ -163,6 +163,7 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
             return;
         }
         var root = ModelScenes.Spawn(World, model, "avatar");
+        root.IsSaved = false;
         // The body moves by the player, not by a clip of the file's.
         root.Remove<AnimationPlayer>();
         var skeleton = root.FindPath(hips.Path);

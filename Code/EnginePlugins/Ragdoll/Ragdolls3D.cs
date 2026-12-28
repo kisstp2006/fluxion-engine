@@ -102,11 +102,25 @@ public sealed class Ragdolls3D : WorldModule
             Log.Warning($"{entity} cannot go limp: its skeleton has no bone long enough for a body", entity);
             return;
         }
+        TakeOldBodies(character);
         // One that goes limp again before it is back starts from where it is, and still goes back to its animation.
         var before = _limp.TryGetValue(character, out var recovering) ? recovering.Before : pose.Locals.ToArray();
         var limp = new Limp { Pose = pose, Shape = shape, Skeleton = skeleton.Id, Before = before, Put = pose.Locals.ToArray(), Falling = true };
         limp.Bodies = MakeBodies(character, entity.Get<Ragdoll3D>().Value, limp, placed);
         _limp[character] = limp;
+    }
+
+    /// <summary>Takes away the bodies a character came with, from a scene saved by an older version while it was limp.</summary>
+    private void TakeOldBodies(EntityId character)
+    {
+        foreach (var chunk in World.Entities.Query<PhysicalBone3D>())
+        {
+            var bones = chunk.Column<PhysicalBone3D>(0);
+            for (var row = 0; row < bones.Length; row++)
+                if (bones[row].Character == character) _gone.Add(chunk.Entities[row]);
+        }
+        foreach (var body in _gone) World.Tree.Destroy(body);
+        _gone.Clear();
     }
 
     /// <summary>The skeleton beside the ragdoll, or an avatar's own with its rig.</summary>
@@ -147,6 +161,7 @@ public sealed class Ragdolls3D : WorldModule
                 LinearVelocity = ragdoll.Velocity, LinearDamp = ragdoll.LinearDamp, AngularDamp = ragdoll.AngularDamp,
             };
             bodies[at] = World.Spawn(place.Interpolated(), body, ColliderOf(part, scale, ragdoll), new PhysicalBone3D { Character = character, Bone = part.Bone });
+            bodies[at].IsSaved = false;
             if (part.Parent < 0) continue;
             bodies[at].Add(part.Joint with { Connected = bodies[part.Parent].Id, ConnectedPosition = part.Joint.ConnectedPosition * scale });
         }

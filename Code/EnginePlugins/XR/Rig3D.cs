@@ -43,15 +43,15 @@ public struct XrController3D
 }
 
 /// <summary>Places the rig where the headset saw the head and the hands, and passes the origin's floor and recentring on
-/// to the headset. A game with no <see cref="XrOrigin3D"/> gets one on its camera once a headset is open, with a head
-/// under it that becomes the camera, and loses them when the headset closes. It runs paused too, for a paused game's
-/// camera still follows the head.</summary>
+/// to the headset. A game with no <see cref="XrCamera3D"/> gets a head once a headset is open, which becomes the camera,
+/// under its <see cref="XrOrigin3D"/> or one that is put on its camera, and loses what was made when the headset closes.
+/// It runs paused too, for a paused game's camera still follows the head.</summary>
 [RunIn(Phase.Input, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 public sealed class FollowXrRig3D : GameSystem
 {
     private XrTracking3D _tracking = null!;
-    /// <summary>The head of the rig made for a game without one, which goes when the headset does.</summary>
-    private Entity _madeHead;
+    /// <summary>The head made for a game without one, and what an origin was put on for it, which go when the headset does.</summary>
+    private Entity _madeHead, _madeOrigin;
     /// <summary>Whether a headset was open last frame.</summary>
     private bool _following;
 
@@ -87,12 +87,9 @@ public sealed class FollowXrRig3D : GameSystem
     /// has a camera of its own to show the screen; with none, the head stays the game's camera.</summary>
     private void LetGoOfTheRig()
     {
-        if (_madeHead.IsAlive)
-        {
-            _madeHead.Parent.Remove<XrOrigin3D>();
-            _madeHead.Despawn();
-        }
-        _madeHead = default;
+        if (_madeHead.IsAlive) _madeHead.Despawn();
+        if (_madeOrigin.IsAlive) _madeOrigin.Remove<XrOrigin3D>();
+        _madeHead = _madeOrigin = default;
         if (!HasOwnCamera()) return;
         foreach (var chunk in World.Entities.Query<XrCamera3D, Camera3D>())
             foreach (ref var lens in chunk.Column<Camera3D>(1))
@@ -113,11 +110,11 @@ public sealed class FollowXrRig3D : GameSystem
         return false;
     }
 
-    /// <summary>The first origin's floor and recentring, for the headset; a game without one gets one on its camera.</summary>
+    /// <summary>The first origin's floor and recentring, for the headset; a game without a head gets one.</summary>
     private void TakeTheOrigin()
     {
         var entities = World.Entities;
-        if (entities.Query<XrOrigin3D>().Count() == 0) MakeRig();
+        if (entities.Query<XrCamera3D>().Count() == 0) MakeTheHead();
         foreach (var chunk in entities.Query<XrOrigin3D>())
         {
             if (chunk.Length == 0) continue;
@@ -129,19 +126,41 @@ public sealed class FollowXrRig3D : GameSystem
         }
     }
 
-    /// <summary>A seated origin on the current camera's entity, and the head a child of it that sees as the camera did,
-    /// through a copy of its lens a priority above it, exposed, focused and blurred alike.</summary>
-    private void MakeRig()
+    /// <summary>A head under the world's origin, as a saved game has one that was made for it, or under a seated one on the current
+    /// camera's entity. It sees as the camera did, through a copy of its lens a priority above it, exposed, focused and blurred alike.</summary>
+    private void MakeTheHead()
     {
-        if (!World.TryGetModule<Scene3D>(out var scene) || !scene.TryFindCamera(out var camera, out var lens, out _) || camera.Has<XrCamera3D>()) return;
-        camera.Add(new XrOrigin3D { Floor = XrFloor.Seated });
+        if (!World.TryGetModule<Scene3D>(out var scene) || !scene.TryFindCamera(out var camera, out var lens, out _)) return;
+        var origin = Entity.None;
+        foreach (var chunk in World.Entities.Query<XrOrigin3D>())
+            foreach (var id in chunk.Entities)
+            {
+                var found = World.EntityOf(id);
+                // The game has one, and has switched it off.
+                if (HasHead(found)) return;
+                if (origin.IsNone) origin = found;
+            }
+        if (origin.IsNone)
+        {
+            camera.Add(new XrOrigin3D { Floor = XrFloor.Seated });
+            _madeOrigin = origin = camera;
+        }
         var head = World.Spawn(new Transform3D(), new XrCamera3D(), lens with { Current = true, Priority = (short)Math.Min(lens.Priority + 1, short.MaxValue) });
-        head.SetParent(camera);
+        head.IsSaved = false;
+        head.SetParent(origin);
         _madeHead = head;
         if (camera.TryGet<Exposure3D>(out var exposure)) head.Add(exposure.Value);
         if (camera.TryGet<DepthOfField3D>(out var focus)) head.Add(focus.Value);
         if (camera.TryGet<MotionBlur3D>(out var blur)) head.Add(blur.Value);
         if (camera.TryGet<Lens3D>(out var effects)) head.Add(effects.Value);
+    }
+
+    /// <summary>Whether a head hangs from an entity, however far down: also one that is off, or whose component is.</summary>
+    private bool HasHead(Entity above)
+    {
+        foreach (var child in above.Children)
+            if (child.Has<XrCamera3D>() || World.Entities.IsDisabled<XrCamera3D>(child.Id) || HasHead(child)) return true;
+        return false;
     }
 
     private void PlaceTheHead()
