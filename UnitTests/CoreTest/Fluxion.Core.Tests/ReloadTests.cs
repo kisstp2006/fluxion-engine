@@ -123,17 +123,21 @@ internal static partial class Program
     private static void ManyReadAgain()
     {
         const int Held = 4000, Others = 16000;
-        using var files = ProjectOf("many", [.. Enumerable.Range(0, Held).Select(each => ($"level{each}.level", "old"))]);
+        const double MostMilliseconds = 100;
+        using var files = ProjectOf("many");
+        // Several at once: whatever looks through new files on a computer takes most of the time.
+        void WriteAll(string text) => Parallel.For(0, Held, each => File.WriteAllText(Path.Combine(files.ProjectRoot, $"level{each}.level"), text));
+        WriteAll("old");
         using var resources = new ResourceManager(files);
         var loader = new HeldLoader();
         resources.AddLoader(loader);
         var held = Enumerable.Range(0, Held).Select(each => resources.Load<Counted>($"res://level{each}.level")).ToArray();
         string[] changed = [.. Enumerable.Range(0, Held).Select(each => $"res://level{each}.level"), .. Enumerable.Range(0, Others).Select(each => $"res://other{each}.level")];
         var quickest = TimeSpan.MaxValue;
-        // Three times, as another program may take the processor in one of them.
+        // Up to three times, as another program may take the processor in one of them.
         foreach (var text in (string[])["new", "newer", "newest"])
         {
-            for (var each = 0; each < Held; each++) files.WriteText($"res://level{each}.level", text);
+            WriteAll(text);
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var outcome = resources.Reload(changed);
             var asked = watch.Elapsed;
@@ -141,8 +145,9 @@ internal static partial class Program
             resources.FinishAll();
             Console.WriteLine($"{changed.Length} files that changed at once, {Held} of them held: asked for in {asked.TotalMilliseconds:F1} ms, read in {watch.Elapsed.TotalMilliseconds:F0} ms");
             Check(outcome.IsDone && outcome.Read.Count == Held && held.All(each => resources.Get(each)!.Text == text), "all that is held is read again, however many files changed");
+            if (quickest.TotalMilliseconds < MostMilliseconds) break;
         }
-        Check(quickest.TotalMilliseconds < 100, $"and looked for in one go: {quickest.TotalMilliseconds:F1} ms");
+        Check(quickest.TotalMilliseconds < MostMilliseconds, $"and looked for in one go: {quickest.TotalMilliseconds:F1} ms");
     }
 
     /// <summary>What another found out about files that came and were moved is taken without looking at all of them.</summary>
