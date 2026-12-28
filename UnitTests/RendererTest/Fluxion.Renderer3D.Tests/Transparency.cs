@@ -25,7 +25,7 @@ static class Transparency
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Sorted, MeshChanges, Moving, Weighted, Glass, Frosted, Scattering, Leaf];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Sorted, Layers, MeshChanges, Moving, Weighted, Glass, Frosted, Scattering, Leaf];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -111,6 +111,22 @@ static class Transparency
             check(Close(crossing, expected), $"{path}: two half see-through sheets blend from the farthest, {order}: {Said(expected)} ({Said(crossing)})");
             var redAlone = Around(picture, graphics.Width, stage.PixelOf(new Vector3(-1.2f, 0, 0)));
             check(Close(redAlone, Over(Red, WallColour)), $"{path}: a sheet alone over the wall, {order} ({Said(redAlone)})");
+        }
+    }
+
+    /// <summary>However many see-through surfaces cover one pixel, it is toned as the solid one behind them.</summary>
+    private static void Layers(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Most = 6;
+        const float Dense = 0.6f;
+        using var stage = Dark(graphics, files, path);
+        Quad(stage, "wall", Unlit(stage, "grey", WallColour), new Vector3(0, 0, -1), 20);
+        var sheet = Unlit(stage, "red", WallColour, Dense);
+        for (var count = 1; count <= Most; count++)
+        {
+            Quad(stage, "sheet", sheet, new Vector3(0, 0, count * 0.1f));
+            var seen = Around(Draw(stage), graphics.Width, stage.PixelOf(Vector3.Zero));
+            check(Close(seen, WallColour), $"{path}: {count} see-through sheets as grey as the wall behind them leave it as it is: {Said(WallColour)} ({Said(seen)})");
         }
     }
 

@@ -43,7 +43,7 @@ const float most_normal_spread = 0.18;
 // The smoothest the sheen's fibres are let be: their fit holds no further.
 const float least_sheen_roughness = 0.01;
 // The alpha a pixel of a surface whose light the subsurface pass spreads has, plus its profile's slot.
-const float subsurface_alpha = 16.0;
+const float subsurface_alpha = 64.0;
 
 // The light, exposed, that goes under the pixel's surface to come out further round it; whether the subsurface pass
 // spreads it on the screen, by the profile in subsurface_slot, or it is drawn where it went in; the colour it comes out

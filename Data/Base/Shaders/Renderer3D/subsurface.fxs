@@ -25,7 +25,7 @@ buffer uint tile_draws : 0;
 // The tiles worked on, each its column and its row times 65536.
 buffer uint tiles : 1;
 
-const float subsurface_alpha = 16.0;
+const float subsurface_alpha = 64.0;
 // The first quarter of the samples are drawn from the profile's near exponential, the rest from its far one, three
 // times as long, as much of the profile as each holds.
 const uint samples_a_near_one = 4u;

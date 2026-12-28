@@ -4,11 +4,12 @@
 // its own. Included by toon-block.fxs and taa.fxs.
 
 // The light alpha a toon pixel has past a physical one's (one plus how reactive it is), for temporal antialiasing,
-// line art and the tone pass.
-const float toon_alpha = 4.0;
+// line art and the tone pass. See-through surfaces over a pixel each add their opacity to its alpha: the mark is far above
+// what a dozen of them come to.
+const float toon_alpha = 32.0;
 
-// Whether a pixel of the frame's light is a toon surface's, from its alpha: past one plus reactive, below the
-// subsurface pass's marks.
+// Whether a pixel of the frame's light is a toon surface's, from its alpha: nearer the mark than a physical one's, below
+// the subsurface pass's marks.
 float toon_of_alpha(float alpha) {
-    return alpha > 2.5 && alpha < 8.0 ? 1.0 : 0.0;
+    return alpha > toon_alpha * 0.5 && alpha < toon_alpha * 1.5 ? 1.0 : 0.0;
 }
