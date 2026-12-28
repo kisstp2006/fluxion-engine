@@ -75,9 +75,17 @@ internal static class SceneSyntax
     public static SceneItems? ItemsAt(ReadOnlySpan<byte> text, int start)
     {
         if (text[start] is not ((byte)'{' or (byte)'[')) return null;
-        var isList = text[start] == '[';
         var json = new Utf8JsonReader(text[start..], Reading);
         json.Read();
+        return ItemsOf(ref json, start);
+    }
+
+    /// <summary>The same for the object or list that a reader has come to, which goes on to where that ends.</summary>
+    /// <param name="start">Where the text of the reader begins.</param>
+    public static SceneItems ItemsOf(ref Utf8JsonReader json, int start)
+    {
+        var isList = json.TokenType == JsonTokenType.StartArray;
+        var open = start + (int)json.TokenStartIndex + 1;
         var items = new List<SceneItem>(UsualItems);
         while (json.Read() && json.TokenType is not (JsonTokenType.EndObject or JsonTokenType.EndArray))
         {
@@ -91,7 +99,7 @@ internal static class SceneSyntax
             var (valueStart, valueEnd) = SkipValue(ref json);
             items.Add(new(name, itemStart, keyEnd, start + valueStart, start + valueEnd));
         }
-        return new(isList, start + 1, start + (int)json.TokenStartIndex, items);
+        return new(isList, open, start + (int)json.TokenStartIndex, items);
     }
 
     /// <summary>One of what <see cref="ItemsAt"/> would give, by its name, without the others: of ten thousand picked things each is asked for many.</summary>
@@ -166,7 +174,7 @@ internal static class SceneSyntax
     public static bool Same(ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second)
     {
         if (first.Span.SequenceEqual(second.Span)) return true;
-        if (IsPlainNumber(first.Span) && IsPlainNumber(second.Span)) return WithoutEnd(first.Span).SequenceEqual(WithoutEnd(second.Span));
+        if (IsPlainNumber(first.Span) && IsPlainNumber(second.Span)) return IsSameNumber(first.Span, second.Span);
         using var one = JsonDocument.Parse(first, ReadingValues);
         using var other = JsonDocument.Parse(second, ReadingValues);
         try
@@ -180,7 +188,22 @@ internal static class SceneSyntax
     }
 
     /// <summary>Whether a number has no exponent and is no nought below nought: such two are the same when their digits are, without what adds nothing.</summary>
-    private static bool IsPlainNumber(ReadOnlySpan<byte> value) => value.IndexOfAnyExcept("-0123456789."u8) < 0 && value.IndexOfAnyExcept("-0."u8) >= 0;
+    public static bool IsPlainNumber(ReadOnlySpan<byte> value) => value.IndexOfAnyExcept("-0123456789."u8) < 0 && value.IndexOfAnyExcept("-0."u8) >= 0;
+    public static bool IsPlainNumber(ReadOnlySpan<char> value) => value.IndexOfAnyExcept("-0123456789.") < 0 && value.IndexOfAnyExcept("-0.") >= 0;
+
+    /// <summary>Whether so many bytes are a number of JSON.</summary>
+    public static bool IsNumber(ReadOnlySpan<byte> value)
+    {
+        try
+        {
+            var json = new Utf8JsonReader(value);
+            return json.Read() && json.TokenType == JsonTokenType.Number && json.BytesConsumed == value.Length;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>Whether two plain numbers are one.</summary>
+    public static bool IsSameNumber(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second) => WithoutEnd(first).SequenceEqual(WithoutEnd(second));
 
     private static ReadOnlySpan<byte> WithoutEnd(ReadOnlySpan<byte> number) => number.Contains((byte)'.') ? number.TrimEnd((byte)'0').TrimEnd((byte)'.') : number;
 

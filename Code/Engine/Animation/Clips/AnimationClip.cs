@@ -4,6 +4,24 @@ namespace Fluxion.Animation.Clips;
 /// <summary>Whether a clip ends at its end, goes round again, or goes back and forth.</summary>
 public enum LoopMode : byte { None, Repeat, PingPong }
 
+/// <summary>Where play is in something that goes round.</summary>
+public static class LoopModes
+{
+    /// <summary>How far into a round play is that is <paramref name="seconds"/> from its start, through as many rounds as those are: back and forth, a round is twice the
+    /// <paramref name="length"/>. Held at its ends for what plays once.</summary>
+    public static float InRound(this LoopMode loop, float seconds, float length)
+    {
+        if (!(length > 0)) return 0;
+        if (loop == LoopMode.None) return Math.Clamp(seconds, 0, length);
+        var round = loop == LoopMode.PingPong ? length * 2 : length;
+        var left = seconds % round;
+        return left < 0 ? left + round : left;
+    }
+
+    /// <summary>The time shown so far into a round: on its way back in the second half of one back and forth.</summary>
+    public static float TimeShown(this LoopMode loop, float inRound, float length) => loop == LoopMode.PingPong && inRound > length ? length * 2 - inRound : inRound;
+}
+
 /// <summary>A key of a clip that sends a message as play passes its time: a footstep, the frame a swing hits. Its name
 /// and text are kept by their numbers in <see cref="AnimationNames"/>.</summary>
 public readonly record struct ClipEvent(float Time, int Name, float Number = 0, int Text = 0)
@@ -31,6 +49,9 @@ public sealed class AnimationClip(string name)
     public List<AnimationTrack> Tracks { get; } = [];
     /// <summary>In the order of their times.</summary>
     public List<ClipEvent> Events { get; } = [];
+
+    /// <summary>Where in the clip its play is <paramref name="seconds"/> after its start, as often as it has gone round by then: what a player shows that has played it for so long.</summary>
+    public float TimeAt(float seconds) => Loop.TimeShown(Loop.InRound(seconds, Length), Length);
 
     /// <summary>Each event play passes going from <paramref name="from"/> to <paramref name="to"/> seconds of it, told
     /// to <paramref name="sink"/> in the order they are passed: both counted on from its start through every time it

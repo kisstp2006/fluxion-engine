@@ -24,6 +24,8 @@ internal readonly struct SceneRewriter(string newLine, bool isOfEntity = true)
 
     private readonly byte[] _newLine = Encoding.UTF8.GetBytes(newLine);
 
+    public ReadOnlySpan<byte> NewLine => _newLine;
+
     /// <summary>The bytes of one JSON value, without what may stand around it.</summary>
     public static byte[] ValueOf(string json)
     {

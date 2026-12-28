@@ -20,12 +20,12 @@ public readonly record struct JsonTextCut(int Place, ReadOnlyMemory<byte> Before
 /// </code>
 /// A path is keys and places in lists, <c>materials/2/name</c>; a slash in a key is <c>~1</c> and a tilde <c>~0</c>, which
 /// <see cref="PathOf"/> writes.</summary>
-public sealed class JsonText
+public sealed partial class JsonText
 {
     private readonly byte[] _text;
     /// <summary>Where its value starts, behind a mark and comments.</summary>
     private readonly int _start;
-    private readonly SceneItems? _items;
+    private SceneItems? _items;
     private readonly SceneRewriter _rewriter;
 
     private JsonText(byte[] text, string name)
@@ -38,7 +38,7 @@ public sealed class JsonText
             var json = new Utf8JsonReader(text.AsSpan(start), SceneSyntax.Reading);
             json.Read();
             _start = start + (int)json.TokenStartIndex;
-            json.Skip();
+            if (json.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray) _items = SceneSyntax.ItemsOf(ref json, start);
             // Throws when anything but a comment follows.
             json.Read();
         }
@@ -46,9 +46,14 @@ public sealed class JsonText
         {
             throw SceneTextException.Of(name, text, start, wrong);
         }
-        _items = SceneSyntax.ItemsAt(text, _start);
         _rewriter = new(SceneSyntax.NewLineOf(text), isOfEntity: false);
     }
+
+    /// <summary>What was made of a sound text by putting its values and other sound ones in order: it is not gone over once more.</summary>
+    private JsonText(byte[] text, JsonText of) => (_text, Name, _start, _rewriter) = (text, of.Name, of._start, of._rewriter);
+
+    /// <summary>What it holds; null for a single value.</summary>
+    private SceneItems? Items => _items ??= SceneSyntax.ItemsAt(_text, _start);
 
     /// <summary>The path it was read from, or the name it was given.</summary>
     public string Name { get; }
@@ -56,7 +61,7 @@ public sealed class JsonText
     public ReadOnlyMemory<byte> Bytes => _text;
 
     /// <summary>The keys of its object, in the file's order; a list's places.</summary>
-    public IReadOnlyList<string> Keys => _items is null ? [] : [.. _items.All.Select(item => item.Name).Distinct()];
+    public IReadOnlyList<string> Keys => Items is null ? [] : [.. Items.All.Select(item => item.Name).Distinct()];
 
     /// <exception cref="SceneTextException">It is no JSON.</exception>
     public static JsonText Read(byte[] text, string name) => new(text, name);
@@ -78,9 +83,9 @@ public sealed class JsonText
     {
         if (json is null) return Of(SceneRewriter.Remove(_text, _start, path));
         var value = SceneRewriter.ValueOf(json);
-        if (_items is null) throw new ArgumentException($"{Name} is a single value, with nothing inside");
+        if (Items is null) throw new ArgumentException($"{Name} is a single value, with nothing inside");
         var text = _rewriter.Set(_text, _start, path, value);
-        return Of(_items.All.Count == 0 ? OnALineOfItsOwn(text) : text);
+        return Of(Items.All.Count == 0 ? OnALineOfItsOwn(text) : text);
     }
 
     /// <summary>The text with an item of a list at another place in it, the comments about it with it.</summary>

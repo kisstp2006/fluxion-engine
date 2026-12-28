@@ -423,6 +423,7 @@ internal static partial class Program
         PluginsOffKeepTheirComponents();
         EntitiesNotSaved();
         Prefabs();
+        NamesInFiles();
         WorkGoesInTurns();
         ConsoleDoesNotHoldTheGame();
         PartsOfFrames();
