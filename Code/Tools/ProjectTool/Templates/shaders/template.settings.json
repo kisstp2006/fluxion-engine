@@ -1,0 +1,22 @@
+{
+  "display": { "width": 1280, "height": 720, "min_width": 960, "min_height": 540, "stretch_mode": "canvas", "stretch_aspect": "expand" },
+  "input": {
+    "actions": [
+      { "name": "left", "bindings": [{ "type": "key", "key": "left" }, { "type": "key", "key": "a" }, { "type": "pad_button", "button": "dpad_left" }] },
+      { "name": "right", "bindings": [{ "type": "key", "key": "right" }, { "type": "key", "key": "d" }, { "type": "pad_button", "button": "dpad_right" }] },
+      { "name": "up", "bindings": [{ "type": "key", "key": "up" }, { "type": "key", "key": "w" }, { "type": "pad_button", "button": "dpad_up" }] },
+      { "name": "down", "bindings": [{ "type": "key", "key": "down" }, { "type": "key", "key": "s" }, { "type": "pad_button", "button": "dpad_down" }] },
+      { "name": "look_left", "deadzone": 0.15, "bindings": [{ "type": "pad_axis", "axis": "right_x", "direction": "negative" }] },
+      { "name": "look_right", "deadzone": 0.15, "bindings": [{ "type": "pad_axis", "axis": "right_x" }] },
+      { "name": "look_up", "deadzone": 0.15, "bindings": [{ "type": "pad_axis", "axis": "right_y", "direction": "negative" }] },
+      { "name": "look_down", "deadzone": 0.15, "bindings": [{ "type": "pad_axis", "axis": "right_y" }] },
+      { "name": "nearer", "deadzone": 0.1, "bindings": [{ "type": "pad_axis", "axis": "right_trigger" }] },
+      { "name": "farther", "deadzone": 0.1, "bindings": [{ "type": "pad_axis", "axis": "left_trigger" }] },
+      { "name": "less", "bindings": [{ "type": "key", "key": "q" }, { "type": "pad_button", "button": "left_bumper" }] },
+      { "name": "more", "bindings": [{ "type": "key", "key": "e" }, { "type": "pad_button", "button": "right_bumper" }] },
+      { "name": "graph", "bindings": [{ "type": "key", "key": "g" }, { "type": "pad_button", "button": "x" }] },
+      { "name": "overview", "bindings": [{ "type": "key", "key": "space" }, { "type": "pad_button", "button": "y" }] },
+      { "name": "quit", "bindings": [{ "type": "key", "key": "escape" }, { "type": "pad_button", "button": "start" }] }
+    ]
+  }
+}

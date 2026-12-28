@@ -1,0 +1,20 @@
+{
+  "display": { "width": 1280, "height": 720, "min_width": 640, "min_height": 360, "stretch_mode": "canvas", "stretch_aspect": "expand" },
+  "input": {
+    "actions": [
+      { "name": "forward", "bindings": [{ "type": "key", "key": "w" }, { "type": "key", "key": "up" }, { "type": "pad_axis", "axis": "left_y", "direction": "negative" }], "deadzone": 0.2 },
+      { "name": "back", "bindings": [{ "type": "key", "key": "s" }, { "type": "key", "key": "down" }, { "type": "pad_axis", "axis": "left_y" }], "deadzone": 0.2 },
+      { "name": "left", "bindings": [{ "type": "key", "key": "a" }, { "type": "key", "key": "left" }, { "type": "pad_axis", "axis": "left_x", "direction": "negative" }], "deadzone": 0.2 },
+      { "name": "right", "bindings": [{ "type": "key", "key": "d" }, { "type": "key", "key": "right" }, { "type": "pad_axis", "axis": "left_x" }], "deadzone": 0.2 },
+      { "name": "jump", "bindings": [{ "type": "key", "key": "space" }, { "type": "pad_button", "button": "a" }] },
+      { "name": "look_up", "bindings": [{ "type": "pad_axis", "axis": "right_y", "direction": "negative" }], "deadzone": 0.15 },
+      { "name": "look_down", "bindings": [{ "type": "pad_axis", "axis": "right_y" }], "deadzone": 0.15 },
+      { "name": "look_left", "bindings": [{ "type": "pad_axis", "axis": "right_x", "direction": "negative" }], "deadzone": 0.15 },
+      { "name": "look_right", "bindings": [{ "type": "pad_axis", "axis": "right_x" }], "deadzone": 0.15 },
+      { "name": "nearer", "bindings": [{ "type": "pad_button", "button": "dpad_up" }] },
+      { "name": "farther", "bindings": [{ "type": "pad_button", "button": "dpad_down" }] },
+      { "name": "restart", "bindings": [{ "type": "key", "key": "r" }, { "type": "pad_button", "button": "back" }] },
+      { "name": "quit", "bindings": [{ "type": "key", "key": "escape" }, { "type": "pad_button", "button": "start" }] }
+    ]
+  }
+}

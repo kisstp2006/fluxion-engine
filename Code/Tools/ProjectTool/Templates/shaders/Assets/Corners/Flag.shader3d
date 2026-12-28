@@ -1,0 +1,41 @@
+// A cloth in the wind. What is asked at each corner of the mesh is how far it is from the pole: there it cannot move, and the farther out
+// the wider it swings. Waves run along it, for the later a corner is on its swing the farther out it is.
+uniform Look {
+    // How far its free end swings.
+    [[range(0, 0.3), name("Swing"), unit("m")]] float swing = 0.1;
+    [[range(0, 12), name("Speed")]] float speed = 6.0;
+    [[range(0, 4), name("Waves along it")]] float waves = 1.5;
+    // How far its free end hangs down.
+    [[range(0, 0.3), name("Hanging"), unit("m")]] float hanging = 0.09;
+}
+[[name("Picture")]] texture2d picture;
+
+const float width = 0.9;
+
+// How far out of its plane the cloth is at a place, across and down it from nought to one.
+float swung(vec2 place) {
+    float turn = place.x * waves * 6.2831853 - TIME * speed;
+    return (sin(turn) + 0.35 * sin(turn * 1.7 + place.y * 3.0)) * swing * place.x;
+}
+
+// With the sliders at their ends no corner goes farther than this from where the mesh has it.
+[[reach(0.6)]] vertex {
+    float near = 0.01;
+    float here = swung(UV);
+    // How much farther it is swung a little beside, and a little below: that is how the cloth leans there.
+    float across = (swung(UV + vec2(near, 0.0)) - here) / (near * width);
+    float down = (swung(UV + vec2(0.0, near)) - here) / (near * 0.6);
+
+    VERTEX.z = here;
+    VERTEX.y -= hanging * UV.x * UV.x;
+    // Cloth does not grow longer, so the more it swings the less far it reaches.
+    VERTEX.x -= swing * UV.x * UV.x * 0.8;
+    NORMAL = normalize(vec3(-across, down, 1.0));
+}
+
+fragment {
+    ALBEDO = sample(picture, UV).rgb;
+    // A seam goes round it.
+    vec2 to_side = min(UV, vec2(1.0) - UV) * vec2(1.5, 1.0);
+    ALBEDO *= 1.0 - 0.3 * smoothstep(0.004, 0.002, abs(min(to_side.x, to_side.y) - 0.022) - 0.001);
+}

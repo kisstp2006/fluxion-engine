@@ -1,0 +1,22 @@
+// A drawing in ink and thin colours, out of the finished picture. What is asked is how bright a pixel is: it gets the nearest of a few
+// tones, as if put down with one brush, and what is all but black, as the lines of the pass before this one, is ink.
+uniform Look {
+    [[range(2, 12, 1), name("Tones")]] float tones = 5.0;
+    // How much is left of the colours.
+    [[range(0, 1), name("Colour")]] float colour = 0.55;
+    [[range(0, 0.5), name("Darker than this is ink")]] float ink_below = 0.09;
+    [[colour, name("Ink")]] vec3 ink = vec3(0.02, 0.03, 0.09);
+    [[colour, name("Paper")]] vec3 paper = vec3(0.97, 0.92, 0.82);
+}
+
+fragment {
+    vec3 seen = sample(SCREEN_TEXTURE, SCREEN_UV).rgb;
+    // The root of it, for the eye sees as many steps in the dark as in the light.
+    float bright = sqrt(dot(seen, vec3(0.3, 0.6, 0.1)));
+    float tone = floor(bright * tones + 0.5) / tones;
+
+    vec3 washed = mix(vec3(tone), seen * (tone / max(bright, 0.05)) * 1.5, colour);
+    // The darkest wash is not black: paper shows through it.
+    vec3 painted = paper * mix(0.24, 1.0, saturate(washed));
+    target = vec4(mix(ink, painted, smoothstep(ink_below * 0.4, ink_below, bright)), 1.0);
+}

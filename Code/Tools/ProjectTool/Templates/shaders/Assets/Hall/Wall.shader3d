@@ -1,0 +1,22 @@
+// The hall's walls: panels side by side, and light that goes up them from the floor. No lamp does that. What is asked is how high a point
+// is, and the higher it is the less light it has.
+uniform Look {
+    [[range(0.2, 4), name("Width of a panel"), unit("m")]] float panel = 1.5;
+    [[range(0, 0.1), name("Width of a joint"), unit("m")]] float joint_width = 0.03;
+    [[colour, name("Light from below")]] vec3 wash = vec3(0.02, 0.36, 0.5);
+    [[range(0, 200), name("Its brightness"), unit("cd/m²")]] float wash_light = 11.0;
+    [[range(0.1, 10), name("How far up it goes"), unit("m")]] float wash_height = 1.9;
+}
+
+fragment {
+    // How far along the wall a point is, whichever way the wall faces.
+    float along = abs(WORLD_NORMAL.x) > 0.5 ? WORLD_POSITION.z : WORLD_POSITION.x;
+    float number = floor(along / panel);
+    float from_joint = min(fract(along / panel), 1.0 - fract(along / panel)) * panel;
+    float joint = 1.0 - smoothstep(joint_width * 0.4, joint_width * 0.6, from_joint);
+
+    // No panel is quite as dark as the next.
+    float shade = 0.8 + 0.4 * fract(sin(number * 12.9898) * 43758.5453);
+    ALBEDO *= mix(shade, 0.15, joint);
+    EMISSION += wash * wash_light * shade * exp(-WORLD_POSITION.y / wash_height) * (1.0 - joint * 0.85);
+}

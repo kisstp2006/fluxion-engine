@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
-using Cards;
 using Fluxion.Core.Input;
 using Fluxion.Platform;
 using Fluxion.Plugins.UI;
@@ -10,8 +9,6 @@ namespace Fluxion.Samples.Tests;
 /// <summary>A game without a window that is told what a player does.</summary>
 internal sealed class PlayedGame(GameApplicationOptions options) : GameApplication(options)
 {
-    private const int Across = 4, MostSteps = 12;
-
     /// <summary>The main scene is opened by the first frame, and its things are laid out by the second.</summary>
     public void Start()
     {
@@ -30,9 +27,14 @@ internal sealed class PlayedGame(GameApplicationOptions options) : GameApplicati
         for (var frame = 0; frame < count; frame++) RunFrame();
     }
 
+    private Vector2 _pointer;
+
+    /// <summary>Moves the mouse there as a hand does: how far it went is told too, so that what is pulled along comes along.</summary>
     public void Point(Vector2 at)
     {
-        HandleEvent(new Event { Kind = EventKind.Cursor, Cursor = new CursorData { X = at.X, Y = at.Y } });
+        var way = at - _pointer;
+        Send(new Event { Kind = EventKind.Cursor, Cursor = new CursorData { X = at.X, Y = at.Y, Dx = way.X, Dy = way.Y } });
+        _pointer = at;
         RunFrame();
     }
 
@@ -48,13 +50,49 @@ internal sealed class PlayedGame(GameApplicationOptions options) : GameApplicati
         }
     }
 
+    /// <summary>Turns the wheel by so many notches, away from the hand where they are more than nought.</summary>
+    public void Wheel(float notches)
+    {
+        Send(new Event { Kind = EventKind.Scroll, Scroll = new ScrollData { Y = notches } });
+        RunFrame();
+    }
+
+    /// <summary>Presses the left mouse button where the pointer is, or lets go of it.</summary>
+    public void Button(KeyAction action)
+    {
+        var at = Input.Mouse.Position;
+        Send(new Event { Kind = EventKind.MouseButton, Button = new ButtonData { X = at.X, Y = at.Y, Button = MouseButton.Left, Action = action } });
+        RunFrame();
+    }
+
     public void Press(Key key)
     {
-        foreach (var action in (KeyAction[])[KeyAction.Press, KeyAction.Release])
-        {
-            HandleEvent(new Event { Kind = EventKind.Key, Key = new KeyData { Key = key, Action = action } });
-            RunFrame();
-        }
+        Down(key);
+        RunFrame();
+        Up(key);
+        RunFrame();
+    }
+
+    /// <summary>Holds keys down for so many frames.</summary>
+    public void Hold(int frames, params ReadOnlySpan<Key> keys)
+    {
+        foreach (var key in keys) Down(key);
+        Frames(frames);
+        foreach (var key in keys) Up(key);
+        RunFrame();
+    }
+
+    public void Down(Key key) => Say(key, KeyAction.Press);
+    public void Up(Key key) => Say(key, KeyAction.Release);
+
+    private void Say(Key key, KeyAction action) => HandleEvent(new Event { Kind = EventKind.Key, Key = new KeyData { Key = key, Action = action } });
+
+    /// <summary>Runs frames until something holds, and says so when it does not within the time.</summary>
+    public void Until(Func<bool> holds, string what, int mostFrames = 1200)
+    {
+        var frame = 0;
+        while (!holds() && frame++ < mostFrames) RunFrame();
+        Check.True(holds(), what);
     }
 
     /// <summary>What does the same on a gamepad as a key does.</summary>
@@ -75,26 +113,6 @@ internal sealed class PlayedGame(GameApplicationOptions options) : GameApplicati
             Input.Gamepads.ReadHeadset(held);
             RunFrame();
         }
-    }
-
-    /// <summary>Goes by the arrows to a card, as they lie in rows.</summary>
-    public void GoTo(IReadOnlyList<Card> cards, Card wanted, Action<Key> press)
-    {
-        var to = IndexOf(cards, card => card == wanted);
-        for (var step = 0; step < MostSteps; step++)
-        {
-            var now = IndexOf(cards, card => card.Entity.UiHasFocus());
-            if (now == to) return;
-            press(now < 0 ? Key.Right : now / Across < to / Across ? Key.Down : now / Across > to / Across ? Key.Up : now < to ? Key.Right : Key.Left);
-        }
-        throw new InvalidOperationException($"{wanted.Entity.Name} was not come to");
-    }
-
-    private static int IndexOf(IReadOnlyList<Card> cards, Func<Card, bool> fits)
-    {
-        for (var at = 0; at < cards.Count; at++)
-            if (fits(cards[at])) return at;
-        return -1;
     }
 
     public void Picture(string? folder, string name)

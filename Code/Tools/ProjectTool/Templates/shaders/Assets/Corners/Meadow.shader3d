@@ -1,0 +1,42 @@
+// A meadow that the wind goes over, and something heavy. What is asked is how far up its blade a corner is: the foot stays, the tip goes
+// where the wind goes. Where the heavy thing is, a script tells; the blades near it lie down away from it.
+uniform Look {
+    [[range(0, 0.2), name("Wind"), unit("m")]] float wind = 0.06;
+    [[range(0, 2), name("Speed")]] float speed = 0.22;
+    // Where it presses, in the world. The script TellsPlace on the ball says it anew in every frame.
+    [[name("Pressed at"), unit("m")]] vec3 pressed_at = vec3(0.0, -10.0, 0.0);
+    [[range(0, 1), name("As wide"), unit("m")]] float pressed_width = 0.24;
+    [[colour, name("At the ground")]] vec3 low = vec3(0.03, 0.12, 0.02);
+    [[colour, name("At the tips")]] vec3 tips = vec3(0.36, 0.62, 0.09);
+    [[colour, name("Dry tips")]] vec3 dry = vec3(0.72, 0.58, 0.18);
+}
+[[name("Noise"), numbers]] texture2d noise;
+
+// With the wind at its strongest no tip goes farther than this from where the mesh has it.
+[[reach(0.55)]] vertex {
+    float up = 1.0 - UV.y;
+    // Gusts are the clouds of the noise, going over the meadow; every blade shivers besides, each in its own time.
+    float gust = sample_level(noise, WORLD_POSITION.xz * 0.35 - vec2(TIME * speed, TIME * speed * 0.3), 2.0).r;
+    float shiver = sin(TIME * 7.0 + UV.x * 40.0) * 0.12;
+    vec2 blown = vec2(1.0, 0.35) * ((gust - 0.35) * 3.0 + shiver) * wind;
+
+    vec2 away = WORLD_POSITION.xz - pressed_at.xz;
+    float far = length(away);
+    float pressed = 1.0 - smoothstep(pressed_width * 0.45, pressed_width, far);
+    vec2 aside = away / max(far, 0.001) * pressed * 0.11;
+
+    float bend = up * up;
+    VERTEX.xz += (blown * (1.0 - pressed) + aside) * bend;
+    // What is bent aside is not as high.
+    VERTEX.y *= 1.0 - pressed * 0.82;
+    // Lit as the ground is: soft, and the same on both sides of a blade.
+    NORMAL = normalize(vec3(blown.x * 2.0, 1.0, blown.y * 2.0) + NORMAL * 0.35);
+}
+
+fragment {
+    float up = 1.0 - UV.y;
+    vec3 tip = mix(tips, dry, smoothstep(0.55, 1.0, UV.x) * 0.85);
+    ALBEDO = mix(low, tip, up * up) * (0.8 + UV.x * 0.4);
+    AO = mix(0.45, 1.0, up);
+    ROUGHNESS = 0.6;
+}

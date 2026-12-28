@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Buffers.Binary;
-using System.Numerics;
-using System.Text;
-
 namespace Fluxion.SampleMaker;
 
 /// <summary>What the materials of the gallery are shown on: a ball a metre across with a groove round it, so that a
@@ -17,9 +13,7 @@ internal static class GalleryForm
     /// <summary>How often a picture goes round the ball: whole, so that it has no seam. One is then about a metre.</summary>
     private const float PicturesAround = 3;
 
-    private sealed record Part(string Name, List<Vector3> Places, List<Vector3> Normals, List<Vector2> Pictures, List<ushort> Corners);
-
-    public static byte[] Make() => Write([Turned("Form", Ball()), Turned("Foot", Foot())]);
+    public static byte[] Make() => ModelFile.Write("Form", [Turned("Form", Ball()), Turned("Foot", Foot())]);
 
     /// <summary>The ball's outline from its neck to its north pole: how far from the axis, and how high.</summary>
     private static List<Vector2> Ball()
@@ -66,9 +60,9 @@ internal static class GalleryForm
     }
 
     /// <summary>An outline turned round the y axis.</summary>
-    private static Part Turned(string name, List<Vector2> outline)
+    private static ModelPart Turned(string name, List<Vector2> outline)
     {
-        var part = new Part(name, [], [], [], []);
+        var part = new ModelPart(name);
         var along = 0f;
         for (var at = 0; at < outline.Count; at++)
         {
@@ -88,55 +82,10 @@ internal static class GalleryForm
             {
                 var here = at * (Around + 1) + step;
                 var above = here + Around + 1;
-                if (outline[at].X > 0) part.Corners.AddRange([(ushort)here, (ushort)(here + 1), (ushort)(above + 1)]);
-                if (outline[at + 1].X > 1e-5f) part.Corners.AddRange([(ushort)here, (ushort)(above + 1), (ushort)above]);
+                if (outline[at].X > 0) part.Corners.AddRange([here, here + 1, above + 1]);
+                if (outline[at + 1].X > 1e-5f) part.Corners.AddRange([here, above + 1, above]);
             }
         }
         return part;
     }
-
-    private static byte[] Write(Part[] parts)
-    {
-        const int floats = 5126, shorts = 5123, corners = 34962, indices = 34963;
-        var data = new MemoryStream();
-        var (views, accessors, primitives, materials) = (new List<string>(), new List<string>(), new List<string>(), new List<string>());
-        int Add(byte[] bytes, int target, int kind, int count, string type, string more = "")
-        {
-            views.Add($$"""{"buffer":0,"byteOffset":{{data.Length}},"byteLength":{{bytes.Length}},"target":{{target}}}""");
-            data.Write(bytes);
-            while (data.Length % 4 != 0) data.WriteByte(0);
-            accessors.Add($$"""{"bufferView":{{views.Count - 1}},"componentType":{{kind}},"count":{{count}},"type":"{{type}}"{{more}}}""");
-            return accessors.Count - 1;
-        }
-        foreach (var part in parts)
-        {
-            var (least, most) = (part.Places.Aggregate(Vector3.Min), part.Places.Aggregate(Vector3.Max));
-            var place = Add(Bytes(part.Places.SelectMany(p => new[] { p.X, p.Y, p.Z })), corners, floats, part.Places.Count, "VEC3",
-                FormattableString.Invariant($",\"min\":[{least.X},{least.Y},{least.Z}],\"max\":[{most.X},{most.Y},{most.Z}]"));
-            var normal = Add(Bytes(part.Normals.SelectMany(n => new[] { n.X, n.Y, n.Z })), corners, floats, part.Normals.Count, "VEC3");
-            var picture = Add(Bytes(part.Pictures.SelectMany(p => new[] { p.X, p.Y })), corners, floats, part.Pictures.Count, "VEC2");
-            var words = new byte[part.Corners.Count * 2];
-            for (var at = 0; at < part.Corners.Count; at++) BinaryPrimitives.WriteUInt16LittleEndian(words.AsSpan(at * 2), part.Corners[at]);
-            var index = Add(words, indices, shorts, part.Corners.Count, "SCALAR");
-            materials.Add($$"""{"name":"{{part.Name}}","pbrMetallicRoughness":{"baseColorFactor":[0.6,0.6,0.6,1],"metallicFactor":0,"roughnessFactor":0.5} }""");
-            primitives.Add($$"""{"attributes":{"POSITION":{{place}},"NORMAL":{{normal}},"TEXCOORD_0":{{picture}}},"indices":{{index}},"material":{{materials.Count - 1}}}""");
-        }
-        var json = $$"""{"asset":{"version":"2.0","generator":"Fluxion's sample maker"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Form","mesh":0}],"meshes":[{"name":"Form","primitives":[{{string.Join(',', primitives)}}]}],"materials":[{{string.Join(',', materials)}}],"accessors":[{{string.Join(',', accessors)}}],"bufferViews":[{{string.Join(',', views)}}],"buffers":[{"byteLength":{{data.Length}}}]}""";
-        var text = Encoding.UTF8.GetBytes(json.PadRight((json.Length + 3) / 4 * 4));
-        var file = new MemoryStream();
-        using var writer = new BinaryWriter(file);
-        const uint magic = 0x46546C67, version = 2, textChunk = 0x4E4F534A, dataChunk = 0x004E4942;
-        writer.Write(magic);
-        writer.Write(version);
-        writer.Write((uint)(12 + 8 + text.Length + 8 + data.Length));
-        writer.Write((uint)text.Length);
-        writer.Write(textChunk);
-        writer.Write(text);
-        writer.Write((uint)data.Length);
-        writer.Write(dataChunk);
-        writer.Write(data.ToArray());
-        return file.ToArray();
-    }
-
-    private static byte[] Bytes(IEnumerable<float> numbers) => [.. numbers.SelectMany(BitConverter.GetBytes)];
 }

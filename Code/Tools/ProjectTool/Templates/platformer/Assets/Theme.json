@@ -1,0 +1,25 @@
+{
+  "fluxion_theme": 1,
+  "types": {
+    "Plate": { "base_type": "Panel", "background": "#3B2340CC", "border": 0, "corners": 22, "padding": 11 },
+    "Card": { "base_type": "Panel", "background": "#FFF1D6", "border": 5, "border_color": "#43263F", "corners": 26, "padding": 32 },
+    "Heading": { "font_size": 40, "font_color": "#43263F" },
+    "Number": { "font_size": 26, "font_color": "#FFF1D6" },
+    "Result": { "font_size": 25, "font_color": "#43263F" },
+    "Body": { "font_size": 20, "font_color": "#7C4F5E" },
+    "Button": {
+      "background": "#2F9E8E",
+      "border": 4,
+      "border_color": "#43263F",
+      "corners": 16,
+      "font_size": 23,
+      "font_color": "#FFF9E8",
+      "styles": {
+        "hover": { "background": "#3DB9A6" },
+        "pressed": { "background": "#24796F" },
+        "focus": { "border": 4, "border_color": "#F28A4B" }
+      }
+    },
+    "Primary": { "base_type": "Button" }
+  }
+}

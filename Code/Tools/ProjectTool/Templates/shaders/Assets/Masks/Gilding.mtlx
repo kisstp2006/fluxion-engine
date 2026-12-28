@@ -1,0 +1,83 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="gold" type="float" value="0.5" uiname="Gold" uisoftmin="0" uisoftmax="1" doc="How much of it is gold: nought none, one all."/>
+    <input name="patches" type="float" value="1" uiname="Patches" uisoftmin="0.5" uisoftmax="8"/>
+    <input name="edge_width" type="float" value="0.035" uiname="Width of the edge" uisoftmin="0" uisoftmax="0.1" doc="Dark, where the leaf ends."/>
+    <input name="gold_colour" type="color3" value="1, 0.71, 0.29" uiname="Colour of the gold"/>
+    <input name="glaze" type="color3" value="0.012, 0.045, 0.26" uiname="Glaze"/>
+    <texcoord name="on_it" type="vector2"/>
+    <multiply name="place" type="vector2">
+      <input name="in1" type="vector2" nodename="on_it"/>
+      <input name="in2" type="float" interfacename="patches"/>
+    </multiply>
+    <multiply name="coarse" type="vector2">
+      <input name="in1" type="vector2" nodename="place"/>
+      <input name="in2" type="float" value="0.5"/>
+    </multiply>
+    <multiply name="fine" type="vector2">
+      <input name="in1" type="vector2" nodename="place"/>
+      <input name="in2" type="float" value="2"/>
+    </multiply>
+    <image name="large" type="float">
+      <input name="file" type="filename" value="../Shared/Noise.png"/>
+      <input name="texcoord" type="vector2" nodename="coarse"/>
+    </image>
+    <image name="small" type="float">
+      <input name="file" type="filename" value="../Shared/Noise.png"/>
+      <input name="texcoord" type="vector2" nodename="fine"/>
+    </image>
+    <mix name="height" type="float" doc="The noise is laid on it like a map of heights.">
+      <input name="bg" type="float" nodename="large"/>
+      <input name="fg" type="float" nodename="small"/>
+      <input name="mix" type="float" value="0.25"/>
+    </mix>
+    <mix name="level" type="float">
+      <input name="bg" type="float" value="0.12"/>
+      <input name="fg" type="float" value="0.88"/>
+      <input name="mix" type="float" interfacename="gold"/>
+    </mix>
+    <subtract name="over" type="float" doc="Above nought it is gold.">
+      <input name="in1" type="float" nodename="level"/>
+      <input name="in2" type="float" nodename="height"/>
+    </subtract>
+    <smoothstep name="is_gold" type="float">
+      <input name="in" type="float" nodename="over"/>
+      <input name="low" type="float" value="-0.004"/>
+      <input name="high" type="float" value="0.004"/>
+    </smoothstep>
+    <absval name="from_edge" type="float">
+      <input name="in" type="float" nodename="over"/>
+    </absval>
+    <smoothstep name="light" type="float">
+      <input name="in" type="float" nodename="from_edge"/>
+      <input name="low" type="float" value="-0.02"/>
+      <input name="high" type="float" interfacename="edge_width"/>
+    </smoothstep>
+    <mix name="both" type="color3">
+      <input name="bg" type="color3" interfacename="glaze"/>
+      <input name="fg" type="color3" interfacename="gold_colour"/>
+      <input name="mix" type="float" nodename="is_gold"/>
+    </mix>
+    <multiply name="edged" type="color3">
+      <input name="in1" type="color3" nodename="both"/>
+      <input name="in2" type="float" nodename="light"/>
+    </multiply>
+    <mix name="rough" type="float">
+      <input name="bg" type="float" value="0.07"/>
+      <input name="fg" type="float" value="0.3"/>
+      <input name="mix" type="float" nodename="is_gold"/>
+    </mix>
+    <output name="colour" type="color3" nodename="edged"/>
+    <output name="metal" type="float" nodename="is_gold"/>
+    <output name="rough_there" type="float" nodename="rough"/>
+  </nodegraph>
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="made" output="colour"/>
+    <input name="base_metalness" type="float" nodegraph="made" output="metal"/>
+    <input name="specular_roughness" type="float" nodegraph="made" output="rough_there"/>
+  </open_pbr_surface>
+  <surfacematerial name="Gilding" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

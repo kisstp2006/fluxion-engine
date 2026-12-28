@@ -1,0 +1,1 @@
+{ "albedo_color": [0.02, 0.018, 0.016], "roughness": 0.9, "emission": [1, 0.13, 0.012], "emission_luminance": 420, "shader": "{{Asset:Assets/Patterns/Coals.shader3d}}", "shader_values": { "noise": "{{Asset:Assets/Shared/Noise.png}}" } }

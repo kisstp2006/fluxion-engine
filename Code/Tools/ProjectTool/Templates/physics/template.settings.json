@@ -1,0 +1,25 @@
+{
+  "display": { "width": 1280, "height": 720, "min_width": 960, "min_height": 540, "stretch_mode": "canvas", "stretch_aspect": "expand" },
+  "physics_3d": { "linear_slop": 0.002, "substeps": 8 },
+  "input": {
+    "actions": [
+      { "name": "left", "bindings": [{ "type": "key", "key": "left" }, { "type": "pad_button", "button": "dpad_left" }] },
+      { "name": "right", "bindings": [{ "type": "key", "key": "right" }, { "type": "pad_button", "button": "dpad_right" }] },
+      { "name": "up", "bindings": [{ "type": "key", "key": "up" }, { "type": "pad_button", "button": "dpad_up" }] },
+      { "name": "down", "bindings": [{ "type": "key", "key": "down" }, { "type": "pad_button", "button": "dpad_down" }] },
+      { "name": "overview", "bindings": [{ "type": "key", "key": "space" }, { "type": "pad_button", "button": "y" }] },
+      { "name": "start", "bindings": [{ "type": "key", "key": "f" }, { "type": "pad_button", "button": "a" }] },
+      { "name": "again", "bindings": [{ "type": "key", "key": "e" }, { "type": "pad_button", "button": "x" }] },
+      { "name": "throw", "bindings": [{ "type": "mouse_button", "button": "left" }, { "type": "pad_axis", "axis": "right_trigger" }], "deadzone": 0.3 },
+      { "name": "steer_forward", "bindings": [{ "type": "key", "key": "w" }, { "type": "pad_axis", "axis": "left_y", "direction": "negative" }], "deadzone": 0.2 },
+      { "name": "steer_back", "bindings": [{ "type": "key", "key": "s" }, { "type": "pad_axis", "axis": "left_y" }], "deadzone": 0.2 },
+      { "name": "steer_left", "bindings": [{ "type": "key", "key": "a" }, { "type": "pad_axis", "axis": "left_x", "direction": "negative" }], "deadzone": 0.2 },
+      { "name": "steer_right", "bindings": [{ "type": "key", "key": "d" }, { "type": "pad_axis", "axis": "left_x" }], "deadzone": 0.2 },
+      { "name": "aim_up", "bindings": [{ "type": "pad_axis", "axis": "right_y", "direction": "negative" }], "deadzone": 0.15 },
+      { "name": "aim_down", "bindings": [{ "type": "pad_axis", "axis": "right_y" }], "deadzone": 0.15 },
+      { "name": "aim_left", "bindings": [{ "type": "pad_axis", "axis": "right_x", "direction": "negative" }], "deadzone": 0.15 },
+      { "name": "aim_right", "bindings": [{ "type": "pad_axis", "axis": "right_x" }], "deadzone": 0.15 },
+      { "name": "quit", "bindings": [{ "type": "key", "key": "escape" }, { "type": "pad_button", "button": "start" }] }
+    ]
+  }
+}

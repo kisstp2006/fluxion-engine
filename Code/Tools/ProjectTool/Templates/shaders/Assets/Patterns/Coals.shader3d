@@ -1,0 +1,16 @@
+// Coals that glow and grow dim, each piece in its own time: the material's own light, more or less of it by a noise that goes by slowly.
+uniform Look {
+    [[range(0, 1), name("Speed")]] float speed = 0.04;
+    [[range(1, 30), name("Patches"), unit("to a metre")]] float patches = 7.0;
+}
+[[name("Noise"), numbers]] texture2d noise;
+
+fragment {
+    vec2 place = WORLD_POSITION.xz * patches * 0.25 + vec2(WORLD_POSITION.y, 0.0 - WORLD_POSITION.y) * patches * 0.4;
+    float glow = sample(noise, place + vec2(TIME * speed, TIME * speed * -1.7)).r;
+    glow = pow(smoothstep(0.42, 0.72, glow), 2.0);
+    // What has cooled on top is ash: grey, and it shines no more.
+    float ash = smoothstep(0.1, 0.8, normalize(WORLD_NORMAL).y) * (1.0 - glow);
+    ALBEDO = mix(ALBEDO, vec3(0.16, 0.15, 0.14), ash);
+    EMISSION *= glow;
+}

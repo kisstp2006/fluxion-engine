@@ -1,0 +1,14 @@
+{
+  "display": { "width": 1280, "height": 720, "min_width": 960, "min_height": 540, "stretch_mode": "canvas", "stretch_aspect": "expand" },
+  "input": {
+    "actions": [
+      { "name": "left", "bindings": [{ "type": "key", "key": "a" }, { "type": "key", "key": "left" }, { "type": "pad_axis", "axis": "left_x", "direction": "negative" }, { "type": "pad_button", "button": "dpad_left" }], "deadzone": 0.25 },
+      { "name": "right", "bindings": [{ "type": "key", "key": "d" }, { "type": "key", "key": "right" }, { "type": "pad_axis", "axis": "left_x" }, { "type": "pad_button", "button": "dpad_right" }], "deadzone": 0.25 },
+      { "name": "jump", "bindings": [{ "type": "key", "key": "space" }, { "type": "key", "key": "w" }, { "type": "key", "key": "up" }, { "type": "pad_button", "button": "a" }] },
+      { "name": "down", "bindings": [{ "type": "key", "key": "s" }, { "type": "key", "key": "down" }, { "type": "pad_axis", "axis": "left_y" }, { "type": "pad_button", "button": "dpad_down" }], "deadzone": 0.6 },
+      { "name": "again", "bindings": [{ "type": "key", "key": "r" }, { "type": "pad_button", "button": "y" }] },
+      { "name": "music", "bindings": [{ "type": "key", "key": "m" }, { "type": "pad_button", "button": "x" }] },
+      { "name": "quit", "bindings": [{ "type": "key", "key": "escape" }, { "type": "pad_button", "button": "back" }] }
+    ]
+  }
+}

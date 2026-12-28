@@ -1,0 +1,17 @@
+// A pane that bends what is behind it. The glass itself is the material's: it lets light through and bends it by the way its surface looks.
+// Here that way is said: ribs from above to below, reckoned from how far across the pane a point is.
+uniform Look {
+    [[range(1, 80, 1), name("Ribs")]] float ribs = 11.0;
+    // How steep a rib's sides are.
+    [[range(0, 1), name("Steepness")]] float steepness = 0.38;
+    // How much of the pane is plain, from the left.
+    [[range(0, 1), name("Plain")]] float plain = 0.0;
+}
+
+fragment {
+    float across = fract(UV.x * ribs) * 2.0 - 1.0;
+    // A rib is a piece of a circle: level in its middle, and steeper to both its sides.
+    float lean = across * steepness * step(plain, UV.x);
+    NORMAL_MAP = normalize(vec3(lean, 0.0, 1.0)) * 0.5 + vec3(0.5);
+    ROUGHNESS = 0.03;
+}

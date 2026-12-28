@@ -1,0 +1,61 @@
+// Rooms behind the windows of a house that has none: its walls are four flat sides. What is asked is where the look, coming in by the
+// window, meets the room's side, its floor or its back wall, and that is reckoned in a line for each.
+uniform Look {
+    [[range(1, 20, 1), name("Rooms across")]] float across = 3.0;
+    [[range(1, 40, 1), name("Floors")]] float floors = 5.0;
+    [[range(0.1, 3), name("How deep a room is")]] float room_depth = 0.9;
+    // How many are at home, nought to one.
+    [[range(0, 1), name("Lit windows")]] float lit = 0.72;
+    [[range(0, 1000), name("Light of a room"), unit("cd/m²")]] float light = 95.0;
+    [[colour, name("Wall outside")]] vec3 facade = vec3(0.17, 0.2, 0.25);
+}
+
+float of_room(vec2 room, float which) {
+    return fract(sin(dot(room, vec2(41.3, 289.1)) + which * 7.77) * 43758.5453);
+}
+
+fragment {
+    vec2 place = UV * vec2(across, floors);
+    vec2 at = fract(place);
+    // Each side of the house has rooms of its own.
+    vec3 side = normalize(WORLD_NORMAL);
+    vec2 room = floor(place) + floor(side.xz * 3.0 + vec2(0.5)) * 17.0;
+
+    // The look in the room's measures: across it, down it, and into it.
+    vec3 look = normalize(WORLD_POSITION - CAMERA_POSITION);
+    vec3 into = vec3(dot(look, cross(vec3(0.0, 1.0, 0.0), side)), -look.y, max(-dot(look, side), 0.001) / room_depth);
+    // How far it is to the wall it goes to on each axis; the nearest is the one that is seen.
+    vec3 walls = vec3(step(0.0, into.x), step(0.0, into.y), 1.0);
+    vec3 far = abs((walls - vec3(at, 0.0)) / (abs(into) + vec3(0.0001)));
+    float nearest = min(far.x, min(far.y, far.z));
+    vec3 met = vec3(at, 0.0) + into * nearest;
+
+    // Warm wallpaper in most of them, cold in some, and wood on the floor.
+    vec3 paper = mix(vec3(0.95, 0.6, 0.3), vec3(0.3, 0.68, 0.85), step(0.62, of_room(room, 1.0)));
+    vec3 seen = nearest == far.y ? mix(vec3(0.9, 0.85, 0.75), vec3(0.34, 0.17, 0.08), step(0.0, into.y)) : paper * 0.8;
+    if (nearest == far.z) {
+        // A picture hangs on the back wall, or a shelf stands before it.
+        vec2 from = met.xy - vec2(0.3 + of_room(room, 2.0) * 0.4, 0.42);
+        float frame = step(max(abs(from.x) - 0.13, abs(from.y) - 0.11), 0.0);
+        float shelf = step(0.62, met.y) * step(abs(met.x - 0.72 + of_room(room, 3.0) * 0.45), 0.2);
+        seen = mix(mix(paper, vec3(0.16, 0.22, 0.3), frame), vec3(0.2, 0.09, 0.04), shelf);
+    }
+    // A lamp hangs in the middle of it.
+    vec3 from_lamp = (met - vec3(0.5, 0.2, 0.5)) * vec3(1.0, 1.0, room_depth);
+    float glow = 0.1 + 0.34 / (0.25 + dot(from_lamp, from_lamp) * 3.0);
+    // Now and then somebody comes home, and somebody goes to bed.
+    float hour = floor(TIME * 0.12 + of_room(room, 4.0) * 7.0);
+    float home = step(of_room(room, 5.0 + mod(hour, 9.0)), lit);
+
+    // The window: glass within a frame with a cross of wood.
+    vec2 from_middle = abs(at - vec2(0.5, 0.47));
+    float pixel = length(ddx(place)) + length(ddy(place));
+    float glass = 1.0 - smoothstep(-pixel, pixel, max(from_middle.x - 0.32, from_middle.y - 0.33));
+    float cross_ = 1.0 - smoothstep(0.012, 0.012 + pixel, min(from_middle.x, abs(at.y - 0.36)));
+    float frame_there = 1.0 - smoothstep(-pixel, pixel, max(from_middle.x - 0.375, from_middle.y - 0.385));
+    glass *= 1.0 - cross_;
+
+    ALBEDO = mix(mix(facade, vec3(0.62, 0.58, 0.5), frame_there), vec3(0.01, 0.012, 0.016), glass);
+    ROUGHNESS = mix(0.85, 0.06, glass);
+    EMISSION = seen * glow * glass * light * mix(0.02, 1.0, home);
+}

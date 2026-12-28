@@ -1,0 +1,16 @@
+// A beam of light in the air, seen from outside: brightest at the lamp and along its middle, and nothing at its ends.
+uniform Look {
+    [[range(0, 5000), name("Brightness"), unit("cd/m²")]] float brightness = 420.0;
+    [[range(0, 1), name("Thickness")]] float thickness = 0.6;
+    // Nearer to the camera than this it thins out, so that it is not a wall to whoever stands in it.
+    [[range(0, 50), name("Thins out nearer than"), unit("m")]] float thins_out = 14.0;
+}
+
+fragment {
+    vec3 to_camera = CAMERA_POSITION - WORLD_POSITION;
+    float facing = abs(dot(normalize(WORLD_NORMAL), normalize(to_camera)));
+    float along = (1.0 - UV.y) * smoothstep(0.0, 0.05, UV.y);
+    ALPHA = facing * facing * along * along * thickness * smoothstep(0.0, thins_out, length(to_camera));
+    EMISSION = ALBEDO * brightness;
+    ALBEDO = vec3(0.0);
+}

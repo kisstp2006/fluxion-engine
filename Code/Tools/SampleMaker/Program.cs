@@ -1,24 +1,41 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.SampleMaker;
+using Fluxion.SampleMaker.ThirdPerson;
 
-// make-samples <folder of the templates>: writes the pictures and sounds of the samples there again. The same code makes the
-// same files, to the byte.
-if (args is not [var templates] || !Directory.Exists(templates))
+// make-samples <folder of the templates> [a template]: writes the pictures, sounds and models of the samples there again, or of that one
+// alone. The same code makes the same files, to the byte.
+Dictionary<string, Func<IEnumerable<(string File, byte[] Bytes)>>> samples = new()
 {
-    Console.Error.WriteLine("make-samples <Code/Tools/ProjectTool/Templates>");
+    ["cards"] = () =>
+    [
+        ("Assets/Cards.png", CardPictures.Sheet()), ("template.png", CardPictures.Preview()),
+        .. CardSounds.All().Select(each => ($"Assets/{each.Name}.wav", each.Sound.ToWav())),
+    ],
+    ["light"] = Fluxion.SampleMaker.Booths.BoothFiles.All,
+    ["physics"] = Fluxion.SampleMaker.Playground.PlaygroundFiles.All,
+    ["platformer"] = Fluxion.SampleMaker.Platformer.PlatformerFiles.All,
+    ["room"] = () => RoomSounds.All().Select(each => ($"Assets/Sounds/{each.Name}.wav", each.Sound.ToWav())),
+    ["materials"] = () => [("Assets/Form.glb", GalleryForm.Make())],
+    ["shaders"] = Fluxion.SampleMaker.Showcase.ShowcaseFiles.All,
+    ["third-person"] = () =>
+    [
+        ("Assets/Paths.png", IslandPictures.PathsFromAbove()), ("Assets/Light.png", IslandPictures.Light()), ("Assets/Halo.png", IslandPictures.Halo()), ("template.png", IslandPictures.Preview()),
+        .. IslandForms.All().Concat(HeroForms.All()).Select(each => ($"Assets/Forms/{each.Name}.glb", each.Form.ToGlb(each.Name))),
+        .. IslandSounds.All().Select(each => ($"Assets/Sounds/{each.Name}.wav", each.Sound.ToWav())),
+    ],
+    ["top-down"] = Fluxion.SampleMaker.TopDown.TopDownFiles.All,
+};
+if (args is not [var templates, .. var named] || !Directory.Exists(templates) || named.Except(samples.Keys).Any())
+{
+    Console.Error.WriteLine($"make-samples <Code/Tools/ProjectTool/Templates> [{string.Join('|', samples.Keys)}]");
     return 1;
 }
-var cards = Path.Combine(templates, "cards", "Assets");
-Write(Path.Combine(cards, "Cards.png"), CardPictures.Sheet());
-Write(Path.Combine(templates, "cards", "template.png"), CardPictures.Preview());
-foreach (var (name, sound) in CardSounds.All()) Write(Path.Combine(cards, name + ".wav"), sound.ToWav());
-foreach (var (name, sound) in RoomSounds.All()) Write(Path.Combine(templates, "room", "Assets", "Sounds", name + ".wav"), sound.ToWav());
-Write(Path.Combine(templates, "materials", "Assets", "Form.glb"), GalleryForm.Make());
+foreach (var (sample, files) in samples.Where(each => named.Length == 0 || named.Contains(each.Key)))
+    foreach (var (name, bytes) in files())
+    {
+        var file = Path.Combine(templates, sample, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, bytes);
+        Console.WriteLine($"{file}, {bytes.Length} bytes");
+    }
 return 0;
-
-static void Write(string file, byte[] bytes)
-{
-    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-    File.WriteAllBytes(file, bytes);
-    Console.WriteLine($"{file}, {bytes.Length} bytes");
-}

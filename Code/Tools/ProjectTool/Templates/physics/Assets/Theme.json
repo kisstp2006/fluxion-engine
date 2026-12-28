@@ -1,0 +1,13 @@
+{
+  "fluxion_theme": 1,
+  "types": {
+    "Card": { "base_type": "Panel", "background": "#10333AE0", "border": 0, "corners": 20, "padding": [24, 12, 24, 14] },
+    "Pill": { "base_type": "Panel", "background": "#10333AE0", "border": 0, "corners": 19, "padding": [8, 6, 16, 6] },
+    "KeyCap": { "base_type": "Panel", "background": "#FFF3DC", "border": 0, "corners": 11, "padding": [10, 2, 10, 3] },
+    "Key": { "font_size": 16, "font_color": "#10333A" },
+    "Words": { "font_size": 17, "font_color": "#FFF3DC" },
+    "Title": { "font_size": 27, "font_color": "#FFC95C" },
+    "About": { "font_size": 18, "font_color": "#FFF3DC" },
+    "Source": { "font_size": 16, "font_color": "#A9CFCB" }
+  }
+}

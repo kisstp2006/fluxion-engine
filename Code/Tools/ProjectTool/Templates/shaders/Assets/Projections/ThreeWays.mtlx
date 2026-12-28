@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="size" type="float" value="0.6" uiname="Size of the picture" uisoftmin="0.05" uisoftmax="5" doc="In metres."/>
+    <input name="sharpness" type="float" value="6" uiname="Sharpness" uisoftmin="1" uisoftmax="16" doc="How soon one way gives over to the next."/>
+    <position name="where" type="vector3"/>
+    <divide name="smaller" type="vector3">
+      <input name="in1" type="vector3" nodename="where"/>
+      <input name="in2" type="float" interfacename="size"/>
+    </divide>
+    <divide name="softness" type="float" doc="The node asks for the reverse: how softly.">
+      <input name="in1" type="float" value="1"/>
+      <input name="in2" type="float" interfacename="sharpness"/>
+    </divide>
+    <triplanarprojection name="laid_on" type="color3" doc="One node does what the shader has eight lines for.">
+      <input name="filex" type="filename" value="Rock.png" colorspace="srgb_texture"/>
+      <input name="filey" type="filename" value="Rock.png" colorspace="srgb_texture"/>
+      <input name="filez" type="filename" value="Rock.png" colorspace="srgb_texture"/>
+      <input name="position" type="vector3" nodename="smaller"/>
+      <input name="blend" type="float" nodename="softness"/>
+    </triplanarprojection>
+    <output name="colour" type="color3" nodename="laid_on"/>
+  </nodegraph>
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="made" output="colour"/>
+    <input name="specular_roughness" type="float" value="0.85"/>
+  </open_pbr_surface>
+  <surfacematerial name="Three ways" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

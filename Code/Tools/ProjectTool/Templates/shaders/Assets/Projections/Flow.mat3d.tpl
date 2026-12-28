@@ -1,0 +1,1 @@
+{ "roughness": 0.05, "shader": "{{Asset:Assets/Projections/Flow.shader3d}}", "shader_values": { "ways": "{{Asset:Assets/Projections/Flow.png}}", "ripple_picture": "{{Asset:Assets/Shared/Ripples.png}}", "noise": "{{Asset:Assets/Shared/Noise.png}}" } }

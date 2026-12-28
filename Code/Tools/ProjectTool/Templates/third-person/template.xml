@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Third Person" Description="Run and jump over an island in the sky" Group="Games" Order="52"
+          Title="Island of Lights" Requires="Renderer3D,Physics3D,Import,UI,Audio"
+          Controls="Run with W, A, S and D, jump with Space and look round with the mouse; the wheel goes nearer. R begins again, and Esc quits. A controller works too." />

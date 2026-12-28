@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Top-Down Arena" Description="Keep off waves of wind-up critters in a garden at dusk" Group="Games" Order="43"
+          Title="Wound Up" Requires="Renderer2D,UI,Audio,Physics2D"
+          Controls="Move with W, A, S and D, aim with the mouse, hold its left button to shoot and dash with Space; M stops the music, R begins again once the round is over and Esc ends the game. On a gamepad the left stick moves, the right one aims and shoots, A dashes, X stops the music and Y begins again." />

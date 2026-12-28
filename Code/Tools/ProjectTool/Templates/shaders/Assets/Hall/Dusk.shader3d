@@ -1,0 +1,22 @@
+// What is seen through the window: an evening sky without a sky. It is reckoned from how high and how far across a point of the pane is.
+uniform Look {
+    [[colour, name("At the ground")]] vec3 low = vec3(1.0, 0.42, 0.13);
+    [[colour, name("Between")]] vec3 between = vec3(0.62, 0.3, 0.36);
+    [[colour, name("Above")]] vec3 high = vec3(0.07, 0.15, 0.32);
+    [[range(0, 4), name("Brightness")]] float light = 1.0;
+}
+[[name("Noise"), numbers]] texture2d noise;
+
+fragment {
+    float up = 1.0 - UV.y;
+    vec3 sky = mix(mix(low, between, smoothstep(0.0, 0.45, up)), high, smoothstep(0.3, 1.0, up));
+    // Clouds are long and low, and go by slowly.
+    float cloud = sample(noise, vec2(UV.x * 0.8 + TIME * 0.002, up * 2.4)).r * 0.7 + sample(noise, vec2(UV.x * 2.0 + TIME * 0.003, up * 6.0)).r * 0.3;
+    sky = mix(sky, low * 1.25, smoothstep(0.52, 0.72, cloud) * smoothstep(0.95, 0.25, up) * 0.7);
+    // Two ranges of hills stand before it.
+    float far_hills = 0.12 + sample(noise, vec2(UV.x * 0.5 + 0.2, 0.31)).r * 0.16;
+    float near_hills = 0.02 + sample(noise, vec2(UV.x * 0.8 + 0.6, 0.77)).r * 0.16;
+    sky = mix(sky, mix(low, high, 0.75) * 0.42, smoothstep(far_hills + 0.004, far_hills, up));
+    sky = mix(sky, high * 0.16, smoothstep(near_hills + 0.004, near_hills, up));
+    ALBEDO = sky * light;
+}

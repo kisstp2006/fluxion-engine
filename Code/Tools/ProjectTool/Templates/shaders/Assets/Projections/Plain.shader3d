@@ -1,0 +1,7 @@
+// The usual way to lay a picture on a thing: each corner of the mesh says where in the picture it is, and between them it is stretched.
+// Look at the top of the rock, where all of the picture's upper side is drawn together, and at its back, where two sides meet.
+[[name("Picture")]] texture2d picture;
+
+fragment {
+    ALBEDO = sample(picture, UV).rgb;
+}

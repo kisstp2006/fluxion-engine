@@ -1,0 +1,21 @@
+// A whole ball of light in one picture. What is asked is which way the surface looks as the camera sees it: to the left, up, or straight at
+// it. That is a place on the picture of a ball, and the ball's colour there is the answer; no lamp is asked at all.
+uniform Look {
+    // How much of its own colour the picture has.
+    [[colour, name("Colour")]] vec3 tint = vec3(1.0, 1.0, 1.0);
+    // How bright white is in it.
+    [[range(0, 1000), name("Brightness"), unit("cd/m²")]] float light = 95.0;
+}
+[[name("Ball")]] texture2d ball;
+
+fragment {
+    // The camera's right and up at this point.
+    vec3 ahead = normalize(CAMERA_POSITION - WORLD_POSITION);
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), ahead));
+    vec3 upward = cross(ahead, right);
+
+    vec3 way = normalize(WORLD_NORMAL);
+    vec2 on_ball = vec2(dot(way, right), -dot(way, upward)) * 0.49 + vec2(0.5);
+    ALBEDO = vec3(0.0);
+    EMISSION = sample(ball, on_ball).rgb * tint * light;
+}

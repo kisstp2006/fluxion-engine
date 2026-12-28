@@ -1,0 +1,1 @@
+{ "albedo_color": [0.027, 0.031, 0.037], "roughness": 1, "roughness_texture": "{{Asset:Assets/Pictures/Wet street.png}}", "normal_texture": "{{Asset:Assets/Pictures/Wet street normal.png}}", "uv_scale": [1.4, 1] }

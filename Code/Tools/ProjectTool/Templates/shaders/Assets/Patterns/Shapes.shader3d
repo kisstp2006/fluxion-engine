@@ -1,0 +1,55 @@
+// Shapes without a picture. What is asked at each point is how far the edge of a shape is: below nought is inside. Two distances put
+// together by a soft least become one shape that flows from the one into the other.
+uniform Look {
+    // How far apart two shapes begin to flow together.
+    [[range(0.001, 0.4), name("How softly they join")]] float softness = 0.16;
+    [[range(0, 3), name("Speed")]] float speed = 0.7;
+    // Lines outside, each as far from the next.
+    [[range(0.02, 0.3), name("From line to line")]] float between_lines = 0.075;
+    [[colour, name("Middle")]] vec3 inside_colour = vec3(1.0, 0.36, 0.08);
+    [[colour, name("Edge")]] vec3 edge_colour = vec3(1.0, 0.82, 0.42);
+    [[colour, name("Lines outside")]] vec3 line_colour = vec3(0.02, 0.42, 0.5);
+    [[range(0, 2000), name("Brightness"), unit("cd/m²")]] float light = 170.0;
+}
+
+float to_circle(vec2 from, float radius) {
+    return length(from) - radius;
+}
+
+float to_box(vec2 from, vec2 size, float corner) {
+    vec2 beyond = abs(from) - size + vec2(corner);
+    return length(max(beyond, vec2(0.0))) + min(max(beyond.x, beyond.y), 0.0) - corner;
+}
+
+// The lesser of two distances; where they are nearly the same, a little less than both.
+float soft_least(float one, float other) {
+    float share = saturate(0.5 + 0.5 * (other - one) / softness);
+    return mix(other, one, share) - softness * share * (1.0 - share);
+}
+
+vec2 turned(vec2 from, float angle) {
+    return vec2(from.x * cos(angle) - from.y * sin(angle), from.x * sin(angle) + from.y * cos(angle));
+}
+
+fragment {
+    // From the middle of the picture, minus one to one, up above.
+    vec2 at = (UV - vec2(0.5)) * vec2(2.0, -2.0);
+    float time = TIME * speed;
+    float away = to_box(turned(at, time * 0.5), vec2(0.27, 0.27), 0.05);
+    // Three balls go round it, each on a way of its own.
+    for (int ball = 0; ball < 3; ball += 1) {
+        float number = float(ball);
+        vec2 middle = vec2(sin(time * (0.9 + number * 0.23) + number * 2.1), cos(time * (0.7 + number * 0.31) + number * 1.3)) * 0.56;
+        away = soft_least(away, to_circle(at - middle, 0.13 + number * 0.035));
+    }
+
+    // How much of the distance one pixel is: an edge as soft as that is sharp and has no steps.
+    float pixel = length(vec2(ddx(away), ddy(away))) + 0.0001;
+    float inside = 1.0 - smoothstep(-pixel, pixel, away);
+    float to_line = abs(fract(away / between_lines - time * 0.4) - 0.5) * between_lines;
+    float lines = (1.0 - smoothstep(0.002, 0.003 + pixel * 1.5, to_line)) * exp(-3.0 * max(away, 0.0)) * (1.0 - inside);
+    vec3 filled = mix(inside_colour, edge_colour, exp(away * 16.0));
+
+    ALBEDO = vec3(0.01, 0.014, 0.03);
+    EMISSION = (filled * inside + line_colour * lines) * light;
+}

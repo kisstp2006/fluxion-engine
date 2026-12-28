@@ -1,0 +1,30 @@
+// One thing of two materials, a glaze and leaf gold. What is asked is which of the two a point is: the noise is laid on it like a map of
+// heights, and what is under the gold's level is gold.
+uniform Look {
+    // How much of it is gold: nought none, one all.
+    [[range(0, 1), name("Gold")]] float gold = 0.5;
+    [[range(0.5, 8), name("Patches")]] float patches = 1.0;
+    // Dark, where the leaf ends.
+    [[range(0, 0.1), name("Width of the edge")]] float edge_width = 0.035;
+    [[colour, name("Colour of the gold")]] vec3 gold_colour = vec3(1.0, 0.71, 0.29);
+    [[colour, name("Glaze")]] vec3 glaze = vec3(0.012, 0.045, 0.26);
+}
+[[name("Noise"), numbers]] texture2d noise;
+
+fragment {
+    vec4 large = sample(noise, UV * patches * 0.5);
+    vec4 small = sample(noise, UV * patches * 2.0);
+    float height = large.r * 0.75 + small.r * 0.25;
+    // Clouds are seldom near nought or one, so the level goes from a little under the lowest to a little over the highest.
+    float level = mix(0.12, 0.88, gold);
+    float is_gold = smoothstep(-0.004, 0.004, level - height);
+    float edge = 1.0 - smoothstep(0.0, edge_width, abs(level - height));
+
+    // Leaf is laid on in small sheets: here and there one shows its crease.
+    float crease = 1.0 - smoothstep(0.0, 0.05, small.b);
+    vec3 leaf = gold_colour * (1.0 - crease * 0.3);
+    vec3 glazed = glaze * (0.75 + large.g * 0.5);
+    ALBEDO = mix(glazed, leaf, is_gold) * (1.0 - edge * 0.65);
+    METALLIC = is_gold;
+    ROUGHNESS = mix(0.07, 0.24 + small.g * 0.12, is_gold);
+}

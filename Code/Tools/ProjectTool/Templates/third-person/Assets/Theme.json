@@ -1,0 +1,34 @@
+{
+  "fluxion_theme": 1,
+  "types": {
+    "Pill": { "base_type": "Panel", "background": "#12303ACC", "border": 0, "corners": 26, "padding": [18, 10, 24, 10] },
+    "Card": { "base_type": "Panel", "background": "#12303AF2", "border": 2, "border_color": "#F6B73C", "corners": 28, "padding": 34 },
+    "Number": { "font_size": 26, "font_color": "#FFF7E8" },
+    "HintPill": { "base_type": "Panel", "background": "#12303A99", "border": 0, "corners": 20, "padding": [20, 8] },
+    "Hint": { "font_size": 20, "font_color": "#FFF7E8" },
+    "Heading": { "font_size": 42, "font_color": "#FFF7E8" },
+    "Body": { "font_size": 21, "font_color": "#CFE0E0" },
+    "Button": {
+      "background": "#26505C",
+      "border": 0,
+      "corners": 14,
+      "padding": [22, 12],
+      "font_size": 20,
+      "font_color": "#FFF7E8",
+      "styles": {
+        "hover": { "background": "#326877" },
+        "pressed": { "background": "#1D3E47" },
+        "focus": { "border": 3, "border_color": "#FFF7E8" }
+      }
+    },
+    "Primary": {
+      "base_type": "Button",
+      "background": "#F6B73C",
+      "font_color": "#14262E",
+      "styles": {
+        "hover": { "background": "#FFD07A" },
+        "pressed": { "background": "#D9961F" }
+      }
+    }
+  }
+}

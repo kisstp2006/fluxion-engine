@@ -1,0 +1,52 @@
+// Leaves, blades of grass and flowers in the wind. The second number of the picture's place says how freely a corner moves: nought at a
+// foot that stands still, one at a tip. The first is another for each clump or blade, so that no two have quite the same colour.
+uniform Look {
+    // How far the wind moves it.
+    [[range(0, 0.5), name("Sway"), unit("m")]] float sway = 0.09;
+    [[range(0, 6), name("Speed of the wind")]] float speed = 1.6;
+    [[colour, name("Colour of the tips")]] vec3 tip_colour = vec3(0.36, 0.48, 0.08);
+    // How different they are from each other.
+    [[range(0, 1), name("Variety")]] float variety = 0.35;
+    // How spotted with light and shade it is, as many small leaves are.
+    [[range(0, 1), name("Spots")]] float spots = 0.0;
+    // Nearer to the camera than this it gives way, so that the camera can go through a tree. Its material has to be cut out by its alpha.
+    [[range(0, 10), name("Gives way nearer than"), unit("m")]] float gives_way = 0.0;
+}
+
+// How many grains there are to a metre where it gives way to the camera.
+const float grains = 240.0;
+
+float at_corner(vec3 corner) {
+    return fract(sin(dot(corner, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+
+float soft_noise(vec3 place) {
+    vec3 cell = floor(place);
+    vec3 at = place - cell;
+    at = at * at * (vec3(3.0) - 2.0 * at);
+    float low = mix(mix(at_corner(cell), at_corner(cell + vec3(1.0, 0.0, 0.0)), at.x), mix(at_corner(cell + vec3(0.0, 1.0, 0.0)), at_corner(cell + vec3(1.0, 1.0, 0.0)), at.x), at.y);
+    float high = mix(mix(at_corner(cell + vec3(0.0, 0.0, 1.0)), at_corner(cell + vec3(1.0, 0.0, 1.0)), at.x), mix(at_corner(cell + vec3(0.0, 1.0, 1.0)), at_corner(cell + vec3(1.0, 1.0, 1.0)), at.x), at.y);
+    return mix(low, high, at.z);
+}
+
+// It is moved by half a metre at the most.
+[[reach(0.5)]] vertex {
+    float free = UV.y * UV.y;
+    // Slow gusts that go over the whole island, and a flutter of each plant's own.
+    float gust = 0.6 + 0.4 * sin(WORLD_POSITION.x * 0.23 + WORLD_POSITION.z * 0.31 - TIME * speed * 0.5);
+    float swing = sin(WORLD_POSITION.x * 0.9 + WORLD_POSITION.z * 0.6 - TIME * speed);
+    float flutter = sin(WORLD_POSITION.x * 5.3 + WORLD_POSITION.y * 4.1 + WORLD_POSITION.z * 6.1 - TIME * speed * 3.1);
+    VERTEX.x += (swing * 0.7 + flutter * 0.3) * gust * sway * free;
+    VERTEX.z += (swing * 0.4 - flutter * 0.4) * gust * sway * free;
+}
+
+fragment {
+    float own = fract(UV.x * 7.31) - 0.5;
+    vec3 colour = mix(ALBEDO, tip_colour, clamp(UV.y + own * variety, 0.0, 1.0));
+    float leaves = soft_noise(WORLD_POSITION * 9.0) * 0.6 + soft_noise(WORLD_POSITION * 21.0) * 0.4;
+    ALBEDO = colour * (1.0 + own * variety) * mix(1.0, 0.45 + 1.1 * leaves, spots);
+    // The nearer it is, the more of its smallest grains are gone, each at another distance: seen together they are a mist.
+    float grain = at_corner(floor(WORLD_POSITION * grains));
+    float there = smoothstep(gives_way * 0.4, max(gives_way, 0.001), distance(CAMERA_POSITION, WORLD_POSITION));
+    ALPHA = there > grain * 0.98 ? 1.0 : 0.0;
+}

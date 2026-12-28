@@ -1,6 +1,10 @@
-# {{Namespace}}
+# {{Title}}
 
-Build and run from this directory with the .NET SDK.
+{{Controls}}{{Guide}}
+
+## Build and run
+
+In this directory, with the .NET SDK:
 
 ```sh
 dotnet build "{{Namespace}}.slnx"
@@ -25,5 +29,3 @@ With the Fluxion CLI on your PATH, `fluxion run .` also reloads C# changes while
 - `project.fluxion` selects the starting scene and enables plugins by name.
 - `Directory.Build.props` locates the engine. If it moves, set `FLUXION_ENGINE` to its absolute folder to build `Game/Game.csproj`.
 - The solution lists the engine projects that Visual Studio needs for restore. Keep the same relative folder layout or update the paths under `/Fluxion/` in `{{Namespace}}.slnx` after a move.
-
-{{Controls}}

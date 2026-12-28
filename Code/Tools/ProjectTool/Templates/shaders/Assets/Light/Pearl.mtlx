@@ -1,0 +1,66 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="tint" type="color3" value="1, 1, 1" uiname="Colour" doc="How much of its own colour the picture has."/>
+    <input name="light" type="float" value="95" uiname="Brightness" uisoftmin="0" uisoftmax="1000" doc="How bright white is in it, in cd/m²."/>
+    <viewdirection name="look" type="vector3"/>
+    <multiply name="ahead" type="vector3" doc="From the point back to the camera.">
+      <input name="in1" type="vector3" nodename="look"/>
+      <input name="in2" type="float" value="-1"/>
+    </multiply>
+    <crossproduct name="aside" type="vector3">
+      <input name="in1" type="vector3" value="0, 1, 0"/>
+      <input name="in2" type="vector3" nodename="ahead"/>
+    </crossproduct>
+    <normalize name="right" type="vector3">
+      <input name="in" type="vector3" nodename="aside"/>
+    </normalize>
+    <crossproduct name="upward" type="vector3">
+      <input name="in1" type="vector3" nodename="ahead"/>
+      <input name="in2" type="vector3" nodename="right"/>
+    </crossproduct>
+    <normal name="way" type="vector3"/>
+    <dotproduct name="to_right" type="float">
+      <input name="in1" type="vector3" nodename="way"/>
+      <input name="in2" type="vector3" nodename="right"/>
+    </dotproduct>
+    <dotproduct name="to_top" type="float">
+      <input name="in1" type="vector3" nodename="way"/>
+      <input name="in2" type="vector3" nodename="upward"/>
+    </dotproduct>
+    <combine2 name="turned" type="vector2">
+      <input name="in1" type="float" nodename="to_right"/>
+      <input name="in2" type="float" nodename="to_top"/>
+    </combine2>
+    <multiply name="smaller" type="vector2">
+      <input name="in1" type="vector2" nodename="turned"/>
+      <input name="in2" type="float" value="0.49"/>
+    </multiply>
+    <add name="on_ball" type="vector2">
+      <input name="in1" type="vector2" nodename="smaller"/>
+      <input name="in2" type="float" value="0.5"/>
+    </add>
+    <image name="shine" type="color3">
+      <input name="file" type="filename" value="Pearl.png" colorspace="srgb_texture"/>
+      <input name="texcoord" type="vector2" nodename="on_ball"/>
+    </image>
+    <multiply name="tinted" type="color3">
+      <input name="in1" type="color3" nodename="shine"/>
+      <input name="in2" type="color3" interfacename="tint"/>
+    </multiply>
+    <multiply name="glow" type="color3">
+      <input name="in1" type="color3" nodename="tinted"/>
+      <input name="in2" type="float" interfacename="light"/>
+    </multiply>
+    <output name="glow_there" type="color3" nodename="glow"/>
+  </nodegraph>
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="emission_color" type="color3" nodegraph="made" output="glow_there"/>
+    <input name="base_color" type="color3" value="0, 0, 0"/>
+    <input name="specular_weight" type="float" value="0"/>
+    <input name="emission_luminance" type="float" value="1"/>
+  </open_pbr_surface>
+  <surfacematerial name="Pearl" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

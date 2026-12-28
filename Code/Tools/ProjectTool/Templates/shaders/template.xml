@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Shader Showcase" Description="Twenty-four shaders to read and change, from snow to an old television" Group="Tours" Order="58"
+          Title="Shader Showcase" Requires="Renderer3D,Import,Audio,UI" Shares="tour"
+          Controls="Go from stand to stand with the arrow keys or click one, drag to look round it and turn the wheel to come nearer. The slider, or Q and E, changes its shader. G shows some of them made of nodes, Space shows them all, and Esc quits. A controller works too." />

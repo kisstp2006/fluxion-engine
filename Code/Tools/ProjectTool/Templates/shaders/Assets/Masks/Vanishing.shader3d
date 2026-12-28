@@ -1,0 +1,42 @@
+// A shell that goes away as you come near. What is asked is how far the camera is; where the noise is less than that says, there is a
+// hole, and just before it a glowing edge.
+uniform Look {
+    // Nearer than this, all of it is gone.
+    [[range(0, 10), name("All gone at"), unit("m")]] float gone_at = 1.2;
+    // From here on it begins to go.
+    [[range(0, 20), name("Begins at"), unit("m")]] float begins_at = 3.4;
+    [[range(1, 20), name("Patches"), unit("to a metre")]] float patches = 6.0;
+    [[range(0, 0.3), name("Width of the edge")]] float edge_width = 0.07;
+    [[colour, name("Colour of the edge")]] vec3 edge_colour = vec3(0.1, 0.85, 1.0);
+    [[range(0, 6000), name("Brightness of the edge"), unit("cd/m²")]] float edge_light = 420.0;
+}
+
+// A number from nought to one for each corner of a cell.
+float at_corner(vec3 corner) {
+    return fract(sin(dot(corner, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+
+// Noise that is worked out, not looked up: the eight corners of a cell, mixed softly. It has no seams on any form.
+float soft_noise(vec3 place) {
+    vec3 cell = floor(place);
+    vec3 at = place - cell;
+    at = at * at * (vec3(3.0) - 2.0 * at);
+    vec4 back = vec4(at_corner(cell), at_corner(cell + vec3(1.0, 0.0, 0.0)), at_corner(cell + vec3(0.0, 1.0, 0.0)), at_corner(cell + vec3(1.0, 1.0, 0.0)));
+    cell.z += 1.0;
+    vec4 front = vec4(at_corner(cell), at_corner(cell + vec3(1.0, 0.0, 0.0)), at_corner(cell + vec3(0.0, 1.0, 0.0)), at_corner(cell + vec3(1.0, 1.0, 0.0)));
+    vec4 between = mix(back, front, at.z);
+    return mix(mix(between.x, between.y, at.x), mix(between.z, between.w, at.x), at.y);
+}
+
+fragment {
+    vec3 place = WORLD_POSITION * patches + vec3(0.0, TIME * 0.15, 0.0);
+    float height = soft_noise(place) * 0.62 + soft_noise(place * 2.3) * 0.38;
+    // Nought far away, one where it is all gone.
+    float near = 1.0 - smoothstep(gone_at, begins_at, distance(CAMERA_POSITION, WORLD_POSITION));
+    float left = height - near;
+
+    // Below the material's threshold nothing is drawn: this is the hole.
+    ALPHA = left > 0.0 ? 1.0 : 0.0;
+    float edge = (1.0 - smoothstep(0.0, edge_width, left)) * smoothstep(0.0, 0.1, near);
+    EMISSION += edge_colour * edge_light * edge * edge;
+}

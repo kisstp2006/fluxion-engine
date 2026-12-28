@@ -1,0 +1,1 @@
+{ "shading": "toon", "albedo_texture": "{{Asset:Assets/Shared/Palette.png}}", "toon": { "shading_toony": 0.95, "outline_width_mode": "world", "outline_width": 0.0045, "outline_color": [0.05, 0.03, 0.09] }, "shader": "{{Asset:Assets/Light/Toon.shader3d}}" }

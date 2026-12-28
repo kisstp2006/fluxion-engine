@@ -1,0 +1,35 @@
+// Water that goes its own way everywhere. What is asked is which way it goes at a point: a small picture tells it. The ripples are pushed
+// along that way, and before they are drawn out too long they begin anew; a second time, half a turn later, hides that.
+uniform Look {
+    [[range(0, 2), name("Speed")]] float speed = 0.5;
+    [[range(0, 0.6), name("How far they are pushed")]] float pushed = 0.22;
+    [[range(0.5, 12), name("Ripples")]] float ripples = 3.0;
+    [[range(0, 3), name("Steepness")]] float steepness = 1.1;
+    [[colour, name("Shallow")]] vec3 shallow = vec3(0.06, 0.5, 0.42);
+    [[colour, name("Deep")]] vec3 deep = vec3(0.01, 0.15, 0.19);
+}
+// Which way: across in red, down in green, a half where it stands. Blue is how much it foams.
+[[name("Way of the water"), numbers]] texture2d ways;
+[[name("Ripples as a normal map"), numbers]] texture2d ripple_picture;
+[[name("Noise"), numbers]] texture2d noise;
+
+fragment {
+    vec4 told = sample(ways, UV);
+    vec2 way = (told.rg - vec2(0.5)) * 2.0;
+
+    // Two clocks, each from nought to one, the other half a turn behind.
+    float one = fract(TIME * speed);
+    float other = fract(TIME * speed + 0.5);
+    vec2 place_one = UV - way * pushed * one;
+    vec2 place_other = UV - way * pushed * other + vec2(0.37, 0.61);
+    // Each is not seen at all at the moment when it begins anew.
+    float share = abs(1.0 - 2.0 * one);
+
+    vec3 lean = mix(sample(ripple_picture, place_one * ripples).rgb, sample(ripple_picture, place_other * ripples).rgb, share) - vec3(0.5);
+    float froth = mix(sample(noise, place_one * 2.0).b * sample(noise, place_one * 5.0).b, sample(noise, place_other * 2.0).b * sample(noise, place_other * 5.0).b, share);
+    float foam = smoothstep(0.98, 1.12, told.b + (1.0 - froth) * 0.62) * 0.9;
+
+    ALBEDO = mix(mix(shallow, deep, smoothstep(0.1, 0.62, told.b * -1.0 + 0.75)), vec3(0.85, 0.93, 0.95), foam);
+    ROUGHNESS = mix(0.05, 0.7, foam);
+    NORMAL_MAP = vec3(lean.xy * steepness + vec2(0.5), 1.0);
+}

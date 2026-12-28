@@ -1,0 +1,14 @@
+// A cloud by itself: white above, bluish below, and as bright as the sky behind it where one looks along it.
+uniform Look {
+    [[colour, name("Colour of the underside")]] vec3 underside_colour = vec3(0.62, 0.73, 0.90);
+    // How much of the light behind it comes round its edge.
+    [[range(0, 1), name("Glow of the edge")]] float edge_glow = 0.55;
+}
+
+fragment {
+    vec3 normal = normalize(WORLD_NORMAL);
+    float facing = max(dot(normal, normalize(CAMERA_POSITION - WORLD_POSITION)), 0.0);
+    ALBEDO = mix(underside_colour, ALBEDO, smoothstep(-0.8, 0.7, normal.y));
+    ALBEDO = mix(ALBEDO, vec3(1.0), edge_glow * pow(1.0 - facing, 3.0));
+    ROUGHNESS = 1.0;
+}

@@ -308,6 +308,23 @@ internal static partial class Program
             Check(!scene.Contains("res://") && !named.Contains("{{") && ui.Files.Where(p => p.StartsWith("Assets/") && p.EndsWith(".uid") && !p.EndsWith(".md.uid") && !p.EndsWith(".txt.uid"))
                   .All(p => named.Contains(File.ReadAllText(Path.Combine(ui.Folder, p)).Trim())), $"{id}'s scene names its assets by their ids");
         }
+        var tour = catalog.Starters.First(s => s.Shares.Count > 0);
+        var toured = ProjectTemplate.Plan(catalog, folder + " tour", "A \"Tour\" & more", tour.Id);
+        toured.Create();
+        var readMe = File.ReadAllText(Path.Combine(toured.Folder, "README.md"));
+        Check(tour.Shares.All(shared => Directory.EnumerateFiles(shared, "*.tpl", SearchOption.AllDirectories)
+              .All(file => toured.Files.Contains(Path.ChangeExtension(Path.GetRelativePath(shared, file), null).Replace('\\', '/')))), "a template has the files it shares with others");
+        Check(readMe.StartsWith("# A \"Tour\" & more\n\n" + tour.Controls, StringComparison.Ordinal) && !readMe.Contains("{{") && !toured.Files.Contains("guide.md"),
+              "a project's README begins with its title and what its keys do, and has no guide beside it");
+        foreach (var guided in catalog.Starters.Where(s => File.Exists(Path.Combine(s.Folder, "guide.md"))))
+        {
+            var told = ProjectTemplate.Plan(catalog, folder + " guided " + guided.Id, "Guided", guided.Id);
+            told.Create();
+            var guide = File.ReadAllText(Path.Combine(guided.Folder, "guide.md")).Trim().ReplaceLineEndings("\n");
+            Check(File.ReadAllText(Path.Combine(told.Folder, "README.md")).Contains(guide), $"{guided.Id}'s README has its guide");
+            foreach (System.Text.RegularExpressions.Match named in System.Text.RegularExpressions.Regex.Matches(guide, @"`((?:Game|Assets|scenes)/[^`*]+\.\w+)`"))
+                Check(File.Exists(Path.Combine(told.Folder, named.Groups[1].Value)), $"{guided.Id}'s guide names {named.Groups[1].Value}, which is there");
+        }
         var sample = ProjectTemplate.Plan(catalog, folder + " cards", "Pairs", "cards");
         sample.Create();
         Check(!sample.Files.Contains("Game/MainState.cs") && !File.ReadAllText(Path.Combine(sample.Folder, "README.md")).Contains("MainState")

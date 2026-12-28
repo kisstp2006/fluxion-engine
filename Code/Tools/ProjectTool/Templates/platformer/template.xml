@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Platformer" Description="A small level to run and jump through" Group="Games" Order="42"
+          Title="Homeward" Requires="Renderer2D,UI,Audio"
+          Controls="Run with A and D or the arrow keys, jump with Space, W or Up, and drop through boards with S or Down; M stops the music, R begins again and Esc ends the game. On a gamepad the left stick or the cross runs, A jumps, X stops the music and Y begins again." />

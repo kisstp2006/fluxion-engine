@@ -1,0 +1,1 @@
+{ "shading": "openpbr", "albedo_color": [1, 1, 1], "roughness": 0.03, "openpbr": { "transmission_weight": 1, "transmission_color": [0.9, 0.98, 0.96] }, "shader": "{{Asset:Assets/Light/RibbedGlass.shader3d}}" }

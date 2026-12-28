@@ -1,0 +1,28 @@
+// One of the shortest ways to move corners. What is asked is how high a corner is: the higher, the more it is turned about the middle. What turns
+// a corner turns its normal too, or the light would stay where it was.
+uniform Look {
+    // How far its top is turned at the most.
+    [[range(0, 2), name("Turned"), unit("turns")]] float turned = 0.6;
+    [[range(0, 4), name("Speed")]] float speed = 0.45;
+    [[colour, name("Below")]] vec3 below = vec3(0.62, 0.09, 0.05);
+    [[colour, name("Above")]] vec3 above = vec3(1.0, 0.68, 0.25);
+}
+
+const float tall = 1.0;
+
+vec2 about_middle(vec2 from, float angle) {
+    return vec2(from.x * cos(angle) + from.y * sin(angle), from.y * cos(angle) - from.x * sin(angle));
+}
+
+// The engine draws only what is in the picture, and it knows where the mesh has a corner, not where this puts it. So reach says how far away
+// from there a corner can come: here half a turn, across the whole of the bar.
+[[reach(0.65)]] vertex {
+    float angle = turned * 6.2831853 * sin(TIME * speed) * VERTEX.y / tall;
+    VERTEX.xz = about_middle(VERTEX.xz, angle);
+    NORMAL.xz = about_middle(NORMAL.xz, angle);
+}
+
+fragment {
+    // Every second plate is a little darker.
+    ALBEDO = mix(above, below, UV.y) * mix(1.0, 0.72, UV.x);
+}

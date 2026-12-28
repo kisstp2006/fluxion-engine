@@ -1,0 +1,34 @@
+// The picture of an old game. What is asked is which large square a pixel is in: the picture is read once for all of the square. Then each
+// colour is moved to the nearest of a few, up in one square and down in the next, so that two of them together look like one between.
+uniform Look {
+    // How many squares the picture is high.
+    [[range(40, 400, 1), name("Squares down")]] float squares = 128.0;
+    [[range(2, 32, 1), name("Steps of each colour")]] float steps = 6.0;
+    // How far the squares are moved apart before that.
+    [[range(0, 1), name("Pattern")]] float pattern = 0.75;
+}
+
+// The places of a pattern of four by four, none beside the one next in order.
+float of_square(vec2 square) {
+    vec2 two = mod(square, vec2(2.0));
+    vec2 four = mod(floor(square * 0.5), vec2(2.0));
+    float coarse = mod(two.x * 2.0 + two.y * 3.0, 4.0);
+    float fine = mod(four.x * 2.0 + four.y * 3.0, 4.0);
+    return (coarse * 4.0 + fine + 0.5) / 16.0;
+}
+
+fragment {
+    float shape = SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
+    vec2 count = vec2(floor(squares * shape + 0.5), squares);
+    vec2 square = floor(SCREEN_UV * count);
+    // The middle of the square, and a little beside it, so that nothing small is missed.
+    vec2 middle = (square + vec2(0.5)) / count;
+    vec2 aside = vec2(0.22) / count;
+    vec3 seen = (sample(SCREEN_TEXTURE, middle + aside).rgb + sample(SCREEN_TEXTURE, middle - aside).rgb
+        + sample(SCREEN_TEXTURE, middle + vec2(aside.x, -aside.y)).rgb + sample(SCREEN_TEXTURE, middle - vec2(aside.x, -aside.y)).rgb) * 0.25;
+
+    // Steps that look alike are nearer to each other in the dark.
+    vec3 felt = sqrt(max(seen, vec3(0.0)));
+    felt = floor(felt * (steps - 1.0) + vec3(0.5 + (of_square(square) - 0.5) * pattern)) / (steps - 1.0);
+    target = vec4(felt * felt, 1.0);
+}

@@ -1,0 +1,13 @@
+// Colors the edges of the picture and leaves its middle as it is.
+uniform Look {
+    [[colour, name("Color")]] vec3 colour = vec3(0.05, 0.03, 0.12);
+    // Where it begins and where it is full, from 0 in the middle to 1 in the corners.
+    [[range(0, 1), name("Begins")]] float begins = 0.55;
+    [[range(0, 2), name("Is full")]] float is_full = 1.25;
+}
+
+fragment {
+    vec4 seen = sample(SCREEN_TEXTURE, SCREEN_UV);
+    float away = length(VIEW_UV * 2.0 - 1.0) / 1.414;
+    target = vec4(mix(seen.rgb, colour, smoothstep(begins, is_full, away)), seen.a);
+}

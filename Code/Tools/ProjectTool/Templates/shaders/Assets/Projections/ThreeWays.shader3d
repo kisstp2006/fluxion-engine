@@ -1,0 +1,19 @@
+// The same picture without the mesh's say. What is asked is where the point is in the world, and which way it faces: the picture is thrown
+// on it from above, from the front and from the side, and each counts for as much as the surface looks its way.
+uniform Look {
+    [[range(0.05, 5), name("Size of the picture"), unit("m")]] float size = 0.6;
+    // How soon one way gives over to the next.
+    [[range(1, 16), name("Sharpness")]] float sharpness = 6.0;
+}
+[[name("Picture")]] texture2d picture;
+
+fragment {
+    vec3 place = WORLD_POSITION / size;
+    vec3 share = pow(abs(normalize(WORLD_NORMAL)), vec3(sharpness));
+    share = share / (share.x + share.y + share.z);
+
+    vec3 from_side = sample(picture, vec2(place.z, -place.y)).rgb;
+    vec3 from_above = sample(picture, place.xz).rgb;
+    vec3 from_front = sample(picture, vec2(place.x, -place.y)).rgb;
+    ALBEDO = from_side * share.x + from_above * share.y + from_front * share.z;
+}

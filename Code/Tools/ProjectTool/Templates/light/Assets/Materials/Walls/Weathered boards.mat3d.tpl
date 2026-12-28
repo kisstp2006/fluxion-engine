@@ -1,0 +1,1 @@
+{ "albedo_color": [0.485, 0.456, 0.392], "roughness": 0.85, "albedo_texture": "{{Asset:Assets/Pictures/Boards.png}}", "normal_texture": "{{Asset:Assets/Pictures/Boards normal.png}}", "uv_scale": [1.6, 1.4] }

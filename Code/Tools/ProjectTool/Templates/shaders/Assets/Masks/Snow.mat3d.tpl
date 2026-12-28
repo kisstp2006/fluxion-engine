@@ -1,0 +1,1 @@
+{ "albedo_texture": "{{Asset:Assets/Shared/Palette.png}}", "roughness": 0.7, "shader": "{{Asset:Assets/Masks/Snow.shader3d}}", "shader_values": { "snow": 0.6, "noise": "{{Asset:Assets/Shared/Noise.png}}" } }

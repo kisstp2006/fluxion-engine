@@ -1,0 +1,20 @@
+// Things get the light that is where they are. The game works out how bright it is everywhere in the garden and gives it to this shader as a small picture.
+uniform Look {
+    // How large the garden is: what the picture of the light is laid over.
+    [[name("Size of the garden"), unit("px")]] vec2 garden = vec2(2976.0, 1824.0);
+    // Whose light it takes: a wall is seen from the side, and gets the light of the ground before it.
+    [[name("Light from"), unit("px")]] vec2 from = vec2(0.0, 0.0);
+    // How bright the brightest dot of the picture is.
+    [[range(1, 4), name("Brightest")]] float brightest = 2.0;
+    // From here on what is bright gets white only slowly, so that one still sees the stones below a lamp.
+    [[range(0, 1), name("Soft from")]] float soft = 0.45;
+}
+texture2d light;
+
+fragment {
+    vec4 seen = sample(TEXTURE, UV) * COLOR;
+    vec3 lit = seen.rgb * sample(light, (WORLD_POSITION + from) / garden).rgb * brightest;
+    vec3 over = max(lit - vec3(soft), vec3(0.0));
+    float room = 1.0 - soft;
+    target = vec4(min(lit, vec3(soft)) + room * (vec3(1.0) - exp(-over / room)), seen.a);
+}

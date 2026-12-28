@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project; Shares names the folder whose files it has too. -->
+<Template Name="Physics Playground" Description="A yard where things fall, swing and roll" Group="Tours" Order="60"
+          Title="Physics Playground" Requires="Renderer3D,Physics3D,Import,UI,Audio" Shares="tour"
+          Controls="Go from stand to stand with the arrow keys, start what is there with F and set it up again with E; a click throws a ball. Space shows the whole yard, and Esc quits. A controller works too." />

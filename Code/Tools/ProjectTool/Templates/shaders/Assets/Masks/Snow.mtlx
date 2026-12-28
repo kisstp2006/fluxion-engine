@@ -1,0 +1,78 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="snow" type="float" value="0.6" uiname="Snow" uisoftmin="0" uisoftmax="1" doc="How much of it has fallen: nought is none at all, and one lies even on steep sides."/>
+    <input name="torn" type="float" value="0.55" uiname="Torn edge" uisoftmin="0" uisoftmax="1"/>
+    <input name="patches" type="float" value="2.2" uiname="Patches" uisoftmin="0.2" uisoftmax="6" doc="To a metre."/>
+    <input name="softness" type="float" value="0.07" uiname="Softness of the edge" uisoftmin="0.01" uisoftmax="0.4"/>
+    <input name="snow_colour" type="color3" value="0.86, 0.92, 1" uiname="Colour"/>
+    <image name="painted" type="color3">
+      <input name="file" type="filename" value="../Shared/Palette.png" colorspace="srgb_texture"/>
+    </image>
+    <position name="where" type="vector3"/>
+    <normal name="faces" type="vector3"/>
+    <extract name="up" type="float" doc="Which way the surface looks: one where it is up.">
+      <input name="in" type="vector3" nodename="faces"/>
+      <input name="index" type="integer" value="1"/>
+    </extract>
+    <extract name="across" type="float">
+      <input name="in" type="vector3" nodename="where"/>
+      <input name="index" type="integer" value="0"/>
+    </extract>
+    <extract name="into" type="float">
+      <input name="in" type="vector3" nodename="where"/>
+      <input name="index" type="integer" value="2"/>
+    </extract>
+    <combine2 name="from_above" type="vector2">
+      <input name="in1" type="float" nodename="across"/>
+      <input name="in2" type="float" nodename="into"/>
+    </combine2>
+    <multiply name="larger" type="vector2">
+      <input name="in1" type="vector2" nodename="from_above"/>
+      <input name="in2" type="float" interfacename="patches"/>
+    </multiply>
+    <image name="clouds" type="float">
+      <input name="file" type="filename" value="../Shared/Noise.png"/>
+      <input name="texcoord" type="vector2" nodename="larger"/>
+    </image>
+    <subtract name="uneven" type="float">
+      <input name="in1" type="float" nodename="clouds"/>
+      <input name="in2" type="float" value="0.5"/>
+    </subtract>
+    <multiply name="tears" type="float">
+      <input name="in1" type="float" nodename="uneven"/>
+      <input name="in2" type="float" interfacename="torn"/>
+    </multiply>
+    <add name="looks_up" type="float">
+      <input name="in1" type="float" nodename="up"/>
+      <input name="in2" type="float" nodename="tears"/>
+    </add>
+    <mix name="needed" type="float" doc="The less snow there is, the more a place has to look up to have any.">
+      <input name="bg" type="float" value="1.35"/>
+      <input name="fg" type="float" value="-0.1"/>
+      <input name="mix" type="float" interfacename="snow"/>
+    </mix>
+    <add name="and_all" type="float">
+      <input name="in1" type="float" nodename="needed"/>
+      <input name="in2" type="float" interfacename="softness"/>
+    </add>
+    <smoothstep name="white" type="float">
+      <input name="in" type="float" nodename="looks_up"/>
+      <input name="low" type="float" nodename="needed"/>
+      <input name="high" type="float" nodename="and_all"/>
+    </smoothstep>
+    <mix name="covered" type="color3">
+      <input name="bg" type="color3" nodename="painted"/>
+      <input name="fg" type="color3" interfacename="snow_colour"/>
+      <input name="mix" type="float" nodename="white"/>
+    </mix>
+    <output name="colour" type="color3" nodename="covered"/>
+  </nodegraph>
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="made" output="colour"/>
+    <input name="specular_roughness" type="float" value="0.65"/>
+  </open_pbr_surface>
+  <surfacematerial name="Snow" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

@@ -1,0 +1,27 @@
+// Snow lies on what faces up. What is asked at each point is which way the surface there looks: the y of its normal is one on a
+// flat roof, nought on a wall, and below nought under a ledge.
+uniform Look {
+    // How much of it has fallen: nought is none at all, and one lies even on steep sides.
+    [[range(0, 1), name("Snow")]] float snow = 0.6;
+    // How much the patches of the noise move its edge.
+    [[range(0, 1), name("Torn edge")]] float torn = 0.55;
+    [[range(0.2, 6), name("Patches"), unit("to a metre")]] float patches = 2.2;
+    [[range(0.01, 0.4), name("Softness of the edge")]] float softness = 0.07;
+    [[colour, name("Colour")]] vec3 snow_colour = vec3(0.86, 0.92, 1.0);
+}
+[[name("Noise"), numbers]] texture2d noise;
+
+fragment {
+    float up = normalize(WORLD_NORMAL).y;
+    float uneven = sample(noise, WORLD_POSITION.xz * patches).r - 0.5;
+    // The less snow there is, the more a place has to look up to have any.
+    float needed = mix(1.35, -0.1, snow);
+    float white = smoothstep(needed, needed + softness, up + uneven * torn);
+
+    ALBEDO = mix(ALBEDO, snow_colour, white);
+    ROUGHNESS = mix(ROUGHNESS, 0.6, white);
+    // A few of its grains are mirrors just now, others when you have moved.
+    vec3 toward = normalize(CAMERA_POSITION - WORLD_POSITION);
+    float grain = sample(noise, WORLD_POSITION.xz * 5.0 + toward.xy * 0.6).g;
+    ROUGHNESS = mix(ROUGHNESS, 0.12, white * smoothstep(0.72, 0.8, grain));
+}

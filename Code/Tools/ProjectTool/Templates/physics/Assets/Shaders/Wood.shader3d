@@ -1,0 +1,25 @@
+// Planed wood. Its grain goes along the first number of the picture's place, a metre to one, so it goes with what moves.
+uniform Look {
+    [[colour, name("Dark grain")]] vec3 dark_grain = vec3(0.45, 0.25, 0.11);
+    [[range(1, 80), name("Lines across a metre")]] float lines = 34.0;
+}
+
+float at_corner(vec2 corner) {
+    return fract(sin(dot(corner, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float soft_noise(vec2 place) {
+    vec2 cell = floor(place);
+    vec2 at = place - cell;
+    at = at * at * (vec2(3.0) - 2.0 * at);
+    return mix(mix(at_corner(cell), at_corner(cell + vec2(1.0, 0.0)), at.x), mix(at_corner(cell + vec2(0.0, 1.0)), at_corner(cell + vec2(1.0, 1.0)), at.x), at.y);
+}
+
+fragment {
+    // The rings of the tree, cut lengthwise: long lines that bend a little.
+    float bend = soft_noise(UV * vec2(1.1, 2.2)) * 0.16;
+    float ring = soft_noise(vec2(UV.x * 0.9, (UV.y + bend) * lines));
+    float fine = soft_noise(vec2(UV.x * 6.0, UV.y * lines * 3.5));
+    ALBEDO = mix(dark_grain, ALBEDO, smoothstep(0.10, 0.55, ring * 0.72 + fine * 0.28));
+    ROUGHNESS = mix(ROUGHNESS + 0.15, ROUGHNESS, ring);
+}

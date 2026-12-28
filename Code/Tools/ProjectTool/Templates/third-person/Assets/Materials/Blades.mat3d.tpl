@@ -1,0 +1,1 @@
+{ "albedo_color": [0.085, 0.215, 0.028], "roughness": 0.9, "specular": 0.2, "shader": "{{Asset:Assets/Shaders/Plant.shader3d}}", "shader_values": { "tip_colour": [0.30, 0.46, 0.075], "variety": 0.5 } }

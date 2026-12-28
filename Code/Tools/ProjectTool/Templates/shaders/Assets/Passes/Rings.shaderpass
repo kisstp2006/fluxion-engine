@@ -1,0 +1,32 @@
+// Rings that go out over all there is. A pass knows of every pixel how far away it is, and so where in the world the thing is that it shows.
+// What is asked is how far that is from the lighthouse; where a ring is just now, its colour is added.
+uniform Look {
+    // Where the rings come from, in the world. The script TellsPlace on the lighthouse's lamp says it.
+    [[name("From"), unit("m")]] vec3 origin = vec3(0.0, 1.0, 0.0);
+    [[range(0, 20), name("Speed"), unit("m/s")]] float speed = 3.2;
+    [[range(0.5, 20), name("From ring to ring"), unit("m")]] float apart = 4.5;
+    // How long a ring still shows behind itself.
+    [[range(0.05, 6), name("Trail"), unit("m")]] float trail = 1.5;
+    // How far away they are gone.
+    [[range(1, 60), name("Reach"), unit("m")]] float reach = 17.0;
+    [[colour, name("Colour")]] vec3 ring_colour = vec3(0.1, 0.85, 1.0);
+    [[range(0, 1000), name("Brightness"), unit("cd/m²")]] float light = 34.0;
+    // How bright all else is meanwhile.
+    [[range(0, 1), name("Daylight")]] float daylight = 0.45;
+}
+
+fragment {
+    vec3 seen = sample(SCREEN_TEXTURE, SCREEN_UV).rgb;
+    float away = distance(WORLD_POSITION, origin);
+    // How far behind the last ring that came by here it is: nought just as it comes.
+    float behind = fract((TIME * speed - away) / apart) * apart;
+    float front = smoothstep(0.05, 0.0, behind);
+    float glow = exp(-behind / trail * 3.0) * 0.25;
+    // Along the trail there are thin lines, as on a map: one at each eighth of a metre in height, but none just at the floor's.
+    float height = abs(fract(WORLD_POSITION.y * 8.0 + 0.25) - 0.5);
+    float drawn = smoothstep(0.44, 0.49, height) * exp(-behind / trail * 2.0) * 0.6;
+    float there = 1.0 - smoothstep(reach * 0.5, reach, away);
+
+    // The pass is laid on the light, so what it adds is light too: it glows, and it is smoothed as all else is.
+    target = vec4(seen * daylight + ring_colour * light * (front + glow + drawn) * there, 1.0);
+}

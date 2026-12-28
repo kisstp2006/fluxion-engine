@@ -1,0 +1,31 @@
+// What is below a height is of the water. What is asked is how high a point is: its place in the world has the answer in its y.
+uniform Look {
+    // How high the water stood, over the floor of the hall.
+    [[range(0, 2), name("Height of the water"), unit("m")]] float level = 0.9;
+    // How far the noise moves the line up and down.
+    [[range(0, 0.5), name("Uneven"), unit("m")]] float uneven = 0.24;
+    // How far above the moss the stone is still wet.
+    [[range(0, 0.5), name("Wet above it"), unit("m")]] float wet_above = 0.16;
+    [[colour, name("Moss")]] vec3 moss = vec3(0.09, 0.2, 0.035);
+    [[colour, name("Tips of the moss")]] vec3 moss_tips = vec3(0.36, 0.5, 0.1);
+}
+[[name("Noise"), numbers]] texture2d noise;
+
+fragment {
+    vec4 clouds = sample(noise, UV * 0.5);
+    vec4 grains = sample(noise, UV * 1.5);
+    // How far this point is under the line: above nought below it.
+    float under = level - WORLD_POSITION.y + (clouds.r - 0.5) * uneven * 2.0;
+    float wet = smoothstep(0.0 - wet_above, 0.02 - wet_above, under);
+    // Moss takes hold in the hollows of the grains first.
+    float grown = smoothstep(0.0, 0.05, under - (1.0 - grains.r) * 0.09);
+
+    // Stone has a colour of its own, lighter and darker by the noise; wet it is darker, and it shines.
+    ALBEDO = ALBEDO * (0.78 + clouds.r * 0.35 + (grains.g - 0.5) * 0.3) * mix(1.0, 0.42, wet);
+    ROUGHNESS = mix(ROUGHNESS, 0.16, wet);
+    // Tufts are light at their tips and dark between them.
+    float tuft = sample(noise, UV * 1.25 + vec2(0.4, 0.1)).g * 0.55 + grains.r * 0.6;
+    ALBEDO = mix(ALBEDO, mix(moss, moss_tips, smoothstep(0.42, 0.8, tuft)), grown);
+    ROUGHNESS = mix(ROUGHNESS, 0.95, grown);
+    AO = mix(1.0, smoothstep(0.2, 0.75, tuft) * 0.7 + 0.3, grown);
+}

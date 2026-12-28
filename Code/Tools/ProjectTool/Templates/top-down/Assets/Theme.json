@@ -1,0 +1,30 @@
+{
+  "fluxion_theme": 1,
+  "types": {
+    "Plate": { "base_type": "Panel", "background": "#1B1836D9", "border": 0, "corners": 18, "padding": 12 },
+    "Card": { "base_type": "Panel", "background": "#282347", "border": 3, "border_color": "#E0AC50", "corners": 24, "padding": 30 },
+    "Heading": { "font_size": 34, "font_color": "#E0AC50" },
+    "Wave": { "font_size": 62, "font_color": "#FFF3D0" },
+    "Kept": { "font_size": 24, "font_color": "#FFF3D0" },
+    "Points": { "font_size": 46, "font_color": "#FFF3D0" },
+    "Times": { "font_size": 28, "font_color": "#FFD94A" },
+    "Body": { "font_size": 22, "font_color": "#C9C3E6" },
+    "Hint": { "font_size": 20, "font_color": "#F3EEDC" },
+    "Button": {
+      "background": "#2C9AA0",
+      "border": 3,
+      "border_color": "#1B1836",
+      "corners": 14,
+      "font_size": 23,
+      "font_color": "#FFFDF0",
+      "styles": {
+        "hover": { "background": "#38B6BC" },
+        "pressed": { "background": "#21777C" },
+        "focus": { "border": 3, "border_color": "#FFD94A" }
+      }
+    },
+    "Primary": { "base_type": "Button" },
+    "ProgressBar": { "background": "#1B1836D9", "border": 0, "corners": 4 },
+    "ProgressBarFill": { "background": "#FFD94A", "border": 0, "corners": 4 }
+  }
+}

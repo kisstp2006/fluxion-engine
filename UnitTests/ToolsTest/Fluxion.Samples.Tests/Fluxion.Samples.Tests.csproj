@@ -3,27 +3,50 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>Fluxion.Samples.Tests</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Templates>$(MSBuildThisFileDirectory)../../../Code/Tools/ProjectTool/Templates/</Templates>
   </PropertyGroup>
   <Import Project="../../../Fluxion.props" />
+  <PropertyGroup>
+    <!-- The plays are found by what they say of themselves. -->
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Code/Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
     <ProjectReference Include="../../../Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
-    <ProjectReference Include="../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
-    <ProjectReference Include="../../../Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Audio/Fluxion.Sound.csproj" />
-    <!-- The scripts of the samples as they are in their templates. -->
-    <SampleCode Include="../../../Code/Tools/ProjectTool/Templates/cards/Game/*.cs.tpl" Exclude="../../../Code/Tools/ProjectTool/Templates/cards/Game/Program.cs.tpl" Called="Cards" />
-    <SampleCode Include="../../../Code/Tools/ProjectTool/Templates/materials/Game/*.cs.tpl" Called="Gallery" />
-    <None Include="../../../Code/Tools/ProjectTool/Templates/cards/**/*" LinkBase="cards" />
-    <None Include="../../../Code/Tools/ProjectTool/Templates/materials/**/*" LinkBase="materials" />
+    <ProjectReference Include="../../../Code/EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
+    <!-- The samples that are played: a template, the name of the project and the namespace that is made of it here, and beside this file
+         a <Called>Play.cs with what the player does. With -p:Sample=cards that one alone. -->
+    <Played Include="cards" Called="Cards" />
+    <Played Include="platformer" Called="Platformer" />
+    <Played Include="top-down" Called="TopDown" />
+    <Played Include="third-person" Called="ThirdPerson" />
+    <Played Include="materials" Called="Gallery" Shares="tour" />
+    <Played Include="shaders" Called="Showcase" Shares="tour" />
+    <Played Include="light" Called="LightTour" Shares="tour" />
+    <Played Include="physics" Called="Playground" Shares="tour" />
+    <Compile Remove="*Play.cs" />
+    <None Include="*Play.cs" />
   </ItemGroup>
+  <!-- The scripts of the samples as they are in their templates. -->
   <Target Name="WriteSampleCode" BeforeTargets="BeforeCompile;CoreCompile">
     <ItemGroup>
+      <Taken Include="@(Played)" Condition="'$(Sample)' == '' or '%(Identity)' == '$(Sample)'" />
+      <SampleFolder Include="@(Taken)" />
+      <SampleFolder Include="%(Taken.Shares)" Called="%(Taken.Called)" />
+      <SampleCode Include="$(Templates)%(SampleFolder.Identity)/Game/*.cs.tpl" Called="%(SampleFolder.Called)" />
+      <SampleCode Remove="$(Templates)*/Game/Program.cs.tpl" />
       <SampleCode>
         <Made>$(IntermediateOutputPath)%(Called)/%(Filename)</Made>
         <Text>$([MSBuild]::Escape($([System.IO.File]::ReadAllText('%(FullPath)').Replace('{{Namespace}}', '%(Called)'))))</Text>
       </SampleCode>
-      <Compile Include="@(SampleCode->'%(Made)')" />
+      <Compile Include="@(SampleCode->'%(Made)');@(Taken->'%(Called)Play.cs')" />
     </ItemGroup>
     <WriteLinesToFile File="%(SampleCode.Made)" Lines="%(SampleCode.Text)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>

@@ -1,0 +1,36 @@
+// Fire is noise that goes up. What is asked is how hot a point is: hot in the middle of the flame and near the coals, colder the higher
+// it is and wherever the noise bites into it. The heat then has its colour, and how much of what is behind is hidden.
+uniform Look {
+    [[range(0, 4), name("Speed")]] float speed = 0.9;
+    [[range(0, 2), name("How ragged")]] float ragged = 1.25;
+    [[colour, name("Coldest")]] vec3 cold = vec3(0.75, 0.05, 0.005);
+    [[colour, name("Between")]] vec3 warm = vec3(1.0, 0.27, 0.02);
+    [[colour, name("Hottest")]] vec3 hot = vec3(1.0, 0.76, 0.28);
+    [[range(0, 1000), name("Brightness"), unit("cd/m²")]] float light = 95.0;
+}
+[[name("Noise"), numbers]] texture2d noise;
+
+// It leans now to one side and now to another, the more the higher, and never farther than this.
+[[reach(0.35)]] vertex {
+    float up = 1.0 - UV.y;
+    vec4 wind = sample_level(noise, vec2(TIME * 0.11, up * 0.25 - TIME * 0.35), 0.0);
+    vec4 other = sample_level(noise, vec2(0.5 - TIME * 0.13, up * 0.25 - TIME * 0.31), 0.0);
+    VERTEX.x += (wind.r - 0.5) * up * 0.45;
+    VERTEX.z += (other.r - 0.5) * up * 0.45;
+}
+
+fragment {
+    float up = 1.0 - UV.y;
+    // Two noises, the finer going up faster.
+    float large = sample(noise, vec2(UV.x * 2.0, UV.y * 0.7 + TIME * speed * 0.5)).r;
+    float small = sample(noise, vec2(UV.x * 4.0 + 0.3, UV.y * 1.5 + TIME * speed)).r;
+    float bites = (smoothstep(0.25, 0.75, large) * 0.6 + smoothstep(0.25, 0.75, small) * 0.4) * ragged;
+    // One where the flame is seen through its middle, nought at its outline.
+    float thick = abs(dot(normalize(WORLD_NORMAL), normalize(CAMERA_POSITION - WORLD_POSITION)));
+
+    float heat = thick * 1.2 + (1.0 - up) * 0.55 - bites - up * 0.3;
+    vec3 colour = mix(mix(cold, warm, smoothstep(0.05, 0.4, heat)), hot, smoothstep(0.4, 1.0, heat));
+    ALBEDO = vec3(0.0);
+    ALPHA = smoothstep(0.0, 0.25, heat) * smoothstep(0.0, 0.08, up);
+    EMISSION = colour * light * (0.3 + 1.7 * smoothstep(0.1, 1.1, heat));
+}

@@ -1,0 +1,1 @@
+{ "albedo_color": [0.1, 0.08, 0.068], "roughness": 0.9, "normal_texture": "{{Asset:Assets/Pictures/Plaster normal.png}}", "uv_scale": [2, 1.5] }

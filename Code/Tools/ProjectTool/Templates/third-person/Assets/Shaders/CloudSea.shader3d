@@ -1,0 +1,66 @@
+// A sea of clouds seen from above: a flat disc that this lifts into round tops, which drift with the wind.
+uniform Look {
+    [[colour, name("In the hollows")]] vec3 hollow_colour = vec3(0.50, 0.63, 0.82);
+    [[range(10, 1000), name("Width of a top"), unit("m")]] float width = 105.0;
+    [[range(0, 100), name("Height of a top"), unit("m")]] float height = 30.0;
+    [[range(0, 50), name("Drift"), unit("m/s")]] float drift = 2.5;
+    // How hard the light and the shade on it are.
+    [[range(0, 1), name("Contrast")]] float contrast = 0.55;
+}
+
+// The small tops on the large ones: how many times as many there are, and how high they are beside them. The pieces of the disc get wider
+// the farther out they are: so far from its middle, in metres, they are too wide for the small tops, and at last for the large ones.
+const float finer = 2.9;
+const float lower = 0.34;
+const float small_from = 120.0;
+const float small_to = 420.0;
+const float large_from = 700.0;
+const float large_to = 2600.0;
+// How round the hollows between two tops are: less is rounder.
+const float hollows = 5.5;
+
+vec2 at_corner(vec2 corner) {
+    vec2 mixed = vec2(dot(corner, vec2(127.1, 311.7)), dot(corner, vec2(269.5, 183.3)));
+    return fract(sin(mixed) * 43758.5453);
+}
+
+// Round tops that lie beside each other without a pattern, one to each whole place: how high they are, and how that changes along x and z.
+vec3 tops(vec2 place) {
+    vec2 cell = floor(place);
+    vec3 sum = vec3(0.0);
+    float counted = 0.0;
+    for (int x = -1; x <= 1; x += 1) {
+        for (int z = -1; z <= 1; z += 1) {
+            vec2 corner = cell + vec2(float(x), float(z));
+            vec2 own = at_corner(corner);
+            vec2 away = place - corner - own;
+            float high = 0.75 + 0.5 * own.x * own.y - dot(away, away);
+            float counts = exp(hollows * high);
+            sum += vec3(high, -2.0 * away) * counts;
+            counted += counts;
+        }
+    }
+    return sum / counted;
+}
+
+// How high the clouds are at a place, about nought to one, and how that changes along x and z in a metre.
+vec3 billows(vec2 world) {
+    float far = length(world);
+    vec2 place = (world + vec2(TIME * drift, 0.0)) / width;
+    vec3 large = tops(place) * vec3(1.0, vec2(1.0 / width));
+    vec3 small = tops(place * finer + vec2(17.0)) * vec3(1.0, vec2(finer / width)) * lower;
+    return large * (1.0 - smoothstep(large_from, large_to, far)) + small * (1.0 - smoothstep(small_from, small_to, far));
+}
+
+[[reach(60)]] vertex {
+    vec3 here = billows(WORLD_POSITION.xz);
+    VERTEX.y = (here.x - 0.5) * height;
+    NORMAL = normalize(vec3(-here.y * height * contrast, 1.0, -here.z * height * contrast));
+}
+
+fragment {
+    float high = billows(WORLD_POSITION.xz).x;
+    float far = smoothstep(large_from, large_to, length(WORLD_POSITION.xz));
+    ALBEDO = mix(hollow_colour, ALBEDO, max(smoothstep(0.0, 0.9, high), far));
+    ROUGHNESS = 1.0;
+}

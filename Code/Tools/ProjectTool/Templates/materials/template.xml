@@ -1,4 +1,4 @@
 <!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
-<Template Name="Material Gallery" Description="Twenty materials: plain, of nodes, toon and by hand" Group="Games" Order="57"
-          Title="Material Gallery" Requires="Renderer3D,Import,UI"
+<Template Name="Material Gallery" Description="Twenty materials: plain, of nodes, toon and by hand" Group="Tours" Order="57"
+          Title="Material Gallery" Requires="Renderer3D,Import,UI" Shares="tour"
           Controls="Go from material to material with the arrow keys, drag to look round it and turn the wheel to come nearer. Space shows them all, and Esc quits." />

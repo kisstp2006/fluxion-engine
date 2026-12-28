@@ -1,0 +1,26 @@
+// The lines of a drawing. What is asked is how far away each pixel is and which way it looks; where one of the two jumps from a pixel to
+// the next, something ends there, and a line is drawn. It is laid on the light, before the engine smooths the edges, and so the lines are
+// smoothed with them.
+uniform Look {
+    [[range(0.5, 6), name("Width of the lines"), unit("px of 720")]] float width = 2.6;
+    // How much farther the next pixel has to be, as a share of the distance.
+    [[range(0.001, 0.2), name("Step in distance")]] float distance_step = 0.035;
+    [[range(0.01, 1), name("Step in the way it looks")]] float normal_step = 0.32;
+}
+
+fragment {
+    // As wide on a large screen as on a small one, but never so thin that it falls between the pixels.
+    float high = max(width / 720.0, SCREEN_PIXEL_SIZE.y * 1.5);
+    vec2 one = vec2(SCREEN_PIXEL_SIZE.x / SCREEN_PIXEL_SIZE.y, 1.0) * high * 0.5;
+    vec2 other = vec2(one.x, -one.y);
+
+    // Across the pixel, corner to corner, both ways. A plane has as much on the one side as on the other, and so no line.
+    float here = distance_at(VIEW_UV);
+    float bent = abs(distance_at(VIEW_UV + one) + distance_at(VIEW_UV - one) - here * 2.0) + abs(distance_at(VIEW_UV + other) + distance_at(VIEW_UV - other) - here * 2.0);
+    float jump = smoothstep(distance_step * 0.5, distance_step, bent / max(here, 0.001));
+    float turn = distance(normal_at(VIEW_UV + one), normal_at(VIEW_UV - one)) + distance(normal_at(VIEW_UV + other), normal_at(VIEW_UV - other));
+    float drawn = max(jump, smoothstep(normal_step, normal_step * 2.0, turn));
+
+    // Where a line is, no light comes from. What has no light is ink in the pass after this one.
+    target = vec4(sample(SCREEN_TEXTURE, SCREEN_UV).rgb * (1.0 - drawn), 1.0);
+}

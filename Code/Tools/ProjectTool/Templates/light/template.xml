@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Light and Picture" Description="Sixteen small stage sets, each about one side of light" Group="Tours" Order="59"
+          Title="Light and Picture" Requires="Renderer3D,Import,UI" Shares="tour"
+          Controls="Go from set to set with the arrow keys and press E to see each with and without what it is about. Drag to look round it and turn the wheel to come nearer. Space shows them all, and Esc quits." />

@@ -1,0 +1,24 @@
+// A mown lawn: stripes where the mower went to and fro, and tufts in them.
+uniform Look {
+    [[colour, name("Every other stripe")]] vec3 other_stripe = vec3(0.175, 0.375, 0.055);
+    [[range(0.5, 20), name("Width of a stripe"), unit("m")]] float stripe_width = 2.6;
+}
+
+float at_corner(vec2 corner) {
+    return fract(sin(dot(corner, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float soft_noise(vec2 place) {
+    vec2 cell = floor(place);
+    vec2 at = place - cell;
+    at = at * at * (vec2(3.0) - 2.0 * at);
+    return mix(mix(at_corner(cell), at_corner(cell + vec2(1.0, 0.0)), at.x), mix(at_corner(cell + vec2(0.0, 1.0)), at_corner(cell + vec2(1.0, 1.0)), at.x), at.y);
+}
+
+fragment {
+    vec2 place = WORLD_POSITION.xz;
+    float across = (place.x + place.y * 0.35) / stripe_width + soft_noise(place * 0.4) * 0.12;
+    float stripe = smoothstep(-0.12, 0.12, sin(across * 3.14159265));
+    float tufts = soft_noise(place * 9.0) * 0.55 + soft_noise(place * 26.0) * 0.45;
+    ALBEDO = mix(ALBEDO, other_stripe, stripe) * (0.74 + 0.52 * tufts) * (0.88 + 0.24 * soft_noise(place * 0.13));
+}

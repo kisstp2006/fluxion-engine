@@ -1,0 +1,22 @@
+// Painted light. The engine asks whether a point is in the light or in the shade, and nothing between; this says which colour it has in
+// each. The rim is asked of the look: where the surface turns away from it, the thing has its outline.
+uniform Look {
+    // What the colour is multiplied by where no light falls.
+    [[colour, name("Shade")]] vec3 shade = vec3(0.2, 0.26, 0.6);
+    // How far in from the outline the rim reaches.
+    [[range(0, 1), name("Width of the rim")]] float rim_width = 0.34;
+    [[colour, name("Rim")]] vec3 rim_colour = vec3(1.0, 0.72, 0.45);
+    [[range(0, 1000), name("Brightness of the rim"), unit("cd/m²")]] float rim_light = 60.0;
+}
+
+fragment {
+    // How dark a colour is in the shade is chosen, and so is that it goes toward blue.
+    SHADE = ALBEDO * shade;
+
+    float facing = saturate(dot(normalize(WORLD_NORMAL), normalize(CAMERA_POSITION - WORLD_POSITION)));
+    // Two steps again: rim or none.
+    float rim = smoothstep(1.0 - rim_width, 1.0 - rim_width + 0.03, 1.0 - facing);
+    // It is a light from behind and above, so what looks down has none.
+    rim *= smoothstep(-0.1, 0.25, WORLD_NORMAL.y);
+    EMISSION = rim_colour * mix(vec3(0.4), ALBEDO, 0.6) * rim * rim_light;
+}

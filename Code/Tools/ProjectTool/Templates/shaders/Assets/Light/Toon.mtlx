@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="made">
+    <input name="shade" type="color3" value="0.2, 0.26, 0.6" uiname="Shade" doc="What the colour is multiplied by where no light falls."/>
+    <input name="rim_width" type="float" value="0.34" uiname="Width of the rim" uisoftmin="0" uisoftmax="1"/>
+    <input name="rim_colour" type="color3" value="1, 0.72, 0.45" uiname="Rim"/>
+    <input name="rim_light" type="float" value="60" uiname="Brightness of the rim" uisoftmin="0" uisoftmax="1000" doc="In cd/m²."/>
+    <image name="painted" type="color3">
+      <input name="file" type="filename" value="../Shared/Palette.png" colorspace="srgb_texture"/>
+    </image>
+    <multiply name="dark" type="color3">
+      <input name="in1" type="color3" nodename="painted"/>
+      <input name="in2" type="color3" interfacename="shade"/>
+    </multiply>
+    <facingratio name="away" type="float" doc="One where the surface turns away from the look.">
+      <input name="invert" type="boolean" value="true"/>
+    </facingratio>
+    <subtract name="inner" type="float">
+      <input name="in1" type="float" value="1"/>
+      <input name="in2" type="float" interfacename="rim_width"/>
+    </subtract>
+    <add name="outer" type="float">
+      <input name="in1" type="float" nodename="inner"/>
+      <input name="in2" type="float" value="0.03"/>
+    </add>
+    <smoothstep name="edge" type="float">
+      <input name="in" type="float" nodename="away"/>
+      <input name="low" type="float" nodename="inner"/>
+      <input name="high" type="float" nodename="outer"/>
+    </smoothstep>
+    <normal name="faces" type="vector3"/>
+    <extract name="up" type="float">
+      <input name="in" type="vector3" nodename="faces"/>
+      <input name="index" type="integer" value="1"/>
+    </extract>
+    <smoothstep name="from_above" type="float">
+      <input name="in" type="float" nodename="up"/>
+      <input name="low" type="float" value="-0.1"/>
+      <input name="high" type="float" value="0.25"/>
+    </smoothstep>
+    <multiply name="rim" type="float">
+      <input name="in1" type="float" nodename="edge"/>
+      <input name="in2" type="float" nodename="from_above"/>
+    </multiply>
+    <mix name="tinted" type="color3">
+      <input name="bg" type="color3" value="0.4, 0.4, 0.4"/>
+      <input name="fg" type="color3" nodename="painted"/>
+      <input name="mix" type="float" value="0.6"/>
+    </mix>
+    <multiply name="own" type="color3">
+      <input name="in1" type="color3" nodename="tinted"/>
+      <input name="in2" type="color3" interfacename="rim_colour"/>
+    </multiply>
+    <multiply name="bright" type="float">
+      <input name="in1" type="float" nodename="rim"/>
+      <input name="in2" type="float" interfacename="rim_light"/>
+    </multiply>
+    <multiply name="glow" type="color3">
+      <input name="in1" type="color3" nodename="own"/>
+      <input name="in2" type="float" nodename="bright"/>
+    </multiply>
+    <output name="colour" type="color3" nodename="painted"/>
+    <output name="shade_there" type="color3" nodename="dark"/>
+    <output name="light" type="color3" nodename="glow"/>
+  </nodegraph>
+  <toon_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="made" output="colour"/>
+    <input name="shade_color" type="color3" nodegraph="made" output="shade_there"/>
+    <input name="emission_color" type="color3" nodegraph="made" output="light"/>
+    <input name="shading_toony" type="float" value="0.95"/>
+    <input name="outline" type="string" value="world"/>
+    <input name="outline_width" type="float" value="0.0045"/>
+    <input name="outline_color" type="color3" value="0.05, 0.03, 0.09"/>
+    <input name="emission_luminance" type="float" value="1"/>
+  </toon_surface>
+  <surfacematerial name="Toon" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface"/>
+  </surfacematerial>
+</materialx>

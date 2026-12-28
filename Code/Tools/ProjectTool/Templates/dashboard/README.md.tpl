@@ -1,4 +1,4 @@
-# {{Namespace}}
+# {{Title}}
 
 {{Controls}}
 

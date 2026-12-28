@@ -1,0 +1,40 @@
+// One tile, laid many times. What is asked is in which cell a point is and where in it: the whole part and the rest of its place. The
+// number of the cell says how its tile is turned, and when it turns on.
+uniform Look {
+    [[range(1, 40, 1), name("Tiles round it")]] float around = 18.0;
+    [[range(1, 20, 1), name("Tiles up it")]] float upward = 5.0;
+    // How long it is until a tile turns again.
+    [[range(1, 20), name("Turns every"), unit("s")]] float every = 5.0;
+    [[range(0.02, 0.3), name("Width of the bands")]] float band = 0.15;
+    [[colour, name("Ground")]] vec3 ground = vec3(0.82, 0.77, 0.66);
+    [[colour, name("Bands")]] vec3 bands = vec3(0.015, 0.09, 0.3);
+    [[colour, name("Line beside the bands")]] vec3 border = vec3(0.78, 0.38, 0.09);
+}
+
+float of_cell(vec2 cell, float which) {
+    return fract(sin(dot(cell, vec2(127.1, 311.7)) + which * 19.19) * 43758.5453);
+}
+
+fragment {
+    vec2 place = UV * vec2(around, upward);
+    vec2 cell = floor(place);
+    vec2 at = place - cell - vec2(0.5);
+
+    // Quarters of a turn: some to begin with, and one more each time, quickly at first and slowly to its end.
+    float clock = TIME / every + of_cell(cell, 1.0);
+    float quarters = floor(of_cell(cell, 2.0) * 4.0) + floor(clock) + smoothstep(0.0, 0.16, fract(clock));
+    float angle = quarters * 1.5707963;
+    at = vec2(at.x * cos(angle) - at.y * sin(angle), at.x * sin(angle) + at.y * cos(angle));
+
+    // Two quarters of a circle, about two corners across from each other. They meet those of the next tile however it is turned.
+    float to_band = min(abs(length(at - vec2(0.5)) - 0.5), abs(length(at + vec2(0.5)) - 0.5));
+    float pixel = length(ddx(place)) + length(ddy(place));
+    float is_band = 1.0 - smoothstep(band - pixel, band + pixel, to_band);
+    float is_border = 1.0 - smoothstep(0.022 - pixel * 0.5, 0.022 + pixel, abs(to_band - band - 0.055));
+
+    // The joints are where it is not far to the side of the cell.
+    vec2 to_side = vec2(0.5) - abs(place - cell - vec2(0.5));
+    float joint = 1.0 - smoothstep(0.018, 0.018 + pixel, min(to_side.x, to_side.y));
+    ALBEDO = mix(mix(mix(ground, border, is_border), bands, is_band), vec3(0.1, 0.09, 0.08), joint);
+    ROUGHNESS = mix(0.09, 0.85, joint);
+}

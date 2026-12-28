@@ -1,0 +1,25 @@
+// The painted floor of a play court: rough, and lighter where many feet have been.
+uniform Look {
+    [[colour, name("Where it is worn")]] vec3 worn = vec3(0.105, 0.295, 0.29);
+    [[range(0.5, 20), name("Size of the patches"), unit("m")]] float patch_size = 4.5;
+}
+
+float at_corner(vec2 corner) {
+    return fract(sin(dot(corner, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float soft_noise(vec2 place) {
+    vec2 cell = floor(place);
+    vec2 at = place - cell;
+    at = at * at * (vec2(3.0) - 2.0 * at);
+    return mix(mix(at_corner(cell), at_corner(cell + vec2(1.0, 0.0)), at.x), mix(at_corner(cell + vec2(0.0, 1.0)), at_corner(cell + vec2(1.0, 1.0)), at.x), at.y);
+}
+
+fragment {
+    vec2 place = WORLD_POSITION.xz;
+    float patches = soft_noise(place / patch_size) * 0.6 + soft_noise(place / patch_size * 3.7) * 0.4;
+    // Grains of sand in the paint, which are too small to be seen from afar.
+    float grain = soft_noise(place * 38.0) * 0.5 + soft_noise(place * 90.0) * 0.5;
+    ALBEDO = mix(ALBEDO, worn, smoothstep(0.35, 0.8, patches)) * (0.86 + 0.28 * grain);
+    ROUGHNESS = 0.92 - 0.12 * patches;
+}

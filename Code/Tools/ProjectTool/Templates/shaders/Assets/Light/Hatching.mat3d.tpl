@@ -1,0 +1,1 @@
+{ "shading": "toon", "toon": { "shading_toony": 0.9, "outline_width_mode": "world", "outline_width": 0.003, "outline_color": [0.03, 0.045, 0.11] }, "shader": "{{Asset:Assets/Light/Hatching.shader3d}}", "shader_values": { "strokes": "{{Asset:Assets/Light/Strokes.png}}" } }

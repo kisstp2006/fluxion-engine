@@ -1,0 +1,32 @@
+// A drawing in ink. The engine says where light falls and where it does not, shadows and all; in the light there is paper, and in the
+// shade the strokes of a pen. How many they are is asked of the way the surface looks: the more away from the light, the more.
+uniform Look {
+    [[colour, name("Paper")]] vec3 paper = vec3(0.84, 0.86, 0.82);
+    // In the shade paper is blue.
+    [[colour, name("Paper in the shade")]] vec3 shade_paper = vec3(0.16, 0.25, 0.42);
+    [[colour, name("Ink")]] vec3 ink = vec3(0.03, 0.045, 0.11);
+    // How many metres of the thing one picture of strokes covers.
+    [[range(0.05, 2), name("Size of the strokes"), unit("m")]] float size = 0.34;
+    // The hand draws it anew so many times a second.
+    [[range(0, 24), name("Drawn anew"), unit("a second")]] float redrawn = 3.0;
+    [[name("Way to the light")]] vec3 light_way = vec3(-0.75, 0.6, 0.35);
+}
+// Few strokes in red, crossed ones in green, and in blue so many that little paper is left.
+[[name("Strokes"), numbers]] texture2d strokes;
+
+fragment {
+    // The strokes are thrown on it from the front, a little from above and aside, so that they lie on all that is seen.
+    vec2 place = vec2(WORLD_POSITION.x - WORLD_POSITION.z * 0.35, WORLD_POSITION.z * 0.8 - WORLD_POSITION.y) / size;
+    place += vec2(0.37, 0.71) * floor(TIME * redrawn);
+    vec3 drawn = sample(strokes, place).rgb;
+
+    // One where it looks to the light, nought where it looks away.
+    float lit = dot(normalize(WORLD_NORMAL), normalize(light_way)) * 0.5 + 0.5;
+    float few = drawn.r;
+    float more = mix(drawn.g, drawn.r, smoothstep(0.42, 0.62, lit));
+    float most = mix(drawn.b, more, smoothstep(0.2, 0.36, lit));
+
+    // In the light the paper is plain; where the light ends the strokes begin.
+    ALBEDO = mix(ink, paper, mix(few, 1.0, smoothstep(0.5, 0.62, lit)));
+    SHADE = mix(ink, shade_paper, min(most, drawn.g));
+}
