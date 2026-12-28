@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
+using Fluxion.Animation.Evaluation;
 using Fluxion.Plugins.Timeline.Playing;
 
 namespace Fluxion.Plugins.Timeline.Tracks;
@@ -16,6 +17,19 @@ public abstract class KeyedTrack : TimelineTrack
     public bool Steps { get; set; }
 
     public override float End => Keys.Count == 0 ? 0 : Keys[^1].Time;
+
+    /// <summary>The key whose value a track that steps has at a time: the last that has come, and the first before any has.</summary>
+    internal int IndexAt(float time)
+    {
+        var (from, to) = (0, Keys.Count);
+        while (from < to)
+        {
+            var middle = (from + to) / 2;
+            if (Keys[middle].Time <= time) from = middle + 1;
+            else to = middle;
+        }
+        return Math.Max(from - 1, 0);
+    }
 
     protected internal override void Read(TimelineObject json)
     {
@@ -89,6 +103,11 @@ public sealed class PropertyTrack(string field = "") : KeyedTrack
         base.Write(json);
     }
 
+    protected internal override void ReadAhead(TimelineAssets assets)
+    {
+        if (MovesField) assets.ReadFor(PropertyField.ResolveWhole(Field)?.Component.Name ?? "", Keys);
+    }
+
     protected internal override TrackPlaying? Bind(TrackBinder binder) => PropertyPlaying.Of(this, binder);
 }
 
@@ -117,7 +136,9 @@ public sealed class ScriptTrack(string script = "", string field = "") : KeyedTr
         base.Write(json);
     }
 
-    protected internal override TrackPlaying? Bind(TrackBinder binder) => null;
+    protected internal override void ReadAhead(TimelineAssets assets) => assets.ReadFor(Script, Keys);
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => ScriptPlaying.Of(this, binder);
 }
 
 /// <summary>Switches the role on and off, with all that is under it: keys of <c>true</c> and <c>false</c>. What it was before the first of them it is

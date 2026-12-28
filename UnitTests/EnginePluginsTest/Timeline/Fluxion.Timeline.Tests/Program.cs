@@ -9,6 +9,7 @@ using Fluxion.Timelines.Tests;
     ("play", PlayTests.Run),
     ("pose", PoseTests.Run),
     ("clip", ClipTests.Run),
+    ("step", StepTests.Run),
     ("sound", SoundTests.Run),
     ("scene", SceneTests.Run),
 ];

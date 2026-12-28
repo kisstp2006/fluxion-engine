@@ -28,7 +28,10 @@ internal sealed class PropertyPlaying : TrackPlaying
         var kind = ValueKind.Number;
         if (track.MovesField)
         {
-            if (PropertyField.Resolve(track.Field, out var why) is not { } field) return binder.Refuse($"{track.Field}: {why.Reason()}");
+            if (KeptPlaying.IsKept(track, binder)) return KeptPlaying.Of(track, binder);
+            var field = PropertyField.Resolve(track.Field, out var why);
+            if (field?.Kind == ValueKind.Name || why == TrackProblem.CannotMove) return StepsPlaying.Of(track, binder);
+            if (field is null) return binder.Refuse($"{track.Field}: {why.Reason()}");
             kind = field.Kind;
         }
         else if (track.Bone.Length > 0 || track.Humanoid.Length > 0) kind = track.Field == TrackProperties.Rotation ? ValueKind.Rotation : ValueKind.Vector3;

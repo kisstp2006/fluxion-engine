@@ -111,6 +111,16 @@ internal sealed class Game : IDisposable
         for (var frame = 0; frame < count; frame++) Application.RunFrame();
     }
 
+    /// <summary>Goes on until a player has played its first frame: its files are read in the background, for as long as that takes.</summary>
+    public void Begin(Entity player)
+    {
+        for (var frame = 0; frame < 5000 && player.Get<TimelinePlayer>().Value.Time == 0; frame++)
+        {
+            Frames(1);
+            Thread.Sleep(1);
+        }
+    }
+
     /// <summary>Sounds that a test mixes itself, as if the Audio plugin was on.</summary>
     public Sounds MixSounds()
     {

@@ -18,18 +18,22 @@ public sealed class LaidSlot
     private readonly LaidPlace? _place;
     /// <summary>The field that it lies over, by the names of a scene, <c>Transform2D.x,y</c>; empty for a bone, which is no part of a component.</summary>
     private readonly string _name;
+    /// <summary>For a component's field, whose bytes may say more than a track's value does; null for the rest.</summary>
+    private readonly LaidBytes? _bytes;
     private TrackValue _under, _laid;
     private bool _isLaid;
 
     internal LaidSlot(GameWorld world, AnimationRig rig, AnimationTrack track, in BoundTrack bound)
     {
         (_rig, _slot, _place) = (rig, bound.Slot, LaidPlace.Of(world, rig, bound.Slot));
-        _name = rig.SlotAt(bound.Slot).Kind switch
+        ref readonly var target = ref rig.SlotAt(bound.Slot);
+        if (target is { Kind: SlotKind.Property, Field: { } field }) _bytes = new LaidBytes(world, target.Entity, field);
+        _name = target.Kind switch
         {
             // A person's bone that is an entity of its own is moved by its transform.
             SlotKind.Property => bound.Fitted ? PlaceComponent + track.Property : track.Property,
             SlotKind.Morph => MorphField,
-            SlotKind.Expression => ExpressionComponent + NameOf(rig.SlotAt(bound.Slot)),
+            SlotKind.Expression => ExpressionComponent + NameOf(target),
             _ => "",
         };
     }
@@ -78,8 +82,10 @@ public sealed class LaidSlot
     {
         if (value.IsNone || !_rig.TryRead(_slot, out var under)) return;
         _under = under;
+        _bytes?.Keep();
         _rig.Put(_slot, weight >= 1 ? value : TrackValue.Lerp(under, value, weight));
         _isLaid = _rig.TryRead(_slot, out _laid);
+        _bytes?.Settle();
         _place?.IsMoved();
     }
 
@@ -88,11 +94,19 @@ public sealed class LaidSlot
     {
         if (!_isLaid) return;
         _isLaid = false;
-        if (!_rig.TryRead(_slot, out var now) || now != _laid) return;
-        _rig.Put(_slot, _under);
+        if (_bytes is not null)
+        {
+            if (!_bytes.Lift()) return;
+        }
+        else if (_rig.TryRead(_slot, out var now) && now == _laid) _rig.Put(_slot, _under);
+        else return;
         _place?.IsMoved();
     }
 
     /// <summary>Leaves the value there, no longer its own.</summary>
-    public void Leave() => _isLaid = false;
+    public void Leave()
+    {
+        _isLaid = false;
+        _bytes?.Leave();
+    }
 }

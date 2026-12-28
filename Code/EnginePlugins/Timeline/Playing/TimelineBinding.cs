@@ -102,7 +102,11 @@ internal sealed class TimelineBinding
     /// <summary>Plays another in its place, as after a change to it: of a track that both have, all that was found stays. Called while nothing is laid.</summary>
     public void Take(Timeline timeline)
     {
-        if (timeline == Timeline) return;
+        if (timeline != Timeline) Exchange(timeline);
+    }
+
+    private void Exchange(Timeline timeline)
+    {
         var before = _places;
         var kept = PlacesOf(timeline);
         for (var at = 0; at < kept.Length; at++)

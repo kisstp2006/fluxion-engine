@@ -185,15 +185,29 @@ internal static class SceneTests
         game.Application.Resources.FinishAll();
         game.Frames(40);
         Check(!game.Timelines.ProblemsOf(entity.Id).Any(), "all of it plays");
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var frame = 0; frame < 500; frame++) game.Timelines.Update(1f / 60, 1f / 60);
-        var made = GC.GetAllocatedBytesForCurrentThread() - before;
-        // The messages of its marks wait in a queue that grows while nobody delivers them.
-        Check(made < 20000, $"playing makes no garbage: {made} bytes in 500 frames");
+        foreach (var track in timeline.Tracks)
+        {
+            var alone = new Timeline { Length = 2, Tracks = { track } };
+            alone.Roles.AddRange(timeline.Roles);
+            var one = game.Play(alone, static setup => setup.Player.Loop = LoopMode.Repeat);
+            one.Add(new Transform2D());
+            entity.Get<TimelinePlayer>().Value.Paused = true;
+            game.Begin(one);
+            game.Frames(20);
+            var made = MadeIn(game, frames: 20);
+            Check(made == 0, $"a {track.Kind} track makes no garbage as it plays: {made} bytes in 20 frames");
+            one.Despawn();
+            game.Frames(1);
+        }
+        entity.Get<TimelinePlayer>().Value.Paused = false;
         game.Frames(1);
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (var frame = 0; frame < 20; frame++) game.Timelines.Update(1f / 60, 1f / 60);
-        made = GC.GetAllocatedBytesForCurrentThread() - before;
-        Check(made == 0, $"none at all between marks: {made} bytes");
+        Check(MadeIn(game, frames: 20) == 0, "nor do all of them together");
+    }
+
+    private static long MadeIn(Game game, int frames)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var frame = 0; frame < frames; frame++) game.Timelines.Update(1f / 60, 1f / 60);
+        return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 }

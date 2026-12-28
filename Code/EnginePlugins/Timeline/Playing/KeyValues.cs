@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text;
 using System.Text.Json;
 using Fluxion.Animation.Clips;
 using Fluxion.Plugins.Timeline.Tracks;
@@ -10,7 +11,6 @@ namespace Fluxion.Plugins.Timeline.Playing;
 internal static class KeyValues
 {
     private const int MostNumbers = 4;
-    private static readonly string[] Members = ["x", "y", "z", "w"];
 
     /// <summary>The track's keys to be sampled; null where one is no value of the kind, said in <paramref name="wrong"/>.</summary>
     public static AnimationTrack? Of(PropertyTrack track, ValueKind kind, out string wrong)
@@ -22,70 +22,86 @@ internal static class KeyValues
     /// <summary>Puts a track's keys in <paramref name="into"/>: false where one is no value of the kind.</summary>
     public static bool TryRead(KeyedTrack track, ValueKind kind, AnimationTrack into, out string wrong)
     {
-        wrong = "";
-        into.Update = track.Steps ? TrackUpdate.Discrete : TrackUpdate.Continuous;
-        into.Keys.Capacity = track.Keys.Count;
-        foreach (var key in track.Keys)
+        var values = new TrackValue[track.Keys.Count];
+        for (var at = 0; at < values.Length; at++)
         {
-            if (ValueOf(key.Value, kind) is not { } value)
+            if (ValueOf(track.Keys[at].Value, kind) is not { } value)
             {
-                wrong = $"the key at {TimelineText.Of(key.Time)} s holds {key.Value}, which is not {NameOf(kind)}";
+                wrong = WhyNot(track.Keys[at], kind);
                 return false;
             }
-            into.Keys.Add(new AnimationKey(key.Time, value, key.Ease));
+            values[at] = value;
         }
+        wrong = "";
+        Fill(into, track, values);
         return true;
     }
+
+    /// <summary>The way from each of a track's keys to the next, of values that were read already.</summary>
+    public static AnimationTrack WayOf(KeyedTrack track, Func<int, TrackValue> valueAt)
+    {
+        var made = new AnimationTrack("", "");
+        Fill(made, track, [.. Enumerable.Range(0, track.Keys.Count).Select(valueAt)]);
+        return made;
+    }
+
+    private static void Fill(AnimationTrack into, KeyedTrack track, TrackValue[] values)
+    {
+        into.Update = track.Steps ? TrackUpdate.Discrete : TrackUpdate.Continuous;
+        into.Keys.Capacity = values.Length;
+        for (var at = 0; at < values.Length; at++) into.Keys.Add(new AnimationKey(track.Keys[at].Time, values[at], track.Keys[at].Ease));
+    }
+
+    public static string WhyNot(in TimelineKey key, ValueKind kind) => $"the key at {TimelineText.Of(key.Time)} s holds {key.Value}, which is not {NameOf(kind)}";
 
     /// <summary>A value in a scene's JSON as one of a kind; null where it is none.</summary>
     public static TrackValue? ValueOf(string json, ValueKind kind)
     {
         using var document = JsonDocument.Parse(json);
+        if (AnimationFile.ValueOf(document.RootElement, kind) is not { } value) return null;
+        if (value.Kind == kind) return value;
+        return kind == ValueKind.Color && value.Kind == ValueKind.Vector3 ? TrackValue.Raw(kind, value.Data with { W = 1 }) : null;
+    }
+
+    /// <summary>The kind of value that all keys of a track are by themselves, where nothing says what its field holds; none where they are of several, or have no way
+    /// between them.</summary>
+    public static ValueKind KindOf(KeyedTrack track)
+    {
+        var kinds = track.Keys.Select(static key => KindOf(key.Value)).Distinct().Take(2).ToArray();
+        return kinds.Length == 1 ? kinds[0] : ValueKind.None;
+    }
+
+    private static ValueKind KindOf(string json)
+    {
+        using var document = JsonDocument.Parse(json);
         var given = document.RootElement;
-        if (kind == ValueKind.Flag)
-            return given.ValueKind is JsonValueKind.True or JsonValueKind.False ? TrackValue.Of(given.GetBoolean()) : null;
-        if (kind == ValueKind.Number) return given.ValueKind == JsonValueKind.Number ? TrackValue.Of(given.GetSingle()) : null;
-        if (kind == ValueKind.Color && given.ValueKind == JsonValueKind.String) return AnimationFile.TryColor(given.GetString()!, out var color) ? TrackValue.OfColor(color) : null;
-        var numbers = kind == ValueKind.Color ? Vector4.One : Vector4.Zero;
-        return TryNumbers(given, ref numbers) is var count && Takes(kind, count) ? TrackValue.Raw(kind, numbers) : null;
+        var kind = given.ValueKind != JsonValueKind.Object ? ValueKind.None : given.EnumerateObject().Count() switch { 2 => ValueKind.Vector2, 3 => ValueKind.Vector3, _ => ValueKind.None };
+        return AnimationFile.ValueOf(given, kind)?.Kind ?? ValueKind.None;
     }
 
-    private static bool Takes(ValueKind kind, int count) => kind switch
+    /// <summary>What a track has at a time as the text that a scene would have, written as its keys are.</summary>
+    /// <param name="way">Its keys on their way to each other; null where each is held until the next.</param>
+    /// <param name="isWhole">Whether the field holds whole numbers only.</param>
+    public static string TextAt(KeyedTrack track, AnimationTrack? way, float time, bool isWhole = false)
     {
-        ValueKind.Vector2 => count == 2,
-        ValueKind.Vector3 => count == 3,
-        ValueKind.Color => count is 3 or 4,
-        ValueKind.Rotation or ValueKind.Vector4 => count == 4,
-        _ => false,
-    };
-
-    /// <summary>How many numbers a list or an object of x, y, z and w holds; nought for what is neither.</summary>
-    private static int TryNumbers(JsonElement given, ref Vector4 numbers)
-    {
-        if (given.ValueKind == JsonValueKind.Object) return TryMembers(given, ref numbers);
-        if (given.ValueKind != JsonValueKind.Array || given.GetArrayLength() > MostNumbers) return 0;
-        var count = 0;
-        foreach (var part in given.EnumerateArray())
-        {
-            if (part.ValueKind != JsonValueKind.Number) return 0;
-            numbers[count++] = part.GetSingle();
-        }
-        return count;
+        var key = track.Keys[track.IndexAt(time)].Value;
+        if (way is null || track.Steps) return key;
+        var value = way.Sample(time);
+        if (value.Kind == ValueKind.Number) return TimelineText.Of(isWhole ? MathF.Round(value.Number) : value.Number);
+        using var document = JsonDocument.Parse(key);
+        var given = document.RootElement;
+        if (given.ValueKind == JsonValueKind.Object)
+            return $"{{{string.Join(", ", given.EnumerateObject().Select(part => $"\"{part.Name}\": {TimelineText.Of(value.Data[PlaceOf(part.Name)])}"))}}}";
+        // A colour's letters say nothing of how many numbers there are to be.
+        var count = given.ValueKind == JsonValueKind.Array ? given.GetArrayLength() : MostNumbers;
+        return $"[{string.Join(", ", Enumerable.Range(0, count).Select(at => TimelineText.Of(value.Data[at])))}]";
     }
 
-    private static int TryMembers(JsonElement given, ref Vector4 numbers)
-    {
-        var count = 0;
-        foreach (var part in given.EnumerateObject())
-        {
-            var at = Array.IndexOf(Members, part.Name);
-            if (at < 0 || part.Value.ValueKind != JsonValueKind.Number) return 0;
-            numbers[at] = part.Value.GetSingle();
-            count++;
-        }
-        // One left out is not known to be nought: a size's is one.
-        return count > 0 && given.TryGetProperty(Members[count - 1], out _) ? count : 0;
-    }
+    /// <summary>Which of a value's numbers a scene calls by the name of a vector's part or a colour's.</summary>
+    private static int PlaceOf(string part) => Math.Max("xyzw".IndexOf(part, StringComparison.OrdinalIgnoreCase), "rgba".IndexOf(part, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A value as the JSON of the object that holds it under a name.</summary>
+    public static string Around(string name, string json) => new StringBuilder("{\"").Append(JsonEncodedText.Encode(name)).Append("\":").Append(json).Append('}').ToString();
 
     private static string NameOf(ValueKind kind) => kind switch
     {

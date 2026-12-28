@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Evaluation;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -38,6 +41,16 @@ public sealed class TrackBinder
 
     /// <summary>Who has another role; none for one that nobody has.</summary>
     public EntityId RoleOf(string name) => Timeline.RoleOf(name);
+
+    /// <summary>Reads each key's value, as a scene reads it, with the options and the holder of resources that it needs. A file that a key names and that is not there is told
+    /// of: the field has nothing then, as in a scene.</summary>
+    internal T[] ValuesOf<T>(IReadOnlyList<TimelineKey> keys, Func<TimelineKey, SceneLoadOptions, HeldResources, T> read)
+    {
+        foreach (var key in keys)
+            if (TimelineAssets.FileIn(key) is { } file && file.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && Application.Files.Assets.PathOf(file) is null) Refuse($"no file at {file}");
+        var options = new SceneLoadOptions { Files = Application.Files, Resources = Application.Resources };
+        return Timeline.Stage.Unnoticed<T[]>(() => [.. keys.Select(key => read(key, options, Assets.Values))]);
+    }
 
     /// <summary>Says why the track moves nothing. It is tried again once the scene has changed.</summary>
     /// <returns>Null, to be given back at once.</returns>

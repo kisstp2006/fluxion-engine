@@ -97,6 +97,17 @@ public sealed class TimelineAssets
         return _resources.ErrorOf(handle) ?? $"{name} is still being read";
     }
 
+    /// <summary>The same for each key whose value names a file.</summary>
+    internal void ReadFor(string component, IReadOnlyList<TimelineKey> keys)
+    {
+        foreach (var key in keys)
+            if (FileIn(key) is { } file) ReadFor(component, file);
+    }
+
+    /// <summary>The file that a key's value names, <c>uid://…</c> or <c>res://…</c>; null for any other value.</summary>
+    internal static string? FileIn(in TimelineKey key) =>
+        key.Value.StartsWith("\"uid://", StringComparison.Ordinal) || key.Value.StartsWith("\"res://", StringComparison.Ordinal) ? key.Value.Trim('"') : null;
+
     /// <summary>Has the file that a key gives to a field of <paramref name="component"/> read in the background, as an opening scene has.</summary>
     public void ReadFor(string component, string name)
     {
@@ -115,6 +126,9 @@ public sealed class TimelineAssets
     /// <summary>Holds, until the player goes, the resources that <paramref name="work"/> takes hold of, as by giving a component's field a
     /// text.</summary>
     public T Hold<T>(Func<T> work) => _values.While(_resources, work);
+
+    /// <summary>What the values of keys hold.</summary>
+    internal HeldResources Values => _values;
 
     /// <summary>Asks for all that the tracks of a timeline name.</summary>
     internal void Take(Timeline timeline)

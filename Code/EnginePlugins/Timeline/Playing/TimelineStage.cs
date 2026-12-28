@@ -3,6 +3,7 @@ using Fluxion.Animation.Evaluation;
 using Fluxion.Animation.Players;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Application;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -18,6 +19,7 @@ internal sealed class TimelineStage
     private AnimationRig? _rig;
     private ulong _structureSeen;
     private int _posesSeen, _readSeen;
+    private long _scriptsSeen;
 
     /// <param name="say">Tells of a problem while the game runs; null for a tool that shows a still world, and asks for the problems itself.</param>
     public TimelineStage(GameApplication application, GameWorld world, EntityId player, Action<string>? say)
@@ -46,9 +48,24 @@ internal sealed class TimelineStage
     public void Look()
     {
         if (_rig is { } rig && !rig.StillFits()) _rig = null;
-        if (_structureSeen == World.Entities.Structure && _posesSeen == _poses.Generation && _readSeen == Assets.Changes) return;
-        (_structureSeen, _posesSeen, _readSeen) = (World.Entities.Structure, _poses.Generation, Assets.Changes);
+        var scripts = World.TryGetModule<Scripts>(out var all) ? all.Added : 0;
+        if (_structureSeen == World.Entities.Structure && _scriptsSeen == scripts && _posesSeen == _poses.Generation && _readSeen == Assets.Changes) return;
+        (_structureSeen, _scriptsSeen, _posesSeen, _readSeen) = (World.Entities.Structure, scripts, _poses.Generation, Assets.Changes);
         Changes++;
+    }
+
+    /// <summary>Does something that makes and takes away things of its own, which is no change of the scene.</summary>
+    public T Unnoticed<T>(Func<T> work)
+    {
+        var before = World.Entities.Structure;
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            if (_structureSeen == before) _structureSeen = World.Entities.Structure;
+        }
     }
 
     /// <summary>Tells what is wrong with a timeline, once all of its files were looked at.</summary>

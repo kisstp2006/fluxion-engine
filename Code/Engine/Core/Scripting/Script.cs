@@ -190,6 +190,10 @@ public static class EntityScripts
         public TScript? GetScript<TScript>() where TScript : Script =>
             !entity.IsNone && entity.World.TryGetModule<Scripts>(out var scripts) ? scripts.Find<TScript>(entity) : null;
 
+        /// <summary>The entity's first script of the type that a scene calls <paramref name="type"/>, or null: for what knows it by that name alone.</summary>
+        public Script? GetScript(string type) =>
+            !entity.IsNone && entity.World.TryGetModule<Scripts>(out var scripts) ? scripts.Find(entity, type) : null;
+
         /// <summary>Every script on the entity, in the order they were added.</summary>
         public IReadOnlyList<Script> Scripts =>
             !entity.IsNone && entity.World.TryGetModule<Scripts>(out var scripts) ? scripts.On(entity) : [];

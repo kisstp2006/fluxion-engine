@@ -28,7 +28,7 @@ namespace Fluxion.Plugins.Timeline;
 public sealed class TimelinePose(GameApplication application, GameWorld world) : IDisposable
 {
     /// <summary>What a scene's path of a script's field begins with: <c>scripts/Door/speed</c>.</summary>
-    private const string Scripts = "scripts/";
+    internal const string Scripts = "scripts/";
 
     private readonly Dictionary<EntityId, MorphWeights3D> _morphs = [];
     /// <summary>Each entity's components as they are shown, once one of its fields was asked for.</summary>
