@@ -9,6 +9,8 @@ using Fluxion.Timelines.Tests;
     ("play", PlayTests.Run),
     ("pose", PoseTests.Run),
     ("clip", ClipTests.Run),
+    ("sound", SoundTests.Run),
+    ("scene", SceneTests.Run),
 ];
 foreach (var (name, run) in groups)
 {
