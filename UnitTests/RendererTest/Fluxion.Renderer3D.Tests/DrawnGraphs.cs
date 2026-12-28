@@ -32,6 +32,7 @@ static class DrawnGraphs
         {
             Lies(graphics, files, path, check);
             StandsOut(graphics, files, path, check);
+            FacesAsItDoes(graphics, files, path, check);
             Looks(graphics, files, path, check);
             AtEachPlace(graphics, files, path, check);
             Moves(graphics, files, path, check);
@@ -72,7 +73,7 @@ static class DrawnGraphs
     }
 
     /// <summary>The same thing under the same light, once in a material's file and once in a graph.</summary>
-    private static (byte[] Plain, byte[] Graph) Both(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string plain, string graph, Action<bool, string> check)
+    private static (byte[] Plain, byte[] Graph) Both(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string plain, string graph, Action<bool, string> check, bool squeezed = false)
     {
         Lay(files, Plain, plain);
         Lay(files, Paint, Document(graph));
@@ -87,7 +88,7 @@ static class DrawnGraphs
             check(worn == Plain || !stage.Resources.Get(material)!.Surface.IsNone, $"{path}: what goes through nodes is worked out by a shader");
             // A turned one too, whose own axes are not the world's.
             SurfaceShaders.Quad(stage, "flat", material, new Vector3(-0.9f, 0, 0), Side);
-            stage.Place(stage.Mesh("turned", Mesh3D.Box(new Vector3(1), material)), new Vector3(1, 0.1f, 0), Quaternion.CreateFromYawPitchRoll(0.7f, 0.5f, 0.4f));
+            stage.Place(stage.Mesh("turned", squeezed ? Squeezed(Mesh3D.Sphere(0.6f, 48, 24, material)) : Mesh3D.Box(new Vector3(1), material)), new Vector3(1, 0.1f, 0), Quaternion.CreateFromYawPitchRoll(0.7f, 0.5f, 0.4f));
             pictures.Add(stage.Draw(3));
         }
         return (pictures[0], pictures[1]);
@@ -135,6 +136,25 @@ static class DrawnGraphs
         check(Apart(plain, graph) <= Rounding, $"{path}: relief that goes through nodes stands out as a material's own ({Apart(plain, graph)} of 255 apart)");
 
         static byte Byte(float value) => (byte)MathF.Round((value / 2 + 0.5f) * 255);
+    }
+
+    /// <summary>A graph that gives the surface the way it faces already changes nothing, also where the picture's places are squeezed to a line.</summary>
+    private static void FacesAsItDoes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        var (plain, graph) = Both(graphics, files, path, """{ "roughness": 0.5 }""", One + """
+            <normal name="own" type="vector3"><input name="space" type="string" value="world" /></normal>
+            <multiply name="kept" type="vector3"><input name="in1" type="vector3" nodename="own" /><input name="in2" type="float" nodename="one" /></multiply>
+            <open_pbr_surface name="skin" type="surfaceshader">
+              <input name="base_color" type="color3" value="1, 1, 1" /><input name="specular_roughness" type="float" value="0.5" /><input name="geometry_normal" type="vector3" nodename="kept" />
+            </open_pbr_surface>
+            """, check, squeezed: true);
+        check(Apart(plain, graph) <= Rounding, $"{path}: the way it faces, given back by a graph, is the same where the picture is squeezed to a line ({Apart(plain, graph)} of 255 apart)");
+    }
+
+    private static Mesh3D Squeezed(Mesh3D mesh)
+    {
+        const float Left = 1e-4f;
+        return new Mesh3D(mesh.Positions, mesh.Normals, [.. mesh.Uvs.Select(uv => new Vector2(uv.X, uv.X + uv.Y * Left))], mesh.Indices, mesh.Surfaces);
     }
 
     /// <summary>What only the material's file says, and no shader: the shade and the outline of a drawn one, and the coat of a real one.</summary>

@@ -495,6 +495,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (custom) {
             vec3 facing = normalize(smooth_normal);
             find_frame(facing, place_x, place_y, uv_x, uv_y);
+            mend_frame(facing);
             custom_run(material, uv, here, facing, frame_tangent, frame_bitangent, base, 0.0, 1.0, vec3(0.0), vec3(0.5, 0.5, 1.0), 1.0);
             base = vec4(ALBEDO, ALPHA);
             surface_opacity = ALPHA;
@@ -515,6 +516,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         bool needs_frame = metal_rough.w >= 0.0 || compiled(material_anisotropy) || compiled(material_clearcoat) || compiled(material_openpbr) || custom;
         if (needs_frame) {
             find_frame(n, place_x, place_y, uv_x, uv_y);
+            if (custom) {
+                mend_frame(n);
+            }
             tangent = frame_tangent;
             bitangent = frame_bitangent;
         }

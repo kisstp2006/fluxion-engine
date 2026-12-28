@@ -371,6 +371,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     // darkened as the material darkens its own colour there, so that it shows on the shaded side as on the lit.
     float shade_share = share_of_shade(base.rgb);
     if (runs_custom(uint(details.w + 0.5))) {
+        mend_frame(n);
         SHADE = toon_shade;
         shade_is_own = 0.0;
         custom_run(material, uv, here, n, frame_tangent, frame_bitangent, base, 0.0, 1.0, emitted, normal_texel, occluded);

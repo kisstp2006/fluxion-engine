@@ -13,3 +13,15 @@ void find_frame(vec3 n, vec3 place_x, vec3 place_y, vec2 uv_x, vec2 uv_y) {
     frame_tangent = tangent * frame_scale;
     frame_bitangent = bitangent * frame_scale;
 }
+
+// How little of a square the frame's two ways may span, as an area's square, and still say which way is which.
+const float least_span = 1e-5;
+
+// Another frame round n where the picture's places are squeezed to a line or a point: for a shader, which may say a way in it.
+void mend_frame(vec3 n) {
+    vec3 span = cross(frame_tangent, frame_bitangent);
+    if (dot(span, span) < least_span) {
+        frame_tangent = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
+        frame_bitangent = cross(n, frame_tangent);
+    }
+}
