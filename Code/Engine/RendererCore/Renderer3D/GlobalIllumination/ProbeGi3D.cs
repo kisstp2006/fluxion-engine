@@ -177,6 +177,8 @@ internal sealed class ProbeGi3D : IDisposable
     /// each frame, two half of them, four a quarter and eight an eighth, their pairs taken in turn. The probes keep as
     /// much of their light a frame as they would. A power of two up to <see cref="MostSpread"/>.</summary>
     public int Spread { get; set; } = 1;
+    /// <summary>In how many frames every probe is lit once: those near the camera sooner, as the cascades after the first take turns.</summary>
+    public int FramesATurn => Spread * (Cascades - 1);
 
     /// <summary>How many probes are lit this frame.</summary>
     private uint LitNow => (uint)(Updated / Spread);

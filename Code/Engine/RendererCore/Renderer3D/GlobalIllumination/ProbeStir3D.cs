@@ -27,6 +27,12 @@ internal sealed class ProbeStir3D
     /// <summary>Over how many times as many turns as the hysteresis has it a probe's light is the mean once it has settled, and the most of its last
     /// light it keeps then.</summary>
     private const float SettledTimes = 16, MostKept = 0.999f;
+    /// <summary>What share of the brightest that suns and sky were of late is so little that what the probes kept of it would shine on, being many times
+    /// as bright as what comes after it and handed on from wall to wall; and what share of that brightest is left after a frame.</summary>
+    private const float Dark = 0.35f, BrightestLeft = 0.995f;
+    /// <summary>What every probe keeps of its last light then; for how many turns of it, and over how many more it is eased back.</summary>
+    private const float DarkenedHysteresis = 0.5f;
+    private const int DarkenedTurns = 40, DarkenedEasing = 20;
     /// <summary>The frames without a change after which one that went on is taken to have ended.</summary>
     private const int StillFrames = 3;
     /// <summary>How far past what moved its probes are stirred, as much as it is large, and at least, in metres.</summary>
@@ -108,9 +114,13 @@ internal sealed class ProbeStir3D
     private int _boxCount;
     private uint _frame;
     private int _skyPrint, _surfaces, _quietFrames;
+    private float _brightest;
+    /// <summary>The turns since the world went dark.</summary>
+    private float _darkFor = float.MaxValue;
 
+    /// <param name="framesATurn">In how many frames every probe is lit once.</param>
     /// <param name="surfaces">Another number once a material or a mesh is another: what the probes' rays meet looks otherwise, wherever it is.</param>
-    public void Update(GameWorld world, DistanceFields3D fields, int surfaces)
+    public void Update(GameWorld world, DistanceFields3D fields, int framesATurn, int surfaces)
     {
         _frame++;
         _field.Pass();
@@ -127,6 +137,7 @@ internal sealed class ProbeStir3D
         var relit = new Box(fields.Glows.RelitLow, fields.Glows.RelitHigh);
         if (!relit.IsNone) _glow.Happens(new Box(relit.Low - new Vector3(GlowReach), relit.High + new Vector3(GlowReach)));
         LookAtLights(world);
+        LookAtDay(world, framesATurn);
         var sky = new HashCode();
         Tell<Environment3D>(ref sky, world);
         Tell<Sky3D>(ref sky, world);
@@ -134,9 +145,30 @@ internal sealed class ProbeStir3D
         var skyPrint = sky.ToHashCode();
         if (skyPrint != _skyPrint) _sky.Happens(Whole);
         _skyPrint = skyPrint;
-        var isQuiet = surfaces == _surfaces && _field.IsOver && _glow.IsOver && _sky.IsOver;
+        var isQuiet = surfaces == _surfaces && _darkFor > DarkenedTurns + DarkenedEasing && _field.IsOver && _glow.IsOver && _sky.IsOver;
         foreach (var light in _lights.Values) isQuiet &= light.Change.IsOver;
         (_surfaces, _quietFrames) = (surfaces, isQuiet ? _quietFrames + 1 : 0);
+    }
+
+    /// <summary>Whether the suns, as high as they stand, and the sky went dark of late.</summary>
+    private void LookAtDay(GameWorld world, int framesATurn)
+    {
+        var bright = 0f;
+        var transforms = world.ModuleOrAdd<Transforms3D>();
+        foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var suns = chunk.Column<DirectionalLight3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < suns.Length; row++)
+                if (transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var at)) bright += suns[row].Illuminance * MathF.Max(-at.Forward.Y, 0);
+        }
+        // A sky as bright everywhere lights the ground by pi times as many lux as it has nits.
+        foreach (var chunk in world.Entities.Query<Environment3D>())
+            foreach (ref readonly var around in chunk.Column<Environment3D>(0)) bright += around.AmbientIntensity * MathF.PI;
+        _darkFor += 1f / framesATurn;
+        _brightest = MathF.Max(_brightest * BrightestLeft, bright);
+        if (bright < _brightest * Dark) (_brightest, _darkFor) = (bright, 0);
     }
 
     private static void Tell<TSky>(ref HashCode told, GameWorld world) where TSky : unmanaged
@@ -199,6 +231,8 @@ internal sealed class ProbeStir3D
     public void Fill(ref GiBlock block, float hysteresis)
     {
         _boxCount = 0;
+        var eased = MathF.Max(_darkFor - DarkenedTurns, 0) / DarkenedEasing;
+        if (eased < 1) _boxes[_boxCount++] = (Whole, MathF.Min(float.Lerp(DarkenedHysteresis, hysteresis, eased), hysteresis), 1);
         Take(_field, hysteresis);
         Take(_glow, hysteresis);
         Take(_sky, hysteresis);

@@ -52,6 +52,7 @@ static partial class GiScenarios
         if (!Skipped("door")) Door(graphics, files, path, folder, check);
         if (!Skipped("lamp carried")) MovingLamp(graphics, files, path, folder, check);
         if (!Skipped("strip switched")) SwitchedStrip(graphics, files, path, check);
+        if (!Skipped("day ends")) DayEnds(graphics, files, path, check);
     }
 
     /// <summary>Rooms whose light is found by following paths, against Cycles', which finds it the same way: lit by a lamp
@@ -309,6 +310,49 @@ static partial class GiScenarios
         house.Door.Get<Transform3D>().Value.Position -= open;
         var shutting = Until(shut);
         check(Limit.AtMost(shutting, MostSettleFrames), $"{what} shut again: its light is gone within {shutting} frames");
+    }
+
+    /// <summary>The house with a lamp in it, by day; the sun sets and the sky goes dark within a second or two, as where hours are made to fly. What the
+    /// probes kept is thousands of times as bright as what comes after it, and must not shine on.</summary>
+    private static void DayEnds(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Ev100 = 3;
+        const int Setting = 60, MostFrames = 2 * MostSettleFrames;
+        House AtNight() => Build(graphics, files, path, Ev100, sun: false, sky: SkyNits * Moonlight, lamps: [new Lamp("POINT", new(-1.5f, 2.2f, -2), Vector3.UnitY, 1000, Width: 0.05f)]);
+        var (from, at) = (new Vector3(1.5f, 1.6f, 3.5f), new Vector3(-Width / 2, 1, -Depth / 2));
+        float night;
+        using (var stage = AtNight().Stage)
+        {
+            Look(stage, from, at);
+            using var steady = new Target(stage);
+            GlobalIllumination.AwaitFields(stage);
+            steady.Draw(Settling);
+            night = Nits(steady.Draw(1), Ev100).Average();
+        }
+        var house = AtNight();
+        using var day = house.Stage;
+        Look(day, from, at);
+        using var target = new Target(day);
+        GlobalIllumination.AwaitFields(day);
+        void Shine(float share)
+        {
+            house.Sun.Get<DirectionalLight3D>().Value.Illuminance = SunLux * share;
+            foreach (var chunk in day.World.Entities.Query<Environment3D>()) chunk.Column<Environment3D>(0)[0].AmbientIntensity = SkyNits * MathF.Max(share, Moonlight);
+        }
+        Shine(1);
+        target.Draw(Settling);
+        for (var frame = 1; frame <= Setting; frame++)
+        {
+            Shine(1 - frame / (float)Setting);
+            target.Draw(1);
+        }
+        var (taken, left) = (0, float.MaxValue);
+        while (taken < MostFrames * 4 && MathF.Abs(left - night) > Settled * night)
+        {
+            left = Nits(target.Draw(1), Ev100).Average();
+            taken++;
+        }
+        check(Limit.AtMost(taken, MostFrames), $"{graphics.Device.Backend} {path}, the day ends: its light is gone from the house within {taken} frames ({left:F2} nits then, {night:F2} at night)");
     }
 
     /// <summary>A lamp carried across the dark house and put down: its light follows it, and none is left where it was.</summary>

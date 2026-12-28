@@ -381,7 +381,7 @@ internal sealed class GiRenderer3D : IDisposable
         BeginBlock();
         var hysteresis = Math.Clamp(settings.Hysteresis, 0, MostHysteresis);
         _block.Settings = new Vector4(MathF.Max(settings.Intensity, 0), AtlasUnit, MostRayNits / AtlasUnit, hysteresis);
-        _stir.Update(world, Fields, HashCode.Combine(materials.WrittenRevision, pool.Revision));
+        _stir.Update(world, Fields, Probes.FramesATurn, HashCode.Combine(materials.WrittenRevision, pool.Revision));
         _stir.Fill(ref _block, hysteresis);
         Probes.Fill(ref _block, 0, normalBias, Math.Clamp(settings.ProbeViewBias, 0, MostViewBias), VisibilityReach, EdgeProbes);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) _block.FieldCascades[cascade] = Fields.CascadeCorner(cascade);
