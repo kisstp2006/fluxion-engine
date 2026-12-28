@@ -639,7 +639,7 @@ foreach (var (name, _, open) in setups)
         var meshShaders = (graphics.Device.Caps.Features & Features.MeshShaders) != 0 && graphics.Device.Backend != Fluxion.Rhi.Backend.D3D11;
         GeometryPath3D[] paths = meshShaders && !run.Quick ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : [GeometryPath3D.Compute];
         // The spheres, the matrix, the sky and the shadows are for the GPUs; WARP would take minutes over them.
-        var software = graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal);
+        var software = TestRun.IsInSoftware(graphics);
         byte[]? computePicture = null;
         foreach (var path in paths)
         {

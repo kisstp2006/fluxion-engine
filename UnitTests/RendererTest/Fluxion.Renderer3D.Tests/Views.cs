@@ -108,7 +108,7 @@ static class Views
     }
 
     /// <summary>Two cameras with pictures of their own that come into a world that is shown already: each gets its picture within a few frames, and no
-    /// frame waits for what draws it.</summary>
+    /// frame waits for what draws it, where a graphics card draws.</summary>
     private static void CamerasThatComeLater(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         const int MostFrames = 2000, Tolerated = 60;
@@ -127,7 +127,7 @@ static class Views
                 longest = Math.Max(longest, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds);
             }
             check(frames > 1 && frames < MostFrames, $"{path}: two cameras that came later draw their pictures, after {frames} frames");
-            check(Limit.AtMost(longest, Tolerated), $"{path}: and none of the frames meanwhile was long ({longest:0.0} ms)");
+            if (!TestRun.IsInSoftware(graphics)) check(Limit.AtMost(longest, Tolerated), $"{path}: and none of the frames meanwhile was long ({longest:0.0} ms)");
             Console.WriteLine($"  {path}: two cameras that came later took {frames} frames, the longest {longest:0.0} ms");
         }
         finally

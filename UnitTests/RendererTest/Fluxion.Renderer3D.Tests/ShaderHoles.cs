@@ -309,7 +309,7 @@ static class ShaderHoles
             var clock = Stopwatch.StartNew();
             while (!SurfaceShaders.Close(seen = Seen(stage, SurfaceShaders.Draw(stage), Left), Behind) && clock.Elapsed.TotalSeconds < MostCompileSeconds) Thread.Sleep(20);
             Console.WriteLine($"  {path}: a new shader cuts its holes after {clock.Elapsed.TotalSeconds:0.00} s");
-            check(clock.Elapsed.TotalSeconds < MostSeconds, $"{path}: and has its hole {clock.Elapsed.TotalSeconds:0.00} s later ({SurfaceShaders.Said(seen)})");
+            check(TestRun.IsInTime(graphics, clock.Elapsed, MostSeconds), $"{path}: and has its hole {clock.Elapsed.TotalSeconds:0.00} s later ({SurfaceShaders.Said(seen)})");
             // Better compiled ones take the place of the first with nothing seen of it.
             while (stage.Renderer.CutOuts.Improves && clock.Elapsed.TotalSeconds < MostCompileSeconds)
             {

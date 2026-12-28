@@ -358,7 +358,7 @@ static class MovedCorners
             var clock = Stopwatch.StartNew();
             while (!Shows(seen = Seen(stage, stage.Draw(), moved), 255, 0, 0) && clock.Elapsed.TotalSeconds < MostCompileSeconds) Thread.Sleep(20);
             Console.WriteLine($"  {path}: a new shader moves a thing after {clock.Elapsed.TotalSeconds:0.00} s");
-            check(Shows(seen, 255, 0, 0) && clock.Elapsed.TotalSeconds < MostSeconds, $"{path}: and is moved {clock.Elapsed.TotalSeconds:0.00} s later ({seen})");
+            check(Shows(seen, 255, 0, 0) && TestRun.IsInTime(graphics, clock.Elapsed, MostSeconds), $"{path}: and is moved {clock.Elapsed.TotalSeconds:0.00} s later ({seen})");
         }
         finally
         {

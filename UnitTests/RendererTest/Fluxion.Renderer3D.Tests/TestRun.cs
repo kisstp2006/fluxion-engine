@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Fluxion.Core.Graphics;
 
 /// <summary>One run of the suite, in groups. FLUXION_TEST_GROUPS names the groups it runs, apart by commas, or a set of
 /// them (<see cref="Sets"/>); otherwise the mode's, less those that run only when named (<see cref="Named"/>). A name
@@ -78,6 +79,12 @@ sealed class TestRun
     /// <summary>The group running now, if any.</summary>
     public string? Group { get; private set; }
 
+    /// <summary>Whether the processor draws in place of a graphics card. Its frames take seconds, so nothing is asked of their time.</summary>
+    public static bool IsInSoftware(GraphicsDevice graphics) => graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal);
+
+    /// <summary>Whether something was done soon enough, which is asked of a graphics card alone.</summary>
+    public static bool IsInTime(GraphicsDevice graphics, TimeSpan taken, double mostSeconds) => taken.TotalSeconds < mostSeconds || IsInSoftware(graphics);
+
     public bool Wants(string group) => _wanted.Contains(group);
 
     public bool WantsAny(IEnumerable<string> groups) => groups.Any(Wants);
@@ -113,6 +120,8 @@ sealed class TestRun
         }
         _failures.Add($"{place}, {group}: {failed}");
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"FAIL  {place}, {group}, after {seconds:0.0} s: {failed}"));
+        // On GitHub it stands on the run's page as well, where it is read without signing in.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") Console.WriteLine($"::error title=3D renderer::{InOneLine(_failures[^1])}");
     }
 
     /// <summary>A check in a group: a failure ends the group, saying what was compared.</summary>
@@ -178,6 +187,9 @@ sealed class TestRun
         Console.WriteLine($"Renderer3D: FAILED in {_failures.Count} groups, with {Checks} good checks");
         return 1;
     }
+
+    /// <summary>A text as GitHub's commands take it.</summary>
+    private static string InOneLine(string text) => text.Replace("%", "%25").Replace("\r", "%0D").Replace("\n", "%0A");
 
     private static string Seconds(double seconds) => seconds.ToString("0.0", CultureInfo.InvariantCulture);
 

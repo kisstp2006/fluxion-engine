@@ -433,7 +433,7 @@ static class SurfaceShaders
                 Thread.Sleep(20);
                 shown = Around(stage, Draw(stage), Vector3.Zero);
             }
-            check(Close(shown, expected) && clock.Elapsed.TotalSeconds < MostSeconds, $"{path}: and as its shader says once it is there, {clock.Elapsed.TotalSeconds:0.00} s later: {Said(expected)} ({Said(shown)})");
+            check(Close(shown, expected) && TestRun.IsInTime(graphics, clock.Elapsed, MostSeconds), $"{path}: and as its shader says once it is there, {clock.Elapsed.TotalSeconds:0.00} s later: {Said(expected)} ({Said(shown)})");
 
             var firstSeconds = clock.Elapsed.TotalSeconds;
             for (var frame = 0; frame < 200 && stage.Renderer.IsCompiling; frame++, Thread.Sleep(20)) Draw(stage);
@@ -451,7 +451,7 @@ static class SurfaceShaders
                 shown = Around(stage, Draw(stage), Vector3.Zero);
             }
             Console.WriteLine($"  {path}: a new shader is seen after {firstSeconds:0.00} s, and a changed one after {clock.Elapsed.TotalSeconds:0.00} s");
-            check(Close(shown, expected) && clock.Elapsed.TotalSeconds < MostSeconds, $"{path}: and has the next {clock.Elapsed.TotalSeconds:0.00} s later ({Said(shown)})");
+            check(Close(shown, expected) && TestRun.IsInTime(graphics, clock.Elapsed, MostSeconds), $"{path}: and has the next {clock.Elapsed.TotalSeconds:0.00} s later ({Said(shown)})");
         }
         finally
         {
