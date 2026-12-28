@@ -30,7 +30,7 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
     public IReadOnlyList<AssetDescription> Assets { get; init; } = [];
 
     /// <summary>The version of the file this writes and reads.</summary>
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     private const int MostTries = 100;
     private static readonly TimeSpan TryAgain = TimeSpan.FromMilliseconds(20);
