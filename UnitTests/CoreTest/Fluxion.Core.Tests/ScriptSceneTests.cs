@@ -116,6 +116,30 @@ internal static partial class Program
         }
     }
 
+    /// <summary>What moves a script's fields by their names, every frame, knows no types and leaves no garbage.</summary>
+    private static void ScriptFieldsAsBytes(ScriptType<Guard> type, Guard guard)
+    {
+        ScriptField health = type.Field("Health")!, post = type.Field("Post")!, level = type.Field("Level")!;
+        Check(health.Size == 4 && post.Size == 8 && type.Field("Mood")!.Size > 0 && type.Field("Partner")!.Size == 8, "a plain field has a size");
+        Span<byte> bytes = stackalloc byte[8];
+        Check(health.TryRead(guard, bytes) && System.Runtime.InteropServices.MemoryMarshal.Read<int>(bytes) == guard.Health, "read as bytes");
+        var (healthBefore, levelBefore) = (guard.Health, guard.Level);
+        System.Runtime.InteropServices.MemoryMarshal.Write(bytes, 77);
+        Check(health.TryWrite(guard, bytes) && guard.Health == 77 && level.TryWrite(guard, bytes) && guard.Level == 77, "written, a property too");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var time = 0; time < 1000; time++)
+        {
+            post.TryRead(guard, bytes);
+            post.TryWrite(guard, bytes);
+        }
+        Check(GC.GetAllocatedBytesForCurrentThread() == before, "with no garbage");
+        foreach (var name in (string[])["Motto", "Path", "Codes", "Target"])
+            Check(type.Field(name)!.Size == 0 && !type.Field(name)!.TryRead(guard, bytes) && !type.Field(name)!.TryWrite(guard, bytes), $"{name} is no plain data");
+        Check(!health.TryRead(new Gate(), bytes) && !health.TryWrite(new Gate(), bytes), "a script of another type has it not");
+        Check(Throws<ArgumentException>(() => health.TryRead(guard, new byte[3])), "too little room is told");
+        (guard.Health, guard.Level) = (healthBefore, levelBefore);
+    }
+
     private static void ScriptTypesTyped()
     {
         var type = ScriptTypes.Of<Guard>();
@@ -133,6 +157,7 @@ internal static partial class Program
               "asked for by its type, and by its saved name or its own");
         type.Field("Motto")!.SetValue(guard, "go");
         Check((string?)type.Field("Motto")!.GetValue(guard) == "go" && type.Field("Path")!.ValueType == typeof(List<Vector2>), "or boxed, for an inspector");
+        ScriptFieldsAsBytes(type, guard);
         var health = type.Field("Health")!.Hints;
         Check(health.Doc == "What it takes to stop it." && health.Get<CategoryAttribute>()!.Category == "Combat"
               && health.Get<RangeAttribute>() is { Minimum: 0, Maximum: 100, Step: 5 }, "a field's doc and hints, made as written, for an inspector");
