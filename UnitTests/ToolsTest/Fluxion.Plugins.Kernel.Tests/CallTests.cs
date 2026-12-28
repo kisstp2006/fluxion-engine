@@ -25,6 +25,7 @@ static class CallTests
         Told(check);
         Noted(check);
         WhenReady(check);
+        ClosedWith(check);
     }
 
     private static string Folder() => Path.Combine(Toys.Folder, "calls" + _folders++);
@@ -57,6 +58,36 @@ static class CallTests
         using (host.Context.Add("service", "other", new Other())) check.Same(Draw(host, "acme.user.shown"), "other", "one that the program adds while running");
         Editor.Take();
         check.That(host.Order.States["acme.user"].Status == PluginStatus.On && host.Problems.Count == 0, "nobody failed: " + string.Join("; ", host.Problems));
+    }
+
+    /// <summary>It can be told beforehand who is closed when a plugin is switched, and it is those that really are.</summary>
+    private static void ClosedWith(Checks check)
+    {
+        var folder = Folder();
+        Toys.Plugin("Giver", Giver, folder);
+        Toys.Plugin("Holder", """
+            [EditorPlugin("acme.holder")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => editor.Own(() => Editor.Do("holder")); }
+            [Service] public sealed class Held(ISelection selection = null) { public string Name => selection?.Name ?? "nobody"; }
+            [Panel("shown")] public sealed class Shown(Held held) : Panel { public override string Draw() => held.Name; }
+            """, folder);
+        Toys.Plugin("Above", """
+            [EditorPlugin("acme.above"), Needs("acme.holder", "1.0")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => editor.Own(() => Editor.Do("above")); }
+            """, folder);
+        Toys.Plugin("Asker", """
+            [EditorPlugin("acme.asker")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => editor.Own(() => Editor.Do("asker")); }
+            [Panel("shown")] public sealed class Shown(IEditorContext editor) : Panel { public override string Draw() => editor.FindService<ISelection>()?.Name ?? "nobody"; }
+            """, folder);
+        using var host = Start(folder);
+        check.Same(Closed(), "acme.giver", "before anything is made only the plugin itself goes");
+        check.Same($"{Draw(host, "acme.holder.shown")} {Draw(host, "acme.asker.shown")}", "given given", "both have the service");
+        check.Same(Closed(), "acme.above acme.giver acme.holder", "whoever holds a service goes with its giver, and so does what is built on that one; whoever only asks stays");
+        Editor.Take();
+        host.SwitchOff("acme.giver");
+        check.Same(string.Join(' ', Editor.Take().Split(' ').Order()), "above holder", "and just those went");
+        check.That(!host.IsClosedWith("acme.giver", "acme.giver"), "one that is off is not closed");
+        check.Same($"{Draw(host, "acme.holder.shown")} {Closed()}", "nobody acme.above acme.holder", "whoever did without it goes when it comes");
+
+        string Closed() => string.Join(' ', host.Order.States.Keys.Where(plugin => host.IsClosedWith(plugin, "acme.giver")).Order());
     }
 
     /// <summary>Whoever keeps what a plugin made can tell that it is of a run that is over.</summary>

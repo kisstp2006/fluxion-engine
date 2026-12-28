@@ -139,6 +139,23 @@ public sealed partial class PluginHost : IDisposable
         return _unsettled = true;
     });
 
+    /// <summary>Whether a plugin that runs is closed when another one, or it itself, is switched, be it to be started again at once: it is built on that one, holds a
+    /// service of it, or would have one of it in another's place.</summary>
+    public bool IsClosedWith(string id, string switched) => InTurn(() =>
+    {
+        var gives = Cards.Where(card => card.Id == switched).SelectMany(card => card.Rows).Where(row => row.Kind == ServiceAttribute.Kind).Select(row => row.Gives).ToHashSet();
+        var closed = new HashSet<string> { switched };
+        var before = 0;
+        while (closed.Count > before)
+        {
+            before = closed.Count;
+            foreach (var scope in _running)
+                if (scope.BuiltOn.Any(under => closed.Contains(under.PluginId)) || scope.Used.Any(use => gives.Contains(use.Service?.ToString()) || use.Givers.Any(giver => closed.Contains(giver.PluginId))))
+                    closed.Add(scope.PluginId);
+        }
+        return closed.Contains(id) && _running.Exists(scope => scope.PluginId == id);
+    });
+
     /// <summary>Reads a plugin's card again and starts it anew, and with it all that are built on it. One from source gets
     /// its newer code; an installed one keeps what is loaded of it until the program ends.</summary>
     public void Reload(string id) => InTurn(() =>
