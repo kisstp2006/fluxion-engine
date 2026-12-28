@@ -138,15 +138,24 @@ public sealed partial class EntityTree
         return roster ??= new Roster(key);
     }
 
-    /// <summary>The first living entity called <paramref name="name"/>, in the order they were given it; none when
-    /// nothing is.</summary>
+    /// <summary>The first living entity called <paramref name="name"/>, in the order they were given it, though none inside another called
+    /// so: a door before the part of its model that is called a door too. None when nothing is.</summary>
     public EntityId Find(string name)
     {
         if (!_named.TryGetValue(WholeWorld, name, out var roster)) return default;
         var entities = Entities;
         foreach (var holder in CollectionsMarshal.AsSpan(roster.Members))
-            if (entities.IsAlive(holder) && !IsHidden(holder)) return holder;
+            if (entities.IsAlive(holder) && !IsHidden(holder)) return OutermostNamed(holder, name);
         return default;
+    }
+
+    /// <summary>The highest of what <paramref name="entity"/> hangs from, itself among them, that is called <paramref name="name"/>.</summary>
+    private EntityId OutermostNamed(EntityId entity, string name)
+    {
+        var outermost = entity;
+        for (var above = ParentOf(entity); !above.IsNone; above = ParentOf(above))
+            if (NameOf(above) == name && !IsHidden(above)) outermost = above;
+        return outermost;
     }
 
     /// <summary>The child of <paramref name="parent"/> called <paramref name="name"/>; the roots for none.</summary>

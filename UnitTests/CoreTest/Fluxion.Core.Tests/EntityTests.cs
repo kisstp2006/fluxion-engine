@@ -182,6 +182,14 @@ internal static partial class Program
         var foundAfterGrowing = world.FindByName(asked) == finger;
         finger.Name = null;
         Check(foundFirst && foundAfterGrowing && world.FindByName(asked).IsNone, "the same string asked for again");
+        // A model's parts have their names before the instance that brings them has its own.
+        var (door, frame, leaf) = (world.Spawn(), world.Spawn(), world.Spawn());
+        leaf.Name = "Door";
+        leaf.SetParent(frame);
+        frame.SetParent(door);
+        door.Name = "Door";
+        Check(world.FindByName("Door") == door && door.FindByName("Door") == leaf, "a thing before the part of it that is called so too");
+        door.Despawn();
 
         // Two of one name, and two of one group: the first gone, the other stays found after the frame's sweep.
         var twins = new[] { world.Spawn(), world.Spawn() };
