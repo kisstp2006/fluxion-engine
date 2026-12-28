@@ -95,8 +95,11 @@ public static class ProjectTemplate
         var engine = Path.GetRelativePath(folder, catalog.EngineFolder).Replace('\\', '/');
         if (!Path.IsPathRooted(engine)) engine = "$(MSBuildThisFileDirectory)" + engine;
         var projects = catalog.SolutionProjects(enabled).Select(path => IdeFiles.LineOf(folder, path));
+        var guide = Path.Combine(starter.Folder, ProjectCatalog.GuideFile);
         var tokens = new Dictionary<string, string>
         {
+            ["Title"] = title,
+            ["Guide"] = File.Exists(guide) ? "\n\n" + File.ReadAllText(guide).Trim() : "",
             ["Namespace"] = name,
             ["OutputType"] = starter.Application ? "WinExe" : "Exe",
             ["Engine"] = SecurityElement.Escape(engine)!,
@@ -116,13 +119,13 @@ public static class ProjectTemplate
             files[path] = output => output.Write(Encoding.UTF8.GetBytes(content.TrimEnd().ReplaceLineEndings("\n") + "\n"));
         }
 
-        foreach (var root in (string[])[Path.Combine(catalog.Templates, "common"), starter.Folder])
+        foreach (var root in (string[])[Path.Combine(catalog.Templates, "common"), .. starter.Shares, starter.Folder])
         {
             var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
             foreach (var source in Directory.EnumerateFiles(root, "*", options))
             {
                 var path = Path.GetRelativePath(root, source).Replace('\\', '/').Replace("{{Namespace}}", name);
-                if (path is ProjectCatalog.DescriptionFile or ProjectCatalog.PreviewFile or ProjectCatalog.SettingsFile) continue;
+                if (path is ProjectCatalog.DescriptionFile or ProjectCatalog.PreviewFile or ProjectCatalog.SettingsFile or ProjectCatalog.GuideFile) continue;
                 if (starter.Application && path == MainScenePath + ".tpl") continue;
                 if (path.EndsWith(".tpl", StringComparison.Ordinal))
                 {

@@ -13,6 +13,8 @@ public sealed record ProjectStarter(string Id, string Name, string Description, 
 {
     /// <summary>The picture shown for it, which need not be there.</summary>
     public string Preview => Path.Combine(Folder, ProjectCatalog.PreviewFile);
+    /// <summary>Folders beside its own whose files it has as well, as several templates of one kind do. Its own go before them.</summary>
+    public IReadOnlyList<string> Shares { get; init; } = [];
 }
 
 /// <summary>A plugin a project can turn on: an engine project whose <c>.csproj</c> names itself one.</summary>
@@ -25,6 +27,8 @@ public sealed class ProjectCatalog
 {
     private const string EngineProps = "Fluxion.props", LocalProps = "Fluxion.local.props", Libraries = "FluxionDeps";
     internal const string DescriptionFile = "template.xml", PreviewFile = "template.png";
+    /// <summary>What a project's README says first: what there is to see in it, and what to change. It need not be there.</summary>
+    internal const string GuideFile = "guide.md";
     /// <summary>Sections a template adds to its project's file, such as the size of its window. It need not be there.</summary>
     internal const string SettingsFile = "template.settings.json";
     /// <summary>Beside a module's <c>.csproj</c>, the same for a new project that turns it on: what is better than a field's default, where a
@@ -99,7 +103,10 @@ public sealed class ProjectCatalog
             _ => throw new InvalidDataException($"{path}: Application must be true or false."),
         };
         return (order, new ProjectStarter(CheckId(Path.GetFileName(folder), path), Field("Name"), Field("Description"),
-            Names((string?)entry.Attribute("Requires")), Field("Controls"), Field("Group"), Field("Title"), application, folder));
+            Names((string?)entry.Attribute("Requires")), Field("Controls"), Field("Group"), Field("Title"), application, folder)
+        {
+            Shares = [.. Names((string?)entry.Attribute("Shares")).Select(name => Path.Combine(Path.GetDirectoryName(folder)!, CheckId(name, path)))],
+        });
     }
 
     private ProjectModule? ReadModule(string path)
