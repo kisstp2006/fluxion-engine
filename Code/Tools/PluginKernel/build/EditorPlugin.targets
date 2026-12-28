@@ -25,7 +25,7 @@
   <Target Name="WriteEditorPluginCard" AfterTargets="CopyFilesToOutputDirectory"
           Inputs="$(TargetPath);@(Content);$(MSBuildProjectFullPath)" Outputs="$(TargetDir)editor-plugin.json">
     <PropertyGroup>
-      <PluginReferences>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)plugin-references.txt</PluginReferences>
+      <PluginReferences>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))plugin-references.txt</PluginReferences>
     </PropertyGroup>
     <WriteLinesToFile File="$(PluginReferences)" Lines="@(ReferencePathWithRefAssemblies->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <Exec Command="$(FluxionCommand) plugin card &quot;$(TargetPath)&quot; --references &quot;$(PluginReferences)&quot;" StandardOutputImportance="low" />
