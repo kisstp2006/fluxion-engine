@@ -21,11 +21,11 @@
   </tr>
   <tr>
     <td width="50%"><img src=".github/images/game-jolly.png" alt="Jolly: Anniversary Edition starting: Made with Fluxion over a grainy camera feed, the corners of the camera's frame and ENGINE ROOM in the top right"></td>
-    <td width="50%"><img src=".github/images/creatures.png" alt="The Creatures sample: fourteen creatures with their names over them, the one the player steers ringed, and a heads-up line in the corner"></td>
+    <td width="50%"><img src=".github/images/third-person.png" alt="The Third Person template: a small robot on a sunny island in the sky, a windmill and a lamp tower behind it"></td>
   </tr>
 </table>
 
-<p align="center"><sub>Made with Fluxion: Sister Location Test, Sunlit Riverside and Jolly: Anniversary Edition; and the Creatures sample.</sub></p>
+<p align="center"><sub>Made with Fluxion: Sister Location Test, Sunlit Riverside and Jolly: Anniversary Edition; and the Third Person template.</sub></p>
 
 ## 🧱 What is here
 
@@ -35,7 +35,7 @@ The engine is in development: Windows, .NET 10, and ready to be compiled ahead o
 | --- | --- |
 | `Code/Engine` | The engine's core, its 2D and 3D renderers, and animation |
 | `Code/EnginePlugins` | Its plugins: sound, debug drawing, the tool interface, import, navigation, 2D and 3D physics, ragdolls, CSG shapes, scripting, the game's interface, subtitles, and XR with the player's hands and body |
-| `Code/Samples` | Its samples |
+| `Code/Samples` | A room for a headset and two large scenes to look round; the other samples are [templates](#-samples) |
 | `Code/Tools` | The `fluxion` command line, the project wizard, the source generators, the test runner and the benches; tools for the renderer's tables, icons and pictures; and the libraries an editor stands on, listed [below](#-libraries-for-tools) |
 | `UnitTests`, `Data/Base` | Its tests, and its shaders |
 | `Fluxion.slnx`, `Fluxion.props` | The solution, and what a game's projects import to build against the engine |
@@ -65,29 +65,36 @@ there, and so does a game that is opened in Visual Studio.
 
 ```bash
 dotnet build Fluxion.slnx -c Release
-dotnet build Code/Samples/Pong -c Release -p:FluxionDeps=<folder>/
+dotnet build Code/Tools/ProjectTool -c Release -p:FluxionDeps=<folder>/
 ```
 
 ### 👾 Samples
 
-| Sample | What it shows |
+Each sample is a template: a project of your own to play, take apart and go on from.
+
+| Template | What it is |
 | --- | --- |
-| `Pong` | A whole game: two paddles, a ball and a scoreboard, with components of its own |
-| `Creatures` | A sprite sheet, animation, things riding on other things, and a camera that follows |
-| `Crates` | 2D physics: crates, a ramp, a ball on a rod, and a basket that counts what falls in |
-| `Tiles` | Tile maps: a level painted from a tile set, every way a tile turns, and crates on the tiles |
-| `Shapes` | The first steps in 3D: meshes, materials, sun and sky, a click in the world, and shapes cut out of each other as they move |
-| `Light` | One lamp in a closed room: the walls' colours on everything as light bounces, reflections, and a lightmap baked on a key |
-| `Shadows` | What is hard for a shadow, under a lamp, a spot lamp or the sun, from the side or the top |
-| `Stress` | 144 rooms of more than 20,000 things and a lamp each, to walk through and time |
-| `VrRoom` | A room to stand in with a headset on, with things to pick up and throw, or to watch on the monitor without one |
-| `Sponza`, `Bistro` | Two large models to look round, on the monitor or in a headset: see [Scenes](#-scenes) |
+| `platformer` | A small level to run and jump through: a tile map, one-way boards, critters, checkpoints and a camera that looks ahead |
+| `top-down` | Waves of wind-up critters in a walled yard, which find their way round the walls |
+| `third-person` | A robot on an island in the sky: a camera that goes round it, moving platforms and lights to bring home |
+| `room` | First person: walk, open a door, light a lamp, carry a crate |
+| `cards` | A memory game made of the game interface alone |
+| `materials` | A gallery of materials: plain, of nodes, toon and by hand |
+| `shaders` | Twenty-four shaders, one idea each, to read and to change |
+| `light` | Lamps, shadows, light from everywhere, fog, mirrors and the camera's own effects, each switched off and on |
+| `physics` | Towers, hinges, a chain, a doll, a cart and wind: what bodies and joints do |
+| `ui-basic`, `ui-advanced` | The game interface: a reading page, and a whole order form |
+| `immediate-basic`, `immediate-advanced` | The interface for tools: a number and its buttons, and a quote that follows its fields |
+
+`fluxion new --list` names them all, with the small ones to start from.
 
 ```bash
-dotnet run --project Code/Samples/Pong -c Release
-dotnet run --project Code/Samples/Pong -c Release -- --backend vulkan
-dotnet run --project Code/Samples/VrRoom -c Release -- --frames 300 --capture room.png
+dotnet run --project Code/Tools/ProjectTool -c Release -- new "Island of Lights" ../Island --template third-person
+dotnet run --project ../Island/Game -c Release
+dotnet run --project ../Island/Game -c Release -- --backend vulkan --frames 300 --capture island.png
 ```
+
+`Code/Samples` holds `VrRoom`, a room to stand in with a headset on or to watch on the monitor without one, and two large models to look round: see [Scenes](#-scenes).
 
 A game takes `--backend d3d11|d3d12|vulkan`, `--size WxH`, `--frames N`,
 `--capture FILE.png`, `--stats FILE.json`, `--cache FOLDER`, `--headless` and `--plugin NAME`.

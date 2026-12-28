@@ -13,10 +13,10 @@ using Fluxion.Ecs;
 using Fluxion.Platform;
 using Fluxion.Renderer3D;
 
-namespace Fluxion.Samples.Stress;
+namespace Fluxion.Rooms.Bench;
 
 /// <summary>Turns about its own up.</summary>
-[Component(Name = "Stress.Spin", SnakeCaseFields = true)]
+[Component(Name = "Rooms.Spin", SnakeCaseFields = true)]
 public struct Spin
 {
     /// <summary>Radians a second.</summary>
@@ -46,7 +46,7 @@ internal static class Building
     public const int Seed = 0x5713E55;
 }
 
-public sealed class StressGame(int rooms) : GameState
+public sealed class RoomsGame(int rooms) : GameState
 {
     private readonly Random _random = new(Building.Seed);
     private readonly Stopwatch _clock = new();
