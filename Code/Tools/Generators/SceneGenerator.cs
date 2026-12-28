@@ -89,13 +89,48 @@ public sealed class SceneGenerator : IIncrementalGenerator
         var fields = new StringBuilder();
         foreach (var field in Fields(type))
         {
-            var name = NameOf(field);
-            var key = string.Join(", ", KeysOf(field, snakeCase));
-            var hints = ApiGenerator.HintsOf(field.AssociatedSymbol ?? field) ?? "global::Fluxion.Core.Scripting.FieldHints.None";
-            fields.Append(", new ").Append(Scenes).Append("SceneField(").Append(Literal(key)).Append(", ").Append(Literal(name)).Append(", typeof(")
-                  .Append(TypeOf(field.Type)).Append("), ").Append(hints).Append(')');
+            fields.Append(", ");
+            var inside = new StringBuilder();
+            ListInside(inside, field.Type, "", snakeCase, 0);
+            AppendField(fields, string.Join(", ", KeysOf(field, snakeCase)), NameOf(field), field.Type, HintsIn(field), inside.ToString());
         }
         return fields.ToString();
+    }
+
+    private static string? HintsIn(IFieldSymbol field) => ApiGenerator.HintsOf(field.AssociatedSymbol ?? field);
+
+    private static void AppendField(StringBuilder fields, string key, string name, ITypeSymbol type, string? hints, string inside)
+    {
+        fields.Append("new ").Append(Scenes).Append("SceneField(").Append(Literal(key)).Append(", ").Append(Literal(name)).Append(", typeof(")
+              .Append(TypeOf(type)).Append("), ").Append(hints ?? "global::Fluxion.Core.Scripting.FieldHints.None").Append(')');
+        var isNamed = IsSavedByName(type);
+        if (!isNamed && inside.Length == 0) return;
+        fields.Append(" { ");
+        if (isNamed) fields.Append("IsNamed = true, ");
+        if (inside.Length > 0) fields.Append("Inside = [").Append(inside).Append(']');
+        fields.Append(" }");
+    }
+
+    /// <summary>What is inside a struct or a list and is more than its numbers say, by its path from there: <c>turn</c>, <c>[].turn</c>.</summary>
+    private static void ListInside(StringBuilder inside, ITypeSymbol type, string path, bool snakeCase, int depth)
+    {
+        if (depth > MostDepth || type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } named || IsSavedByName(type)) return;
+        if (AttributeOf(named, InlineArrayName) != null)
+        {
+            List(path + "[]", "", Fields(named).First().Type, null);
+            return;
+        }
+        foreach (var field in Fields(named))
+            if (KeysOf(field, snakeCase) is { Count: 1 } keys)
+                List(path.Length == 0 ? keys[0] : path + "." + keys[0], NameOf(field), field.Type, HintsIn(field));
+
+        void List(string at, string name, ITypeSymbol of, string? hints)
+        {
+            if (hints != null || of is INamedTypeSymbol { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None }) AppendField(inside, at, name, of, hints, "");
+            else return;
+            inside.Append(", ");
+            ListInside(inside, of, at, snakeCase, depth + 1);
+        }
     }
 
     /// <summary>A number of the type's name, the same in every build: what its methods are told apart by.</summary>
@@ -158,6 +193,10 @@ public sealed class SceneGenerator : IIncrementalGenerator
     /// <summary>Whether a scene holds a value of <paramref name="type"/> by a name its plugin gives it.</summary>
     internal static bool IsSceneNamed(ITypeSymbol type) =>
         type.IsValueType && type.AllInterfaces.Any(contract => contract.OriginalDefinition.ToDisplayString() == SceneNamedName);
+
+    /// <summary>Whether a scene holds a value of <paramref name="type"/> as one name: an entity, an asset, a resource, or what a plugin names.</summary>
+    private static bool IsSavedByName(ITypeSymbol type) =>
+        type.ToDisplayString() is EntityName or AssetIdName || type.OriginalDefinition.ToDisplayString() == HandleName || IsSceneNamed(type);
 
     private static void WriteFields(Writing writing, INamedTypeSymbol type, string value, string defaults, bool snakeCase, bool compare, int depth)
     {
@@ -236,8 +275,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
             Guarded(write, differs, $"writer.{call}({keyText}, {source});");
             return;
         }
-        var display = type.OriginalDefinition.ToDisplayString();
-        if (type.ToDisplayString() == EntityName || type.ToDisplayString() == AssetIdName || display == HandleName || IsSceneNamed(type))
+        if (IsSavedByName(type))
         {
             var (reading, writer) = type.ToDisplayString() == EntityName ? ("Entity", "Entity")
                 : type.ToDisplayString() == AssetIdName ? ("Asset", "Asset")
