@@ -52,10 +52,10 @@ public sealed class TimelineWriter
         if (value) Json(field, "true");
     }
 
-    /// <summary>Two numbers, left out where there are none.</summary>
-    public void Pair(string field, Vector2? value)
+    /// <summary>The handle of a key, left out where there is none.</summary>
+    public void Handle(string field, TimelineHandle? value)
     {
-        if (value is { } pair) Json(field, TimelineText.Of(pair));
+        if (value is { } handle) Json(field, $"[{TimelineText.Of(handle.Time)}, {handle.Value}]");
     }
 
     /// <summary>An object inside this one, on the same line.</summary>

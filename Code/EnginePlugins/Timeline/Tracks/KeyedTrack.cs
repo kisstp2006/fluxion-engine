@@ -25,7 +25,7 @@ public abstract class KeyedTrack : TimelineTrack
             _ => throw json.Wrong(UpdateField, $"has to be \"{WayWord}\" or \"{StepsWord}\""),
         };
         foreach (var key in json.List("keys"))
-            Keys.Add(new TimelineKey(key.Time("time"), key.Json("value")) { Ease = EaseOf(key), In = key.Pair("in"), Out = key.Pair("out") });
+            Keys.Add(new TimelineKey(key.Time("time"), key.Json("value")) { Ease = EaseOf(key), In = key.Handle("in"), Out = key.Handle("out") });
         Sort(Keys, static key => key.Time);
     }
 
@@ -37,8 +37,8 @@ public abstract class KeyedTrack : TimelineTrack
             json.Json("time", TimelineText.Of(key.Time));
             json.Json("value", key.Value);
             if (key.Ease != Ease.Linear) json.Text("ease", Easing.NameOf(key.Ease));
-            json.Pair("in", key.In);
-            json.Pair("out", key.Out);
+            json.Handle("in", key.In);
+            json.Handle("out", key.Out);
         });
     }
 

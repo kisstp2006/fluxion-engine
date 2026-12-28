@@ -27,7 +27,7 @@ internal static class FileTests
             "t3k9": { "kind": "property", "role": "lamp", "field": "SpotLight3D.intensity", "keys": [
               { "time": 0, "value": 0 },
               { "time": 1.5, "value": 4, "in": [-0.4, 0] },
-              { "time": 2, "value": 1, "ease": "quad_out", "out": [0.25, 1.5] }
+              { "time": 2, "value": 1, "ease": "quad_out", "out": [0.25, [1, 0.5]] }
             ] },
             "bone": { "kind": "property", "role": "hero", "off": true, "bone": "hand", "field": "rotation", "update": "discrete", "keys": [
               { "time": 0, "value": [0, 0, 0, 1] }
@@ -83,8 +83,8 @@ internal static class FileTests
         Check(read.Tracks.Count == 11 && read.Tracks[0].Id == "t3k9" && read.Tracks[^1].Id == "own1", "its tracks, in the file's order");
         Check(read.TrackOf("t3k9") is PropertyTrack { Role: "lamp", Field: "SpotLight3D.intensity", IsOff: false, Steps: false, MovesField: true, Keys: [{ Time: 0, Value: "0" }, _, _] }, "a property track");
         var keys = ((PropertyTrack)read.TrackOf("t3k9")!).Keys;
-        Check(keys[1] is { Time: 1.5f, Value: "4", Out: null } && keys[1].In == new Vector2(-0.4f, 0) && keys[1].Ease == Ease.Linear, "a key with a handle");
-        Check(keys[2].Ease == Ease.QuadOut && keys[2].Out == new Vector2(0.25f, 1.5f), "a key with a way of its own");
+        Check(keys[1] is { Time: 1.5f, Value: "4", Out: null } && keys[1].In == TimelineHandle.Of(-0.4f, 0) && keys[1].Ease == Ease.Linear, "a key with a handle");
+        Check(keys[2].Ease == Ease.QuadOut && keys[2].Out == new TimelineHandle(0.25f, "[1, 0.5]"), "a key with a way of its own");
         Check(read.TrackOf("bone") is PropertyTrack { Bone: "hand", Field: "rotation", IsOff: true, Steps: true, MovesField: false }, "a bone's track that is off");
         Check(read.TrackOf("k4sd") is ScriptTrack { Script: "Door", Field: "speed", Keys: [{ Value: "\"fást\"" }] }, "a script's track");
         Check(read.TrackOf("a0lm") is SwitchTrack { Keys: [{ Time: 2, Value: "false" }] }, "a switch");
@@ -146,7 +146,7 @@ internal static class FileTests
         Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": -1, "value": 1 } ] }"""), "tracks/a/keys/0/time", "nought or more");
         Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": 1 } ] }"""), "tracks/a/keys/0/value is missing");
         Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": 1, "value": 1, "ease": "wild" } ] }"""), "tracks/a/keys/0/ease", "wild");
-        Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": 1, "value": 1, "in": 4 } ] }"""), "tracks/a/keys/0/in", "two numbers");
+        Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": 1, "value": 1, "in": 4 } ] }"""), "tracks/a/keys/0/in", "[seconds, value]");
         Says(FaultInTrack("""{ "kind": "switch", "keys": [ { "time": 1, "value": 1 } ] }"""), "tracks/a/keys", "true or false");
         Says(FaultInTrack("""{ "kind": "clip", "blocks": [ { "at": 0, "library": "res://a.anim", "clip": "b" } ] }"""), "tracks/a/blocks/0/library", "uid://");
         Says(FaultInTrack("""{ "kind": "sprite", "blocks": [ { "at": 0, "animation": "b", "speed": 0 } ] }"""), "tracks/a/blocks/0/speed");
