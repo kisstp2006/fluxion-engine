@@ -91,6 +91,7 @@ sealed class Runs(string engine, string libraries)
         new("Ragdoll", "Fluxion.RagdollPlugin.Tests", 5),
         new("Sound", "Fluxion.Sound.Tests", 5),
         new("Subtitles", "Fluxion.Subtitles.Tests", 5),
+        new("Timeline", "Fluxion.Timeline.Tests", 5),
         new("Samples", "Fluxion.Samples.Tests", 15),
     ];
 

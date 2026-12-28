@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Timelines: their files, what every kind of track does as a player plays it and as a tool poses it, and what is put back. All of it, or the
+// groups that are named.
+using Fluxion.Timelines.Tests;
+
+(string Name, Action Run)[] groups =
+[
+    ("file", FileTests.Run),
+];
+foreach (var (name, run) in groups)
+{
+    if (args.Length > 0 && !args.Contains(name)) continue;
+    var before = Checks.Count;
+    run();
+    Console.WriteLine($"{name}: {Checks.Count - before} checks passed");
+}
+Console.WriteLine($"timelines: {Checks.Count} checks passed");
