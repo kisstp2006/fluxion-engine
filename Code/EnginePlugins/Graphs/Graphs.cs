@@ -542,8 +542,12 @@ public sealed class GraphWaits(GraphWorld graphs) : GameSystem
 
     protected override void Update()
     {
-        if (graphs.Graphs.Runtime.Waiting == 0 || !World.TryGetModule<Scripts>(out var scripts)) return;
-        graphs.Clock.Tick(World.Time.Delta, _mayRun ??= MayRun(scripts));
+        // Where nobody waits there is nobody to ask for, but a graph may count by the time that is played.
+        if (graphs.Graphs.Runtime.Waiting == 0)
+        {
+            if (!World.Paused) graphs.Clock.Tick(World.Time.Delta);
+        }
+        else if (World.TryGetModule<Scripts>(out var scripts)) graphs.Clock.Tick(World.Time.Delta, _mayRun ??= MayRun(scripts));
     }
 
     private static Func<GraphInstance, bool> MayRun(Scripts scripts) => on => on.Owner is not GraphScript script || scripts.Runs(script);
