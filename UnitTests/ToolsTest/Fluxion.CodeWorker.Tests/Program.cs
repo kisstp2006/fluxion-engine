@@ -36,6 +36,7 @@ const string BadCode = EndlessCode + "\n" + """
     public sealed class Refuses : Script { public Refuses() => throw new InvalidOperationException("no luck"); }
     """;
 const int Saves = 5;
+const string WithGraphs = "Graphs";
 // Runs this program as a tool that follows the game in the folder after it, until it is ended.
 const string AsTool = "follow";
 if (args is [AsTool, var followed])
@@ -43,8 +44,8 @@ if (args is [AsTool, var followed])
     using var follows = CodeWorker.Start(followed, new CodeWorkerOptions());
     Thread.Sleep(Timeout.Infinite);
 }
-// Tries only the program the worker gives to be played, or only what builds do to each other: the rest takes minutes.
-const string ProgramAlone = "program", BuildsAlone = "builds";
+// Tries only the program the worker gives to be played, only what a game that runs goes on in, or only what builds do to each other: the rest takes minutes.
+const string ProgramAlone = "program", RunningAlone = "running", BuildsAlone = "builds";
 var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
@@ -58,9 +59,15 @@ try
     File.WriteAllText(guard, GuardCode);
     File.WriteAllText(bad, BadCode);
     File.WriteAllText(Path.Combine(root, "Game", "Where.cs"), WhereCode);
+    if (args is [RunningAlone])
+    {
+        using (var alone = CodeWorker.Start(NewGame("Játék, most", WithGraphs), new CodeWorkerOptions())) GoneOnIn(alone, "Játék, most");
+        Console.WriteLine($"Fluxion code worker: {checks} checks passed");
+        return;
+    }
     if (args is [ProgramAlone])
     {
-        using (var alone = CodeWorker.Start(NewGame("Játék, most"), new CodeWorkerOptions()))
+        using (var alone = CodeWorker.Start(NewGame("Játék, most", WithGraphs), new CodeWorkerOptions()))
         {
             Played(alone, "Játék, most");
             GoneOnIn(alone, "Játék, most");
@@ -95,7 +102,7 @@ try
         LaterEnd(worker);
         ProjectFile(worker);
     }
-    using (var worker = CodeWorker.Start(NewGame("Játék"), new CodeWorkerOptions()))
+    using (var worker = CodeWorker.Start(NewGame("Játék", WithGraphs), new CodeWorkerOptions()))
     {
         Played(worker, "Játék");
         GoneOnIn(worker, "Játék");
@@ -524,10 +531,10 @@ void EndsWithItsStarter(string root)
     static object Known(string script) => new { Name = script, Fault = "ended the program", Code = "" };
 }
 
-string NewGame(string title)
+string NewGame(string title, params string[] plugins)
 {
     var root = Path.Combine(work.FullName, title);
-    ProjectTemplate.Plan(new ProjectCatalog(ProjectCatalog.FindEngine()), root, title, "empty", null, "Meadow").Create();
+    ProjectTemplate.Plan(new ProjectCatalog(ProjectCatalog.FindEngine()), root, title, "empty", plugins, "Meadow").Create();
     return root;
 }
 
