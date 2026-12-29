@@ -155,9 +155,11 @@ void MeasureTracks()
         for (var key = 0; key <= Keys; key++) track.Keys.Add(new AnimationKey(key * KeySeconds, TrackValue.Of(new Vector3(MathF.Sin(key), MathF.Cos(key), key)), ease));
         return track;
     }
+    var drawn = Track(Ease.Linear);
+    for (var key = 0; key <= Keys; key++) drawn.SetHandles(key, new KeyHandles(new KeyHandle(-0.06f, new Vector4(0.2f, 0, -0.1f, 0)), new KeyHandle(0.02f, new Vector4(-0.1f, 0.3f, 0, 0))));
     var chance = new Random(1);
     float[] inOrder = [.. Enumerable.Range(0, Samples).Select(static at => at * StepSeconds)], jumping = [.. inOrder.Select(_ => chance.NextSingle() * Length)];
-    foreach (var (name, track) in ((string, AnimationTrack)[])[("straight", Track(Ease.Linear)), ("eased", Track(Ease.CubicInOut))])
+    foreach (var (name, track) in ((string, AnimationTrack)[])[("straight", Track(Ease.Linear)), ("eased", Track(Ease.CubicInOut)), ("drawn by handles", drawn)])
         foreach (var (how, times) in ((string, float[])[])[("played on", inOrder), ("jumped through", jumping)])
         {
             var took = new double[Turns];
