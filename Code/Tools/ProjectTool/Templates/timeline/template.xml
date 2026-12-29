@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Timeline" Description="Night falls over a small house, all of it by one timeline" Group="Tours" Order="56"
+          Title="Night Falls" Requires="Renderer3D,Audio,Timeline"
+          Controls="Watch the night fall. Press Space to see it again and Esc to quit." />

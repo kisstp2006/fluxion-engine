@@ -24,6 +24,7 @@ Dictionary<string, Func<IEnumerable<(string File, byte[] Bytes)>>> samples = new
         .. IslandForms.All().Concat(HeroForms.All()).Select(each => ($"Assets/Forms/{each.Name}.glb", each.Form.ToGlb(each.Name))),
         .. IslandSounds.All().Select(each => ($"Assets/Sounds/{each.Name}.wav", each.Sound.ToWav())),
     ],
+    ["timeline"] = () => RoomSounds.All().Where(each => each.Name == "DoorMoves").Select(each => ($"Assets/{each.Name}.wav", each.Sound.ToWav())),
     ["top-down"] = Fluxion.SampleMaker.TopDown.TopDownFiles.All,
     ["ui-tour"] = InterfaceTourPictures.All,
     ["vr"] = () => [("Assets/Floor.png", VrPictures.Floor()), ("template.png", VrPictures.Preview())],
