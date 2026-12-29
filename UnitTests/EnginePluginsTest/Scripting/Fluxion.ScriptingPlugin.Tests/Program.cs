@@ -58,6 +58,12 @@ if (args is ["assets"])
     AssetRun.Run(Check);
     return;
 }
+if (args is ["api"])
+{
+    ApiRun.Run(Check);
+    Console.WriteLine($"{checks} checks of what a graph may do with a game's code passed");
+    return;
+}
 if (args is ["bench", "api"])
 {
     ApiBench();
@@ -79,6 +85,7 @@ ClosedElsewhere();
 ApiDescribed();
 ApiCalled();
 GameApiReloads();
+ApiRun.Run(Check);
 ConnectionsReload();
 ReloadsWhileASceneOpens();
 ConnectionsSaid();

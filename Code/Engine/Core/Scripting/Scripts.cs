@@ -118,6 +118,15 @@ public sealed partial class Scripts : WorldModule
         return null;
     }
 
+    /// <summary>The entity's first script of that type, or of one that derives from it; null for none.</summary>
+    internal Script? Find(EntityId entity, ScriptType type)
+    {
+        if (ListOn(entity) is not { } all) return null;
+        foreach (var script in all)
+            if (!script.Stopped && (script.ScriptType == type || type.Type.IsInstanceOfType(script))) return script;
+        return null;
+    }
+
     /// <summary>The first script of its type in the world, the earliest added; null for none.</summary>
     internal TScript? First<TScript>() where TScript : Script
     {

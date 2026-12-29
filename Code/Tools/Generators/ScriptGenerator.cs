@@ -216,7 +216,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             }
         // A closed generic one is named as its code names it: Game.Holder<Game.Coin>.
         return new(typeName, type.IsGenericType ? type.ToDisplayString() : FullName(type), hooks, string.Join(",", hears), Generic: false, make,
-                   ApiGenerator.HintsOf(type) ?? "", code.Fields.ToString(), code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(),
+                   ApiGenerator.HintsOf(type, withNode: true) ?? "", code.Fields.ToString(), code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(),
                    type.IsGenericType ? "" : FormerNames.Joined(type), ConnectionGenerator.AnswersOf(type, typeName), code.Problems.ToString(), where);
     }
 
@@ -323,7 +323,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         code.Fields.Append("                new ").Append(Scripting).Append("ScriptField<").Append(typeName).Append(", ").Append(valueType).Append(">(")
             .Append(keyText).Append(", ").Append(Literal(member)).Append(", static script => script.").Append(member)
             .Append(", static (script, value) => script.").Append(member).Append(" = value)")
-            .Append(ApiGenerator.HintsOf(symbol) is { } hints ? $" {{ Hints = {hints} }}" : "").AppendLine(",");
+            .Append(ApiGenerator.HintsOf(symbol, withNode: true) is { } hints ? $" {{ Hints = {hints} }}" : "").AppendLine(",");
     }
 
     private static string? Vector(ITypeSymbol type)

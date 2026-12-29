@@ -36,15 +36,25 @@ public sealed class ApiGenerator : IIncrementalGenerator
     private const string CurrentName = "Fluxion.Core.Scripting.IScriptCurrent<TSelf>";
     private const string PureName = "System.Diagnostics.Contracts.PureAttribute";
     private const string FieldHintName = "Fluxion.Core.Scripting.FieldHintAttribute";
+    private const string NodeName = "Fluxion.Core.Scripting.GraphNodeAttribute";
+    private const string FilterName = "Fluxion.Core.Scripting.AssetFilterAttribute";
+    private const string ResultName = "Fluxion.Core.Scripting.ResultAttribute";
+    private const string ReadOnlyName = "System.ComponentModel.ReadOnlyAttribute", BrowsableName = "System.ComponentModel.BrowsableAttribute";
+    private const string ScriptWaitName = "Fluxion.Core.Scripting.ScriptWait";
+    /// <summary>The generic ones by their definitions, which give something in the end.</summary>
+    private static readonly string[] Tasks = ["System.Threading.Tasks.Task", "System.Threading.Tasks.ValueTask"], TasksOf = ["System.Threading.Tasks.Task<TResult>", "System.Threading.Tasks.ValueTask<TResult>"];
     private const string UuidName = "Fluxion.Id.Uuid";
     /// <summary>An entity's id, which is the handle a script holds it by.</summary>
-    private const string EntityIdName = "Fluxion.Ecs.EntityId";
+    private const string EntityIdName = "Fluxion.Ecs.EntityId", EntityName = "Fluxion.Core.World.Entity";
     private const string DesignerNamespace = "System.ComponentModel";
     private const string Scripting = "global::Fluxion.Core.Scripting.";
     private const string Call = Scripting + "ApiCall.";
+    private const string Timed = Scripting + "TimedCalls.";
+    private const string SetterStart = "Set";
     private const string Unsafe = "global::System.Runtime.CompilerServices.Unsafe";
     private const string Placeholder = "@ID@";
-    private const char Separator = '\u001f', EntryEnd = '\u001e';
+    /// <summary>The last is between what makes a class and what is said of it behind its methods.</summary>
+    private const char Separator = '\u001f', EntryEnd = '\u001e', ClassEnd = '\u001d';
     private const char TypeEntry = 'T', FunctionEntry = 'F', ClassEntry = 'K', ComponentEntry = 'C', EventEntry = 'E', HookEntry = 'H';
     private const int MostDepth = 8;
 
@@ -66,9 +76,12 @@ public sealed class ApiGenerator : IIncrementalGenerator
         var hooks = context.SyntaxProvider.ForAttributeWithMetadataName(HookName, static (_, _) => true, static (attributed, _) => DescribeHook(attributed));
         // What a script's methods take that a scene may have called, for the values the scene gives them.
         var called = context.SyntaxProvider.ForAttributeWithMetadataName(ConnectionGenerator.ConnectableName, static (_, _) => true, static (attributed, _) => DescribeTypes(attributed));
+        // What a script's fields hold, for a graph that reads and sets them.
+        var held = context.SyntaxProvider.CreateSyntaxProvider(static (node, _) => node is ClassDeclarationSyntax { BaseList: not null }, static (declared, token) => DescribeFields(declared, token))
+            .Where(static given => given != null);
         var compiled = context.CompilationProvider.Select(static (compilation, token) => (compilation.AssemblyName ?? "", BuiltAgainst(compilation, token)));
-        context.RegisterSourceOutput(components.Collect().Combine(messages.Collect()).Combine(apis.Collect()).Combine(hooks.Collect()).Combine(called.Collect()).Combine(compiled),
-            static (output, all) => Emit(output, [.. all.Left.Left.Left.Left.Left, .. all.Left.Left.Left.Left.Right, .. all.Left.Left.Left.Right, .. all.Left.Left.Right, .. all.Left.Right],
+        context.RegisterSourceOutput(components.Collect().Combine(messages.Collect()).Combine(apis.Collect()).Combine(hooks.Collect()).Combine(called.Collect().Combine(held.Collect())).Combine(compiled),
+            static (output, all) => Emit(output, [.. all.Left.Left.Left.Left.Left, .. all.Left.Left.Left.Left.Right, .. all.Left.Left.Left.Right, .. all.Left.Left.Right, .. all.Left.Right.Left, .. all.Left.Right.Right],
                                          all.Right.Item1, all.Right.Item2));
     }
 
@@ -186,7 +199,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 }
                 var accessor = $"{Placeholder}_{count}";
                 fields.Append(count == 0 ? "" : ", ").Append("new(").Append(Literal(name)).Append(", ").Append(Literal(fieldType))
-                      .Append($", {Call}OffsetOf(ref value, ref {accessor}(ref value)))");
+                      .Append($", {Call}OffsetOf(ref value, ref {accessor}(ref value)))").Append(SaidOfField(type, field, name));
                 accessors.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = ")
                          .Append(Literal(field.Name)).Append(")] private static extern ref ").Append(TypeOf(field.Type)).Append(' ').Append(accessor)
                          .Append("(ref ").Append(target).AppendLine(" value);");
@@ -201,6 +214,21 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 + accessors, stamp.ToString());
             return FullName(type);
         }
+
+        /// <summary>What is said of a record's field beside its type: the code behind it, or nothing.</summary>
+        private static string SaidOfField(INamedTypeSymbol type, IFieldSymbol field, string name)
+        {
+            ISymbol said = type.GetMembers(name).FirstOrDefault(member => member is IPropertySymbol) ?? field;
+            // What is in a value may always be set with the whole of it; what a component keeps to itself may not.
+            var isComponent = AttributeOf(type, ComponentName) != null;
+            var isReadOnly = isComponent && (field.IsReadOnly || AttributeOf(said, ResultName) != null || Says(said, ReadOnlyName, true));
+            return Initializer(KindCode(field.Type), EndingsCode(said), isReadOnly ? "ReadOnly = true" : null, isComponent && Says(said, BrowsableName, false) ? "Hidden = true" : null,
+                               FormerNames.Of(said) is { Count: > 0 } former ? $"Former = {Literal(string.Join(",", former))}" : null);
+        }
+
+        /// <summary>Whether a mark that takes yes or no is on a member and says <paramref name="what"/>.</summary>
+        private static bool Says(ISymbol member, string mark, bool what) =>
+            AttributeOf(member, mark) is { ConstructorArguments.Length: 1 } said && said.ConstructorArguments[0].Value is bool value && value == what;
 
         /// <summary>A member of <paramref name="type"/>: a function, or a method of <paramref name="owner"/>'s class
         /// called on <paramref name="self"/>, what the handle names, or the one in use. A field is read as a property
@@ -239,7 +267,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                         LeaveOut(where, "it is generic");
                         return;
                     }
-                    var parameters = new List<(string Name, string Type, string? Default)>();
+                    var parameters = new List<Parameter>();
                     var arguments = new List<string>();
                     foreach (var parameter in method.Parameters)
                     {
@@ -251,21 +279,14 @@ public sealed class ApiGenerator : IIncrementalGenerator
                             return;
                         }
                         arguments.Add(Argument(parameter.Type, first + parameters.Count));
-                        parameters.Add((parameter.Name, parameterType, DefaultOf(parameter)));
+                        parameters.Add(new(parameter.Name, parameterType, DefaultOf(parameter), SaidOf(parameter)));
                     }
-                    string? result = null;
-                    if (!method.ReturnsVoid)
+                    if (GivenBy(method, $"{target}.{method.Name}({string.Join(", ", arguments)})", out why) is not { } gives)
                     {
-                        var byReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
-                        result = byReference ? null : NameOf(method.ReturnType, true, out why);
-                        if (result == null)
-                        {
-                            LeaveOut(where, byReference ? "it returns a reference" : $"its result: {why}");
-                            return;
-                        }
+                        LeaveOut(where, why);
+                        return;
                     }
-                    var call = $"{target}.{method.Name}({string.Join(", ", arguments)})";
-                    Function(of, name, method, parameters, result, Stored(method.ReturnsVoid ? null : method.ReturnType, call), AttributeOf(method, PureName) != null);
+                    Function(of, name, method, parameters, gives, AttributeOf(method, PureName) != null);
                     break;
                 }
                 case IPropertySymbol { IsIndexer: true }:
@@ -279,7 +300,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                         LeaveOut(where, why);
                         return;
                     }
-                    Function(of, name, field, [], valueType, Stored(field.Type, $"{target}.{field.Name}"), pure: true);
+                    Function(of, name, field, [], new(Stored(field.Type, $"{target}.{field.Name}"), valueType, KindCode(field.Type)), pure: true);
                     if (!field.IsReadOnly && (field.IsStatic || fields == FieldAccess.ReadWrite)) Setter(of, name, field, valueType, $"{target}.{field.Name}", field.Type, first);
                     break;
                 }
@@ -292,7 +313,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                         return;
                     }
                     if (property.GetMethod is { DeclaredAccessibility: Accessibility.Public })
-                        Function(of, name, property, [], valueType, Stored(property.Type, $"{target}.{property.Name}"), pure: true);
+                        Function(of, name, property, [], new(Stored(property.Type, $"{target}.{property.Name}"), valueType, KindCode(property.Type)), pure: true);
                     if (property.SetMethod is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
                         Setter(of, name, property, valueType, $"{target}.{property.Name}", property.Type, first);
                     break;
@@ -304,8 +325,30 @@ public sealed class ApiGenerator : IIncrementalGenerator
         private void Setter(string of, string name, ISymbol member, string valueType, string place, ITypeSymbol type, int first)
         {
             var dot = name.LastIndexOf('.') + 1;
-            Function(of, name.Substring(0, dot) + "Set" + name.Substring(dot), member, [("value", valueType, null)], null,
-                     $"{place} = {Argument(type, first)};", pure: false);
+            Function(of, name.Substring(0, dot) + SetterStart + name.Substring(dot), member, [new("value", valueType, null, Initializer(KindCode(type), EndingsCode(member)))],
+                     new($"{place} = {Argument(type, first)};", null, null), pure: false, isSetter: true);
+        }
+
+        /// <summary>What a method gives, called by <paramref name="call"/>: null, and why, where no script holds it. A task's is what it
+        /// gives in the end, for which the caller waits.</summary>
+        public Gives? GivenBy(IMethodSymbol method, string call, out string why)
+        {
+            why = "";
+            if (method.ReturnsVoid) return new(call + ";", null, null);
+            if (method.ReturnsByRef || method.ReturnsByRefReadonly)
+            {
+                why = "it returns a reference";
+                return null;
+            }
+            var (type, definition) = (method.ReturnType, method.ReturnType.OriginalDefinition.ToDisplayString());
+            var begin = $"using var context = {Timed}Enter(); {Timed}Give({call}";
+            if (Tasks.Contains(definition) || definition == ScriptWaitName) return new(begin + ");", null, null, TakesTime: true);
+            var isTask = TasksOf.Contains(definition);
+            if (isTask) type = ((INamedTypeSymbol)type).TypeArguments[0];
+            if (NameOf(type, true, out why) is { } name)
+                return isTask ? new($"{begin}, result, static (given, into) => {{ {Stored(type, "given", "into")} }});", name, KindCode(type), TakesTime: true) : new(Stored(type, call), name, KindCode(type));
+            why = $"its result: {why}";
+            return null;
         }
 
         /// <summary>A method the engine calls in a script, which takes what a script is given.</summary>
@@ -338,16 +381,70 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 stamp.Append(')').Append(result).ToString());
         }
 
-        private void Function(string owner, string name, ISymbol member, List<(string Name, string Type, string? Default)> parameters, string? result, string body,
-                              bool pure)
+        private void Function(string owner, string name, ISymbol member, List<Parameter> parameters, Gives gives, bool pure, bool isSetter = false)
         {
             var listed = string.Join(", ", parameters.Select(parameter =>
-                $"new({Literal(parameter.Name)}, {Literal(parameter.Type)}{(parameter.Default == null ? "" : ", " + parameter.Default)})"));
+                $"new({Literal(parameter.Name)}, {Literal(parameter.Type)}{(parameter.Default == null ? "" : ", " + parameter.Default)}){parameter.Said}"));
+            var former = FormerNames.Of(member).Select(before => isSetter ? SetterStart + before : before).ToList();
+            // A function is named with its class; a method's class has former names of its own.
+            if (owner.Length == 0)
+            {
+                var (its, own) = (name.Substring(0, name.LastIndexOf('.')), name.Substring(name.LastIndexOf('.') + 1));
+                former = [.. FormerNames.Of(member.ContainingType).Prepend(its).SelectMany(of => former.Prepend(own).Select(each => $"{of}.{each}")).Skip(1)];
+            }
             Add(FunctionEntry, owner, name,
-                $"new({Literal(name)}, {DocLiteral(member)}, [{listed}], {(result == null ? "null" : Literal(result))}, {Placeholder}, {(pure ? "true" : "false")})",
-                $"    private static void {Placeholder}({Scripting}ApiArgs args, {Scripting}ApiResult result) {{ {body} }}\n",
-                $"{owner}.{name}({string.Join(",", parameters.Select(parameter => parameter.Type + (parameter.Default == null ? "" : "=" + parameter.Default)))}){result}{(pure ? " pure" : "")}");
+                $"new({Literal(name)}, {DocLiteral(member)}, [{listed}], {(gives.Result == null ? "null" : Literal(gives.Result))}, {Placeholder}, {(pure ? "true" : "false")})"
+                + gives.Said(NodeCode(member, member.ContainingType, isSetter), former),
+                $"    private static void {Placeholder}({Scripting}ApiArgs args, {Scripting}ApiResult result) {{ {gives.Body} }}\n",
+                $"{owner}.{name}({string.Join(",", parameters.Select(parameter => parameter.Type + (parameter.Default == null ? "" : "=" + parameter.Default)))}){gives.Result}{(pure ? " pure" : "")}{(gives.TakesTime ? " takes time" : "")}");
         }
+    }
+
+    /// <summary>A parameter: <paramref name="Said"/> is the code behind it that says what it is beside its type.</summary>
+    private sealed record Parameter(string Name, string Type, string? Default, string Said);
+
+    /// <summary>What a call gives: the statements that call it and put its result where it goes, the result's type, and the code that says what a
+    /// handle it gives is of.</summary>
+    internal sealed record Gives(string Body, string? Result, string? Kind, bool TakesTime = false)
+    {
+        /// <summary>The code behind a function that gives this.</summary>
+        public string Said(string? node, IReadOnlyCollection<string> former) =>
+            Initializer(Kind == null ? null : "Result" + Kind, TakesTime ? "TakesTime = true" : null, node, former.Count == 0 ? null : $"Former = [{string.Join(", ", former.Select(Literal))}]");
+    }
+
+    /// <summary>What is said of a parameter behind its name and its type.</summary>
+    internal static string SaidOf(IParameterSymbol parameter) =>
+        Initializer(KindCode(parameter.Type), EndingsCode(parameter), AttributeOf(parameter, NodeName) is { ConstructorArguments.Length: > 0 } mark ? $"Title = {Literal(mark.ConstructorArguments[0].Value as string ?? "")}" : null);
+
+    /// <summary>What is said of a script's method that a scene and a graph may call. The script says its group as the game runs, for one that derives from it too.</summary>
+    internal static string SaidOf(IMethodSymbol method, Gives gives) => gives.Said(NodeCode(method), FormerNames.Of(method));
+
+    /// <summary>What is said of a thing behind the call that makes it: <c> { Kind = "...", Node = ... }</c>, or nothing.</summary>
+    internal static string Initializer(params string?[] said) => string.Join(", ", said.Where(each => each != null)) is { Length: > 0 } all ? $" {{ {all} }}" : "";
+
+    /// <summary>What a handle is of, where it is no entity's: a resource, by its full name, or a class of the API.</summary>
+    internal static string? KindCode(ITypeSymbol type)
+    {
+        if (!Implements(type, HandleName) || type.ToDisplayString() == EntityName) return null;
+        return $"Kind = {Literal(type is INamedTypeSymbol { TypeArguments.Length: 1 } resource ? resource.TypeArguments[0].ToDisplayString() : FullName(type))}";
+    }
+
+    private static string? EndingsCode(ISymbol said) =>
+        AttributeOf(said, FilterName) is { ConstructorArguments.Length: 1 } filter && filter.ConstructorArguments[0] is { Kind: TypedConstantKind.Array, IsNull: false } endings
+            ? $"Endings = {Literal(string.Join(",", endings.Values.Select(ending => ending.Value as string)))}" : null;
+
+    /// <summary>How a graph shows a member: what its own mark says, and that of the type it is in for a group and an icon it does not say.</summary>
+    internal static string? NodeCode(ISymbol member, ISymbol? owner = null, bool isSetter = false)
+    {
+        var (own, owners) = (AttributeOf(member, NodeName), owner == null ? null : AttributeOf(owner, NodeName));
+        if (own == null && owners == null) return null;
+        static string Said(AttributeData? mark, int argument) => mark != null && mark.ConstructorArguments.Length > argument ? mark.ConstructorArguments[argument].Value as string ?? "" : "";
+        static object? Named(AttributeData? mark, string name) => mark?.NamedArguments.FirstOrDefault(argument => argument.Key == name).Value.Value;
+        static string Either(string one, string other) => one.Length > 0 ? one : other;
+        var title = Said(own, 0);
+        if (isSetter && title.Length > 0) title = $"Set {char.ToLowerInvariant(title[0])}{title.Substring(1)}";
+        var (group, icon, words) = (Either(Said(own, 1), Said(owners, 1)), Either(Named(own, "Icon") as string ?? "", Named(owners, "Icon") as string ?? ""), Named(own, "Words") as string ?? "");
+        return $"Node = new({Literal(title)}, {Literal(group)}){Initializer(icon.Length > 0 ? $"Icon = {Literal(icon)}" : null, words.Length > 0 ? $"Words = {Literal(words)}" : null, Named(own, "IsCommon") is true ? "IsCommon = true" : null)}";
     }
 
     /// <summary>The argument at <paramref name="index"/> of <c>args</c>.</summary>
@@ -361,13 +458,12 @@ public sealed class ApiGenerator : IIncrementalGenerator
     private static ITypeSymbol? NullableOf(ITypeSymbol type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
 
-    /// <summary>A call's statement, its result stored in <c>result</c>: a nullable one's none as its value's default.</summary>
-    private static string Stored(ITypeSymbol? type, string call) =>
-        type == null ? call + ";"
-        : NullableOf(type) is { } value ? Stored(value, $"({call}).GetValueOrDefault()")
-        : type.SpecialType == SpecialType.System_String ? $"result.SetText({call});"
-        : Implements(type, HandleName) ? $"result.Set({Call}HandleOf({call}));"
-        : $"result.Set<{TypeOf(type)}>({call});";
+    /// <summary>A call's statement, its result stored in <paramref name="into"/>: a nullable one's none as its value's default.</summary>
+    private static string Stored(ITypeSymbol type, string call, string into = "result") =>
+        NullableOf(type) is { } value ? Stored(value, $"({call}).GetValueOrDefault()", into)
+        : type.SpecialType == SpecialType.System_String ? $"{into}.SetText({call});"
+        : Implements(type, HandleName) ? $"{into}.Set({Call}HandleOf({call}));"
+        : $"{into}.Set<{TypeOf(type)}>({call});";
 
     /// <summary>A parameter's default as a typed constant, when it is a bool or a finite number, or an enum's member as its
     /// integer: what the API describes a script may leave out.</summary>
@@ -430,14 +526,14 @@ public sealed class ApiGenerator : IIncrementalGenerator
         if (Implements(type, HandleName))
         {
             (owner, self) = (FullName(type), $"{Call}FromHandle<{target}>(args.At<ulong>(0))");
-            describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, null", "", $"class {owner}");
+            describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, null{ClassEnd}{SaidOf(type)}", "", $"class {owner}");
         }
         else if (Implements(type, CurrentName)) self = $"{Call}Current<{target}>()";
         else if (ComponentNameOf(type) is { } component)
         {
             var record = describer.NameOf(type, false, out _);
             (owner, self) = (component, $"{Call}ComponentOf<{target}>(args.At<ulong>(0))");
-            describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, {Literal(record!)}", "", $"class {owner}:{record}");
+            describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, {Literal(record!)}{ClassEnd}{SaidOf(type)}", "", $"class {owner}:{record}");
         }
         // A component's fields are its record's; a handle that is a value is a copy, which a script reads only.
         var fields = ComponentNameOf(type) != null ? FieldAccess.None
@@ -445,6 +541,10 @@ public sealed class ApiGenerator : IIncrementalGenerator
         foreach (var member in symbol is INamedTypeSymbol ? type.GetMembers() : [symbol]) describer.Member(type, member, owner, self, fields);
         return describer.Given(where);
     }
+
+    /// <summary>How a graph shows a class, a component or a message, and the names it had, as the code behind it.</summary>
+    private static string SaidOf(INamedTypeSymbol type) =>
+        new Gives("", null, null).Said(NodeCode(type, type.ContainingType), [.. FormerNames.Of(type).Select(name => type.ContainingType is { } outer && !name.Contains('.') ? $"{FullName(outer)}.{name}" : name)]);
 
     private static Given? DescribeStruct(GeneratorAttributeSyntaxContext attributed, bool isComponent)
     {
@@ -461,14 +561,14 @@ public sealed class ApiGenerator : IIncrementalGenerator
         {
             var name = ComponentNameOf(type)!;
             var target = TypeOf(type);
-            describer.Add(ComponentEntry, "", name, $"new {Scripting}ApiComponent<{target}>({Literal(name)}, {DocLiteral(type)}, {Literal(record)})", "",
+            describer.Add(ComponentEntry, "", name, $"new {Scripting}ApiComponent<{target}>({Literal(name)}, {DocLiteral(type)}, {Literal(record)}){SaidOf(type)}", "",
                 $"component {name}:{record}");
         }
         else
         {
             var payload = describer.FieldsOf(record) == 0 ? null : record;
             var heard = type.IsUnmanagedType ? $"<{TypeOf(type)}>" : "";
-            describer.Add(EventEntry, "", FullName(type), $"new {Scripting}ApiEvent{heard}({Literal(FullName(type))}, {DocLiteral(type)}, {(payload == null ? "null" : Literal(payload))})", "",
+            describer.Add(EventEntry, "", FullName(type), $"new {Scripting}ApiEvent{heard}({Literal(FullName(type))}, {DocLiteral(type)}, {(payload == null ? "null" : Literal(payload))}){SaidOf(type)}", "",
                           $"event {FullName(type)}:{payload}");
         }
         return describer.Given(where);
@@ -481,6 +581,20 @@ public sealed class ApiGenerator : IIncrementalGenerator
         var describer = new Describer();
         foreach (var parameter in method.Parameters) describer.NameOf(parameter.Type, returned: false, out _);
         return describer.Given(null);
+    }
+
+    /// <summary>The enums and records that a script's public fields and properties hold.</summary>
+    private static Given? DescribeFields(GeneratorSyntaxContext declared, CancellationToken token)
+    {
+        if (declared.SemanticModel.GetDeclaredSymbol(declared.Node, token) is not INamedTypeSymbol type || !ConnectionGenerator.IsScript(type)) return null;
+        var describer = new Describer();
+        foreach (var member in type.GetMembers())
+        {
+            if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public) continue;
+            var held = member switch { IFieldSymbol field => field.Type, IPropertySymbol property => property.Type, _ => null };
+            if (held is { IsValueType: true, SpecialType: SpecialType.None }) describer.NameOf(held, returned: false, out _);
+        }
+        return describer.Given(null) is { Entries.Length: > 0 } given ? given : null;
     }
 
     private static Given? DescribeHook(GeneratorAttributeSyntaxContext attributed)
@@ -508,7 +622,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
     private static void Emit(SourceProductionContext output, Given?[] all, string assemblyName, string builtAgainst)
     {
         var lists = new Dictionary<char, StringBuilder> { [TypeEntry] = new(), [FunctionEntry] = new(), [ComponentEntry] = new(), [EventEntry] = new(), [HookEntry] = new() };
-        var classes = new List<(string Name, string Header, StringBuilder Methods)>();
+        var classes = new List<(string Name, string Header, string Said, StringBuilder Methods)>();
         var taken = new Dictionary<string, string>();
         var extra = new StringBuilder();
         var stamped = new StringBuilder();
@@ -537,13 +651,13 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 code = code.Replace(Placeholder, id);
                 extra.Append(parts[4].Replace(Placeholder, id));
                 stamped.Append(parts[5]).Append('\n');
-                if (kind == ClassEntry) classes.Add((name, code, new StringBuilder()));
+                if (kind == ClassEntry) classes.Add((name, code.Split(ClassEnd)[0], code.Split(ClassEnd)[1], new StringBuilder()));
                 else if (kind == FunctionEntry && owner.Length > 0)
                 {
                     var index = classes.FindIndex(known => known.Name == owner);
                     if (index < 0)
                     {
-                        classes.Add((owner, "null, null", new StringBuilder()));
+                        classes.Add((owner, "null, null", "", new StringBuilder()));
                         index = classes.Count - 1;
                     }
                     classes[index].Methods.Append(classes[index].Methods.Length == 0 ? "" : ",\n                ").Append(code);
@@ -581,9 +695,9 @@ public sealed class ApiGenerator : IIncrementalGenerator
         List("Types", lists[TypeEntry]);
         List("Functions", lists[FunctionEntry]);
         var classList = new StringBuilder();
-        foreach (var (name, header, methods) in classes)
+        foreach (var (name, header, said, methods) in classes)
             classList.Append("            new(").Append(Literal(name)).Append(", ").Append(header).Append(",\n            [\n                ").Append(methods)
-                     .AppendLine("\n            ]),");
+                     .Append("\n            ])").Append(said).AppendLine(",");
         List("Classes", classList);
         List("Components", lists[ComponentEntry]);
         List("Events", lists[EventEntry]);
@@ -596,11 +710,12 @@ public sealed class ApiGenerator : IIncrementalGenerator
 
     /// <summary>The code of a field's <c>FieldHints</c>: the summary of its doc, and every hint on it made as written (an
     /// attribute derived from FieldHintAttribute, or one of .NET's designer attributes); null for neither.</summary>
-    internal static string? HintsOf(ISymbol member)
+    /// <param name="withNode">With how a graph shows it too: of a script, whose class in the API is made of its hints.</param>
+    internal static string? HintsOf(ISymbol member, bool withNode = false)
     {
         var hints = new StringBuilder();
         foreach (var attribute in member.GetAttributes())
-            if (attribute.AttributeClass is { } type && IsHint(type) && Made(attribute) is { } made) hints.Append(", ").Append(made);
+            if (attribute.AttributeClass is { } type && (IsHint(type) || withNode && type.ToDisplayString() == NodeName) && Made(attribute) is { } made) hints.Append(", ").Append(made);
         var doc = DocOf(member);
         return doc == null && hints.Length == 0 ? null : $"new {Scripting}FieldHints({(doc == null ? "null" : Literal(doc))}{hints})";
     }

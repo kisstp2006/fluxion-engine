@@ -272,7 +272,7 @@ internal sealed partial class CodeDescriber(Action<string?>? making = null, IRea
         if (partHeld is not null) said[PointsAt] = PartNameOf(partHeld);
         foreach (var hint in hints.All)
         {
-            if (hint is FormerNameAttribute) continue;
+            if (hint is FormerNameAttribute or GraphNodeAttribute) continue;
             var type = hint.GetType();
             var name = CamelCase(type.Name.EndsWith(Ending, StringComparison.Ordinal) ? type.Name[..^Ending.Length] : type.Name);
             var properties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(property => property.Name != nameof(Attribute.TypeId)).ToList();

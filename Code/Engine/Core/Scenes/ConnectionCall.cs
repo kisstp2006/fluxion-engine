@@ -33,7 +33,7 @@ internal sealed unsafe class ConnectionCall
         _constants = constants.Pinned();
         MessageSize = message.Event.Payload is { } payload ? ConnectionNames.FindType(payload, message.Part)?.Size ?? 0 : 0;
         // A result is written somewhere, and let go. A text is a pointer and a length.
-        _resultSlots = 2 + (method.Function?.Result is { } result ? ConnectionConstants.SizeOf(result, method.Described) / sizeof(ulong) : 0);
+        _resultSlots = 2 + ((method.Function?.Result ?? method.Answer?.Result) is { } result ? ConnectionConstants.SizeOf(result, method.Described) / sizeof(ulong) : 0);
     }
 
     public ConnectionMessage Message { get; }
@@ -144,13 +144,10 @@ internal sealed unsafe class ConnectionCall
             }
             pointers[before + index] = at;
         }
-        if (script is not null)
-        {
-            Method.Answer!.Call(script, new ScriptAnswerArgs(pointers, _texts));
-            return;
-        }
-        var result = stackalloc ulong[_resultSlots];
-        Method.Function!.Invoke(new ApiArgs(pointers), new ApiResult(result));
+        var room = stackalloc ulong[_resultSlots];
+        var result = new ApiResult(room);
+        if (script is not null) Method.Answer!.Call(script, new ScriptAnswerArgs(pointers, _texts), result);
+        else Method.Function!.Invoke(new ApiArgs(pointers), result);
     }
 }
 

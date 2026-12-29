@@ -23,7 +23,7 @@ namespace Fluxion.Plugins.Scripting;
 /// What goes wrong in a graph, as it compiles or as it runs, is said in the log at its node and kept with its module
 /// (<see cref="ScriptHost.Diagnostics"/>).
 /// </summary>
-public sealed class Graphs : IDisposable
+public sealed partial class Graphs : IDisposable
 {
     /// <summary>What a graph's file ends in, whether it holds its text or, in a copy for players, what that was compiled to.</summary>
     public const string Extension = ".fxgraph";
@@ -37,6 +37,7 @@ public sealed class Graphs : IDisposable
 
     private const string NoCompiler = "it is not compiled, and a copy of a game for players compiles none: export the game again";
     private readonly GraphHost _scripting;
+    private readonly GraphCalls _calls;
     private readonly Dictionary<string, Graph> _byPath = [];
     private readonly Dictionary<ulong, Graph> _byModule = [];
     private readonly Dictionary<AssetId, Graph> _byAsset = [];
@@ -49,6 +50,10 @@ public sealed class Graphs : IDisposable
         _scripting = scripting;
         Runtime = new GraphRuntime(scripting.Host, RuntimeName, [Extension], UsualStepsACall);
         Runtime.IsThere = IsThere;
+        TimedCalls.Add(_calls = new GraphCalls(Runtime));
+        IGraphCompiler? compiler = null;
+        TakeCompiler(ref compiler);
+        Compiler = compiler;
         HandleType = scripting.Api.HandleType.Name;
         Start = scripting.Api.Hook(StartHook);
         FixedUpdate = scripting.Api.Hook(FixedUpdateHook);
@@ -62,20 +67,40 @@ public sealed class Graphs : IDisposable
         scripting.Engine.Changed += ApiChanged;
     }
 
-    /// <summary>How many times one call may go back to an earlier node, as a loop does at each turn, before it is ended with an error
-    /// at the node: what tells of a loop without end where the game would stand still for good.</summary>
     public const int UsualStepsACall = 10_000_000;
+
+    /// <summary>How many times one call may go back to an earlier node, as a loop does at each turn, before it is ended with an error
+    /// at the node: what tells of a loop without end where the game would stand still for good. 0 is without a limit.</summary>
+    public int StepsACall
+    {
+        get;
+        set => Runtime.Budget = (uint)(field = value);
+    } = UsualStepsACall;
 
     public GraphRuntime Runtime { get; }
 
     public ScriptHost Host => _scripting.Host;
 
-    /// <summary>What the graphs are compiled against: the core's API as it is now, as JSON, described again when an assembly adds
-    /// its part.</summary>
-    public string Api => _api ??= _scripting.Api.Describe();
+    /// <summary>What the graphs are compiled against: the API as it is now, as JSON, described again when an assembly adds its part or
+    /// the game's scripts change.</summary>
+    public string Api
+    {
+        get
+        {
+            _scripting.Engine.TakeScripts();
+            return _api ??= _scripting.Engine.Describe();
+        }
+    }
 
     /// <summary>What compiles a graph's text; null in a copy for players, which loads graphs that are compiled already.</summary>
-    public IGraphCompiler? Compiler { get; set; } = new TextGraphCompiler();
+    public IGraphCompiler? Compiler { get; set; }
+
+    /// <summary>What an editor looks into the running graphs by; null in a game that none started. Graphs are compiled with marks where it is set
+    /// before they are read.</summary>
+    internal GraphWatch? Watch { get; set; }
+
+    /// <summary>Done by what is in the folder Compiling, which a copy for players is built without.</summary>
+    static partial void TakeCompiler(ref IGraphCompiler? compiler);
 
     /// <summary>What a variable is of that holds an entity or another object of the engine's.</summary>
     internal string HandleType { get; }
@@ -123,6 +148,7 @@ public sealed class Graphs : IDisposable
     {
         if (_byPath.TryGetValue(path, out var held)) return held;
         var compiled = Compile(file);
+        _scripting.Engine.TakeScripts();
         var loaded = Host.Load(path, compiled.Image ?? [], out var module) == ScriptingStatus.Ok;
         var graph = new Graph(this, path, asset, module) { File = file };
         _byPath[path] = graph;
@@ -142,6 +168,7 @@ public sealed class Graphs : IDisposable
     {
         graph.File = file;
         var compiled = Compile(file);
+        _scripting.Engine.TakeScripts();
         var loaded = false;
         if (compiled.Image is { } image)
         {
@@ -184,20 +211,29 @@ public sealed class Graphs : IDisposable
         if (GraphImage.Is(file)) return new CompiledGraph(file, []);
         if (Compiler is null) return new CompiledGraph(null, [new GraphProblem("", 0, NoCompiler, IsError: true)]);
         ReadOnlySpan<byte> text = file;
-        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api);
+        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api, watched: Watch is not null);
     }
+
+    /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
+    private string _reportedIn = "";
 
     private void Report(ulong module, string path, IReadOnlyList<GraphProblem> problems)
     {
         foreach (var problem in problems)
+        {
+            _reportedIn = problem.Function;
             Host.Report(module, problem.IsError ? Severity.Error : Severity.Warning,
                         problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", path, problem.Node);
+        }
+        _reportedIn = "";
     }
 
     private void Reloaded(ulong module, bool loaded)
     {
         if (!_byModule.TryGetValue(module, out var graph))
         {
+            // The scripts of the code that came are looked at first: a graph may call one that changed.
+            _scripting.Engine.TakeScripts();
             if (_relink) Relink();
             return;
         }
@@ -208,7 +244,9 @@ public sealed class Graphs : IDisposable
     private void Reported(ulong module, Diagnostic said)
     {
         if (!_byModule.TryGetValue(module, out var graph)) return;
-        var where = said.Line == 0 ? graph.Path : $"{graph.Path}, node {said.Line}";
+        // By the line an editor leads there, as to any other file; a graph that was compiled as the game was exported has none.
+        var line = graph.LineOf(_reportedIn, said.Line);
+        var where = (line == 0 ? graph.Path : $"{graph.Path}:{line}") + (said.Line == 0 ? "" : $", node {said.Line}");
         if (said.Severity == Severity.Error) Log.Error($"{where}: {said.Message}");
         else Log.Warning($"{where}: {said.Message}");
     }
@@ -223,6 +261,7 @@ public sealed class Graphs : IDisposable
 
     public void Dispose()
     {
+        TimedCalls.Remove(_calls);
         ScriptApiParts.Added -= ApiAdded;
         _scripting.Engine.Changed -= ApiChanged;
         Host.Reloaded -= Reloaded;
@@ -251,7 +290,22 @@ public sealed class Graph
     public string Path { get; }
 
     /// <summary>What its file held when it was last loaded: what it is compiled from again when the API changes.</summary>
-    internal byte[] File { get; set; } = [];
+    internal byte[] File
+    {
+        get;
+        set
+        {
+            field = value;
+            _lines.Clear();
+        }
+    } = [];
+
+    /// <summary>Those that were asked for: an error may come again in each frame.</summary>
+    private readonly Dictionary<(string Function, uint Node), int> _lines = [];
+
+    /// <summary>The line of its file on which a node stands, from 1; nought where its file is no text, or has no such node.</summary>
+    internal int LineOf(string function, uint node) => _lines.TryGetValue((function, node), out var known) ? known
+        : _lines[(function, node)] = GraphImage.Is(File) ? 0 : GraphText.LineOf(File, function, node);
 
     /// <summary>The asset it is, or none for a graph given as text.</summary>
     public AssetId Asset { get; }
@@ -267,6 +321,12 @@ public sealed class Graph
     /// <summary>Its variables as its code lays them out, with what a new instance holds.</summary>
     public IReadOnlyList<GraphVariable> Variables { get; private set; } = [];
 
+    /// <summary>What its code was read from.</summary>
+    internal byte[] Image = [];
+
+    /// <summary>What an editor follows of it.</summary>
+    internal GraphWatch.Followed? Followed;
+
     /// <summary>The image a reload is loading, taken when the host says it loaded.</summary>
     internal byte[]? Pending { get; set; }
     internal bool Starts, FixedUpdates, Updates, Stops, Inputs, UnhandledInputs;
@@ -281,7 +341,7 @@ public sealed class Graph
 
     internal void Found(byte[] image)
     {
-        Pending = null;
+        (Pending, Image) = (null, image);
         var host = Graphs.Host;
         Variables = GraphImage.Variables(image, host.Api.Types);
         foreach (var variable in Variables)
@@ -302,6 +362,7 @@ public sealed class Graph
             if (MessageNamed(name) is { } message) waited.Add(new Awaited(message, host.Api.Event(name)));
         Waited = waited.Count == 0 ? NoneWaited : [.. waited];
         Version++;
+        Graphs.Watch?.Changed(this);
     }
 
     private static ApiEvent? MessageNamed(string name)

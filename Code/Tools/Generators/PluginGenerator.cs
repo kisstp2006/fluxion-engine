@@ -57,6 +57,9 @@ public sealed partial class PluginGenerator : IIncrementalGenerator
     private sealed record Part(Kind Kind, string TypeName, string Namespace, string Code, string? Problem, Location? Where,
         string PluginId = "", string[]? Needs = null)
     {
+        /// <summary>What a plugin was called before.</summary>
+        public string[] FormerIds { get; init; } = System.Array.Empty<string>();
+
         /// <summary>The classes its code calls, by their names: one that two parts need is written once.</summary>
         public IReadOnlyDictionary<string, string> Classes { get; init; } = new Dictionary<string, string>();
     }
@@ -184,7 +187,7 @@ public sealed partial class PluginGenerator : IIncrementalGenerator
         var code = $"{Literal(id)}, typeof({typeName}), {Literal(name)}, {Literal(version)}, {Literal(engine)}, {Literal(description)}, "
                  + $"{Array("string", leaveOut.Select(Literal))}, (global::Fluxion.Rhi.Backend){graphics}, static () => new {typeName}(), "
                  + $"{Array(Plugins + "PluginDependency", depends)}, {Array("string", uses)}";
-        return new(Kind.Plugin, typeName, space, code, null, where, id);
+        return new(Kind.Plugin, typeName, space, code, null, where, id) { FormerIds = FormerNames.Of(type).ToArray() };
     }
 
     private static Part DescribeService(INamedTypeSymbol type, string typeName, string space, Location? where)
@@ -467,7 +470,8 @@ public sealed partial class PluginGenerator : IIncrementalGenerator
             var systems = parts.Where(part => part.Kind == Kind.System && PluginOf(part.Namespace, plugins) == plugin).Select(part => part.Code);
             source.Append("        ").Append(Plugins).Append("PluginCatalog.Add(new ").Append(Plugins).Append("PluginDescriptor(").Append(plugin.Code)
                   .Append(", ").Append(Array(Plugins + "ServiceDescriptor", services.Select(service => service.Code)))
-                  .Append(", ").Append(Array("global::System.Func<global::Fluxion.Core.World.GameSystem>", systems)).AppendLine("));");
+                  .Append(", ").Append(Array("global::System.Func<global::Fluxion.Core.World.GameSystem>", systems)).Append(")")
+                  .Append(plugin.FormerIds.Length == 0 ? "" : $" {{ FormerIds = {Array("string", plugin.FormerIds.Select(Literal))} }}").AppendLine(");");
         }
         source.AppendLine("    }");
         foreach (var (_, code) in settings.SelectMany(part => part.Classes).GroupBy(written => written.Key).Select(same => (same.Key, same.First().Value))) source.AppendLine().AppendLine(code);

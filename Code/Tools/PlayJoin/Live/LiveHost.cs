@@ -29,6 +29,8 @@ internal sealed class LiveHost : IDisposable
     private readonly NamedPipeClientStream _pipe;
     private readonly LiveTalk _talk;
     private readonly ConcurrentQueue<(string Kind, JsonElement Message)> _heard = new();
+    /// <summary>What was heard while the game stood still in the middle of a frame, and changes it: for the next one.</summary>
+    private readonly Queue<(string Kind, JsonElement Message)> _heardMidFrame = new();
     private readonly LiveTree _tree;
     private readonly LiveThings _things;
     private readonly CodeTaker _code;
@@ -56,6 +58,7 @@ internal sealed class LiveHost : IDisposable
         _looks = [_tree.Lists, _things.Fields, _tree.Search];
         application.FrameStarting += Do;
         application.FrameDrawn += Look;
+        application.StandingStill += DoMidFrame;
     }
 
     /// <summary>Has the game be looked into by the editor that listens at a pipe. It comes in beside the game, which begins at once.</summary>
@@ -150,20 +153,44 @@ internal sealed class LiveHost : IDisposable
     private void HearAll()
     {
         if (!_hasGreeted) Greet();
-        while (_heard.TryDequeue(out var heard))
+        while (_heardMidFrame.TryDequeue(out var heard) || _heard.TryDequeue(out heard))
         {
-            var (kind, message) = heard;
-            try
-            {
-                Do(kind, message);
-            }
-            catch (Exception fault)
-            {
-                Log.Error($"The editor's \"{kind}\" could not be done: {fault}");
-            }
+            Attempt(heard.Kind, heard.Message);
             // It may have changed what is seen, also in a game that is held still.
             _application.DrawAgain();
         }
+    }
+
+    private void Attempt(string kind, JsonElement message)
+    {
+        try
+        {
+            Do(kind, message);
+        }
+        catch (Exception fault)
+        {
+            Log.Error($"The editor's \"{kind}\" could not be done: {fault}");
+        }
+    }
+
+    /// <summary>The game stands still in the middle of a frame, as at a stop of a graph: it is looked into as ever and told what lets it go on, and what would
+    /// change it waits until it does.</summary>
+    private void DoMidFrame()
+    {
+        if (_isLeft)
+        {
+            // Who holds it there sees by this that nobody can let it go on any more. The rest is done before the next frame.
+            Core.Diagnostics.Live.SendBy(null);
+            return;
+        }
+        if (!_isJoined) return;
+        if (!_hasGreeted) Greet();
+        while (_heard.TryDequeue(out var heard))
+            if (heard.Kind is LiveWire.Watch or LiveWire.Open or LiveWire.Find or LiveWire.Where or LiveWire.Pick or LiveWire.Eye || Core.Diagnostics.Live.IsHeardMidFrame(heard.Kind))
+                Attempt(heard.Kind, heard.Message);
+            else _heardMidFrame.Enqueue(heard);
+        TellState();
+        LookAround();
     }
 
     /// <summary>Hears that something went wrong, whichever thread says it.</summary>
@@ -251,6 +278,11 @@ internal sealed class LiveHost : IDisposable
         TellState();
         _pictures.Look();
         _figures.Count();
+        LookAround();
+    }
+
+    private void LookAround()
+    {
         // An editor that does not read is told no more for now: it would only be old when it is read.
         if (_talk.IsBehind) return;
         var (began, share) = (Stopwatch.GetTimestamp(), _application.IsHeld ? HeldShare : FrameShare);
@@ -305,6 +337,7 @@ internal sealed class LiveHost : IDisposable
     {
         _application.FrameStarting -= Do;
         _application.FrameDrawn -= Look;
+        _application.StandingStill -= DoMidFrame;
         Core.Diagnostics.Live.SendBy(null);
         HoldAtFaults(false);
         _pictures.ShowItself();

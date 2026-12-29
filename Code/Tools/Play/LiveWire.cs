@@ -84,7 +84,8 @@ sealed class LiveTalk : IDisposable
     private readonly Action<string, JsonElement> _hear;
     private readonly Action _left;
     private readonly Action<string>? _complain;
-    private readonly BlockingCollection<byte[]> _sending = [];
+    /// <summary>In arrays that are used again: a plugin may say something in each frame.</summary>
+    private readonly BlockingCollection<(byte[] Text, int Length)> _sending = [];
     private readonly ArrayBufferWriter<byte> _text = new();
     private readonly Utf8JsonWriter _json;
     private long _waiting;
@@ -113,7 +114,7 @@ sealed class LiveTalk : IDisposable
     /// <summary>Sends a message, from any thread; it does not wait for it. One said after the end is lost.</summary>
     public void Send(string kind, Action<Utf8JsonWriter>? members = null)
     {
-        byte[] line;
+        (byte[] Text, int Length) line;
         lock (_json)
         {
             _text.ResetWrittenCount();
@@ -124,7 +125,8 @@ sealed class LiveTalk : IDisposable
             _json.WriteEndObject();
             _json.Flush();
             _text.Write("\n"u8);
-            line = _text.WrittenSpan.ToArray();
+            line = (ArrayPool<byte>.Shared.Rent(_text.WrittenCount), _text.WrittenCount);
+            _text.WrittenSpan.CopyTo(line.Text);
         }
         Interlocked.Add(ref _waiting, line.Length);
         try
@@ -141,10 +143,11 @@ sealed class LiveTalk : IDisposable
     {
         try
         {
-            foreach (var line in _sending.GetConsumingEnumerable())
+            foreach (var (text, length) in _sending.GetConsumingEnumerable())
             {
-                _pipe.Write(line);
-                Interlocked.Add(ref _waiting, -line.Length);
+                _pipe.Write(text, 0, length);
+                ArrayPool<byte>.Shared.Return(text);
+                Interlocked.Add(ref _waiting, -length);
             }
         }
         catch (Exception)
