@@ -24,7 +24,6 @@ public sealed class GraphHost : IDisposable
         Engine = new EngineApi(Api);
         Events = new ScriptEvents(Api);
         Host = new ScriptHost(Api, Events);
-        Graphs = new Graphs(this);
     }
 
     /// <summary>The host of the development run a game is in, which reloads its graphs as they are saved; null in a game run on its
@@ -42,15 +41,17 @@ public sealed class GraphHost : IDisposable
     /// <summary>The runtimes, their modules, hot reload and diagnostics.</summary>
     public ScriptHost Host { get; }
 
-    /// <summary>The graph VM, and the graphs loaded.</summary>
-    public Graphs Graphs { get; }
+    /// <summary>The graph VM, and the graphs loaded: there once it is asked for, so that a game without graphs has nothing of it.</summary>
+    public Graphs Graphs => _graphs ??= new Graphs(this);
+
+    private Graphs? _graphs;
 
     public void Dispose()
     {
         if (Development == this) Development = null;
-        Graphs.Dispose();
+        _graphs?.Dispose();
         Host.Dispose();
-        Graphs.Runtime.Dispose();
+        _graphs?.Runtime.Dispose();
         Events.Dispose();
         Engine.Dispose();
         Api.Dispose();

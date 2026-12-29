@@ -71,11 +71,16 @@ public sealed class GameExport(ExportOptions options)
         // The ids are in one list, which a game reads at once.
         var game = all.Where(path => !path.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToList();
         files.Add(new ExportFile(AssetDatabase.ListFile, null, AssetDatabase.ListOf(root, all)));
-        foreach (var path in game) files.Add(new ExportFile(path, Path.Combine(root, path)));
         var programs = program.Files(name, out var start);
+        var players = programs.First(file => file.Path == start).Source!;
+        var work = Path.Combine(root, WorkFolder);
+        void Making(string said) => Tell(ExportStep.MakingAhead, said);
+        var made = new PlayersFiles(options.Makers, root, work, new GameDescription(players, root, work, Making, stop), Making);
+        foreach (var path in game) files.Add(made.Make(path, stop));
+        if (made.Faults.Count > 0) throw new ExportException(made.Faults);
         files.AddRange(programs);
-        var ahead = new MadeAhead(root, Path.Combine(root, WorkFolder), said => Tell(ExportStep.MakingAhead, said));
-        if (options.WithMadeAhead) files.AddRange(ahead.Files(programs.First(file => file.Path == start).Source!, settings, stop));
+        var ahead = new MadeAhead(root, work, Making);
+        if (options.WithMadeAhead) files.AddRange(ahead.Files(players, settings, made.Folder, stop));
         files.AddRange(LicenceFiles.For(files));
         var (copied, removed) = folder.Write(files, (done, path) => Progressed?.Invoke(new(ExportStep.Copying, done, files.Count, path)), stop);
 
@@ -84,7 +89,7 @@ public sealed class GameExport(ExportOptions options)
         {
             stop.ThrowIfCancellationRequested();
             Progressed?.Invoke(new(ExportStep.Checking, at, game.Count, game[at]));
-            check.Read(game[at]);
+            check.Read(game[at], made.IsMade(game[at]) ? Path.Combine(root, game[at]) : null);
         }
         var runtime = program.RuntimeNeeded();
         long BytesOf(IEnumerable<ExportFile> some) => some.Sum(file => new FileInfo(Path.Combine(folder.Root, file.Path)).Length);

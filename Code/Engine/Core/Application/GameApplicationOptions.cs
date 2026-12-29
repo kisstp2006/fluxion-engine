@@ -32,6 +32,11 @@ public sealed class GameApplicationOptions
     /// <summary>Plays nothing, but makes ahead what the game's scenes are slow to draw for the first time, and copies it into this
     /// folder: what an export runs the game for. Null plays the game.</summary>
     public string? MakeAheadFolder { get; set; }
+    /// <summary>Plays nothing, but has each plugin write into this folder what a tool wants to know of the game as it is built (<see cref="Plugins.GameService.Describe"/>),
+    /// and ends. Null plays the game.</summary>
+    public string? DescribeFolder { get; set; }
+    /// <summary>What <see cref="DescribeFolder"/> is on a command line, before the folder.</summary>
+    public const string DescribeOption = "--describe";
     /// <summary>Where <c>program://</c> is; null is the running program's own folder.</summary>
     public string? ProgramRoot { get; set; }
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
@@ -141,6 +146,10 @@ public sealed class GameApplicationOptions
                     break;
                 case "--make-ahead" when next is not null:
                     (options.MakeAheadFolder, options.Backend, options.SoftwareCapture) = (Path.GetFullPath(next), Backend.None, false);
+                    at++;
+                    break;
+                case DescribeOption when next is not null:
+                    (options.DescribeFolder, options.Backend, options.GraphicsBackend, options.SoftwareCapture) = (Path.GetFullPath(next), Backend.None, Fluxion.Rhi.Backend.None, false);
                     at++;
                     break;
                 case "--capture" when next is not null:

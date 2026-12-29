@@ -41,6 +41,7 @@ public partial class GameApplication : IDisposable
             _makesAhead = true;
             DiskCache.CopyUsedTo = Directory.CreateDirectory(made).FullName;
         }
+        if (options.DescribeFolder is { } described) _describesInto = Directory.CreateDirectory(described).FullName;
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Console.Add(new ConsoleCommand("game.pause", "Holds the game still, its own pause menu too, until it is told off: game.pause on|off", (_, words) => IsHeld = words is not ["off"]));
@@ -557,7 +558,7 @@ public partial class GameApplication : IDisposable
     /// for the end of the frame, which still draws that world; the last one asked for is moved to.</summary>
     public void SetState(GameState? state)
     {
-        if (_makesAhead && state is not (null or MakingAhead.Showing)) return;
+        if (_makesAhead && state is not (null or MakingAhead.Showing) || _describesInto is not null) return;
         if (State is { Updating: true })
         {
             (_next, _moves) = (state, true);
@@ -582,6 +583,11 @@ public partial class GameApplication : IDisposable
     {
         try
         {
+            if (_describesInto is not null)
+            {
+                Plugins.Describe(_describesInto);
+                return;
+            }
             if (_makesAhead)
             {
                 MakingAhead.Run(this);
@@ -649,6 +655,7 @@ public partial class GameApplication : IDisposable
     }
 
     private readonly bool _makesAhead;
+    private readonly string? _describesInto;
     private readonly bool _supervised;
     private readonly SupervisorLink? _supervisor;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _commands = new();

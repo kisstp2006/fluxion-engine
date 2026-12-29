@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // A copy of a game for another computer: which files go, what is copied again, what is refused, and what is missing. The
 // program is a made-up one, so nothing is built; FLUXION_TEST_EXPORT=1 also makes the smallest starter, publishes it, moves
-// the copy and runs it there without the engine.
+// the copy and runs it there without the engine, and one with a graph ("graphs" that alone).
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -28,7 +28,10 @@ try
     RefusesOtherFolders(project, program, copy);
     Stops(project, program);
     MakesIcons();
-    if (Environment.GetEnvironmentVariable("FLUXION_TEST_EXPORT") == "1") RunsElsewhere();
+    GraphTests.MakesFilesForPlayers(project, program, copy, Check);
+    GraphTests.CompilesGraphs(folder.FullName, Check);
+    if (Environment.GetEnvironmentVariable("FLUXION_TEST_EXPORT") is "1") RunsElsewhere();
+    if (Environment.GetEnvironmentVariable("FLUXION_TEST_EXPORT") is "1" or "graphs") GraphTests.RunsWithoutTheCompiler(folder.FullName, Check);
     Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Fluxion.Export: {checks} checks passed in {watch.Elapsed.TotalSeconds:0.0} s"));
     return 0;
 }

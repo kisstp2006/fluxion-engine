@@ -5,6 +5,7 @@ namespace Fluxion.Plugins.Scripting;
 /// graphs were compiled when it was exported.</summary>
 public interface IGraphCompiler
 {
+    /// <summary>Called from the thread that reads files too.</summary>
     /// <param name="text">What the graph's file holds.</param>
     /// <param name="api">The scripting API it is compiled against, as <c>ScriptApi.Describe</c> says it: the same text object as long
     /// as nothing of it changed.</param>

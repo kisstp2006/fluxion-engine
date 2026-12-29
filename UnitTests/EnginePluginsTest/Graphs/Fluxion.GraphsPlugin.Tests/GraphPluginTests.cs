@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The plugin in a game: turned on by its name or by the one it had, and what the project's file says of graphs.
+using Fluxion.Core.Application;
 using Fluxion.Core.Plugins;
 using Fluxion.Graph.Compiler;
 using Fluxion.Plugins.Scripting;
@@ -31,8 +32,24 @@ internal static unsafe class GraphPluginTests
             free.Run(1);
             check(Turned(script) == Turns && Said(free, script).Length == 0, "nought is without a limit");
         }
+        DescribesItself(check);
         check(PluginCatalog.Find("Graphs") is { Name: "Graphs", FormerIds: ["Scripting"] }, "the plugin is called as its folder");
     }
+
+    /// <summary>Run by a tool that asks, a game plays nothing, and says what its graphs can call.</summary>
+    private static void DescribesItself(Action<bool, string> check)
+    {
+        using var project = new GraphProject();
+        var folder = project.PathOf("described");
+        using var game = new GameApplication(GameApplicationOptions.FromArguments(["--project", project.Folder, "--user", project.PathOf(".user"), "--describe", folder]));
+        game.SetState(new Playing());
+        check(game.State is null, "a game that is asked what it is made of plays nothing");
+        game.Run();
+        var api = ApiDescription.Parse(File.ReadAllText(Path.Combine(folder, "graphs.api.json")));
+        check(api.Hooks.ContainsKey("OnUpdate") && api.Functions.ContainsKey("Paints.Orange"), "and says what its graphs can call, its own functions too");
+    }
+
+    private sealed class Playing : GameState;
 
     private static int Turned(GraphScript script) => *(int*)script.Instance!.Variable("turns")!.Value.Address;
 
