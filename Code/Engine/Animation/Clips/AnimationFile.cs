@@ -23,7 +23,7 @@ namespace Fluxion.Animation.Clips;
 /// what it holds however they are written, and a text is a name for a member and a colour for a colour. What makes no sense is passed
 /// over and said in the log; what holds its default is not written.
 /// A key may have free handles, <c>"in": [-0.1, -0.5]</c> and <c>"out": [0.1, 0.5]</c>: how many seconds from the key, then how much more than its value, a
-/// number for each of its parts (a colour's four), and for a rotation one, how much more of the way between the two keys. They take the place of <c>"ease"</c> on their side.
+/// number for each of its parts (a colour's four), and for a rotation one, how much more of the way between the two keys. Between two keys with either, the later one's <c>"ease"</c> does not count.
 /// </summary>
 public static class AnimationFile
 {
