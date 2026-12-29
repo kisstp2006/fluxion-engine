@@ -361,7 +361,7 @@
       "Material3D": { "material": "{{Asset:Assets/Starlight.mat3d}}" },
       "MeshInstance3D": { "cast_shadow": false },
       "PrimitiveMesh3D": { "shape": "sphere", "radius": 0.08 },
-      "Transform3D": { "position": { "x": -31, "y": 5.8, "z": 0 } }
+      "Transform3D": { "position": { "x": -31, "y": 8.4, "z": 0 } }
     }
   ]
 }
