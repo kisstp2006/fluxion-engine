@@ -33,6 +33,7 @@ internal static unsafe class GraphWorldTests
         FramesOfAWait(Collect);
         StandsStill(Collect);
         PauseMenu(Collect);
+        EveryFewSeconds(Collect);
         EndlessLoop(Collect);
         WaitsForAMessage(Collect);
         AsksWhatIsThere(Collect);
@@ -233,9 +234,47 @@ internal static unsafe class GraphWorldTests
         world.Paused = false;
         Step(world, 5);
         check(Read<int>(shooter, "shots") == 1, $"what a thing does every few seconds is not nearer after a pause: {Read<int>(shooter, "shots")}");
+        Step(world, 60);
+        check(Read<int>(shooter, "shots") == 2, $"and comes when its time is up, though nothing waits: {Read<int>(shooter, "shots")}");
     }
 
-    private static void EndlessLoop(Action<bool, string> check)
+    private static void EveryFewSeconds(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        // A door that opens and shuts by turns, and is moved in all the frames between.
+        var graph = new GraphFile { Name = "door" };
+        foreach (var name in new[] { "opened", "shut", "moved" }) graph.Variables.Add(new Variable { Name = name, Type = "int" });
+        graph.Variables.Add(new Variable { Name = "is open", Type = "bool" });
+        foreach (var (name, count, isOpen) in new[] { ("Open", "opened", (bool?)true), ("Close", "shut", false), ("Swing", "moved", null) })
+        {
+            var function = new Function { Name = name };
+            graph.Functions.Add(function);
+            var entry = GraphGame.Node(function, "entry");
+            var counted = GraphGame.Add(function, count, null, null, 1);
+            function.Link(entry, "then", counted, "in");
+            if (isOpen is { } value) function.Link(counted, "then", GraphGame.Node(function, "var.set", "is open").Set("value", value), "in");
+        }
+        var update = GraphGame.Hook(graph, "OnUpdate", out var frame);
+        var every = GraphGame.Node(update, "flow.every").Set("seconds", 1.0);
+        var isOpenNow = GraphGame.Node(update, "flow.branch");
+        update.Link(frame, "then", every, "in");
+        update.Link(every, "then", isOpenNow, "in");
+        update.Link(GraphGame.Node(update, "var.get", "is open"), "value", isOpenNow, "condition");
+        update.Link(isOpenNow, "true", GraphGame.Node(update, "graph.call", "Close"), "in");
+        update.Link(isOpenNow, "false", GraphGame.Node(update, "graph.call", "Open"), "in");
+        update.Link(every, "otherwise", GraphGame.Node(update, "graph.call", "Swing"), "in");
+        var loaded = scripting.Graphs.Load("res://door.fxgraph", graph.Write());
+        check(loaded.HasCode, "the door runs: " + Said(scripting, loaded));
+        var door = world.Spawn().AddGraph(loaded);
+        const int Seconds = 5, FramesOfASecond = 60;
+        Step(world, Seconds * FramesOfASecond - FramesOfASecond / 2);
+        var did = (Read<int>(door, "opened"), Read<int>(door, "shut"), Read<int>(door, "moved"));
+        check(did == (3, 2, Seconds * FramesOfASecond - FramesOfASecond / 2 - 5), $"each second it opens or shuts: {did}");
+    }
+
+    private static void EndlessLoop(
+Action<bool, string> check)
     {
         using var scripting = new GraphHost();
         using var world = World(scripting);
