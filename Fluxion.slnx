@@ -9,6 +9,7 @@
   <Folder Name="/EnginePlugins/">
     <Project Path="Code/EnginePlugins/Audio/Fluxion.Sound.csproj" />
     <Project Path="Code/EnginePlugins/DebugDraw/Fluxion.DebugDrawing.csproj" />
+    <Project Path="Code/EnginePlugins/Graphs/Fluxion.GraphsPlugin.csproj" />
     <Project Path="Code/EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
     <Project Path="Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
     <Project Path="Code/EnginePlugins/Navigation/Fluxion.Navigation.csproj" />
@@ -60,6 +61,7 @@
     <Project Path="UnitTests/ToolsTest/Fluxion.SceneText.Tests/Fluxion.SceneText.Tests.csproj" />
     <Project Path="UnitTests/AnimationTest/Fluxion.Animation.Tests/Fluxion.Animation.Tests.csproj" />
     <Project Path="UnitTests/CoreTest/Fluxion.Core.Tests/Fluxion.Core.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/Graphs/Fluxion.GraphsPlugin.Tests/Fluxion.GraphsPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/ImmediateUI/Fluxion.ImmediateUI.Tests/Fluxion.ImmediateUI.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Import/Fluxion.ImportPlugin.Tests/Fluxion.ImportPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Navigation/Fluxion.Navigation.Tests/Fluxion.Navigation.Tests.csproj" />

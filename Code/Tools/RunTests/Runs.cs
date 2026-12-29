@@ -67,6 +67,7 @@ sealed class Runs(string engine, string libraries)
         new("Light from everywhere on the second card", Renderer, 130, 2) { Environment = [(OnCard, "1"), (Only, "D3D12 LowPower"), (Groups, "gi")], On = Card.Second, OtherDevice = true },
         new("XR", "Fluxion.XRPlugin.Tests", 70, 3) { OwnFiles = ["/XR", "/fluxion-xr/"] },
         new("Scripting", "Fluxion.ScriptingPlugin.Tests", 30),
+        new("Graphs", "Fluxion.GraphsPlugin.Tests", 5),
         new("Animation", "Fluxion.Animation.Tests", 10),
         new("Play", "Fluxion.Play.Tests", 20, 2),
         new("Live", "Fluxion.Live.Tests", 15, 2),

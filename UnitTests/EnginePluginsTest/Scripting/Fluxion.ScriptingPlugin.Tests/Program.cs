@@ -6,8 +6,7 @@
 // leaves the older code running, with its errors said where they are; the
 // older code's context is collected. The engine's scripting API, as its
 // assemblies and the game's describe it, read by the graph and called through
-// the scripting core. Graphs on entities, run by the graph VM: their hooks,
-// their entity's messages, their waits, a reload and an error at its node.
+// the scripting core.
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
@@ -20,18 +19,17 @@ using Fluxion.Core.Time;
 using Fluxion.Core.World;
 using Fluxion.Ecs.Generators;
 using Fluxion.Graph.Compiler;
+using Fluxion.GraphsPlugin.Tests;
 using Fluxion.Id;
 using Fluxion.Reflect;
 using Fluxion.Plugins.Scripting;
 using Fluxion.Scripting;
-using Fluxion.ScriptingPlugin.Tests;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Diagnostic = Fluxion.Scripting.Diagnostic;
 using Timer = Fluxion.Core.Time.Timer;
 
 const float FrameSeconds = 1f / 60;
-const double WarmUpSeconds = 1;
 var checks = 0;
 void Check(bool condition, string what)
 {
@@ -66,11 +64,6 @@ if (args is ["api"])
     Console.WriteLine($"{checks} checks of what a graph may do with a game's code passed");
     return;
 }
-if (args is ["bench", "graph"])
-{
-    GraphBench();
-    return;
-}
 if (args is ["bench", "api"])
 {
     ApiBench();
@@ -81,7 +74,6 @@ if (args is ["bench"])
     // The benches of code that has warmed up first: once a bench has compiled code in the process, the JIT keeps
     // putting off making what runs after it faster, and a call measured then costs nine times its own.
     ApiBench();
-    GraphBench();
     SaveBench();
     ReloadBench();
     return;
@@ -97,8 +89,6 @@ ApiRun.Run(Check);
 ConnectionsReload();
 ReloadsWhileASceneOpens();
 ConnectionsSaid();
-GraphsRun();
-GraphFilesReload();
 PluginsReload();
 ComponentRun.Run(Check);
 TimelineRun.Run(Check);
@@ -429,196 +419,6 @@ void ConnectionsSaid()
     Check(sent is [var loud] && loud.StartsWith("Warning FXCORE010"), "one it says it sends to scenes is warned about: " + string.Join("; ", sent));
 }
 
-// The reload bench: the script 10,000 entities hold, of five fields a scene gives, reloaded with the newer code built.
-unsafe void GraphsRun()
-{
-    using var scripting = new ScriptingHost();
-    using var world = new GameWorld(new FrameTime(FrameSeconds));
-    world.AddSystem(new FrameTimers());
-    scripting.Graphs.Attach(world);
-    var blinkerAsset = new AssetId(Uuid.FromUInt128(0x51));
-    var blinker = scripting.Graphs.Load("res://blinker.fxgraph", GraphGame.Blinker(1), blinkerAsset);
-    Check(blinker.HasCode && scripting.Host.Diagnostics(blinker.Module).Length == 0,
-          "a graph compiles against the engine's API and loads: " + string.Join("; ", scripting.Host.Diagnostics(blinker.Module).Select(said => said.Message)));
-    Check(scripting.Graphs.Load("res://blinker.fxgraph", "") == blinker, "and is given again by its path");
-
-    var lamp = world.Spawn(new Timer());
-    var script = lamp.AddGraph(blinker);
-    int Int(GraphScript on, string name) => *(int*)on.Instance!.Variable(name)!.Value.Address;
-    float Float(GraphScript on, string name) => *(float*)on.Instance!.Variable(name)!.Value.Address;
-    const int Frames = 75;
-    for (var frame = 0; frame < Frames; frame++) world.Step();
-    var ticks = Int(script, "ticks");
-    Check(ticks is >= Frames - 1 and <= Frames && MathF.Abs(Float(script, "elapsed") - ticks * FrameSeconds) < 1e-3f,
-          $"its OnUpdate ran each frame with the frame's delta: {ticks} frames, {Float(script, "elapsed")} s");
-    Check(Int(script, "heard") == 2, $"the timer its OnStart started on its entity was heard twice: {Int(script, "heard")}");
-    Check(*(bool*)script.Instance!.Variable("waited")!.Value.Address, "its second's wait went on");
-
-    var heard = Int(script, "heard");
-    world.Spawn(new Timer { WaitTime = 0.05f, Autostart = true });
-    for (var frame = 0; frame < 10; frame++) world.Step();
-    Check(Int(script, "heard") == heard, "another entity's timeouts are not its own");
-
-    ticks = Int(script, "ticks");
-    Check(scripting.Graphs.Reload(blinker, GraphGame.Blinker(2)), "a changed graph reloads");
-    world.Step();
-    Check(Int(script, "ticks") == ticks + 2 && Int(script, "extra") == 7 && Int(script, "heard") == heard,
-          "the newer code runs on the variables kept, a new one at its default");
-    for (var frame = 0; frame < 30; frame++) world.Step();
-    Check(Int(script, "heard") == heard + 1, $"its handler hears on after the reload: {Int(script, "heard") - heard}");
-
-    var broken = scripting.Graphs.Load("res://broken.fxgraph", "{ no graph");
-    Check(!broken.HasCode && scripting.Host.Diagnostics(broken.Module).Any(said => said.Message.Contains("not a graph's file")),
-          "a graph that does not compile is loaded with no code, saying why");
-    var mended = world.Spawn(new Timer()).AddGraph(broken);
-    world.Step();
-    Check(scripting.Graphs.Reload(broken, GraphGame.Blinker(1)) && broken.HasCode, "and a reload mends it");
-    world.Step();
-    Check(Int(mended, "ticks") == 1, "a script on it runs the mended code from the next frame");
-
-    var divider = scripting.Graphs.Load("res://divider.fxgraph", GraphGame.Divider(out var divide));
-    world.Spawn().AddGraph(divider);
-    ticks = Int(script, "ticks");
-    world.Step();
-    Check(scripting.Host.Diagnostics(divider.Module).Any(said => said.Line == divide && said.Severity == Severity.Error)
-          && Int(script, "ticks") == ticks + 2, "a division by nought is said at its node, and the other graphs run on");
-
-    *(int*)script.Instance!.Variable("ticks")!.Value.Address = 42;
-    var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = lamp.Id }));
-    Check(saved.Contains($"\"graph\": \"{AssetId.Scheme}{blinkerAsset.Uuid}\"") && saved.Contains("\"ticks\": 42") && !saved.Contains("\"elapsed\"") && !saved.Contains("\"heard\""),
-          "a scene holds a graph by its asset, with the exported variables that differ from the graph's: " + saved);
-    using (var again = new GameWorld(new FrameTime(FrameSeconds)))
-    {
-        scripting.Graphs.Attach(again);
-        var read = Scene.Load(again, Encoding.UTF8.GetBytes(saved));
-        var lampAgain = read.Single();
-        again.Step();
-        var readScript = (GraphScript)lampAgain.Scripts[0];
-        Check(readScript.Graph == blinker && Int(readScript, "ticks") == 44, $"and gives it back before it starts: {Int(readScript, "ticks")}");
-    }
-
-    // A handle naming an entity is kept by the entity's UUID and found again among the entities read; another object's
-    // handle means nothing in another run, and is not kept.
-    var pointer = scripting.Graphs.Load("res://pointer.fxgraph", GraphGame.Pointer(scripting.Graphs.Api.Handle), new AssetId(Uuid.FromUInt128(0x52)));
-    var holder = world.Spawn();
-    var aimed = world.Spawn();
-    aimed.SetParent(holder);
-    var pointing = holder.AddGraph(pointer);
-    world.Step();
-    ulong* Handle(GraphScript graph, string name) => (ulong*)graph.Instance!.Variable(name)!.Value.Address;
-    *Handle(pointing, "target") = aimed.Id.Value;
-    *Handle(pointing, "action") = world.Input.Actions.Find("ui_cancel")!.Handle;
-    var pointed = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = holder.Id }));
-    Check(pointer.HasCode && pointed.Contains($"\"target\": \"{aimed.Uuid}\"") && !pointed.Contains("\"action\""),
-          "a scene keeps a graph's entity handle by the entity's UUID, and no other object's: " + pointed);
-    using (var again = new GameWorld(new FrameTime(FrameSeconds)))
-    {
-        scripting.Graphs.Attach(again);
-        var holderAgain = Scene.Load(again, Encoding.UTF8.GetBytes(pointed)).Single();
-        again.Step();
-        var readPointer = (GraphScript)holderAgain.Scripts[0];
-        Check(*Handle(readPointer, "target") == holderAgain.Children[0].Id.Value && *Handle(readPointer, "action") == 0,
-              $"and gives it back as the entity read from it: {*Handle(readPointer, "target")}");
-        var resaved = Encoding.UTF8.GetString(Scene.Save(again, new SceneSaveOptions { Root = holderAgain.Id }));
-        Check(resaved.Contains($"\"target\": \"{holderAgain.Children[0].Uuid}\""), "and keeps it again");
-    }
-    holder.Despawn();
-
-    // Text variables: kept when they differ from the graph's, read back as text though one looks like a UUID.
-    var namer = scripting.Graphs.Load("res://namer.fxgraph", GraphGame.Namer(scripting.Graphs.Api.Types.Values.First(type => type.Kind == Fluxion.Graph.Compiler.TypeKind.String).Name), new AssetId(Uuid.FromUInt128(0x53)));
-    var lampNamed = world.Spawn();
-    lampNamed.Name = "Lamp";
-    var naming = lampNamed.AddGraph(namer);
-    world.Step();
-    string Said(GraphScript graph, string name) => ((ReflectStr*)graph.Instance!.Variable(name)!.Value.Address)->ToString();
-    Check(namer.HasCode && Said(naming, "title") == "plain" && Said(naming, "called") == "Lamp",
-          "a graph keeps text in its variables: " + string.Join("; ", scripting.Host.Diagnostics(namer.Module).Select(said => said.Message)));
-    var looksLikeUuid = Uuid.FromUInt128(0x1234).ToString();
-    var code = Encoding.UTF8.GetBytes(looksLikeUuid);
-    fixed (byte* bytes = code)
-    {
-        var given = new ReflectStr(bytes, (nuint)code.Length);
-        naming.Instance!.Set("code", &given);
-    }
-    var namedScene = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = lampNamed.Id }));
-    Check(namedScene.Contains("\"called\": \"Lamp\"") && namedScene.Contains($"\"code\": \"{looksLikeUuid}\"") && !namedScene.Contains("\"title\""),
-          "a scene keeps the text that differs from the graph's: " + namedScene);
-    using (var again = new GameWorld(new FrameTime(FrameSeconds)))
-    {
-        scripting.Graphs.Attach(again);
-        var lampAgain = Scene.Load(again, Encoding.UTF8.GetBytes(namedScene.Replace("\"called\": \"Lamp\"", "\"title\": \"fancy\", \"called\": \"Lamp\""))).Single();
-        var notStarted = Encoding.UTF8.GetString(Scene.Save(again, new SceneSaveOptions { Root = lampAgain.Id }));
-        Check(notStarted.Contains($"\"code\": \"{looksLikeUuid}\"") && notStarted.Contains("\"title\": \"fancy\""), "and writes it as it read it before it starts: " + notStarted);
-        again.Step();
-        var readNamer = (GraphScript)lampAgain.Scripts[0];
-        Check(Said(readNamer, "title") == "fancy" && Said(readNamer, "code") == looksLikeUuid && Said(readNamer, "called") == "Lamp",
-              $"and gives it back as text: {Said(readNamer, "title")} {Said(readNamer, "code")}");
-    }
-    lampNamed.Despawn();
-
-    var presser = scripting.Graphs.Load("res://presser.fxgraph", GraphGame.Presser(scripting.Graphs.Api.Handle));
-    Check(presser.HasCode, "a graph calls the input and the time in use, and an object it holds by handle: "
-          + string.Join("; ", scripting.Host.Diagnostics(presser.Module).Select(said => said.Message)));
-    var pressing = world.Spawn().AddGraph(presser);
-    world.Step();
-    Check(scripting.Host.Diagnostics(presser.Module).Any(said => said.Message.Contains("no input action is given")),
-          "a call on a handle of nothing is said: " + string.Join("; ", scripting.Host.Diagnostics(presser.Module).Select(said => said.Message)));
-    var accept = world.Input.Actions.Find("ui_accept")!;
-    *(ulong*)pressing.Instance!.Variable("action")!.Value.Address = accept.Handle;
-    world.Step();
-    var frameRead = *(ulong*)pressing.Instance!.Variable("frame")!.Value.Address;
-    Check(accept.IsDown && *(bool*)pressing.Instance!.Variable("down")!.Value.Address && frameRead == world.Time.Frame,
-          $"it pressed the input action it holds, and read the frame in use: {frameRead} of {world.Time.Frame}");
-    world.Input.Actions.Remove("ui_accept");
-    world.Step();
-    Check(scripting.Host.Diagnostics(presser.Module).Any(said => said.Message.Contains("taken out")), "and a call on one taken out is said");
-    pressing.Remove();
-
-    var finder = scripting.Graphs.Load("res://finder.fxgraph", GraphGame.Finder("ui_cancel"));
-    var finding = world.Spawn().AddGraph(finder);
-    world.Step();
-    Check(finder.HasCode && world.Input.Actions.Find("ui_cancel")!.IsDown && *(bool*)finding.Instance!.Variable("down")!.Value.Address,
-          "a graph finds an input action by the text it gives: " + string.Join("; ", scripting.Host.Diagnostics(finder.Module).Select(said => said.Message)));
-    finding.Remove();
-
-    var asker = scripting.Graphs.Load("res://asker.fxgraph", GraphGame.Asker());
-    var asking = world.Spawn().AddGraph(asker);
-    int Asked(string name) => *(int*)asking.Instance!.Variable(name)!.Value.Address;
-    world.Step();
-    Randomness.Seed(7);
-    int first = Randomness.Int(0, 1000), second = Randomness.Int(0, 1000);
-    Check(asker.HasCode && Asked("first") == first && Asked("second") == second && first != second
-          && *(bool*)asking.Instance!.Variable("pad")!.Value.Address == false && Asked("fingers") == 0,
-          $"a graph draws random numbers from a seed as C# does, and asks the pads and the fingers: {Asked("first")}, {Asked("second")}; "
-          + string.Join("; ", scripting.Host.Diagnostics(asker.Module).Select(said => said.Message)));
-    asking.Remove();
-
-    var taker = scripting.Graphs.Load("res://taker.fxgraph", GraphGame.Taker());
-    var taking = world.Spawn().AddGraph(taker);
-    int Taken(string name) => *(int*)taking.Instance!.Variable(name)!.Value.Address;
-    world.Step();
-    var space = new Fluxion.Platform.Event
-    {
-        Kind = Fluxion.Platform.EventKind.Key,
-        Key = new Fluxion.Platform.KeyData { Key = Fluxion.Platform.Key.Space, VirtualKey = Fluxion.Platform.Key.Space, Action = Fluxion.Platform.KeyAction.Press },
-    };
-    world.Input.BeginFrame();
-    world.Input.Apply(space);
-    world.Step();
-    Check(taker.HasCode && Taken("presses") == 1 && Taken("unhandled") == 0 && world.Input.Events[0].Handled,
-          "a graph's OnInput hears a key as a record, and takes it by giving true: "
-          + string.Join("; ", scripting.Host.Diagnostics(taker.Module).Select(said => said.Message)));
-    world.Input.BeginFrame();
-    world.Input.Apply(space with { Key = space.Key with { Action = Fluxion.Platform.KeyAction.Release } });
-    world.Step();
-    Check(Taken("presses") == 1 && Taken("unhandled") == 1 && !world.Input.Events[0].Handled, "and what it does not take its OnUnhandledInput hears");
-    taking.Remove();
-
-    script.Remove();
-    world.Step();
-    Check(script.Instance is null && !script.IsAttached, "taken off, its instance goes");
-}
-
 // The time from a saved change to the newer code loaded, in a development run of a new game: compiled in the process,
 // and built by MSBuild as a file added or taken away is.
 [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The bench runs on the JIT.")]
@@ -678,134 +478,6 @@ void SaveBench()
     {
         File.WriteAllText(marked, Original);
         if (File.Exists(tune)) File.Delete(tune);
-    }
-}
-
-// What Code/Tools/Bench measures of a script's update, a field of its own moved each frame, done by a graph.
-unsafe void GraphBench()
-{
-    const int Count = 10_000, Frames = 500, Runs = 5;
-    static double Best(GameWorld world)
-    {
-        // Warmed up for a time rather than a number of frames: the runtime makes the code a frame runs fast only once
-        // nothing new has been compiled for a while, and a short warm-up would measure part of it before.
-        var warming = System.Diagnostics.Stopwatch.GetTimestamp();
-        while (System.Diagnostics.Stopwatch.GetElapsedTime(warming).TotalSeconds < WarmUpSeconds) world.Step();
-        var best = double.MaxValue;
-        for (var run = 0; run < Runs; run++)
-        {
-            var began = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (var frame = 0; frame < Frames; frame++) world.Step();
-            best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames);
-        }
-        return best;
-    }
-    using var scripting = new ScriptingHost();
-    double empty;
-    using (var world = new GameWorld(new FrameTime(FrameSeconds)))
-    {
-        scripting.Graphs.Attach(world);
-        empty = Best(world);
-    }
-    using (var world = new GameWorld(new FrameTime(FrameSeconds)))
-    {
-        scripting.Graphs.Attach(world);
-        var mover = scripting.Graphs.Load("res://mover.fxgraph", GraphGame.Mover());
-        var movers = new GraphScript[Count];
-        for (var index = 0; index < Count; index++) movers[index] = world.Spawn().AddGraph(mover);
-        var frame = Best(world);
-        Console.WriteLine($"a graph's update, of {Count}:             {(frame - empty) / Count,8:F2} ns  ({*(float*)movers[^1].Instance!.Variable("x")!.Value.Address:F1} s)");
-
-        // Where it goes: the host's call for each instance, the compiled entry called straight, every instance in one
-        // host call, and an update that does nothing: the VM's own cost of a call.
-        var idler = scripting.Graphs.Load("res://idler.fxgraph", GraphGame.Idler());
-        var idlers = new GraphScript[Count];
-        for (var index = 0; index < Count; index++) idlers[index] = world.Spawn().AddGraph(idler);
-        world.Step();
-        var update = scripting.Api.Hook(Graphs.UpdateHook);
-        nint[] moving = [.. movers.Select(script => script.Instance!.Pointer)], idling = [.. idlers.Select(script => script.Instance!.Pointer)];
-        var delta = FrameSeconds;
-        void** args = stackalloc void*[] { &delta };
-        var host = scripting.Host;
-        Console.WriteLine($"  the host's hook call, each:            {Each(Way.HostCall, host, mover.Module, update, moving, args),8:F2} ns");
-        Console.WriteLine($"  its entry called straight, each:       {Each(Way.Entry, host, mover.Module, update, moving, args),8:F2} ns");
-        Console.WriteLine($"  every instance in one host call:       {Each(Way.AllAtOnce, host, mover.Module, update, moving, args),8:F2} ns");
-        Console.WriteLine($"  an update doing nothing, its entry:    {Each(Way.Entry, host, idler.Module, update, idling, args),8:F2} ns");
-        // What a call into native code costs before any work: with the switch of the GC's mode, and without it.
-        var runtime = scripting.Graphs.Runtime;
-        Console.WriteLine($"  a native call doing nothing:           {Native(runtime, switched: true),8:F2} ns");
-        Console.WriteLine($"  the same without the GC's switch:      {Native(runtime, switched: false),8:F2} ns");
-    }
-
-    static double Native(Fluxion.Graph.GraphRuntime runtime, bool switched)
-    {
-        var best = double.MaxValue;
-        var kept = 0;
-        for (var run = -1; run < Runs; run++)
-        {
-            var began = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (var call = 0; call < Count; call++) kept += switched ? runtime.Tick(0) : runtime.Waiting;
-            if (run >= 0) best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Count);
-        }
-        return best + kept;
-    }
-
-    static double Each(Way way, Fluxion.Scripting.ScriptHost host, ulong module, uint hook, nint[] instances, void** args)
-    {
-        var entry = host.Entry(module, Graphs.UpdateHook);
-        var best = double.MaxValue;
-        for (var run = -1; run < Runs; run++)
-        {
-            var began = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (var frame = 0; frame < Frames; frame++)
-            {
-                switch (way)
-                {
-                    case Way.HostCall:
-                        foreach (var instance in instances) host.CallHook(module, hook, (void*)instance, args);
-                        break;
-                    case Way.Entry:
-                        foreach (var instance in instances) entry.Call(entry.Context, (void*)instance, args, null);
-                        break;
-                    default:
-                        host.CallHookAll(module, hook, instances, args);
-                        break;
-                }
-            }
-            // The first run warms up.
-            if (run >= 0) best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames / instances.Length);
-        }
-        return best;
-    }
-}
-
-
-// A graph given by its asset, its file saved again: what a development run reloads between two frames.
-unsafe void GraphFilesReload()
-{
-    var folder = Path.Combine(Path.GetTempPath(), $"fluxion-graph-files-{Environment.ProcessId}");
-    Directory.CreateDirectory(folder);
-    try
-    {
-        var file = Path.Combine(folder, "door.fxgraph");
-        File.WriteAllText(file, GraphGame.Blinker(1));
-        var files = new Fluxion.Core.Files.GameFiles(folder, Path.Combine(folder, "user"));
-        using var scripting = new ScriptingHost();
-        using var world = new GameWorld(new FrameTime(FrameSeconds));
-        scripting.Graphs.Attach(files);
-        scripting.Graphs.Attach(world);
-        var door = world.Spawn(new Timer()).AddGraph(scripting.Graphs.Load(files.Assets.EnsureId("res://door.fxgraph")));
-        world.Step();
-        var ticks = *(int*)door.Instance!.Variable("ticks")!.Value.Address;
-        File.WriteAllText(file, GraphGame.Blinker(2));
-        Check(scripting.Graphs.ReloadFile(file) && !scripting.Graphs.ReloadFile(Path.Combine(folder, "other.fxgraph")),
-              "a graph's saved file reloads it, and a file of no graph's reloads nothing");
-        world.Step();
-        Check(*(int*)door.Instance!.Variable("ticks")!.Value.Address == ticks + 2, "and its newer code runs from the next frame");
-    }
-    finally
-    {
-        Directory.Delete(folder, recursive: true);
     }
 }
 
@@ -1455,5 +1127,3 @@ internal sealed class Probe(Action during) : GameSystem
     protected override void Update() => during();
 }
 
-/// <summary>How the graph bench calls an update.</summary>
-internal enum Way { HostCall, Entry, AllAtOnce }

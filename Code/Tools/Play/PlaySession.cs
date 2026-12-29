@@ -143,11 +143,11 @@ public sealed class PlaySession : IPlayedGame
 
     private PlayEnd NothingRan() => new(_stopping.IsCancellationRequested ? PlayOutcome.Stopped : PlayOutcome.NotStarted, null);
 
-    /// <summary>Builds the game while no other program builds, on a thread of its own: the turn is that of a thread.</summary>
+    /// <summary>Builds the game while no other program builds one of the same engine, on a thread of its own: the turn is that of a thread.</summary>
     private Task<string?> InTurn()
     {
         var project = Path.GetFullPath(Path.Combine(_folder, _options.GameProject));
-        return Task.Factory.StartNew(() => SharedBuild.Run(SharedBuild.ProjectsOf(project), () => BuildAsync().GetAwaiter().GetResult(), _stopping.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        return Task.Factory.StartNew(() => SharedBuild.Run(project, null, () => BuildAsync().GetAwaiter().GetResult(), _stopping.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     /// <summary>Builds the game, telling its errors and warnings: the program it wrote, or null when it did not build.</summary>

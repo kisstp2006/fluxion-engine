@@ -3,7 +3,7 @@
 using System.Text.Json.Nodes;
 using Fluxion.Graph.Compiler;
 
-namespace Fluxion.ScriptingPlugin.Tests;
+namespace Fluxion.GraphsPlugin.Tests;
 
 internal static class GraphGame
 {
@@ -221,7 +221,7 @@ internal static class GraphGame
         return graph.Write();
     }
 
-    private static Function Hook(GraphFile graph, string name, out Node entry)
+    public static Function Hook(GraphFile graph, string name, out Node entry)
     {
         var function = new Function { Name = name, Kind = FunctionKind.Hook };
         graph.Functions.Add(function);
@@ -229,7 +229,7 @@ internal static class GraphGame
         return function;
     }
 
-    private static Node Node(Function function, string kind, string member = "")
+    public static Node Node(Function function, string kind, string member = "")
     {
         var node = function.Add(kind);
         node.Member = member;
@@ -237,7 +237,7 @@ internal static class GraphGame
     }
 
     /// <summary>variable = variable + (a pin's value, or <paramref name="constant"/>): its setting node.</summary>
-    private static Node Add(Function function, string variable, Node? from, string? pin, JsonNode? constant)
+    public static Node Add(Function function, string variable, Node? from, string? pin, JsonNode? constant)
     {
         var sum = Node(function, "math.add");
         function.Link(Node(function, "var.get", variable), "value", sum, "a");

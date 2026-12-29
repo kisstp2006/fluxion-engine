@@ -50,8 +50,8 @@ public static partial class ProjectBuild
     /// computer takes many times longer than to find that the engine's few projects are built already.</summary>
     private const string OneAfterTheOther = "-m:1";
 
-    /// <summary>The mutex that is held while MSBuild runs, by whichever program of this person started it.</summary>
-    public const string TurnName = SharedBuild.TurnName;
+    /// <summary>The mutexes that are held while MSBuild builds a project, by whichever program of this person started it, in the order they are taken.</summary>
+    public static IReadOnlyList<string> TurnsOf(string project) => SharedBuild.TurnsOf(project);
 
     /// <summary>Builds <paramref name="project"/>, a <c>.csproj</c>, in its Debug configuration, with what it
     /// references. <paramref name="restore"/> false skips the package restore, for a rebuild whose project file has
@@ -103,7 +103,7 @@ public static partial class ProjectBuild
         foreach (var option in options) start.ArgumentList.Add(option);
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_NOLOGO"] = "1";
-        return SharedBuild.Run(SharedBuild.ProjectsOf(project, intermediate), () => Run(start, endsWithUs, cancel), cancel);
+        return SharedBuild.Run(project, intermediate, () => Run(start, endsWithUs, cancel), cancel);
     }
 
     private static (string Output, bool Succeeded) Run(ProcessStartInfo start, bool endsWithUs, CancellationToken cancel)

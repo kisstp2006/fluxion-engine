@@ -123,6 +123,10 @@ public static class Scene
     internal const string ScriptTypeKey = "type";
     internal const string PauseKey = "pause";
 
+    /// <summary>Whether a scene keeps something of its own by this name for every script: no variable that a script holds beside its fields
+    /// (<see cref="IScriptVariables"/>) can be kept by it.</summary>
+    public static bool KeepsForEveryScript(string name) => name is ScriptTypeKey or EnabledKey or PauseKey;
+
     /// <summary>Reads a scene's JSON into <paramref name="world"/>, and gives the entities that hang from nothing in it.</summary>
     /// <remarks>The files the scene names are read first, on every core. One too large to be read in one frame is begun with
     /// <see cref="Begin"/>.</remarks>
