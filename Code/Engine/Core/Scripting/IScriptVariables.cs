@@ -14,6 +14,9 @@ public interface IScriptVariables
     bool ReadVariable(SceneReader scene, string name, ref Utf8JsonReader value);
 
     /// <summary>Writes its own keys with their values into <paramref name="scene"/>: those that differ from what a new
-    /// one holds, an entity by its UUID.</summary>
+    /// one holds, or each of them where <see cref="SceneWriter.WritesAll"/>; an entity by its UUID.</summary>
     void WriteVariables(SceneWriter scene);
+
+    /// <summary>Writes each of its own keys with what a new one like it holds: what an editor puts one back to.</summary>
+    void WriteDefaults(SceneWriter scene) { }
 }

@@ -113,6 +113,12 @@ public sealed partial class Scripts : WorldModule
         _stopping.Add(script);
     }
 
+    /// <summary>One that has started is to do so once more.</summary>
+    internal void StartAgain(Script script)
+    {
+        if (script.Started && !script.Stopped && !_starting.Contains(script)) _starting.Add(script);
+    }
+
     internal TScript? Find<TScript>(Entity entity) where TScript : Script
     {
         if (_byEntity.TryGetValue(entity.Id, out var onEntity))
@@ -193,12 +199,14 @@ public sealed partial class Scripts : WorldModule
         {
             var script = _starting[index];
             if (script.Stopped) continue;
+            // One that starts again hears its messages and stands in the lists already.
+            var isAgain = script.Started;
             script.Started = true;
             MarkActive(script);
             _current = _isStarting = script;
             try
             {
-                script.ScriptType.Hears?.Invoke(script);
+                if (!isAgain) script.ScriptType.Hears?.Invoke(script);
                 if ((script.Hooks & ScriptHooks.Start) != 0) script.Start();
             }
             catch (Exception failure)
@@ -206,7 +214,8 @@ public sealed partial class Scripts : WorldModule
                 Fail(script, "OnStart", failure);
             }
             // By now it has said which it has a use for.
-            Hook(script);
+            if (isAgain) _areHooksOthers = true;
+            else Hook(script);
         }
         _current = _isStarting = null;
         _starting.Clear();

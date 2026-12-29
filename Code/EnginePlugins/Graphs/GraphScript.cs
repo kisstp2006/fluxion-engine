@@ -77,12 +77,19 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         if (_graph.Starts) Call(_graph, _graph.Graphs.Start, null);
     }
 
-    /// <summary>The graph's code is there, or is another: its variables have their lists, its handlers are connected, and the hooks called that it has.</summary>
+    /// <summary>The graph's code is there, or is another: its variables have their values, its handlers are connected, and the hooks called that it has.</summary>
     internal void TakeCode()
     {
-        MakeLists();
+        TakeValues();
         Connect();
         CallOnly(ScriptHooks.Start | ScriptHooks.Stop | _graph!.Hooks);
+    }
+
+    /// <summary>The graph has code for the first time, where it had none that runs when this began: it begins as if it had just been put on its thing.</summary>
+    internal void TakeFirstCode()
+    {
+        TakeValues();
+        StartAgain();
     }
 
     private GraphWorld Runs => World.TryGetModule<GraphWorld>(out var world) ? world : throw new InvalidOperationException(NoPlugin);
@@ -98,8 +105,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         _instance = Loaded().Graphs.Runtime.CreateInstance(_graph!.Module, Entity.Id.Value, Runs.Clock);
         _instance.Owner = this;
         _pointer = (void*)_instance.Pointer;
-        MakeLists();
-        TakeGiven();
+        TakeValues();
         if (!_hasStarted) Runs.MadeEarly(this);
         return _instance;
     }
@@ -117,6 +123,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     private void LetGo()
     {
+        if (HasVariables && Entity.IsAlive && !World.IsDisposed) KeepValues();
         LetGoOfLists();
         _instance?.Dispose();
         _instance = null;

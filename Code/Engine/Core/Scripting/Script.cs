@@ -189,6 +189,10 @@ public abstract class Script
         Owner?.HooksChanged(this);
     }
 
+    /// <summary>Has <see cref="OnStart"/> be called once more, before its other hooks of the next frame: for one that had nothing to begin with when it was put
+    /// on its entity, as one whose file had a mistake that is mended now.</summary>
+    protected void StartAgain() => Owner?.StartAgain(this);
+
     internal void FixedUpdate(float delta) => OnFixedUpdate(delta);
     internal void Update(float delta) => OnUpdate(delta);
     internal void Stop() => OnStop();

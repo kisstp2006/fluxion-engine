@@ -70,6 +70,12 @@ internal abstract class GraphLists(string name, string item, string title)
     /// <summary>Puts what one list holds into another, in place of what was there.</summary>
     public abstract void Fill(ScriptLists lists, ulong into, ulong from);
 
+    /// <summary>What a list holds, for a list that is made later: for <see cref="Fill(ScriptLists, ulong, object)"/>.</summary>
+    public abstract object Copy(ScriptLists lists, ulong list);
+
+    /// <summary>Puts a copy's items into a list, in place of what was there.</summary>
+    public abstract void Fill(ScriptLists lists, ulong into, object copy);
+
     /// <summary>How many are in a list.</summary>
     public abstract int CountOf(ScriptLists lists, ulong list);
 
@@ -77,7 +83,7 @@ internal abstract class GraphLists(string name, string item, string title)
     /// <param name="item">What the reflection registry knows of an item.</param>
     public abstract void Write(SceneWriter scene, ReflectType item, ulong list);
 
-    /// <summary>Puts what a scene keeps as a JSON list into a list that is empty.</summary>
+    /// <summary>Puts what a scene keeps as a JSON list into a list, in place of what was there.</summary>
     /// <param name="things">The things among it, as the scene's reader found them.</param>
     public abstract void Read(ScriptLists lists, ReflectType item, ulong list, string json, IReadOnlyList<EntityId>? things);
 
@@ -101,12 +107,23 @@ internal abstract class GraphLists(string name, string item, string title)
 
         public override void Fill(ScriptLists lists, ulong into, ulong from) => lists.Find<T>(into).Fill(from == 0 ? default : lists.Find<T>(from));
 
+        public override object Copy(ScriptLists lists, ulong list) => list == 0 ? Array.Empty<T>() : lists.Find<T>(list).Items.ToArray();
+
+        public override void Fill(ScriptLists lists, ulong into, object copy) => Fill(lists.Find<T>(into), (T[])copy);
+
+        private protected static void Fill(ScriptList<T> into, IEnumerable<T> items)
+        {
+            into.Clear();
+            foreach (var item in items) into.Add(item);
+        }
+
         public override int CountOf(ScriptLists lists, ulong list) => list == 0 ? 0 : lists.Find<T>(list).Count;
 
         public override void Write(SceneWriter scene, ReflectType type, ulong list)
         {
             scene.Json.WriteStartArray();
-            foreach (var item in scene.World.Lists.Find<T>(list)) Write(scene, type, item);
+            if (list != 0)
+                foreach (var item in scene.World.Lists.Find<T>(list)) Write(scene, type, item);
             scene.Json.WriteEndArray();
         }
 
@@ -127,9 +144,10 @@ internal abstract class GraphLists(string name, string item, string title)
 
         public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things)
         {
-            var into = lists.Find<T>(list);
             using var given = JsonDocument.Parse(json);
-            foreach (var item in given.RootElement.EnumerateArray()) into.Add(Read(type, item));
+            var items = new List<T>();
+            foreach (var item in given.RootElement.EnumerateArray()) items.Add(Read(type, item));
+            Fill(lists.Find<T>(list), items);
         }
 
         /// <summary>The place of the first that is the same as an argument, or less than nought.</summary>
@@ -214,11 +232,8 @@ internal abstract class GraphLists(string name, string item, string title)
 
         protected override Entity Read(ReflectType type, JsonElement item) => throw new NotSupportedException("a thing is found by the scene's reader");
 
-        public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things)
-        {
-            var into = lists.Find<Entity>(list);
-            foreach (var thing in things ?? []) into.Add(lists.World.EntityOf(thing));
-        }
+        public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things) =>
+            Fill(lists.Find<Entity>(list), (things ?? []).Select(lists.World.EntityOf));
     }
 
     private sealed class OfTexts(string name, string item, string title) : With<string>(name, item, title)

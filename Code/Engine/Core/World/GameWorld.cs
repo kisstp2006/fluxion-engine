@@ -307,7 +307,8 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
         if (frameDelta == 0 || Paused) Input.EndFixedStep();
     }
 
-    internal bool IsDisposed => _disposed;
+    /// <summary>Whether it ended, or is ending just now.</summary>
+    public bool IsDisposed => _disposed;
 
     public void Dispose()
     {

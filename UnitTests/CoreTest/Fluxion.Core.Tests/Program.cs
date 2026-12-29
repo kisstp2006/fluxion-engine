@@ -471,7 +471,7 @@ internal static partial class Program
         ScenesDrawnForAnExport,
         ScriptsRun,
         ScriptsChooseTheirHooks,
-        ScriptsStop,
+        ScriptsStartAgain, ScriptsStop,
         ScriptsAddedAndHeard,
         ScriptFailures,
         ScriptsAllocateNothing,

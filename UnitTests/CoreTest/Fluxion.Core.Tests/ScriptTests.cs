@@ -52,6 +52,17 @@ internal sealed class Choosing(ScriptHooks first, List<string> seen, string name
     protected override void OnStop() => seen.Add(name + " stop");
 }
 
+/// <summary>Begins once more as it is told to, as one does whose file had a mistake at first.</summary>
+internal sealed class Beginning(List<string> seen, string name) : Script, IHears<Opened>
+{
+    public void Again() => StartAgain();
+
+    protected override void OnStart() => seen.Add(name + " start");
+    protected override void OnUpdate(float delta) => seen.Add(name + " update");
+    protected override void OnStop() => seen.Add(name + " stop");
+    void IHears<Opened>.OnMessage(in Opened message) => seen.Add(name + " hears");
+}
+
 internal sealed class Throwing : Script
 {
     protected override void OnUpdate(float delta) => throw new InvalidOperationException("a script's own mistake");
@@ -157,6 +168,36 @@ internal static partial class Program
         seen.Clear();
         world.Dispose();
         Check(seen.SequenceEqual(["first stop"]), "as at the end: " + string.Join(", ", seen));
+    }
+
+    private static void ScriptsStartAgain()
+    {
+        var seen = new List<string>();
+        var world = TestWorld();
+        var first = world.Spawn().AddScript(new Beginning(seen, "first"));
+        var second = world.Spawn().AddScript(new Beginning(seen, "second"));
+        first.Again();
+        world.Step();
+        Check(seen.SequenceEqual(["first start", "second start", "first update", "second update"]), "one that is to start starts once: " + string.Join(", ", seen));
+        seen.Clear();
+        first.Again();
+        first.Again();
+        first.Entity.Send(new Opened(1));
+        world.Step();
+        world.Step();
+        Check(seen.Count(static said => said == "first start") == 1 && seen.IndexOf("first start") < seen.IndexOf("first update") && seen.Count(static said => said == "first hears") == 1
+              && seen.Where(static said => said.EndsWith("update", StringComparison.Ordinal)).SequenceEqual(["first update", "second update", "first update", "second update"]),
+              "one that has started may do so again, and is called as before: " + string.Join(", ", seen));
+        first.Again();
+        first.Remove();
+        seen.Clear();
+        world.Step();
+        world.Step();
+        Check(seen.SequenceEqual(["second update", "first stop", "second update"]), "but not once it is taken off: " + string.Join(", ", seen));
+        second.Again();
+        seen.Clear();
+        world.Dispose();
+        Check(seen.SequenceEqual(["second stop"]), "nor as the world ends: " + string.Join(", ", seen));
     }
 
     private static void ScriptsStop()

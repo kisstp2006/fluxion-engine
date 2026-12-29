@@ -46,6 +46,12 @@ if (args is ["bench"])
     GraphCosts.Print();
     return;
 }
+if (args is ["played"])
+{
+    await PlayedGraphTests.GivenFromOutside(Check);
+    Console.WriteLine($"played: {checks} checks passed");
+    return;
+}
 if (args is ["turns"])
 {
     GraphTurnsTests.Run(Check);
@@ -61,6 +67,7 @@ GraphPluginTests.Run(Check);
 GraphPlacesTests.Run(Check);
 GraphWatchTests.Run(Check);
 await PlayedGraphTests.Run(Check);
+await PlayedGraphTests.GivenFromOutside(Check);
 GraphGamesTests.Run(Check);
 Console.WriteLine($"Fluxion.GraphsPlugin: {checks} checks passed");
 return;

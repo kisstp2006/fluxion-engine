@@ -2,6 +2,7 @@
 using System.Text.Json;
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
+using Fluxion.Graph.Compiler;
 using Fluxion.Platform;
 using Fluxion.Play;
 
@@ -105,5 +106,51 @@ internal static class PlayedGraphTests
         var end = await play.StopAsync().WaitAsync(Patience);
         check(end == new PlayEnd(PlayOutcome.Stopped, 0), $"one that stands still ends when it is to: {end}");
         lock (said) check(!said.Exists(line => line.Contains("rror")), "and nothing went wrong: " + string.Join('\n', said));
+    }
+
+    /// <summary>What an editor gives a graph's variable in the running game counts from the next frame on.</summary>
+    public static async Task GivenFromOutside(Action<bool, string> check)
+    {
+        var (scene, runner) = (AssetId.Parse("b3b0c6a2-6f0e-4a57-9e52-2f1b3d1c7a11"), Guid.Parse("11111111-1111-4111-8111-111111111112"));
+        using var project = new GraphProject($$""" "application": { "main_scene": "{{scene}}" }, "plugins": { "enabled": ["Graphs"] } """);
+        var file = new GraphFile { Name = "runner" };
+        file.Variables.Add(new Variable { Name = "speed", Type = "int", Default = 1, Exported = true });
+        file.Variables.Add(new Variable { Name = "way", Type = "int", Exported = true });
+        var update = GraphGame.Hook(file, "OnUpdate", out var entry);
+        update.Link(entry, "then", GraphGame.Add(update, "way", GraphGame.Node(update, "var.get", "speed"), "value", null), "in");
+        File.WriteAllText(project.PathOf(Main), $$"""
+            { "fluxion_scene": 3, "entities": [ { "uuid": "{{runner}}", "name": "Runner",
+              "scripts": [ { "type": "Fluxion.Plugins.Scripting.GraphScript", "graph": "{{project.Add("runner.fxgraph", file.Write())}}" } ] } ] }
+            """);
+        File.WriteAllText(project.PathOf(Main + ".uid"), scene.ToString());
+        using var play = new PlaySession(new PlayOptions { ProjectFolder = project.Folder, Program = typeof(PlayedGraphTests).Assembly.Location, Arguments = ["--user", project.PathOf(".user")] });
+        play.Start();
+        check(await play.Live.Joined.WaitAsync(Patience), "a game joins");
+        ulong? thing = null;
+        for (var waited = 0; thing is null && waited < Patience.TotalMilliseconds; waited += 10)
+        {
+            thing = (await play.Live.WhereAsync(runner).WaitAsync(Patience)).Thing?.Id;
+            await Task.Delay(10);
+        }
+        Task<LiveAnswer> Give(string variable, string? json) => play.Live.SetAsync(thing!.Value, "scripts/0/" + variable, json).WaitAsync(Patience);
+        // How far it went since it was asked last.
+        async Task<int> Went()
+        {
+            await Give("way", "0");
+            for (var waited = 0; waited < Patience.TotalMilliseconds; waited += 10)
+                if (await Give("way", "0") is { Was: { } way } && way != "0") return int.Parse(way);
+                else await Task.Delay(10);
+            return 0;
+        }
+
+        const int Fast = 100_000;
+        var slow = await Went();
+        var given = await Give("speed", Fast.ToString());
+        check(given == new LiveAnswer("1", Fast.ToString()), $"a variable that is as the graph has it is there to be changed: {given}");
+        var fast = await Went();
+        check(slow is > 0 and < Fast && fast >= Fast && fast % Fast == 0, $"and the thing goes faster from the next frame on: {slow}, {fast}");
+        given = await Give("speed", null);
+        check(given == new LiveAnswer(Fast.ToString(), "1") && await Went() is > 0 and < Fast, $"until it has the graph's own value again: {given}");
+        check(await play.StopAsync().WaitAsync(Patience) == new PlayEnd(PlayOutcome.Stopped, 0), "and it ends");
     }
 }

@@ -152,6 +152,9 @@ public sealed partial class Graphs : IDisposable
             : Take(path, [], new CompiledGraph(null, [new GraphProblem("", 0, NoFile, IsError: true)]), asset);
     }
 
+    /// <summary>The graph of <paramref name="asset"/> if it was asked for before; null for one that is not read yet.</summary>
+    internal Graph? Known(AssetId asset) => _byAsset.GetValueOrDefault(asset);
+
     /// <summary>The graph whose file at <paramref name="path"/> holds <paramref name="text"/>; one loaded from that
     /// path before is given again. A graph that does not compile is loaded with no code, saying why, so that a
     /// reload can mend it.</summary>
@@ -401,7 +404,9 @@ public sealed class Graph
         Waited = waited.Count == 0 ? NoneWaited : [.. waited];
         Crowd.TakeCode();
         Version++;
-        foreach (var script in Running) script.TakeCode();
+        foreach (var script in Running)
+            if (Version == 1) script.TakeFirstCode();
+            else script.TakeCode();
         Graphs.Watch?.Changed(this);
     }
 

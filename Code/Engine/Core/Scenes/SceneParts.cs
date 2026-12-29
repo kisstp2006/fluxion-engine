@@ -125,6 +125,15 @@ public static class SceneParts
         writer.Json.WriteEndObject();
     });
 
+    /// <summary>The keys that are a script's own beside its type's fields (<see cref="IScriptVariables"/>), as a graph's variables, each with what a new one like
+    /// it holds; none for most.</summary>
+    public static string DefaultVariables(Script script, GameWorld nowhere) => Written(nowhere, null, writesAll: true, writer =>
+    {
+        writer.Json.WriteStartObject();
+        if (script is IScriptVariables own) own.WriteDefaults(writer);
+        writer.Json.WriteEndObject();
+    });
+
     /// <summary>Gives a script the fields in <paramref name="json"/> and leaves its others. A wrong value is a
     /// <see cref="SceneException"/> that says where; the fields before it are given then.</summary>
     public static void Give(Script script, string json, GameWorld world, SceneLoadOptions? options = null) => SceneReader.ReadFields(world, script, Encoding.UTF8.GetBytes(json), options);

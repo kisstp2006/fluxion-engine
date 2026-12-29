@@ -24,7 +24,7 @@ if (args is ["first"])
 }
 // Named by what a test is, as "ending", only that one runs.
 foreach (var (name, run) in ((string, Action<Action<bool, string>>)[])[("level", LevelTests.Run), ("door", DoorTests.Run), ("call", CallTests.Run), ("list", ListTests.Run),
-                                                                      ("outside", OutsideTests.Run), ("memory", MemoryTests.Run), ("ending", EndingTests.Run)])
+                                                                      ("outside", OutsideTests.Run), ("memory", MemoryTests.Run), ("ending", EndingTests.Run), ("values", ValuesTests.Run)])
     if (args.Length == 0 || args.Contains(name)) run(Check);
 Console.WriteLine($"Fluxion.GraphGames: {checks} checks passed");
 
