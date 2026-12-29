@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -31,9 +32,9 @@ internal sealed unsafe class ConnectionCall
     {
         (Message, Method, _arguments, _texts) = (message, method, arguments, constants.Texts);
         _constants = constants.Pinned();
-        MessageSize = message.Event.Payload is { } payload ? ConnectionNames.FindType(payload, message.Part)?.Size ?? 0 : 0;
+        MessageSize = message.Holds?.Size ?? 0;
         // A result is written somewhere, and let go. A text is a pointer and a length.
-        _resultSlots = 2 + ((method.Function?.Result ?? method.Answer?.Result) is { } result ? ConnectionConstants.SizeOf(result, method.Described) / sizeof(ulong) : 0);
+        _resultSlots = 2 + (method.InFile?.ResultSize ?? ((method.Function?.Result ?? method.Answer?.Result) is { } result ? ConnectionConstants.SizeOf(result, method.Described) : 0)) / sizeof(ulong);
     }
 
     public ConnectionMessage Message { get; }
@@ -64,7 +65,7 @@ internal sealed unsafe class ConnectionCall
                     wrong = ($"{ConnectionRow.WithKey}/{value.Name}", $"{says.Call} takes no \"{value.Name}\", but {Names(method.Parameters)}");
                     return null;
                 }
-        var constants = new ConnectionConstants(method.Parameters.Length, method.Described, takesPointers: method.Function is not null);
+        var constants = new ConnectionConstants(method.Parameters.Length, method.Described, takesPointers: method.Answer is null);
         var arguments = new Argument[method.Parameters.Length];
         for (var index = 0; index < arguments.Length; index++)
         {
@@ -89,8 +90,7 @@ internal sealed unsafe class ConnectionCall
         if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(FromKey, out var from))
         {
             var name = from.ValueKind == JsonValueKind.String ? from.GetString() : null;
-            var fields = message.Event.Payload is { } payload ? ConnectionNames.FindType(payload, message.Part)?.Fields ?? [] : [];
-            foreach (var field in fields)
+            foreach (var field in message.Holds?.Fields ?? [])
             {
                 if (field.Name != name) continue;
                 if (field.Type != parameter.Type) return $"{message.Event.Name}'s {name} is {field.Type}, and {parameter.Name} takes {parameter.Type}";
@@ -146,7 +146,8 @@ internal sealed unsafe class ConnectionCall
         }
         var room = stackalloc ulong[_resultSlots];
         var result = new ApiResult(room);
-        if (script is not null) Method.Answer!.Call(script, new ScriptAnswerArgs(pointers, _texts), result);
+        if (Method.InFile is { } inFile) inFile.Call(script!, pointers, room);
+        else if (script is not null) Method.Answer!.Call(script, new ScriptAnswerArgs(pointers, _texts), result);
         else Method.Function!.Invoke(new ApiArgs(pointers), result);
     }
 }
@@ -185,6 +186,7 @@ internal sealed class ConnectionConstants(int count, ScriptApiPart? near, bool t
     public int AddDefault(ApiParameter parameter, int index)
     {
         if (parameter.Default is string text) return AddText(text, index);
+        if (parameter.Default is byte[] itself) return Add(itself);
         var into = new byte[SizeOf(parameter.Type, near)];
         Span<byte> number = stackalloc byte[sizeof(ulong)];
         switch (parameter.Default)
@@ -292,6 +294,8 @@ internal sealed class ConnectionConstants(int count, ScriptApiPart? near, bool t
     {
         if (type.Name == nameof(Uuid) && value.ValueKind == JsonValueKind.String)
             return Uuid.TryParse(value.GetString(), out var uuid) && Put(uuid, into) ? null : "a UUID";
+        if (type.Name == nameof(AssetId) && value.ValueKind == JsonValueKind.String)
+            return AssetId.TryParse(value.GetString(), out var asset) && Put(asset, into) ? null : $"a file's {AssetId.Scheme}";
         if (value.ValueKind == JsonValueKind.Array)
         {
             if (value.GetArrayLength() != type.Fields.Length) return $"a list of {type.Fields.Length} values";

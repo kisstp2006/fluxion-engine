@@ -1,0 +1,55 @@
+{
+  "fluxion_graph": 2,
+  "name": "gate",
+  "doc": "A gate that opens as fast as it is told.",
+  "variables": [
+    { "name": "speed", "type": "float", "doc": "How fast it goes now." },
+    { "name": "notes", "type": "TextList" }
+  ],
+  "messages": [
+    { "name": "Opened wide" }
+  ],
+  "functions": [
+    {
+      "name": "Open wide",
+      "connectable": true,
+      "params": [
+        { "name": "speed", "type": "float", "default": 2.5 },
+        { "name": "new note", "type": "ReflectStr", "default": "wide \"open\"" }
+      ],
+      "doc": "Opens it & says so.",
+      "nodes": [
+        { "id": 1, "kind": "entry" },
+        { "id": 2, "kind": "var.set", "member": "speed" },
+        { "id": 3, "kind": "var.get", "member": "notes" },
+        { "id": 4, "kind": "call", "member": "TextList.add" },
+        { "id": 5, "kind": "message.say", "member": "Opened wide" }
+      ],
+      "links": [
+        { "from": { "node": 1, "pin": "then" }, "to": { "node": 2, "pin": "in" } },
+        { "from": { "node": 1, "pin": "speed" }, "to": { "node": 2, "pin": "value" } },
+        { "from": { "node": 2, "pin": "then" }, "to": { "node": 4, "pin": "in" } },
+        { "from": { "node": 3, "pin": "value" }, "to": { "node": 4, "pin": "list" } },
+        { "from": { "node": 1, "pin": "new note" }, "to": { "node": 4, "pin": "item" } },
+        { "from": { "node": 4, "pin": "then" }, "to": { "node": 5, "pin": "in" } }
+      ]
+    },
+    {
+      "name": "twice",
+      "params": [
+        { "name": "of", "type": "float" }
+      ],
+      "result": "float",
+      "nodes": [
+        { "id": 1, "kind": "entry" },
+        { "id": 2, "kind": "math.mul", "values": { "b": 2 } },
+        { "id": 3, "kind": "return" }
+      ],
+      "links": [
+        { "from": { "node": 1, "pin": "of" }, "to": { "node": 2, "pin": "a" } },
+        { "from": { "node": 2, "pin": "value" }, "to": { "node": 3, "pin": "value" } },
+        { "from": { "node": 1, "pin": "then" }, "to": { "node": 3, "pin": "in" } }
+      ]
+    }
+  ]
+}

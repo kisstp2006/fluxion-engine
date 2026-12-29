@@ -64,7 +64,7 @@ internal static class GameAssetNames
     }
 
     /// <summary>A file or folder name as a PascalCase identifier: hero_idle-2 is HeroIdle2, 3d is _3d.</summary>
-    private static string Identifier(string name)
+    public static string Identifier(string name)
     {
         var built = new StringBuilder();
         var upper = true;

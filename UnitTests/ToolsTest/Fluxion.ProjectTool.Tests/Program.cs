@@ -84,7 +84,7 @@ try
         Check(code.Problems.Count == 0 && code.Parts.Where(part => part.Fault is null).SelectMany(part => part.Fields).All(field => field.Default is not null), "each part of " + starter.Id + " is described with its defaults");
         Check(code.Api.Contains("\"functions\""), "its scripting API");
         var scenes = Path.GetDirectoryName(Path.Combine(folder, ProjectTemplate.MainScenePath))!;
-        var faults = Directory.Exists(scenes) ? SceneAndCode.Faults(scenes, code) : [];
+        var faults = Directory.Exists(scenes) ? SceneAndCode.Faults(scenes, Path.Combine(folder, "Game"), code) : [];
         Check(faults.Count == 0, $"the scenes of {starter.Id} fit its code: {string.Join("; ", faults)}");
         Said(starter.Id + " made, built, run and described");
     });

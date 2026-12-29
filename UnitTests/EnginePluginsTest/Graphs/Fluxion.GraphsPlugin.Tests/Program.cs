@@ -38,6 +38,7 @@ if (args is ["bench", "followed"])
 if (args is ["bench"])
 {
     GraphBench();
+    GraphCosts.Print();
     return;
 }
 if (args is ["turns"])

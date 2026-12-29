@@ -42,7 +42,10 @@ public readonly struct ScriptList<T> : IScriptHandle<ScriptList<T>>
 
     public bool Contains(T item) => _held is not null && Held.Items.Contains(item);
 
-    public void Clear() => _held?.Items.Clear();
+    public void Clear()
+    {
+        if (_held is not null) Held.Items.Clear();
+    }
 
     /// <summary>Holds what another does from now on, each going its own way after.</summary>
     public void Fill(ScriptList<T> from)

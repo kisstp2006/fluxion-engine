@@ -161,8 +161,8 @@ public sealed class MessageBus
         Add(channel, channel.Connections, entity, handler);
     }
 
-    /// <summary>As <see cref="Connect"/>, called after all that is connected so.</summary>
-    internal void ConnectLast<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
+    /// <summary>As <see cref="Connect"/>, called after all that is connected so, as what a scene has called is.</summary>
+    public void ConnectLast<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
     {
         var channel = ChannelOf<TMessage>();
         Add(channel, channel.LastConnections, entity, handler);
@@ -171,7 +171,7 @@ public sealed class MessageBus
     public bool Disconnect<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct =>
         Remove(ChannelOf<TMessage>().Connections, entity, handler);
 
-    internal bool DisconnectLast<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct =>
+    public bool DisconnectLast<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct =>
         Remove(ChannelOf<TMessage>().LastConnections, entity, handler);
 
     private void Add<TMessage>(Channel channel, Dictionary<EntityId, MessageHandler<TMessage>[]> connections, EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct

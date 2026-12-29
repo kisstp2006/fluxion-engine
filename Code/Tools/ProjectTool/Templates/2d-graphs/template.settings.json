@@ -1,0 +1,12 @@
+{
+  "input": {
+    "actions": [
+      { "name": "left", "bindings": [{ "type": "key", "key": "a" }, { "type": "key", "key": "left" }, { "type": "pad_axis", "axis": "left_x", "direction": "negative" }], "deadzone": 0.25 },
+      { "name": "right", "bindings": [{ "type": "key", "key": "d" }, { "type": "key", "key": "right" }, { "type": "pad_axis", "axis": "left_x" }], "deadzone": 0.25 },
+      { "name": "up", "bindings": [{ "type": "key", "key": "w" }, { "type": "key", "key": "up" }, { "type": "pad_axis", "axis": "left_y", "direction": "negative" }], "deadzone": 0.25 },
+      { "name": "down", "bindings": [{ "type": "key", "key": "s" }, { "type": "key", "key": "down" }, { "type": "pad_axis", "axis": "left_y" }], "deadzone": 0.25 },
+      { "name": "again", "bindings": [{ "type": "key", "key": "r" }, { "type": "pad_button", "button": "y" }] },
+      { "name": "quit", "bindings": [{ "type": "key", "key": "escape" }, { "type": "pad_button", "button": "back" }] }
+    ]
+  }
+}

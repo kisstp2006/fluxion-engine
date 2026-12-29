@@ -14,6 +14,7 @@
     <ProjectReference Include="../../../Code/Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
     <ProjectReference Include="../../../Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Audio/Fluxion.Sound.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Graphs/Fluxion.GraphsPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" />
@@ -25,6 +26,7 @@
     <!-- The samples that are played: a template, the name of the project and the namespace that is made of it here, and beside this file
          a <Called>Play.cs with what the player does. With -p:Sample=cards that one alone. -->
     <Played Include="cards" Called="Cards" />
+    <Played Include="2d-graphs" Called="BalloonInGraphs" />
     <Played Include="platformer" Called="Platformer" />
     <Played Include="top-down" Called="TopDown" />
     <Played Include="third-person" Called="ThirdPerson" />
@@ -55,6 +57,7 @@
       </SampleCode>
       <Compile Include="@(SampleCode->'%(Made)');@(Taken->'%(Called)Play.cs')" />
     </ItemGroup>
-    <WriteLinesToFile File="%(SampleCode.Made)" Lines="%(SampleCode.Text)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- A sample of graphs alone has none. -->
+    <WriteLinesToFile Condition="'@(SampleCode)' != ''" File="%(SampleCode.Made)" Lines="%(SampleCode.Text)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 </Project>

@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using static Fluxion.Core.Generators.SmallJson;
 
 namespace Fluxion.Core.Generators;
 
@@ -53,17 +54,7 @@ public sealed class AnimatorGenerator : IIncrementalGenerator
         var taken = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (path, text) in files.OrderBy(file => file.Path, StringComparer.Ordinal))
         {
-            if (text is null) continue;
-            Dictionary<string, object?> root;
-            try
-            {
-                if (new Json(text).Read() is not Dictionary<string, object?> read || !read.ContainsKey(Header) || read.ContainsKey("base")) continue;
-                root = read;
-            }
-            catch (FormatException)
-            {
-                continue;
-            }
+            if (text is null || SmallJson.TryRead(text) is not { } root || !root.ContainsKey(Header) || root.ContainsKey("base")) continue;
             var name = Identifier(Text(root, "name") ?? Path.GetFileNameWithoutExtension(path));
             for (var suffix = 2; !taken.Add(name); suffix++) name = Identifier(Text(root, "name") ?? Path.GetFileNameWithoutExtension(path)) + suffix;
             WriteController(source, root, name, Path.GetFileName(path));
@@ -152,11 +143,6 @@ public sealed class AnimatorGenerator : IIncrementalGenerator
         return unchecked((int)hash);
     }
 
-    private static string? Text(Dictionary<string, object?> json, string key) => json.TryGetValue(key, out var value) ? value as string : null;
-
-    private static List<object?> Items(Dictionary<string, object?> json, string key) =>
-        json.TryGetValue(key, out var value) && value is List<object?> items ? items : [];
-
     private static string Escaped(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
     /// <summary>A name as a PascalCase identifier: Base/Airborne/Fall is BaseAirborneFall, 3d is _3d.</summary>
@@ -176,164 +162,5 @@ public sealed class AnimatorGenerator : IIncrementalGenerator
         }
         if (built.Length == 0 || char.IsDigit(built[0])) built.Insert(0, '_');
         return built.ToString();
-    }
-
-    /// <summary>Just enough JSON for a controller, as the engine reads it: objects, arrays, strings, numbers, flags and
-    /// null, with comments and trailing commas allowed. What is no JSON throws <see cref="FormatException"/>.</summary>
-    private sealed class Json(string text)
-    {
-        private int _at;
-
-        public object? Read()
-        {
-            var value = Value();
-            Space();
-            if (_at < text.Length) throw new FormatException("more after the value");
-            return value;
-        }
-
-        private object? Value()
-        {
-            Space();
-            if (_at >= text.Length) throw new FormatException("ends early");
-            switch (text[_at])
-            {
-                case '{':
-                    return Object();
-                case '[':
-                    return Array();
-                case '"':
-                    return String();
-                case 't':
-                    Word("true");
-                    return true;
-                case 'f':
-                    Word("false");
-                    return false;
-                case 'n':
-                    Word("null");
-                    return null;
-                default:
-                    return Number();
-            }
-        }
-
-        private Dictionary<string, object?> Object()
-        {
-            var made = new Dictionary<string, object?>(StringComparer.Ordinal);
-            _at++;
-            while (true)
-            {
-                Space();
-                if (Take('}')) return made;
-                var key = String();
-                Space();
-                if (!Take(':')) throw new FormatException("no colon");
-                made[key] = Value();
-                Space();
-                if (Take(',')) continue;
-                if (Take('}')) return made;
-                throw new FormatException("no comma");
-            }
-        }
-
-        private List<object?> Array()
-        {
-            var made = new List<object?>();
-            _at++;
-            while (true)
-            {
-                Space();
-                if (Take(']')) return made;
-                made.Add(Value());
-                Space();
-                if (Take(',')) continue;
-                if (Take(']')) return made;
-                throw new FormatException("no comma");
-            }
-        }
-
-        private string String()
-        {
-            if (!Take('"')) throw new FormatException("no string");
-            var built = new StringBuilder();
-            while (_at < text.Length)
-            {
-                var letter = text[_at++];
-                if (letter == '"') return built.ToString();
-                if (letter != '\\')
-                {
-                    built.Append(letter);
-                    continue;
-                }
-                if (_at >= text.Length) break;
-                var escaped = text[_at++];
-                switch (escaped)
-                {
-                    case 'n':
-                        built.Append('\n');
-                        break;
-                    case 't':
-                        built.Append('\t');
-                        break;
-                    case 'r':
-                        built.Append('\r');
-                        break;
-                    case 'b':
-                        built.Append('\b');
-                        break;
-                    case 'f':
-                        built.Append('\f');
-                        break;
-                    case 'u' when _at + 4 <= text.Length:
-                        built.Append((char)int.Parse(text.Substring(_at, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
-                        _at += 4;
-                        break;
-                    default:
-                        built.Append(escaped);
-                        break;
-                }
-            }
-            throw new FormatException("a string never ends");
-        }
-
-        private double Number()
-        {
-            var start = _at;
-            while (_at < text.Length && "+-0123456789.eE".IndexOf(text[_at]) >= 0) _at++;
-            if (start == _at || !double.TryParse(text.Substring(start, _at - start), NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
-                throw new FormatException("no number");
-            return number;
-        }
-
-        private void Word(string word)
-        {
-            if (string.CompareOrdinal(text, _at, word, 0, word.Length) != 0) throw new FormatException("no " + word);
-            _at += word.Length;
-        }
-
-        private bool Take(char wanted)
-        {
-            if (_at >= text.Length || text[_at] != wanted) return false;
-            _at++;
-            return true;
-        }
-
-        /// <summary>Past white space and comments.</summary>
-        private void Space()
-        {
-            while (_at < text.Length)
-            {
-                if (char.IsWhiteSpace(text[_at])) _at++;
-                else if (text[_at] == '/' && _at + 1 < text.Length && text[_at + 1] == '/')
-                    while (_at < text.Length && text[_at] != '\n') _at++;
-                else if (text[_at] == '/' && _at + 1 < text.Length && text[_at + 1] == '*')
-                {
-                    var end = text.IndexOf("*/", _at + 2, StringComparison.Ordinal);
-                    _at = end < 0 ? text.Length : end + 2;
-                }
-                else return;
-            }
-        }
     }
 }

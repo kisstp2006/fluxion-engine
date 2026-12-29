@@ -36,6 +36,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     /// which a handle variable takes and text does not.</summary>
     private Dictionary<string, string>? _given;
     private Dictionary<string, EntityId>? _givenEntities;
+    private bool _hasStarted;
     /// <summary>Whether an editor is told what it does.</summary>
     internal bool IsFollowed;
     /// <summary>What sees it, for whatever reason.</summary>
@@ -78,14 +79,10 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     {
         // One that cannot begin has no use for the frames that follow.
         CallOnly(ScriptHooks.Start | ScriptHooks.Stop);
-        if (!World.TryGetModule<GraphWorld>(out var world)) throw new InvalidOperationException(NoPlugin);
-        _graph ??= world.Graphs.Load(Asset);
-        _instance = _graph.Graphs.Runtime.CreateInstance(_graph.Module, Entity.Id.Value, world.Clock);
-        _instance.Owner = this;
-        _pointer = (void*)_instance.Pointer;
-        _graph.Graphs.Watch?.Began(this);
+        Made();
+        _hasStarted = true;
+        _graph!.Graphs.Watch?.Began(this);
         TakeCode();
-        TakeGiven();
         _graph.Running.Add(this);
         if (_graph.Starts) Call(_graph, _graph.Graphs.Start, null);
     }
@@ -96,6 +93,44 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         MakeLists();
         Connect();
         CallOnly(ScriptHooks.Start | ScriptHooks.Stop | _graph!.Hooks);
+    }
+
+    private GraphWorld Runs => World.TryGetModule<GraphWorld>(out var world) ? world : throw new InvalidOperationException(NoPlugin);
+
+    /// <summary>Its graph, read when it is first asked for.</summary>
+    internal Graph Loaded() => _graph ??= Runs.Graphs.Load(Asset);
+
+    /// <summary>The graph's variables for this entity, made when it starts, or before when code reads or gives one.</summary>
+    private GraphInstance Made()
+    {
+        if (_instance is not null) return _instance;
+        if (!IsAttached) throw new InvalidOperationException($"{Loaded()} is on no entity, and runs on none");
+        _instance = Loaded().Graphs.Runtime.CreateInstance(_graph!.Module, Entity.Id.Value, Runs.Clock);
+        _instance.Owner = this;
+        _pointer = (void*)_instance.Pointer;
+        MakeLists();
+        TakeGiven();
+        if (!_hasStarted) Runs.MadeEarly(this);
+        return _instance;
+    }
+
+    /// <summary>Lets go of what was made before it started, if it never will; false where it may yet, or has.</summary>
+    internal bool EndsUnstarted()
+    {
+        if (_hasStarted || IsAttached) return false;
+        LetGo();
+        return true;
+    }
+
+    /// <summary>Whether what was made for it goes when it stops.</summary>
+    internal bool HasStarted => _hasStarted;
+
+    private void LetGo()
+    {
+        LetGoOfLists();
+        _instance?.Dispose();
+        _instance = null;
+        _pointer = null;
     }
 
     protected override void OnFixedUpdate(float delta) => Call(_graph!, _graph!.Graphs.FixedUpdate, &delta);
@@ -113,10 +148,8 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         Disconnect();
         _graph.Running.Remove(this);
         _graph.Graphs.Watch?.Ended(this);
-        LetGoOfLists();
-        _instance.Dispose();
-        _instance = null;
-        _pointer = null;
+        LetGo();
+        _hasStarted = false;
     }
 
     protected override void OnInput(InputEvent input)
@@ -295,7 +328,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
             if (!_script.IsAttached || _script._instance is null) return;
             void** args = stackalloc void*[] { message };
             _entry.Call(_entry.Context, (void*)_script._instance.Pointer, args, null);
-            if (FluxionScripting.TakeError() is { } failed) _script._graph!.Report(failed);
+            _script.Report(FluxionScripting.TakeError());
         }
 
         public void Disconnect()
