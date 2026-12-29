@@ -168,16 +168,28 @@ public sealed class AssetDatabase
         {
             _meanwhile?.Add(() => Follow(files));
             if (!IsFilled) return;
+            Dictionary<string, AssetId>? now = null;
             foreach (var (id, path) in files)
             {
                 if (_pathById.TryGetValue(id, out var before))
                 {
-                    if (before == path || File.Exists(Path.Combine(ProjectRoot, before))) continue;
+                    if (before == path || File.Exists(Path.Combine(ProjectRoot, before)) && !IsAnothers(before, id)) continue;
                     _pathById.Remove(id);
                     _idByPath.Remove(before);
                 }
                 if (_idByPath.Remove(path, out var other)) _pathById.Remove(other);
                 Remember(id, path);
+            }
+
+            // It was moved, and what is there came in its place.
+            bool IsAnothers(string path, AssetId id)
+            {
+                if (now is null)
+                {
+                    now = new(files.Count, StringComparer.Ordinal);
+                    foreach (var file in files) now[file.Path] = file.Id;
+                }
+                return now.TryGetValue(path, out var there) && there != id;
             }
         }
     }

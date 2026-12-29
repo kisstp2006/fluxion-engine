@@ -171,6 +171,16 @@ internal static partial class Program
         var other = new AssetId(Fluxion.Id.Uuid.Random());
         assets.Follow([(other, "art/two.txt")]);
         Check(assets.PathOf(other) == "res://art/two.txt" && assets.PathOf(two) is null, "another file of the same name is another asset");
+        // Told of at once, in the one order and in the other.
+        for (var turn = 1; turn <= 2; turn++)
+        {
+            var (moved, name) = (assets.EnsureId("res://art/two.txt"), $"moved{turn}.txt");
+            File.Move(Whole("art/two.txt"), Whole("old/" + name));
+            File.WriteAllText(Whole("art/two.txt"), "a new one");
+            (AssetId, string)[] both = [(moved, "old/" + name), (new AssetId(Fluxion.Id.Uuid.Random()), "art/two.txt")];
+            assets.Follow(turn == 1 ? both : [both[1], both[0]]);
+            Check(!moved.IsNone && assets.PathOf(moved) == "res://old/" + name && assets.PathOf(both[1].Item1) == "res://art/two.txt", $"a file that was moved, and another where it was: {assets.PathOf(moved)}");
+        }
     }
 
     /// <summary>What many read at once is read once, for as long as one of them has it, and tried again where it could not be.</summary>
