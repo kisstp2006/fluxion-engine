@@ -70,6 +70,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         _instance.Owner = this;
         _pointer = (void*)_instance.Pointer;
         _graph.Graphs.Watch?.Began(this);
+        MakeLists();
         TakeGiven();
         Connect();
         if (_graph.Starts) Call(_graph.Graphs.Start, null);
@@ -82,7 +83,11 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     protected override void OnUpdate(float delta)
     {
-        if (_connectedVersion != _graph!.Version) Connect();
+        if (_connectedVersion != _graph!.Version)
+        {
+            MakeLists();
+            Connect();
+        }
         if (_graph.Updates) Call(_graph.Graphs.Update, &delta);
     }
 
@@ -92,6 +97,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         if (_graph!.Stops) Call(_graph.Graphs.Stop, null);
         Disconnect();
         _graph.Graphs.Watch?.Ended(this);
+        LetGoOfLists();
         _instance.Dispose();
         _instance = null;
         _pointer = null;
@@ -128,6 +134,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         // A UUID is an entity a handle names, found in the scene first, then the world; or text. Which, the graph says when it
         // starts.
         if (value.TokenType == JsonTokenType.String && Uuid.TryParse(value.GetString(), out _)) (_givenEntities ??= [])[name] = scene.Entity(ref value, name);
+        else if (value.TokenType == JsonTokenType.StartArray) ReadThings(scene, name, value);
         (_given ??= [])[name] = scene.RawText(ref value);
         return true;
     }
@@ -141,9 +148,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
             foreach (var (name, value) in _given ?? [])
             {
                 json.WritePropertyName(name);
-                if (_givenEntities is not null && _givenEntities.TryGetValue(name, out var entity) && scene.World.Entities.IsAlive(entity))
-                    scene.EntityValue(entity);
-                else json.WriteRawValue(value, skipInputValidation: true);
+                WriteGiven(scene, name, value);
             }
             return;
         }
@@ -162,9 +167,17 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
                 scene.EntityValue(entity);
                 continue;
             }
+            if (variable.List is { } kind)
+            {
+                if (kind.CountOf(scene.World.Lists, *(ulong*)at) == 0) continue;
+                json.WritePropertyName(variable.Name);
+                kind.Write(scene, _graph.Graphs.TypeNamed(kind.Item), *(ulong*)at);
+                continue;
+            }
             if (variable.HoldsText ? _instance.AtInitial(variable.Name) : new ReadOnlySpan<byte>(at, variable.Size).SequenceEqual(variable.Initial)) continue;
             json.WritePropertyName(variable.Name);
-            json.WriteRawValue(_instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
+            if (variable.Type == nameof(AssetId)) scene.AssetValue(*(AssetId*)at);
+            else json.WriteRawValue(_instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
         }
     }
 
@@ -187,16 +200,20 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
             var place = _instance!.Variable(name)!.Value;
             try
             {
-                if (variable.HoldsText) GiveText(variable, place.Type, value);
+                if (variable.List is { } kind)
+                    kind.Read(World.Lists, graph.Graphs.TypeNamed(kind.Item), *(ulong*)place.Address, value, _givenThings?.GetValueOrDefault(name));
+                else if (variable.Type == nameof(AssetId) && TryReadAsset(value, out var asset)) *(AssetId*)place.Address = asset;
+                else if (variable.HoldsText) GiveText(variable, place.Type, value);
                 else place.FromJson(value);
             }
-            catch (ReflectException wrong)
+            catch (Exception wrong) when (wrong is ReflectException or JsonException or InvalidOperationException or FormatException)
             {
                 Log.Warning($"{graph.Path}: the value a scene gave \"{name}\" is no {variable.Type} ({wrong.Message}), and is passed over");
             }
         }
         _given = null;
         _givenEntities = null;
+        _givenThings = null;
     }
 
     /// <summary>A variable that holds text given its JSON: read over a copy of what it holds, the text into an arena, then

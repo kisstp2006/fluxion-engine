@@ -20,6 +20,7 @@ void Check(bool condition, string what)
 LevelTests.Run(Check);
 DoorTests.Run(Check);
 CallTests.Run(Check);
+ListTests.Run(Check);
 Console.WriteLine($"Fluxion.GraphGames: {checks} checks passed");
 
 namespace Fluxion.GraphGames.Tests

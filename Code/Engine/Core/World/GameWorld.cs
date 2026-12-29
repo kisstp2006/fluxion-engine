@@ -146,6 +146,9 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     public TModule Module<TModule>() where TModule : WorldModule =>
         TryGetModule<TModule>(out var module) ? module : throw new KeyNotFoundException($"the world has no {typeof(TModule).Name}");
 
+    /// <summary>The lists that graphs hold by handles.</summary>
+    public Scripting.ScriptLists Lists => ModuleOrAdd<Scripting.ScriptLists>();
+
     // ---- Entities ---------------------------------------------------------------------------------
 
     /// <summary>A new entity with no components, last among the roots nobody placed.</summary>

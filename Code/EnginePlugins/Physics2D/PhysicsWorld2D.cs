@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Buffers;
+using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Scripting;
@@ -20,6 +22,9 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
 
     /// <summary>Earth's, where a hundred units are a metre, is 981.</summary>
     public const float DefaultGravity = 98;
+
+    /// <summary>How many shapes there is room for at first where all those near a place are asked for.</summary>
+    private const int UsuallyNear = 64;
     public const float DefaultLinearDampValue = 0.1f;
     public const float DefaultAngularDampValue = 1;
     /// <summary>How fast a body goes up, in the world's units a second, before it no longer stands on what is under it.</summary>
@@ -185,6 +190,32 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     [ScriptApi, GraphNode("First thing between two places in 2D", "Physics", Icon = "eye", Words = "raycast line of sight see", IsCommon = true)]
     public Entity FirstCollider(Vector2 from, Vector2 to, uint mask) =>
         World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Body : EntityId.None);
+
+    /// <summary>The bodies and colliders that a circle about <paramref name="place"/> touches on a layer of <paramref name="mask"/>, each once,
+    /// sensors left out.</summary>
+    [ScriptApi, Pure, GraphNode("Things near a place in 2D", "Physics", Icon = "list", Words = "all every each overlap circle around bodies loop", IsCommon = true)]
+    public ScriptList<Entity> ThingsNear(Vector2 place, float reach, uint mask = uint.MaxValue)
+    {
+        var near = World.Lists.Pass<Entity>();
+        if (!(reach > 0)) return near;
+        var options = QueryOptions.Default;
+        options.Filter = new PhysicsFilter { Category = uint.MaxValue, Mask = mask };
+        var room = ArrayPool<Overlap>.Shared.Rent(UsuallyNear);
+        int count;
+        while ((count = Physics.OverlapShape(Geometry.CircleAt(place, reach), new Transform(Vector2.Zero, 0f), room, options)) >= room.Length)
+        {
+            ArrayPool<Overlap>.Shared.Return(room);
+            room = ArrayPool<Overlap>.Shared.Rent(room.Length * 2);
+        }
+        foreach (ref readonly var overlap in room.AsSpan(0, count))
+        {
+            var collider = EntityOf(overlap.Shape);
+            var thing = World.EntityOf(ObjectOf(collider) is { IsNone: false } owner ? owner : collider);
+            if (thing.IsAlive && !near.Contains(thing)) near.Add(thing);
+        }
+        ArrayPool<Overlap>.Shared.Return(room);
+        return near;
+    }
 
     /// <summary>Whether <paramref name="entity"/> stands on something: a collider that its own collider, or that of a child of its, comes
     /// upon within <paramref name="reach"/> along the pull of gravity, and that is no steeper than <paramref name="steepest"/> degrees. A

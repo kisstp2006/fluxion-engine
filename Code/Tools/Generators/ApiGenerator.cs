@@ -118,6 +118,12 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 why = "text is returned as a string";
                 return null;
             }
+            if (ListOf(type) is { } list)
+            {
+                // What is in it is described too, for whoever adds something to it.
+                NameOf(((INamedTypeSymbol)type).TypeArguments[0], true, out _, depth);
+                return list;
+            }
             if (Implements(type, HandleName) || type.ToDisplayString() == EntityIdName) return "handle";
             if (type.ToDisplayString() == UuidName) return DescribeUuid();
             if (type is not INamedTypeSymbol named || !Visible(named) || named.IsGenericType || !named.IsUnmanagedType
@@ -423,10 +429,26 @@ public sealed class ApiGenerator : IIncrementalGenerator
     /// <summary>What is said of a thing behind the call that makes it: <c> { Kind = "...", Node = ... }</c>, or nothing.</summary>
     internal static string Initializer(params string?[] said) => string.Join(", ", said.Where(each => each != null)) is { Length: > 0 } all ? $" {{ {all} }}" : "";
 
+    /// <summary>The name of a list by what is in it, as the graphs' plugin defines it; null for no list and for one of anything else.</summary>
+    private static string? ListOf(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Name: "ScriptList", TypeArguments.Length: 1 } list && type.ContainingNamespace.ToDisplayString() == "Fluxion.Core.Scripting"
+        && Lists.TryGetValue(list.TypeArguments[0].ToDisplayString(), out var name) ? name : null;
+
+    /// <summary>What the code of a list's items is called, or null for a type that is no list.</summary>
+    internal static string? ItemOfList(string list) =>
+        Lists.FirstOrDefault(known => known.Value == list).Key is { } item ? item.Contains('.') ? "global::" + item : item : null;
+
+    private static readonly Dictionary<string, string> Lists = new()
+    {
+        ["float"] = "NumberList", ["int"] = "WholeList", ["bool"] = "YesNoList", ["string"] = "TextList", [EntityName] = "ThingList",
+        ["System.Numerics.Vector2"] = "Vector2List", ["System.Numerics.Vector3"] = "Vector3List",
+        ["Fluxion.Core.Graphics.Color"] = "ColorList", ["Fluxion.Core.Assets.AssetId"] = "AssetList",
+    };
+
     /// <summary>What a handle is of, where it is no entity's: a resource, by its full name, or a class of the API.</summary>
     internal static string? KindCode(ITypeSymbol type)
     {
-        if (!Implements(type, HandleName) || type.ToDisplayString() == EntityName) return null;
+        if (!Implements(type, HandleName) || type.ToDisplayString() == EntityName || ListOf(type) != null) return null;
         return $"Kind = {Literal(type is INamedTypeSymbol { TypeArguments.Length: 1 } resource ? resource.TypeArguments[0].ToDisplayString() : FullName(type))}";
     }
 

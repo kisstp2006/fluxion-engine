@@ -24,9 +24,28 @@ public static class Things
 
     /// <summary>The first thing of a group, as the player; none where nothing is in it.</summary>
     [Pure, GraphNode("Thing of a group", Icon = "search", Words = "find tag player enemy first", IsCommon = true)]
-    public static Entity FirstInGroup(string group)
+    public static Entity FirstInGroup(ReadOnlySpan<char> group)
     {
         foreach (var thing in ApiCall.Current<GameWorld>().Groups[group]) return thing;
         return default;
+    }
+
+    /// <summary>All the things of a group, as they are now.</summary>
+    [Pure, GraphNode("Things of a group", Icon = "list", Words = "all every each find tag enemies loop", IsCommon = true)]
+    public static ScriptList<Entity> InGroup(ReadOnlySpan<char> group)
+    {
+        var world = ApiCall.Current<GameWorld>();
+        var found = world.Lists.Pass<Entity>();
+        foreach (var thing in world.Groups[group]) found.Add(thing);
+        return found;
+    }
+
+    /// <summary>What hangs from the thing itself, as it is now, and not what hangs from that.</summary>
+    [Pure, GraphNode("Children of a thing", Icon = "list", Words = "all every each parts inside loop")]
+    public static ScriptList<Entity> ChildrenOf(this Entity thing)
+    {
+        var found = thing.World.Lists.Pass<Entity>();
+        foreach (var child in thing.Children) found.Add(child);
+        return found;
     }
 }

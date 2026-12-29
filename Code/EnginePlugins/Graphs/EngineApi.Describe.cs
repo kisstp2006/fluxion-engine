@@ -21,7 +21,8 @@ public sealed unsafe partial class EngineApi
     /// component's field and a script's <c>"kind"</c>, what a handle is of where it is no entity's, and <c>"endings"</c>, of the files an
     /// asset may be; a function <c>"result_kind"</c>; a field <c>"read_only"</c>, <c>"hidden"</c> where the engine keeps it for itself, and <c>"former"</c>. A class whose handles are entities'
     /// says <c>"of_things": true</c>. A script is a class with <c>"script": true</c> and <c>"fields"</c>, each read by the method <c>get_</c> and set by
-    /// the method <c>set_</c> with its name behind. An event's <c>"send"</c> names the function that sends it to one entity. What was taken out of the
+    /// the method <c>set_</c> with its name behind. An event's <c>"send"</c> names the function that sends it to one entity. <c>"lists"</c> has the sorts of lists,
+    /// <c>{"type": "NumberList", "item": "float", "title": "list of numbers"}</c>, whose functions are named with the type before (<see cref="GraphLists"/>). What was taken out of the
     /// code by a reload is left out, though the core still has its name.
     /// </summary>
     public string Describe()
@@ -42,6 +43,7 @@ public sealed unsafe partial class EngineApi
             if (records.TryGetValue((string)type!["name"]!, out var record) && type["fields"] is JsonArray fields)
                 foreach (var field in fields)
                     if (Array.Find(record.Fields, known => known.Name == (string)field!["name"]!) is { Name: not null } known) SayField(field!.AsObject(), known);
+        api["lists"] = new JsonArray([.. GraphLists.All.Select(list => new JsonObject { ["type"] = list.Name, ["item"] = TypeNamed(list.Item).Name, ["title"] = list.Title })]);
         using var text = new MemoryStream();
         using (var json = new Utf8JsonWriter(text, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping })) api.WriteTo(json);
         return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length);

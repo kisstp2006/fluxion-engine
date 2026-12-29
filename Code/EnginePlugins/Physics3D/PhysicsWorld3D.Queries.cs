@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Buffers;
+using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
@@ -128,6 +130,35 @@ public sealed partial class PhysicsWorld3D
         Span<EntityId> found = stackalloc EntityId[1];
         return World.EntityOf(OverlapShape(shape, position, rotation, found, QueryFilter.Default with { Mask = mask }) == 0 ? EntityId.None : found[0]);
     }
+
+    /// <summary>The bodies and colliders that a ball about <paramref name="place"/> touches on a layer of <paramref name="mask"/>, each once,
+    /// sensors left out.</summary>
+    [ScriptApi, Pure, GraphNode("Things near a place in 3D", "Physics", Icon = "list", Words = "all every each overlap sphere around bodies loop", IsCommon = true)]
+    public ScriptList<Entity> ThingsNear(Vector3 place, float reach, uint mask = uint.MaxValue)
+    {
+        var near = World.Lists.Pass<Entity>();
+        if (!(reach > 0)) return near;
+        var ball = Geometry.Sphere(reach);
+        var filter = QueryFilter.Default with { Mask = mask };
+        var room = ArrayPool<Shape>.Shared.Rent(UsuallyNear);
+        Span<Shape> touched;
+        while ((touched = Physics.OverlapShape(ball, new PhysicsTransform(place, Quaternion.Identity), room, filter)).Length == room.Length)
+        {
+            ArrayPool<Shape>.Shared.Return(room);
+            room = ArrayPool<Shape>.Shared.Rent(room.Length * 2);
+        }
+        foreach (var shape in touched)
+        {
+            var collider = EntityOf(shape);
+            var thing = World.EntityOf(ObjectOf(collider) is { IsNone: false } owner ? owner : collider);
+            if (thing.IsAlive && !near.Contains(thing)) near.Add(thing);
+        }
+        ArrayPool<Shape>.Shared.Return(room);
+        return near;
+    }
+
+    /// <summary>How many shapes there is room for at first where all those near a place are asked for.</summary>
+    private const int UsuallyNear = 64;
 
     /// <summary>A query's shape: a collider's, unscaled, where its offset puts it from <paramref name="position"/>.</summary>
     private static bool TryQueryShape(in Collider3D shape, Vector3 position, Quaternion rotation, out Geometry geometry, out PhysicsTransform placed)

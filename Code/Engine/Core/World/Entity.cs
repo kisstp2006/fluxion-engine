@@ -268,6 +268,9 @@ public readonly struct EntityGroups
     /// <summary>The group called <paramref name="name"/>; one never named is empty.</summary>
     public EntityGroup this[string name] => new(_world, name);
 
+    /// <summary>The same for a name that is no string, as a graph gives it: nothing is made for a group that something was ever in.</summary>
+    public EntityGroup this[ReadOnlySpan<char> name] => new(_world, _world.Tree.GroupNamed(name) ?? name.ToString());
+
     /// <summary>Every group named so far, empty ones too.</summary>
     public IEnumerable<string> Names => _world.Tree.GroupNames;
 }

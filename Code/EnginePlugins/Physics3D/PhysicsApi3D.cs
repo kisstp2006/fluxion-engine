@@ -67,6 +67,15 @@ public static class PhysicsEntities3D
     [Pure, GraphNode("Is another area in the area", Icon = "marquee", Words = "overlap inside trigger zone")]
     public static bool HasOverlappingAreas(this Entity area) => PhysicsOf(area).HasOverlapping(area.Id, areas: true);
 
+    /// <summary>The bodies in an area now.</summary>
+    [Pure, GraphNode("Bodies in the area", Icon = "list", Words = "all every each overlap inside trigger zone loop", IsCommon = true)]
+    public static ScriptList<Entity> BodiesInside(this Entity area)
+    {
+        var inside = area.World.Lists.Pass<Entity>();
+        PhysicsOf(area).AddOverlapping(area.Id, inside);
+        return inside;
+    }
+
     /// <summary>Whether <paramref name="other"/>, a body or an area, is in <paramref name="area"/> now.</summary>
     [Pure, GraphNode("Is a thing in the area", Icon = "marquee", Words = "overlap inside trigger zone player", IsCommon = true)]
     public static bool Overlaps(this Entity area, Entity other) => PhysicsOf(area).Overlaps(area.Id, other.Id);
