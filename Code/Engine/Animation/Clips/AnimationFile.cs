@@ -22,6 +22,8 @@ namespace Fluxion.Animation.Clips;
 /// a rotation as <c>{ "x", "y", "z", "w" }</c>, true or false, or a name. Where the track's field says what it holds, four numbers are
 /// what it holds however they are written, and a text is a name for a member and a colour for a colour. What makes no sense is passed
 /// over and said in the log; what holds its default is not written.
+/// A key may have free handles, <c>"in": [-0.1, -0.5]</c> and <c>"out": [0.1, 0.5]</c>: how many seconds from the key, then how much more than its value, a
+/// number for each of its parts (a colour's four), and for a rotation one, how much more of the way between the two keys. They take the place of <c>"ease"</c> on their side.
 /// </summary>
 public static class AnimationFile
 {
@@ -85,6 +87,7 @@ public static class AnimationFile
                     continue;
                 }
                 track.Keys.Add(new AnimationKey(Number(keyJson, "time") ?? 0, value, Easing.Parse(Text(keyJson, "ease"))));
+                track.SetHandles(track.Keys.Count - 1, new KeyHandles(HandleOf(keyJson, "in", value.Kind, track, library), HandleOf(keyJson, "out", value.Kind, track, library)));
             }
             track.SortKeys();
             clip.Tracks.Add(track);
@@ -97,6 +100,29 @@ public static class AnimationFile
         clip.Events.Sort((first, second) => first.Time.CompareTo(second.Time));
         library.Clips.Add(clip);
     }
+
+    /// <summary>A key's handle as a file writes it; null where the key has none, and for one that is none, which is said.</summary>
+    private static KeyHandle? HandleOf(JsonElement key, string side, ValueKind kind, AnimationTrack track, AnimationLibrary library)
+    {
+        if (!key.TryGetProperty(side, out var given)) return null;
+        var parts = HandlePartsOf(kind);
+        if (parts > 0 && given.ValueKind == JsonValueKind.Array && given.GetArrayLength() == 1 + parts && given.EnumerateArray().All(static part => part.ValueKind == JsonValueKind.Number))
+        {
+            var value = Vector4.Zero;
+            for (var at = 0; at < parts; at++) value[at] = given[1 + at].GetSingle();
+            return new KeyHandle(given[0].GetSingle(), value);
+        }
+        Log.Warning($"{library.Source}: the \"{side}\" of a key of {track.Property} is passed over: " + (parts == 0 ? $"a {kind} has no way between two keys to bend" : $"it has to be a list of the seconds from the key and then {parts} number{(parts == 1 ? "" : "s")}"));
+        return null;
+    }
+
+    /// <summary>How many numbers a handle of a key of <paramref name="kind"/> has beside its time: one for a rotation, and none where there is no way between two values.</summary>
+    private static int HandlePartsOf(ValueKind kind) => kind switch
+    {
+        ValueKind.Number or ValueKind.Rotation => 1,
+        ValueKind.Vector2 or ValueKind.Vector3 or ValueKind.Vector4 or ValueKind.Color => PartsOf(kind),
+        _ => 0,
+    };
 
     /// <summary>The kind of value what the track moves holds; none where no component that is loaded has it.</summary>
     private static ValueKind KindOf(AnimationTrack track)
@@ -289,6 +315,9 @@ public static class AnimationFile
                 json.WritePropertyName("value");
                 WriteValue(json, key.Value);
                 if (key.Ease != Ease.Linear) json.WriteString("ease", Easing.NameOf(key.Ease));
+                var handles = track.HandlesOf(key);
+                WriteHandle(json, "in", handles.In, key.Value.Kind);
+                WriteHandle(json, "out", handles.Out, key.Value.Kind);
                 json.WriteEndObject();
             }
             json.WriteEndArray();
@@ -310,6 +339,15 @@ public static class AnimationFile
             json.WriteEndArray();
         }
         json.WriteEndObject();
+    }
+
+    private static void WriteHandle(Utf8JsonWriter json, string side, KeyHandle? handle, ValueKind kind)
+    {
+        if (handle is not { } given || HandlePartsOf(kind) is not (> 0 and var parts)) return;
+        json.WriteStartArray(side);
+        json.WriteNumberValue(given.Time);
+        for (var at = 0; at < parts; at++) json.WriteNumberValue(given.Value[at]);
+        json.WriteEndArray();
     }
 
     /// <summary>How many numbers a value of <paramref name="kind"/> is written as.</summary>

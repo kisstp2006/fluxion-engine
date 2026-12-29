@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Curves;
+
 namespace Fluxion.Animation.Clips;
 
 /// <summary>How a track's values change between its keys: smoothly, or each held until the next.</summary>
@@ -8,7 +10,12 @@ public enum TrackUpdate : byte { Continuous, Discrete }
 public enum BoneChannel : byte { Position, Rotation, Scale }
 
 /// <summary>A value at a time, and the curve the track takes to it from the key before.</summary>
-public record struct AnimationKey(float Time, TrackValue Value, Ease Ease = Ease.Linear);
+public record struct AnimationKey(float Time, TrackValue Value, Ease Ease = Ease.Linear)
+{
+    /// <summary>Which of its own track's handles are the key's, counted from one; nought for a key with none, as nearly all are, which are no larger for it. Given by
+    /// <see cref="AnimationTrack.SetHandles"/>, and right in that track and its copies alone.</summary>
+    public ushort Handles { get; internal init; }
+}
 
 /// <summary>
 /// What one track of a clip moves, and its keys in the order of their times. It moves a property of an entity, which
@@ -38,11 +45,13 @@ public sealed class AnimationTrack(string target, string property)
     /// <summary>In the order of their times.</summary>
     public List<AnimationKey> Keys { get; } = [];
 
+    private List<KeyHandles>? _handles;
+
     /// <summary>A track of no property: a bone's, a morph's, a person's bone's or an expression's.</summary>
     public bool MovesProperty => Bone.Length == 0 && Morph.Length == 0 && Humanoid.Length == 0 && Expression.Length == 0;
 
     /// <summary>What it says at <paramref name="time"/>: the first key's value before it, the last's after it, and
-    /// between two the way to the later one by its curve, or with <see cref="TrackUpdate.Discrete"/> the earlier one.
+    /// between two the way to the later one by its curve or their handles, or with <see cref="TrackUpdate.Discrete"/> the earlier one.
     /// None with no keys.</summary>
     public TrackValue Sample(float time)
     {
@@ -66,7 +75,65 @@ public sealed class AnimationTrack(string target, string property)
         if (Update == TrackUpdate.Discrete) return before.Value;
         var span = key.Time - before.Time;
         var amount = span > 0 ? (time - before.Time) / span : 1;
+        if ((before.Handles | key.Handles) != 0) return SampleByHandles(before, key, span, amount);
         return TrackValue.Lerp(before.Value, key.Value, Easing.Apply(key.Ease, amount));
+    }
+
+    /// <summary>What it says part <paramref name="amount"/> of the <paramref name="span"/> of seconds between two keys, of which one has handles. A flag or a name has no way
+    /// between two for them to bend.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private TrackValue SampleByHandles(in AnimationKey before, in AnimationKey key, float span, float amount)
+    {
+        var kind = key.Value.Kind;
+        var (leaving, coming) = (HandlesOf(before).Out, HandlesOf(key).In);
+        if ((leaving is null && coming is null) || !(span > 0) || before.Value.Kind != kind || kind is ValueKind.Flag or ValueKind.Name)
+            return TrackValue.Lerp(before.Value, key.Value, Easing.Apply(key.Ease, amount));
+        // What a rotation's handles bend is how much of the way it has turned.
+        var isTurn = kind == ValueKind.Rotation;
+        var (first, second) = isTurn ? (Vector4.Zero, Vector4.One) : (before.Value.Data, key.Value.Data);
+        var third = (second - first) * CubicCurve.StraightHandle;
+        var along = CubicCurve.Along(amount, leaving is { } leaves ? leaves.Time / span : CubicCurve.StraightHandle, coming is { } comes ? 1 + comes.Time / span : 1 - CubicCurve.StraightHandle);
+        var value = CubicCurve.Value(along, first, first + (leaving?.Value ?? third), second + (coming?.Value ?? -third), second);
+        return isTurn ? TrackValue.Lerp(before.Value, key.Value, value.X) : TrackValue.Raw(kind, value);
+    }
+
+    /// <summary>The handles of one of its keys; none for a key without.</summary>
+    public KeyHandles HandlesOf(in AnimationKey key) => _handles is { } handles && key.Handles > 0 && key.Handles <= handles.Count ? handles[key.Handles - 1] : default;
+
+    /// <summary>Gives the key at a place <paramref name="handles"/>, or takes those it has with none. Their times count only up to the key beside it.</summary>
+    public void SetHandles(int at, KeyHandles handles)
+    {
+        var key = Keys[at];
+        if (handles.IsNone)
+        {
+            Keys[at] = key with { Handles = 0 };
+            return;
+        }
+        _handles ??= [];
+        // A key that was put in twice has the handles of the other until either is given its own; one that came from another track has none here.
+        if (key.Handles == 0 || key.Handles > _handles.Count || IsShared(key.Handles, at)) Keys[at] = key with { Handles = FreePlace() };
+        _handles[Keys[at].Handles - 1] = handles;
+    }
+
+    private bool IsShared(ushort place, int but)
+    {
+        for (var at = 0; at < Keys.Count; at++)
+            if (at != but && Keys[at].Handles == place) return true;
+        return false;
+    }
+
+    /// <summary>A new place for handles; once there are as many as a key can tell apart, one that no key has any more.</summary>
+    private ushort FreePlace()
+    {
+        if (_handles!.Count < ushort.MaxValue)
+        {
+            _handles.Add(default);
+            return (ushort)_handles.Count;
+        }
+        var isUsed = new bool[_handles.Count + 1];
+        foreach (var key in Keys) isUsed[key.Handles] = true;
+        var free = Array.IndexOf(isUsed, false, 1);
+        return free > 0 ? (ushort)free : throw new InvalidOperationException($"no more than {ushort.MaxValue} keys of a track have handles");
     }
 
     /// <summary>The first key after <paramref name="time"/>, which is past the first: at <paramref name="hint"/> or the
@@ -87,11 +154,13 @@ public sealed class AnimationTrack(string target, string property)
 
     /// <summary>The keys a straight way between their neighbours gives to within <paramref name="tolerance"/> left
     /// out, and one key left of a track that never moves: what a track sampled a key a frame is thinned to, for
-    /// someone to edit. Keys between are left out only of a track that goes straight from key to key.</summary>
+    /// someone to edit. Keys between are left out only of a track that goes straight from key to key, and none of one with handles.</summary>
     public void Thin(float tolerance)
     {
         var keys = CollectionsMarshal.AsSpan(Keys);
         if (keys.Length < 2) return;
+        foreach (ref readonly var key in keys)
+            if (key.Handles != 0) return;
         var still = true;
         foreach (ref readonly var key in keys[1..])
             if (TrackValue.Apart(keys[0].Value, key.Value) > tolerance)
@@ -132,7 +201,7 @@ public sealed class AnimationTrack(string target, string property)
     }
 
     /// <summary>Puts <paramref name="key"/> in its place among the others, or in place of the one already at its time,
-    /// which keeps its time. Where it went.</summary>
+    /// which keeps its time, and its handles where the new one has none and is of the same kind. Where it went.</summary>
     public int SetKey(AnimationKey key)
     {
         for (var at = 0; at < Keys.Count; at++)
@@ -140,7 +209,7 @@ public sealed class AnimationTrack(string target, string property)
             var held = Keys[at];
             if (MathF.Abs(held.Time - key.Time) < SameTime)
             {
-                Keys[at] = key with { Time = held.Time };
+                Keys[at] = key with { Time = held.Time, Handles = key.Handles == 0 && key.Value.Kind == held.Value.Kind ? held.Handles : key.Handles };
                 return at;
             }
             if (held.Time > key.Time)
@@ -183,6 +252,7 @@ public sealed class AnimationTrack(string target, string property)
     {
         var copy = new AnimationTrack(Target, Property) { Bone = Bone, Morph = Morph, Humanoid = Humanoid, Expression = Expression, Update = Update };
         copy.Keys.AddRange(Keys);
+        if (_handles is { } handles) copy._handles = [.. handles];
         return copy;
     }
 }
