@@ -22,22 +22,44 @@ internal static class SoundText
         var isList = text[start] == '[';
         var items = new List<SceneItem>(UsualItems);
         var at = NextFrom(text, start + 1);
-        while (text[at] is not ((byte)'}' or (byte)']'))
-        {
-            var (itemStart, keyEnd) = (at, at);
-            string name;
-            if (isList) name = items.Count.ToString(CultureInfo.InvariantCulture);
-            else
-            {
-                keyEnd = EndOfText(text, at);
-                name = NameOf(text[at..keyEnd]);
-                at = NextFrom(text, keyEnd);
-            }
-            var end = EndOfValue(text, at);
-            items.Add(new(name, itemStart, keyEnd, at, end));
-            at = NextFrom(text, end);
-        }
+        while (Passed(text, ref at, isList) is { } item)
+            items.Add(item with { Name = isList ? items.Count.ToString(CultureInfo.InvariantCulture) : NameOf(text[item.Start..item.KeyEnd]) });
         return new(isList, start + 1, at, items);
+    }
+
+    /// <summary>The same as <see cref="SceneSyntax.TryFindItem"/> gives: one item without the others.</summary>
+    public static bool TryFindItem(ReadOnlySpan<byte> text, int start, string name, out SceneItem found)
+    {
+        found = default;
+        if (text[start] is not ((byte)'{' or (byte)'[')) return false;
+        var (isList, isFound) = (text[start] == '[', false);
+        var wanted = isList && int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number.ToString(CultureInfo.InvariantCulture) == name ? number : -1;
+        if (isList && wanted < 0) return false;
+        var at = NextFrom(text, start + 1);
+        for (var place = 0; Passed(text, ref at, isList) is { } item; place++)
+        {
+            if (isList ? place != wanted : NameOf(text[item.Start..item.KeyEnd]) != name) continue;
+            (found, isFound) = (item with { Name = name }, true);
+            // Of a key written twice the last one counts.
+            if (isList) return true;
+        }
+        return isFound;
+    }
+
+    /// <summary>Passes over one item, whose name is still to be read; null at the end of all.</summary>
+    private static SceneItem? Passed(ReadOnlySpan<byte> text, ref int at, bool isList)
+    {
+        if (text[at] is (byte)'}' or (byte)']') return null;
+        var (start, keyEnd) = (at, at);
+        if (!isList)
+        {
+            keyEnd = EndOfText(text, at);
+            at = NextFrom(text, keyEnd);
+        }
+        var valueStart = at;
+        var end = EndOfValue(text, at);
+        at = NextFrom(text, end);
+        return new("", start, keyEnd, valueStart, end);
     }
 
     /// <summary>Passes over spaces, commas, colons and comments.</summary>

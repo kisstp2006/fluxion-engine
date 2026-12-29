@@ -61,6 +61,7 @@ static class SoundTextTests
             }).ToArray();
             var fresh = JsonText.Read(text.Bytes.ToArray(), "test").WithLists(lists);
             text = text.WithLists(lists);
+            foreach (var path in paths) Expect.Equal(text.Json(path), fresh.Json(path), path);
             Expect.SameBytes(text.Bytes.ToArray(), fresh.Bytes.ToArray(), $"act {act}");
         }
     }
@@ -72,6 +73,8 @@ static class SoundTextTests
         Expect.True((read is null) == (passed is null), Encoding.UTF8.GetString(text));
         if (read is null) return;
         Expect.True((read.IsList, read.Open, read.Close) == (passed!.IsList, passed.Open, passed.Close) && read.All.SequenceEqual(passed.All), $"{Encoding.UTF8.GetString(text)} at {start}: {string.Join(' ', passed.All)} and not {string.Join(' ', read.All)}");
+        foreach (var name in read.All.Select(static item => item.Name).Concat(["", "-1", "01", "99", "none"]).Distinct())
+            Expect.Equal((SoundText.TryFindItem(text, start, name, out var one), one), (SceneSyntax.TryFindItem(text, start, name, out var other), other), $"{name} in {Encoding.UTF8.GetString(text)}");
         foreach (var item in read.All) Compare(text, item.ValueStart);
     }
 
