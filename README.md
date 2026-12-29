@@ -34,7 +34,7 @@ The engine is in development: Windows, .NET 10, and ready to be compiled ahead o
 | Folder | What is in it |
 | --- | --- |
 | `Code/Engine` | The engine's core, its 2D and 3D renderers, and animation |
-| `Code/EnginePlugins` | Its plugins: sound, debug drawing, the tool interface, import, navigation, 2D and 3D physics, ragdolls, CSG shapes, scripting, the game's interface, subtitles, and XR with the player's hands and body |
+| `Code/EnginePlugins` | Its plugins: sound, debug drawing, the tool interface, import, timelines, navigation, 2D and 3D physics, ragdolls, CSG shapes, scripting, the game's interface, subtitles, and XR with the player's hands and body |
 | `Code/Samples` | Two large scenes to look round; the samples are [templates](#-samples) |
 | `Code/Tools` | The `fluxion` command line, the project wizard, the source generators, the test runner and the benches; tools for the renderer's tables, icons and pictures; and the libraries an editor stands on, listed [below](#-libraries-for-tools) |
 | `UnitTests`, `Data/Base` | Its tests, and its shaders |
@@ -48,7 +48,7 @@ The engine is in development: Windows, .NET 10, and ready to be compiled ahead o
 - **2D:** sprites in one instanced draw per texture, text, sprite animation, tile maps, and cameras that fit the field to the window.
 - **3D** on Direct3D 11, Direct3D 12 and Vulkan, through the fluxion-rhi library: meshlets culled on the GPU, shadows, a sky with clouds, volumetric fog, flat mirrors, probe GI, cluster LOD, decals, MToon and toon materials, and AgX tone mapping.
 - **XR:** OpenXR headsets through the fluxion-xr library, with a seated rig, both hands, and the left eye mirrored in the window. With no headset the game stays on the monitor and the log says why. Two plugins add walking, teleporting, picking up and throwing, and the player's own VRM avatar as their body.
-- **The rest, as plugins:** 2D and 3D physics, characters that go limp, shapes joined and cut out of each other (CSG), navigation, sound, glTF, VRM and FBX import through fluxion-import, animation with VRM's expressions and spring bones, C# scripts reloaded as they are saved, the game's interface, subtitles of the sounds that are heard, and a developer console.
+- **The rest, as plugins:** 2D and 3D physics, characters that go limp, shapes joined and cut out of each other (CSG), navigation, sound, glTF, VRM and FBX import through fluxion-import, animation with VRM's expressions and spring bones, timelines that move whatever a scene holds and play its clips, sprites and sounds, C# scripts reloaded as they are saved, the game's interface, subtitles of the sounds that are heard, and a developer console.
 
 ### 📦 Build
 
