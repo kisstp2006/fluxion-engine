@@ -21,6 +21,7 @@ namespace Fluxion.Animation.Tweens;
 /// </code>
 /// </summary>
 [Component(Name = "Tween", SnakeCaseFields = true)]
+[GraphNode("Tween", "Animation", Icon = "forward", Words = "slide change over time")]
 public struct Tween
 {
     /// <summary>Faster above one, slower below.</summary>
@@ -39,6 +40,7 @@ public struct Tween
     public Tween() { }
 
     /// <summary>Every step of a tween played, every loop of them: it is done.</summary>
+    [GraphNode("The tween is over", "Animation", Icon = "forward", Words = "finished ended")]
     [Message] public readonly record struct Finished;
 }
 
@@ -74,6 +76,10 @@ internal sealed class TweenPlan
     public readonly List<TweenStep> Steps = [];
     public bool Parallel;
     public Ease Ease;
+    /// <summary>Ended with the tween, whether it was done or went before; null while nobody waits for it.</summary>
+    public TaskCompletionSource? Over;
+    /// <summary>What it takes somewhere, for one begun by <see cref="TweenWorld.Take"/>.</summary>
+    public (EntityId Thing, string Path)? Takes;
 }
 
 /// <summary>Every tween's plan, and the pass that moves them: see <see cref="Tween"/>.</summary>
@@ -82,6 +88,8 @@ public sealed class TweenWorld : WorldModule
     private readonly Dictionary<EntityId, TweenPlan> _plans = [];
     private readonly List<EntityId> _ended = [];
     private readonly List<EntityId> _gone = [];
+    /// <summary>The tween that takes a thing's property somewhere, for those begun by <see cref="Take"/>.</summary>
+    private readonly Dictionary<(EntityId Thing, string Path), EntityId> _taking = [];
 
     protected override void Initialize() { }
 
@@ -144,6 +152,35 @@ public sealed class TweenWorld : WorldModule
     /// <summary>The step added last waits <paramref name="seconds"/> before it starts.</summary>
     public void SetDelay(EntityId tween, float seconds) => LastStep(tween).Delay = MathF.Max(seconds, 0);
 
+    /// <summary>Done when every step of the tween is played, or when it goes before that.
+    /// <code>await world.Module&lt;TweenWorld>().Over(tween.Entity.Id);</code></summary>
+    public Task Over(EntityId tween) => (PlanOf(tween).Over ??= new TaskCompletionSource()).Task;
+
+    /// <summary>Takes the property <paramref name="path"/> of <paramref name="thing"/> to <paramref name="to"/> over
+    /// <paramref name="seconds"/>, from where it is, in place of what took it elsewhere until now; done when it is there, or is taken
+    /// elsewhere itself.</summary>
+    internal Task Take(EntityId thing, string path, TrackValue to, float seconds, Ease ease)
+    {
+        if (_taking.TryGetValue((thing, path), out var before)) End(before);
+        var tween = Make(thing).Entity.Id;
+        _taking[(thing, path)] = tween;
+        PlanOf(tween).Takes = (thing, path);
+        SetEase(tween, ease);
+        AddProperty(tween, thing, path, to, seconds);
+        return Over(tween);
+    }
+
+    /// <summary>A tween that is over goes, and whoever waits for it goes on.</summary>
+    private void End(EntityId tween)
+    {
+        if (_plans.Remove(tween, out var plan))
+        {
+            if (plan.Takes is { } taken) _taking.Remove(taken);
+            plan.Over?.TrySetResult();
+        }
+        World.Tree.Destroy(tween);
+    }
+
     private TweenStep LastStep(EntityId tween)
     {
         var plan = PlanOf(tween);
@@ -195,12 +232,12 @@ public sealed class TweenWorld : WorldModule
                 }
             }
         }
-        foreach (var tween in _ended) World.Messages.Send(tween, new Tween.Finished());
-        foreach (var tween in _gone)
+        foreach (var tween in _ended)
         {
-            _plans.Remove(tween);
-            World.Tree.Destroy(tween);
+            World.Messages.Send(tween, new Tween.Finished());
+            if (_plans.TryGetValue(tween, out var done)) done.Over?.TrySetResult();
         }
+        foreach (var tween in _gone) End(tween);
         ForgetDead();
     }
 
@@ -209,7 +246,7 @@ public sealed class TweenWorld : WorldModule
         _gone.Clear();
         foreach (var tween in _plans.Keys)
             if (!World.Entities.IsAlive(tween)) _gone.Add(tween);
-        foreach (var tween in _gone) _plans.Remove(tween);
+        foreach (var tween in _gone) End(tween);
     }
 
     /// <summary>Every step as it is <paramref name="elapsed"/> seconds into the plan; how long the plan takes.</summary>

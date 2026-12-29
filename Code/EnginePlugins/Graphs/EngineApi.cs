@@ -50,7 +50,9 @@ public sealed unsafe partial class EngineApi : IDisposable
         _api = api;
         _added = Register;
         ScriptApiParts.Added += _added;
+        foreach (var list in GraphLists.All) DefineList(list);
         foreach (var part in ScriptApiParts.All) Register(part);
+        Register(GraphLists.Described());
         TakeScripts();
     }
 
@@ -362,6 +364,12 @@ public sealed unsafe partial class EngineApi : IDisposable
             _api.Types.DefineEnum(type.Name, TypeNamed(type.Underlying), [.. type.Members.Select(member => new EnumMember(member.Name, member.Value))], type.IsFlags);
         else
             _api.Types.DefineRecord(type.Name, type.Size, type.Alignment, [.. type.Fields.Select(field => new RecordField(field.Name, TypeNamed(field.Type), field.Offset))]);
+    }
+
+    /// <summary>A sort of list is a whole number that names one of the world's.</summary>
+    private void DefineList(GraphLists list)
+    {
+        if (_api.Types.Find(list.Name).IsNull) _api.Types.DefineScalar(list.Name, ReflectKind.Int, 8 * sizeof(ulong), isSigned: false);
     }
 
     /// <summary>What a class held by a handle alone points at: nothing a script reads.</summary>

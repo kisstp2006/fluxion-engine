@@ -17,6 +17,7 @@ public enum AreaShape3D : byte { Rectangle, Disc, Tube }
 /// <summary>Light from far away along the entity's -z, as the sun's: <see cref="Illuminance"/> lux on a surface facing
 /// it, from a disc <see cref="AngularSize"/> radians across.</summary>
 [Component(Name = "DirectionalLight3D", SnakeCaseFields = true)]
+[GraphNode("Sun", "Drawing", Icon = "sun", Words = "light directional day")]
 public struct DirectionalLight3D
 {
     /// <summary>The sun's on a clear noon, in lux.</summary>
@@ -48,6 +49,7 @@ public struct DirectionalLight3D
 /// <see cref="Range"/>: <see cref="Intensity"/> in <see cref="Unit"/>. An IES profile shapes it, and a cookie tints it
 /// round the light as a sphere's map.</summary>
 [Component(Name = "PointLight3D", SnakeCaseFields = true)]
+[GraphNode("Point light", "Drawing", Icon = "lightbulb", Words = "lamp bulb glow")]
 public struct PointLight3D
 {
     [Handle(HandleShape.Color), Kelvin] public Color Color = Color.White;
@@ -80,6 +82,7 @@ public struct PointLight3D
 /// softening toward it over <see cref="Blend"/> of the cone, as Blender's spot does. Lumens are what a point light
 /// would give out, as in Blender; a cookie is drawn across the cone.</summary>
 [Component(Name = "SpotLight3D", SnakeCaseFields = true)]
+[GraphNode("Spot light", "Drawing", Icon = "lightning", Words = "lamp torch cone")]
 public struct SpotLight3D
 {
     [Handle(HandleShape.Color), Kelvin] public Color Color = Color.White;

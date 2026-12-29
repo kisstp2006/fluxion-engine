@@ -19,6 +19,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     private GameWorld? _world;
     private readonly List<SceneLoading> _loading = [];
     private readonly List<string> _loadedScenes = [];
+    private string? _nextScene;
 
     /// <summary>The scenes read into the state's world so far, each once, as they were asked for.</summary>
     public IReadOnlyList<string> LoadedScenes => _loadedScenes;
@@ -87,8 +88,8 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
 
     /// <summary>Reads a scene into the state's world as <see cref="LoadScene"/> does, for scripts of other languages,
     /// which hold no list: its first root, or none for a scene with no entity.</summary>
-    [ScriptApi]
-    public Entity LoadSceneRoot(string path, Entity parent = default)
+    [ScriptApi, GraphNode("Add a scene", "Scenes", Icon = "film", Words = "load open level part file")]
+    public Entity LoadSceneRoot([AssetFilter(".scene", ".json")] string path, [GraphNode("Under")] Entity parent = default)
     {
         var roots = LoadScene(path, parent);
         return roots.Count == 0 ? default : roots[0];
@@ -100,15 +101,33 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     /// var enemy = state.Spawn("res://enemies/slime.json");
     /// enemy.Get&lt;Transform2D&gt;().Value.Position = door;
     /// </code></summary>
-    [ScriptApi]
-    public Entity Spawn(string path, Entity parent = default) =>
+    [ScriptApi, GraphNode("Make a thing", "Scenes", Icon = "boxAdd", Words = "spawn create instance prefab scene model new", IsCommon = true)]
+    public Entity Spawn([GraphNode("Of"), AssetFilter(".scene", ".json", ".glb", ".gltf", ".vrm")] string path, [GraphNode("Under")] Entity parent = default) =>
         Scene.Spawn(World, path, Scenes.SceneLoading.OptionsOf(Application.Files, Application.Resources, parent.IsNone ? default : parent.Id, Application.SceneReadiers));
 
-    /// <summary>Writes the state's world, or a branch of it, as a scene.</summary>
-
-    [ScriptApi]
-    public void SaveScene(string path, Entity root = default) =>
+    /// <summary>Writes the state's world, or a branch of it, as a scene: where a game may write, as <c>user://garden.scene</c>.</summary>
+    [ScriptApi, GraphNode("Save the things to a file", "Scenes", Icon = "floppy", Words = "write scene keep level")]
+    public void SaveScene([GraphNode("File")] string path, [GraphNode("Thing and what is under it")] Entity root = default) =>
         Scene.Save(World, Application.Files, path, new SceneSaveOptions { Resources = Application.Resources, Root = root.IsNone ? default : root.Id });
+
+    /// <summary>Goes to another scene before the next frame: everything goes but what no scene keeps (<see cref="Entity.IsSaved"/>), as a
+    /// thing that plays the music, and the scene is read. The last one asked for in a frame counts; the one that is open begins anew.</summary>
+    [ScriptApi, GraphNode("Go to a scene", "Scenes", Icon = "film", Words = "change load open level restart next again", IsCommon = true)]
+    public void ChangeScene([AssetFilter(".scene", ".json"), GraphNode("Scene")] string path) => _nextScene = path;
+
+    /// <summary>Ends the game after this frame.</summary>
+    [ScriptApi, GraphNode("End the game", "Scenes", Icon = "exitRight", Words = "quit exit close stop leave")]
+    public void Quit() => Application.RequestQuit();
+
+    private void OpenNextScene()
+    {
+        if (_nextScene is not { } path) return;
+        _nextScene = null;
+        foreach (var root in World.Roots)
+            if (root.IsSaved) root.Despawn();
+        _loadedScenes.Clear();
+        LoadScene(path);
+    }
 
     /// <summary>The last of the state, before its world goes.</summary>
     protected virtual void OnDeactivated() { }
@@ -166,6 +185,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         try
         {
             if (_loading.Count > 0) GoOnLoading();
+            OpenNextScene();
             BeforeWorldUpdate();
             World.Step();
             AfterWorldUpdate();

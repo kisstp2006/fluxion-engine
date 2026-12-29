@@ -2,6 +2,7 @@
 using System.Numerics;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Core.Scenes;
@@ -61,10 +62,10 @@ public struct SceneLayer
 }
 
 /// <summary>Sent to a layer's entity when all of the layer is there, and the links into it are filled.</summary>
-[Message]
+[Message, GraphNode("A layer of the scene comes", "Scenes", Icon = "film", Words = "loaded layer")]
 public readonly record struct LayerCame;
 
 /// <summary>Sent to a layer's entity a frame before the layer goes: what the game wants kept of it goes into
 /// <see cref="LoadedLayer.Kept"/>, and is there when it comes again.</summary>
-[Message]
+[Message, GraphNode("A layer of the scene goes", "Scenes", Icon = "film", Words = "unloaded layer")]
 public readonly record struct LayerGoing;

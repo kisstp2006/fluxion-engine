@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
 using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Physics3D;
@@ -197,6 +199,14 @@ public sealed partial class PhysicsWorld3D
             found[count++] = pair.Object;
         }
         return count;
+    }
+
+    /// <summary>All the bodies in <paramref name="area"/>, added to a list.</summary>
+    internal void AddOverlapping(EntityId area, ScriptList<Entity> into)
+    {
+        if (!Watching(area)) return;
+        foreach (var (pair, inside) in _inside)
+            if (pair.Area == area && !inside.IsArea) into.Add(World.EntityOf(pair.Object));
     }
 
     /// <summary>Whether anything is in <paramref name="area"/>: a body, or with <paramref name="areas"/> an area.</summary>

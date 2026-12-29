@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Scripting;
@@ -21,7 +22,7 @@ namespace Fluxion.Core.World;
 /// var hand = player.FindPath("Arm/Hand");
 /// </code></summary>
 [DebuggerDisplay("{ToString(),nq}")]
-[ScriptApi]
+[ScriptApi, GraphNode("", "Things", Icon = "cube")]
 public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
 {
     private readonly GameWorld? _world;
@@ -70,13 +71,16 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     public bool IsNone => _world is null;
 
     /// <summary>Whether it is alive: not despawned.</summary>
+    [GraphNode("Is still there", Icon = "eye", Words = "alive exists gone despawned")]
     public bool IsAlive => _world is not null && _world.Entities.IsAlive(Id);
 
     /// <summary>Whether it does anything: alive, switched on itself, and everything it hangs from too.</summary>
+    [GraphNode("Is switched on, with all above it", Icon = "toggle", Words = "active enabled")]
     public bool IsActive => _world is not null && _world.Entities.IsActive(Id);
 
     /// <summary>Whether it is switched on itself, whatever is above it. Off, it and what hangs from it are passed over
     /// by every query, while all of it stays as it was.</summary>
+    [GraphNode("Is switched on", Icon = "toggle", Words = "enable disable active hide show turn off", IsCommon = true)]
     public bool Enabled
     {
         get => _world is not null && Tree.IsEnabled(Id);
@@ -91,6 +95,7 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     /// var spark = world.Spawn(new Transform2D());
     /// spark.IsSaved = false;
     /// </code></summary>
+    [GraphNode("Is kept in saved scenes", Icon = "floppy", Words = "save stay")]
     public bool IsSaved
     {
         get => _world is not null && Tree.IsSaved(Id);
@@ -132,10 +137,12 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     // ---- The tree ---------------------------------------------------------------------------------
 
     /// <summary>What it hangs from; none for a root.</summary>
+    [GraphNode("Thing it hangs from", Icon = "hierarchy", Words = "parent above owner")]
     public Entity Parent => _world is null ? default : new(_world, Tree.ParentOf(Id));
 
     /// <summary>Hangs it from <paramref name="parent"/>, of the same world, or from nothing for a root: last among its
     /// new siblings, renamed "Rock 2" when one of them is called what it is, and on or off with its new ancestors.</summary>
+    [GraphNode("Hang under a thing", Icon = "hierarchy", Words = "set parent attach pick up hold carry", IsCommon = true)]
     public void SetParent(Entity parent)
     {
         if (!parent.IsNone && parent._world != _world) throw new ArgumentException("a parent of another world", nameof(parent));
@@ -146,6 +153,7 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     public EntityChildren Children => Tree.ChildrenOf(Id);
 
     /// <summary>Where it is among its parent's children, from nought; set, the ones from there on move along one.</summary>
+    [GraphNode("Its number among its neighbours", Icon = "sort", Words = "sibling index order")]
     public int SiblingIndex
     {
         get => _world is null ? -1 : Tree.SiblingIndexOf(Id);
@@ -153,17 +161,21 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     }
 
     /// <summary>Whether it hangs from <paramref name="ancestor"/>, however far down.</summary>
+    [Pure, GraphNode("Is under a thing", Icon = "hierarchy", Words = "descendant child of below")]
     public bool IsDescendantOf(Entity ancestor) => _world is not null && ancestor._world == _world && Tree.IsDescendantOf(Id, ancestor.Id);
 
     /// <summary>Where a path of names leads from it: "Arm/Hand", "../Door", "/Level/Exit" from the roots. None where a
     /// step finds nothing.</summary>
+    [Pure, GraphNode("Find under it by a path", Icon = "search", Words = "find child path")]
     public Entity FindPath(ReadOnlySpan<char> path) => new(World, Tree.FindPath(Id, path));
 
     /// <summary>The first entity called <paramref name="name"/> that hangs from it, however far down.</summary>
+    [Pure, GraphNode("Find under it by name", Icon = "search", Words = "find child part", IsCommon = true)]
     public Entity FindByName(string name) => new(World, Tree.FindIn(Id, name));
 
     /// <summary>What it is called, unique among its siblings, or null. Set to a name a sibling has, it is given the
     /// first free one after it: "Rock 2".</summary>
+    [GraphNode("Name of the thing", Icon = "tag", Words = "called")]
     public string? Name
     {
         get => _world?.Tree.NameOf(Id);
@@ -171,6 +183,7 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     }
 
     /// <summary>Calls it <paramref name="name"/> unless a sibling is called that.</summary>
+    [GraphNode("Give it a name if it is free", Icon = "tag", Words = "rename called")]
     public bool TryRename(string? name) => Tree.TryRename(Id, name);
 
     /// <summary>What it is known by from one save and load to the next; nil until a scene or the game gives it one.</summary>
@@ -187,6 +200,7 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     public EntityGroupList Groups => new(this);
 
     /// <summary>Despawns it and everything that hangs from it, now. No entity, or one gone already: nothing.</summary>
+    [GraphNode("Take a thing away", Icon = "trash", Words = "despawn destroy remove delete kill die disappear", IsCommon = true)]
     public void Despawn() => _world?.Tree.Destroy(Id);
 
     // ---- Messages ---------------------------------------------------------------------------------
@@ -253,6 +267,9 @@ public readonly struct EntityGroups
 
     /// <summary>The group called <paramref name="name"/>; one never named is empty.</summary>
     public EntityGroup this[string name] => new(_world, name);
+
+    /// <summary>The same for a name that is no string, as a graph gives it: nothing is made for a group that something was ever in.</summary>
+    public EntityGroup this[ReadOnlySpan<char> name] => new(_world, _world.Tree.GroupNamed(name) ?? name.ToString());
 
     /// <summary>Every group named so far, empty ones too.</summary>
     public IEnumerable<string> Names => _world.Tree.GroupNames;

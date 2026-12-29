@@ -8,6 +8,7 @@ using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Graph;
+using Fluxion.Reflect;
 using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
@@ -104,6 +105,8 @@ public sealed partial class Graphs : IDisposable
 
     /// <summary>What a variable is of that holds an entity or another object of the engine's.</summary>
     internal string HandleType { get; }
+
+    internal ReflectType TypeNamed(string name) => _scripting.Api.Types.Find(name);
 
     // The hooks a graph's script calls, by their ids in the core.
     internal uint Start { get; }
@@ -387,6 +390,9 @@ public sealed class GraphVariable(string name, string type, int offset, byte[] i
     /// and compared with its initial value by <see cref="GraphInstance.AtInitial"/>.</summary>
     public bool HoldsText { get; } = holdsText;
 
+    /// <summary>What it lists, where it is a list: what it holds is then the list's handle.</summary>
+    internal GraphLists? List { get; } = GraphLists.Named(type);
+
     public override string ToString() => $"{Name}: {Type}";
 }
 
@@ -406,7 +412,12 @@ public sealed class GraphWorld(Graphs graphs) : WorldModule
 
     /// <summary>The next frame begins: what begins to wait in it is passed over by its waits, and comes back in the one after at the
     /// earliest, as a C# script's does.</summary>
-    protected override void OnFrameEnd() => Clock.BeginFrame();
+    protected override void OnFrameEnd()
+    {
+        Clock.BeginFrame();
+        // No call goes on, so no loop does either: what is left was cut off, with its thing or by a reload.
+        if (Graphs.Runtime.Waiting == 0) World.Lists.EndLoops();
+    }
 
     public override void Dispose()
     {
