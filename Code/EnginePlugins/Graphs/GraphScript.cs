@@ -38,6 +38,18 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     private Dictionary<string, EntityId>? _givenEntities;
     /// <summary>Whether an editor is told what it does.</summary>
     internal bool IsFollowed;
+    /// <summary>What sees it, for whatever reason.</summary>
+    internal SeenOfGraph? SeenBy
+    {
+        get;
+        set
+        {
+            // The machine takes who is seen anew to be in another call.
+            if (field == value) return;
+            field = value;
+            _instance!.See(value?.Seen);
+        }
+    }
     private Hearing[] _hearing = [];
 
     /// <summary>One whose graph a scene gives, by <see cref="Asset"/>.</summary>

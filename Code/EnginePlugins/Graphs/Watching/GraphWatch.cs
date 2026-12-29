@@ -54,6 +54,8 @@ internal sealed class GraphWatch : IDisposable
     private (int World, ulong Id)? _thing;
     private Stop[] _stops = [];
     private Step? _step;
+    /// <summary>The thing in whose call the game stands still.</summary>
+    private GraphScript? _standing;
     private Go? _go;
     private bool _areThingsOthers, _isHeard;
     private long _due;
@@ -64,9 +66,19 @@ internal sealed class GraphWatch : IDisposable
         public Graph Graph { get; } = graph;
         public string Name { get; } = graph.Asset == AssetId.None ? graph.Path : graph.Asset.ToString();
         public HashSet<GraphScript> Things { get; } = [];
-        public SeenOfGraph? Seen;
+        /// <summary>What was seen of the thing that is followed, or of all where any is; and of the others, which are only looked at so that one may stand still.</summary>
+        public SeenOfGraph? Seen, SeenOfOthers;
         /// <summary>Function and node of each stop, as one number.</summary>
         public ulong[] Stops = [];
+
+        /// <summary>What was seen says nothing any more, and nothing sees its things.</summary>
+        public void Forget()
+        {
+            foreach (var script in Things) script.SeenBy = null;
+            Seen?.Dispose();
+            SeenOfOthers?.Dispose();
+            Seen = SeenOfOthers = null;
+        }
     }
 
     public GraphWatch(Graphs graphs, GameApplication application)
@@ -82,6 +94,7 @@ internal sealed class GraphWatch : IDisposable
         Live.Off(Channel);
         _application.StandingStill -= Tell;
         _graphs.Runtime.Marked -= Hear;
+        _followed.ForEach(static of => of.Forget());
     }
 
     /// <summary>How values of a type are written, found once for each.</summary>
@@ -115,6 +128,8 @@ internal sealed class GraphWatch : IDisposable
     {
         var of = Of(script.Graph!);
         of.Things.Remove(script);
+        if (script.IsFollowed) of.Seen?.Leave(script);
+        script.SeenBy = null;
         _areThingsOthers |= Names(of, _watched);
         if (_step?.On == script) SetStep(null);
     }
@@ -123,37 +138,54 @@ internal sealed class GraphWatch : IDisposable
     public void Changed(Graph graph)
     {
         if (graph.Followed is not { } of) return;
-        of.Seen = null;
+        of.Forget();
         FindStops(of);
         Follow(of);
     }
 
-    /// <summary>Its marks are told only where somebody asks for them.</summary>
+    /// <summary>It is seen only where somebody asks for it.</summary>
     private void Follow(Followed of, GraphScript script)
     {
         script.IsFollowed = Names(of, _watched) && (_thing is not { } thing || script.Entity.Id.Value == thing.Id && script.World.Number == thing.World);
-        script.Instance!.Watched = script.IsFollowed || of.Stops.Length > 0 || _step is { How: Go.Into } || _step?.On == script;
+        var mayStop = of.Stops.Length > 0 || _step is { How: Go.Into } || _step?.On == script || _standing == script;
+        if (!of.Graph.HasCode || !script.IsFollowed && !mayStop)
+        {
+            script.SeenBy = null;
+            return;
+        }
+        ref var seen = ref script.IsFollowed ? ref of.Seen : ref of.SeenOfOthers;
+        if (seen is null)
+        {
+            seen = new SeenOfGraph(this, of);
+            SetStops(of, seen);
+        }
+        script.SeenBy = seen;
     }
 
     private void Follow(Followed of)
     {
         foreach (var script in of.Things) Follow(of, script);
+        if (of.Seen is { } its) SetStops(of, its);
+        if (of.SeenOfOthers is { } others) SetStops(of, others);
     }
+
+    /// <summary>Where a call may have to stand still, the machine tells it. On the way from a node to the next one that is each of them, of whatever else is seen along with
+    /// that call.</summary>
+    private void SetStops(Followed of, SeenOfGraph seen) =>
+        seen.StopAt(of.Stops, everywhere: _step is { How: Go.Into } || _step is { } step && step.On.Graph!.Followed == of && step.On.SeenBy == seen);
 
     private static bool Names(Followed of, string? graph) => graph is not null && (of.Name == graph || of.Graph.Path == graph);
 
-    /// <summary>A mark of a thing that is watched, in the middle of its call.</summary>
+    /// <summary>A mark of a thing that is seen, in the middle of its call: one at which it may have to stand still, or with something that is to be written at once.</summary>
     private void Hear(GraphMark mark)
     {
-        if (mark.Instance?.Owner is not GraphScript { Graph.Followed: { } of } script) return;
-        var seen = of.Seen ??= new SeenOfGraph(this, of);
-        if (script.IsFollowed) seen.Count(mark, script);
-        if (_stops.Length == 0 && _step is null) return;
-        seen.CountOfCall(mark, script);
-        if (mark.Kind == MarkKind.Ran && (of.Stops.AsSpan().Contains(Key(mark.Function, mark.Number)) || _step is { } step && IsReached(step, mark, script))) Hold(of, mark, script);
+        if (mark.Instance?.Owner is not GraphScript { Graph.Followed: { } of, SeenBy: { } seen } script) return;
+        seen.WriteAtOnce(mark, script.World);
+        if (mark.Kind == MarkKind.Ran && (of.Stops.AsSpan().Contains(Key(mark.Function, mark.Number)) || _step is { } step && IsReached(step, mark, script))) Hold(of, seen, mark, script);
     }
 
-    private static ulong Key(uint function, uint node) => (ulong)function << 32 | node;
+    /// <summary>A node of a function as one number.</summary>
+    public static ulong Key(uint function, uint node) => (ulong)function << 32 | node;
 
     private void FindStops(Followed of)
     {
@@ -188,22 +220,25 @@ internal sealed class GraphWatch : IDisposable
         _followed.ForEach(Follow);
     }
 
-    private void Hold(Followed of, in GraphMark mark, GraphScript script)
+    private void Hold(Followed of, SeenOfGraph seen, in GraphMark mark, GraphScript script)
     {
         // Nobody could let it go on, or it is on its way out.
         if (_application.StandsMidFrame || _application.QuitRequested || !Live.IsWatched) return;
         TellRan();
         var (function, node, frame, calls) = (mark.Function, mark.Number, mark.Frame, mark.Calls());
-        Live.Send(Channel, json => WriteHeld(json, of, script, function, node, calls));
+        Live.Send(Channel, json => WriteHeld(json, of, seen, script, function, node, calls));
         _go = null;
+        _standing = script;
         _application.StandStill(() => _go is not null || !Live.IsWatched);
         SetStep(_go is { } go and not Go.On ? new Step(go, script, frame, calls, _application.FrameCount) : null);
+        _standing = null;
+        Follow(of, script);
         Live.Send(Channel, static json => json.WriteBoolean("goes", true));
     }
 
-    private unsafe void WriteHeld(Utf8JsonWriter json, Followed of, GraphScript script, uint function, uint node, GraphPlace[] calls)
+    private unsafe void WriteHeld(Utf8JsonWriter json, Followed of, SeenOfGraph seen, GraphScript script, uint function, uint node, GraphPlace[] calls)
     {
-        var functions = of.Seen!.Functions;
+        var functions = seen.Functions;
         json.WriteStartObject("held");
         WriteThing(json, of, script);
         json.WriteString("function", functions[function].Name);
@@ -228,7 +263,7 @@ internal sealed class GraphWatch : IDisposable
         }
         json.WriteEndObject();
         json.WriteStartArray("values");
-        of.Seen.WriteValuesOfCall((int)function, json);
+        seen.WriteValuesOfCall((int)function, script.World, json);
         json.WriteEndArray();
         json.WriteEndObject();
     }
@@ -276,8 +311,12 @@ internal sealed class GraphWatch : IDisposable
             if (!_isHeard) return;
             // The editor is gone, and what it asked for with it.
             (_isHeard, _watched, _thing, _stops, _step) = (false, null, null, [], null);
-            _followed.ForEach(FindStops);
-            _followed.ForEach(Follow);
+            foreach (var of in _followed)
+            {
+                of.Forget();
+                FindStops(of);
+                Follow(of);
+            }
             return;
         }
         _isHeard = true;
@@ -300,9 +339,7 @@ internal sealed class GraphWatch : IDisposable
             if (of.Seen is not { } seen || !Names(of, _watched)) continue;
             foreach (var function in seen.Functions)
             {
-                if (!function.HasRun) continue;
-                function.HasRun = false;
-                Live.Send(Channel, function.Write);
+                if (seen.HasRun(function)) Live.Send(Channel, function.Write);
             }
         }
     }

@@ -55,11 +55,14 @@ internal abstract unsafe class ValueText
     public const int Longest = 64;
 
     /// <param name="Size">How many bytes a value has.</param>
-    /// <param name="PointsAtIt">Whether it only says where the value is, as of a text or a list, which is gone or another once the call goes on.</param>
-    private ValueText(ReflectType type, bool pointsAtIt = false) => (Size, PointsAtIt) = (type.IsNull ? 0 : type.Size, pointsAtIt);
+    /// <param name="HoldsText">Whether it is or has a text, which lies elsewhere.</param>
+    /// <param name="IsGoneAfterwards">Whether a copy of it says nothing once the call goes on, as of a list, which may be empty or another's by then.</param>
+    private ValueText(ReflectType type, bool holdsText = false, bool isGoneAfterwards = false) =>
+        (Size, HoldsText, IsGoneAfterwards) = (type.IsNull ? 0 : type.Size, holdsText, isGoneAfterwards);
 
     public int Size { get; }
-    public bool PointsAtIt { get; }
+    public bool HoldsText { get; }
+    public bool IsGoneAfterwards { get; }
 
     /// <param name="world">Where the things are that it may name.</param>
     public abstract void Write(ref ShortLine line, byte* value, GameWorld? world);
@@ -81,7 +84,7 @@ internal abstract unsafe class ValueText
             _ => new Unknown(type),
         };
 
-    private sealed class Unknown(ReflectType type) : ValueText(type)
+    private sealed class Unknown(ReflectType type) : ValueText(type, isGoneAfterwards: !type.IsNull && type.Kind is ReflectKind.List or ReflectKind.Map)
     {
         private readonly string _name = type.IsNull ? "" : type.Name;
         public override void Write(ref ShortLine line, byte* value, GameWorld? world) => line.Add(_name);
@@ -141,7 +144,7 @@ internal abstract unsafe class ValueText
         }
     }
 
-    private sealed class Text(ReflectType type) : ValueText(type, pointsAtIt: true)
+    private sealed class Text(ReflectType type) : ValueText(type, holdsText: true)
     {
         public override void Write(ref ShortLine line, byte* value, GameWorld? world) => line.Add(((ReflectStr*)value)->Utf8);
     }
@@ -194,7 +197,7 @@ internal abstract unsafe class ValueText
     }
 
     /// <summary>How many there are, and the first of them: <c>3: Lamp #12, Lamp #14, Door #9</c>.</summary>
-    private sealed class List(ReflectType type, GraphLists list, ValueText item) : ValueText(type, pointsAtIt: true)
+    private sealed class List(ReflectType type, GraphLists list, ValueText item) : ValueText(type, isGoneAfterwards: true)
     {
         public override void Write(ref ShortLine line, byte* value, GameWorld? world)
         {
@@ -211,7 +214,8 @@ internal abstract unsafe class ValueText
         public Record(ReflectType type, EngineApi api) : this(type, [.. Enumerable.Range(0, type.FieldCount).Select(type.Field).Where(field => !field.IsProperty)
             .Select(field => (field.Name, field.Offset, Of(field.Type, api)))]) { }
 
-        private Record(ReflectType type, (string, int, ValueText Text)[] fields) : base(type, Array.Exists(fields, field => field.Text.PointsAtIt)) =>
+        private Record(ReflectType type, (string, int, ValueText Text)[] fields) : 
+            base(type, Array.Exists(fields, field => field.Text.HoldsText), Array.Exists(fields, field => field.Text.IsGoneAfterwards)) =>
             (_fields, _isPlain) = (fields, Array.TrueForAll(fields, field => field.Text is Fraction or Whole));
 
         public override void Write(ref ShortLine line, byte* value, GameWorld? world)
