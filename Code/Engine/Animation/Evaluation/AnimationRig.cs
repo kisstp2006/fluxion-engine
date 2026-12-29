@@ -4,6 +4,7 @@ using Fluxion.Animation.Clips;
 using Fluxion.Animation.Humanoid;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -163,6 +164,22 @@ public sealed class AnimationRig
         var bound = BindTrack(track, target, mirrored, out problem);
         FitPoses();
         return bound;
+    }
+
+    /// <summary>Whether a track of the clip that <paramref name="binding"/> says is still would do otherwise bound now: then the clip is worth binding again. The binding is as it
+    /// was, so ask it as often as things come and go.</summary>
+    public bool CanBindMore(AnimationClip clip, ClipBinding binding, EntityId root, bool mirrored = false)
+    {
+        for (var at = 0; at < binding.Problems.Count; at++)
+        {
+            var still = binding.Problems[at];
+            if ((uint)still.Track >= (uint)clip.Tracks.Count) return true;
+            var track = clip.Tracks[still.Track];
+            BindTrack(track, TargetOf(root, track.Target), mirrored, out var problem);
+            FitPoses();
+            if (problem != still.Problem) return true;
+        }
+        return false;
     }
 
     /// <summary>Whether every entity the binding moves is still there.</summary>
@@ -480,19 +497,21 @@ public sealed class AnimationRig
             if (Posed.Has(slot)) Worn.Set(slot, Posed.ValueOf(slot));
     }
 
-    private int _posesSeen = -1;
+    private int _posesSeen = -1, _componentsSeen = -1;
 
-    /// <summary>Whether each bone it moves is still of the pose it was bound to: a rig whose skeleton was made again
-    /// since is made anew. Looked at only once the poses changed.</summary>
+    /// <summary>Whether each bone it moves is still of the pose it was bound to, and each field of the component that has the name now: a rig whose skeleton was made again
+    /// since, or whose component newer code has otherwise, is made anew. Looked at only once the poses or the components changed.</summary>
     public bool StillFits()
     {
-        if (_posesSeen == _poses.Generation) return true;
+        var components = SceneComponents.Changes;
+        if (_posesSeen == _poses.Generation && _componentsSeen == components) return true;
         for (var at = 0; at < _count; at++)
         {
             ref readonly var slot = ref _slots[at];
             if (slot.Kind == SlotKind.Bone && _world.Entities.IsAlive(slot.Entity) && _poses.Of(slot.Entity) != slot.Pose) return false;
+            if (slot.Field?.Component is { } component && SceneComponents.Find(component.Name) != component) return false;
         }
-        _posesSeen = _poses.Generation;
+        (_posesSeen, _componentsSeen) = (_poses.Generation, components);
         return true;
     }
 

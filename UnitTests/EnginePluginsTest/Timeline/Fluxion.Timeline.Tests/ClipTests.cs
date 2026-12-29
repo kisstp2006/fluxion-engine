@@ -21,6 +21,9 @@ internal static class ClipTests
         ReadsAhead();
         PlaysOthersInside();
         ReadsAgainWhatChanged();
+        EndsWhereItsLastRoundEnds();
+        PassesOverWhatBeginsPastTheEnd();
+        TriesWhatIsMissingAgain();
     }
 
     /// <summary>Clips that hold a place: one x and y, one only x.</summary>
@@ -224,5 +227,102 @@ internal static class ClipTests
         entity.Get<TimelinePlayer>().Value.Stop();
         game.Frames(1);
         Check(PlaceOf(entity).X == 100, "with what was there before");
+    }
+
+    private static void EndsWhereItsLastRoundEnds()
+    {
+        using var game = new Game();
+        LibraryOf(game, out var library);
+        Entity Hand(TimelineEnd end, float length, float speed = 1)
+        {
+            var hand = game.Spawn("Hand", Transform2D.At(100, 100));
+            hand.SetParent(game.Play(Of(end, 1, new ClipBlock { Length = length, Speed = speed, Library = library, Clip = "along" })));
+            return hand;
+        }
+        var (kept, held, inTheMiddle, part) = (Hand(TimelineEnd.Keep, 1), Hand(TimelineEnd.Hold, 1), Hand(TimelineEnd.Hold, 0.5f), Hand(TimelineEnd.Keep, 1, 0.75f));
+        game.Frames(4);
+        Check(PlaceOf(inTheMiddle).X == 4, "a clip that goes round is at its end where its block ends with a round: " + PlaceOf(inTheMiddle).X);
+        Check(PlaceOf(kept).X == 0, "while one that goes on begins its next");
+        game.Frames(6);
+        Check(PlaceOf(kept).X == 4 && PlaceOf(held).X == 4, $"left or held at the end of the timeline too: {PlaceOf(kept).X} {PlaceOf(held).X}");
+        Check(PlaceOf(part).X == 2, "and one that ends within a round is where it is there: " + PlaceOf(part).X);
+    }
+
+    private static void PassesOverWhatBeginsPastTheEnd()
+    {
+        using var game = new Game();
+        var inner = game.Write("short.timeline", """
+            { "fluxion_timeline": 1, "length": 0.5, "tracks": { "a": { "kind": "event", "marks": [ { "at": 0.5, "name": "inside" } ] } } }
+            """);
+        game.Application.Resources.Load<Timeline>(inner);
+        var player = game.Play(new Timeline
+        {
+            Length = 2,
+            Tracks =
+            {
+                new SubTimelineTrack { Id = "a", Blocks = { new SubTimelineBlock { At = 0.5f, From = 0.75f, Timeline = inner }, new SubTimelineBlock { At = 1, From = 0.75f, Length = 0.5f, Timeline = inner } } },
+                new EventTrack { Id = "b", Marks = { new TimelineMark(1.5f, "outside") } },
+            },
+        });
+        var door = new Door();
+        Fluxion.Core.Scripting.EntityScripts.AddScript(player, door);
+        game.Frames(17);
+        Check(string.Join(", ", door.Heard) == "outside, finished", "a timeline that is begun past its end has nothing to say, and the one around it goes on: " + string.Join(", ", door.Heard));
+        player.Get<TimelinePlayer>().Value.Play();
+        game.Frames(1);
+        player.Get<TimelinePlayer>().Value.Skip();
+        game.Frames(1);
+        Check(door.Heard.Count(static heard => heard == "finished") == 2, "also when it is skipped");
+    }
+
+    private static void TriesWhatIsMissingAgain()
+    {
+        using var game = new Game();
+        var library = game.Write("figure.anim", """
+            { "fluxion_animation": 1, "animations": [ { "name": "wave", "length": 1, "loop": "repeat", "tracks": [
+              { "target": "Hand", "property": "Transform2D.x", "keys": [ { "time": 0, "value": 7 } ] },
+              { "target": "Finger", "property": "Transform2D.x", "keys": [ { "time": 0, "value": 8 } ] } ] } ] }
+            """);
+        game.Application.Resources.Load<AnimationLibrary>(library);
+        var figure = game.Play(new Timeline
+        {
+            Length = 1, Roles = { new TimelineRole("lamp") { Path = "Lamp" } },
+            Tracks = { new ClipTrack { Id = "a", Blocks = { new ClipBlock { Library = library, Clip = "wave" } } }, new PropertyTrack("Transform2D.x") { Id = "b", Role = "lamp", Keys = { TimelineKey.Of(0, 9f) } } },
+        }, static setup => setup.Player.Loop = LoopMode.Repeat);
+        Entity Under(string name)
+        {
+            var made = game.Spawn(name, new Transform2D());
+            made.SetParent(figure);
+            return made;
+        }
+        var hand = Under("Hand");
+        game.Frames(20);
+        Check(PlaceOf(hand).X == 7, "a clip moves what is there of the things it names");
+        var lamp = Under("Lamp");
+        game.Frames(1);
+        Check(PlaceOf(lamp).X == 9, "what comes after a while is found at once");
+        // As in a game that spawns something each frame.
+        const int Spawned = 200;
+        long made = 0;
+        for (var frame = 0; frame < Spawned; frame++)
+        {
+            var spawned = game.World.Spawn(new Transform2D());
+            game.Frames(1);
+            spawned.Despawn();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            game.Timelines.Update(1f / 60, 1f / 60);
+            made += GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Check(made == 0, $"a clip that misses a thing makes no garbage as others come and go: {made} bytes in {Spawned} frames");
+        lamp.Despawn();
+        game.Frames(1);
+        var finger = Under("Finger");
+        lamp = Under("Lamp");
+        for (var frame = 0; frame < 5; frame++)
+        {
+            game.World.Spawn(new Transform2D());
+            game.Frames(1);
+        }
+        Check(PlaceOf(finger).X == 8 && PlaceOf(lamp).X == 9, "and all that comes is found within half a second");
     }
 }

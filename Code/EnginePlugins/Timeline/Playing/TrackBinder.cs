@@ -6,6 +6,7 @@ using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Id;
 
 namespace Fluxion.Plugins.Timeline.Playing;
 
@@ -18,6 +19,20 @@ public sealed class TrackBinder
 
     /// <summary>Why the track moves nothing, as it said itself; null where it did not.</summary>
     internal string? Why { get; set; }
+
+    /// <summary>What holds the values that the track's keys were read as.</summary>
+    internal List<HeldResources> Held { get; } = [];
+
+    /// <summary>The entities that keys name and that are not here.</summary>
+    internal List<Uuid> Missing { get; } = [];
+
+    /// <summary>Makes ready for the next track.</summary>
+    internal void Begin(EntityId entity)
+    {
+        (Entity, Why) = (entity, null);
+        Held.Clear();
+        Missing.Clear();
+    }
 
     public GameApplication Application => Timeline.Stage.Application;
     public GameWorld World => Timeline.Stage.World;
@@ -42,14 +57,23 @@ public sealed class TrackBinder
     /// <summary>Who has another role; none for one that nobody has.</summary>
     public EntityId RoleOf(string name) => Timeline.RoleOf(name);
 
-    /// <summary>Reads each key's value, as a scene reads it, with the options and the holder of resources that it needs. A file that a key names and that is not there is told
-    /// of: the field has nothing then, as in a scene.</summary>
+    /// <summary>Reads each key's value, as a scene reads it, with the options and the holder of resources that it needs. A file or an entity that a key names and that is not
+    /// there is told of: the field has nothing then, as in a scene. An entity is named as the file of the player's scene does, and means that of its instance.</summary>
     internal T[] ValuesOf<T>(IReadOnlyList<TimelineKey> keys, Func<TimelineKey, SceneLoadOptions, HeldResources, T> read)
     {
         foreach (var key in keys)
             if (TimelineAssets.FileIn(key) is { } file && file.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && Application.Files.Assets.PathOf(file) is null) Refuse($"no file at {file}");
-        var options = new SceneLoadOptions { Files = Application.Files, Resources = Application.Resources };
-        return Timeline.Stage.Unnoticed<T[]>(() => [.. keys.Select(key => read(key, options, Assets.Values))]);
+        var options = new SceneLoadOptions { Files = Application.Files, Resources = Application.Resources, Near = Player, Missing = Missing };
+        var values = Timeline.Stage.Unnoticed<T[]>(() => [.. keys.Select(Read)]);
+        if (Missing.Count > 0) Refuse($"the entity {Missing[0]}, which a key names, is not here");
+        return values;
+
+        T Read(TimelineKey key)
+        {
+            var held = Assets.ForValue();
+            Held.Add(held);
+            return read(key, options, held);
+        }
     }
 
     /// <summary>Says why the track moves nothing. It is tried again once the scene has changed.</summary>

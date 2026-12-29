@@ -66,6 +66,8 @@ public sealed class TimelineAssets
     private readonly Queue<Action> _later = [];
     private readonly HashSet<Timeline> _taken = new(ReferenceEqualityComparer.Instance);
     private readonly HeldResources _values = new();
+    /// <summary>What the values of keys hold, each by itself.</summary>
+    private readonly HashSet<HeldResources> _keyValues = [];
 
     internal TimelineAssets(GameApplication application, bool readsAtOnce) => (Application, _resources, _readsAtOnce) = (application, application.Resources, readsAtOnce);
 
@@ -121,9 +123,10 @@ public sealed class TimelineAssets
     /// <summary>Has the file that a key gives to a field of <paramref name="component"/> read in the background, as an opening scene has.</summary>
     public void ReadFor(string component, string name)
     {
-        if (_readsAtOnce || _resources.LoadFile(name, component) is not { } file) return;
-        _onTheirWay.Add(new AskedAhead(file));
-        _asked[(typeof(ResourceManager.LoadingFile), name)] = _onTheirWay[^1];
+        // A file may be read as something else for another component.
+        var asked = (typeof(ResourceManager.LoadingFile), $"{component} {name}");
+        if (_readsAtOnce || _asked.ContainsKey(asked) || _resources.LoadFile(name, component) is not { } file) return;
+        _onTheirWay.Add(_asked[asked] = new AskedAhead(file));
     }
 
     /// <summary>Has something read that can only be read on the game's thread, such as a sound: a little a frame.</summary>
@@ -137,8 +140,23 @@ public sealed class TimelineAssets
     /// text.</summary>
     public T Hold<T>(Func<T> work) => _values.While(_resources, work);
 
-    /// <summary>What the values of keys hold.</summary>
-    internal HeldResources Values => _values;
+    /// <summary>What holds the resources of one key's value: until <see cref="LetGo(IEnumerable{HeldResources})"/>, or until the player goes.</summary>
+    internal HeldResources ForValue()
+    {
+        var held = new HeldResources();
+        _keyValues.Add(held);
+        return held;
+    }
+
+    /// <summary>Lets go of what keys held whose values are not needed any more.</summary>
+    internal void LetGo(IEnumerable<HeldResources> values)
+    {
+        foreach (var held in values)
+            if (_keyValues.Remove(held)) held.LetGo();
+    }
+
+    /// <summary>What a key's value holds is another's to let go of.</summary>
+    internal void HandOver(HeldResources value) => _keyValues.Remove(value);
 
     /// <summary>Asks for all that the tracks of a timeline name.</summary>
     internal void Take(Timeline timeline)
@@ -189,6 +207,7 @@ public sealed class TimelineAssets
         _onTheirWay.Clear();
         _later.Clear();
         _taken.Clear();
+        LetGo([.. _keyValues]);
         _values.LetGo();
     }
 }

@@ -120,7 +120,8 @@ internal readonly ref struct SceneLists
             {
                 if (place > 0) written.Write(","u8);
                 if (from != JsonItem.New) Join(written, [.. NotesOf(previous), .. HeadingsBefore(from)], LeadOf(from));
-                else Join(written, NotesOf(previous), place == 0 && count > 0 ? SceneGaps.SeparatorOf(Gap(0)) : _separator);
+                else if (place == 0) Join(written, count > 0 ? [] : SceneGaps.CommentsIn(Gap(0)), count > 0 ? SceneGaps.SeparatorOf(Gap(0)) : _separator);
+                else Join(written, NotesOf(previous), _separator);
             }
             if (from != JsonItem.New && fields is null)
             {

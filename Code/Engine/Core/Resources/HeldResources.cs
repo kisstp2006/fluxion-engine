@@ -6,6 +6,8 @@ public sealed class HeldResources
 {
     private readonly List<Action> _letGo = [];
 
+    public bool IsEmpty => _letGo.Count == 0;
+
     internal void Add<T>(ResourceManager resources, Handle<T> handle) where T : class => _letGo.Add(() => resources.Release(handle));
 
     /// <summary>Lets go of all of them, once each time they were held: the last user of one frees it.</summary>

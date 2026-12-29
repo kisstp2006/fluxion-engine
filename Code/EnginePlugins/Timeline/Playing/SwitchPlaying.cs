@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Plugins.Timeline.Tracks;
 
@@ -12,14 +11,14 @@ internal sealed class SwitchPlaying : TrackPlaying
     /// <summary>What a scene calls it.</summary>
     private const string EnabledField = "enabled";
 
-    private readonly GameWorld _world;
+    private readonly SwitchedEntities _switched;
     private readonly EntityId _entity;
     private readonly (float Time, bool On)[] _keys;
-    private bool _under, _isLaid;
+    private bool _on, _isLaid;
 
-    private SwitchPlaying(GameWorld world, EntityId entity, SwitchTrack track)
+    private SwitchPlaying(SwitchedEntities switched, EntityId entity, SwitchTrack track)
     {
-        (_world, _entity) = (world, entity);
+        (_switched, _entity) = (switched, entity);
         _keys = [.. track.Keys.Select(static key => (key.Time, key.Value == SwitchTrack.On))];
     }
 
@@ -30,7 +29,7 @@ internal sealed class SwitchPlaying : TrackPlaying
         if (binder.Entity == binder.Player) return binder.Refuse("it would switch off the entity that plays the timeline, and the timeline with it");
         if (!binder.Player.IsNone && tree.IsDescendantOf(binder.Player, binder.Entity))
             return binder.Refuse("it would switch off what the entity that plays the timeline hangs from, and the timeline with it");
-        return new SwitchPlaying(binder.World, binder.Entity, track);
+        return new SwitchPlaying(binder.World.ModuleOrAdd<SwitchedEntities>(), binder.Entity, track);
     }
 
     public override void Lay(in TimelineMoment moment)
@@ -42,26 +41,23 @@ internal sealed class SwitchPlaying : TrackPlaying
         }
         var last = 0;
         while (last + 1 < _keys.Length && _keys[last + 1].Time <= moment.Time) last++;
-        if (!_isLaid) (_isLaid, _under) = (true, _world.Tree.IsEnabled(_entity));
-        Switch(_keys[last].On);
+        if (!_isLaid) _switched.Take(_entity);
+        (_isLaid, _on) = (true, _keys[last].On);
+        _switched.Switch(_entity, _on);
     }
 
     public override void Lift() { }
 
-    public override void PutBack()
-    {
-        if (!_isLaid) return;
-        _isLaid = false;
-        if (_world.Entities.IsAlive(_entity)) Switch(_under);
-    }
+    public override void PutBack() => LetGo(kept: null);
 
-    public override void Leave() => _isLaid = false;
+    public override void Leave() => LetGo(_on);
+
+    private void LetGo(bool? kept)
+    {
+        if (_isLaid) _switched.LetGo(_entity, kept);
+        _isLaid = false;
+    }
 
     public override string? ValueOf(EntityId entity, string part, string field) =>
-        _isLaid && entity == _entity && part.Length == 0 && field == EnabledField ? _world.Tree.IsEnabled(entity) ? SwitchTrack.On : SwitchTrack.Off : null;
-
-    private void Switch(bool on)
-    {
-        if (_world.Tree.IsEnabled(_entity) != on) _world.Tree.SetEnabled(_entity, on);
-    }
+        _isLaid && entity == _entity && part.Length == 0 && field == EnabledField ? _on ? SwitchTrack.On : SwitchTrack.Off : null;
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
-using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Plugins.Timeline.Tracks;
 
@@ -11,10 +11,10 @@ namespace Fluxion.Plugins.Timeline.Playing;
 /// <summary>Moves a field of a script along a track's keys: a number, a vector, a rotation and a colour on its way from one key to the next, and all else at once.</summary>
 internal sealed class ScriptPlaying : TrackPlaying
 {
-    /// <summary>A key's value as the field's bytes, or itself where it is no plain data.</summary>
-    private readonly record struct Step(byte[] Bytes, object? Thing);
+    /// <summary>A key's value, and what it holds.</summary>
+    private readonly record struct Step(ScriptValue Value, HeldResources Held);
 
-    private readonly GameWorld _world;
+    private readonly TimelineStage _stage;
     private readonly EntityId _entity;
     private readonly ScriptTrack _track;
     private readonly LaidScriptFields _all;
@@ -22,22 +22,21 @@ internal sealed class ScriptPlaying : TrackPlaying
     private readonly AnimationTrack? _way;
     /// <summary>Each key's value for such a field.</summary>
     private readonly Step[] _steps;
-    private readonly byte[] _value;
+    /// <summary>Where such a field is on its way.</summary>
+    private readonly ScriptValue _value;
     private readonly bool _isWhole;
     /// <summary>What it found last, let go of with what it laid: the game's code may be loaded anew.</summary>
     private ScriptType? _type;
     private ScriptField? _field;
     private LaidField? _laid;
-    /// <summary>The key whose thing the script was given last.</summary>
-    private int _shown = -1;
     private int _cursor;
     private float _time;
 
     private ScriptPlaying(ScriptTrack track, TrackBinder binder, ScriptType type, ScriptField field, AnimationTrack? way, Step[] steps)
     {
-        (_world, _entity, _track, _type, _field, _way, _steps) = (binder.World, binder.Entity, track, type, field, way, steps);
+        (_stage, _entity, _track, _type, _field, _way, _steps) = (binder.Timeline.Stage, binder.Entity, track, type, field, way, steps);
         _all = binder.World.ModuleOrAdd<LaidScriptFields>();
-        _value = new byte[field.Size];
+        _value = new ScriptValue(new byte[field.Size], null);
         _isWhole = ScriptValues.IsWhole(field.ValueType);
     }
 
@@ -76,11 +75,11 @@ internal sealed class ScriptPlaying : TrackPlaying
                 return true;
             });
             var bytes = new byte[field.Size];
-            return new Step(bytes, field.TryRead(reader, bytes) ? null : field.GetValue(reader));
+            return new Step(new ScriptValue(bytes, field.TryRead(reader, bytes) ? null : field.GetValue(reader)), held);
         });
     }
 
-    private Script? Script => _world.EntityOf(_entity).GetScript(_track.Script);
+    private Script? Script => _stage.World.EntityOf(_entity).GetScript(_track.Script);
 
     public override bool StillFits => _type is not null && Script?.ScriptType == _type;
 
@@ -91,28 +90,35 @@ internal sealed class ScriptPlaying : TrackPlaying
         _time = moment.Time;
         if (_way is { } way)
         {
-            ScriptValues.Write(field.ValueType, way.Sample(moment.Time, ref _cursor), _value);
-            _laid.Put(script, field, _value);
-            return;
+            ScriptValues.Write(field.ValueType, way.Sample(moment.Time, ref _cursor), _value.Bytes);
+            _laid.Ask(script, field, _value);
         }
-        var at = _track.IndexAt(moment.Time);
-        if (field.Size > 0) _laid.Put(script, field, _steps[at].Bytes);
-        else if (at != _shown) _laid.Put(script, field, _steps[at].Thing);
-        _shown = at;
+        else _laid.Ask(script, field, _steps[_track.IndexAt(moment.Time)].Value);
     }
 
     /// <summary>Stays between two frames: see <see cref="LaidScriptFields"/>.</summary>
     public override void Lift() { }
 
-    public override void PutBack() => LetGo(givesBack: true);
+    public override void PutBack() => LetGo(kept: null);
 
-    public override void Leave() => LetGo(givesBack: false);
+    public override void Leave()
+    {
+        if (_laid is null) return;
+        if (_way is not null)
+        {
+            LetGo(_value);
+            return;
+        }
+        var step = _steps[_track.IndexAt(_time)];
+        _stage.Leave(_entity, $"{_track.Script}.{_track.Field}", step.Held);
+        LetGo(step.Value);
+    }
 
-    private void LetGo(bool givesBack)
+    private void LetGo(ScriptValue? kept)
     {
         if (_laid is not { } laid) return;
-        _all.LetGo(laid, _entity, _track.Script, _field!.Name, givesBack ? Script : null);
-        (_laid, _type, _field, _shown) = (null, null, null, -1);
+        _all.LetGo(laid, _entity, _track.Script, _field!.Name, Script, kept);
+        (_laid, _type, _field) = (null, null, null);
     }
 
     public override string? ValueOf(EntityId entity, string part, string field) =>

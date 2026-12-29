@@ -44,6 +44,11 @@ if (args is ["components"])
     ComponentRun.Run(Check);
     return;
 }
+if (args is ["timelines"])
+{
+    TimelineRun.Run(Check);
+    return;
+}
 if (args is ["taken"])
 {
     TakenRun.Run(Check);
@@ -89,6 +94,7 @@ GraphsRun();
 GraphFilesReload();
 PluginsReload();
 ComponentRun.Run(Check);
+TimelineRun.Run(Check);
 InAProgramOfItsOwn("taken");
 Console.WriteLine($"Fluxion.ScriptingPlugin: {checks} checks passed");
 return;

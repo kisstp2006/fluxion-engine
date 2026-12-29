@@ -5,6 +5,7 @@ using System.Text.Json;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
 using Fluxion.Animation.Skeletons;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
@@ -31,6 +32,8 @@ namespace Fluxion.Animation.Tests
             OnlyWhatFitsIsWritten();
             KeysAreReadForTheirField();
             AKeyTakesWhatASceneHas();
+            AColorOfThreeNumbersIsSolid();
+            WhatDoesNotFitIsToldOf();
             NamesOfMembersEitherWay();
             BytesAreKeptAndGivenBack();
             AFieldIsGivenByItsTextInAScene();
@@ -179,6 +182,39 @@ namespace Fluxion.Animation.Tests
             using var parts = JsonDocument.Parse("""{ "short": { "x": 1, "y": 2 }, "list": [1, 2, 3] }""");
             Check(AnimationFile.ValueOf(parts.RootElement.GetProperty("short"), ValueKind.Vector3) is null, "one with a part missing is none");
             Check(AnimationFile.ValueOf(parts.RootElement.GetProperty("list"), ValueKind.Vector3) == TrackValue.Of(new Vector3(1, 2, 3)), "a list as before");
+        }
+
+        /// <summary>A track of one key, as its library is read.</summary>
+        private static AnimationTrack TrackOf(string field, string key, string more = "") =>
+            AnimationFile.Read($$"""{ "fluxion_animation": 1, "animations": [ { "name": "one", "tracks": [ { "target": "", "property": "{{Gauge}}.{{field}}", "keys": [ { "time": 0, "value": {{key}}{{more}} } ] } ] } ] }""", $"{field}.anim").Clips[0].Tracks[0];
+
+        private static void AColorOfThreeNumbersIsSolid()
+        {
+            var (_, world) = Apps.QuarterSecondApp();
+            var it = world.Spawn(new Fields.Gauge());
+            var track = TrackOf("Tint", "[1, 0.5, 0.2]", ", \"out\": [0.1, 1, 2, 3]");
+            Check(track.Keys[0].Value == TrackValue.OfColor(new Vector4(1, 0.5f, 0.2f, 1)), "a colour of three numbers is one, and solid: " + track.Keys[0].Value);
+            Check(PropertyField.Resolve(track.Property)!.Write(world.Entities, it.Id, track.Keys[0].Value) && it.Get<Fields.Gauge>().Value.Tint == new Color(1, 0.5f, 0.2f), "and moves its field");
+            Check(track.HandlesOf(track.Keys[0]).Out is { Time: 0.1f } handle && handle.Value == new Vector4(1, 2, 3, 0), "a handle of three leaves how solid it is alone");
+            Check(TrackOf("Tint", "[1, 0.5, 0.2, 0]").Keys[0].Value.Data.W == 0, "one of four is as it says");
+        }
+
+        private sealed class Heard(List<string> said) : LogWriter
+        {
+            public override void Write(in LogEntry entry) => said.Add(entry.Text);
+        }
+
+        private static void WhatDoesNotFitIsToldOf()
+        {
+            var said = new List<string>();
+            var heard = new Heard(said);
+            Log.AddWriter(heard);
+            foreach (var (field, key) in ((string, string)[])[("Tint", "[1, 1, 1]"), ("Tint", "\"#ffcc66\""), ("Margins", "\"#ffcc66\""), ("Value", "true"), ("On", "1"), ("Mix", "2"), ("Turn", "[0, 0, 0, 1]"), ("Nothing", "[1, 2]")]) TrackOf(field, key);
+            Check(said.Count == 0, "what fits is not told of: " + string.Join("; ", said));
+            TrackOf("Value", "\"#ffcc66\"");
+            TrackOf("Turn", "[1, 2, 3]");
+            Log.RemoveWriter(heard);
+            Check(said is [var color, var turn] && color.Contains("Value.anim") && color.Contains("Color") && turn.Contains("Turn"), "what does not is, with its file: " + string.Join("; ", said));
         }
 
         private static void NamesOfMembersEitherWay()

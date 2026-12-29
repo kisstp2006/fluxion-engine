@@ -44,17 +44,29 @@ public static class AnimationFile
     /// library, or one of a newer version.</summary>
     public static AnimationLibrary Read(ReadOnlySpan<byte> bytes, string source)
     {
-        using var document = JsonDocument.Parse(bytes.ToArray(), HandWrittenJson.Document);
+        using var document = Parse(bytes, source);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version))
             throw new InvalidDataException($"{source} is no animation library: it has no \"{Header}\"");
-        if (!version.TryGetInt32(out var number)) throw new InvalidDataException($"{source}: \"{Header}\" is no version");
+        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number)) throw new InvalidDataException($"{source}: \"{Header}\" is no version");
         if (number > Version) throw new InvalidDataException($"{source} is of a newer version, {number}, than {Version}");
         var library = new AnimationLibrary(source);
         foreach (var given in Items(root, "animations")) ReadClip(library, given);
         foreach (var given in Items(root, "blend_spaces")) ReadSpace(library, given);
         foreach (var given in Items(root, "masks")) ReadMask(library, given);
         return library;
+    }
+
+    private static JsonDocument Parse(ReadOnlySpan<byte> bytes, string source)
+    {
+        try
+        {
+            return JsonDocument.Parse(bytes.ToArray(), HandWrittenJson.Document);
+        }
+        catch (JsonException wrong)
+        {
+            throw new InvalidDataException($"{source} is no JSON: {wrong.Message}", wrong);
+        }
     }
 
     public static AnimationLibrary Read(string text, string source) => Read(Encoding.UTF8.GetBytes(text), source);
@@ -78,13 +90,19 @@ public static class AnimationFile
                 Expression = Text(trackJson, "expression") ?? "",
                 Update = (TrackUpdate)Math.Max(Array.IndexOf(UpdateNames, Text(trackJson, "update") ?? ""), 0),
             };
-            var kind = KindOf(track);
+            var kind = KindOf(track, out var field);
+            var isToldOf = false;
             foreach (var keyJson in Items(trackJson, "keys"))
             {
-                if (!keyJson.TryGetProperty("value", out var valueJson) || ValueOf(valueJson, kind) is not { } value)
+                if (KeyValueOf(Field(keyJson, "value"), kind) is not { } value)
                 {
                     Log.Warning($"{library.Source}: a key of {name}'s {property} has no value that moves");
                     continue;
+                }
+                if (kind != ValueKind.None && !isToldOf && !(field?.Takes(value.Kind) ?? value.Kind == kind))
+                {
+                    isToldOf = true;
+                    Log.Warning($"{library.Source}: a key of {name}'s {property} is a {value.Kind}, and moves nothing: it has to be a {kind}");
                 }
                 track.Keys.Add(new AnimationKey(Number(keyJson, "time") ?? 0, value, Easing.Parse(Text(keyJson, "ease"))));
                 track.SetHandles(track.Keys.Count - 1, new KeyHandles(HandleOf(keyJson, "in", value.Kind, track, library), HandleOf(keyJson, "out", value.Kind, track, library)));
@@ -106,10 +124,13 @@ public static class AnimationFile
     {
         if (!key.TryGetProperty(side, out var given)) return null;
         var parts = HandlePartsOf(kind);
-        if (parts > 0 && given.ValueKind == JsonValueKind.Array && given.GetArrayLength() == 1 + parts && given.EnumerateArray().All(static part => part.ValueKind == JsonValueKind.Number))
+        var count = given.ValueKind == JsonValueKind.Array ? given.GetArrayLength() - 1 : 0;
+        // A colour's of three numbers leaves how solid it is alone.
+        var isWhole = count == parts || (kind == ValueKind.Color && count == PartsOf(ValueKind.Vector3));
+        if (parts > 0 && isWhole && given.EnumerateArray().All(static part => HandWrittenJson.NumberOf(part) is not null))
         {
             var value = Vector4.Zero;
-            for (var at = 0; at < parts; at++) value[at] = given[1 + at].GetSingle();
+            for (var at = 0; at < count; at++) value[at] = given[1 + at].GetSingle();
             return new KeyHandle(given[0].GetSingle(), value);
         }
         Log.Warning($"{library.Source}: the \"{side}\" of a key of {track.Property} is passed over: " + (parts == 0 ? $"a {kind} has no way between two keys to bend" : $"it has to be a list of the seconds from the key and then {parts} number{(parts == 1 ? "" : "s")}"));
@@ -125,11 +146,14 @@ public static class AnimationFile
     };
 
     /// <summary>The kind of value what the track moves holds; none where no component that is loaded has it.</summary>
-    private static ValueKind KindOf(AnimationTrack track)
+    /// <param name="field">The component's field, for one that moves one.</param>
+    private static ValueKind KindOf(AnimationTrack track, out PropertyField? field)
     {
+        field = null;
         if (track.Morph.Length > 0 || track.Expression.Length > 0) return ValueKind.Number;
         if (track.Bone.Length > 0 || track.Humanoid.Length > 0) return track.Property == TrackProperties.Rotation ? ValueKind.Rotation : ValueKind.Vector3;
-        return PropertyField.Resolve(track.Property)?.Kind ?? ValueKind.None;
+        field = PropertyField.Resolve(track.Property);
+        return field?.Kind ?? ValueKind.None;
     }
 
     private static void ReadSpace(AnimationLibrary library, JsonElement given)
@@ -138,26 +162,20 @@ public static class AnimationFile
         var loop = Array.IndexOf(LoopNames, Text(given, "loop") ?? "");
         var space = new BlendSpace(name)
         {
-            Axes = given.TryGetProperty("axes", out var axes) && axes.TryGetInt32(out var count) && count >= TwoAxes ? TwoAxes : 1,
+            Axes = Number(given, "axes") >= TwoAxes ? TwoAxes : 1,
             Loop = loop < 0 ? LoopMode.Repeat : (LoopMode)loop,
         };
         foreach (var point in Items(given, "points"))
         {
             if (Text(point, "animation") is not { } played) continue;
             var at = Vector2.Zero;
-            if (point.TryGetProperty("at", out var place))
+            var index = 0;
+            foreach (var part in Items(point, "at"))
             {
-                if (place.ValueKind == JsonValueKind.Number) at.X = place.GetSingle();
-                else if (place.ValueKind == JsonValueKind.Array)
-                {
-                    var index = 0;
-                    foreach (var part in place.EnumerateArray())
-                    {
-                        if (index == TwoAxes) break;
-                        at[index++] = part.ValueKind == JsonValueKind.Number ? part.GetSingle() : 0;
-                    }
-                }
+                if (index == TwoAxes) break;
+                at[index++] = HandWrittenJson.NumberOf(part) ?? 0;
             }
+            if (index == 0) at.X = Number(point, "at") ?? 0;
             space.Points.Add(new BlendPoint(played, at));
         }
         if (space.Points.Count > BlendSpace.MaxPoints)
@@ -177,12 +195,19 @@ public static class AnimationFile
         if (Text(given, "name") is not { } name) return null;
         var mask = new AnimationMask(name) { Below = !given.TryGetProperty("below", out var below) || below.ValueKind != JsonValueKind.False };
         foreach (var bone in Items(given, "humanoid"))
-            if (bone.ValueKind == JsonValueKind.String) mask.Humanoid.Add(bone.GetString()!);
+            if (HandWrittenJson.TextOf(bone) is { } known) mask.Humanoid.Add(known);
         foreach (var target in Items(given, "targets"))
-            if (target.ValueKind == JsonValueKind.String) mask.Targets.Add(target.GetString()!);
+            if (HandWrittenJson.TextOf(target) is { } path) mask.Targets.Add(path);
         foreach (var bone in Items(given, "bones"))
             if (Text(bone, "bone") is { } boneName) mask.Bones.Add(new MaskBone(Text(bone, "target") ?? "", boneName));
         return mask;
+    }
+
+    /// <summary>A key's value as <see cref="ValueOf"/> reads it, but a colour of three numbers is a solid one, as it is in a scene.</summary>
+    public static TrackValue? KeyValueOf(JsonElement given, ValueKind kind)
+    {
+        var value = ValueOf(given, kind);
+        return kind == ValueKind.Color && value is { Kind: ValueKind.Vector3 } color ? TrackValue.Raw(kind, color.Data with { W = 1 }) : value;
     }
 
     /// <summary>A key's value as a file writes it, for a field that holds <paramref name="kind"/>: four numbers, in a list or by the names of their parts, are a rotation, a colour or a
@@ -193,12 +218,12 @@ public static class AnimationFile
         switch (given.ValueKind)
         {
             case JsonValueKind.Number:
-                return TrackValue.Of(given.GetSingle());
+                return HandWrittenJson.NumberOf(given) is { } single ? TrackValue.Of(single) : null;
             case JsonValueKind.True:
             case JsonValueKind.False:
                 return TrackValue.Of(given.ValueKind == JsonValueKind.True);
             case JsonValueKind.String:
-                var text = given.GetString()!;
+                if (HandWrittenJson.TextOf(given) is not { } text) return null;
                 var mayBeColor = kind is ValueKind.Color or ValueKind.Vector4 || (kind != ValueKind.Name && text.StartsWith('#'));
                 return mayBeColor && TryColor(text, out var color) ? TrackValue.OfColor(color) : TrackValue.OfName(text);
             case JsonValueKind.Array:
@@ -208,8 +233,8 @@ public static class AnimationFile
                 var index = 0;
                 foreach (var part in given.EnumerateArray())
                 {
-                    if (part.ValueKind != JsonValueKind.Number) return null;
-                    numbers[index++] = part.GetSingle();
+                    if (HandWrittenJson.NumberOf(part) is not { } number) return null;
+                    numbers[index++] = number;
                 }
                 return count switch
                 {
@@ -224,8 +249,8 @@ public static class AnimationFile
                 var parts = Vector4.Zero;
                 for (var at = 0; at < (isVector ? PartsOf(kind) : names.Length); at++)
                 {
-                    if (!given.TryGetProperty(names[at], out var part) && !given.TryGetProperty(names[at].ToUpperInvariant(), out part) || part.ValueKind != JsonValueKind.Number) return null;
-                    parts[at] = part.GetSingle();
+                    if (!given.TryGetProperty(names[at], out var part) && !given.TryGetProperty(names[at].ToUpperInvariant(), out part) || HandWrittenJson.NumberOf(part) is not { } number) return null;
+                    parts[at] = number;
                 }
                 return TrackValue.Raw(isVector ? kind : ValueKind.Rotation, parts);
             default:
@@ -435,12 +460,14 @@ public static class AnimationFile
         json.WriteEndArray();
     }
 
+    /// <summary>What stands under a name; nothing, which is of no kind, where that is not there.</summary>
+    private static JsonElement Field(JsonElement owner, string key) =>
+        owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty(key, out var value) ? value : default;
+
     private static JsonElement.ArrayEnumerator Items(JsonElement owner, string key) =>
-        owner.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray() : default;
+        Field(owner, key) is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray() : default;
 
-    private static string? Text(JsonElement owner, string key) =>
-        owner.TryGetProperty(key, out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;
+    private static string? Text(JsonElement owner, string key) => HandWrittenJson.TextOf(Field(owner, key));
 
-    private static float? Number(JsonElement owner, string key) =>
-        owner.TryGetProperty(key, out var number) && number.ValueKind == JsonValueKind.Number ? number.GetSingle() : null;
+    private static float? Number(JsonElement owner, string key) => HandWrittenJson.NumberOf(Field(owner, key));
 }

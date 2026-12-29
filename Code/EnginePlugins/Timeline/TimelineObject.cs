@@ -32,7 +32,7 @@ public sealed class TimelineObject
     public string Text(string field)
     {
         if (!_json.TryGetProperty(field, out var value)) return "";
-        return value.ValueKind == JsonValueKind.String ? value.GetString()! : throw Wrong(field, "has to be a text");
+        return HandWrittenJson.TextOf(value) ?? throw Wrong(field, "has to be a text");
     }
 
     /// <summary>A text that has to be there.</summary>
@@ -50,7 +50,7 @@ public sealed class TimelineObject
     public float Number(string field, float usual = 0)
     {
         if (!_json.TryGetProperty(field, out var value)) return usual;
-        return value.ValueKind == JsonValueKind.Number && value.TryGetSingle(out var number) && float.IsFinite(number) ? number : throw Wrong(field, "has to be a number");
+        return HandWrittenJson.NumberOf(value) ?? throw Wrong(field, "has to be a number");
     }
 
     /// <summary>Seconds, never less than nought; nought where there are none.</summary>
@@ -73,8 +73,8 @@ public sealed class TimelineObject
     public TimelineHandle? Handle(string field)
     {
         if (!_json.TryGetProperty(field, out var value)) return null;
-        if (value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 2 && value[0].ValueKind == JsonValueKind.Number)
-            return new TimelineHandle(value[0].GetSingle(), value[1].GetRawText());
+        if (value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 2 && HandWrittenJson.NumberOf(value[0]) is { } seconds)
+            return new TimelineHandle(seconds, value[1].GetRawText());
         throw Wrong(field, "has to be a list of its seconds and its value from the key, [seconds, value]");
     }
 
@@ -98,9 +98,10 @@ public sealed class TimelineObject
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in all.EnumerateObject())
         {
-            var place = $"{Place(field)}/{item.Name}";
-            if (!names.Add(item.Name)) throw _source.Wrong(place, "is there twice");
-            yield return (item.Name, new TimelineObject(_source, item.Value, place));
+            var name = NameOf(item, field);
+            var place = $"{Place(field)}/{name}";
+            if (!names.Add(name)) throw _source.Wrong(place, "is there twice");
+            yield return (name, new TimelineObject(_source, item.Value, place));
         }
     }
 
@@ -110,7 +111,23 @@ public sealed class TimelineObject
         if (!_json.TryGetProperty(field, out var all)) yield break;
         if (all.ValueKind != JsonValueKind.Object) throw Wrong(field, "has to be an object of names");
         var texts = new TimelineObject(_source, all, Place(field));
-        foreach (var item in all.EnumerateObject()) yield return (item.Name, texts.Text(item.Name));
+        foreach (var item in all.EnumerateObject())
+        {
+            var name = NameOf(item, field);
+            yield return (name, texts.Text(name));
+        }
+    }
+
+    private string NameOf(JsonProperty item, string field)
+    {
+        try
+        {
+            return item.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            throw Wrong(field, "has a name with half of a letter that takes two");
+        }
     }
 
     /// <summary>What to throw of a field that holds what it cannot.</summary>

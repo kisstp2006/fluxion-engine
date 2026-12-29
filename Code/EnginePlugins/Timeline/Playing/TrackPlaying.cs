@@ -58,4 +58,7 @@ public abstract class TrackPlaying
 
     /// <summary>Whether what it was bound to is still there and the same. Where it is not, it is put back and the track bound anew.</summary>
     public virtual bool StillFits => true;
+
+    /// <summary>Whether something is here now that was missing as it was bound: then it is bound anew. Asked now and then while things come and go.</summary>
+    public virtual bool FindsMore => false;
 }

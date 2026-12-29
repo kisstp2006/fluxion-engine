@@ -13,6 +13,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
     <ProjectReference Include="../../../../Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+    <ProjectReference Include="../../../../Code/EnginePlugins/Timeline/Fluxion.Timeline.csproj" />
     <ProjectReference Include="../../../../Code/Tools/Play/Fluxion.Play.csproj" />
     <!-- The game's end of the wire, which is compiled with the same words as the editor's. -->
     <ProjectReference Include="../../../../Code/Tools/PlayJoin/Fluxion.PlayJoin.csproj" Aliases="game" />

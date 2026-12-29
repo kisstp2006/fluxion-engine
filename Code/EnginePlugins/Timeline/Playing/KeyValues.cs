@@ -2,6 +2,7 @@
 using System.Text;
 using System.Text.Json;
 using Fluxion.Animation.Clips;
+using Fluxion.Core.Files;
 using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
@@ -66,7 +67,7 @@ internal static class KeyValues
     {
         if (handle is not { } given || kind is ValueKind.None or ValueKind.Flag or ValueKind.Name) return null;
         var held = kind == ValueKind.Rotation ? ValueKind.Number : kind;
-        using var document = JsonDocument.Parse(given.Value);
+        using var document = Parse(given.Value);
         // A colour's of three numbers leaves how solid it is alone.
         if (AnimationFile.ValueOf(document.RootElement, held) is { } value && (value.Kind == held || (held == ValueKind.Color && value.Kind == ValueKind.Vector3)))
             return new KeyHandle(given.Time, value.Data);
@@ -79,10 +80,8 @@ internal static class KeyValues
     /// <summary>A value in a scene's JSON as one of a kind; null where it is none.</summary>
     public static TrackValue? ValueOf(string json, ValueKind kind)
     {
-        using var document = JsonDocument.Parse(json);
-        if (AnimationFile.ValueOf(document.RootElement, kind) is not { } value) return null;
-        if (value.Kind == kind) return value;
-        return kind == ValueKind.Color && value.Kind == ValueKind.Vector3 ? TrackValue.Raw(kind, value.Data with { W = 1 }) : null;
+        using var document = Parse(json);
+        return AnimationFile.KeyValueOf(document.RootElement, kind) is { } value && value.Kind == kind ? value : null;
     }
 
     /// <summary>The kind of value that all keys of a track are by themselves, where nothing says what its field holds; none where they are of several, or have no way
@@ -95,7 +94,7 @@ internal static class KeyValues
 
     private static ValueKind KindOf(string json)
     {
-        using var document = JsonDocument.Parse(json);
+        using var document = Parse(json);
         var given = document.RootElement;
         var kind = given.ValueKind != JsonValueKind.Object ? ValueKind.None : given.EnumerateObject().Count() switch { 2 => ValueKind.Vector2, 3 => ValueKind.Vector3, _ => ValueKind.None };
         return AnimationFile.ValueOf(given, kind)?.Kind ?? ValueKind.None;
@@ -110,7 +109,7 @@ internal static class KeyValues
         if (way is null || track.Steps) return key;
         var value = way.Sample(time);
         if (value.Kind == ValueKind.Number) return TimelineText.Of(isWhole ? MathF.Round(value.Number) : value.Number);
-        using var document = JsonDocument.Parse(key);
+        using var document = Parse(key);
         var given = document.RootElement;
         if (given.ValueKind == JsonValueKind.Object)
             return $"{{{string.Join(", ", given.EnumerateObject().Select(part => $"\"{part.Name}\": {TimelineText.Of(value.Data[PlaceOf(part.Name)])}"))}}}";
@@ -124,6 +123,9 @@ internal static class KeyValues
 
     /// <summary>A value as the JSON of the object that holds it under a name.</summary>
     public static string Around(string name, string json) => new StringBuilder("{\"").Append(JsonEncodedText.Encode(name)).Append("\":").Append(json).Append('}').ToString();
+
+    /// <summary>Reads what stands in a file as a person wrote it, with the comments that it has.</summary>
+    private static JsonDocument Parse(string json) => JsonDocument.Parse(json, HandWrittenJson.Document);
 
     private static string NameOf(ValueKind kind) => kind switch
     {

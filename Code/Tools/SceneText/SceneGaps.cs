@@ -62,6 +62,9 @@ internal static class SceneGaps
     /// <summary>The comments above an item that blank lines set apart from it, with the end of the line above them; empty for none.</summary>
     public static byte[] HeadingsIn(ReadOnlySpan<byte> gap) => Read(gap) is { LineBreak: >= 0 and var line, Stays: var stays } && stays > line ? WithCommas(gap[line..stays].ToArray(), 0) : [];
 
+    /// <summary>All comments, from the start of the gap to the end of the last; empty for none.</summary>
+    public static ReadOnlySpan<byte> CommentsIn(ReadOnlySpan<byte> gap) => gap[..(gap.LastIndexOfAnyExcept(Blanks) + 1)];
+
     /// <summary>What sets an item apart from the one before: the line break and indent, or the spaces, right before it.</summary>
     public static byte[] SeparatorOf(ReadOnlySpan<byte> gap)
     {
