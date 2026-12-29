@@ -8,6 +8,8 @@
 // Then what twenty avatars cost a frame in what they do after the game: their spring bones, a hundred and fifty joints
 // each, and their faces, sixty expressions of three morphs each; and a number made of where the springs and the morphs
 // went, the same for two builds that move them the same to the last bit. "avatars" for these alone.
+// Then what one sample of a track costs: of one that goes straight from key to key, one with eases and one whose curves are drawn by handles, played on and jumped
+// through; "tracks" for these alone. With each a number made of all it gave.
 // dotnet publish -c Release, then run the exe pinned to one core. "jobs" after it, not pinned, says instead how long a
 // small piece of work shared out over the pool's threads takes, with the pool idle and with it busy.
 using System.Diagnostics;
@@ -81,6 +83,8 @@ var bones = new Bone[BoneCount];
 for (var bone = 0; bone < BoneCount; bone++)
     bones[bone] = new Bone(NameOf(bone), ParentOf(bone)) { Rest = BoneTransform.At(new Vector3(0, BoneLength, 0)) };
 
+if (args is not ["avatars"]) MeasureTracks();
+if (args is ["tracks"]) return;
 if (args is not ["avatars"])
 {
     var players = Measure(animated: false);
@@ -138,6 +142,40 @@ double Measure(bool animated)
         best = Math.Min(best, Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames);
     }
     return best;
+}
+
+// A place moved by a key ten times a second for ten seconds, asked for sixty times a second as a clip played on does, and then at times all over it.
+void MeasureTracks()
+{
+    const int Keys = 100, Samples = 600, Turns = 2000;
+    const float KeySeconds = 0.1f, Length = Keys * KeySeconds;
+    AnimationTrack Track(Ease ease)
+    {
+        var track = new AnimationTrack("", "Transform3D.position");
+        for (var key = 0; key <= Keys; key++) track.Keys.Add(new AnimationKey(key * KeySeconds, TrackValue.Of(new Vector3(MathF.Sin(key), MathF.Cos(key), key)), ease));
+        return track;
+    }
+    var drawn = Track(Ease.Linear);
+    for (var key = 0; key <= Keys; key++) drawn.SetHandles(key, new KeyHandles(new KeyHandle(-0.06f, new Vector4(0.2f, 0, -0.1f, 0)), new KeyHandle(0.02f, new Vector4(-0.1f, 0.3f, 0, 0))));
+    var chance = new Random(1);
+    float[] inOrder = [.. Enumerable.Range(0, Samples).Select(static at => at * StepSeconds)], jumping = [.. inOrder.Select(_ => chance.NextSingle() * Length)];
+    foreach (var (name, track) in ((string, AnimationTrack)[])[("straight", Track(Ease.Linear)), ("eased", Track(Ease.CubicInOut)), ("drawn by handles", drawn)])
+        foreach (var (how, times) in ((string, float[])[])[("played on", inOrder), ("jumped through", jumping)])
+        {
+            var took = new double[Turns];
+            var sum = Vector4.Zero;
+            for (var turn = 0; turn < Turns; turn++)
+            {
+                var cursor = 0;
+                var began = Stopwatch.GetTimestamp();
+                foreach (var time in times) sum += track.Sample(time, ref cursor).Data;
+                took[turn] = Stopwatch.GetElapsedTime(began).TotalNanoseconds / Samples;
+            }
+            Array.Sort(took);
+            var gave = Checksum.Start;
+            Checksum.Add(ref gave, MemoryMarshal.AsBytes([sum]));
+            Console.WriteLine($"a sample of a track, {name}, {how}: fastest {took[0]:F2} ns, median {took[Turns / 2]:F2}, what they gave {gave:x16}");
+        }
 }
 
 // Avatars walking round in circles, their hair hung from the top of their backs; only what avatars do is timed.

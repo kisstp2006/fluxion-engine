@@ -396,6 +396,7 @@ internal static partial class Program
         Saves,
         PlacesInTheWorld,
         PlacesInAFlatWorld,
+        CubicCurves,
         FreeLooks,
         InputLent,
         ScriptsByType,
