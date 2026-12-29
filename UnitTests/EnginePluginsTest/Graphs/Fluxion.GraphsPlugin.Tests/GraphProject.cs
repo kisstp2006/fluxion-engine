@@ -57,6 +57,13 @@ internal sealed class GraphProject : IDisposable
         for (var frame = 0; frame < frames; frame++) Game.RunFrame();
     }
 
+    /// <summary>The game ends, and the next that is asked of it begins another.</summary>
+    public void End()
+    {
+        _game?.Dispose();
+        _game = null;
+    }
+
     public void Dispose()
     {
         _game?.Dispose();

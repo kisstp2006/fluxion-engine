@@ -64,6 +64,7 @@ internal static unsafe class GraphFilesTests
         Waiting(check);
         ErrorsOfWhatRuns(check);
         LaterReadingWins(check);
+        AnotherInItsPlace(check);
 
         Core.Resources.ReloadOutcome ReadAgain()
         {
@@ -207,6 +208,34 @@ internal static unsafe class GraphFilesTests
         var calls = Reading(graph.Write());
         ScriptApiParts.Add(new ScriptApiPart("a game's dings", 0) { Functions = [new ApiFunction("Dings.Ding", null, [], "int", static (_, result) => result.Set(5), pure: true)] });
         check(calls.Take(0) && Turns() == 5, $"one that was read before the game's code came is compiled for that code: {Turns()}");
+    }
+
+    /// <summary>A graph's file is moved while the game runs, and another is put where it was: each thing runs its own.</summary>
+    private static void AnotherInItsPlace(Action<bool, string> check)
+    {
+        using var project = new GraphProject();
+        var first = project.Add("walk.fxgraph", Counting(1));
+        var door = project.Put("door", first);
+        project.Run(1);
+        foreach (var end in (string[])["", ".uid"]) System.IO.File.Move(project.PathOf("walk.fxgraph" + end), project.PathOf("run.fxgraph" + end));
+        var second = project.Add("walk.fxgraph", Counting(10));
+        project.Game.Files.Assets.Follow([(first, "run.fxgraph"), (second, "walk.fxgraph")]);
+        var gate = project.Put("gate", second);
+        int Turns(GraphScript script) => *(int*)script.Instance!.Variable("turns")!.Value.Address;
+        project.Run(1);
+        check(second != first && Turns(door) == 2 && Turns(gate) == 10, $"a new graph in the place of one that was moved: {Turns(door)} and {Turns(gate)}");
+
+        System.IO.File.WriteAllText(project.PathOf("run.fxgraph"), Counting(100));
+        System.IO.File.WriteAllText(project.PathOf("walk.fxgraph"), Counting(1000));
+        var again = project.Game.Resources.Reload(["res://run.fxgraph", "res://walk.fxgraph"]);
+        for (var frame = 0; !again.IsDone && frame < Patience; frame++)
+        {
+            project.Run(1);
+            Thread.Sleep(1);
+        }
+        var (was, wasGate) = (Turns(door), Turns(gate));
+        project.Run(1);
+        check(again.Read.Count == 2 && Turns(door) == was + 100 && Turns(gate) == wasGate + 1000, $"and each is read again from its own file: {Turns(door) - was} and {Turns(gate) - wasGate}");
     }
 
     private static string OnStart(string nodes, string links = "") => $$"""

@@ -94,7 +94,12 @@ internal sealed class GraphWatch : IDisposable
         Live.Off(Channel);
         _application.StandingStill -= Tell;
         _graphs.Runtime.Marked -= Hear;
-        _followed.ForEach(static of => of.Forget());
+        // The next game on the same host follows them anew.
+        foreach (var of in _followed)
+        {
+            of.Forget();
+            of.Graph.Followed = null;
+        }
     }
 
     /// <summary>How values of a type are written, found once for each.</summary>

@@ -113,7 +113,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     /// <summary>Lets go of what was made before it started, if it never will; false where it may yet, or has.</summary>
     internal bool EndsUnstarted()
     {
-        if (_hasStarted || IsAttached) return false;
+        if (_hasStarted || IsAttached && !World.IsDisposed) return false;
         LetGo();
         return true;
     }

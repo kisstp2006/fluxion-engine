@@ -21,6 +21,7 @@ internal static class EndingTests
         SaysGoodbye(check);
         StateLeft(check);
         GameOver(check);
+        BeforeItBegan(check);
     }
 
     /// <summary>Counts its frames, and as it stops saves how many, whether it is the player, and how many it noted.</summary>
@@ -65,6 +66,17 @@ internal static class EndingTests
         using (var game = new Game("over")) Play(game);
         using var again = new Game("over", again: true);
         check(Kept(again.Application) == $"{Frames} frames, {Frames} notes, player: True", $"and as the game ends: {Kept(again.Application)}");
+    }
+
+    /// <summary>What was made for a graph whose world goes before it could begin is let go of with the world.</summary>
+    private static void BeforeItBegan(Action<bool, string> check)
+    {
+        using var game = new Game("unbegun");
+        var script = game.World.Spawn().AddGraph(game.Graph("keeper.fxgraph", Keeper()));
+        script.Set("frames", 3);
+        check(script.Instance is not null, "a graph has its variables before it begins, where they are asked for");
+        game.Application.SetState(new Playing());
+        check(script.Instance is null, "and none once its world is gone");
     }
 
     /// <summary>A message in OnStop is heard while the thing lives, and so is one said after the graph was taken off.</summary>

@@ -69,6 +69,7 @@ internal static class GraphWatchTests
             NotStartedByAnEditor(check);
             Watched(check);
             ListsAreShown(check);
+            WatchedInTheNextGame(check);
             StandsStill(check);
             TakesNoMemory(check);
         }
@@ -148,6 +149,26 @@ internal static class GraphWatchTests
         project.Put("Door", project.Add("door.fxgraph", Door));
         project.Run(3);
         check(!Live.Tell(Channel, JsonElement.Parse("{}")), "a game that no editor started has nobody who would follow a graph");
+    }
+
+    /// <summary>Two games one after another on one host, as a developer's run has them: the second one's things are told too.</summary>
+    private static void WatchedInTheNextGame(Action<bool, string> check)
+    {
+        Live.IsExpected = true;
+        using var host = GraphHost.Development = new GraphHost();
+        using var project = new GraphProject();
+        var asset = project.Add("doors/café.fxgraph", Door);
+        for (var game = 1; game <= 2; game++)
+        {
+            var editor = new Editor();
+            var door = project.Put("Café door", asset);
+            project.Run(2);
+            editor.Tell($$"""{ "watch": { "graph": "{{asset}}" } }""");
+            editor.Wait(project);
+            check(editor.Last("things") is { } things && things.GetProperty("count").GetInt32() == 1 && editor.AllRan().Any(ran => ran.GetProperty("id").GetUInt64() == door.Entity.Id.Value),
+                  $"what is watched is told of in game {game}: {editor}");
+            project.End();
+        }
     }
 
     private static void Watched(Action<bool, string> check)

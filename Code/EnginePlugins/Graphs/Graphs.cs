@@ -149,7 +149,14 @@ public sealed partial class Graphs : IDisposable
         if (_byAsset.TryGetValue(asset, out var known)) return known;
         var files = _files ?? throw new InvalidOperationException("graphs are read from a game's files, and none are attached");
         var path = files.Assets.PathOf(asset) ?? throw new InvalidOperationException($"no asset has the id {asset}");
-        if (_byPath.TryGetValue(path, out var held)) return _byAsset[asset] = held;
+        if (_byPath.TryGetValue(path, out var held))
+        {
+            if (PathNow(held) == path) return _byAsset[asset] = held;
+            // That one's file was moved, and another is where it was.
+            held.Path = PathNow(held);
+            _byPath.Remove(path);
+            _byPath[held.Path] = held;
+        }
         // One whose file is gone is as one with a problem: it runs once the file is there again.
         return files.TryReadBytes(path, out var file) ? Load(path, file, asset)
             : Take(path, [], new CompiledGraph(null, [new GraphProblem("", 0, NoFile, IsError: true)]), asset);
@@ -344,8 +351,8 @@ public sealed class Graph
 
     public Graphs Graphs { get; }
 
-    /// <summary>The file it was read from, and the module's name in the host.</summary>
-    public string Path { get; }
+    /// <summary>The file it was read from. One that was moved has its new one once another graph is read from where it was.</summary>
+    public string Path { get; internal set; }
 
     /// <summary>What its file held that its code was made of.</summary>
     internal byte[] File
@@ -586,6 +593,8 @@ public sealed class GraphWorld : WorldModule, IPartByAsset
     public override void Dispose()
     {
         if (_graphs is not null) _graphs.FilesChanged -= FindAgain;
+        foreach (var script in _early) script.EndsUnstarted();
+        _early.Clear();
         _clock?.Dispose();
         base.Dispose();
     }
