@@ -113,6 +113,9 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
         return module;
     }
 
+    /// <summary>The first module that is a <typeparamref name="T"/>, for what the engine knows by an interface alone; null for none.</summary>
+    internal T? ModuleThatIs<T>() where T : class => _modules.Find(static module => module is T) as T;
+
     /// <summary>The module of that type, joined now when the world has none.</summary>
     public TModule ModuleOrAdd<TModule>() where TModule : WorldModule, new() =>
         TryGetModule<TModule>(out var module) ? module : AddModule(new TModule());

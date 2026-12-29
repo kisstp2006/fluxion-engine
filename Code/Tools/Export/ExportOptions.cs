@@ -23,6 +23,8 @@ public sealed class ExportOptions
     /// the project's <c>export.graphics</c> names, and its pictures and meshes as they are drawn. The copy is larger for it
     /// (<see cref="ExportResult.MadeAheadBytes"/>).</summary>
     public bool WithMadeAhead { get; init; } = true;
+    /// <summary>What makes of some of the project's files something else for the players; each is asked in turn, and the first that takes a file makes it.</summary>
+    public IReadOnlyList<IPlayersFileMaker> Makers { get; init; } = [new CompiledGraphs()];
 }
 
 /// <summary>What an export is doing, in this order.</summary>

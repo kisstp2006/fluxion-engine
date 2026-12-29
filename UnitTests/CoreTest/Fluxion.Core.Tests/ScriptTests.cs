@@ -36,6 +36,22 @@ internal sealed class FramesOnly : Script
     }
 }
 
+/// <summary>Finds out as it runs which hooks it has a use for.</summary>
+internal sealed class Choosing(ScriptHooks first, List<string> seen, string name) : Script
+{
+    public void Take(ScriptHooks hooks) => CallOnly(hooks);
+    public async void TakeLater(ScriptHooks hooks)
+    {
+        await NextFrame();
+        CallOnly(hooks);
+    }
+
+    protected override void OnStart() => CallOnly(first);
+    protected override void OnFixedUpdate(float delta) => seen.Add(name + " fixed");
+    protected override void OnUpdate(float delta) => seen.Add(name + " update");
+    protected override void OnStop() => seen.Add(name + " stop");
+}
+
 internal sealed class Throwing : Script
 {
     protected override void OnUpdate(float delta) => throw new InvalidOperationException("a script's own mistake");
@@ -117,6 +133,30 @@ internal static partial class Program
         world.Step();
         Check(seen.SequenceEqual(["second update"]), "paused, only what runs paused: " + string.Join(", ", seen));
         world.Paused = false;
+    }
+
+    private static void ScriptsChooseTheirHooks()
+    {
+        var seen = new List<string>();
+        var world = TestWorld();
+        var first = world.Spawn().AddScript(new Choosing(ScriptHooks.Stop, seen, "first"));
+        var second = world.Spawn().AddScript(new Choosing(ScriptHooks.Update, seen, "second"));
+        world.Step();
+        world.Step();
+        Check(seen.SequenceEqual(["second update", "second update"]), "only the hooks a script has a use for are called: " + string.Join(", ", seen));
+        seen.Clear();
+        first.Take(ScriptHooks.All);
+        world.Step();
+        Check(seen.Where(said => said.EndsWith("update", StringComparison.Ordinal)).SequenceEqual(["first update", "second update"]),
+              "one taken up later is called in its script's place: " + string.Join(", ", seen));
+        second.TakeLater(ScriptHooks.None);
+        world.Step();
+        seen.Clear();
+        world.Step();
+        Check(!seen.Contains("second update") && seen.Contains("first update"), "and one let go of after a wait is called no more: " + string.Join(", ", seen));
+        seen.Clear();
+        world.Dispose();
+        Check(seen.SequenceEqual(["first stop"]), "as at the end: " + string.Join(", ", seen));
     }
 
     private static void ScriptsStop()

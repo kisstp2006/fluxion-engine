@@ -23,9 +23,10 @@ internal sealed class AssetCheck(string copy, string projectRoot)
     public IReadOnlyList<NamedPlace> OnlyHere => [.. _onlyHere];
 
     /// <summary>Reads one file, by its path from the copy's folder.</summary>
-    public void Read(string file)
+    /// <param name="madeOf">The project's file that the copy's was made of, which names its assets where what was made no longer shows them.</param>
+    public void Read(string file, string? madeOf = null)
     {
-        var path = Path.Combine(copy, file);
+        var path = madeOf ?? Path.Combine(copy, file);
         if (!IsJson(path)) return;
         var text = File.ReadAllBytes(path).AsSpan();
         if (text.StartsWith(ByteOrderMark)) text = text[ByteOrderMark.Length..];

@@ -92,6 +92,7 @@ public sealed partial class Scripts
     /// <summary>Every started script in the hooks it overrides, in the order the scripts were added.</summary>
     private void HookAgain()
     {
+        _areHooksOthers = false;
         HookList[] hooks = [_fixed, _update, _input, _unhandled, _stop];
         foreach (var hook in hooks)
         {
@@ -103,14 +104,7 @@ public sealed partial class Scripts
             foreach (var script in onEntity)
                 if (script.Started) started.Add(script);
         started.Sort(InOrder);
-        foreach (var script in started)
-        {
-            if ((script.Hooks & ScriptHooks.FixedUpdate) != 0) _fixed.Add(script);
-            if ((script.Hooks & ScriptHooks.Update) != 0) _update.Add(script);
-            if ((script.Hooks & ScriptHooks.Input) != 0) _input.Add(script);
-            if ((script.Hooks & ScriptHooks.UnhandledInput) != 0) _unhandled.Add(script);
-            if ((script.Hooks & ScriptHooks.Stop) != 0) _stop.Add(script);
-        }
+        foreach (var script in started) Hook(script);
         _activeAt = ulong.MaxValue;
     }
 

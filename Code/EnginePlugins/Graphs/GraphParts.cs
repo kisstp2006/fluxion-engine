@@ -11,7 +11,7 @@ namespace Fluxion.Plugins.Scripting;
 
 /// <summary>What a scene's connections name by a graph's file, as <c>uid://….Opened</c>: the messages of its own, and those of its
 /// functions that its author offers to others.</summary>
-internal sealed unsafe class GraphParts(Graphs graphs) : IPartByAsset
+internal sealed unsafe class GraphParts(Graphs graphs)
 {
     public PartMessage? FindMessage(AssetId file, string name, out string wrong)
     {

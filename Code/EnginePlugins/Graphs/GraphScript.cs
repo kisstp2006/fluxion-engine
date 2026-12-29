@@ -37,7 +37,6 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     private Dictionary<string, string>? _given;
     private Dictionary<string, EntityId>? _givenEntities;
     private bool _hasStarted;
-    private int _connectedVersion;
     /// <summary>Whether an editor is told what it does.</summary>
     internal bool IsFollowed;
     private Hearing[] _hearing = [];
@@ -52,6 +51,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     }
 
     internal const string GraphKey = "graph";
+    private const string NoPlugin = "graphs run only in a game whose project has the plugin Graphs turned on";
 
     /// <summary>The graph's asset: what a scene holds it by.</summary>
     [SavedAs(GraphKey)]
@@ -65,28 +65,40 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     protected override void OnStart()
     {
+        // One that cannot begin has no use for the frames that follow.
+        CallOnly(ScriptHooks.Start | ScriptHooks.Stop);
         Made();
         _hasStarted = true;
         _graph!.Graphs.Watch?.Began(this);
-        Connect();
-        if (_graph.Starts) Call(_graph.Graphs.Start, null);
+        TakeCode();
+        _graph.Running.Add(this);
+        if (_graph.Starts) Call(_graph, _graph.Graphs.Start, null);
     }
 
+    /// <summary>The graph's code is there, or is another: its variables have their lists, its handlers are connected, and the hooks called that it has.</summary>
+    internal void TakeCode()
+    {
+        MakeLists();
+        Connect();
+        CallOnly(ScriptHooks.Start | ScriptHooks.Stop | _graph!.Hooks);
+    }
+
+    private GraphWorld Runs => World.TryGetModule<GraphWorld>(out var world) ? world : throw new InvalidOperationException(NoPlugin);
+
     /// <summary>Its graph, read when it is first asked for.</summary>
-    internal Graph Loaded() => _graph ??= World.Module<GraphWorld>().Graphs.Load(Asset);
+    internal Graph Loaded() => _graph ??= Runs.Graphs.Load(Asset);
 
     /// <summary>The graph's variables for this entity, made when it starts, or before when code reads or gives one.</summary>
     private GraphInstance Made()
     {
         if (_instance is not null) return _instance;
         if (!IsAttached) throw new InvalidOperationException($"{Loaded()} is on no entity, and runs on none");
-        var world = World.Module<GraphWorld>();
-        _instance = Loaded().Graphs.Runtime.CreateInstance(_graph!.Module, Entity.Id.Value, world.Clock);
+        _instance = Loaded().Graphs.Runtime.CreateInstance(_graph!.Module, Entity.Id.Value, Runs.Clock);
         _instance.Owner = this;
         _pointer = (void*)_instance.Pointer;
         MakeLists();
         TakeGiven();
-        if (!_hasStarted) world.MadeEarly(this);
+        if (!_hasStarted) Runs.MadeEarly(this);
         return _instance;
     }
 
@@ -109,26 +121,16 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         _pointer = null;
     }
 
-    protected override void OnFixedUpdate(float delta)
-    {
-        if (_graph!.FixedUpdates) Call(_graph.Graphs.FixedUpdate, &delta);
-    }
+    protected override void OnFixedUpdate(float delta) => Call(_graph!, _graph!.Graphs.FixedUpdate, &delta);
 
-    protected override void OnUpdate(float delta)
-    {
-        if (_connectedVersion != _graph!.Version)
-        {
-            MakeLists();
-            Connect();
-        }
-        if (_graph.Updates) Call(_graph.Graphs.Update, &delta);
-    }
+    protected override void OnUpdate(float delta) => Call(_graph!, _graph!.Graphs.Update, &delta);
 
     protected override void OnStop()
     {
         if (_instance is null) return;
-        if (_graph!.Stops) Call(_graph.Graphs.Stop, null);
+        if (_graph!.Stops) Call(_graph, _graph.Graphs.Stop, null);
         Disconnect();
+        _graph.Running.Remove(this);
         _graph.Graphs.Watch?.Ended(this);
         LetGo();
         _hasStarted = false;
@@ -136,19 +138,16 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     protected override void OnInput(InputEvent input)
     {
-        if (_graph is { Inputs: true }) Hear(_graph.Graphs.Input, input);
+        if (_graph is not null) Hear(_graph.Graphs.Input, input);
     }
 
     protected override void OnUnhandledInput(InputEvent input)
     {
-        if (_graph is { UnhandledInputs: true }) Hear(_graph.Graphs.UnhandledInput, input);
+        if (_graph is not null) Hear(_graph.Graphs.UnhandledInput, input);
     }
 
-    private void Call(uint hook, float* delta)
-    {
-        void** args = stackalloc void*[] { delta };
-        _graph!.Graphs.Host.CallHook(_graph.Module, hook, _pointer, delta is null ? null : args);
-    }
+    // Of thousands in each frame: the graph's own fields are at hand from the one before, and nothing else is read of this one.
+    private void Call(Graph graph, uint hook, float* delta) => graph.Host.CallHook(graph.Module, hook, _pointer, (void**)&delta);
 
     /// <summary>An input hook given the event as a record: taken when the graph gives true.</summary>
     private void Hear(uint hook, InputEvent input)
@@ -274,7 +273,6 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         _hearing = waited.Length + handlers.Length == 0 ? [] : new Hearing[waited.Length + handlers.Length];
         for (var index = 0; index < waited.Length; index++) _hearing[index] = new Hearing(this, waited[index]);
         for (var index = 0; index < handlers.Length; index++) _hearing[waited.Length + index] = new Hearing(this, handlers[index]);
-        _connectedVersion = _graph.Version;
     }
 
     private void Disconnect()

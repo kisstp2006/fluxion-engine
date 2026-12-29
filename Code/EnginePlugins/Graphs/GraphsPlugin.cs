@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
@@ -24,30 +25,51 @@ public sealed class GraphSettings
 }
 
 /// <summary>What the graphs of a game run on: under <c>fluxion run</c> the host that holds the project's C# too and reads what changes again,
-/// otherwise one of its own. They are read from the application's files and run in each world it makes.</summary>
+/// otherwise one of its own. They are read from the application's files and run in each world it makes. It is made as a game starts that has
+/// graphs, so that the first of them does not hold a frame up; a game that has none loads nothing for them.</summary>
 public sealed class GraphsService : GameService
 {
-    private readonly GraphHost? _own;
+    private readonly GameApplication? _application;
+    private readonly int _stepsACall;
+    private GraphHost? _own;
+    private Scripting.Graphs? _graphs;
 
     public GraphsService(PluginContext context, GraphSettings settings)
     {
-        Host = GraphHost.Development ?? (_own = new GraphHost());
-        Host.Graphs.StepsACall = settings.StepsACall;
-        if (context.Application is not { } application) return;
-        Host.Graphs.Attach(application.Files);
-        if (Live.IsExpected) Host.Graphs.Watch = new GraphWatch(Host.Graphs, application);
+        (_application, _stepsACall) = (context.Application, settings.StepsACall);
+        // An editor asks after them before there is one.
+        if (Live.IsExpected || _application?.Files.Assets.HasAny(Scripting.Graphs.Extension) is true) _graphs = Begin();
     }
 
-    public GraphHost Host { get; }
+    public Scripting.Graphs Graphs => _graphs ??= Begin();
 
-    protected override void WorldMade(GameWorld world) => Host.Graphs.Attach(world);
+    public GraphHost Host => Graphs.Owner;
 
-    protected override void Update() => Host.Graphs.Watch?.Tell();
+    private Scripting.Graphs Begin()
+    {
+        var graphs = (GraphHost.Development ?? (_own = new GraphHost())).Graphs;
+        graphs.StepsACall = _stepsACall;
+        if (_application is null) return graphs;
+        graphs.Attach(_application.Files);
+        _application.Resources.AddReloader(graphs);
+        if (Live.IsExpected) graphs.Watch = new GraphWatch(graphs, _application);
+        return graphs;
+    }
+
+    protected override void WorldMade(GameWorld world) => GraphWorld.Join(world, () => Graphs);
+
+    protected override void Update() => _graphs?.Watch?.Tell();
+
+    /// <summary>What graphs of this game can call, by which an export compiles them.</summary>
+    protected override void Describe(string folder) => File.WriteAllText(Path.Combine(folder, GraphText.ApiFile), Graphs.Api);
 
     protected override void Dispose(bool disposing)
     {
-        Host.Graphs.Watch?.Dispose();
-        Host.Graphs.Watch = null;
+        if (_graphs?.Watch is { } watch)
+        {
+            watch.Dispose();
+            _graphs.Watch = null;
+        }
         _own?.Dispose();
     }
 }

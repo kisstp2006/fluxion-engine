@@ -85,23 +85,12 @@ public sealed unsafe class SceneConnections : WorldModule
     }
 
     private readonly Dictionary<EntityId, List<ConnectionRow>> _byEntity = [];
-    private readonly ConnectionNames _names = new();
-
-    /// <summary>What finds the messages and methods that rows name by a file, <c>uid://….Opened</c>; null where nothing here does.</summary>
-    public IPartByAsset? Files
-    {
-        get => _names.Files;
-        set
-        {
-            _names.Files = value;
-            FindFilesAgain();
-        }
-    }
+    private ConnectionNames _names = null!;
 
     /// <summary>What waits for the frame's end, and for the script it calls to start.</summary>
     private readonly CallQueue _later = new(), _waiting = new();
 
-    protected override void Initialize() { }
+    protected override void Initialize() => _names = new(World.ModuleThatIs<IPartByAsset>);
 
     /// <summary>What <paramref name="entity"/>'s messages have called, in order. A row that cannot be read is not among them.</summary>
     public IReadOnlyList<SceneConnection> Of(GameEntity entity) =>
@@ -172,7 +161,7 @@ public sealed unsafe class SceneConnections : WorldModule
         else row.Call = call;
     }
 
-    /// <summary>Finds again what rows name by a file, one of which was read anew, and says what is not there any more.</summary>
+    /// <summary>Finds again what rows name by a file, as one was read anew or what runs them came, and says what is not there any more.</summary>
     public void FindFilesAgain()
     {
         _names.Forget();

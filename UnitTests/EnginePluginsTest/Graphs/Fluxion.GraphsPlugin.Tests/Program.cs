@@ -25,6 +25,16 @@ void Check(bool condition, string what)
 }
 
 if (PlayedGraphTests.IsGame(args)) return;
+if (args is [GraphGamesTests.PlayArgument, var graphs])
+{
+    GraphGamesTests.PlayWith(int.Parse(graphs));
+    return;
+}
+if (args is ["bench", "followed"])
+{
+    GraphWatchTests.Bench();
+    return;
+}
 if (args is ["bench"])
 {
     GraphBench();
@@ -34,11 +44,12 @@ if (args is ["bench"])
 GraphsRun();
 GraphWorldTests.Run(Check);
 GraphCodeTests.Run(Check);
-GraphFilesReload();
+GraphFilesTests.Run(Check);
 GraphPluginTests.Run(Check);
 GraphPlacesTests.Run(Check);
 GraphWatchTests.Run(Check);
 await PlayedGraphTests.Run(Check);
+GraphGamesTests.Run(Check);
 Console.WriteLine($"Fluxion.GraphsPlugin: {checks} checks passed");
 return;
 
@@ -235,28 +246,51 @@ unsafe void GraphsRun()
 // What Code/Tools/Bench measures of a script's update, a field of its own moved each frame, done by a graph.
 unsafe void GraphBench()
 {
-    const int Count = 10_000, Frames = 500, Runs = 5;
-    static double Best(GameWorld world)
+    // Many short runs, of which the fastest had the processor to itself, whatever else the computer does meanwhile.
+    const int Count = 10_000, Frames = 10, Runs = 250;
+    static (double Best, double Median) Took(GameWorld world)
     {
         // Warmed up for a time rather than a number of frames: the runtime makes the code a frame runs fast only once
         // nothing new has been compiled for a while, and a short warm-up would measure part of it before.
         var warming = System.Diagnostics.Stopwatch.GetTimestamp();
         while (System.Diagnostics.Stopwatch.GetElapsedTime(warming).TotalSeconds < WarmUpSeconds) world.Step();
-        var best = double.MaxValue;
+        var took = new double[Runs];
         for (var run = 0; run < Runs; run++)
         {
             var began = System.Diagnostics.Stopwatch.GetTimestamp();
             for (var frame = 0; frame < Frames; frame++) world.Step();
-            best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames);
+            took[run] = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames;
         }
-        return best;
+        Array.Sort(took);
+        return (took[0], took[Runs / 2]);
+    }
+    // The first graph of a game, for which all that runs them is made: one that was compiled, as in a copy for players, and a text.
+    var compiled = GraphCompiler.Compile(GraphFile.Parse(GraphGame.Idler()), ApiDescription.Parse(OfAnother())).Image!;
+    static string OfAnother()
+    {
+        using var another = new GraphHost();
+        return another.Graphs.Api;
+    }
+    foreach (var (what, file) in ((string, byte[])[])[("compiled before", compiled), ("a text", Encoding.UTF8.GetBytes(GraphGame.Idler()))])
+    {
+        var took = new double[20];
+        for (var time = 0; time < took.Length; time++)
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            using var made = new GraphHost();
+            made.Graphs.Load("res://first.fxgraph", file);
+            took[time] = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+        }
+        var first = took[0];
+        Array.Sort(took);
+        Console.WriteLine($"the first graph of a game, {what}: {first:F2} ms, once the code is warm {took[0]:F2}, median {took[took.Length / 2]:F2}");
     }
     using var scripting = new GraphHost();
-    double empty;
+    (double Best, double Median) empty;
     using (var world = new GameWorld(new FrameTime(FrameSeconds)))
     {
         scripting.Graphs.Attach(world);
-        empty = Best(world);
+        empty = Took(world);
     }
     using (var world = new GameWorld(new FrameTime(FrameSeconds)))
     {
@@ -264,8 +298,8 @@ unsafe void GraphBench()
         var mover = scripting.Graphs.Load("res://mover.fxgraph", GraphGame.Mover());
         var movers = new GraphScript[Count];
         for (var index = 0; index < Count; index++) movers[index] = world.Spawn().AddGraph(mover);
-        var frame = Best(world);
-        Console.WriteLine($"a graph's update, of {Count}:             {(frame - empty) / Count,8:F2} ns  ({*(float*)movers[^1].Instance!.Variable("x")!.Value.Address:F1} s)");
+        var frame = Took(world);
+        Console.WriteLine($"a graph's update, of {Count}:             {(frame.Best - empty.Best) / Count,8:F2} ns, median {(frame.Median - empty.Median) / Count:F2}  ({*(float*)movers[^1].Instance!.Variable("x")!.Value.Address:F1} s)");
 
         // Where it goes: the host's call for each instance, the compiled entry called straight, every instance in one
         // host call, and an update that does nothing: the VM's own cost of a call.
@@ -332,33 +366,5 @@ unsafe void GraphBench()
 
 
 // A graph given by its asset, its file saved again: what a development run reloads between two frames.
-unsafe void GraphFilesReload()
-{
-    var folder = Path.Combine(Path.GetTempPath(), $"fluxion-graph-files-{Environment.ProcessId}");
-    Directory.CreateDirectory(folder);
-    try
-    {
-        var file = Path.Combine(folder, "door.fxgraph");
-        File.WriteAllText(file, GraphGame.Blinker(1));
-        var files = new Fluxion.Core.Files.GameFiles(folder, Path.Combine(folder, "user"));
-        using var scripting = new GraphHost();
-        using var world = new GameWorld(new FrameTime(FrameSeconds));
-        scripting.Graphs.Attach(files);
-        scripting.Graphs.Attach(world);
-        var door = world.Spawn(new Timer()).AddGraph(scripting.Graphs.Load(files.Assets.EnsureId("res://door.fxgraph")));
-        world.Step();
-        var ticks = *(int*)door.Instance!.Variable("ticks")!.Value.Address;
-        File.WriteAllText(file, GraphGame.Blinker(2));
-        Check(scripting.Graphs.ReloadFile(file) && !scripting.Graphs.ReloadFile(Path.Combine(folder, "other.fxgraph")),
-              "a graph's saved file reloads it, and a file of no graph's reloads nothing");
-        world.Step();
-        Check(*(int*)door.Instance!.Variable("ticks")!.Value.Address == ticks + 2, "and its newer code runs from the next frame");
-    }
-    finally
-    {
-        Directory.Delete(folder, recursive: true);
-    }
-}
-
 /// <summary>How the graph bench calls an update.</summary>
 internal enum Way { HostCall, Entry, AllAtOnce }

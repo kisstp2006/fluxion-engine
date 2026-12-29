@@ -49,6 +49,7 @@ internal static class OutsideTests
             BeforeItStarts(game, door, check);
             ByItsNames(game, check);
             ByAScene(game, door, check);
+            Mended(game, check);
         }
         AfterARename(check);
     }
@@ -295,6 +296,22 @@ internal static class OutsideTests
         check(lost.Contains("no function \"Open\""), $"a function that went by another name is told of: {lost}");
         game.Graphs.Graphs.Reload(door, Door().Write());
         Plays(game, cafe, door.Asset, check);
+    }
+
+    /// <summary>A scene's connection to a graph that has a problem, until it is mended.</summary>
+    private static void Mended(Game game, Action<bool, string> check)
+    {
+        var asset = game.File("Broken door.fxgraph", "no graph"u8.ToArray());
+        var (broken, timer) = (Named(game, "Broken door"), Named(game, "Timer"));
+        var graph = game.Graphs.Graphs.Load(asset);
+        var said = Heard(() => game.World.ModuleOrAdd<SceneConnections>().Add(timer, new("Timer.Timeout", broken.Uuid, $"{asset}.Open") { With = """{"speed": 4}""" }));
+        check(!graph.HasCode && said.Contains("does not compile"), $"a connection to a graph with a problem says so: {said}");
+        check(game.Graphs.Graphs.Reload(graph, Door().Write()), "it is mended");
+        var script = broken.AddGraph(graph);
+        game.Frames(1);
+        timer.Send(new Timer.Timeout());
+        game.Frames(1);
+        check(script.Get<float>("speed") == 4, "and the connection is as good as any");
     }
 
     /// <summary>What a tree of <see cref="ByAScene"/> does when its door is opened and its timer is up.</summary>

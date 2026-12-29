@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Unicode;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Assets;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Reflect;
@@ -12,7 +13,11 @@ namespace Fluxion.Plugins.Scripting;
 /// <summary>A short line that values are written into, cut off with a sign where they are longer. It takes no memory.</summary>
 internal ref struct ShortLine(Span<char> room)
 {
-    private const char Cut = '…';
+    private const char CutOff = '…';
+
+    /// <summary>Whether nothing more of what is added would be seen.</summary>
+    public readonly bool IsFull => _length == _room.Length;
+
     private readonly Span<char> _room = room;
     private int _length;
 
@@ -23,8 +28,11 @@ internal ref struct ShortLine(Span<char> room)
         var fits = Math.Min(text.Length, _room.Length - _length);
         text[..fits].CopyTo(_room[_length..]);
         _length += fits;
-        if (fits < text.Length) _room[^1] = Cut;
+        if (fits < text.Length) Cut();
     }
+
+    /// <summary>There would be more of it.</summary>
+    public readonly void Cut() => _room[^1] = CutOff;
 
     public void Add(scoped ReadOnlySpan<byte> utf8)
     {
@@ -47,19 +55,19 @@ internal abstract unsafe class ValueText
     public const int Longest = 64;
 
     /// <param name="Size">How many bytes a value has.</param>
-    /// <param name="HoldsText">Whether it points at text, which is gone once the call goes on.</param>
-    private ValueText(ReflectType type, bool holdsText = false) => (Size, HoldsText) = (type.Size, holdsText);
+    /// <param name="PointsAtIt">Whether it only says where the value is, as of a text or a list, which is gone or another once the call goes on.</param>
+    private ValueText(ReflectType type, bool pointsAtIt = false) => (Size, PointsAtIt) = (type.IsNull ? 0 : type.Size, pointsAtIt);
 
     public int Size { get; }
-    public bool HoldsText { get; }
+    public bool PointsAtIt { get; }
 
     /// <param name="world">Where the things are that it may name.</param>
     public abstract void Write(ref ShortLine line, byte* value, GameWorld? world);
 
-    /// <param name="handle">The type that things are held by.</param>
-    public static ValueText Of(ReflectType type, ReflectType handle) =>
+    public static ValueText Of(ReflectType type, EngineApi api) =>
         type.IsNull ? new Unknown(type)
-        : type.Equals(handle) ? new Thing(type)
+        : type.Equals(api.TypeNamed(ApiTypeNames.Handle)) ? new Thing(type)
+        : GraphLists.Named(type.Name) is { } list ? new List(type, list, Of(api.TypeNamed(list.Item), api))
         : type.Name == nameof(Color) && type.Size == sizeof(Color) ? new Colour(type)
         : type.Name == nameof(AssetId) && type.Size == sizeof(AssetId) ? new Asset(type)
         : type.Kind switch
@@ -69,7 +77,7 @@ internal abstract unsafe class ValueText
             ReflectKind.Float => new Fraction(type),
             ReflectKind.Enum => new Named(type),
             ReflectKind.String => new Text(type),
-            ReflectKind.Record => new Record(type, handle),
+            ReflectKind.Record => new Record(type, api),
             _ => new Unknown(type),
         };
 
@@ -133,7 +141,7 @@ internal abstract unsafe class ValueText
         }
     }
 
-    private sealed class Text(ReflectType type) : ValueText(type, holdsText: true)
+    private sealed class Text(ReflectType type) : ValueText(type, pointsAtIt: true)
     {
         public override void Write(ref ShortLine line, byte* value, GameWorld? world) => line.Add(((ReflectStr*)value)->Utf8);
     }
@@ -185,16 +193,25 @@ internal abstract unsafe class ValueText
         }
     }
 
+    /// <summary>How many there are, and the first of them: <c>3: Lamp #12, Lamp #14, Door #9</c>.</summary>
+    private sealed class List(ReflectType type, GraphLists list, ValueText item) : ValueText(type, pointsAtIt: true)
+    {
+        public override void Write(ref ShortLine line, byte* value, GameWorld? world)
+        {
+            if (world is not null) list.Write(ref line, world.Lists, *(ulong*)value, item);
+        }
+    }
+
     private sealed class Record : ValueText
     {
         private readonly (string Name, int Offset, ValueText Text)[] _fields;
         /// <summary>One of numbers alone, as a vector is, is written without the names of its fields.</summary>
         private readonly bool _isPlain;
 
-        public Record(ReflectType type, ReflectType handle) : this(type, [.. Enumerable.Range(0, type.FieldCount).Select(type.Field).Where(field => !field.IsProperty)
-            .Select(field => (field.Name, field.Offset, Of(field.Type, handle)))]) { }
+        public Record(ReflectType type, EngineApi api) : this(type, [.. Enumerable.Range(0, type.FieldCount).Select(type.Field).Where(field => !field.IsProperty)
+            .Select(field => (field.Name, field.Offset, Of(field.Type, api)))]) { }
 
-        private Record(ReflectType type, (string, int, ValueText Text)[] fields) : base(type, Array.Exists(fields, field => field.Text.HoldsText)) =>
+        private Record(ReflectType type, (string, int, ValueText Text)[] fields) : base(type, Array.Exists(fields, field => field.Text.PointsAtIt)) =>
             (_fields, _isPlain) = (fields, Array.TrueForAll(fields, field => field.Text is Fraction or Whole));
 
         public override void Write(ref ShortLine line, byte* value, GameWorld? world)

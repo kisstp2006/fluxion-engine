@@ -20,12 +20,10 @@ internal sealed record ConnectionMethod(string Part, string Name, ApiParameter[]
 
 /// <summary>Finds messages, methods and types by the names a scene gives them, in the tables the generators wrote. What was
 /// found is kept: many entities say the same.</summary>
-internal sealed class ConnectionNames
+/// <param name="files">What finds those that are named by a file; null where nothing does.</param>
+internal sealed class ConnectionNames(Func<IPartByAsset?> files)
 {
     private const string EntityClass = "Entity";
-
-    /// <summary>What finds those that are named by a file.</summary>
-    public IPartByAsset? Files { get; set; }
 
     private readonly Dictionary<string, ConnectionMessage> _messages = [];
     private readonly Dictionary<string, ConnectionMethod> _methods = [];
@@ -43,7 +41,7 @@ internal sealed class ConnectionNames
         if (_messages.TryGetValue(name, out var known)) return known;
         if (IsInFile(name))
         {
-            if (FileOf(name, out var file, out var inFile, out wrong) && Files!.FindMessage(file, inFile, out wrong) is { } said) return _messages[name] = new(said.Event, said.Holds);
+            if (FileOf(name, out var file, out var inFile, out wrong) is { } parts && parts.FindMessage(file, inFile, out wrong) is { } said) return _messages[name] = new(said.Event, said.Holds);
             return null;
         }
         (ApiEvent Event, ScriptApiPart Part)? found = null;
@@ -66,14 +64,19 @@ internal sealed class ConnectionNames
     /// <summary>Whether a name is one of something in a file, as <c>uid://….Opened</c>.</summary>
     public static bool IsInFile(string name) => name.StartsWith(AssetId.Scheme, StringComparison.Ordinal);
 
-    /// <summary>The file and what is meant in it: the name stands behind the last dot.</summary>
-    private bool FileOf(string name, out AssetId file, out string inFile, out string wrong)
+    /// <summary>The file and what is meant in it, whose name stands behind the last dot, and who finds that; null, with what is wrong, where nobody can.</summary>
+    private IPartByAsset? FileOf(string name, out AssetId file, out string inFile, out string wrong)
     {
         var dot = name.LastIndexOf('.');
         (file, inFile) = (default, name[(dot + 1)..]);
-        wrong = dot < 0 || !AssetId.TryParse(name.AsSpan(0, dot), out file) ? $"\"{name}\" is no file's uid:// and a name in it, as \"{AssetId.Scheme}….Opened\""
-            : Files is null ? "nothing here runs what is in files, as graphs: a plugin does" : "";
-        return wrong.Length == 0;
+        if (dot < 0 || !AssetId.TryParse(name.AsSpan(0, dot), out file))
+        {
+            wrong = $"\"{name}\" is no file's uid:// and a name in it, as \"{AssetId.Scheme}….Opened\"";
+            return null;
+        }
+        var parts = files();
+        wrong = parts is null ? "nothing here runs what is in files, as graphs: a plugin does" : "";
+        return parts;
     }
 
     public ConnectionMethod? FindMethod(string call, out string wrong)
@@ -85,7 +88,7 @@ internal sealed class ConnectionNames
         }
         if (IsInFile(call))
         {
-            if (!FileOf(call, out var file, out var name, out wrong) || Files!.FindMethod(file, name, out wrong) is not { } inFile) return null;
+            if (FileOf(call, out var file, out var name, out wrong)?.FindMethod(file, name, out wrong) is not { } inFile) return null;
             return _methods[call] = new(inFile.File, name, inFile.Parameters, null) { InFile = inFile };
         }
         var dot = call.LastIndexOf('.');

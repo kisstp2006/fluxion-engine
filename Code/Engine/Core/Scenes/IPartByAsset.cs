@@ -7,7 +7,7 @@ namespace Fluxion.Core.Scenes;
 
 /// <summary>Finds the messages and the methods that are written in files rather than in code, as those of a graph. A scene's
 /// connections name them by the file's identity, <c>uid://….Opened</c>, so that they are found though the file goes by another name.
-/// Given to <see cref="SceneConnections.Files"/>.</summary>
+/// The world's module that runs such files is one.</summary>
 public interface IPartByAsset
 {
     /// <summary>A message that something with this file on it says; null, with what is wrong, where there is none.</summary>

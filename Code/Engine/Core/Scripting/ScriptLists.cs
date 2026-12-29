@@ -122,8 +122,7 @@ public sealed class ScriptLists : WorldModule
     /// <summary>Lets go of a kept list; nothing for one that is gone.</summary>
     public void LetGo(ulong handle)
     {
-        var (place, generation) = HeldList.Of(handle);
-        if ((uint)place < (uint)_places.Count && _places[place].Generation == generation) LetGo(_places[place]);
+        if (Held(handle) is { } held) LetGo(held);
     }
 
     /// <summary>The list as it is now, for a loop that goes over it whatever is done to it meanwhile, until <see cref="Done"/>.</summary>
@@ -158,11 +157,25 @@ public sealed class ScriptLists : WorldModule
     }
 
     /// <summary>The list a handle names; throws where it is gone, or is one of something else.</summary>
-    public ScriptList<T> Find<T>(ulong handle)
+    public ScriptList<T> Find<T>(ulong handle) => Held(handle) switch
+    {
+        null => throw new InvalidOperationException(Gone),
+        HeldList<T> held => new(held),
+        _ => throw new InvalidOperationException($"it is no list of {typeof(T).Name}s"),
+    };
+
+    /// <summary>The same where it may be gone. No list at all, the handle nought, is one with nothing in it.</summary>
+    public bool TryFind<T>(ulong handle, out ScriptList<T> list)
+    {
+        var held = Held(handle) as HeldList<T>;
+        list = held is null ? default : new(held);
+        return held is not null || handle == 0;
+    }
+
+    private HeldList? Held(ulong handle)
     {
         var (place, generation) = HeldList.Of(handle);
-        if ((uint)place >= (uint)_places.Count || _places[place].Generation != generation) throw new InvalidOperationException(Gone);
-        return _places[place] is HeldList<T> held ? new(held) : throw new InvalidOperationException($"it is no list of {typeof(T).Name}s");
+        return (uint)place < (uint)_places.Count && _places[place].Generation == generation ? _places[place] : null;
     }
 
     private HeldList<T> Take<T>()

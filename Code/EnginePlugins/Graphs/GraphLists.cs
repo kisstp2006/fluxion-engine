@@ -81,6 +81,10 @@ internal abstract class GraphLists(string name, string item, string title)
     /// <param name="things">The things among it, as the scene's reader found them.</param>
     public abstract void Read(ScriptLists lists, ReflectType item, ulong list, string json, IReadOnlyList<EntityId>? things);
 
+    /// <summary>Writes how many are in a list, and the first of them, for a person: nothing for one that is gone.</summary>
+    /// <param name="item">How one of them is written.</param>
+    public abstract void Write(ref ShortLine line, ScriptLists lists, ulong list, ValueText item);
+
     /// <summary>One whose items are of <typeparamref name="T"/>.</summary>
     internal abstract class With<T>(string name, string item, string title) : GraphLists(name, item, title)
     {
@@ -104,6 +108,21 @@ internal abstract class GraphLists(string name, string item, string title)
             scene.Json.WriteStartArray();
             foreach (var item in scene.World.Lists.Find<T>(list)) Write(scene, type, item);
             scene.Json.WriteEndArray();
+        }
+
+        protected abstract void Write(ref ShortLine line, GameWorld world, T item, ValueText text);
+
+        public override void Write(ref ShortLine line, ScriptLists lists, ulong list, ValueText item)
+        {
+            if (!lists.TryFind<T>(list, out var found)) return;
+            line.Add(found.Count);
+            var at = 0;
+            for (; at < found.Count && !line.IsFull; at++)
+            {
+                line.Add(at == 0 ? ": " : ", ");
+                Write(ref line, lists.World, found[at], item);
+            }
+            if (at < found.Count) line.Cut();
         }
 
         public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things)
@@ -154,6 +173,7 @@ internal abstract class GraphLists(string name, string item, string title)
     {
         protected override T Taken(ApiArgs args, int index) => args.At<T>(index);
         protected override void Give(ApiResult result, T item) => result.Set(item);
+        protected override unsafe void Write(ref ShortLine line, GameWorld world, T item, ValueText text) => text.Write(ref line, (byte*)&item, world);
         // Not written raw, which would stand on one line with its neighbours.
         protected override unsafe void Write(SceneWriter scene, ReflectType type, T item)
         {
@@ -180,6 +200,12 @@ internal abstract class GraphLists(string name, string item, string title)
         protected override Entity Taken(ApiArgs args, int index) => ApiCall.FromHandle<Entity>(args.At<ulong>(index));
         protected override void Give(ApiResult result, Entity item) => result.Set(item.Id.Value);
 
+        protected override unsafe void Write(ref ShortLine line, GameWorld world, Entity item, ValueText text)
+        {
+            var handle = item.Id.Value;
+            text.Write(ref line, (byte*)&handle, world);
+        }
+
         // One that is gone is not kept, as a variable that holds it is not.
         protected override void Write(SceneWriter scene, ReflectType type, Entity item)
         {
@@ -199,6 +225,7 @@ internal abstract class GraphLists(string name, string item, string title)
     {
         protected override string Taken(ApiArgs args, int index) => args.Text(index);
         protected override void Give(ApiResult result, string item) => result.SetText(item);
+        protected override void Write(ref ShortLine line, GameWorld world, string item, ValueText text) => line.Add(item);
         protected override void Write(SceneWriter scene, ReflectType type, string item) => scene.Json.WriteStringValue(item);
         protected override string Read(ReflectType type, JsonElement item) => item.GetString() ?? "";
 

@@ -39,6 +39,7 @@ public sealed partial class Graphs : IDisposable
     /// <summary>Whether the engine calls a graph's function of that name by itself.</summary>
     internal static bool IsHook(string function) => function is StartHook or FixedUpdateHook or UpdateHook or StopHook or InputHook or UnhandledInputHook;
 
+    private const string NoFile = "there is no such file";
     private const string NoCompiler = "it is not compiled, and a copy of a game for players compiles none: export the game again";
     private readonly GraphHost _scripting;
     private readonly GraphCalls _calls;
@@ -89,6 +90,9 @@ public sealed partial class Graphs : IDisposable
 
     public ScriptHost Host => _scripting.Host;
 
+    /// <summary>The host it is of.</summary>
+    internal GraphHost Owner => _scripting;
+
     /// <summary>What the graphs are compiled against: the API as it is now, as JSON, described again when an assembly adds its part or
     /// the game's scripts change.</summary>
     public string Api
@@ -128,10 +132,7 @@ public sealed partial class Graphs : IDisposable
 
     /// <summary>Lets graphs run in <paramref name="world"/>: their waits counted with its time, and the graphs a scene
     /// names read from the files attached.</summary>
-    public void Attach(GameWorld world)
-    {
-        if (!world.TryGetModule<GraphWorld>(out _)) world.AddModule(new GraphWorld(this));
-    }
+    public void Attach(GameWorld world) => GraphWorld.Join(world, () => this);
 
     /// <summary>What a graph's "Is there" is told of a handle: whether the entity still is. Another object's, whose upper half is
     /// nought, is held by the engine as long as a graph can hold it.</summary>
@@ -145,7 +146,10 @@ public sealed partial class Graphs : IDisposable
         if (_byAsset.TryGetValue(asset, out var known)) return known;
         var files = _files ?? throw new InvalidOperationException("graphs are read from a game's files, and none are attached");
         var path = files.Assets.PathOf(asset) ?? throw new InvalidOperationException($"no asset has the id {asset}");
-        return _byPath.TryGetValue(path, out var held) ? _byAsset[asset] = held : Load(path, files.ReadBytes(path), asset);
+        if (_byPath.TryGetValue(path, out var held)) return _byAsset[asset] = held;
+        // One whose file is gone is as one with a problem: it runs once the file is there again.
+        return files.TryReadBytes(path, out var file) ? Load(path, file, asset)
+            : Take(path, [], new CompiledGraph(null, [new GraphProblem("", 0, NoFile, IsError: true)]), asset);
     }
 
     /// <summary>The graph whose file at <paramref name="path"/> holds <paramref name="text"/>; one loaded from that
@@ -154,16 +158,20 @@ public sealed partial class Graphs : IDisposable
     public Graph Load(string path, string text, AssetId asset = default) => Load(path, Encoding.UTF8.GetBytes(text), asset);
 
     /// <summary>The same for what the file holds as it is: its text, or what that was compiled to.</summary>
-    public Graph Load(string path, byte[] file, AssetId asset = default)
+    public Graph Load(string path, byte[] file, AssetId asset = default) =>
+        _byPath.TryGetValue(path, out var held) ? held : Take(path, file, Compile(file), asset);
+
+    private Graph Take(string path, byte[] file, CompiledGraph compiled, AssetId asset)
     {
-        if (_byPath.TryGetValue(path, out var held)) return held;
-        var compiled = Compile(file);
         _scripting.Engine.TakeScripts();
         var loaded = Host.Load(path, compiled.Image ?? [], out var module) == ScriptingStatus.Ok;
         var graph = new Graph(this, path, asset, module) { File = file };
         _byPath[path] = graph;
         _byModule[module] = graph;
         if (asset != AssetId.None) _byAsset[asset] = graph;
+        // What the host found as it loaded it was said before it was known whose that is.
+        if (compiled.Image is not null)
+            foreach (var said in Host.Diagnostics(module)) Reported(module, said);
         Report(module, path, compiled.Problems);
         if (loaded) graph.Found(compiled.Image!);
         return graph;
@@ -174,10 +182,11 @@ public sealed partial class Graphs : IDisposable
     public bool Reload(Graph graph, string text) => Reload(graph, Encoding.UTF8.GetBytes(text));
 
     /// <summary>The same for what the file holds as it is.</summary>
-    public bool Reload(Graph graph, byte[] file)
+    public bool Reload(Graph graph, byte[] file) => Take(graph, file, Compile(file));
+
+    private bool Take(Graph graph, byte[] file, CompiledGraph compiled)
     {
         graph.File = file;
-        var compiled = Compile(file);
         _scripting.Engine.TakeScripts();
         var loaded = false;
         if (compiled.Image is { } image)
@@ -204,24 +213,14 @@ public sealed partial class Graphs : IDisposable
         return reloaded;
     }
 
-    /// <summary>The graph loaded from its asset whose file on disk is <paramref name="file"/>, read again and reloaded:
-    /// what a development run does when the file is saved. Whether one was reloaded.</summary>
-    public bool ReloadFile(string file)
-    {
-        if (_files is null) return false;
-        file = System.IO.Path.GetFullPath(file);
-        foreach (var graph in _byAsset.Values)
-            if (_files.Assets.FileSystemPathOf(graph.Asset) is { } path && string.Equals(System.IO.Path.GetFullPath(path), file, StringComparison.OrdinalIgnoreCase))
-                return Reload(graph, File.ReadAllBytes(file));
-        return false;
-    }
+    // Describing the API takes a while, and nothing asks for it in a copy for players.
+    private CompiledGraph Compile(byte[] file) => Compile(file, GraphText.IsCompiled(file) ? "" : Api);
 
-    private CompiledGraph Compile(byte[] file)
+    private CompiledGraph Compile(byte[] file, string api)
     {
-        if (GraphImage.Is(file)) return new CompiledGraph(file, []);
+        if (GraphText.IsCompiled(file)) return new CompiledGraph(file, []);
         if (Compiler is null) return new CompiledGraph(null, [new GraphProblem("", 0, NoCompiler, IsError: true)]);
-        ReadOnlySpan<byte> text = file;
-        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api, watched: Watch is not null);
+        return Compiler.Compile(GraphText.Of(file), api, watched: Watch is not null);
     }
 
     /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
@@ -247,7 +246,13 @@ public sealed partial class Graphs : IDisposable
             if (_relink) Relink();
             return;
         }
-        if (loaded && graph.Pending is { } pending) graph.Found(pending);
+        if (loaded && graph.Pending is { } pending)
+        {
+            graph.Found(pending);
+            FilesChanged?.Invoke();
+        }
+        // The newer code cannot go on where the older one stood.
+        if (loaded && Runtime.Cut(module) is > 0 and var ended) Log.Info($"{graph.Path}: {ended} waiting calls ended, as the graph is another now");
         graph.Pending = null;
     }
 
@@ -299,6 +304,7 @@ public sealed class Graph
         Path = path;
         Asset = asset;
         Module = module;
+        Host = graphs.Host;
     }
 
     public Graphs Graphs { get; }
@@ -322,14 +328,14 @@ public sealed class Graph
 
     /// <summary>The line of its file on which a node stands, from 1; nought where its file is no text, or has no such node.</summary>
     internal int LineOf(string function, uint node) => _lines.TryGetValue((function, node), out var known) ? known
-        : _lines[(function, node)] = GraphImage.Is(File) ? 0 : GraphText.LineOf(File, function, node);
+        : _lines[(function, node)] = GraphText.IsCompiled(File) ? 0 : GraphText.LineOf(File, function, node);
 
     /// <summary>The asset it is, or none for a graph given as text.</summary>
     public AssetId Asset { get; }
 
     public ulong Module { get; }
 
-    /// <summary>One more each time its code changes: what a script on it connects its handlers again by.</summary>
+    /// <summary>One more each time its code changes.</summary>
     public int Version { get; private set; }
 
     /// <summary>Whether it has code: false while it has never compiled.</summary>
@@ -354,7 +360,12 @@ public sealed class Graph
 
     /// <summary>The image a reload is loading, taken when the host says it loaded.</summary>
     internal byte[]? Pending { get; set; }
-    internal bool Starts, FixedUpdates, Updates, Stops, Inputs, UnhandledInputs;
+    internal bool Starts, Stops;
+    /// <summary>Those its code has of what is called again and again.</summary>
+    internal ScriptHooks Hooks;
+    internal readonly ScriptHost Host;
+    /// <summary>The scripts that run it.</summary>
+    internal readonly HashSet<GraphScript> Running = [];
     internal Handler[] Handlers = NoHandlers;
     internal Awaited[] Waited = NoneWaited;
 
@@ -373,11 +384,10 @@ public sealed class Graph
             if (variable.Exported && (Scene.KeepsForEveryScript(variable.Name) || variable.Name == GraphScript.GraphKey))
                 host.Report(Module, Severity.Warning, $"the variable \"{variable.Name}\" is called as something that a scene keeps for every graph, and what a scene gives it is lost: give it another name", Path);
         Starts = host.HasHook(Module, Graphs.Start);
-        FixedUpdates = host.HasHook(Module, Graphs.FixedUpdate);
-        Updates = host.HasHook(Module, Graphs.Update);
         Stops = host.HasHook(Module, Graphs.Stop);
-        Inputs = host.HasHook(Module, Graphs.Input);
-        UnhandledInputs = host.HasHook(Module, Graphs.UnhandledInput);
+        ScriptHooks Has(uint hook, ScriptHooks which) => host.HasHook(Module, hook) ? which : ScriptHooks.None;
+        Hooks = Has(Graphs.FixedUpdate, ScriptHooks.FixedUpdate) | Has(Graphs.Update, ScriptHooks.Update)
+                | Has(Graphs.Input, ScriptHooks.Input) | Has(Graphs.UnhandledInput, ScriptHooks.UnhandledInput);
         var handlers = new List<Handler>();
         foreach (var (function, heard) in GraphImage.Handlers(image))
             if (MessageNamed(heard) is { } message && host.Entry(Module, function) is { IsNull: false } entry) handlers.Add(new Handler(message, entry));
@@ -387,7 +397,7 @@ public sealed class Graph
             if (MessageNamed(name) is { } message) waited.Add(new Awaited(message, host.Api.Event(name)));
         Waited = waited.Count == 0 ? NoneWaited : [.. waited];
         Version++;
-        if (Version > 1) Graphs.FilesChanged?.Invoke();
+        foreach (var script in Running) script.TakeCode();
         Graphs.Watch?.Changed(this);
     }
 
@@ -423,13 +433,44 @@ public sealed class GraphVariable(string name, string type, int offset, byte[] i
     public override string ToString() => $"{Name}: {Type}";
 }
 
-/// <summary>What lets graphs run in a world: the graphs it reads, and the clock that counts their waits with its time.</summary>
-public sealed class GraphWorld(Graphs graphs) : WorldModule
+/// <summary>What lets graphs run in a world: the graphs it reads, and the clock that counts their waits with its time. Both are there once the first
+/// graph of the world begins, and cost nothing before.</summary>
+public sealed class GraphWorld : WorldModule, IPartByAsset
 {
-    public Graphs Graphs { get; } = graphs;
+    private readonly Func<Graphs> _begin;
+    private GraphClock? _clock;
+    /// <summary>Asked each frame in place of the clock, so that a game without graphs does not even load what a clock is.</summary>
+    private bool _hasBegun;
+
+    private GraphWorld(Func<Graphs> begin) => _begin = begin;
+
+    /// <summary>Lets the graphs that <paramref name="begin"/> gives run in a world that has none yet.</summary>
+    internal static void Join(GameWorld world, Func<Graphs> begin)
+    {
+        if (world.TryGetModule<GraphWorld>(out _)) return;
+        world.AddModule(new GraphWorld(begin)).FindAgain();
+    }
+
+    public Graphs Graphs => _graphs ??= Joined(_begin());
+    private Graphs? _graphs;
+
+    private Graphs Joined(Graphs graphs)
+    {
+        graphs.FilesChanged += FindAgain;
+        return graphs;
+    }
+
+    /// <summary>What a scene's connections name in a graph may be another now.</summary>
+    private void FindAgain()
+    {
+        if (World.TryGetModule<SceneConnections>(out var connections)) connections.FindFilesAgain();
+    }
+
+    PartMessage? IPartByAsset.FindMessage(AssetId file, string name, out string wrong) => new GraphParts(Graphs).FindMessage(file, name, out wrong);
+    PartMethod? IPartByAsset.FindMethod(AssetId file, string name, out string wrong) => new GraphParts(Graphs).FindMethod(file, name, out wrong);
 
     /// <summary>What the graphs of this world wait by.</summary>
-    public GraphClock Clock { get; } = graphs.Runtime.CreateClock();
+    public GraphClock Clock => _clock ??= Begin();
 
     /// <summary>The values of the messages on their way: this frame's, and the last one's, which a call that was put off still takes.</summary>
     private readonly SayingRoom[] _rooms = [new(), new()];
@@ -438,16 +479,23 @@ public sealed class GraphWorld(Graphs graphs) : WorldModule
     /// <summary>Those whose variables were asked for before they started.</summary>
     private readonly List<GraphScript> _early = [];
 
-    protected override void Initialize()
+    protected override void Initialize() { }
+
+    private GraphClock Begin()
     {
         World.AddSystem(new GraphWaits(this));
         World.Messages.Handle((Entity _, in GraphSaying said) => said.Script.Raise(said.Name));
-        Connections.Files = new GraphParts(Graphs);
-        Graphs.FilesChanged += Connections.FindFilesAgain;
-        Clock.BeginFrame();
+        var clock = Graphs.Runtime.CreateClock();
+        clock.BeginFrame();
+        _hasBegun = true;
+        return clock;
     }
 
-    private SceneConnections Connections => World.ModuleOrAdd<SceneConnections>();
+    protected override void OnFrameEnd()
+    {
+        if (_hasBegun) BeginFrame();
+        else if (World.TryGetModule<ScriptLists>(out var lists)) lists.EndLoops();
+    }
 
     /// <summary>Sends a graph's thing a message of the graph's own.</summary>
     internal unsafe void Send(GraphScript script, GraphMessage message, void** values) =>
@@ -457,9 +505,9 @@ public sealed class GraphWorld(Graphs graphs) : WorldModule
 
     /// <summary>The next frame begins: what begins to wait in it is passed over by its waits, and comes back in the one after at the
     /// earliest, as a C# script's does.</summary>
-    protected override void OnFrameEnd()
+    private void BeginFrame()
     {
-        Clock.BeginFrame();
+        _clock!.BeginFrame();
         _room = 1 - _room;
         _rooms[_room].Clear();
         _early.RemoveAll(static script => script.HasStarted || script.EndsUnstarted());
@@ -469,8 +517,8 @@ public sealed class GraphWorld(Graphs graphs) : WorldModule
 
     public override void Dispose()
     {
-        Graphs.FilesChanged -= Connections.FindFilesAgain;
-        Clock.Dispose();
+        if (_graphs is not null) _graphs.FilesChanged -= FindAgain;
+        _clock?.Dispose();
         base.Dispose();
     }
 

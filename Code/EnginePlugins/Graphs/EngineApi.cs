@@ -379,7 +379,7 @@ public sealed unsafe partial class EngineApi : IDisposable
         return found.IsNull ? _api.Types.DefineOpaque(name, 0, 1) : found;
     }
 
-    private ReflectType TypeNamed(string name)
+    internal ReflectType TypeNamed(string name)
     {
         if (name == ApiTypeNames.Handle) return _api.HandleType;
         if (name == ApiTypeNames.Text) return _api.Types.Of<ReflectStr>();
