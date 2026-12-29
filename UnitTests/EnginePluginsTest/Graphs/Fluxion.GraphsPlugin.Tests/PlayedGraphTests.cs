@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
 using Fluxion.Graph.Compiler;
@@ -124,28 +126,49 @@ internal static class PlayedGraphTests
     /// <summary>What an editor gives a graph's variable in the running game counts from the next frame on.</summary>
     public static async Task GivenFromOutside(Action<bool, string> check)
     {
-        var (scene, runner) = (AssetId.Parse("b3b0c6a2-6f0e-4a57-9e52-2f1b3d1c7a11"), Guid.Parse("11111111-1111-4111-8111-111111111112"));
+        var (scene, house) = (AssetId.Parse("b3b0c6a2-6f0e-4a57-9e52-2f1b3d1c7a11"), AssetId.Parse("b3b0c6a2-6f0e-4a57-9e52-2f1b3d1c7a12"));
         using var project = new GraphProject($$""" "application": { "main_scene": "{{scene}}" }, "plugins": { "enabled": ["Graphs"] } """);
         var file = new GraphFile { Name = "runner" };
         file.Variables.Add(new Variable { Name = "speed", Type = "int", Default = 1, Exported = true });
         file.Variables.Add(new Variable { Name = "way", Type = "int", Exported = true });
+        file.Variables.Add(new Variable { Name = "said", Type = "ReflectStr", Default = "hello", Exported = true });
+        file.Variables.Add(new Variable { Name = "notes", Type = "NumberList", Exported = true });
+        file.Variables.Add(new Variable { Name = "friend", Type = "fx_scripting_handle", Exported = true });
         var update = GraphGame.Hook(file, "OnUpdate", out var entry);
         update.Link(entry, "then", GraphGame.Add(update, "way", GraphGame.Node(update, "var.get", "speed"), "value", null), "in");
-        File.WriteAllText(project.PathOf(Main), $$"""
-            { "fluxion_scene": 3, "entities": [ { "uuid": "{{runner}}", "name": "Runner",
-              "scripts": [ { "type": "Fluxion.Plugins.Scripting.GraphScript", "graph": "{{project.Add("runner.fxgraph", file.Write())}}" } ] } ] }
+        // The thing stands inside a house, which the scene has an instance of.
+        File.WriteAllText(project.PathOf("house.scene"), $$"""
+            { "fluxion_scene": 3, "entities": [ { "uuid": "11111111-1111-4111-8111-111111111114", "name": "House" },
+              { "uuid": "11111111-1111-4111-8111-111111111112", "name": "Runner", "parent": "11111111-1111-4111-8111-111111111114",
+                "scripts": [ { "type": "Fluxion.Plugins.Scripting.GraphScript", "graph": "{{project.Add("runner.fxgraph", file.Write())}}", "said": "from the house", "notes": [ 1, 2 ] } ] },
+              { "uuid": "11111111-1111-4111-8111-111111111113", "name": "Friend", "parent": "11111111-1111-4111-8111-111111111114" } ] }
             """);
+        File.WriteAllText(project.PathOf("house.scene.uid"), house.ToString());
+        File.WriteAllText(project.PathOf(Main), $$"""{ "fluxion_scene": 3, "entities": [ { "uuid": "11111111-1111-4111-8111-111111111115", "name": "Home", "instance": "{{house}}" } ] }""");
         File.WriteAllText(project.PathOf(Main + ".uid"), scene.ToString());
         using var play = new PlaySession(new PlayOptions { ProjectFolder = project.Folder, Program = typeof(PlayedGraphTests).Assembly.Location, Arguments = ["--user", project.PathOf(".user")] });
+        var said = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        play.Said += line => said.Enqueue(line.Text);
         play.Start();
         check(await play.Live.Joined.WaitAsync(Patience), "a game joins");
-        ulong? thing = null;
-        for (var waited = 0; thing is null && waited < Patience.TotalMilliseconds; waited += 10)
+        // A thing inside an instance has another UUID in the world than in the file: it is found as a person does.
+        async Task<LiveRow> The(string name)
         {
-            thing = (await play.Live.WhereAsync(runner).WaitAsync(Patience)).Thing?.Id;
-            await Task.Delay(10);
+            var found = new TaskCompletionSource<LiveRow>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Look(LiveFound came)
+            {
+                if (came.Rows.FirstOrDefault(row => row.Name == name) is { } row) found.TrySetResult(row);
+            }
+            play.Live.FoundCame += Look;
+            play.Live.Find(name, [], 5);
+            var thing = await found.Task.WaitAsync(Patience);
+            play.Live.FoundCame -= Look;
+            return thing;
         }
-        Task<LiveAnswer> Give(string variable, string? json) => play.Live.SetAsync(thing!.Value, "scripts/0/" + variable, json).WaitAsync(Patience);
+        var (thing, friend) = ((await The("Runner")).Id, (await The("Friend")).Uuid);
+        var where = await play.Live.WhereAsync(thing).WaitAsync(Patience);
+        check(where.Rows is [{ Name: "Home", InstanceOf: not null }, { Name: "Runner" }], $"it is in the house: {string.Join(", ", where.Rows)}; {string.Join('\n', said)}");
+        Task<LiveAnswer> Give(string variable, string? json) => play.Live.SetAsync(thing, "scripts/0/" + variable, json).WaitAsync(Patience);
         // How far it went since it was asked last.
         async Task<int> Went()
         {
@@ -164,6 +187,20 @@ internal static class PlayedGraphTests
         check(slow is > 0 and < Fast && fast >= Fast && fast % Fast == 0, $"and the thing goes faster from the next frame on: {slow}, {fast}");
         given = await Give("speed", null);
         check(given == new LiveAnswer(Fast.ToString(), "1") && await Went() is > 0 and < Fast, $"until it has the graph's own value again: {given}");
+
+        // A text, a list and a thing: each is changed, and put back to what the graph has, whatever the house gave it.
+        async Task Becomes(string variable, string? json, string was, string now)
+        {
+            given = await Give(variable, json);
+            var (wasNow, isNow) = (JsonNode.Parse(given.Was ?? "null"), JsonNode.Parse(given.Now ?? "null"));
+            check(given.Wrong is null && JsonNode.DeepEquals(wasNow, JsonNode.Parse(was)) && JsonNode.DeepEquals(isNow, JsonNode.Parse(now)), $"{variable}: {given}");
+        }
+        await Becomes("said", "\"jó napot\"", "\"from the house\"", "\"jó napot\"");
+        await Becomes("said", null, "\"jó napot\"", "\"hello\"");
+        await Becomes("notes", "[ 5, 6, 7 ]", "[ 1, 2 ]", "[ 5, 6, 7 ]");
+        await Becomes("notes", null, "[ 5, 6, 7 ]", "[]");
+        await Becomes("friend", $"\"{friend}\"", "null", $"\"{friend}\"");
+        await Becomes("friend", null, $"\"{friend}\"", "null");
         check(await play.StopAsync().WaitAsync(Patience) == new PlayEnd(PlayOutcome.Stopped, 0), "and it ends");
     }
 }
