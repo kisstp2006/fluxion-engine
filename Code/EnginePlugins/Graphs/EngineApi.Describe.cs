@@ -17,7 +17,8 @@ public sealed unsafe partial class EngineApi
     /// "node": {"title": "Play a sound", "group": "Sound", "icon": "volumeUp", "words": "audio noise", "common": true, "sockets": {"sound": "Which one"}},
     /// "former": ["PlaySound"]
     /// </code>
-    /// a parameter, a component's field and a script's <c>"kind"</c>, what a handle is of where it is no entity's, and <c>"endings"</c>, of the files an
+    /// a parameter <c>"own": true</c> where it is the thing the function is written on, which is the graph's own unless one is wired; a parameter, a
+    /// component's field and a script's <c>"kind"</c>, what a handle is of where it is no entity's, and <c>"endings"</c>, of the files an
     /// asset may be; a function <c>"result_kind"</c>; a field <c>"read_only"</c>, <c>"hidden"</c> where the engine keeps it for itself, and <c>"former"</c>. A class whose handles are entities'
     /// says <c>"of_things": true</c>. A script is a class with <c>"script": true</c> and <c>"fields"</c>, each read by the method <c>get_</c> and set by
     /// the method <c>set_</c> with its name behind. An event's <c>"send"</c> names the function that sends it to one entity. What was taken out of the
@@ -66,6 +67,7 @@ public sealed unsafe partial class EngineApi
         {
             var (parameter, one) = (function.Parameters[index], said["params"]![index]!.AsObject());
             SayValue(one, parameter.Kind, parameter.Endings);
+            if (parameter.IsOwn) one["own"] = true;
             // The core keeps no texts to give where none is given.
             if (parameter.Default is string text) (one["optional"], one["default"]) = (true, text);
         }
@@ -100,7 +102,7 @@ public sealed unsafe partial class EngineApi
     private static void SayValue(JsonObject said, string? kind, string? endings)
     {
         if (kind is not null) said["kind"] = kind;
-        if (endings is not null) said["endings"] = Texts(endings.Split(','));
+        if (endings is not null) said["endings"] = Texts([.. endings.Split(',').Select(static ending => ending.TrimStart('.'))]);
     }
 
     private static void SayLook(JsonObject said, GraphNodeAttribute? node, string[] former, ApiParameter[]? parameters = null)

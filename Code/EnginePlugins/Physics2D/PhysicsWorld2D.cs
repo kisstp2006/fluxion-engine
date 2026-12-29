@@ -22,6 +22,8 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     public const float DefaultGravity = 98;
     public const float DefaultLinearDampValue = 0.1f;
     public const float DefaultAngularDampValue = 1;
+    /// <summary>How fast a body goes up, in the world's units a second, before it no longer stands on what is under it.</summary>
+    private const float LeastRise = 1;
     /// <summary>The smallest a shape is made: smaller is no shape.</summary>
     private const float LeastSize = 1e-3f;
     private const int FirstRoom = 256;
@@ -111,7 +113,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     public float DefaultAngularDamp { get; set; } = DefaultAngularDampValue;
 
     /// <summary>Which way and how hard things fall, in units a second each second.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Gravity in 2D", "Physics", Icon = "arrowDown", Words = "fall weight")]
     public Vector2 Gravity
     {
         get => Physics.Gravity;
@@ -159,7 +161,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     /// <summary>The first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
     /// <paramref name="mask"/>, sensors too with <paramref name="sensors"/>. A script is given a hit of no collider
     /// for none.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("What a ray hits in 2D", "Physics", Icon = "arrowRight", Words = "raycast line see shoot")]
     public RayHit2D? CastRay(Vector2 from, Vector2 to, uint mask = uint.MaxValue, bool sensors = false)
     {
         var options = QueryOptions.Default;
@@ -175,14 +177,42 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     public EntityId OverlapPoint(Vector2 point) => EntityOf(Physics.OverlapPoint(point));
 
     /// <summary>The entity of the collider under <paramref name="point"/>, or none.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Thing at a place in 2D", "Physics", Icon = "location", Words = "collider point under mouse")]
     public Entity ColliderAt(Vector2 point) => World.EntityOf(OverlapPoint(point));
 
     /// <summary>The entity of the first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
     /// <paramref name="mask"/>, sensors left out; none for nothing.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("First thing between two places in 2D", "Physics", Icon = "eye", Words = "raycast line of sight see", IsCommon = true)]
     public Entity FirstCollider(Vector2 from, Vector2 to, uint mask) =>
         World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Body : EntityId.None);
+
+    /// <summary>Whether <paramref name="entity"/> stands on something: a collider that its own collider, or that of a child of its, comes
+    /// upon within <paramref name="reach"/> along the pull of gravity, and that is no steeper than <paramref name="steepest"/> degrees. A
+    /// body that goes up, as in a jump, stands on nothing.</summary>
+    public bool IsOnGround(EntityId entity, float steepest, float reach)
+    {
+        var body = BodyOf(entity);
+        ref var data = ref Physics.Get(body);
+        if (body.IsNone || Unsafe.IsNullRef(ref data) || Gravity == Vector2.Zero) return false;
+        var down = Vector2.Normalize(Gravity);
+        if (Vector2.Dot(data.LinearVelocity, down) < -LeastRise) return false;
+        var flattest = MathF.Cos(float.DegreesToRadians(steepest));
+        if (Stands(entity)) return true;
+        foreach (var child in World.EntityOf(entity).Children)
+            if (BodyOf(child.Id) == body && Stands(child.Id)) return true;
+        return false;
+
+        bool Stands(EntityId collider)
+        {
+            var index = collider.Index;
+            if (index >= (uint)_shapes.Length || _shapes[index].Entity != collider) return false;
+            ref var shape = ref Physics.Get(_shapes[index].Shape);
+            if (Unsafe.IsNullRef(ref shape) || shape.Sensor) return false;
+            var options = QueryOptions.Default;
+            (options.Filter, options.Ignore) = (shape.Filter, body);
+            return Physics.CastShape(shape.Geometry, Physics.Get(body).Transform, down * reach, options) is { } hit && Vector2.Dot(hit.Normal, -down) >= flattest;
+        }
+    }
 
     /// <summary>The entity whose collider a shape is, or was until this step removed it.</summary>
     public EntityId EntityOf(Shape shape)

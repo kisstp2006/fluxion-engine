@@ -71,7 +71,7 @@ public enum AudioRequest : byte { None, Play, Stop, Seek }
 /// comes to its end. It is held while its entity does not run, as in a paused world, unless a <see cref="Processing"/>
 /// on it or above it says otherwise; and it stops when its entity or it goes or is switched off.</summary>
 [Component(Name = "AudioPlayer", SnakeCaseFields = true)]
-[ScriptApi]
+[ScriptApi, GraphNode("Sound", "Sound", Icon = "speaker", Words = "music audio noise player")]
 public struct AudioPlayer
 {
     public AudioClipId Clip;
@@ -101,6 +101,7 @@ public struct AudioPlayer
     public AudioPlayer() { }
 
     /// <summary>Plays from <paramref name="from"/> seconds in: from the start of what it plays already, too.</summary>
+    [GraphNode("Start the thing's sound", Icon = "volumeHigh", Words = "play music audio", IsCommon = true)]
     public void Play(float from = 0)
     {
         Request = AudioRequest.Play;
@@ -109,6 +110,7 @@ public struct AudioPlayer
     }
 
     /// <summary>Stops, back at the start, saying nothing.</summary>
+    [GraphNode("Stop the thing's sound", Icon = "volumeDisabled", Words = "end music audio silence", IsCommon = true)]
     public void Stop()
     {
         Request = AudioRequest.Stop;
@@ -117,6 +119,7 @@ public struct AudioPlayer
 
     /// <summary>To <paramref name="to"/> seconds in, playing or held as it is. One that was just asked to play starts there, and one that
     /// was asked to stop stops.</summary>
+    [GraphNode("Go to a place in the thing's sound", Icon = "timeline", Words = "seek jump time")]
     public void Seek(float to)
     {
         From = MathF.Max(to, 0);
@@ -124,12 +127,14 @@ public struct AudioPlayer
     }
 
     /// <summary>A clip that does not loop played to its end.</summary>
+    [GraphNode("The sound is over", "Sound", Icon = "speaker", Words = "finished ended music", IsCommon = true)]
     [Message] public readonly record struct Finished;
 }
 
 /// <summary>Beside an <see cref="AudioPlayer"/> and a <c>Transform2D</c>: the player is quieter the farther it is
 /// from the listener, and panned to the side it is on.</summary>
 [Component(Name = "AudioSpatial2D", SnakeCaseFields = true)]
+[GraphNode("Sound from its place in 2D", "Sound", Icon = "speaker", Words = "spatial distance")]
 public struct AudioSpatial2D
 {
     private const float LeastSideReach = 0.01f, LeastAttenuation = 0.01f;
@@ -159,6 +164,7 @@ public struct AudioSpatial2D
 /// <summary>Where the sounds in the world are heard from, beside a <c>Transform2D</c>: the first found that is
 /// current. With none, the middle of what the camera shows.</summary>
 [Component(Name = "AudioListener2D", SnakeCaseFields = true)]
+[GraphNode("Ear in 2D", "Sound", Icon = "speaker", Words = "listener")]
 public struct AudioListener2D
 {
     public bool Current = true;
@@ -468,6 +474,8 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                     case AudioRequest.Play when !startsNothing:
                         voice = Begin(ref player, entity, player.Clip, player.From, held);
                         player.Request = AudioRequest.None;
+                        // Whoever waits for its end does not wait for good where nothing can be played.
+                        if (player.Voice == 0) World.Messages.Send(entity, new AudioPlayer.Finished());
                         break;
                     case AudioRequest.Stop:
                         player.Voice = 0;

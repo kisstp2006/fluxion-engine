@@ -199,7 +199,7 @@ public sealed class ControlShaderValues : WorldModule
 /// nothing, so a script may each frame.</summary>
 public static class ControlShaderExtensions
 {
-    [ScriptApi]
+    [ScriptApi, GraphNode("Give its shader a number", "Interface", Icon = "sliders", Words = "effect value")]
     public static void SetShaderValue(this Entity entity, string name, float value) => Set(entity, name, new Vector4(value, 0, 0, 0), 1);
 
     public static void SetShaderValue(this Entity entity, string name, Vector2 value) => Set(entity, name, new Vector4(value, 0, 0), 2);
@@ -211,12 +211,12 @@ public static class ControlShaderExtensions
     public static void SetShaderValue(this Entity entity, string name, GameColor value) => Set(entity, name, ControlShaderValues.NumbersOf(value), 4);
 
     /// <summary>Gives the shader the picture <paramref name="picture"/>, an id or a path, for its own of that name; an empty one takes it away.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Give its shader a picture", "Interface", Icon = "picture", Words = "effect texture")]
     public static void SetShaderPicture(this Entity entity, string name, string picture) => entity.World.ModuleOrAdd<ControlShaderValues>().Set(entity.Id, name, default, 0, picture);
 
     /// <summary>The value the control is drawn with: its own, or the file's default where it has not been given one. A
     /// number is in X; a name the shader does not have is zero.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Value its shader has", "Interface", Icon = "sliders", Words = "effect get")]
     public static Vector4 ShaderValue(this Entity entity, string name)
     {
         var value = ShaderDefault(entity, name);
@@ -229,7 +229,7 @@ public static class ControlShaderExtensions
 
     /// <summary>The value the shader's file gives after <c>=</c>, a number in X; zero for a name it does not have, and
     /// before the shader is loaded.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Value its shader begins with", "Interface", Icon = "sliders", Words = "effect default")]
     public static Vector4 ShaderDefault(this Entity entity, string name)
     {
         if (!entity.TryGet<ControlShader>(out var control) || !entity.World.TryGetModule<Interface>(out var layer)) return default;

@@ -86,49 +86,49 @@ public sealed class DebugDrawing : WorldModule, IScriptCurrent<DebugDrawing>
     // The engine's colours here, as a game holds them; the pens take debug drawing's own, a byte a channel.
 
     /// <summary>A line in the world, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw a line in 2D", "Drawing", Icon = "pen", Words = "debug show")]
     public void Line(Vector2 from, Vector2 to, Color color) => World2D.Line2D(from, to, color);
 
     /// <summary>An arrow in the world, its head at <paramref name="to"/>, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw an arrow in 2D", "Drawing", Icon = "pen", Words = "debug show")]
     public void Arrow(Vector2 from, Vector2 to, Color color) => World2D.Arrow2D(from, to, color);
 
     /// <summary>A circle's outline in the world, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw a circle in 2D", "Drawing", Icon = "pen", Words = "debug show")]
     public void Circle(Vector2 center, float radius, Color color) => World2D.Circle2D(center, radius, color);
 
     /// <summary>A rectangle's outline in the world from its top left <paramref name="corner"/>, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw a rectangle in 2D", "Drawing", Icon = "pen", Words = "debug show box")]
     public void Rect(Vector2 corner, Vector2 size, Color color) => World2D.Rect2D(corner, size, color);
 
     /// <summary>A dot in the world, <paramref name="size"/> pixels across on the screen, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw a dot in 2D", "Drawing", Icon = "pen", Words = "debug show point")]
     public void Point(Vector2 at, float size, Color color) => World2D.Point2D(at, size, color);
 
     /// <summary>A line in the 3D world, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw a line in 3D", "Drawing", Icon = "pen", Words = "debug show")]
     public void Line3D(Vector3 from, Vector3 to, Color color) => World3D.Line(from, to, color);
 
     /// <summary>An arrow in the 3D world, its head at <paramref name="to"/>, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw an arrow in 3D", "Drawing", Icon = "pen", Words = "debug show")]
     public void Arrow3D(Vector3 from, Vector3 to, Color color) => World3D.Arrow(from, to, color);
 
     /// <summary>A box's edges in the 3D world, from its least corner to its greatest, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw a box in 3D", "Drawing", Icon = "pen", Words = "debug show")]
     public void Box3D(Vector3 min, Vector3 max, Color color) => World3D.Box(min, max, color);
 
     /// <summary>A ball's three great circles in the 3D world, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Draw a ball in 3D", "Drawing", Icon = "pen", Words = "debug show sphere")]
     public void Sphere3D(Vector3 center, float radius, Color color) => World3D.Sphere(center, radius, color);
 
     /// <summary>Writes <paramref name="text"/> at a place in the 3D world, the same size in pixels however far, for this
     /// frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Write at a place in 3D", "Drawing", Icon = "pen", Words = "debug show text")]
     public void Text3D(Vector3 at, ReadOnlySpan<char> text, Color color) => World3D.Text(at, text, color);
 
     /// <summary>Writes <paramref name="text"/> on the screen at <paramref name="at"/> pixels from the top left,
     /// <paramref name="scale"/> times the font's size, for this frame.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Write on the screen", "Drawing", Icon = "pen", Words = "debug show text print")]
     public void Text(Vector2 at, ReadOnlySpan<char> text, Color color, float scale = 1) =>
         Screen.With(textScale: scale).Text2D(at, text, color);
 
@@ -136,7 +136,7 @@ public sealed class DebugDrawing : WorldModule, IScriptCurrent<DebugDrawing>
     public void Print(Vector2 at, Color color, ref TextBuilder text) => Screen.Text2D(at, text.Text, color);
 
     /// <summary>Writes a line in a corner of the screen for this frame, stacked with the others there.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Write in a corner of the screen", "Drawing", Icon = "pen", Words = "debug show text print log watch", IsCommon = true)]
     public void Corner(ScreenCorner corner, ReadOnlySpan<char> text, Color color, int group = 0) => Overlay.Write(corner, group, text, color);
 
     /// <summary>Shows <paramref name="text"/> under the other messages at the top left for

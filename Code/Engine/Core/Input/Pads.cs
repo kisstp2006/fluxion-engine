@@ -85,31 +85,31 @@ public sealed class Gamepads : IScriptCurrent<Gamepads>
     // holds no PadView.
 
     /// <summary>Whether the controller in <paramref name="slot"/> is connected; any, for -1.</summary>
-    [ScriptApi, Pure]
+    [ScriptApi, Pure, GraphNode("Is a gamepad there", "Input", Words = "connected controller pad joined")]
     public bool IsConnected(int slot) => View(slot).Connected;
 
     /// <summary>Whether the controller in <paramref name="slot"/> holds <paramref name="button"/>; any, for -1.</summary>
-    [ScriptApi, Pure]
+    [ScriptApi, Pure, GraphNode("Is a gamepad's button held down", "Input", Words = "pressed controller pad", IsCommon = true)]
     public bool IsDown(int slot, GamepadButton button) => View(slot).IsDown(button);
 
     /// <summary>Whether <paramref name="button"/> went down on the controller in <paramref name="slot"/> by the input's
     /// clock; on any, for -1.</summary>
-    [ScriptApi, Pure]
+    [ScriptApi, Pure, GraphNode("Was a gamepad's button just pressed", "Input", Words = "controller pad", IsCommon = true)]
     public bool JustPressed(int slot, GamepadButton button) => View(slot).JustPressed(button);
 
     /// <summary>Whether <paramref name="button"/> came up on the controller in <paramref name="slot"/> by the input's
     /// clock; on any, for -1.</summary>
-    [ScriptApi, Pure]
+    [ScriptApi, Pure, GraphNode("Was a gamepad's button just let go", "Input", Words = "released controller pad")]
     public bool JustReleased(int slot, GamepadButton button) => View(slot).JustReleased(button);
 
     /// <summary>A stick of the controller in <paramref name="slot"/>, its dead zone taken out, up negative; the one
     /// leaning furthest, for -1.</summary>
-    [ScriptApi, Pure]
+    [ScriptApi, Pure, GraphNode("Way of a gamepad's stick", "Input", Icon = "directions", Words = "joystick thumbstick controller move aim", IsCommon = true)]
     public Vector2 Stick(int slot, StickSide side) => View(slot).Stick(side);
 
     /// <summary>One axis of the controller in <paramref name="slot"/>, its dead zone taken out; a trigger's from nought
     /// to one.</summary>
-    [ScriptApi, Pure]
+    [ScriptApi, Pure, GraphNode("How far a gamepad's trigger or stick is pushed", "Input", Icon = "gauge", Words = "axis trigger controller")]
     public float Axis(int slot, GamepadAxis axis) => View(slot).Axis(axis);
 
     private GamepadView View(int slot) => slot < 0 ? Any : this[slot];

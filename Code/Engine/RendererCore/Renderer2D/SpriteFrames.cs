@@ -6,6 +6,7 @@ using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -218,6 +219,7 @@ public sealed partial class SpriteFramesLibrary
 /// sprite's texture, region, mirroring, size and pivot every frame; its tint, layer, order and blend stay the
 /// sprite's. Played at <see cref="Speed"/> times the animation's speed, backwards below nought.</summary>
 [Component(Name = "AnimatedSprite2D", SnakeCaseFields = true)]
+[GraphNode("Animated sprite", "Animation", Icon = "film", Words = "frames flipbook")]
 public struct AnimatedSprite2D
 {
     /// <summary>No animation.</summary>
@@ -284,12 +286,15 @@ public struct AnimatedSprite2D
     public readonly float PlayingSpeed => Playing ? Speed * CustomSpeed : 0;
 
     /// <summary>An animation of an <see cref="AnimatedSprite2D"/> reached its end with no loop.</summary>
+    [GraphNode("The sprite's animation is over", "Animation", Icon = "film", Words = "finished ended frames", IsCommon = true)]
     [Message] public readonly record struct Finished;
 
     /// <summary>An animation of an <see cref="AnimatedSprite2D"/> went round again.</summary>
+    [GraphNode("The sprite's animation goes round again", "Animation", Icon = "film", Words = "looped frames")]
     [Message] public readonly record struct Looped;
 
     /// <summary>An <see cref="AnimatedSprite2D"/> moved on to another frame.</summary>
+    [GraphNode("The sprite moves on to another picture", "Animation", Icon = "film", Words = "frame changed step sound")]
     [Message] public readonly record struct FrameChanged;
 }
 

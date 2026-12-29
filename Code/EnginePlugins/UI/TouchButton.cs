@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Input;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.RendererCore.UI;
@@ -10,13 +11,16 @@ namespace Fluxion.Plugins.UI;
 public enum TouchButtonVisibility : byte { Always, TouchscreenOnly }
 
 [Component(Name = "TouchButton", SnakeCaseFields = true)]
+[GraphNode("Touch button", "Interface", Icon = "hand", Words = "finger phone")]
 public struct TouchButton
 {
     public bool PassbyPress;
     public TouchButtonVisibility Visibility;
 
+    [GraphNode("The touch button is pressed", "Interface", Icon = "hand", Words = "finger phone")]
     [Message] public readonly record struct Pressed;
 
+    [GraphNode("The touch button is let go", "Interface", Icon = "hand", Words = "finger phone released")]
     [Message] public readonly record struct Released;
 }
 

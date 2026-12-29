@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Scripting;
+
 namespace Fluxion.Animation.Clips;
 
 /// <summary>Whether a clip ends at its end, goes round again, or goes back and forth.</summary>
@@ -294,6 +296,7 @@ public sealed class AnimationMask(string name)
 
 /// <summary>Play passed one of a clip's events: sent to the entity of the player or the animator that played it.</summary>
 [Fluxion.Core.Messages.Message]
+[GraphNode("The animation comes to a mark", "Animation", Icon = "flag", Words = "event reached marker step sound", IsCommon = true)]
 public readonly record struct ClipEventReached(int Name, float Number, int Text)
 {
     public string NameText => AnimationNames.TextOf(Name);

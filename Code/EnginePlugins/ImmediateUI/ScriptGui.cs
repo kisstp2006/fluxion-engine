@@ -15,7 +15,7 @@ namespace Fluxion.Plugins.ImmediateUI.Scripting;
 /// Gui.End();
 /// </code>
 /// </summary>
-[ScriptApi]
+[ScriptApi, GraphNode("", "Drawing", Icon = "window")]
 public static class Gui
 {
     /// <summary>How many labels are kept as strings, which Fluxion GUI takes, before they are made again.</summary>
@@ -27,6 +27,7 @@ public static class Gui
 
     /// <summary>Begins a window titled <paramref name="title"/>, whose widgets follow: whether its insides are shown.
     /// End it with <see cref="End"/> either way.</summary>
+    [GraphNode("Open a window for trying out", Words = "gui debug tool panel")]
     public static bool Begin(ReadOnlySpan<char> title)
     {
         if (!Drawing()) return false;
@@ -35,6 +36,7 @@ public static class Gui
     }
 
     /// <summary>Ends the window begun last.</summary>
+    [GraphNode("Close the window for trying out", Words = "gui debug tool panel")]
     public static void End()
     {
         if (_open == 0 || !Drawing()) return;
@@ -43,15 +45,18 @@ public static class Gui
     }
 
     /// <summary>A line of text.</summary>
+    [GraphNode("Write a line in the window", Words = "gui debug text")]
     public static void Text(ReadOnlySpan<char> text)
     {
         if (Drawing()) FluxionGui.TextUnformatted(text);
     }
 
     /// <summary>A button: whether it was pressed this frame.</summary>
+    [GraphNode("Button in the window", Words = "gui debug click")]
     public static bool Button(ReadOnlySpan<char> label) => Drawing() && FluxionGui.Button(Label(label));
 
     /// <summary>A box ticked by <paramref name="value"/>: what it is after this frame's click.</summary>
+    [GraphNode("Check box in the window", Words = "gui debug yes no")]
     public static bool Checkbox(ReadOnlySpan<char> label, bool value)
     {
         if (Drawing()) FluxionGui.Checkbox(Label(label), ref value);
@@ -60,6 +65,7 @@ public static class Gui
 
     /// <summary>A slider of <paramref name="value"/> from <paramref name="min"/> to <paramref name="max"/>: what it is
     /// after this frame's drag.</summary>
+    [GraphNode("Slider in the window", Words = "gui debug value")]
     public static float Slider(ReadOnlySpan<char> label, float value, float min = 0, float max = 1)
     {
         if (Drawing()) FluxionGui.SliderFloat(Label(label), ref value, min, max);
@@ -67,12 +73,14 @@ public static class Gui
     }
 
     /// <summary>The next widget on the line of the last.</summary>
+    [GraphNode("Go on in the same line of the window", Words = "gui debug")]
     public static void SameLine()
     {
         if (Drawing()) FluxionGui.SameLine();
     }
 
     /// <summary>A line across the window.</summary>
+    [GraphNode("Line across the window", Words = "gui debug separator")]
     public static void Separator()
     {
         if (Drawing()) FluxionGui.Separator();

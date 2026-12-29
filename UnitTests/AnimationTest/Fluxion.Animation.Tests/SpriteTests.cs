@@ -25,6 +25,7 @@ internal static class SpriteTests
         BackwardsFromTheLast();
         BackAndForth();
         PausePlayAndStop();
+        PlaysByTheThing();
         NoFramesDoNotPlay();
         TheSpriteShowsItsFrame();
         AutoplayWaitsForTime();
@@ -162,6 +163,17 @@ internal static class SpriteTests
         Check(it.Heard.Said() == "lnn", "a loop and two frames, each kind of message in its turn");
         it.Of.Stop();
         Check(!it.Of.Playing && it.Of.Frame == 0 && it.Of.FrameProgress == 0 && it.Of.CustomSpeed == 1, "stopped back at the start");
+    }
+
+    /// <summary>What graphs call, on the thing itself.</summary>
+    private static void PlaysByTheThing()
+    {
+        var it = Spawned(frames => new AnimatedSprite2D { SpriteFrames = frames });
+        it.Sprite.PlaySprite("swing", 2);
+        it.World.Step();
+        Check(it.Of.Animation == Swing && it.Of.PlayingSpeed == 2 && it.Sprite.SpriteAnimation() == "swing", "a thing plays its sprite's animation by its name");
+        it.Sprite.StopSprite();
+        Check(!it.Of.Playing, "and stops it");
     }
 
     private static void NoFramesDoNotPlay()

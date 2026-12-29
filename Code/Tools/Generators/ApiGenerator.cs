@@ -414,7 +414,8 @@ public sealed class ApiGenerator : IIncrementalGenerator
 
     /// <summary>What is said of a parameter behind its name and its type.</summary>
     internal static string SaidOf(IParameterSymbol parameter) =>
-        Initializer(KindCode(parameter.Type), EndingsCode(parameter), AttributeOf(parameter, NodeName) is { ConstructorArguments.Length: > 0 } mark ? $"Title = {Literal(mark.ConstructorArguments[0].Value as string ?? "")}" : null);
+        Initializer(KindCode(parameter.Type), EndingsCode(parameter), AttributeOf(parameter, NodeName) is { ConstructorArguments.Length: > 0 } mark ? $"Title = {Literal(mark.ConstructorArguments[0].Value as string ?? "")}" : null,
+                    parameter is { Ordinal: 0, ContainingSymbol: IMethodSymbol { IsExtensionMethod: true } } && parameter.Type.ToDisplayString() == EntityName ? "IsOwn = true" : null);
 
     /// <summary>What is said of a script's method that a scene and a graph may call. The script says its group as the game runs, for one that derives from it too.</summary>
     internal static string SaidOf(IMethodSymbol method, Gives gives) => gives.Said(NodeCode(method), FormerNames.Of(method));

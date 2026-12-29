@@ -99,6 +99,7 @@ public struct NavigationRegion3D
 /// <c>SetVelocity</c>, and the one that keeps clear comes back in <see cref="NavigationAgent3D.VelocityComputed"/> at the
 /// end of the fixed step, before the physics.</summary>
 [Component(Name = "NavigationAgent3D", SnakeCaseFields = true)]
+[GraphNode("One who finds the way", "Finding the way", Icon = "gps", Words = "agent path enemy walk")]
 public struct NavigationAgent3D
 {
     public const float DefaultPathDesiredDistance = 0.5f;
@@ -136,18 +137,23 @@ public struct NavigationAgent3D
     public static NavigationAgent3D To(Vector3 target) => new() { TargetPosition = target };
 
     /// <summary>A way was found: to a new target, or again after straying.</summary>
+    [GraphNode("It finds another way", "Finding the way", Icon = "gps", Words = "path changed")]
     [Message] public readonly record struct PathChanged;
 
     /// <summary>It got to the target: within its target desired distance of it.</summary>
+    [GraphNode("It is where it was to go", "Finding the way", Icon = "gps", Words = "target reached arrived", IsCommon = true)]
     [Message] public readonly record struct TargetReached;
 
     /// <summary>It is there, or as near as the way goes.</summary>
+    [GraphNode("Its way ends", "Finding the way", Icon = "gps", Words = "navigation finished stopped")]
     [Message] public readonly record struct NavigationFinished;
 
     /// <summary>The velocity that keeps out of the others' way.</summary>
+    [GraphNode("How fast it may go is known", "Finding the way", Icon = "gps", Words = "velocity computed avoid")]
     [Message] public readonly record struct VelocityComputed(Vector3 SafeVelocity);
 
     /// <summary>At the start of a link: a jump to make, a drop, a ladder.</summary>
+    [GraphNode("It comes to a jump on its way", "Finding the way", Icon = "gps", Words = "link reached ladder")]
     [Message] public readonly record struct LinkReached(Vector3 Start, Vector3 End);
 }
 
