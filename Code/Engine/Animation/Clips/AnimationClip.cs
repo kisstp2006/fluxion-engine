@@ -42,6 +42,9 @@ public interface IClipEventSink
 /// <summary>A named set of tracks, so many seconds long, played once or looped, with events at times of it.</summary>
 public sealed class AnimationClip(string name)
 {
+    /// <summary>The most times that one step goes round for the events: a clip that is next to nothing long is passed more often than anyone can tell.</summary>
+    private const int MostRounds = 100;
+
     public string Name { get; set; } = name;
     /// <summary>Seconds.</summary>
     public float Length { get; set; } = 1;
@@ -74,7 +77,7 @@ public sealed class AnimationClip(string name)
         var last = Loop == LoopMode.None ? 0 : (int)MathF.Floor(high / round);
         // Back and forth, each event is passed going there, then coming back: the second leg meets them last first.
         var legs = Loop == LoopMode.PingPong ? 2 : 1;
-        for (var step = 0; step <= last - first; step++)
+        for (var step = 0; step <= Math.Min((long)last - first, MostRounds); step++)
         {
             var lap = forwards ? first + step : last - step;
             for (var stepLeg = 0; stepLeg < legs; stepLeg++)
