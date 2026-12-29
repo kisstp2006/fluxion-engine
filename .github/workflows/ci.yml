@@ -115,6 +115,8 @@ jobs:
         run: dotnet run --project UnitTests/EnginePluginsTest/Scripting/Fluxion.ScriptingPlugin.Tests -c Release --no-build
       - name: Graphs
         run: dotnet run --project UnitTests/EnginePluginsTest/Graphs/Fluxion.GraphsPlugin.Tests -c Release --no-build
+      - name: Graphs in games
+        run: dotnet run --project UnitTests/EnginePluginsTest/Graphs/Fluxion.GraphGames.Tests -c Release --no-build
       - name: Game interface
         run: dotnet run --project UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests -c Release --no-build
       - name: Timelines
