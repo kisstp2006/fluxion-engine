@@ -180,7 +180,7 @@ public sealed unsafe partial class GraphScript
     /// <summary>Says what ended a call of the graph's, at its node.</summary>
     private void Report(ScriptError? failed)
     {
-        if (failed is { } error) _graph!.Graphs.Host.Report(_graph.Module, Severity.Error, error.Message, error.File, error.Line, error.Column, error.Code);
+        if (failed is { } error) _graph!.Report(error);
     }
 
     internal TResult Given<TResult>(GraphEntry function, GraphOutcome outcome, void* result) => outcome switch

@@ -1,0 +1,51 @@
+{
+  "fluxion_graph": 2,
+  "name": "Star",
+  "doc": "Waits in the air until the player is near, and then flies to its slot.",
+  "variables": [
+    { "name": "slot", "type": "fx_scripting_handle", "exported": true, "doc": "Where it flies once it is collected.", "hints": { "pointsAt": "Transform2D" } },
+    { "name": "reach", "type": "float", "default": 44, "exported": true, "doc": "How near the player has to come.", "hints": { "range": [0, 200], "unit": "px" } }
+  ],
+  "functions": [
+    { "name": "OnStart", "kind": "hook",
+      "nodes": [
+        { "id": 1, "kind": "entry", "at": [72, 96] },
+        { "id": 2, "kind": "call", "member": "Things.FirstInGroup", "at": [72, 240], "values": { "group": "player" } },
+        { "id": 3, "kind": "call", "member": "Moving2D.DistanceIn2D", "at": [336, 240] },
+        { "id": 4, "kind": "var.get", "member": "reach", "at": [336, 408] },
+        { "id": 5, "kind": "compare.lt", "at": [600, 264] },
+        { "id": 6, "kind": "flow.wait_until", "at": [840, 96] },
+        { "id": 7, "kind": "call", "member": "Things.TakeFromGroup", "at": [1104, 96], "values": { "group": "star" } },
+        { "id": 8, "kind": "var.get", "member": "slot", "at": [840, 336] },
+        { "id": 9, "kind": "call", "member": "Moving2D.PlaceIn2D", "at": [1104, 312] },
+        { "id": 10, "kind": "call", "member": "Gliding2D.SlideTo", "at": [1392, 96], "values": { "seconds": 0.6, "ease": "QuadOut" } }
+      ],
+      "links": [
+        { "from": { "node": 1, "pin": "then" }, "to": { "node": 6, "pin": "in" } },
+        { "from": { "node": 6, "pin": "then" }, "to": { "node": 7, "pin": "in" } },
+        { "from": { "node": 7, "pin": "then" }, "to": { "node": 10, "pin": "in" } },
+        { "from": { "node": 2, "pin": "value" }, "to": { "node": 3, "pin": "other" } },
+        { "from": { "node": 3, "pin": "value" }, "to": { "node": 5, "pin": "a" } },
+        { "from": { "node": 4, "pin": "value" }, "to": { "node": 5, "pin": "b" } },
+        { "from": { "node": 5, "pin": "value" }, "to": { "node": 6, "pin": "condition" } },
+        { "from": { "node": 8, "pin": "value" }, "to": { "node": 9, "pin": "thing" } },
+        { "from": { "node": 9, "pin": "value" }, "to": { "node": 10, "pin": "place" } }
+      ] },
+    { "name": "OnUpdate", "kind": "hook", "doc": "It sways a little.",
+      "nodes": [
+        { "id": 1, "kind": "entry", "at": [72, 96] },
+        { "id": 2, "kind": "call", "member": "FrameTime.Elapsed", "at": [72, 240] },
+        { "id": 3, "kind": "math.mul", "at": [336, 240], "values": { "b": 2 } },
+        { "id": 4, "kind": "angle.sin", "at": [576, 240] },
+        { "id": 5, "kind": "math.mul", "at": [816, 240], "values": { "b": 8 } },
+        { "id": 6, "kind": "call", "member": "Moving2D.SetAngle", "at": [1080, 96] }
+      ],
+      "links": [
+        { "from": { "node": 1, "pin": "then" }, "to": { "node": 6, "pin": "in" } },
+        { "from": { "node": 2, "pin": "value" }, "to": { "node": 3, "pin": "a" } },
+        { "from": { "node": 3, "pin": "value" }, "to": { "node": 4, "pin": "angle" } },
+        { "from": { "node": 4, "pin": "value" }, "to": { "node": 5, "pin": "a" } },
+        { "from": { "node": 5, "pin": "value" }, "to": { "node": 6, "pin": "degrees" } }
+      ] }
+  ]
+}

@@ -103,11 +103,13 @@ internal static class GraphWatchTests
                 {
                     editor.Tell($$"""{ "watch": { "graph": "{{asset}}" } }""");
                     void Count(Fluxion.Graph.GraphMark mark) => marks++;
+                    project.Run(1);
+                    // For one frame each mark is told, only to count them.
+                    (marks, loop.Instance!.Watched) = (0, true);
                     project.Graphs.Runtime.Marked += Count;
                     project.Run(1);
-                    marks = 0;
-                    project.Run(1);
                     project.Graphs.Runtime.Marked -= Count;
+                    loop.Instance!.Watched = false;
                 }
                 var took = new double[Frames];
                 project.Run(Frames);
@@ -278,6 +280,18 @@ internal static class GraphWatchTests
         var inSwing = editor.Held[3];
         check(string.Join(" ", inSwing.GetProperty("calls").EnumerateArray()) == """["Swing",22] ["OnUpdate",10]""", "who called whom: " + inSwing.GetProperty("calls"));
         check(Values(inSwing).ContainsKey((21, "value", true)) && Values(inSwing)[(22, "value", true)] == "#ff8000", "all values of the function so far: " + inSwing.GetProperty("values"));
+
+        // Its stop is taken away while it stands there, and it goes on to the next node.
+        editor.Held.Clear();
+        editor.Tell(Stop("Swing", 21));
+        editor.Goes = _ =>
+        {
+            if (editor.Held.Count > 1) return "on";
+            editor.Tell("""{ "stops": [] }""");
+            return "next";
+        };
+        project.Run(2);
+        check(editor.Held.Count == 2 && At(editor.Held[1]) == ("Swing", 22) && Values(editor.Held[1]).ContainsKey((21, "value", true)), "a call from whose node the stop was taken goes on from it, and its values are there: " + editor);
 
         editor.Held.Clear();
         editor.Tell("""{ "stops": [] }""");
