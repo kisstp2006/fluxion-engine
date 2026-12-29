@@ -388,6 +388,14 @@ try
         Said($"a save went on in the running game after {watch.ElapsedMilliseconds} ms, of which the game took {took.Seconds * 1000:F0}");
         Check(took is { IsNewer: true, Wrong: null, Lost: [] }, $"the game goes on in it: {took} {string.Join("; ", took.Lost)}");
 
+        // Its next folder cannot be made for a moment: something of that name is in the way.
+        var inTheWay = Path.Combine(live, (int.Parse(Path.GetFileName(Path.GetDirectoryName(newer!.Files[0])!)) + 1).ToString());
+        File.WriteAllText(inTheWay, "");
+        File.WriteAllText(script, "namespace Meadow;\npublic sealed class Hops : Script\n{\n    public int High = 2;\n    private float _hopped;\n}\n");
+        Check(AssembliesFrom(worker) is null, "of code that could not be copied there are none");
+        File.Delete(inTheWay);
+        Check(AssembliesFrom(worker) is { Changed: [{ Line: 4 }] } later && later.Files[0] != newer.Files[0], "and the next time it is asked for it is there, and no older one");
+
         // A graph gives the code its functions' names, and no more.
         string graph = Path.Combine(root, "Game", "Assets", "door.fxgraph");
         string Door(string function, int x) => "{\"fluxion_graph\": 1, \"functions\": [{\"name\": \"" + function + "\", \"nodes\": [{\"id\": 1, \"kind\": \"return\", \"at\": [" + x + ", 0]}]}]}";
