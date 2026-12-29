@@ -63,6 +63,9 @@ static class JsonListTests
                 .Replace("[ { \"time\": 0, \"value\": 0 }, { \"time\": 1, \"value\": 1 } ]", "[ { \"time\": 1, \"value\": 1 }, { \"time\": 0, \"value\": 0 }, { \"time\": 5 } ]")
                 .Replace("\"time\": 2,  ", "\"time\": 9,  "), "several lists at once, an empty one and one on a line");
             Becomes(text, [new("tracks/d/keys", [New(0)])], text.Replace("\"c\": { \"keys\": [] }", Lines("\"c\": { \"keys\": [] },\n    \"d\": { \"keys\": [\n      { \"time\": 0 }\n    ] }")), "a list that is not there");
+            Becomes(Lines("{\n  \"list\": [ // none yet\n    /* nor here */\n  ]\n}"), [new("list", [New(0), New(1)])],
+                Lines("{\n  \"list\": [ // none yet\n    /* nor here */\n    { \"time\": 0 },\n    { \"time\": 1 }\n  ]\n}"), "what is said in an empty list stays as the first come");
+            Becomes(Lines("{\n  \"list\": [ /* none */ ]\n}"), [new("list", [New(0)])], Lines("{\n  \"list\": [ /* none */\n    { \"time\": 0 }\n  ]\n}"), "also on its line");
         }
         const string Headed = "[\n  1,\n\n  // ---- second half\n\n  2,\n  3, // three\n]";
         Becomes(Wrapped(Headed), [new("list", [new(0), new(2)])], Wrapped("[\n  1,\n\n  // ---- second half\n  3, // three\n]"), "a heading stays");
