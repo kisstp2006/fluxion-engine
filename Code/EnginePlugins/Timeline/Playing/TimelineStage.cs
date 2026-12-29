@@ -3,6 +3,7 @@ using Fluxion.Animation.Evaluation;
 using Fluxion.Animation.Players;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Application;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -66,6 +67,14 @@ internal sealed class TimelineStage
         {
             if (_structureSeen == before) _structureSeen = World.Entities.Structure;
         }
+    }
+
+    /// <summary>Leaves a value in a field of the scene, which has what the value holds from now on.</summary>
+    /// <param name="field">Its name with its component's or its script's.</param>
+    public void Leave(EntityId entity, string field, HeldResources value)
+    {
+        Assets.HandOver(value);
+        World.ModuleOrAdd<LeftResources>().Leave(entity, field, value);
     }
 
     /// <summary>Tells what is wrong with a timeline, once all of its files were looked at.</summary>

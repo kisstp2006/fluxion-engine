@@ -39,6 +39,11 @@ public sealed class SceneLoadOptions
     /// <summary>Takes the ids an old scene gives the paths in it, and gives them to what is read later: an editor keeps one with
     /// an open scene for <see cref="Scene.Follow"/> and for the entities it adds.</summary>
     public Dictionary<string, Assets.AssetId>? AssetsByPath { get; init; }
+    /// <summary>For a value that stands in another file than the scene's, as a timeline's: one of the entities that it is about. The UUIDs in it are what their file calls them,
+    /// and mean those of the same instance (<see cref="SceneKept.FindAsFileCalls"/>). None looks for them in what is read and in the world.</summary>
+    public EntityId Near { get; init; }
+    /// <summary>Takes each UUID that a field names and that no entity here has.</summary>
+    public ICollection<Uuid>? Missing { get; init; }
 }
 
 /// <summary>How a scene is written.</summary>

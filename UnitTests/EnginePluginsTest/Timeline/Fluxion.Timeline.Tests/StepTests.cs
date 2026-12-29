@@ -51,6 +51,13 @@ public sealed class Clock : Script
     } = 5;
 }
 
+/// <summary>A script that points at another thing.</summary>
+public sealed class Pointer : Script
+{
+    public EntityId At;
+    public string Words = "";
+}
+
 /// <summary>Fields that go from one value to the next at once, and those of scripts.</summary>
 internal static class StepTests
 {
@@ -63,6 +70,9 @@ internal static class StepTests
         SharesAField();
         TellsWhatIsKept();
         SaysWhatIsWrong();
+        LeavesAssetsThatStay();
+        LetsGoOfAFileOfTwoKeys();
+        FindsThePartsOfItsInstance();
     }
 
     private static Timeline Of(TimelineEnd end, params TimelineTrack[] tracks)
@@ -247,5 +257,90 @@ internal static class StepTests
         game.Begin(player);
         var said = game.Timelines.ProblemsOf(player.Id).ToDictionary();
         Check(said["t0"].Contains("no field Nothing") && said["t1"].Contains("not a number") && said["t2"].Contains("expected one of steady") && said["t3"].Contains("no file at uid://1111"), "each track says what is wrong with it: " + string.Join("; ", said));
+    }
+
+    private static void LeavesAssetsThatStay()
+    {
+        using var game = new Game();
+        string Empty(string name) => game.Write(name, """{ "fluxion_timeline": 1, "length": 1, "tracks": {} }""");
+        var (first, second) = (Empty("left_first.timeline"), Empty("left_second.timeline"));
+        var board = game.Spawn("Board", new Sign());
+        var clock = board.AddScript(new Clock());
+        Timeline Show(TimelineEnd end)
+        {
+            var made = Of(end, Field("Sign.shown", (0, $"\"{first}\""), (1, $"\"{second}\"")), Of("Show", (0, $"\"{first}\""), (1, $"\"{second}\"")));
+            made.Roles.Add(new TimelineRole("board") { Entity = game.World.Tree.UuidOrNew(board.Id) });
+            foreach (var track in made.Tracks) track.Role = "board";
+            return made;
+        }
+        bool IsHeld(string name) => game.Application.Resources.Held<Timeline>().Any(held => held.Source.Contains(name));
+        string? Shown() => game.Application.Resources.Get(board.Get<Sign>().Value.Shown)?.Source;
+        for (var round = 0; round < 2; round++)
+        {
+            var player = game.Play(Show(TimelineEnd.Keep));
+            game.Begin(player);
+            game.Frames(17);
+            player.Despawn();
+            game.Frames(2);
+            Check(Shown()?.Contains("left_second") == true && game.Application.Resources.Get(clock.Show)?.Source.Contains("left_second") == true, "an asset that a timeline leaves in a field is there though its player is gone");
+            Check(!IsHeld("left_first"), "and the one that it only showed on the way is not");
+        }
+        var back = game.Play(Show(TimelineEnd.PutBack));
+        game.Begin(back);
+        game.Frames(3);
+        Check(Shown()?.Contains("left_first") == true, "another shows its own");
+        back.Despawn();
+        game.Frames(2);
+        Check(Shown()?.Contains("left_second") == true && !IsHeld("left_first"), "and puts back what the one before left");
+        game.Application.SetState(new Empty());
+        Check(!IsHeld("left_second"), "it goes with the world");
+    }
+
+    private static void LetsGoOfAFileOfTwoKeys()
+    {
+        using var game = new Game();
+        string Empty(string name) => game.Write(name, """{ "fluxion_timeline": 1, "length": 1, "tracks": {} }""");
+        var (first, second) = (Empty("twice.timeline"), Empty("once.timeline"));
+        var player = game.Play(Of(TimelineEnd.PutBack, Field("Sign.shown", (0, $"\"{first}\""), (0.5f, $"\"{second}\""), (1, $"\"{first}\""))));
+        player.Add(new Sign());
+        game.Begin(player);
+        player.Despawn();
+        game.Frames(2);
+        Check(!game.Application.Resources.Held<Timeline>().Any(static held => held.Source.Contains("twice") || held.Source.Contains("once")), "a file that two keys name is let go of with the player");
+    }
+
+    private static void FindsThePartsOfItsInstance()
+    {
+        using var game = new Game();
+        const string Root = "20000000-0000-4000-8000-000000000001", Part = "20000000-0000-4000-8000-000000000002";
+        var name = typeof(Pointer).FullName;
+        var timeline = game.Write("points.timeline", $$"""
+            { "fluxion_timeline": 1, "length": 1, "tracks": {
+              "a": { "kind": "property", "field": "Sign.points", "keys": [ { "time": 0, "value": "{{Part}}" } ] },
+              "b": { "kind": "script", "script": "{{name}}", "field": "At", "keys": [ { "time": 0, "value": "{{Part}}" } ] },
+              "c": { "kind": "script", "script": "{{name}}", "field": "Words", "keys": [ { "time": 0, "value": "{{Part}}" } ] },
+              "d": { "kind": "property", "field": "Sign.points", "off": true, "keys": [ { "time": 0, "value": "{{Root}}" } ] } } }
+            """);
+        var scene = game.Write("points.scene", $$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "{{Root}}", "name": "Board", "Sign": {}, "TimelinePlayer": { "timeline": "{{timeline}}", "autoplay": true }, "scripts": [ { "type": "{{name}}" } ] },
+              { "uuid": "{{Part}}", "parent": "{{Root}}", "name": "Part" } ] }
+            """);
+        Scene.Load(game.World, Bytes($$"""{ "fluxion_scene": 3, "entities": [ { "name": "Left", "instance": "{{scene}}" }, { "name": "Right", "instance": "{{scene}}" } ] }"""),
+            new SceneLoadOptions { Files = game.Application.Files, Resources = game.Application.Resources });
+        game.Application.Resources.FinishAll();
+        game.Frames(3);
+        foreach (var side in (string[])["Left", "Right"])
+        {
+            var board = game.World.FindByName(side);
+            var part = game.World.Tree.FindPath(board.Id, "Part");
+            var pointer = board.GetScript<Pointer>()!;
+            Check(!part.IsNone && board.Get<Sign>().Value.Points == part, $"a key names a part of the prefab, and means that of the instance: {side}");
+            Check(pointer.At == part && pointer.Words == Part, "in a script too, where a text that looks like a name of one stays as it is");
+        }
+        var lost = game.Play(Of(TimelineEnd.Keep, Field("Sign.points", (0, "\"20000000-0000-4000-8000-000000000009\""))));
+        lost.Add(new Sign());
+        game.Frames(2);
+        Check(game.Timelines.ProblemsOf(lost.Id).Single().Value.Contains("20000000-0000-4000-8000-000000000009"), "one that is not here is told of");
     }
 }

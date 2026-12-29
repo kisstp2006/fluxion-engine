@@ -903,7 +903,7 @@ public sealed partial class SceneReader
         return false;
     }
 
-    private EntityId EntityOf(Uuid uuid) => _scope.Find(uuid, World);
+    private EntityId EntityOf(Uuid uuid) => _options.Near.IsNone ? _scope.Find(uuid, World) : World.ModuleOrAdd<SceneKept>().FindAsFileCalls(_options.Near, uuid);
 
     /// <summary>A UUID, written as one usually is (<c>xxxxxxxx-xxxx-…</c>) read in place, else as text.</summary>
     private Uuid UuidOf(ref Utf8JsonReader json, string key)

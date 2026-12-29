@@ -280,7 +280,9 @@ public sealed partial class SceneReader
         var uuid = UuidOf(ref json, key);
         if (_links is not null && !uuid.IsNil) _seen.Add(uuid);
         var entity = EntityOf(uuid);
-        if (entity.IsNone && !uuid.IsNil && ListsProblems) AddProblem(PlaceOf(key), $"no entity here has the UUID {uuid}", SceneProblemKind.MissingEntity);
+        if (!entity.IsNone || uuid.IsNil) return entity;
+        _options.Missing?.Add(uuid);
+        if (ListsProblems) AddProblem(PlaceOf(key), $"no entity here has the UUID {uuid}", SceneProblemKind.MissingEntity);
         return entity;
     }
 

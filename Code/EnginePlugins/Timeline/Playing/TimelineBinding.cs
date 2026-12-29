@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Resources;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Id;
 using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
@@ -17,6 +20,10 @@ internal sealed class TimelineBinding
         public EntityId Entity;
         /// <summary>Why it moves nothing; null for one that does.</summary>
         public string? Why;
+        /// <summary>What holds the values that its keys were read as.</summary>
+        public HeldResources[] Held = [];
+        /// <summary>The entities that its keys name and that are not here.</summary>
+        public Uuid[] Missing = [];
     }
 
     private readonly TimelineBinding? _outer;
@@ -25,12 +32,15 @@ internal sealed class TimelineBinding
     /// <summary>In the order they are laid: first what switches things on and off, for the others then write to what is there.</summary>
     private Place[] _places = [];
     private int _changesSeen = -1, _givingsSeen;
+    /// <summary>Whether whom a track moves is not there any more. Kept, as it is asked each frame.</summary>
+    private readonly Predicate<Place> _isGone;
 
     public TimelineBinding(TimelineStage stage, Timeline timeline, TimelineBinding? outer = null, IReadOnlyDictionary<string, string>? names = null)
     {
         (Stage, _outer) = (stage, outer);
         _roles = outer?._roles.Inside(timeline, names) ?? new(stage.World, stage.Player, timeline, stage.GivenTo);
         _binder = new TrackBinder(this);
+        _isGone = place => place.Playing is not null && !place.Entity.IsNone && !stage.World.Entities.IsAlive(place.Entity);
         _places = PlacesOf(timeline);
         _givingsSeen = stage.Givings;
     }
@@ -49,7 +59,8 @@ internal sealed class TimelineBinding
     /// <summary>Binds what is not bound, and anew what does not fit the scene any more. Called while nothing is laid.</summary>
     public void Fit()
     {
-        var isSceneNew = _changesSeen != Stage.Changes;
+        // Where one that had a role is gone, another may have it now, and what is under that one.
+        var isSceneNew = _changesSeen != Stage.Changes || Array.Exists(_places, _isGone);
         var areRolesNew = _givingsSeen != Stage.Givings;
         (_changesSeen, _givingsSeen) = (Stage.Changes, Stage.Givings);
         if (areRolesNew) _roles.Forget();
@@ -57,13 +68,19 @@ internal sealed class TimelineBinding
         {
             if (place.Playing is { } playing)
             {
-                var isThere = place.Entity.IsNone || Stage.World.Entities.IsAlive(place.Entity);
-                if (isThere && playing.StillFits && (!areRolesNew || RoleOf(place.Track.Role) == place.Entity)) continue;
+                if (!_isGone(place) && playing.StillFits && (!areRolesNew || RoleOf(place.Track.Role) == place.Entity) && !(isSceneNew && FindsMore(place, playing))) continue;
                 Drop(place);
             }
             else if (!isSceneNew) continue;
             Bind(place);
         }
+    }
+
+    private bool FindsMore(Place place, TrackPlaying playing)
+    {
+        foreach (var missing in place.Missing)
+            if (!Stage.World.ModuleOrAdd<SceneKept>().FindAsFileCalls(Stage.Player, missing).IsNone) return true;
+        return playing.FindsMore;
     }
 
     public void Lay(in TimelineMoment moment)
@@ -108,7 +125,11 @@ internal sealed class TimelineBinding
         for (var at = 0; at < kept.Length; at++)
             if (Array.Find(before, place => place.Track == kept[at].Track) is { } same) kept[at] = same;
         for (var at = before.Length - 1; at >= 0; at--)
-            if (Array.IndexOf(kept, before[at]) < 0) Drop(before[at]);
+            if (Array.IndexOf(kept, before[at]) < 0)
+            {
+                Drop(before[at]);
+                Stage.Assets.LetGo(before[at].Held);
+            }
         (_places, _changesSeen) = (kept, -1);
         // Who had a role is asked again: the other may give it to another.
         _roles.Take(timeline);
@@ -146,7 +167,7 @@ internal sealed class TimelineBinding
         if (!Stage.Player.IsNone && !Stage.World.Entities.IsAlive(Stage.Player)) return;
         var track = place.Track;
         place.Entity = RoleOf(track.Role);
-        (_binder.Entity, _binder.Why) = (place.Entity, null);
+        _binder.Begin(place.Entity);
         try
         {
             if (place.Entity.IsNone && track.NeedsRole) _binder.Refuse(WhyNobodyHas(track.Role));
@@ -157,6 +178,10 @@ internal sealed class TimelineBinding
             // Its values are what a person wrote, and a script that is made to read them is the game's own code: whatever is wrong there, the other tracks play.
             _binder.Refuse(wrong.Message);
         }
+        // What the keys held before goes only now: a file that they still name is not read again.
+        var before = place.Held;
+        (place.Held, place.Missing) = ([.. _binder.Held], [.. _binder.Missing]);
+        Stage.Assets.LetGo(before);
         var why = _binder.Why;
         if (why is not null && why != place.Why && track is not UnknownTrack) Stage.Say($"track {track.Id} moves nothing: {why}", Timeline);
         place.Why = why;

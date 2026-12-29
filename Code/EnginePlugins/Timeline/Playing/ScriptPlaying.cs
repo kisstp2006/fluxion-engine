@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
@@ -10,6 +11,9 @@ namespace Fluxion.Plugins.Timeline.Playing;
 /// <summary>Moves a field of a script along a track's keys: a number, a vector, a rotation and a colour on its way from one key to the next, and all else at once.</summary>
 internal sealed class ScriptPlaying : TrackPlaying
 {
+    /// <summary>A key's value, and what it holds.</summary>
+    private readonly record struct Step(ScriptValue Value, HeldResources Held);
+
     private readonly TimelineStage _stage;
     private readonly EntityId _entity;
     private readonly ScriptTrack _track;
@@ -17,7 +21,7 @@ internal sealed class ScriptPlaying : TrackPlaying
     /// <summary>The keys on their way to each other; null for a field that goes from one to the next at once.</summary>
     private readonly AnimationTrack? _way;
     /// <summary>Each key's value for such a field.</summary>
-    private readonly ScriptValue[] _steps;
+    private readonly Step[] _steps;
     /// <summary>Where such a field is on its way.</summary>
     private readonly ScriptValue _value;
     private readonly bool _isWhole;
@@ -28,7 +32,7 @@ internal sealed class ScriptPlaying : TrackPlaying
     private int _cursor;
     private float _time;
 
-    private ScriptPlaying(ScriptTrack track, TrackBinder binder, ScriptType type, ScriptField field, AnimationTrack? way, ScriptValue[] steps)
+    private ScriptPlaying(ScriptTrack track, TrackBinder binder, ScriptType type, ScriptField field, AnimationTrack? way, Step[] steps)
     {
         (_stage, _entity, _track, _type, _field, _way, _steps) = (binder.Timeline.Stage, binder.Entity, track, type, field, way, steps);
         _all = binder.World.ModuleOrAdd<LaidScriptFields>();
@@ -59,7 +63,7 @@ internal sealed class ScriptPlaying : TrackPlaying
         }
     }
 
-    private static ScriptValue[] ReadSteps(ScriptTrack track, TrackBinder binder, ScriptType type, ScriptField field)
+    private static Step[] ReadSteps(ScriptTrack track, TrackBinder binder, ScriptType type, ScriptField field)
     {
         // A new one that is on no entity reads the values as a scene has them.
         var reader = type.Create();
@@ -71,7 +75,7 @@ internal sealed class ScriptPlaying : TrackPlaying
                 return true;
             });
             var bytes = new byte[field.Size];
-            return new ScriptValue(bytes, field.TryRead(reader, bytes) ? null : field.GetValue(reader));
+            return new Step(new ScriptValue(bytes, field.TryRead(reader, bytes) ? null : field.GetValue(reader)), held);
         });
     }
 
@@ -89,7 +93,7 @@ internal sealed class ScriptPlaying : TrackPlaying
             ScriptValues.Write(field.ValueType, way.Sample(moment.Time, ref _cursor), _value.Bytes);
             _laid.Ask(script, field, _value);
         }
-        else _laid.Ask(script, field, _steps[_track.IndexAt(moment.Time)]);
+        else _laid.Ask(script, field, _steps[_track.IndexAt(moment.Time)].Value);
     }
 
     /// <summary>Stays between two frames: see <see cref="LaidScriptFields"/>.</summary>
@@ -99,7 +103,15 @@ internal sealed class ScriptPlaying : TrackPlaying
 
     public override void Leave()
     {
-        if (_laid is not null) LetGo(_way is not null ? _value : _steps[_track.IndexAt(_time)]);
+        if (_laid is null) return;
+        if (_way is not null)
+        {
+            LetGo(_value);
+            return;
+        }
+        var step = _steps[_track.IndexAt(_time)];
+        _stage.Leave(_entity, $"{_track.Script}.{_track.Field}", step.Held);
+        LetGo(step.Value);
     }
 
     private void LetGo(ScriptValue? kept)
