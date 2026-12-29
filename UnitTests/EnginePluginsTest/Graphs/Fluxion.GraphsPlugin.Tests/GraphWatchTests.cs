@@ -21,7 +21,8 @@ internal static class GraphWatchTests
           "fluxion_graph": 2, "name": "door",
           "variables": [
             { "name": "swings", "type": "int" }, { "name": "is open", "type": "bool" }, { "name": "tint", "type": "Color", "default": { "R": 1, "G": 0.5, "B": 0, "A": 1 } },
-            { "name": "seen", "type": "Color" }, { "name": "sign", "type": "ReflectStr" }, { "name": "who", "type": "fx_scripting_handle" } ],
+            { "name": "seen", "type": "Color" }, { "name": "sign", "type": "ReflectStr" }, { "name": "who", "type": "fx_scripting_handle" },
+            { "name": "On/off", "type": "bool", "default": true, "exported": true }, { "name": "how wide", "type": "float", "default": 1.5, "exported": true } ],
           "functions": [
             { "name": "OnStart", "kind": "hook",
               "nodes": [

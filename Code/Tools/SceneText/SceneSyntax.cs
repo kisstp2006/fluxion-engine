@@ -156,19 +156,15 @@ internal static class SceneSyntax
         return true;
     }
 
-    /// <summary>A path's parts: <c>scripts/0/Health</c> is three. A key with a slash in it is <c>Body~1Skin</c>, and one with a
-    /// tilde <c>~0</c>.</summary>
+    /// <summary>A path's parts (<see cref="ScenePath"/>): <c>scripts/0/Health</c> is three.</summary>
     public static string[] Split(string path)
     {
-        var names = path.Split('/');
-        if (names.Contains("")) throw new ArgumentException($"\"{path}\" is no path of a value, such as Sprite/color");
-        if (path.Contains('~'))
-            for (var at = 0; at < names.Length; at++) names[at] = names[at].Replace("~1", "/").Replace("~0", "~");
-        return names;
+        var names = ScenePath.Steps(path);
+        return !names.Contains("") ? names : throw new ArgumentException($"\"{path}\" is no path of a value, such as Sprite/color");
     }
 
     /// <summary>A key as it stands in a path.</summary>
-    public static string PathOf(string key) => key.Contains('~') || key.Contains('/') ? key.Replace("~", "~0").Replace("/", "~1") : key;
+    public static string PathOf(string key) => ScenePath.Of(key);
 
     /// <summary>Whether two values mean the same, however they are written: 1 is 1.0. Those with half a letter in an escape are
     /// not compared.</summary>

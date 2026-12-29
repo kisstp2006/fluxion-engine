@@ -77,7 +77,7 @@ internal abstract class GraphLists(string name, string item, string title)
     /// <param name="item">What the reflection registry knows of an item.</param>
     public abstract void Write(SceneWriter scene, ReflectType item, ulong list);
 
-    /// <summary>Puts what a scene keeps as a JSON list into a list that is empty.</summary>
+    /// <summary>Puts what a scene keeps as a JSON list in the place of what is in a list.</summary>
     /// <param name="things">The things among it, as the scene's reader found them.</param>
     public abstract void Read(ScriptLists lists, ReflectType item, ulong list, string json, IReadOnlyList<EntityId>? things);
 
@@ -128,6 +128,7 @@ internal abstract class GraphLists(string name, string item, string title)
         public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things)
         {
             var into = lists.Find<T>(list);
+            into.Clear();
             using var given = JsonDocument.Parse(json);
             foreach (var item in given.RootElement.EnumerateArray()) into.Add(Read(type, item));
         }
@@ -217,6 +218,7 @@ internal abstract class GraphLists(string name, string item, string title)
         public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things)
         {
             var into = lists.Find<Entity>(list);
+            into.Clear();
             foreach (var thing in things ?? []) into.Add(lists.World.EntityOf(thing));
         }
     }
