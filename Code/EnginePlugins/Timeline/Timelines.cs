@@ -13,7 +13,7 @@ namespace Fluxion.Plugins.Timeline;
 /// <summary>A world's timelines: what each <see cref="TimelinePlayer"/> moves, and the pass that plays them. What they laid is taken off at the start of
 /// each pass and laid anew at its end, so that each sees the scene as it is without them, and what no timeline moves any more is as others left it. Of two
 /// that move one thing, the one that began last has the last word.</summary>
-public sealed class Timelines(GameApplication application) : WorldModule
+public sealed class Timelines(GameApplication application, TimelineLive? live = null) : WorldModule
 {
     /// <summary>What becomes of a timeline at the end of a pass.</summary>
     private enum Next : byte { GoesOn, IsLeft, IsPutBack }
@@ -72,6 +72,33 @@ public sealed class Timelines(GameApplication application) : WorldModule
     /// <summary>The tracks of a player's timeline that move nothing, by their ids, each with why; none before it has begun.</summary>
     public IEnumerable<KeyValuePair<string, string>> ProblemsOf(EntityId player) => _runs.GetValueOrDefault(player)?.Binding?.Problems() ?? [];
 
+    /// <summary>How a player is; null where there is none.</summary>
+    internal PlayingState? StateOf(EntityId entity)
+    {
+        ref var player = ref World.Entities.FindEvenDisabled<TimelinePlayer>(entity);
+        if (Unsafe.IsNullRef(ref player)) return null;
+        var speed = _runs.TryGetValue(entity, out var run) && run.IsActive ? run.Moment.Speed : 0;
+        return new PlayingState(player.Time, application.Resources.Get(player.Timeline)?.Length ?? 0, speed, player.Playing, player.Paused);
+    }
+
+    /// <summary>Who has the timeline of a file, <c>uid://…</c> or <c>res://…</c>: one that plays it, if any does; none for nobody.</summary>
+    internal EntityId WhoPlays(string file)
+    {
+        var (found, assets) = (default(EntityId), application.Files.Assets);
+        var path = assets.PathOf(file) ?? file;
+        foreach (var chunk in World.Entities.Query<TimelinePlayer>())
+        {
+            var players = chunk.Column<TimelinePlayer>(0);
+            for (var row = 0; row < players.Length; row++)
+            {
+                if (application.Resources.PathOf(players[row].Timeline) is not { } played || (assets.PathOf(played) ?? played) != path) continue;
+                if (players[row].Playing) return chunk.Entities[row];
+                if (found.IsNone) found = chunk.Entities[row];
+            }
+        }
+        return found;
+    }
+
     // ---- The pass --------------------------------------------------------------------------------
 
     /// <summary>Every player moved on.</summary>
@@ -87,6 +114,7 @@ public sealed class Timelines(GameApplication application) : WorldModule
         foreach (var run in _active)
             if (run.IsActive) Lay(run);
         _active.RemoveAll(static run => !run.IsActive);
+        live?.Tell(this);
     }
 
     /// <summary>Takes in the players that are new.</summary>

@@ -21,13 +21,16 @@ public sealed class TimelinePlugin : GamePlugin;
 public sealed class TimelineResources : GameService
 {
     private readonly GameApplication _application;
+    private readonly TimelineLive _live;
 
     public TimelineResources(GameApplication application)
     {
-        _application = application;
+        (_application, _live) = (application, new TimelineLive(application));
         application.Resources.AddLoader(new TimelineLoader());
         application.Resources.AddKind<Timeline>(Timeline.Extension);
     }
 
-    protected override void WorldMade(GameWorld world) => world.AddModule(new Timelines(_application));
+    protected override void WorldMade(GameWorld world) => world.AddModule(new Timelines(_application, _live));
+
+    protected override void Dispose(bool disposing) => _live.Close();
 }
