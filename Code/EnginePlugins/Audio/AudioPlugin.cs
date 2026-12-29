@@ -498,7 +498,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                 var (gain, pan) = Heard(entity, player, listener);
                 device.SetVolume(voice, gain * master);
                 device.SetPan(voice, pan);
-                device.SetPitch(voice, player.Pitch);
+                device.SetSpeed(voice, player.Pitch);
                 device.SetLooping(voice, player.Loop);
                 ref var voiced = ref _voices.Find(player.Voice, entity);
                 if (voiced.Held != held) device.SetPaused(voice, held);
@@ -518,7 +518,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         var clip = sounds.ClipOf(asked);
         var voice = clip == default ? default : sounds.Device.Play(clip, new PlayDesc
         {
-            Volume = 0, Pitch = player.Pitch, Speed = 1, Start = from, Output = sounds.SubmixOf(player.Bus), Loop = player.Loop, Paused = held,
+            Volume = 0, Pitch = 1, Speed = player.Pitch, Start = from, Output = sounds.SubmixOf(player.Bus), Loop = player.Loop, Paused = held,
         });
         player.Voice = voice.Handle;
         if (voice != default) _voices.Add(voice.Handle, entity, asked, clip, held);
