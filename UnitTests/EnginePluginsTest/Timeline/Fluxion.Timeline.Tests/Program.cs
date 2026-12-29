@@ -15,6 +15,7 @@ using Fluxion.Timelines.Tests;
     ("story", StoryTests.Run),
     ("handle", HandleTests.Run),
     ("live", LiveTests.Run),
+    ("shared", SharedTests.Run),
 ];
 foreach (var (name, run) in groups)
 {

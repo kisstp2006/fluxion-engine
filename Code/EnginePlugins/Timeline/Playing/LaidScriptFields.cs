@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -7,7 +8,8 @@ namespace Fluxion.Plugins.Timeline.Playing;
 
 /// <summary>What the timelines of a world have in the fields of its scripts, and what the scripts had there themselves. A script's setter is the game's code: it is called
 /// only for a value that the field does not have, and not each frame to take one off and to lay the next, as a component's field is. So all timelines that move one field
-/// share what is under them. It holds no script, whose code may be loaded anew at any time.</summary>
+/// share what is under them, each asks for its value, and the last one's is given once all were laid (<see cref="Settle"/>). It holds no script from frame to frame, as its
+/// code may be loaded anew at any time.</summary>
 internal sealed class LaidScriptFields : WorldModule
 {
     private readonly record struct Place(EntityId Entity, string Script, string Field);
@@ -25,14 +27,45 @@ internal sealed class LaidScriptFields : WorldModule
         return held;
     }
 
-    /// <summary>One less: the last gives back what the script had.</summary>
-    /// <param name="on">The script; null for one that is gone, or that keeps what it has now.</param>
-    public void LetGo(LaidField field, EntityId entity, string script, string name, Script? on)
+    /// <summary>Gives each field what was asked for it last.</summary>
+    public void Settle()
     {
-        if (--field.Users > 0) return;
-        _fields.Remove(new Place(entity, script, name));
-        if (on?.ScriptType.Field(name) is { } there) field.GiveBack(on, there);
+        foreach (var (place, field) in _fields) Try(place, field, static field => field.Settle());
     }
+
+    /// <summary>One less: the last gives back what the script had.</summary>
+    /// <param name="on">The script; null for one that is gone.</param>
+    /// <param name="kept">What stays in the field as the script's own; null where it is given back.</param>
+    public void LetGo(LaidField field, EntityId entity, string script, string name, Script? on, ScriptValue? kept)
+    {
+        var place = new Place(entity, script, name);
+        if (kept is not null) Try(place, field, laid => laid.Keep(kept));
+        if (--field.Users > 0) return;
+        _fields.Remove(place);
+        if (kept is null && on?.ScriptType.Field(name) is { } there) Try(place, field, laid => laid.GiveBack(on, there));
+    }
+
+    /// <summary>A setter that throws is told of, and its field left alone: the rest goes on.</summary>
+    private void Try(in Place place, LaidField field, Action<LaidField> work)
+    {
+        if (field.IsRefused) return;
+        try
+        {
+            work(field);
+        }
+        catch (Exception wrong)
+        {
+            field.IsRefused = true;
+            Log.Warning($"{place.Script}.{place.Field} does not take what a timeline gives it, and is left alone: {wrong.Message}", World.EntityOf(place.Entity));
+        }
+    }
+}
+
+/// <summary>What a script's field is to have: its bytes, or the thing itself where it is no plain data.</summary>
+internal sealed class ScriptValue(byte[] bytes, object? thing)
+{
+    public byte[] Bytes { get; } = bytes;
+    public object? Thing { get; } = thing;
 }
 
 /// <summary>What timelines have in one field.</summary>
@@ -42,12 +75,41 @@ internal sealed class LaidField(int size)
     private readonly byte[] _own = new byte[size], _asked = new byte[size], _laid = new byte[size], _now = new byte[size];
     private object? _ownThing, _laidThing;
     private bool _isLaid;
+    /// <summary>What was asked for since the last time that it was settled; no script where nothing was.</summary>
+    private Script? _script;
+    private ScriptField? _field;
+    private ScriptValue? _wanted;
+    /// <summary>The thing that the script was given last: it is given once, and what the script makes of the field then stays until the next.</summary>
+    private ScriptValue? _given;
 
     public int Size => size;
     public int Users { get; set; }
 
+    /// <summary>Whether the script threw as it was given a value.</summary>
+    public bool IsRefused { get; set; }
+
+    /// <summary>Wants the script's field to have a value: the last to ask gets it.</summary>
+    public void Ask(Script script, ScriptField field, ScriptValue value) => (_script, _field, _wanted) = (script, field, value);
+
+    public void Settle()
+    {
+        if (_script is not { } script) return;
+        _script = null;
+        if (size > 0) Put(script, _field!, _wanted!.Bytes);
+        else if (_wanted != _given) Put(script, _field!, _wanted!.Thing);
+        _given = _wanted;
+    }
+
+    /// <summary>Has a value be the script's own from now on, also for those that still lie over it.</summary>
+    public void Keep(ScriptValue value)
+    {
+        Settle();
+        value.Bytes.CopyTo(_own, 0);
+        _ownThing = value.Thing;
+    }
+
     /// <summary>Gives the script's field a value, if it does not have it. What the script has written there since the last time is its own from now on.</summary>
-    public void Put(Script script, ScriptField field, ReadOnlySpan<byte> value)
+    private void Put(Script script, ScriptField field, ReadOnlySpan<byte> value)
     {
         if (!field.TryRead(script, _now)) return;
         var isUntouched = _isLaid && _now.AsSpan().SequenceEqual(_laid);
@@ -60,7 +122,7 @@ internal sealed class LaidField(int size)
     }
 
     /// <summary>The same for a value that is no plain data, as a text.</summary>
-    public void Put(Script script, ScriptField field, object? value)
+    private void Put(Script script, ScriptField field, object? value)
     {
         var now = field.GetValue(script);
         if (!_isLaid || !Equals(now, _laidThing)) _ownThing = now;
