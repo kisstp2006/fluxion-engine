@@ -166,6 +166,22 @@ public sealed class AnimationRig
         return bound;
     }
 
+    /// <summary>Whether a track of the clip that <paramref name="binding"/> says is still would do otherwise bound now: then the clip is worth binding again. The binding is as it
+    /// was, so ask it as often as things come and go.</summary>
+    public bool CanBindMore(AnimationClip clip, ClipBinding binding, EntityId root, bool mirrored = false)
+    {
+        for (var at = 0; at < binding.Problems.Count; at++)
+        {
+            var still = binding.Problems[at];
+            if ((uint)still.Track >= (uint)clip.Tracks.Count) return true;
+            var track = clip.Tracks[still.Track];
+            BindTrack(track, TargetOf(root, track.Target), mirrored, out var problem);
+            FitPoses();
+            if (problem != still.Problem) return true;
+        }
+        return false;
+    }
+
     /// <summary>Whether every entity the binding moves is still there.</summary>
     public bool AllAlive(ClipBinding binding)
     {

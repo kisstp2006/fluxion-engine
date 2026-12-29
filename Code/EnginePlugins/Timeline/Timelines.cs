@@ -46,6 +46,8 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
     private readonly List<EntityId> _found = [];
     private readonly Dictionary<EntityId, Dictionary<string, EntityId>> _put = [];
     private readonly HashSet<string> _said = new(StringComparer.Ordinal);
+    /// <summary>The clock's seconds since the first pass.</summary>
+    private double _now;
 
     protected override void Initialize() { }
 
@@ -106,6 +108,7 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
     /// <param name="clockDelta">The same by the clock, for the players that ignore how fast it goes.</param>
     internal void Update(float delta, float clockDelta)
     {
+        _now += clockDelta;
         Gather();
         for (var at = _active.Count - 1; at >= 0; at--) _active[at].Binding!.Lift();
         var running = new RunningEntities(World);
@@ -204,7 +207,7 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
             (run.HasRoles, run.Roles) = (true, roles);
             run.Stage.Give(roles, _put.GetValueOrDefault(run.Entity));
         }
-        run.Stage.Look();
+        run.Stage.Look(_now);
     }
 
     private static bool AreSame(in RolesGiven first, in RolesGiven second) =>

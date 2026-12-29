@@ -13,6 +13,9 @@ namespace Fluxion.Plugins.Timeline.Playing;
 /// <summary>What a timeline and all those inside it share while one player or one tool plays them.</summary>
 internal sealed class TimelineStage
 {
+    /// <summary>The least seconds between two tries to find what is missing where things only came and went: a game may make something each frame.</summary>
+    private const double BetweenTries = 0.5;
+
     private readonly Action<string>? _say;
     private readonly SkeletonPoses _poses;
     private readonly AnimationPlayers _players;
@@ -21,6 +24,7 @@ internal sealed class TimelineStage
     private ulong _structureSeen;
     private int _posesSeen, _readSeen;
     private long _scriptsSeen;
+    private double _nextTry;
 
     /// <param name="say">Tells of a problem while the game runs; null for a tool that shows a still world, and asks for the problems itself.</param>
     public TimelineStage(GameApplication application, GameWorld world, EntityId player, Action<string>? say)
@@ -39,19 +43,25 @@ internal sealed class TimelineStage
 
     public AnimationRig Rig => _rig ??= _players.NewRig(Player);
 
-    /// <summary>Counts up when the scene, the skeletons or what is read of the files changed: what could not be bound before may be now.</summary>
+    /// <summary>Counts up when the scene, the skeletons or what is read of the files changed: what could not be bound before may be now. For things that came and went at most
+    /// every half second, so that what comes after a while is found at once.</summary>
     public int Changes { get; private set; }
 
     /// <summary>Counts up when a role was given to another.</summary>
     public int Givings { get; private set; }
 
     /// <summary>Looks at what changed since the last time: once a frame, before anything is bound.</summary>
-    public void Look()
+    /// <param name="now">Seconds by a clock of the caller's.</param>
+    public void Look(double now)
     {
         if (_rig is { } rig && !rig.StillFits()) _rig = null;
         var scripts = World.TryGetModule<Scripts>(out var all) ? all.Added : 0;
-        if (_structureSeen == World.Entities.Structure && _scriptsSeen == scripts && _posesSeen == _poses.Generation && _readSeen == Assets.Changes) return;
-        (_structureSeen, _scriptsSeen, _posesSeen, _readSeen) = (World.Entities.Structure, scripts, _poses.Generation, Assets.Changes);
+        if (_posesSeen == _poses.Generation && _readSeen == Assets.Changes)
+        {
+            if (_structureSeen == World.Entities.Structure && _scriptsSeen == scripts) return;
+            if (now < _nextTry && !IsStill) return;
+        }
+        (_structureSeen, _scriptsSeen, _posesSeen, _readSeen, _nextTry) = (World.Entities.Structure, scripts, _poses.Generation, Assets.Changes, now + BetweenTries);
         Changes++;
     }
 

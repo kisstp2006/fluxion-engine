@@ -44,30 +44,30 @@ internal sealed class ClipPlaying : TrackPlaying
     private readonly TimelineStage _stage;
     private readonly AnimationRig _rig;
     private readonly Block[] _blocks;
-    /// <summary>What had changed as it was bound, where not all of it could be: tried again with the next change.</summary>
-    private readonly int? _missedAt;
+    private readonly EntityId _entity;
+    /// <summary>Whether a block has no clip, as its file is on its way or is wrong, and how much was read by then.</summary>
+    private readonly bool _missesClip;
+    private readonly int _readBefore;
 
-    private ClipPlaying(TimelineStage stage, Block[] blocks, bool hasAll) =>
-        (_stage, _rig, _blocks, _missedAt) = (stage, stage.Rig, blocks, hasAll ? null : stage.Changes);
+    private ClipPlaying(TrackBinder binder, Block[] blocks) =>
+        (_stage, _rig, _entity, _blocks, _missesClip, _readBefore) =
+        (binder.Timeline.Stage, binder.Rig, binder.Entity, blocks, Array.Exists(blocks, static block => block.Clip is null), binder.Assets.Changes);
 
     public static TrackPlaying? Of(ClipTrack track, TrackBinder binder)
     {
         if (track.Blocks.Count == 0) return binder.Refuse("it has no clip");
         Block[] blocks = [.. track.Blocks.Select(static given => new Block(given))];
-        var hasAll = true;
         foreach (var block in blocks)
         {
             if (Find(block, binder) is not { } why)
             {
-                hasAll &= block.Binding!.Problems.Count == 0;
-                if (block.Binding.Count > 0) continue;
+                if (block.Binding!.Count > 0) continue;
                 why = $"the clip {block.Given.Clip} moves nothing here: {(block.Binding.Problems.Count > 0 ? block.Binding.Problems[0].Problem.Reason() : "it has no track")}";
             }
-            hasAll = false;
             if (binder.Why is null) binder.Refuse(why);
         }
         Join(blocks);
-        return new ClipPlaying(binder.Timeline.Stage, blocks, hasAll);
+        return new ClipPlaying(binder, blocks);
     }
 
     /// <summary>Finds a block's clip and what it moves: null, or why there is none.</summary>
@@ -118,7 +118,7 @@ internal sealed class ClipPlaying : TrackPlaying
     {
         get
         {
-            if (_stage.Rig != _rig || (_missedAt is { } missed && missed != _stage.Changes)) return false;
+            if (_stage.Rig != _rig) return false;
             foreach (var block in _blocks)
             {
                 if (block.Library is not { } library) continue;
@@ -129,13 +129,24 @@ internal sealed class ClipPlaying : TrackPlaying
         }
     }
 
+    public override bool FindsMore
+    {
+        get
+        {
+            if (_missesClip && (_stage.IsStill || _stage.Assets.Changes != _readBefore)) return true;
+            foreach (var block in _blocks)
+                if (block is { Clip: { } clip, Binding: { } binding } && _rig.CanBindMore(clip, binding, _entity)) return true;
+            return false;
+        }
+    }
+
     public override void Lay(in TimelineMoment moment)
     {
         var time = moment.Time;
         foreach (var block in _blocks)
         {
             if (block.Clip is not { } clip || time < block.Given.At || time > block.End) continue;
-            var inClip = clip.TimeAt(block.Given.Inside(time));
+            var inClip = TimeIn(block, clip, time);
             var weight = block.WeightIn(time) * block.WeightOut(time);
             var weightAlone = block.Next is { } next && time >= next.Given.At ? weight * (1 - next.WeightIn(time)) : weight;
             foreach (ref var move in block.Moves.AsSpan())
@@ -144,6 +155,15 @@ internal sealed class ClipPlaying : TrackPlaying
                 if (part > 0) move.Laid.Lay(AnimationRig.SampleTrack(clip, move.Bound, inClip, ref move.Cursor), part);
             }
         }
+    }
+
+    /// <summary>Where in its clip a block is. One that ends as its clip has gone round ends at the clip's end, and not at the beginning of another round.</summary>
+    private static float TimeIn(Block block, AnimationClip clip, float time)
+    {
+        var inside = block.Given.Inside(time);
+        var inClip = clip.TimeAt(inside);
+        var isRoundOver = clip.Loop == LoopMode.Repeat && inClip <= AnimationTrack.SameTime && inside > AnimationTrack.SameTime;
+        return time >= block.End && isRoundOver ? clip.Length : inClip;
     }
 
     public override void Lift()

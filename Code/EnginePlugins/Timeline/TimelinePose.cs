@@ -56,7 +56,7 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
         var stage = StageOf(player);
         ref var given = ref world.Entities.FindEvenDisabled<TimelinePlayer>(player);
         stage.Give(Unsafe.IsNullRef(ref given) ? default : given.Roles, more: null);
-        stage.Look();
+        stage.Look(now: 0);
         _clip = null;
         _timeline ??= new TimelineBinding(stage, timeline);
         _timeline.Take(timeline);
@@ -74,7 +74,7 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
         ArgumentNullException.ThrowIfNull(clip);
         PutBack();
         var stage = StageOf(root);
-        stage.Look();
+        stage.Look(now: 0);
         _timeline = null;
         // Bound each time: a clip has no way to tell that it was changed, and this is what a tool changes.
         _clip = new ClipPose(stage, clip, root);
