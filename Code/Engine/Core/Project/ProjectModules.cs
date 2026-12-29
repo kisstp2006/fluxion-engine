@@ -40,13 +40,8 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
         var named = new[] { project, Read(ProjectTemplate.GameProject) }.OfType<XmlFileText>().SelectMany(file => file.Root.Descendants(Reference)).ToArray();
         var lines = modules.Where(module => !named.Any(reference => IsOf(reference, module)))
             .Select(module => $"<{Reference} Include=\"$(FluxionEngine){SecurityElement.Escape(module.Project)}\" />").ToArray();
-        if (project is not null && lines.Length > 0)
-        {
-            var groups = project.Root.Elements("ItemGroup").Where(group => group.Attribute("Condition") is null).ToArray();
-            var group = groups.FirstOrDefault(group => group.Elements(Reference).Any()) ?? groups.FirstOrDefault(group => !group.HasElements);
-            files.Add(new(project.Path, project.Bytes, group is not null ? project.With(group, lines)
-                : project.With(project.Root, ["<ItemGroup>", .. lines.Select(line => XmlFileText.Indent + line), "</ItemGroup>"])));
-        }
+        if (project is not null && lines.Length > 0) files.Add(new(project.Path, project.Bytes, project.WithItems(Reference, lines)));
+        if (File.Exists(Path.Combine(folder, ProjectTemplate.GameProject)) && IdeFiles.WithGenerated(folder, catalog) is { } given) files.Add(given);
         foreach (var solution in Directory.GetFiles(folder, "*.slnx"))
             if (IdeFiles.WithProjects(folder, solution, catalog, modules) is { } change) files.Add(change);
         return new([.. modules.Select(module => module.Id)], files);

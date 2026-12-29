@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Fluxion.Graph;
 
@@ -6,7 +7,7 @@ namespace Fluxion.Plugins.Scripting;
 
 /// <summary>A function of the graph on one thing, looked up once and called without garbage: <see cref="GraphScript.Function{TGiven}"/>.</summary>
 /// <typeparam name="TGiven">What it takes: a struct whose fields are the function's parameters in their order, or the value of the only one.</typeparam>
-public sealed unsafe class GraphFunction<TGiven> where TGiven : unmanaged
+public sealed unsafe class GraphFunction<[DynamicallyAccessedMembers(GraphValues.Fields)] TGiven> where TGiven : unmanaged
 {
     private readonly GraphScript _script;
     private readonly string _name;
@@ -64,10 +65,9 @@ public sealed unsafe class GraphFunction<TGiven> where TGiven : unmanaged
             end = _places[index] + type.Size;
             alignment = Math.Max(alignment, type.Alignment);
         }
-        // Fields in their order have the places that a graph's compiler gives them; those of a tuple may be put in any.
-        var isInOrder = parameters.Count < 2 || typeof(TGiven).IsLayoutSequential;
-        if (!isInOrder || parameters.Count > 0 && GraphValues.Aligned(end, alignment) != Unsafe.SizeOf<TGiven>())
-            throw new InvalidOperationException($"{graph}: {function} is not given by a {typeof(TGiven).Name}, whose fields must be these in their order, in a struct of their own");
+        // As large too: a struct may say that its fields lie closer.
+        if (!GraphValues.IsMadeOf<TGiven>(parameters) || parameters.Count > 0 && GraphValues.Aligned(end, alignment) != Unsafe.SizeOf<TGiven>())
+            throw new InvalidOperationException($"{graph}: {function} is not given by a {typeof(TGiven).Name}, but by a struct whose fields are of these types in their order, or by the value itself where it is one");
         (_function, _version) = (function, graph.Version);
         return function;
     }

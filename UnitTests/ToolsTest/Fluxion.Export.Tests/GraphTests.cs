@@ -7,6 +7,7 @@ using System.Text;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Project;
 using Fluxion.Export;
+using Fluxion.Plugins.Scripting;
 
 internal static class GraphTests
 {
@@ -45,7 +46,7 @@ internal static class GraphTests
     public static void CompilesGraphs(string folder, Action<bool, string> check)
     {
         var described = Directory.CreateDirectory(Path.Combine(folder, "described")).FullName;
-        File.WriteAllText(Path.Combine(described, CompiledGraphs.ApiFile), """
+        File.WriteAllText(Path.Combine(described, GraphText.ApiFile), """
             { "types": [ { "name": "int", "kind": "int", "size": 4, "alignment": 4, "bits": 32, "signed": true } ], "hooks": [ { "name": "OnStart" } ] }
             """);
         var (graphs, game, faults) = (new CompiledGraphs(), new GameDescription(described), new List<string>());

@@ -15,6 +15,7 @@ using System.Text;
 using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
+using Fluxion.Plugins.Scripting;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -432,18 +433,10 @@ public sealed class ApiGenerator : IIncrementalGenerator
     /// <summary>The name of a list by what is in it, as the graphs' plugin defines it; null for no list and for one of anything else.</summary>
     private static string? ListOf(ITypeSymbol type) =>
         type is INamedTypeSymbol { Name: "ScriptList", TypeArguments.Length: 1 } list && type.ContainingNamespace.ToDisplayString() == "Fluxion.Core.Scripting"
-        && Lists.TryGetValue(list.TypeArguments[0].ToDisplayString(), out var name) ? name : null;
+        && list.TypeArguments[0] is INamedTypeSymbol item && ListSorts.Names.TryGetValue(SceneGenerator.FullName(item), out var name) ? name : null;
 
-    /// <summary>What the code of a list's items is called, or null for a type that is no list.</summary>
-    internal static string? ItemOfList(string list) =>
-        Lists.FirstOrDefault(known => known.Value == list).Key is { } item ? item.Contains('.') ? "global::" + item : item : null;
-
-    private static readonly Dictionary<string, string> Lists = new()
-    {
-        ["float"] = "NumberList", ["int"] = "WholeList", ["bool"] = "YesNoList", ["string"] = "TextList", [EntityName] = "ThingList",
-        ["System.Numerics.Vector2"] = "Vector2List", ["System.Numerics.Vector3"] = "Vector3List",
-        ["Fluxion.Core.Graphics.Color"] = "ColorList", ["Fluxion.Core.Assets.AssetId"] = "AssetList",
-    };
+    /// <summary>The C# type of a list's items, or null for a type that is no list.</summary>
+    internal static string? ItemOfList(string list) => ListSorts.Names.FirstOrDefault(known => known.Value == list).Key is { } item ? "global::" + item : null;
 
     /// <summary>What a handle is of, where it is no entity's: a resource, by its full name, or a class of the API.</summary>
     internal static string? KindCode(ITypeSymbol type)

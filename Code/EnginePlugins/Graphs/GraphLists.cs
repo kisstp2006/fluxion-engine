@@ -17,23 +17,24 @@ namespace Fluxion.Plugins.Scripting;
 /// <see cref="ScriptLists"/>, and the functions behind its name that the nodes for lists call. <c>NumberList.loop</c> gives what a loop goes
 /// over, and <c>done</c> takes it back.
 /// </summary>
-internal abstract class GraphLists(string name, string item, string title)
+internal abstract class GraphLists(Type held, string item, string title)
 {
-    /// <summary>What a list is given by when code was built that gives or takes it: the generator writes the same names.</summary>
+    /// <summary>One for each of the <see cref="ListSorts"/>.</summary>
     public static readonly GraphLists[] All =
     [
-        new Of<float>("NumberList", "float", "list of numbers"),
-        new Of<int>("WholeList", "int", "list of whole numbers"),
-        new Of<bool>("YesNoList", "bool", "list of yes or no"),
-        new OfTexts("TextList", ApiTypeNames.Text, "list of texts"),
-        new OfThings("ThingList", ApiTypeNames.Handle, "list of things"),
-        new Of<Vector2>(nameof(Vector2) + "List", nameof(Vector2), "list of places in 2D"),
-        new Of<Vector3>(nameof(Vector3) + "List", nameof(Vector3), "list of places in 3D"),
-        new Of<Color>(nameof(Color) + "List", nameof(Color), "list of colours"),
-        new OfAssets("AssetList", nameof(AssetId), "list of files"),
+        new Of<float>("float", "list of numbers"),
+        new Of<int>("int", "list of whole numbers"),
+        new Of<bool>("bool", "list of yes or no"),
+        new OfTexts(ApiTypeNames.Text, "list of texts"),
+        new OfThings(ApiTypeNames.Handle, "list of things"),
+        new Of<Vector2>(nameof(Vector2), "list of places in 2D"),
+        new Of<Vector3>(nameof(Vector3), "list of places in 3D"),
+        new Of<Color>(nameof(Color), "list of colours"),
+        new OfAssets(nameof(AssetId), "list of files"),
     ];
 
-    public string Name => name;
+    /// <summary>What a list is given by when code was built that gives or takes it.</summary>
+    public string Name { get; } = ListSorts.Names[held.FullName!];
     public string Item => item;
     public string Title => title;
 
@@ -86,7 +87,7 @@ internal abstract class GraphLists(string name, string item, string title)
     public abstract void Write(ref ShortLine line, ScriptLists lists, ulong list, ValueText item);
 
     /// <summary>One whose items are of <typeparamref name="T"/>.</summary>
-    internal abstract class With<T>(string name, string item, string title) : GraphLists(name, item, title)
+    internal abstract class With<T>(string item, string title) : GraphLists(typeof(T), item, title)
     {
         public override ulong Keep(ScriptLists lists) => ApiCall.HandleOf(lists.Keep<T>());
 
@@ -170,7 +171,7 @@ internal abstract class GraphLists(string name, string item, string title)
         }
     }
 
-    internal class Of<T>(string name, string item, string title) : With<T>(name, item, title) where T : unmanaged
+    internal class Of<T>(string item, string title) : With<T>(item, title) where T : unmanaged
     {
         protected override T Taken(ApiArgs args, int index) => args.At<T>(index);
         protected override void Give(ApiResult result, T item) => result.Set(item);
@@ -190,13 +191,13 @@ internal abstract class GraphLists(string name, string item, string title)
         }
     }
 
-    private sealed class OfAssets(string name, string item, string title) : Of<AssetId>(name, item, title)
+    private sealed class OfAssets(string item, string title) : Of<AssetId>(item, title)
     {
         protected override void Write(SceneWriter scene, ReflectType type, AssetId item) => scene.AssetValue(item);
         protected override AssetId Read(ReflectType type, JsonElement item) => item.ValueKind == JsonValueKind.String ? AssetId.Parse(item.GetString()!) : base.Read(type, item);
     }
 
-    private sealed class OfThings(string name, string item, string title) : With<Entity>(name, item, title)
+    private sealed class OfThings(string item, string title) : With<Entity>(item, title)
     {
         protected override Entity Taken(ApiArgs args, int index) => ApiCall.FromHandle<Entity>(args.At<ulong>(index));
         protected override void Give(ApiResult result, Entity item) => result.Set(item.Id.Value);
@@ -223,7 +224,7 @@ internal abstract class GraphLists(string name, string item, string title)
         }
     }
 
-    private sealed class OfTexts(string name, string item, string title) : With<string>(name, item, title)
+    private sealed class OfTexts(string item, string title) : With<string>(item, title)
     {
         protected override string Taken(ApiArgs args, int index) => args.Text(index);
         protected override void Give(ApiResult result, string item) => result.SetText(item);

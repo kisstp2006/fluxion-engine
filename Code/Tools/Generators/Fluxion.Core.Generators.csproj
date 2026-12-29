@@ -16,6 +16,10 @@
     <Description>Writes every GameSystem's phase and order, and every asset of the project as a GameAssets constant by its UUID, at compile time, so a world adds systems without reflection, runs compiled ahead of time, and code names assets as scenes do.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The one table of the lists a graph may have. -->
+    <Compile Include="../../EnginePlugins/Graphs/ListSorts.cs" Link="ListSorts.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" PrivateAssets="all" />
   </ItemGroup>
 </Project>

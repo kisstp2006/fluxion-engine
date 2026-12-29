@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Scripting;
@@ -23,7 +22,7 @@ public sealed unsafe partial class GraphScript
     {
         var scripts = thing.Scripts;
         for (var index = 0; index < scripts.Count; index++)
-            if (scripts[index] is GraphScript found && found.Asset == graph) return found;
+            if (scripts[index] is GraphScript { IsAttached: true } found && found.Asset == graph) return found;
         return null;
     }
 
@@ -72,8 +71,9 @@ public sealed unsafe partial class GraphScript
     /// var open = script.Function&lt;OpenGiven&gt;("Open");
     /// open.Call(new(2.5f, player.Id));
     /// </code>
-    /// One that takes a single value may be given that value itself. It goes on through a reload of the graph.</summary>
-    public GraphFunction<TGiven> Function<TGiven>(string function) where TGiven : unmanaged => new(this, function);
+    /// One that takes a single value may be given that value itself; a list is given by its <see cref="ApiCall.HandleOf"/>. It goes on through a reload
+    /// of the graph, and throws where it is called with other types than the function takes.</summary>
+    public GraphFunction<TGiven> Function<[DynamicallyAccessedMembers(GraphValues.Fields)] TGiven>(string function) where TGiven : unmanaged => new(this, function);
 
     /// <summary>The same for one that takes nothing.</summary>
     public GraphFunction<ValueTuple> Function(string function) => new(this, function);
@@ -86,25 +86,25 @@ public sealed unsafe partial class GraphScript
             : throw new InvalidOperationException($"{_graph}: \"{variable}\" holds {GraphValues.Takes(_graph!.Graphs.TypeNamed(known.Type))}, and no {typeof(T).Name}");
     }
 
-    /// <summary>Gives a variable a value: before the graph has started too, in place of what a scene gave it. A list takes what another holds.</summary>
+    /// <summary>Gives a variable a value: before the graph has started too, in place of what a scene gave it. A list takes what another holds. A value of the
+    /// variable's own type makes no garbage.</summary>
     public void Set<T>(string variable, T value)
     {
         var known = VariableNamed(variable);
         var instance = Made();
-        var type = _graph!.Graphs.TypeNamed(known.Type);
-        var texts = new List<nint>();
-        var room = stackalloc ulong[WordsOf(type)];
+        List<nint>? texts = null;
+        var room = stackalloc ulong[WordsOf(known.Size)];
         try
         {
-            if (GraphValues.IsAlike<T>(known.Type)) System.Runtime.CompilerServices.Unsafe.WriteUnaligned(room, value);
-            else if (GraphValues.Write(type, value, (byte*)room, texts) is { } takes) throw new ArgumentException($"{_graph}: \"{variable}\" takes {takes}");
+            if (!GraphValues.TryWrite(known.Type, value, room) && GraphValues.Write(_graph!.Graphs.TypeNamed(known.Type), value, (byte*)room, ref texts) is { } takes)
+                throw new ArgumentException($"{_graph}: \"{variable}\" takes {takes}");
             if (known.List is { } list) list.Fill(World.Lists, *(ulong*)((byte*)instance.Memory + known.Offset), *room);
             else if (known.HoldsText) instance.Set(variable, room);
             else new ReadOnlySpan<byte>(room, known.Size).CopyTo(new Span<byte>((byte*)instance.Memory + known.Offset, known.Size));
         }
         finally
         {
-            foreach (var text in texts) NativeMemory.Free((void*)text);
+            GraphValues.Free(texts);
         }
     }
 
@@ -119,14 +119,18 @@ public sealed unsafe partial class GraphScript
 
     private GraphVariable VariableNamed(string name)
     {
-        foreach (var variable in Loaded().Variables)
-            if (variable.Name == name) return variable;
+        // By their places: a list behind an interface is gone over with garbage.
+        var variables = Loaded().Variables;
+        for (var index = 0; index < variables.Count; index++)
+            if (variables[index].Name == name) return variables[index];
         throw NoVariable(name);
     }
 
     private ArgumentException NoVariable(string name) => new($"{_graph} has no variable \"{name}\"");
 
-    internal static int WordsOf(Reflect.ReflectType type) => type.IsNull ? 1 : (type.Size + sizeof(ulong) - 1) / sizeof(ulong);
+    internal static int WordsOf(Reflect.ReflectType type) => type.IsNull ? 1 : WordsOf(type.Size);
+
+    private static int WordsOf(int size) => (size + sizeof(ulong) - 1) / sizeof(ulong);
 
     internal void Raise(string message) => Raised?.Invoke(message);
 
@@ -141,7 +145,7 @@ public sealed unsafe partial class GraphScript
         var values = stackalloc byte[room + ArgumentAlignment];
         values += ArgumentAlignment - (nint)values % ArgumentAlignment;
         var args = stackalloc void*[parameters.Count];
-        var texts = new List<nint>();
+        List<nint>? texts = null;
         try
         {
             for (var index = 0; index < parameters.Count; index++)
@@ -149,7 +153,7 @@ public sealed unsafe partial class GraphScript
                 var parameter = parameters[index];
                 args[index] = values;
                 if (index >= given.Length) parameter.Default(values);
-                else if (GraphValues.Write(parameter.Type, given[index], values, texts) is { } takes) return $"{function.Name} takes {takes} as \"{parameter.Name}\"";
+                else if (GraphValues.Write(parameter.Type, given[index], values, ref texts) is { } takes) return $"{function.Name} takes {takes} as \"{parameter.Name}\"";
                 values += GraphValues.Aligned(parameter.Size, ArgumentAlignment);
             }
             outcome = Run(function, args, result, ended);
@@ -157,7 +161,7 @@ public sealed unsafe partial class GraphScript
         }
         finally
         {
-            foreach (var text in texts) NativeMemory.Free((void*)text);
+            GraphValues.Free(texts);
         }
     }
 

@@ -205,7 +205,10 @@ void GivesAnOlderProjectWhatItLacks(string project)
     var line = made.Split('\n').Single(each => each.Contains("Fluxion.PlayJoin.csproj")) + "\n";
     File.WriteAllText(solution, made.Replace(line, ""));
     Directory.Delete(Path.Combine(project, ".vscode"), recursive: true);
-    Check(Invoke(0, "ide", project).Contains("Fluxion.PlayJoin"), "what was done is said");
+    var game = Path.Combine(project, "Game", "Game.csproj");
+    File.WriteAllText(game, File.ReadAllText(game).Replace(";$(FluxionProjectRoot)**/*.fxgraph", ""));
+    Check(Invoke(0, "ide", project) is var done && done.Contains("Fluxion.PlayJoin") && done.Contains("*.fxgraph"), "what was done is said: " + done);
+    Check(File.ReadAllText(game).Contains("Include=\"$(FluxionProjectRoot)**/*.fxgraph\""), "its graphs have names in code from now on");
     Check(File.ReadAllText(solution).Replace(line, "") == made.Replace(line, "") && File.ReadAllText(solution).Contains(line), "one line is added to the solution");
     Check(Invoke(0, "ide", project).Contains("Nothing was missing") && File.Exists(Path.Combine(project, ".vscode", "launch.json")), "and nothing the second time");
 }

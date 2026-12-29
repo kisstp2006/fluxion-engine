@@ -35,6 +35,10 @@ internal static class OutsideTests
 
     /// <summary>What Swing takes, in its order.</summary>
     private readonly record struct SwingGiven(float Speed, EntityId By);
+    // As large as what the function takes, and something else.
+    private readonly record struct SwungGiven(int Speed, EntityId By);
+    private readonly record struct PushedGiven(float Speed, ulong By);
+    private readonly record struct TwiceGiven(float Of);
 
     public static void Run(Action<bool, string> check)
     {
@@ -44,6 +48,8 @@ internal static class OutsideTests
             ByCode(game, door, check);
             Waiting(game, door, check);
             ByStruct(game, door, check);
+            OfAnotherType(game, check);
+            InPlaceOfAnother(game, door, check);
             Messages(game, door, check);
             SentToOne(game, check);
             BeforeItStarts(game, door, check);
@@ -162,10 +168,53 @@ internal static class OutsideTests
         check(script.Get<float>("speed") == 0, "one that takes nothing");
         check(Assert.Throws(() => script.Function<double>("Twice").Call(4)).Contains("Twice") && Assert.Throws(() => script.Function<(float, EntityId)>("Swing").Call(default)).Contains("struct"),
               "one given another struct says what it takes");
+        check(script.Function<TwiceGiven>("Twice").Call<float>(new(3)) == 6, "a single value may stand in a struct too");
+        check(Assert.Throws(() => script.Function<int>("Twice").Call(2)).Contains("of: float") && Assert.Throws(() => script.Function<SwungGiven>("Swing").Call(new(2, cafe.Id))).Contains("speed: float")
+              && Assert.Throws(() => script.Function<PushedGiven>("Swing").Call(new(2, 7))).Contains("Swing") && Assert.Throws(() => script.Function<int>("Shut").Call(1)).Contains("Shut"), "so does one whose values are as large and of other types");
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var turn = 0; turn < 1000; turn++) swing.Call(new(twice.Call<float>(turn), cafe.Id));
         var made = GC.GetAllocatedBytesForCurrentThread() - before;
         check(made == 0 && script.Get<float>("speed") == 1998, $"2000 calls make no garbage: {made} bytes");
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (var turn = 0; turn < 1000; turn++)
+        {
+            script.Set("speed", script.Get<float>("speed") + 1);
+            script.Set("by", script.Get<Entity>("by"));
+        }
+        made = GC.GetAllocatedBytesForCurrentThread() - before;
+        check(made == 0 && script.Get<float>("speed") == 2998 && script.Get<Entity>("by") == cafe, $"nor do a thousand numbers and things that variables are given: {made} bytes");
+    }
+
+    /// <summary>A function that takes something else since its graph was read again.</summary>
+    private static void OfAnotherType(Game game, Action<bool, string> check)
+    {
+        var graph = game.Graph("counts.fxgraph", Counts("int").Write());
+        var script = Named(game, "Counter").AddGraph(graph);
+        game.Frames(1);
+        var count = script.Function<int>("Count");
+        check(count.Call<int>(4) == 4, "a whole number is given as one");
+        check(game.Graphs.Graphs.Reload(graph, Counts("float").Write()), "the graph is read again");
+        check(Assert.Throws(() => count.Call(4)).Contains("of: float") && script.Function<float>("Count").Call<float>(4) == 4, "what was looked up before is not given a number of another sort without a word");
+    }
+
+    private static GraphFile Counts(string type)
+    {
+        var file = new GraphFile { Name = "counts" };
+        var count = Function(file, "Count", type, new Param("of", type));
+        count.Do("return", "", Of("value", count.Entry, "of"));
+        return file;
+    }
+
+    /// <summary>One is taken off a thing and another put on in the same frame.</summary>
+    private static void InPlaceOfAnother(Game game, Graph door, Action<bool, string> check)
+    {
+        var cafe = Named(game, "Mended door");
+        var older = cafe.AddGraph(door);
+        game.Frames(1);
+        older.Remove();
+        check(GraphScript.Of(cafe, door.Asset) is null, "one that was taken off is not found, though the frame goes on");
+        var newer = cafe.AddGraph(door);
+        check(GraphScript.On(cafe, door.Asset) == newer && GraphScript.On(cafe, door.Asset).Call("Open", 8) && newer.Get<float>("speed") == 8, "the one in its place is");
     }
 
     private static void Messages(Game game, Graph door, Action<bool, string> check)
@@ -254,6 +303,8 @@ internal static class OutsideTests
         GameGraphs.GardenGate.Speed.Set(gate, 1);
         check(GameGraphs.GardenGate.On(gate).Get<float>("speed") == 1 && GameGraphs.GardenGate.Twice(gate, 4) == 8 && GameGraphs.GardenGate.TwiceAsync(gate, 5).Result == 10, "so do its variables, and what gives something");
         check(GameGraphs.GardenGate.Messages.OpenedWide == "Opened wide" && Assert.Throws(() => GameGraphs.GardenGate.OpenWide(Named(game, "Bush"))).Contains("Bush"), "and its messages; a thing without the graph is told of");
+        var taken = typeof(GameGraphs.TooLarge).GetMethod("Count")!.GetParameters();
+        check(taken.Select(static each => each.HasDefaultValue ? $"{each.DefaultValue}" : "").SequenceEqual(["", "", "", "", "", "", "-7", "255"]), "a default that its type has no room for is none in code: " + string.Join(", ", taken.Select(each => each.ToString())));
     }
 
     private const string Saved = "user://cafe.scene";
