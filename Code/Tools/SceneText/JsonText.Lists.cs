@@ -33,17 +33,21 @@ public sealed partial class JsonText
         var written = Interlocked.Exchange(ref _spare, null) ?? new(_text.Length + 1);
         written.ResetWrittenCount();
         var end = 0;
+        var changed = new List<(int Open, int Close, int Longer)>();
         foreach (var index in Enumerable.Range(0, places.Length).Where(index => places[index] != NotThere).OrderBy(index => places[index]))
         {
             if (ItemsFrom(places[index]) is not { } items) throw new ArgumentException($"{lists[index].Key} is no list here, and no object");
             written.Write(_text.AsSpan(end..items.Open));
+            var before = written.WrittenCount;
             SceneLists.Write(written, _text, places[index], items, lists[index].Value, _rewriter);
+            changed.Add((items.Open, items.Close, written.WrittenCount - before - (items.Close - items.Open)));
             end = items.Close;
         }
         written.Write(_text.AsSpan(end..));
         var now = written.WrittenSpan.SequenceEqual(_text) ? _text : written.WrittenSpan.ToArray();
         if (written.Capacity <= MostKept) _spare = written;
         var text = ReferenceEquals(now, _text) ? this : new JsonText(now, this);
+        if (text != this) HandOn(text, changed);
         // One that is made anew looks as one that was empty does once it is given items.
         for (var index = 0; index < places.Length; index++)
             if (places[index] == NotThere && lists[index].Value.Count > 0) text = text.With(lists[index].Key, lists[index].Value[0].Key is null ? "[]" : "{}").WithLists([lists[index]]);
@@ -59,7 +63,26 @@ public sealed partial class JsonText
     /// <summary>The lists that were given and what leads to them, by where each starts: a drag asks for the same at each of its steps.</summary>
     private ConcurrentDictionary<int, SceneItems?>? _asked;
 
-    private SceneItems? ItemsFrom(int start) => (_asked ??= []).GetOrAdd(start, static (from, text) => SceneSyntax.ItemsAt(text, from), _text);
+    private SceneItems? ItemsFrom(int start) => (_asked ??= []).GetOrAdd(start, static (from, text) => SoundText.ItemsAt(text, from), _text);
+
+    /// <summary>What was found outside of the lists stands in the new text too, further along by as much as the lists before it became longer: the next act looks through what this
+    /// one changed, and not through the whole text again.</summary>
+    private void HandOn(JsonText text, List<(int Open, int Close, int Longer)> changed)
+    {
+        int Now(int place)
+        {
+            var now = place;
+            foreach (var (open, _, longer) in changed)
+                if (place >= open) now += longer;
+            return now;
+        }
+        SceneItems Moved(SceneItems items) => new(items.IsList, Now(items.Open), Now(items.Close), [.. items.All.Select(item => item with { Start = Now(item.Start), KeyEnd = Now(item.KeyEnd), ValueStart = Now(item.ValueStart), ValueEnd = Now(item.ValueEnd) })]);
+        bool IsKept(SceneItems items) => !changed.Exists(list => items.Open >= list.Open && items.Close <= list.Close);
+
+        if (_items is { } all && IsKept(all)) text._items = Moved(all);
+        foreach (var (start, items) in _asked ?? [])
+            if (items is not null && IsKept(items)) (text._asked ??= [])[Now(start)] = Moved(items);
+    }
 
     /// <summary>Finds many values in one going over, by the paths that lead to them from here.</summary>
     private void Locate(SceneItems items, IReadOnlyList<(string[] Path, int Index)> wanted, int depth, int[] places)

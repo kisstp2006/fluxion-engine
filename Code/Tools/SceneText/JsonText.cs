@@ -53,7 +53,7 @@ public sealed partial class JsonText
     private JsonText(byte[] text, JsonText of) => (_text, Name, _start, _rewriter) = (text, of.Name, of._start, of._rewriter);
 
     /// <summary>What it holds; null for a single value.</summary>
-    private SceneItems? Items => _items ??= SceneSyntax.ItemsAt(_text, _start);
+    private SceneItems? Items => _items ??= SoundText.ItemsAt(_text, _start);
 
     /// <summary>The path it was read from, or the name it was given.</summary>
     public string Name { get; }
@@ -71,10 +71,10 @@ public sealed partial class JsonText
 
     /// <summary>The value at a path as the file has it; null when it is not there.</summary>
     public string? Json(string path) =>
-        SceneSyntax.TryFind(_text, _start, SceneSyntax.Split(path), out var found) ? Encoding.UTF8.GetString(_text.AsSpan(found.ValueStart..found.ValueEnd)) : null;
+        TryFind(path, out var found) ? Encoding.UTF8.GetString(_text.AsSpan(found.ValueStart..found.ValueEnd)) : null;
 
     /// <summary>The line on which the key or the item at a path begins, from one; the first where it is not there.</summary>
-    public int LineOf(string path) => SceneSyntax.TryFind(_text, _start, SceneSyntax.Split(path), out var found) ? 1 + _text.AsSpan(..found.Start).Count((byte)'\n') : 1;
+    public int LineOf(string path) => TryFind(path, out var found) ? 1 + _text.AsSpan(..found.Start).Count((byte)'\n') : 1;
 
     /// <summary>The text with a value at a path, or without it where <paramref name="json"/> is null. What is missing on the way is made,
     /// and the number behind a list's last item adds one. The same text when it says so already.</summary>
@@ -109,6 +109,24 @@ public sealed partial class JsonText
     }
 
     public override string ToString() => Encoding.UTF8.GetString(_text);
+
+    /// <summary>Finds the value at a path, through what was found here before as far as that goes.</summary>
+    private bool TryFind(string path, out SceneItem found)
+    {
+        found = default;
+        var (start, names) = (_start, SceneSyntax.Split(path));
+        foreach (var name in names)
+        {
+            if ((start == _start ? Items : _asked?.GetValueOrDefault(start)) is { } items)
+            {
+                if (items.IndexOf(name) is not (>= 0 and var index)) return false;
+                found = items.All[index];
+            }
+            else if (!SoundText.TryFindItem(_text, start, name, out found)) return false;
+            start = found.ValueStart;
+        }
+        return true;
+    }
 
     private JsonText Of(byte[] text) => text.AsSpan().SequenceEqual(_text) ? this : new(text, Name);
 
