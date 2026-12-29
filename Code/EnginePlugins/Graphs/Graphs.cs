@@ -37,6 +37,7 @@ public sealed class Graphs : IDisposable
 
     private const string NoCompiler = "it is not compiled, and a copy of a game for players compiles none: export the game again";
     private readonly GraphHost _scripting;
+    private readonly GraphCalls _calls;
     private readonly Dictionary<string, Graph> _byPath = [];
     private readonly Dictionary<ulong, Graph> _byModule = [];
     private readonly Dictionary<AssetId, Graph> _byAsset = [];
@@ -49,6 +50,7 @@ public sealed class Graphs : IDisposable
         _scripting = scripting;
         Runtime = new GraphRuntime(scripting.Host, RuntimeName, [Extension], UsualStepsACall);
         Runtime.IsThere = IsThere;
+        TimedCalls.Add(_calls = new GraphCalls(Runtime));
         HandleType = scripting.Api.HandleType.Name;
         Start = scripting.Api.Hook(StartHook);
         FixedUpdate = scripting.Api.Hook(FixedUpdateHook);
@@ -70,9 +72,16 @@ public sealed class Graphs : IDisposable
 
     public ScriptHost Host => _scripting.Host;
 
-    /// <summary>What the graphs are compiled against: the core's API as it is now, as JSON, described again when an assembly adds
-    /// its part.</summary>
-    public string Api => _api ??= _scripting.Api.Describe();
+    /// <summary>What the graphs are compiled against: the API as it is now, as JSON, described again when an assembly adds its part or
+    /// the game's scripts change.</summary>
+    public string Api
+    {
+        get
+        {
+            _scripting.Engine.TakeScripts();
+            return _api ??= _scripting.Engine.Describe();
+        }
+    }
 
     /// <summary>What compiles a graph's text; null in a copy for players, which loads graphs that are compiled already.</summary>
     public IGraphCompiler? Compiler { get; set; } = new TextGraphCompiler();
@@ -123,6 +132,7 @@ public sealed class Graphs : IDisposable
     {
         if (_byPath.TryGetValue(path, out var held)) return held;
         var compiled = Compile(file);
+        _scripting.Engine.TakeScripts();
         var loaded = Host.Load(path, compiled.Image ?? [], out var module) == ScriptingStatus.Ok;
         var graph = new Graph(this, path, asset, module) { File = file };
         _byPath[path] = graph;
@@ -142,6 +152,7 @@ public sealed class Graphs : IDisposable
     {
         graph.File = file;
         var compiled = Compile(file);
+        _scripting.Engine.TakeScripts();
         var loaded = false;
         if (compiled.Image is { } image)
         {
@@ -198,6 +209,8 @@ public sealed class Graphs : IDisposable
     {
         if (!_byModule.TryGetValue(module, out var graph))
         {
+            // The scripts of the code that came are looked at first: a graph may call one that changed.
+            _scripting.Engine.TakeScripts();
             if (_relink) Relink();
             return;
         }
@@ -223,6 +236,7 @@ public sealed class Graphs : IDisposable
 
     public void Dispose()
     {
+        TimedCalls.Remove(_calls);
         ScriptApiParts.Added -= ApiAdded;
         _scripting.Engine.Changed -= ApiChanged;
         Host.Reloaded -= Reloaded;
