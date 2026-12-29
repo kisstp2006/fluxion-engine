@@ -94,11 +94,7 @@ public sealed partial class Scripts
     {
         _areHooksOthers = false;
         HookList[] hooks = [_fixed, _update, _input, _unhandled, _stop];
-        foreach (var hook in hooks)
-        {
-            Array.Clear(hook.Items);
-            hook.Count = 0;
-        }
+        foreach (var hook in hooks) hook.Clear();
         var started = new List<Script>(Count);
         foreach (var onEntity in _byEntity.Values)
             foreach (var script in onEntity)

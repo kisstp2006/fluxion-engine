@@ -14,15 +14,25 @@ public sealed partial class Scripts : WorldModule
 {
     /// <summary>The scripts that override one hook, in the order they were added; the taken off are closed up at the
     /// frame's end, so a walk never loses its place.</summary>
-    private sealed class HookList
+    /// <param name="lineup">Of a hook that crowds are called for.</param>
+    private sealed class HookList(Lineup? lineup = null)
     {
         public Script[] Items = [];
         public int Count;
+        public Lineup? Lineup { get; } = lineup;
 
         public void Add(Script script)
         {
             if (Count == Items.Length) Array.Resize(ref Items, Math.Max(Count * 2, InitialCapacity));
             Items[Count++] = script;
+            Lineup?.Added(script);
+        }
+
+        public void Clear()
+        {
+            Array.Clear(Items);
+            Count = 0;
+            Lineup?.Cleared();
         }
 
         public void DropStopped()
@@ -31,6 +41,7 @@ public sealed partial class Scripts : WorldModule
             for (var index = 0; index < Count; index++)
                 if (!Items[index].Stopped) Items[kept++] = Items[index];
             Array.Clear(Items, kept, Count - kept);
+            if (kept < Count) Lineup?.Changed();
             Count = kept;
         }
     }
@@ -40,7 +51,7 @@ public sealed partial class Scripts : WorldModule
 
     private const int InitialCapacity = 16;
 
-    private readonly HookList _fixed = new(), _update = new(), _input = new(), _unhandled = new(), _stop = new();
+    private readonly HookList _fixed = new(new Lineup(isFixed: true)), _update = new(new Lineup(isFixed: false)), _input = new(), _unhandled = new(), _stop = new();
     private readonly List<Script> _starting = [], _stopping = [];
     /// <summary>Those of a scene that is not all there yet: they start once it is.</summary>
     private readonly List<Script> _heldBack = [];
@@ -270,12 +281,19 @@ public sealed partial class Scripts : WorldModule
         var world = World;
         var entities = world.Entities;
         if (entities.Structure != _activeAt) RefreshActive(entities);
-        var delta = world.Time.Delta;
         var allowed = world.Paused ? Script.RunsWhenPaused : Script.RunsUnpaused;
+        if (hook.Lineup is { HasCrowds: true } lineup) WalkGroups(hook, lineup, which, allowed);
+        else Walk(hook, which, happened, allowed, 0, hook.Count);
+    }
+
+    /// <summary>The same from one place of the list to another, each called by itself.</summary>
+    private void Walk(HookList hook, Walked which, InputEvent? happened, int allowed, int index, int count)
+    {
+        var world = World;
+        var entities = world.Entities;
+        var delta = world.Time.Delta;
         var activeAt = _activeAt;
         var scripts = hook.Items;
-        var count = hook.Count;
-        var index = 0;
         while (index < count)
         {
             try
@@ -308,17 +326,19 @@ public sealed partial class Scripts : WorldModule
             }
             catch (Exception failure)
             {
-                Fail(scripts[index], which switch
-                {
-                    Walked.Update => "OnUpdate",
-                    Walked.FixedUpdate => "OnFixedUpdate",
-                    Walked.Input => "OnInput",
-                    _ => "OnUnhandledInput",
-                }, failure);
+                Fail(scripts[index], NameOf(which), failure);
                 index++;
             }
         }
     }
+
+    private static string NameOf(Walked which) => which switch
+    {
+        Walked.Update => "OnUpdate",
+        Walked.FixedUpdate => "OnFixedUpdate",
+        Walked.Input => "OnInput",
+        _ => "OnUnhandledInput",
+    };
 
     private void RefreshActive(Ecs.World entities)
     {
@@ -335,8 +355,7 @@ public sealed partial class Scripts : WorldModule
         for (var index = 0; index < hook.Count; index++) MarkActive(scripts[index]);
     }
 
-    private static void MarkActive(Script script) =>
-        script.State = (byte)(script.Stopped || script.Entity.IsActive ? script.State & ~Script.Inactive : script.State | Script.Inactive);
+    private static void MarkActive(Script script) => script.Flag(Script.Inactive, !script.Stopped && !script.Entity.IsActive);
 
     /// <summary>Whether a script's hooks are called now: it is switched on, runs in this frame's pause, and its entity is active.
     /// While they are not, what it waits for stands still.</summary>

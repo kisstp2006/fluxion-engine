@@ -90,6 +90,10 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     protected override void OnUpdate(float delta) => Call(_graph!, _graph!.Graphs.Update, &delta);
 
+    protected override ScriptCrowd? Crowd => _pointer is null ? null : _graph!.Crowd;
+
+    protected override nint Member => (nint)_pointer;
+
     protected override void OnStop()
     {
         if (_instance is null) return;
@@ -123,7 +127,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         var record = ScriptInput.Of(input);
         byte taken = 0;
         void** args = stackalloc void*[] { &record };
-        if (_graph!.Graphs.Host.CallHook(_graph.Module, hook, _pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
+        if (_graph!.Host.CallHook(_graph.Module, hook, _pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
     }
 
     bool IScriptVariables.ReadVariable(SceneReader scene, string name, ref Utf8JsonReader value)
@@ -279,11 +283,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
             if (!_script.IsAttached || _script._instance is null) return;
             void** args = stackalloc void*[] { message };
             _entry.Call(_entry.Context, (void*)_script._instance.Pointer, args, null);
-            if (FluxionScripting.TakeError() is { } failed)
-            {
-                var graph = _script._graph!;
-                graph.Graphs.Host.Report(graph.Module, Severity.Error, failed.Message, failed.File, failed.Line, failed.Column, failed.Code);
-            }
+            if (FluxionScripting.TakeError() is { } failed) _script._graph!.Report(failed);
         }
 
         public void Disconnect()
