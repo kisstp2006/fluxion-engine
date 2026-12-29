@@ -374,7 +374,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                     LeaveOut($"{hook.ContainingType.Name}.{name}", $"{parameter.Name}: {why}");
                     return;
                 }
-                parameters.Add($"new({Literal(parameter.Name)}, {Literal(type)})");
+                parameters.Add($"new({Literal(parameter.Name)}, {Literal(type)}){SaidOf(parameter)}");
                 stamp.Append(type).Append(',');
             }
             var result = hook.ReturnsVoid ? null : NameOf(hook.ReturnType, true, out why);
@@ -384,7 +384,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 return;
             }
             Add(HookEntry, "", name,
-                $"new({Literal(name)}, {DocLiteral(hook)}, [{string.Join(", ", parameters)}]{(result == null ? "" : ", " + Literal(result))})", "",
+                $"new({Literal(name)}, {DocLiteral(hook)}, [{string.Join(", ", parameters)}]{(result == null ? "" : ", " + Literal(result))}){Initializer(NodeCode(hook))}", "",
                 stamp.Append(')').Append(result).ToString());
         }
 
