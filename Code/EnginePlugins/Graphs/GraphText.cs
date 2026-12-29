@@ -24,11 +24,13 @@ internal static class GraphText
 
     private static ReadOnlySpan<byte> WithoutMark(ReadOnlySpan<byte> file) => file.StartsWith(Encoding.UTF8.Preamble) ? file[Encoding.UTF8.Preamble.Length..] : file;
 
-    /// <summary>The line on which a node of a graph begins, or its function where the node is nought, counted from 1; nought where there is none.</summary>
+    /// <summary>The line on which a node of a graph begins, or its function where the node is nought, counted from 1; nought where there is none, as in
+    /// what a text was compiled to.</summary>
     /// <param name="function">What the function is called; empty where it is not known. Functions may have nodes of the same number, and it is then the first
     /// that is more than where a function begins.</param>
     public static int LineOf(ReadOnlySpan<byte> file, string function, uint node)
     {
+        if (IsCompiled(file)) return 0;
         var text = WithoutMark(file);
         try
         {

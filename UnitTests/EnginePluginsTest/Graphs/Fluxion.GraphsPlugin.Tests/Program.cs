@@ -52,6 +52,12 @@ if (args is ["played"])
     Console.WriteLine($"played: {checks} checks passed");
     return;
 }
+if (args is ["files"])
+{
+    GraphFilesTests.Run(Check);
+    Console.WriteLine($"files: {checks} checks passed");
+    return;
+}
 if (args is ["turns"])
 {
     GraphTurnsTests.Run(Check);

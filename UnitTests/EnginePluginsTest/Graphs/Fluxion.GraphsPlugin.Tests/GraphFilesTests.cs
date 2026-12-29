@@ -2,6 +2,8 @@
 // A graph's file that becomes another while a game runs: it is read again between two frames as every other file is, saved or not.
 using System.Text;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Graph.Compiler;
 using Fluxion.Plugins.Scripting;
 
@@ -60,6 +62,8 @@ internal static unsafe class GraphFilesTests
         project.Game.Files.Lay(Path, null);
         check(ReadAgain().Read.Count == 1 && Turns(3) == 30, "what was not saved is given up again");
         Waiting(check);
+        ErrorsOfWhatRuns(check);
+        LaterReadingWins(check);
 
         Core.Resources.ReloadOutcome ReadAgain()
         {
@@ -114,6 +118,95 @@ internal static unsafe class GraphFilesTests
             Log.RemoveWriter(said);
         }
         check(said.Said.Contains($"res://{Waiter}: 3 waiting calls ended, as the graph is another now"), "and it is said how many waits that ended: " + string.Join('\n', said.Said));
+    }
+
+    /// <summary>What goes wrong in the code that runs is told where it stands in the text of that code, while the file has a mistake and stands otherwise.</summary>
+    private static void ErrorsOfWhatRuns(Action<bool, string> check)
+    {
+        const string Divider = "graphs/divider.fxgraph";
+        static string Divides(string result, string before = "") => before + $$"""
+            { "fluxion_graph": 2, "name": "divider", "variables": [ { "name": "part", "type": "int" }, { "name": "none", "type": "int" } ],
+              "functions": [ { "name": "OnUpdate", "kind": "hook", "nodes": [
+                { "id": 1, "kind": "entry" },
+                { "id": 2, "kind": "var.get", "member": "none" },
+                { "id": 3, "kind": "math.div", "values": { "a": 1 } },
+                { "id": 4, "kind": "var.set", "member": "{{result}}" } ],
+              "links": [ { "from": { "node": 1, "pin": "then" }, "to": { "node": 4, "pin": "in" } }, { "from": { "node": 2, "pin": "value" }, "to": { "node": 3, "pin": "b" } },
+                { "from": { "node": 3, "pin": "value" }, "to": { "node": 4, "pin": "value" } } ] } ] }
+            """;
+        using var project = new GraphProject();
+        var divider = project.Put("divider", project.Add(Divider, Divides("part")));
+        var said = new Lines(LogLevel.Error);
+        Log.AddWriter(said);
+        try
+        {
+            project.Run(2);
+            check(IsSaid("res://graphs/divider.fxgraph:5, node 3: "), "a mistake of the code that runs is told at its line: " + string.Join('\n', said.Said));
+            check(!project.Graphs.Reload(divider.Graph!, Divides("gone", "\n\n\n")) && IsSaid("res://graphs/divider.fxgraph:9, node 4: "), "and one of a newer text at its own: " + string.Join('\n', said.Said));
+            said.Said.Clear();
+            project.Run(1);
+            check(IsSaid("res://graphs/divider.fxgraph:5, node 3: "), "after which the older code is told of as before: " + string.Join('\n', said.Said));
+            said.Said.Clear();
+            check(project.Graphs.Reload(divider.Graph!, Divides("part", "\n\n")), "one without a mistake is taken");
+            project.Run(1);
+            check(IsSaid("res://graphs/divider.fxgraph:7, node 3: "), "and told of by its own lines: " + string.Join('\n', said.Said));
+
+            // Two functions with a node of the same number: the one that is meant, also as it is read for the first time.
+            project.Graphs.Load("res://two.fxgraph", """
+                { "fluxion_graph": 2, "name": "two", "functions": [
+                  { "name": "OnStart", "kind": "hook", "nodes": [ { "id": 1, "kind": "entry" }, { "id": 2, "kind": "flow.next_frame" } ] },
+                  { "name": "OnUpdate", "kind": "hook",
+                    "nodes": [ { "id": 1, "kind": "entry" },
+                      { "id": 2, "kind": "var.set", "member": "gone" } ],
+                    "links": [ { "from": { "node": 1, "pin": "then" }, "to": { "node": 2, "pin": "in" } } ] } ] }
+                """);
+            check(IsSaid("res://two.fxgraph:5, node 2: "), "a mistake in a graph that is read for the first time is told at its line too: " + string.Join('\n', said.Said));
+        }
+        finally
+        {
+            Log.RemoveWriter(said);
+        }
+
+        bool IsSaid(string begins) => said.Said.Exists(line => line.StartsWith(begins, StringComparison.Ordinal));
+    }
+
+    /// <summary>Of two readings of a file on their way at once the later one stays, whichever is done first; and none stays that was compiled for calls that are
+    /// others by now.</summary>
+    private static void LaterReadingWins(Action<bool, string> check)
+    {
+        using var project = new GraphProject();
+        var door = project.Put("door", project.Add(File, Counting(1)));
+        project.Run(1);
+        int Turns()
+        {
+            var before = *(int*)door.Instance!.Variable("turns")!.Value.Address;
+            project.Run(1);
+            return *(int*)door.Instance!.Variable("turns")!.Value.Address - before;
+        }
+        ReloadWork Reading(string text)
+        {
+            project.Game.Files.Lay(Path, Encoding.UTF8.GetBytes(text));
+            var work = ((IReloader)project.Graphs).Reload(Path)!;
+            work.Read();
+            return work;
+        }
+
+        var (older, newer) = (Reading(Counting(10)), Reading(Counting(100)));
+        check(newer.Take(0) && Turns() == 100, "the newer of two texts is there first");
+        check(older.Take(0) && Turns() == 100, $"and stays as the older one comes: {Turns()} a frame");
+        (older, newer) = (Reading(Counting(1000)), Reading(Counting(10_000)));
+        check(older.Take(0) && Turns() == 1000 && newer.Take(0) && Turns() == 10_000, "one after the other they are taken in turn");
+        older = Reading(Counting(7));
+        check(project.Graphs.Reload(door.Graph!, Counting(8)) && older.Take(0) && Turns() == 8, "nor does one win over a text that was given since");
+
+        // A function of the game's that came while the graph was read: it was compiled as if there were none.
+        var graph = new GraphFile { Name = "calls" };
+        graph.Variables.Add(new Variable { Name = "turns", Type = "int" });
+        var update = GraphGame.Hook(graph, "OnUpdate", out var entry);
+        update.Link(entry, "then", GraphGame.Add(update, "turns", GraphGame.Node(update, "call", "Dings.Ding"), "value", null), "in");
+        var calls = Reading(graph.Write());
+        ScriptApiParts.Add(new ScriptApiPart("a game's dings", 0) { Functions = [new ApiFunction("Dings.Ding", null, [], "int", static (_, result) => result.Set(5), pure: true)] });
+        check(calls.Take(0) && Turns() == 5, $"one that was read before the game's code came is compiled for that code: {Turns()}");
     }
 
     private static string OnStart(string nodes, string links = "") => $$"""

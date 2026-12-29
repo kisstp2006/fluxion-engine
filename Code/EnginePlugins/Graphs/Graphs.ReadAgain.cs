@@ -10,12 +10,12 @@ public sealed partial class Graphs : IReloader
 {
     IEnumerable<string> IReloader.Files => _byAsset.Values.Select(PathNow);
 
-    ReloadWork? IReloader.Reload(string path) => _byAsset.Values.FirstOrDefault(graph => PathNow(graph) == path) is { } graph ? new ReadAgain(this, graph, path) : null;
+    ReloadWork? IReloader.Reload(string path) => _byAsset.Values.FirstOrDefault(graph => PathNow(graph) == path) is { } graph ? new ReadAgain(this, graph, path, ++graph.Readings) : null;
 
     /// <summary>Its file may have been moved since it was read.</summary>
     private string PathNow(Graph graph) => _files?.Assets.PathOf(graph.Asset) ?? graph.Path;
 
-    private sealed class ReadAgain(Graphs graphs, Graph graph, string path) : ReloadWork
+    private sealed class ReadAgain(Graphs graphs, Graph graph, string path, int number) : ReloadWork
     {
         // Described here, on the game's thread, and only read on the other.
         private readonly string _api = graphs.Api;
@@ -28,7 +28,14 @@ public sealed partial class Graphs : IReloader
             _compiled = graphs.Compile(_file, _api);
         }
 
-        public override bool Take(long until) =>
-            graphs.Take(graph, _file, _compiled!) ? true : throw new FormatException("it has a problem, which is said at its node");
+        public override bool Take(long until)
+        {
+            // A later one that was done first is what the file holds.
+            if (graph.Taken > number) return true;
+            graph.Taken = number;
+            // The game's code came or changed meanwhile, and none of what was compiled for the older one would be linked again.
+            if (graphs.Api != _api) _compiled = graphs.Compile(_file);
+            return graphs.Take(graph, _file, _compiled!) ? true : throw new FormatException("it has a problem, which is said at its node");
+        }
     }
 }

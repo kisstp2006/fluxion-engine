@@ -367,6 +367,11 @@ unsafe void GameApiReloads()
     world.Step();
     Check(Fast() == 9, $"a graph calls the game's function: {Fast()}");
 
+    // One whose file has a mistake meanwhile: its older code runs on.
+    var half = scripting.Graphs.Load("res://half.fxgraph", GraphGame.Speeder());
+    var halfway = world.Spawn().AddGraph(half);
+    Check(!scripting.Graphs.Reload(half, GraphGame.Speeder().Replace("Doors.Twice", "Doors.Lost")), "a graph that calls what is not there is not taken");
+
     var hinge = api.Class("Hinge");
     Check(scripting.Host.Reload(module, Game.CompileDoors(3, more: true)) == ScriptingStatus.Ok && Called(twice) == 9
           && Called(api.Function("Doors.Thrice")) == 9, "a reload adding to the API keeps what it had and adds the rest");
@@ -386,6 +391,8 @@ unsafe void GameApiReloads()
           "one changing a function's signature replaces it in place, its default described");
     world.Step();
     Check(Fast() == 7, $"and the graph, linked again, calls it as it is now with the default it leaves out: {Fast()}");
+    Check(*(float*)halfway.Instance!.Variable("fast")!.Value.Address == 7 && scripting.Host.Diagnostics(half.Module).Any(said => said.Message.Contains("Doors.Lost")),
+          "so does the older code of one whose file has a mistake, which is still told: " + string.Join("; ", scripting.Host.Diagnostics(half.Module).Select(said => said.Message)));
     Check(api.Function("Doors.Thrice") is var thrice && Called(thrice) == -1 && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"),
           "what it no longer has is refused");
     var knocked = api.Event("Knocked");

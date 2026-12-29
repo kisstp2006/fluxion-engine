@@ -168,14 +168,14 @@ public sealed partial class Graphs : IDisposable
     {
         _scripting.Engine.TakeScripts();
         var loaded = Host.Load(path, compiled.Image ?? [], out var module) == ScriptingStatus.Ok;
-        var graph = new Graph(this, path, asset, module) { File = file };
+        var graph = new Graph(this, path, asset, module) { File = file, Tried = file };
         _byPath[path] = graph;
         _byModule[module] = graph;
         if (asset != AssetId.None) _byAsset[asset] = graph;
         // What the host found as it loaded it was said before it was known whose that is.
         if (compiled.Image is not null)
             foreach (var said in Host.Diagnostics(module)) Reported(module, said);
-        Report(module, path, compiled.Problems);
+        Report(graph, compiled.Problems);
         if (loaded) graph.Found(compiled.Image!);
         return graph;
     }
@@ -185,20 +185,32 @@ public sealed partial class Graphs : IDisposable
     public bool Reload(Graph graph, string text) => Reload(graph, Encoding.UTF8.GetBytes(text));
 
     /// <summary>The same for what the file holds as it is.</summary>
-    public bool Reload(Graph graph, byte[] file) => Take(graph, file, Compile(file));
+    public bool Reload(Graph graph, byte[] file)
+    {
+        graph.Taken = ++graph.Readings;
+        return Take(graph, file, Compile(file));
+    }
 
     private bool Take(Graph graph, byte[] file, CompiledGraph compiled)
     {
-        graph.File = file;
-        _scripting.Engine.TakeScripts();
-        var loaded = false;
-        if (compiled.Image is { } image)
+        graph.Tried = file;
+        _isTrying = true;
+        try
         {
-            graph.Pending = image;
-            loaded = Host.Reload(graph.Module, image) == ScriptingStatus.Ok;
+            _scripting.Engine.TakeScripts();
+            var loaded = false;
+            if (compiled.Image is { } image)
+            {
+                graph.Pending = image;
+                loaded = Host.Reload(graph.Module, image) == ScriptingStatus.Ok;
+            }
+            Report(graph, compiled.Problems);
+            return loaded;
         }
-        Report(graph.Module, graph.Path, compiled.Problems);
-        return loaded;
+        finally
+        {
+            _isTrying = false;
+        }
     }
 
     /// <summary>The graph loaded from <paramref name="path"/>, or null.</summary>
@@ -212,7 +224,12 @@ public sealed partial class Graphs : IDisposable
         _relink = false;
         var reloaded = 0;
         foreach (var graph in _byPath.Values.ToArray())
-            if (Reload(graph, graph.File)) reloaded++;
+        {
+            var (tried, compiled) = (graph.Tried, Compile(graph.Tried));
+            // Where its file has a mistake, the code of an older text that runs is linked again all the same.
+            var runs = compiled.Image is null && graph.HasCode && Take(graph, graph.File, Compile(graph.File) with { Problems = [] });
+            if (Take(graph, tried, compiled) || runs) reloaded++;
+        }
         return reloaded;
     }
 
@@ -229,15 +246,20 @@ public sealed partial class Graphs : IDisposable
     /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
     private string _reportedIn = "";
 
-    private void Report(ulong module, string path, IReadOnlyList<GraphProblem> problems)
+    /// <summary>What is reported now is of a text being loaded, and not of the code that runs.</summary>
+    private bool _isTrying;
+
+    private void Report(Graph graph, IReadOnlyList<GraphProblem> problems)
     {
+        var was = _isTrying;
+        _isTrying = true;
         foreach (var problem in problems)
         {
             _reportedIn = problem.Function;
-            Host.Report(module, problem.IsError ? Severity.Error : Severity.Warning,
-                        problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", path, problem.Node);
+            Host.Report(graph.Module, problem.IsError ? Severity.Error : Severity.Warning,
+                        problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", graph.Path, problem.Node);
         }
-        _reportedIn = "";
+        (_reportedIn, _isTrying) = ("", was);
     }
 
     private void Reloaded(ulong module, bool loaded)
@@ -251,6 +273,7 @@ public sealed partial class Graphs : IDisposable
         }
         if (loaded && graph.Pending is { } pending)
         {
+            graph.File = graph.Tried;
             graph.Found(pending);
             FilesChanged?.Invoke();
         }
@@ -270,7 +293,7 @@ public sealed partial class Graphs : IDisposable
     {
         if (!_byModule.TryGetValue(module, out var graph)) return;
         // By the line an editor leads there, as to any other file; a graph that was compiled as the game was exported has none.
-        var line = graph.LineOf(_reportedIn, said.Line);
+        var line = _isTrying ? GraphText.LineOf(graph.Tried, _reportedIn, said.Line) : graph.LineOf(said.Line);
         var where = (line == 0 ? graph.Path : $"{graph.Path}:{line}") + (said.Line == 0 ? "" : $", node {said.Line}");
         if (said.Severity == Severity.Error) Log.Error($"{where}: {said.Message}");
         else Log.Warning($"{where}: {said.Message}");
@@ -316,7 +339,7 @@ public sealed class Graph
     /// <summary>The file it was read from, and the module's name in the host.</summary>
     public string Path { get; }
 
-    /// <summary>What its file held when it was last loaded: what it is compiled from again when the API changes.</summary>
+    /// <summary>What its file held that its code was made of.</summary>
     internal byte[] File
     {
         get;
@@ -327,12 +350,17 @@ public sealed class Graph
         }
     } = [];
 
-    /// <summary>Those that were asked for: an error may come again in each frame.</summary>
-    private readonly Dictionary<(string Function, uint Node), int> _lines = [];
+    /// <summary>What its file held when it was read last: the same, or with a mistake for which the older code runs on.</summary>
+    internal byte[] Tried = [];
 
-    /// <summary>The line of its file on which a node stands, from 1; nought where its file is no text, or has no such node.</summary>
-    internal int LineOf(string function, uint node) => _lines.TryGetValue((function, node), out var known) ? known
-        : _lines[(function, node)] = GraphText.IsCompiled(File) ? 0 : GraphText.LineOf(File, function, node);
+    /// <summary>How often a reading of its file was begun, and which of them was taken last: one that is done after a later one is thrown away.</summary>
+    internal int Readings, Taken;
+
+    /// <summary>Those that were asked for: an error may come again in each frame.</summary>
+    private readonly Dictionary<uint, int> _lines = [];
+
+    /// <summary>The line on which a node of the code that runs stands, from 1; nought where its file is no text, or has no such node.</summary>
+    internal int LineOf(uint node) => _lines.TryGetValue(node, out var known) ? known : _lines[node] = GraphText.LineOf(File, "", node);
 
     /// <summary>The asset it is, or none for a graph given as text.</summary>
     public AssetId Asset { get; }
