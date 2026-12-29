@@ -47,7 +47,7 @@ internal sealed unsafe partial class SeenOfGraph
     {
         if (socket.Function < 0) (socket.Function, socket.Node, socket.IsInput) = ((int)mark.Function, mark.Number, mark.Kind == MarkKind.Ran);
         var value = (byte*)mark.Frame + socket.InFrame;
-        if (!socket.Text.HoldsText)
+        if (!socket.Text.PointsAtIt)
         {
             new ReadOnlySpan<byte>(value, socket.Size).CopyTo(into.AsSpan(socket.Room));
             return;

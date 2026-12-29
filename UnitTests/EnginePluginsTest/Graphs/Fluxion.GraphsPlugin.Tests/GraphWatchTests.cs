@@ -67,6 +67,7 @@ internal static class GraphWatchTests
         {
             NotStartedByAnEditor(check);
             Watched(check);
+            ListsAreShown(check);
             StandsStill(check);
             TakesNoMemory(check);
         }
@@ -207,6 +208,40 @@ internal static class GraphWatchTests
         editor.Heard.Clear();
         editor.Wait(project);
         check(editor.Heard.Count == 0, "nobody is followed any more: " + editor);
+    }
+
+    /// <summary>A list is told of by how many there are and the first of them, again each time it holds something else.</summary>
+    private static void ListsAreShown(Action<bool, string> check)
+    {
+        Live.IsExpected = true;
+        using var project = new GraphProject();
+        var graph = new GraphFile { Name = "keeps" };
+        var update = GraphGame.Hook(graph, "OnUpdate", out var last);
+        foreach (var (name, type) in ((string, string)[])[("numbers", "NumberList"), ("things", "ThingList"), ("texts", "TextList")])
+        {
+            graph.Variables.Add(new Variable { Name = name, Type = type });
+            var add = GraphGame.Node(update, "call", type + ".add");
+            add.Id = (uint)graph.Variables.Count;
+            update.Link(GraphGame.Node(update, "var.get", name), "value", add, "list");
+            if (name == "things") update.Link(GraphGame.Node(update, "self"), "value", add, "item");
+            else add.Set("item", name == "numbers" ? 2.5 : "egy szó");
+            update.Link(last, "then", add, "in");
+            last = add;
+        }
+        var asset = project.Add("keeps.fxgraph", graph.Write());
+        var editor = new Editor();
+        var keeps = project.Put("Keeper", asset);
+        project.Run(3);
+        editor.Tell($$"""{ "watch": { "graph": "{{asset}}" } }""");
+        editor.Wait(project);
+        check(editor.AllRan().Any(), "a graph with lists runs: " + string.Join("; ", project.Graphs.Host.Diagnostics(keeps.Graph!.Module).Select(said => said.Message)));
+        var values = Values(editor.Ran("OnUpdate"));
+        check(values[(1, "list", true)] == "3: 2.5, 2.5, 2.5" && values[(3, "list", true)] == "3: egy szó, egy szó, egy szó"
+              && values[(2, "list", true)].StartsWith($"3: Keeper #{keeps.Entity.Id.Value}, Keeper"), "a list is told of by how many there are, and the first: " + editor.Ran("OnUpdate"));
+        editor.Wait(project, frames: 40);
+        values = Values(editor.Ran("OnUpdate"));
+        check(values[(1, "list", true)] is { Length: 64 } many && many.StartsWith("44: 2.5, ") && many.EndsWith('…'), "and again as it holds more: " + values[(1, "list", true)]);
+        editor.Tell("""{ "watch": {} }""");
     }
 
     private static void StandsStill(Action<bool, string> check)

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Fluxion.Reflect;
 
 namespace Fluxion.Plugins.Scripting;
 
@@ -35,14 +34,13 @@ internal sealed unsafe partial class SeenOfGraph
     {
         var graph = of.Graph;
         _name = JsonEncodedText.Encode(of.Name);
-        var (types, handle) = (graph.Graphs.Host.Api.Types, graph.Graphs.Host.Api.HandleType);
         Functions = [.. GraphImage.Functions(graph.Image).Select((name, index) => new FunctionSeen(this, index, name))];
         var room = 0;
         _sockets = [.. GraphImage.Sockets(graph.Image).Select(socket =>
         {
-            var text = watch.TextOf(types.Find(socket.Type), handle);
+            var text = watch.TextOf(graph.Graphs.TypeNamed(socket.Type));
             var made = new Socket { InFrame = socket.Offset, Size = text.Size, Room = room, Text = text, Pin = JsonEncodedText.Encode(socket.Pin), Function = -1 };
-            room += text.HoldsText ? TextRoom : text.Size;
+            room += text.PointsAtIt ? TextRoom : text.Size;
             return made;
         })];
         (_now, _told, _ofCall) = (new byte[room], new byte[room], new byte[room]);
@@ -50,7 +48,7 @@ internal sealed unsafe partial class SeenOfGraph
 
     public FunctionSeen[] Functions { get; }
 
-    /// <summary>Text is gone when the call goes on, so it is kept as it is told: its length, and its characters.</summary>
+    /// <summary>What a value points at is gone when the call goes on, so it is kept as it is told: its length, and its characters.</summary>
     private const int TextRoom = sizeof(int) + ValueText.Longest * sizeof(char);
 
     /// <summary>All is told again, as to who has not heard any of it.</summary>
@@ -94,10 +92,10 @@ internal sealed unsafe partial class SeenOfGraph
             if (socket.Function != function.Index) continue;
             if (isOther) socket.Is &= Ran;
             if ((socket.Is & Ran) == 0) continue;
-            var size = socket.Text.HoldsText ? TextRoom : socket.Size;
+            var size = socket.Text.PointsAtIt ? TextRoom : socket.Size;
             var now = _now.AsSpan(socket.Room, size);
             var told = _told.AsSpan(socket.Room, size);
-            if (socket.Text.HoldsText) now[(sizeof(int) + MemoryMarshal.Read<int>(now) * sizeof(char))..].Clear();
+            if (socket.Text.PointsAtIt) now[(sizeof(int) + MemoryMarshal.Read<int>(now) * sizeof(char))..].Clear();
             var isNew = (socket.Is & Told) == 0 || !now.SequenceEqual(told);
             socket.Is = Told;
             if (!isNew) continue;
@@ -130,7 +128,7 @@ internal sealed unsafe partial class SeenOfGraph
         json.WriteNumberValue(socket.Node);
         json.WriteStringValue(socket.Pin);
         json.WriteBooleanValue(socket.IsInput);
-        if (socket.Text.HoldsText)
+        if (socket.Text.PointsAtIt)
         {
             var room = from.AsSpan(socket.Room, TextRoom);
             json.WriteStringValue(MemoryMarshal.Cast<byte, char>(room[sizeof(int)..])[..MemoryMarshal.Read<int>(room)]);
