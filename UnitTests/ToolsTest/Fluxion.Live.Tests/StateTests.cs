@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Scripting;
 using Fluxion.Play;
@@ -172,7 +173,7 @@ internal static class StateTests
         });
         game.Until(() => others == 1 && !game.Live.State.IsHeld, "with all else, in the order it came");
         Check(stopping.HasGoneOn == 1 && held is [true, false], "what plays without the frames stood still as well");
-        Check(stopping.Longest < 0.2, $"the time it stood is no frame's: {stopping.Longest}");
+        Check(stopping.TooMuch < 0.2, $"the time it stood is no frame's: {stopping.TooMuch}");
 
         goesOn = false;
         Meanwhile(() =>
@@ -191,14 +192,20 @@ internal static class StateTests
     {
         public volatile bool IsToStop;
         public int HasGoneOn;
-        public float Longest;
+        /// <summary>How much longer a frame said it was than the time that passed since the one before without that it stood: the most of all, in seconds.</summary>
+        public double TooMuch;
+        private long _last;
+        private TimeSpan _stood;
 
         protected override void OnUpdate(float delta)
         {
-            Longest = Math.Max(Longest, delta);
+            var now = Stopwatch.GetTimestamp();
+            if (_last != 0) TooMuch = Math.Max(TooMuch, delta - (Stopwatch.GetElapsedTime(_last, now) - _stood).TotalSeconds);
+            (_last, _stood) = (now, TimeSpan.Zero);
             if (!IsToStop) return;
             IsToStop = false;
             application.StandStill(() => goesOn() || !Core.Diagnostics.Live.IsWatched);
+            _stood = Stopwatch.GetElapsedTime(now);
             HasGoneOn++;
         }
     }
