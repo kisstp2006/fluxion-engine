@@ -128,17 +128,20 @@ public sealed class TimelineLive
         var now = new Told(_player, state);
         if (now == _told) return;
         _told = now;
-        Live.Send(Channel, json =>
-        {
-            json.WriteNumber("world", timelines.World.Number);
-            json.WriteNumber("id", now.Player.Value);
-            json.WriteNumber("time", state.Time);
-            json.WriteNumber("length", state.Length);
-            json.WriteNumber("speed", state.Speed);
-            json.WriteBoolean("playing", state.IsPlaying);
-            json.WriteBoolean("paused", state.IsPaused);
-        });
+        Say(_world.Number, now);
     }
+
+    // By itself: what it hands on would be made anew each frame there, also for nobody.
+    private static void Say(int world, Told now) => Live.Send(Channel, json =>
+    {
+        json.WriteNumber("world", world);
+        json.WriteNumber("id", now.Player.Value);
+        json.WriteNumber("time", now.State.Time);
+        json.WriteNumber("length", now.State.Length);
+        json.WriteNumber("speed", now.State.Speed);
+        json.WriteBoolean("playing", now.State.IsPlaying);
+        json.WriteBoolean("paused", now.State.IsPaused);
+    });
 
     private void Lose()
     {

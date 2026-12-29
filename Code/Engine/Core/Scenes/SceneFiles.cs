@@ -70,12 +70,14 @@ internal sealed class SceneFiles
     public void LetGo()
     {
         foreach (var file in _loading) file.LetGo(onlyIfShared: true);
+        Contents.LetGo();
     }
 
     /// <summary>The scene is not waited for any more: what was held for it is let go, and goes where nothing else uses it.</summary>
     public void LetGoOfAll()
     {
         foreach (var file in _loading) file.LetGo(onlyIfShared: false);
+        Contents.LetGo();
     }
 
     private void Start(string name, string component)

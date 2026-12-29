@@ -37,6 +37,7 @@ internal static class SceneTests
         InstancesMoveApart();
         IsSavedAndLoaded();
         KeepsItsTextWithoutThePlugin();
+        IsReadyAsItsSceneOpens();
         ScriptsWin();
         IsDrawnWhereItIs();
         MakesNoGarbage();
@@ -115,6 +116,36 @@ internal static class SceneTests
         Check(XOf(LeafOf(game.World.FindByName("Door"))) == 100, "with the plugin off a game goes on");
         static string PlayerOf(string scene) => JsonDocument.Parse(scene).RootElement.GetProperty("entities")[0].GetProperty("TimelinePlayer").GetProperty("timeline").GetString()!;
         Check(PlayerOf(saved) == PlayerOf(text), "and its scenes keep what they say of timelines");
+    }
+
+    private static void IsReadyAsItsSceneOpens()
+    {
+        using var game = new Game();
+        game.Write("walk.anim", """
+            { "fluxion_animation": 1, "animations": [ { "name": "walk", "length": 1, "tracks": [ { "target": "", "property": "Transform2D.x", "keys": [ { "time": 0, "value": 8 } ] } ] } ] }
+            """);
+        var inner = game.Write("deep.timeline", $$"""
+            { "fluxion_timeline": 1, "length": 1, "tracks": { "a": { "kind": "clip", "blocks": [ { "at": 0, "library": "{{game.Application.Files.Assets.EnsureId("res://walk.anim")}}", "clip": "walk" } ] } } }
+            """);
+        var timeline = game.Write("opening.timeline", $$"""
+            { "fluxion_timeline": 1, "length": 1, "tracks": { "a": { "kind": "timeline", "blocks": [ { "at": 0, "timeline": "{{inner}}" } ] } } }
+            """);
+        game.Write("opening.scene", $$"""{ "fluxion_scene": 3, "entities": [ { "name": "Hero", "Transform2D": { "x": 100 }, "TimelinePlayer": { "timeline": "{{timeline}}", "autoplay": true } } ] }""");
+        game.Application.State!.LoadSceneAsync("res://opening.scene");
+        Entity hero = default;
+        for (var frame = 0; frame < 5000 && hero.IsNone; frame++)
+        {
+            game.Frames(1);
+            Thread.Sleep(1);
+            hero = game.World.FindByName("Hero");
+        }
+        if (XOf(hero) == 100) game.Frames(1);
+        Check(XOf(hero) == 8, "a scene opens once all that its timelines name is read, and the first frame has them play");
+        game.Frames(20);
+        Check(game.Application.Resources.Held<Fluxion.Animation.Clips.AnimationLibrary>().Any(), "which their player holds then");
+        hero.Despawn();
+        game.Frames(2);
+        Check(!game.Application.Resources.Held<Fluxion.Animation.Clips.AnimationLibrary>().Any(), "and nobody else");
     }
 
     private static void ScriptsWin()

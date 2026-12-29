@@ -10,6 +10,7 @@ public sealed class SceneContents
     private readonly ResourceManager _resources;
     private readonly HashSet<string> _files = new(StringComparer.Ordinal);
     private readonly HashSet<string> _components = new(StringComparer.Ordinal);
+    private Action? _letGo;
 
     internal SceneContents(ResourceManager resources) => _resources = resources;
 
@@ -23,6 +24,12 @@ public sealed class SceneContents
     /// <summary>Whether an entity of the scene, or of a scene it is made of, has the component of that name in the
     /// file.</summary>
     public bool Has(string component) => _components.Contains(component);
+
+    /// <summary>Has <paramref name="letGo"/> called once the scene is open, or is not waited for any more: for a readier that holds something meanwhile. What the scene
+    /// uses it may take hold of in its first frame only.</summary>
+    public void WhenLetGo(Action letGo) => _letGo += letGo;
+
+    internal void LetGo() => Interlocked.Exchange(ref _letGo, null)?.Invoke();
 
     internal void AddFile(string name) => _files.Add(_resources.KeyOf(name));
 

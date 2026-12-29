@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Resources;
 
@@ -55,6 +56,9 @@ public sealed class TimelineAssets
         public override void LetGo() => file.LetGo(onlyIfShared: false);
     }
 
+    /// <summary>How long a frame reads what only the game's thread can; one file at least.</summary>
+    private static readonly TimeSpan LongestReading = TimeSpan.FromMilliseconds(2);
+
     private readonly ResourceManager _resources;
     private readonly bool _readsAtOnce;
     private readonly Dictionary<(Type Kind, string Name), Asked> _asked = [];
@@ -72,6 +76,12 @@ public sealed class TimelineAssets
 
     /// <summary>Whether all that was asked for is there, or cannot be had.</summary>
     public bool AreRead => _onTheirWay.Count == 0 && _later.Count == 0;
+
+    /// <summary>Whether something is still to be read that only the game's thread can.</summary>
+    internal bool HasLater => _later.Count > 0;
+
+    /// <summary>How much of what was asked for is there, nought to one.</summary>
+    internal float Share => 1 - (float)(_onTheirWay.Count + _later.Count) / Math.Max(_asked.Count + _later.Count, 1);
 
     /// <summary>The resource that a track names, <c>uid://…</c>; none while its file is on its way. It is asked for now if it was not before.</summary>
     public Handle<T> Of<T>(string name) where T : class
@@ -116,7 +126,7 @@ public sealed class TimelineAssets
         _asked[(typeof(ResourceManager.LoadingFile), name)] = _onTheirWay[^1];
     }
 
-    /// <summary>Has something read that can only be read on the game's thread, such as a sound: one of all these a frame.</summary>
+    /// <summary>Has something read that can only be read on the game's thread, such as a sound: a little a frame.</summary>
     public void Later(Action read)
     {
         if (_readsAtOnce) read();
@@ -148,10 +158,12 @@ public sealed class TimelineAssets
             Changes++;
         }
         TakeInner();
-        if (_later.TryDequeue(out var read))
+        // Those that are read already take no time at all.
+        for (var started = Stopwatch.GetTimestamp(); _later.TryDequeue(out var read);)
         {
             read();
             Changes++;
+            if (Stopwatch.GetElapsedTime(started) >= LongestReading) break;
         }
         return AreRead;
     }

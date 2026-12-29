@@ -4,6 +4,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.World;
 using Fluxion.Plugins.Audio;
+using Fluxion.Plugins.Timeline.Playing;
 using Fluxion.Renderer2D;
 
 namespace Fluxion.Plugins.Timeline;
@@ -22,15 +23,23 @@ public sealed class TimelineResources : GameService
 {
     private readonly GameApplication _application;
     private readonly TimelineLive _live;
+    private readonly TimelineReadier _readier;
 
     public TimelineResources(GameApplication application)
     {
-        (_application, _live) = (application, new TimelineLive(application));
+        (_application, _live, _readier) = (application, new TimelineLive(application), new TimelineReadier(application));
+        application.SceneReadiers.Add(_readier);
         application.Resources.AddLoader(new TimelineLoader());
         application.Resources.AddKind<Timeline>(Timeline.Extension);
     }
 
     protected override void WorldMade(GameWorld world) => world.AddModule(new Timelines(_application, _live));
 
-    protected override void Dispose(bool disposing) => _live.Close();
+    protected override void Update() => _readier.Update();
+
+    protected override void Dispose(bool disposing)
+    {
+        _live.Close();
+        _application.SceneReadiers.Remove(_readier);
+    }
 }
