@@ -105,9 +105,16 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         _instance = Loaded().Graphs.Runtime.CreateInstance(_graph!.Module, Entity.Id.Value, Runs.Clock);
         _instance.Owner = this;
         _pointer = (void*)_instance.Pointer;
+        TakeTime();
         TakeValues();
         if (!_hasStarted) Runs.MadeEarly(this);
         return _instance;
+    }
+
+    /// <summary>What its graph counts by passes as long as it runs, as its waits do: not while it is switched off, nor in a pause that it stands still in.</summary>
+    internal void TakeTime()
+    {
+        if (IsAttached) _instance?.SetTime(Runs.TimeOf(this));
     }
 
     /// <summary>Lets go of what was made before it started, if it never will; false where it may yet, or has.</summary>

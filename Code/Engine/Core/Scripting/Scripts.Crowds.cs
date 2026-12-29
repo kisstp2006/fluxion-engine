@@ -85,6 +85,7 @@ public sealed partial class Scripts
     {
         _update.Lineup!.Follow(_update, script);
         _fixed.Lineup!.Follow(_fixed, script);
+        script.Crowd!.Switched(script);
     }
 
     /// <summary>An entity was switched on or off, itself or by what it hangs from. Said by the tree, as it is done.</summary>

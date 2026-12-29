@@ -16,4 +16,7 @@ public abstract class ScriptCrowd
 
     /// <summary>The same of <see cref="Script.OnFixedUpdate"/>.</summary>
     protected internal abstract void FixedUpdate(ReadOnlySpan<nint> members, float delta);
+
+    /// <summary>One of its scripts was switched on or off, or its entity was, or its <see cref="Script.Pause"/> is another now.</summary>
+    protected internal virtual void Switched(Script script) { }
 }

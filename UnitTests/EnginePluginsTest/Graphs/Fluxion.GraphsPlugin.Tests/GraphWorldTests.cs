@@ -38,6 +38,8 @@ internal static unsafe class GraphWorldTests
         AsksWhatIsThere(Collect);
         KeepsToItself(Collect);
         AllocatesNothing(Collect);
+        TimeOfItsOwn(Collect, somebodyWaits: false);
+        TimeOfItsOwn(Collect, somebodyWaits: true);
         check(failed.Count == 0, string.Join("\n  ", failed));
     }
 
@@ -52,6 +54,61 @@ internal static unsafe class GraphWorldTests
     private static void Step(GameWorld world, int frames)
     {
         for (var frame = 0; frame < frames; frame++) world.Step();
+    }
+
+    /// <summary>What is done every three seconds, in a game with a pause: the time that a graph counts by passes as it does for its waits, for a door that stands still in the pause and for a
+    /// menu that does not, whether or not anything waits meanwhile.</summary>
+    private static void TimeOfItsOwn(Action<bool, string> check, bool somebodyWaits)
+    {
+        const int Second = 60;
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        if (somebodyWaits) world.Spawn().AddGraph(scripting.Graphs.Load("res://waiter.fxgraph", Waiter(1000)));
+        var graph = new GraphFile { Name = "ringer" };
+        graph.Variables.Add(new Variable { Name = "rings", Type = "int" });
+        graph.Variables.Add(new Variable { Name = "waited", Type = "int" });
+        var update = GraphGame.Hook(graph, "OnUpdate", out var frame);
+        var every = GraphGame.Node(update, "flow.every").Set("seconds", 3.0);
+        update.Link(frame, "then", every, "in");
+        update.Link(every, "then", GraphGame.Add(update, "rings", null, null, 1), "in");
+        var ringer = scripting.Graphs.Load("res://ringer.fxgraph", graph.Write());
+        GraphScript Ringer(PauseBehavior pause)
+        {
+            var script = world.Spawn().AddGraph(ringer);
+            script.Pause = pause;
+            return script;
+        }
+        var (door, clock, menu, lamp) = (Ringer(PauseBehavior.Pausable), Ringer(PauseBehavior.Always), Ringer(PauseBehavior.WhenPaused), Ringer(PauseBehavior.Pausable));
+        string Rings() => $"{Read<int>(door, "rings")}, {Read<int>(clock, "rings")}, {(menu.Instance is null ? 0 : Read<int>(menu, "rings"))}, {Read<int>(lamp, "rings")}";
+        void After(int seconds, string rings, string what)
+        {
+            Step(world, seconds * Second);
+            check(Rings() == rings, $"{what}{(somebodyWaits ? ", as somebody waits" : "")}: {Rings()} and not {rings}");
+        }
+
+        // A few frames past the full second, so that no rounding of a frame's time is seen.
+        Step(world, 5);
+        After(1, "1, 1, 0, 1", "each rings as it begins");
+        world.Paused = true;
+        After(10, "1, 4, 4, 1", "in ten seconds of a pause what goes on rings each third, and a door does not");
+        world.Paused = false;
+        After(1, "1, 5, 4, 1", "the door has not come nearer to its next");
+        After(1, "2, 5, 4, 2", "which comes when its rest has passed");
+        // One that is switched off, itself or with its thing, stands still too.
+        lamp.Enabled = false;
+        var leaf = door.Entity;
+        leaf.Enabled = false;
+        After(20, "2, 12, 4, 2", "nothing rings that is switched off");
+        (lamp.Enabled, leaf.Enabled) = (true, true);
+        After(2, "2, 12, 4, 2", "nor is it nearer when it is on again");
+        After(1, "3, 13, 4, 3", "until its rest has passed");
+        // Another way to stand in a pause, and time goes on from where it was.
+        menu.Pause = PauseBehavior.Always;
+        door.Pause = PauseBehavior.WhenPaused;
+        After(1, "3, 13, 4, 3", "one that runs outside of a pause from now on goes on with what was left of its second");
+        After(2, "3, 14, 5, 4", "and rings then, and one that does no more stands");
+        world.Time.Scale = 0.5f;
+        After(3, "3, 14, 5, 4", "and each is slower where the game is");
     }
 
     private static T Read<T>(GraphScript script, string name) where T : unmanaged => *(T*)script.Instance!.Variable(name)!.Value.Address;

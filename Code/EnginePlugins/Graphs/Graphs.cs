@@ -527,6 +527,19 @@ public sealed class GraphWorld : WorldModule, IPartByAsset
     /// <summary>What the graphs of this world wait by.</summary>
     public GraphClock Clock => _clock ??= Begin();
 
+    /// <summary>The times that graphs count by: one for each way to run in a pause, by its number, and one that stands still, for those that are switched off.</summary>
+    private GraphClock[]? _times;
+
+    /// <summary>The one that passes as long as this script runs.</summary>
+    internal GraphClock TimeOf(GraphScript script) => _times![script.Enabled && script.Entity.IsActive ? (int)script.Pause : ^1];
+
+    /// <summary>A frame of so many seconds passes, for those that run in it.</summary>
+    internal void Pass(float seconds)
+    {
+        _times![(int)(World.Paused ? PauseBehavior.WhenPaused : PauseBehavior.Pausable)].Tick(seconds);
+        _times[(int)PauseBehavior.Always].Tick(seconds);
+    }
+
     /// <summary>The values of the messages on their way: this frame's, and the last one's, which a call that was put off still takes.</summary>
     private readonly SayingRoom[] _rooms = [new(), new()];
     private int _room;
@@ -542,6 +555,7 @@ public sealed class GraphWorld : WorldModule, IPartByAsset
         World.Messages.Handle((Entity _, in GraphSaying said) => said.Script.Raise(said.Name));
         var clock = Graphs.Runtime.CreateClock();
         clock.BeginFrame();
+        _times = [.. Enum.GetValues<PauseBehavior>().Select(_ => Graphs.Runtime.CreateClock()), Graphs.Runtime.CreateClock()];
         _hasBegun = true;
         return clock;
     }
@@ -596,6 +610,7 @@ public sealed class GraphWorld : WorldModule, IPartByAsset
         foreach (var script in _early) script.EndsUnstarted();
         _early.Clear();
         _clock?.Dispose();
+        foreach (var time in _times ?? []) time.Dispose();
         base.Dispose();
     }
 
@@ -612,8 +627,8 @@ public sealed class GraphWaits(GraphWorld graphs) : GameSystem
 
     protected override void Update()
     {
-        if (graphs.Graphs.Runtime.Waiting == 0 || !World.TryGetModule<Scripts>(out var scripts)) return;
-        graphs.Clock.Tick(World.Time.Delta, _mayRun ??= MayRun(scripts));
+        graphs.Pass(World.Time.Delta);
+        if (graphs.Graphs.Runtime.Waiting != 0 && World.TryGetModule<Scripts>(out var scripts)) graphs.Clock.Tick(World.Time.Delta, _mayRun ??= MayRun(scripts));
     }
 
     private static Func<GraphInstance, bool> MayRun(Scripts scripts) => on => on.Owner is not GraphScript script || scripts.Runs(script);

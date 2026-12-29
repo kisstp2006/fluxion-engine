@@ -18,6 +18,8 @@ internal sealed unsafe class GraphCrowd(Graph graph) : ScriptCrowd
 
     protected override void FixedUpdate(ReadOnlySpan<nint> members, float delta) => Call(members, ref _fixedUpdate, delta);
 
+    protected override void Switched(Script script) => ((GraphScript)script).TakeTime();
+
     /// <param name="entry">Read again for each call: what a graph calls may load its code anew.</param>
     private void Call(ReadOnlySpan<nint> members, ref ScriptEntry entry, float delta)
     {
