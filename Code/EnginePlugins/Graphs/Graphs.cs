@@ -182,18 +182,21 @@ public sealed partial class Graphs : IDisposable
         _byPath[path] = graph;
         _byModule[module] = graph;
         if (asset != AssetId.None) _byAsset[asset] = graph;
-        // What the host found as it loaded it was said before it was known whose that is.
-        if (compiled.Image is not null)
-            foreach (var said in Host.Diagnostics(module)) Reported(module, said);
-        Report(graph, compiled.Problems);
-        if (loaded) graph.Found(compiled.Image!);
+        Trying(graph, () =>
+        {
+            // What the host found as it loaded it was said before it was known whose that is.
+            if (compiled.Image is not null)
+                foreach (var said in Host.Diagnostics(module)) Reported(module, said);
+            Report(graph, compiled.Problems);
+            if (loaded) graph.Found(compiled.Image!);
+        });
         return graph;
     }
 
     /// <summary>The graph's file holds <paramref name="text"/> now: compiled and loaded in place of its code, the
     /// variables of its instances kept by name. One that holds the start value of the older code has the newer one's, unless a scene or a person
     /// gave it that. Nothing takes note of what the graph or the game's code writes: a variable that they set back to its start value goes with it.
-    /// Whether it loaded; if not, the older code runs on.</summary>
+    /// What is wrong with the text is said where the text before it had not the same wrong. Whether it loaded; if not, the older code runs on.</summary>
     public bool Reload(Graph graph, string text) => Reload(graph, Encoding.UTF8.GetBytes(text));
 
     /// <summary>The same for what the file holds as it is.</summary>
@@ -206,22 +209,32 @@ public sealed partial class Graphs : IDisposable
     private bool Take(Graph graph, byte[] file, CompiledGraph compiled)
     {
         graph.Tried = file;
-        _isTrying = true;
-        try
+        var loaded = false;
+        Trying(graph, () =>
         {
             _scripting.Engine.TakeScripts();
-            var loaded = false;
             if (compiled.Image is { } image)
             {
                 graph.Pending = image;
                 loaded = Host.Reload(graph.Module, image) == ScriptingStatus.Ok;
             }
             Report(graph, compiled.Problems);
-            return loaded;
+        });
+        return loaded;
+    }
+
+    /// <summary>What is reported while <paramref name="load"/> runs is of the text that is being loaded, and not of the code that runs.</summary>
+    private void Trying(Graph graph, Action load)
+    {
+        var (around, wrong) = (_wrong, new HashSet<Wrong>());
+        _wrong = wrong;
+        try
+        {
+            load();
         }
         finally
         {
-            _isTrying = false;
+            (graph.Wrong, _wrong) = (wrong, around);
         }
     }
 
@@ -239,7 +252,9 @@ public sealed partial class Graphs : IDisposable
         {
             var (tried, compiled) = (graph.Tried, Compile(graph.Tried));
             // Where its file has a mistake, the code of an older text that runs is linked again all the same.
+            var wrong = graph.Wrong;
             var runs = compiled.Image is null && graph.HasCode && Take(graph, graph.File, Compile(graph.File) with { Problems = [] });
+            graph.Wrong = wrong;
             if (Take(graph, tried, compiled) || runs) reloaded++;
         }
         return reloaded;
@@ -258,20 +273,21 @@ public sealed partial class Graphs : IDisposable
     /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
     private string _reportedIn = "";
 
-    /// <summary>What is reported now is of a text being loaded, and not of the code that runs.</summary>
-    private bool _isTrying;
+    /// <summary>Something wrong with a graph's text, by its node: its line is another when something before it is.</summary>
+    internal readonly record struct Wrong(string Function, uint Node, string Message);
+
+    /// <summary>What was wrong up to now with the text that is being loaded; null where none is.</summary>
+    private HashSet<Wrong>? _wrong;
 
     private void Report(Graph graph, IReadOnlyList<GraphProblem> problems)
     {
-        var was = _isTrying;
-        _isTrying = true;
         foreach (var problem in problems)
         {
             _reportedIn = problem.Function;
             Host.Report(graph.Module, problem.IsError ? Severity.Error : Severity.Warning,
                         problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", graph.Path, problem.Node);
         }
-        (_reportedIn, _isTrying) = ("", was);
+        _reportedIn = "";
     }
 
     private void Reloaded(ulong module, bool loaded)
@@ -309,8 +325,14 @@ public sealed partial class Graphs : IDisposable
     {
         if (!_byModule.TryGetValue(module, out var graph)) return;
         CutOff++;
+        if (_wrong is { } wrong)
+        {
+            var one = new Wrong(_reportedIn, said.Line, said.Message);
+            wrong.Add(one);
+            if (graph.Wrong.Contains(one)) return;
+        }
         // By the line an editor leads there, as to any other file; a graph that was compiled as the game was exported has none.
-        var line = _isTrying ? GraphText.LineOf(graph.Tried, _reportedIn, said.Line) : graph.LineOf(said.Line);
+        var line = _wrong is not null ? GraphText.LineOf(graph.Tried, _reportedIn, said.Line) : graph.LineOf(said.Line);
         var where = (line == 0 ? graph.Path : $"{graph.Path}:{line}") + (said.Line == 0 ? "" : $", node {said.Line}");
         if (said.Severity == Severity.Error) Log.Error($"{where}: {said.Message}");
         else Log.Warning($"{where}: {said.Message}");
@@ -369,6 +391,9 @@ public sealed class Graph
 
     /// <summary>What its file held when it was read last: the same, or with a mistake for which the older code runs on.</summary>
     internal byte[] Tried = [];
+
+    /// <summary>What was wrong with that, for the next to say only what is new.</summary>
+    internal HashSet<Graphs.Wrong> Wrong = [];
 
     /// <summary>How often a reading of its file was begun, and which of them was taken last: one that is done after a later one is thrown away.</summary>
     internal int Readings, Taken;

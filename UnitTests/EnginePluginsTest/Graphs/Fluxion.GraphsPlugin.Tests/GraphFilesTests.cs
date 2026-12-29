@@ -65,6 +65,7 @@ internal static unsafe class GraphFilesTests
         ErrorsOfWhatRuns(check);
         LaterReadingWins(check);
         AnotherInItsPlace(check);
+        SaidOnce(check);
 
         Core.Resources.ReloadOutcome ReadAgain()
         {
@@ -85,6 +86,49 @@ internal static unsafe class GraphFilesTests
         }
 
         int Count() => *(int*)door.Instance!.Variable("turns")!.Value.Address;
+    }
+
+    /// <summary>What is wrong with a graph is said once as long as it is so, however often the graph changes meanwhile.</summary>
+    private static void SaidOnce(Action<bool, string> check)
+    {
+        const string Path = "graphs/hasty.fxgraph";
+        // That nothing leads to a node is only a warning, and that there is none of its kind a mistake.
+        static string Hasty(int seconds, bool isLed, string wrong = "") => $$"""
+            { "fluxion_graph": 2, "name": "hasty", "variables": [ { "name": "seconds", "type": "int", "default": {{seconds}} } ],
+              "functions": [ { "name": "OnStart", "kind": "hook", "nodes": [ { "id": 1, "kind": "entry" }, { "id": 2, "kind": "var.set", "member": "seconds" }{{wrong}} ],
+              "links": [{{(isLed ? """ { "from": { "node": 1, "pin": "then" }, "to": { "node": 2, "pin": "in" } }""" : "")}} ] } ] }
+            """;
+        const string Wrong = """, { "id": 9, "kind": "no.such" }""";
+        using var project = new GraphProject();
+        var said = new Lines(LogLevel.Warning);
+        Log.AddWriter(said);
+        try
+        {
+            var hasty = project.Put("hasty", project.Add(Path, Hasty(1, isLed: false)));
+            project.Run(1);
+            var graph = hasty.Graph!;
+            void Reads(string text, int lines, string when)
+            {
+                said.Said.Clear();
+                project.Graphs.Reload(graph, text);
+                check(said.Said.Count == lines, $"{when}: {string.Join('\n', said.Said)}");
+            }
+            check(said.Said.Count == 1, "a warning is said as the graph is read first: " + string.Join('\n', said.Said));
+            Reads(Hasty(2, isLed: false), 0, "not again as the graph is another in what it is not about");
+            Reads("\n\n" + Hasty(3, isLed: false), 0, "nor as it stands on another line");
+            Reads(Hasty(3, isLed: true), 0, "it is gone");
+            Reads(Hasty(4, isLed: false), 1, "and is said again as it is there again");
+            Reads(Hasty(4, isLed: false, Wrong), 1, "a mistake is said beside it");
+            Reads(Hasty(5, isLed: false, Wrong), 0, "once as well");
+            project.Graphs.Relink();
+            check(said.Said.Count == 0, "also as the graph is linked again to the engine: " + string.Join('\n', said.Said));
+            Reads(Hasty(5, isLed: false), 0, "the mistake is gone, and the warning known");
+            Reads(Hasty(5, isLed: false, Wrong), 1, "the mistake is there again");
+        }
+        finally
+        {
+            Log.RemoveWriter(said);
+        }
     }
 
     /// <summary>What waits stands still with a game that is held, and is ended by a reload, which says so.</summary>
