@@ -212,6 +212,8 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
 
     internal void Deactivate()
     {
+        var outer = _running;
+        _running = this;
         try
         {
             OnDeactivated();
@@ -221,9 +223,16 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
             foreach (var scene in _loading) scene.LetGo();
             _loading.Clear();
             _loadedScenes.Clear();
-            _world?.Dispose();
-            _world = null;
-            _application = null;
+            try
+            {
+                _world?.Dispose();
+            }
+            finally
+            {
+                _running = outer;
+                _world = null;
+                _application = null;
+            }
         }
     }
 

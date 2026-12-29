@@ -256,10 +256,10 @@ public sealed partial class Graphs : IDisposable
         graph.Pending = null;
     }
 
-    /// <summary>A graph says a message of its own: its thing is sent it, as any other.</summary>
+    /// <summary>A graph says a message of its own: its thing is sent it, as any other, also as the graph is taken off it.</summary>
     private unsafe void Say(GraphSaid said)
     {
-        if (said.Instance?.Owner is GraphScript { Graph: { } graph, IsAttached: true } script && said.Message < graph.Messages.Length)
+        if (said.Instance?.Owner is GraphScript { Graph: { } graph, Entity.IsAlive: true } script && said.Message < graph.Messages.Length)
             script.World.Module<GraphWorld>().Send(script, graph.Messages[said.Message], said.Args);
     }
 

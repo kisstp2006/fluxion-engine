@@ -312,6 +312,8 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     public void Dispose()
     {
         if (_disposed) return;
+        // What is called last, as a script's OnStop, reaches the world as in any frame.
+        using var running = Enter();
         try
         {
             if (_started) Schedule.Run(Phase.Shutdown, this);

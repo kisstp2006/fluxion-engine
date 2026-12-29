@@ -22,12 +22,10 @@ if (args is ["first"])
     FirstTimes.Print();
     return;
 }
-LevelTests.Run(Check);
-DoorTests.Run(Check);
-CallTests.Run(Check);
-ListTests.Run(Check);
-OutsideTests.Run(Check);
-MemoryTests.Run(Check);
+// Named by what a test is, as "ending", only that one runs.
+foreach (var (name, run) in ((string, Action<Action<bool, string>>)[])[("level", LevelTests.Run), ("door", DoorTests.Run), ("call", CallTests.Run), ("list", ListTests.Run),
+                                                                      ("outside", OutsideTests.Run), ("memory", MemoryTests.Run), ("ending", EndingTests.Run)])
+    if (args.Length == 0 || args.Contains(name)) run(Check);
 Console.WriteLine($"Fluxion.GraphGames: {checks} checks passed");
 
 namespace Fluxion.GraphGames.Tests
