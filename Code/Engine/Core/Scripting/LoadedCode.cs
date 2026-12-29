@@ -41,6 +41,13 @@ public static class LoadedCode
     /// <summary>Whether code that was let go of would run, as what comes back from a task that it had begun.</summary>
     internal static bool IsGone(Delegate code) => _isAnyGone && (IsGone(code.Method.Module.Assembly) || code.Target?.GetType() is { } target && IsGone(target));
 
+    /// <summary>Whether newer code of the same name runs in the place of an assembly, and not only the older is gone.</summary>
+    public static bool IsReplaced(Assembly assembly)
+    {
+        var name = assembly.GetName().Name;
+        return Array.Exists(AppDomain.CurrentDomain.GetAssemblies(), other => other != assembly && !IsGone(other) && other.GetName().Name == name);
+    }
+
     private static bool IsGone(Type type) => IsGone(type.Assembly) || Array.Exists(type.GenericTypeArguments, IsGone);
 
     private static bool IsGone(Assembly assembly) => Gone.TryGetValue(assembly, out _);

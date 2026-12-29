@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Reflection;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Scripting;
 using Fluxion.Plugins.Timeline.Playing;
 
@@ -71,7 +72,8 @@ public sealed class UnknownTrack(string kind) : TimelineTrack
 
 /// <summary>The kinds of tracks there are, by the names that files give them. A plugin or a game adds one of its own as it starts:
 /// <code>TimelineTrackKinds.Add("shake", static () => new ShakeTrack());</code>
-/// Any thread may ask.</summary>
+/// Code that is reloaded while the game runs adds its kinds again, in <c>OnReloaded</c> of what added them; a timeline that is loaded by then has the tracks of the older
+/// code until its file is read again. Any thread may ask.</summary>
 public static class TimelineTrackKinds
 {
     private static readonly Lock Guard = new();
@@ -110,9 +112,16 @@ public static class TimelineTrackKinds
         return make?.Invoke();
     }
 
+    /// <summary>Lets go of what is left of code that is gone: of a kind that the newer code did not add again, a person is told.</summary>
     private static void Forget(Assembly assembly)
     {
+        List<string> gone;
         lock (Guard)
-            foreach (var kind in Makers.Where(maker => maker.Value.Method.Module.Assembly == assembly).Select(maker => maker.Key).ToList()) Makers.Remove(kind);
+        {
+            gone = [.. Makers.Where(maker => maker.Value.Method.Module.Assembly == assembly).Select(maker => maker.Key)];
+            foreach (var kind in gone) Makers.Remove(kind);
+        }
+        if (gone.Count > 0 && LoadedCode.IsReplaced(assembly))
+            Log.Warning($"The newer code of {assembly.GetName().Name} did not add its kinds of timeline tracks again ({string.Join(", ", gone)}), and a timeline that is read now passes over them: add them in OnReloaded too, or start the game anew");
     }
 }
