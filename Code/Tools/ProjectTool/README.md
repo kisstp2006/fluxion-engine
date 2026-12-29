@@ -59,4 +59,6 @@ The starter `shaders` is a hall to learn shaders in: twenty-four small ones, eac
 
 The starter `light` is a house by a lake at dusk with a room for each side of light: how large a lamp is, colours that add up, a window, the sun through a blind, light that walls throw back, mist, a mirror, pictures laid on a wall, and what a lens and a film do with all of it. Each room is a scene of its own that shows its subject with it and without it, and on the roof a day goes by over a sundial that tells the time. Its forms and pictures are made by the SampleMaker.
 
+The starter `timeline` is a small one to learn timelines from: one file has the sun set, a lamp flicker, a door open with its sound and its light, and a script told when the stars are to come out.
+
 Check the file list with `fluxion new Check --template <id> --dry-run` and build a fresh solution to verify the starter. Catalog, starter and PNG changes are picked up when the tools next start.

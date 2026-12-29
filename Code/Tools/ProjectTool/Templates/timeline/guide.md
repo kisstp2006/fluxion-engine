@@ -1,0 +1,8 @@
+Open `scenes/main.json` in the editor, and then `Assets/NightFalls.timeline`: all that happens on this evening stands in that one file. Drag the time to and fro, and night falls and lifts again. The scene itself stays as it is.
+
+- **Sooner or later:** drag the two keys of `Door` to the right, and it opens later. Its sound and the light of the room behind it have tracks of their own: take them along.
+- **How it gets there** is the way from one key to the next. Pick the `Illuminance` of `Sun` and press *Curves*: its keys have handles, so that the sun stays strong for long and then goes quickly. Pull at them.
+- **The lamp flickers** as `Lamp light` is switched on and off a few times, with nothing between the two. Give it another key or two.
+- **Record a move of your own:** go to 2 seconds, press *Record what is changed* (Ctrl+R) and move `Bench` in the view a little. Go to 4 seconds, move it farther, and press Ctrl+R once more. The bench has a track now.
+- **What a timeline cannot do itself** it tells a script: its marks `day` and `night` go to `Stars`, and `Game/Stars.cs` has the stars come out one after another. Copy a star, and there is one more.
+- **What plays it** is `Night falls`, which has a `Timeline Player`. It begins by itself, as `Autoplay` is on, and `Game/PlayAgain.cs` plays it again at a press of the space bar.

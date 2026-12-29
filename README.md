@@ -84,6 +84,7 @@ Each sample is a template: a project of your own to play, take apart and go on f
 | `shaders` | Twenty-four shaders, one idea each, to read and to change |
 | `light` | Lamps, shadows, light from everywhere, fog, mirrors and the camera's own effects, each switched off and on |
 | `physics` | Towers, hinges, a chain, a doll, a cart and wind: what bodies and joints do |
+| `timeline` | Night falls over a small house: sun, lamp, door, light and sound moved by one timeline |
 | `ui-tour`, `immediate-tour` | The game interface and the one for tools, each explained on six small pages |
 
 `fluxion new --list` names them all, with the small ones to start from.
