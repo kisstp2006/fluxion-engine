@@ -60,7 +60,7 @@ internal sealed class GraphProject : IDisposable
     public void Dispose()
     {
         _game?.Dispose();
-        _folder.Delete(recursive: true);
+        if (Directory.Exists(Folder)) _folder.Delete(recursive: true);
     }
 
     private sealed class Playing : GameState;

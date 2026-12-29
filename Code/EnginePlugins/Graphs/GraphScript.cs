@@ -50,6 +50,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     }
 
     internal const string GraphKey = "graph";
+    private const string NoPlugin = "graphs run only in a game whose project has the plugin Graphs turned on";
 
     /// <summary>The graph's asset: what a scene holds it by.</summary>
     [SavedAs(GraphKey)]
@@ -63,7 +64,9 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     protected override void OnStart()
     {
-        var world = World.Module<GraphWorld>();
+        // One that cannot begin has no use for the frames that follow.
+        CallOnly(ScriptHooks.Start | ScriptHooks.Stop);
+        if (!World.TryGetModule<GraphWorld>(out var world)) throw new InvalidOperationException(NoPlugin);
         _graph ??= world.Graphs.Load(Asset);
         _instance = _graph.Graphs.Runtime.CreateInstance(_graph.Module, Entity.Id.Value, world.Clock);
         _instance.Owner = this;

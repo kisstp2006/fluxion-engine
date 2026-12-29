@@ -36,6 +36,7 @@ public sealed partial class Graphs : IDisposable
     public const string StartHook = "OnStart", FixedUpdateHook = "OnFixedUpdate", UpdateHook = "OnUpdate", StopHook = "OnStop";
     public const string InputHook = "OnInput", UnhandledInputHook = "OnUnhandledInput";
 
+    private const string NoFile = "there is no such file";
     private const string NoCompiler = "it is not compiled, and a copy of a game for players compiles none: export the game again";
     private readonly GraphHost _scripting;
     private readonly GraphCalls _calls;
@@ -82,6 +83,9 @@ public sealed partial class Graphs : IDisposable
 
     public ScriptHost Host => _scripting.Host;
 
+    /// <summary>The host it is of.</summary>
+    internal GraphHost Owner => _scripting;
+
     /// <summary>What the graphs are compiled against: the API as it is now, as JSON, described again when an assembly adds its part or
     /// the game's scripts change.</summary>
     public string Api
@@ -121,10 +125,7 @@ public sealed partial class Graphs : IDisposable
 
     /// <summary>Lets graphs run in <paramref name="world"/>: their waits counted with its time, and the graphs a scene
     /// names read from the files attached.</summary>
-    public void Attach(GameWorld world)
-    {
-        if (!world.TryGetModule<GraphWorld>(out _)) world.AddModule(new GraphWorld(this));
-    }
+    public void Attach(GameWorld world) => GraphWorld.Join(world, () => this);
 
     /// <summary>What a graph's "Is there" is told of a handle: whether the entity still is. Another object's, whose upper half is
     /// nought, is held by the engine as long as a graph can hold it.</summary>
@@ -138,7 +139,10 @@ public sealed partial class Graphs : IDisposable
         if (_byAsset.TryGetValue(asset, out var known)) return known;
         var files = _files ?? throw new InvalidOperationException("graphs are read from a game's files, and none are attached");
         var path = files.Assets.PathOf(asset) ?? throw new InvalidOperationException($"no asset has the id {asset}");
-        return _byPath.TryGetValue(path, out var held) ? _byAsset[asset] = held : Load(path, files.ReadBytes(path), asset);
+        if (_byPath.TryGetValue(path, out var held)) return _byAsset[asset] = held;
+        // One whose file is gone is as one with a problem: it runs once the file is there again.
+        return files.TryReadBytes(path, out var file) ? Load(path, file, asset)
+            : Take(path, [], new CompiledGraph(null, [new GraphProblem("", 0, NoFile, IsError: true)]), asset);
     }
 
     /// <summary>The graph whose file at <paramref name="path"/> holds <paramref name="text"/>; one loaded from that
@@ -147,16 +151,20 @@ public sealed partial class Graphs : IDisposable
     public Graph Load(string path, string text, AssetId asset = default) => Load(path, Encoding.UTF8.GetBytes(text), asset);
 
     /// <summary>The same for what the file holds as it is: its text, or what that was compiled to.</summary>
-    public Graph Load(string path, byte[] file, AssetId asset = default)
+    public Graph Load(string path, byte[] file, AssetId asset = default) =>
+        _byPath.TryGetValue(path, out var held) ? held : Take(path, file, Compile(file, Api), asset);
+
+    private Graph Take(string path, byte[] file, CompiledGraph compiled, AssetId asset)
     {
-        if (_byPath.TryGetValue(path, out var held)) return held;
-        var compiled = Compile(file, Api);
         _scripting.Engine.TakeScripts();
         var loaded = Host.Load(path, compiled.Image ?? [], out var module) == ScriptingStatus.Ok;
         var graph = new Graph(this, path, asset, module) { File = file };
         _byPath[path] = graph;
         _byModule[module] = graph;
         if (asset != AssetId.None) _byAsset[asset] = graph;
+        // What the host found as it loaded it was said before it was known whose that is.
+        if (compiled.Image is not null)
+            foreach (var said in Host.Diagnostics(module)) Reported(module, said);
         Report(module, path, compiled.Problems);
         if (loaded) graph.Found(compiled.Image!);
         return graph;
@@ -396,32 +404,56 @@ public sealed class GraphVariable(string name, string type, int offset, byte[] i
     public override string ToString() => $"{Name}: {Type}";
 }
 
-/// <summary>What lets graphs run in a world: the graphs it reads, and the clock that counts their waits with its time.</summary>
-public sealed class GraphWorld(Graphs graphs) : WorldModule
+/// <summary>What lets graphs run in a world: the graphs it reads, and the clock that counts their waits with its time. Both are there once the first
+/// graph of the world begins, and cost nothing before.</summary>
+public sealed class GraphWorld : WorldModule
 {
-    public Graphs Graphs { get; } = graphs;
+    private readonly Func<Graphs> _begin;
+    private GraphClock? _clock;
+    /// <summary>Asked each frame in place of the clock, so that a game without graphs does not even load what a clock is.</summary>
+    private bool _hasBegun;
+
+    private GraphWorld(Func<Graphs> begin) => _begin = begin;
+
+    /// <summary>Lets the graphs that <paramref name="begin"/> gives run in a world that has none yet.</summary>
+    internal static void Join(GameWorld world, Func<Graphs> begin)
+    {
+        if (!world.TryGetModule<GraphWorld>(out _)) world.AddModule(new GraphWorld(begin));
+    }
+
+    public Graphs Graphs => field ??= _begin();
 
     /// <summary>What the graphs of this world wait by.</summary>
-    public GraphClock Clock { get; } = graphs.Runtime.CreateClock();
+    public GraphClock Clock => _clock ??= Begin();
 
-    protected override void Initialize()
+    protected override void Initialize() { }
+
+    private GraphClock Begin()
     {
         World.AddSystem(new GraphWaits(this));
-        Clock.BeginFrame();
+        var clock = Graphs.Runtime.CreateClock();
+        clock.BeginFrame();
+        _hasBegun = true;
+        return clock;
+    }
+
+    protected override void OnFrameEnd()
+    {
+        if (_hasBegun) BeginFrame();
     }
 
     /// <summary>The next frame begins: what begins to wait in it is passed over by its waits, and comes back in the one after at the
     /// earliest, as a C# script's does.</summary>
-    protected override void OnFrameEnd()
+    private void BeginFrame()
     {
-        Clock.BeginFrame();
+        _clock!.BeginFrame();
         // No call goes on, so no loop does either: what is left was cut off, with its thing or by a reload.
         if (Graphs.Runtime.Waiting == 0) World.Lists.EndLoops();
     }
 
     public override void Dispose()
     {
-        Clock.Dispose();
+        _clock?.Dispose();
         base.Dispose();
     }
 
