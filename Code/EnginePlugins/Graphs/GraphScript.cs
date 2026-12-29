@@ -182,7 +182,16 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         if (value.TokenType == JsonTokenType.String && Uuid.TryParse(value.GetString(), out _)) (_givenEntities ??= [])[name] = scene.Entity(ref value, name);
         else if (value.TokenType == JsonTokenType.StartArray) ReadThings(scene, name, value);
         (_given ??= [])[name] = scene.RawText(ref value);
+        // One that runs has it at once.
+        if (_instance is not null) TakeGiven();
         return true;
+    }
+
+    void IScriptVariables.WriteStandards(SceneWriter scene)
+    {
+        if (_instance is null) return;
+        using var fresh = _graph!.Graphs.Runtime.CreateInstance(_graph.Module, 0, World.Module<GraphWorld>().Clock);
+        Write(scene, fresh, writesAll: true);
     }
 
     void IScriptVariables.WriteVariables(SceneWriter scene)
@@ -198,8 +207,15 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
             }
             return;
         }
-        var memory = (byte*)_instance.Memory;
-        foreach (var variable in _graph.Variables)
+        Write(scene, _instance, scene.WritesAll);
+    }
+
+    /// <param name="writesAll">Also what is as the graph has it.</param>
+    private void Write(SceneWriter scene, GraphInstance instance, bool writesAll)
+    {
+        var json = scene.Json;
+        var memory = (byte*)instance.Memory;
+        foreach (var variable in _graph!.Variables)
         {
             if (!variable.Exported) continue;
             var at = memory + variable.Offset;
@@ -208,22 +224,26 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
                 // An entity of this world by its UUID. Another object's handle means nothing in another run, and is not
                 // kept; it is never an entity's, whose generation is never nought.
                 var entity = new EntityId(*(ulong*)at);
-                if (!scene.World.Entities.IsAlive(entity)) continue;
+                var isThere = scene.World.Entities.IsAlive(entity);
+                if (!isThere && !writesAll) continue;
                 json.WritePropertyName(variable.Name);
-                scene.EntityValue(entity);
+                if (isThere) scene.EntityValue(entity);
+                else json.WriteNullValue();
                 continue;
             }
             if (variable.List is { } kind)
             {
-                if (kind.CountOf(scene.World.Lists, *(ulong*)at) == 0) continue;
+                var isEmpty = kind.CountOf(scene.World.Lists, *(ulong*)at) == 0;
+                if (isEmpty && !writesAll) continue;
                 json.WritePropertyName(variable.Name);
-                kind.Write(scene, _graph.Graphs.TypeNamed(kind.Item), *(ulong*)at);
+                if (isEmpty) json.WriteRawValue("[]");
+                else kind.Write(scene, _graph.Graphs.TypeNamed(kind.Item), *(ulong*)at);
                 continue;
             }
-            if (variable.HoldsText ? _instance.AtInitial(variable.Name) : new ReadOnlySpan<byte>(at, variable.Size).SequenceEqual(variable.Initial)) continue;
+            if (!writesAll && (variable.HoldsText ? instance.AtInitial(variable.Name) : new ReadOnlySpan<byte>(at, variable.Size).SequenceEqual(variable.Initial))) continue;
             json.WritePropertyName(variable.Name);
             if (variable.Type == nameof(AssetId)) scene.AssetValue(*(AssetId*)at);
-            else json.WriteRawValue(_instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
+            else json.WriteRawValue(instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
         }
     }
 
@@ -244,6 +264,12 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
                 continue;
             }
             var place = _instance!.Variable(name)!.Value;
+            // Nothing in the place of a thing or a file.
+            if (value == "null" && (variable.Type == graph.Graphs.HandleType || variable.Type == nameof(AssetId)))
+            {
+                new Span<byte>((void*)place.Address, variable.Size).Clear();
+                continue;
+            }
             try
             {
                 if (variable.List is { } kind)
