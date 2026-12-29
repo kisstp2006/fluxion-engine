@@ -6,6 +6,7 @@ using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Play;
+using Fluxion.SceneText;
 
 namespace Fluxion.PlayJoin.Live;
 
@@ -17,7 +18,7 @@ internal sealed class LiveChange(Entity thing, string path, SceneLoadOptions opt
     private const string Name = "name", Enabled = "enabled", Groups = "groups", Scripts = "scripts", ScriptType = "type";
     private const char NumberMark = '#';
 
-    private readonly string[] _keys = path.Length == 0 ? [] : path.Split(LiveWire.Within);
+    private readonly string[] _keys = path.Length == 0 ? [] : ScenePath.Steps(path);
 
     private JsonNode Whole() => JsonNode.Parse(watch.All(thing))!;
 
@@ -196,7 +197,7 @@ internal sealed class LiveChange(Entity thing, string path, SceneLoadOptions opt
         {
             if (place < 0) throw new KeyNotFoundException($"it has no script {which}");
             var (script, before) = (Live()[place], Whole()[Scripts]![place]!);
-            Give(script, Changed(before, Standard(script.ScriptType, script), field, value, isGiven), before);
+            Give(script, Changed(before, Standard(script), field, value, isGiven), before);
             return;
         }
         if (!isGiven)
@@ -212,7 +213,7 @@ internal sealed class LiveChange(Entity thing, string path, SceneLoadOptions opt
         var now = place >= 0 && Live()[place].ScriptType == type ? Live()[place] : null;
         if (now is not null)
         {
-            Give(now, Over(Standard(type, now).ToJsonString(), given), Whole()[Scripts]![place]!);
+            Give(now, Over(Standard(now).ToJsonString(), given), Whole()[Scripts]![place]!);
             return;
         }
         now = type.Create();
@@ -227,13 +228,10 @@ internal sealed class LiveChange(Entity thing, string path, SceneLoadOptions opt
         SceneParts.Give(script, fields.ToJsonString(), thing.World, options);
     }
 
-    /// <summary>What a new script of the type holds; of one that nothing can make by its type, only what every script has is known.</summary>
-    /// <param name="like">One that is there, whose own keys, as a graph's variables, a new one like it would have too.</param>
-    private JsonNode Standard(ScriptType type, Script? like)
+    /// <summary>What a new script like this one holds; of one that nothing can make by its type, only what every script has is known.</summary>
+    private static JsonNode Standard(Script script)
     {
-        var all = type.CanCreate ? JsonNode.Parse(SceneParts.AllOf(type.Create(), thing.World))! : new JsonObject();
-        if (like is not null)
-            foreach (var (key, value) in JsonNode.Parse(SceneParts.DefaultVariables(like, thing.World))!.AsObject()) all[key] = value?.DeepClone();
+        var all = JsonNode.Parse(SceneParts.StandardOf(script))!;
         all[Enabled] = true;
         all["pause"] = "pausable";
         return all;

@@ -9,8 +9,6 @@ namespace Fluxion.Export;
 /// compiles it. One with a problem ends the export.</summary>
 public sealed class CompiledGraphs : IPlayersFileMaker
 {
-    /// <summary>What the graphs' plugin writes what graphs can call into.</summary>
-    internal const string ApiFile = "graphs.api.json";
     private const string Extension = ".fxgraph";
 
     private (GameDescription Game, ApiDescription? Api)? _described;
@@ -21,7 +19,7 @@ public sealed class CompiledGraphs : IPlayersFileMaker
     {
         // Compiled already, by whoever made the project's file.
         if (GraphText.IsCompiled(file)) return file;
-        if (_described is not { } described || described.Game != game) _described = described = (game, game.Text(ApiFile) is { } text ? ApiDescription.Parse(text) : null);
+        if (_described is not { } described || described.Game != game) _described = described = (game, game.Text(GraphText.ApiFile) is { } text ? ApiDescription.Parse(text) : null);
         // A game without the plugin runs no graph.
         if (described.Api is not { } api) return file;
         GraphFile graph;

@@ -5,7 +5,8 @@ using Fluxion.Core.Scenes;
 namespace Fluxion.Core.Scripting;
 
 /// <summary>A script that a scene holds more of than its type's fields: keys of its own, such as a graph's variables,
-/// whose names only the script knows. They are read before it starts, in the order the scene has them among its fields, and written after them.</summary>
+/// whose names only the script knows. They are read before it starts, in the order the scene has them among its fields, and written after them. A person
+/// who changes one in a running game gives it to a script that has started, which has it from then on.</summary>
 public interface IScriptVariables
 {
     /// <summary>A key the scene gives it that no field of its type has, with its value at <paramref name="value"/>,
@@ -14,9 +15,9 @@ public interface IScriptVariables
     bool ReadVariable(SceneReader scene, string name, ref Utf8JsonReader value);
 
     /// <summary>Writes its own keys with their values into <paramref name="scene"/>: those that differ from what a new
-    /// one holds, or each of them where <see cref="SceneWriter.WritesAll"/>; an entity by its UUID.</summary>
+    /// one holds, or all where <see cref="SceneWriter.WritesAll"/> says so, an entity by its UUID.</summary>
     void WriteVariables(SceneWriter scene);
 
-    /// <summary>Writes each of its own keys with what a new one like it holds: what an editor puts one back to.</summary>
-    void WriteDefaults(SceneWriter scene) { }
+    /// <summary>Writes all of its own keys with what a new one like it holds; none where nobody knows that yet.</summary>
+    void WriteStandards(SceneWriter scene) { }
 }

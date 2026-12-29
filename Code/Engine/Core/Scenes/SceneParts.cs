@@ -122,15 +122,16 @@ public static class SceneParts
     {
         writer.Json.WriteStartObject();
         script.ScriptType.WriteAll(writer, script);
+        if (script is IScriptVariables own) own.WriteVariables(writer);
         writer.Json.WriteEndObject();
     });
 
-    /// <summary>The keys that are a script's own beside its type's fields (<see cref="IScriptVariables"/>), as a graph's variables, each with what a new one like
-    /// it holds; none for most.</summary>
-    public static string DefaultVariables(Script script, GameWorld nowhere) => Written(nowhere, null, writesAll: true, writer =>
+    /// <summary>What a new script like this one holds: every field, and what it keeps beside them, as a graph its variables. Of one whose type nothing can make, only the latter.</summary>
+    public static string StandardOf(Script script) => Written(script.World, null, writesAll: true, writer =>
     {
         writer.Json.WriteStartObject();
-        if (script is IScriptVariables own) own.WriteDefaults(writer);
+        if (script.ScriptType is { CanCreate: true } type) type.WriteAll(writer, type.Create());
+        if (script is IScriptVariables own) own.WriteStandards(writer);
         writer.Json.WriteEndObject();
     });
 

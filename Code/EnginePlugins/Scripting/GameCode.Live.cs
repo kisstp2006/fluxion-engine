@@ -30,9 +30,14 @@ internal sealed partial class GameCode
         // What the generators read may be saved with the same code coming of it, as a graph is whose nodes alone are others: a game that runs
         // is not to load that as newer.
         var code = string.Join(' ', _projects.Select(static project => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(project.Compiler!.OutputPath)))));
+        if (_given is null || _givenCode != code) (_given, _givenCode) = (new(Copied(), []), code);
+        // Behind the copy, which may fail: it is then made the next time that somebody asks.
         _givenOf = Id;
-        if (_given is not null && _givenCode == code) return _given = _given with { Changed = ChangedPlaces() };
-        _givenCode = code;
+        return _given = _given with { Changed = ChangedPlaces() };
+    }
+
+    private List<string> Copied()
+    {
         var folder = NewFolder();
         var files = new List<string>();
         foreach (var project in _projects)
@@ -43,7 +48,7 @@ internal sealed partial class GameCode
             if (Path.ChangeExtension(compiler.OutputPath, ".pdb") is var symbols && File.Exists(symbols)) File.Copy(symbols, Path.ChangeExtension(file, ".pdb"));
             files.Add(file);
         }
-        return _given = new(files, ChangedPlaces());
+        return files;
     }
 
     private List<CodePlace> ChangedPlaces() =>

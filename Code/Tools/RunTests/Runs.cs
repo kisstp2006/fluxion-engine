@@ -68,6 +68,7 @@ sealed class Runs(string engine, string libraries)
         new("XR", "Fluxion.XRPlugin.Tests", 70, 3) { OwnFiles = ["/XR", "/fluxion-xr/"] },
         new("Scripting", "Fluxion.ScriptingPlugin.Tests", 30),
         new("Graphs", "Fluxion.GraphsPlugin.Tests", 5),
+        new("Graphs in games", "Fluxion.GraphGames.Tests", 20),
         new("Animation", "Fluxion.Animation.Tests", 10),
         new("Play", "Fluxion.Play.Tests", 20, 2),
         new("Live", "Fluxion.Live.Tests", 15, 2),

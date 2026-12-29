@@ -47,6 +47,15 @@ internal sealed class XmlFileText
         return [.. Bytes.AsSpan(0, _start), .. Encoding.UTF8.GetBytes(changed)];
     }
 
+    /// <summary>The file, a C# project, with items more: in the group that has such already, in an empty one or in a new one. A group with a condition is let be.</summary>
+    /// <param name="lines">Without their indent.</param>
+    public byte[] WithItems(string kind, params string[] lines)
+    {
+        var groups = Root.Elements("ItemGroup").Where(group => group.Attribute("Condition") is null).ToArray();
+        var group = groups.FirstOrDefault(group => group.Elements(kind).Any()) ?? groups.FirstOrDefault(group => !group.HasElements);
+        return group is not null ? With(group, lines) : With(Root, ["<ItemGroup>", .. lines.Select(line => Indent + line), "</ItemGroup>"]);
+    }
+
     /// <summary>The file without elements of it, each with its line where it has that to itself.</summary>
     public byte[] Without(IEnumerable<XElement> elements)
     {

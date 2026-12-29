@@ -16,8 +16,8 @@
     <ProjectReference Include="../../../../Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
     <ProjectReference Include="../../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
     <ProjectReference Include="../../../../Code/Engine/Animation/Fluxion.Animation.csproj" />
-    <!-- A graph that code calls by the names made of its file. -->
-    <AdditionalFiles Include="garden gate.fxgraph;garden gate.fxgraph.uid" />
+    <!-- A graph that code calls by the names made of its file, and one whose defaults no code can have. -->
+    <AdditionalFiles Include="garden gate.fxgraph;garden gate.fxgraph.uid;too large.fxgraph;too large.fxgraph.uid" />
     <None Include="garden gate.fxgraph;garden gate.fxgraph.uid" CopyToOutputDirectory="PreserveNewest" />
     <CompilerVisibleProperty Include="RootNamespace" />
     <!-- What makes the graphs, as an editor saves them. -->

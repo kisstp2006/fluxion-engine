@@ -69,7 +69,7 @@ public sealed unsafe partial class GraphScript
             }
     }
 
-    void IScriptVariables.WriteDefaults(SceneWriter scene)
+    void IScriptVariables.WriteStandards(SceneWriter scene)
     {
         if (_graph is not { HasCode: true }) return;
         using var blank = _graph.Graphs.Runtime.CreateInstance(_graph.Module);
