@@ -218,16 +218,20 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     public void Step()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var outer = _running;
-        _running = this;
-        try
-        {
-            Frame();
-        }
-        finally
-        {
-            _running = outer;
-        }
+        using var running = Enter();
+        Frame();
+    }
+
+    /// <summary>Makes it the <see cref="Running"/> one until what this gives is disposed of: for calls into scripts and graphs from outside its frame.</summary>
+    public RunningScope Enter() => new(this);
+
+    public readonly ref struct RunningScope
+    {
+        private readonly GameWorld? _outer;
+
+        internal RunningScope(GameWorld world) => (_outer, _running) = (_running, world);
+
+        public void Dispose() => _running = _outer;
     }
 
     /// <summary>A frame of a world that is looked at and not played, as an editor shows it: time goes on by
@@ -236,20 +240,12 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     public void Look(float seconds = 0)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var outer = _running;
-        _running = this;
-        try
-        {
-            Schedule.BeginFrame();
-            Time.Pass(seconds);
-            for (var phase = Phase.Input; phase < Phase.Shutdown; phase++) Schedule.Run(phase, this, still: true);
-            Tree.Sweep();
-            EndFrame();
-        }
-        finally
-        {
-            _running = outer;
-        }
+        using var running = Enter();
+        Schedule.BeginFrame();
+        Time.Pass(seconds);
+        for (var phase = Phase.Input; phase < Phase.Shutdown; phase++) Schedule.Run(phase, this, still: true);
+        Tree.Sweep();
+        EndFrame();
     }
 
     private void Frame()

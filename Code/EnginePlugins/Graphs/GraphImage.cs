@@ -7,7 +7,7 @@ using Fluxion.Reflect;
 namespace Fluxion.Plugins.Scripting;
 
 /// <summary>What the engine reads of a compiled graph, which the VM has loaded and so found whole.</summary>
-internal static unsafe class GraphImage
+internal static unsafe partial class GraphImage
 {
     /// <summary>Whether a graph's file holds what the VM loads rather than the graph's text: the first four bytes say.</summary>
     public static bool Is(ReadOnlySpan<byte> file) => MemoryMarshal.TryRead<uint>(file, out var first) && first == ImageFormat.Magic;
@@ -88,6 +88,7 @@ internal static unsafe class GraphImage
         return false;
     }
 
-    private static string Text(byte* image, ImageName name) =>
-        Encoding.UTF8.GetString(image + ((ImageHeader*)image)->Strings.Offset + name.Offset, (int)name.Length);
+    private static string Text(byte* image, ImageName name) => Encoding.UTF8.GetString(Letters(image, name));
+
+    private static ReadOnlySpan<byte> Letters(byte* image, ImageName name) => new(image + ((ImageHeader*)image)->Strings.Offset + name.Offset, (int)name.Length);
 }

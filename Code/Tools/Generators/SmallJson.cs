@@ -2,14 +2,36 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace Fluxion.Core.Generators;
 
-/// <summary>Just enough JSON for a controller, as the engine reads it: objects, arrays, strings, numbers, flags and
+/// <summary>Just enough JSON for the files whose names go into code, as the engine reads them: objects, arrays, strings, numbers, flags and
 /// null, with comments and trailing commas allowed. What is no JSON throws <see cref="FormatException"/>.</summary>
 internal sealed class SmallJson(string text)
 {
+    /// <summary>A file that is one object; null for one that is none, or no JSON.</summary>
+    public static Dictionary<string, object?>? TryRead(string text)
+    {
+        try
+        {
+            return new SmallJson(text).Read() as Dictionary<string, object?>;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    public static string? Text(Dictionary<string, object?> json, string key) => json.TryGetValue(key, out var value) ? value as string : null;
+
+    public static List<object?> Items(Dictionary<string, object?> json, string key) =>
+        json.TryGetValue(key, out var value) && value is List<object?> items ? items : [];
+
+    /// <summary>The objects of a list.</summary>
+    public static IEnumerable<Dictionary<string, object?>> Objects(Dictionary<string, object?> json, string key) => Items(json, key).OfType<Dictionary<string, object?>>();
+
     private int _at;
 
     public object? Read()

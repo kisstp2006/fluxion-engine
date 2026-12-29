@@ -16,7 +16,7 @@ internal static class DoorTests
         using var game = new Game("door", "Physics3D", "Animation");
         var world = game.World;
         var creak = game.Sound("creak.wav", 0.3f);
-        var door = game.Graph("door.fxgraph", GameGraphs.Door());
+        var door = game.Graph("door.fxgraph", PlayedGraphs.Door());
 
         var leaf = world.Spawn(Transform3D.At(0, 1, 0));
         leaf.Name = "Leaf";

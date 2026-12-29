@@ -28,6 +28,7 @@ if (PlayedGraphTests.IsGame(args)) return;
 if (args is ["bench"])
 {
     GraphBench();
+    GraphCosts.Print();
     return;
 }
 GraphsRun();

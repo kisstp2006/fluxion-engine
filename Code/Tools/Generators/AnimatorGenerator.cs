@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using static Fluxion.Core.Generators.SmallJson;
 
 namespace Fluxion.Core.Generators;
 
@@ -53,17 +54,7 @@ public sealed class AnimatorGenerator : IIncrementalGenerator
         var taken = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (path, text) in files.OrderBy(file => file.Path, StringComparer.Ordinal))
         {
-            if (text is null) continue;
-            Dictionary<string, object?> root;
-            try
-            {
-                if (new SmallJson(text).Read() is not Dictionary<string, object?> read || !read.ContainsKey(Header) || read.ContainsKey("base")) continue;
-                root = read;
-            }
-            catch (FormatException)
-            {
-                continue;
-            }
+            if (text is null || SmallJson.TryRead(text) is not { } root || !root.ContainsKey(Header) || root.ContainsKey("base")) continue;
             var name = Identifier(Text(root, "name") ?? Path.GetFileNameWithoutExtension(path));
             for (var suffix = 2; !taken.Add(name); suffix++) name = Identifier(Text(root, "name") ?? Path.GetFileNameWithoutExtension(path)) + suffix;
             WriteController(source, root, name, Path.GetFileName(path));
@@ -151,11 +142,6 @@ public sealed class AnimatorGenerator : IIncrementalGenerator
         }
         return unchecked((int)hash);
     }
-
-    private static string? Text(Dictionary<string, object?> json, string key) => json.TryGetValue(key, out var value) ? value as string : null;
-
-    private static List<object?> Items(Dictionary<string, object?> json, string key) =>
-        json.TryGetValue(key, out var value) && value is List<object?> items ? items : [];
 
     private static string Escaped(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
