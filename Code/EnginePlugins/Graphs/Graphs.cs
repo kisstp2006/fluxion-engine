@@ -36,6 +36,9 @@ public sealed partial class Graphs : IDisposable
     public const string StartHook = "OnStart", FixedUpdateHook = "OnFixedUpdate", UpdateHook = "OnUpdate", StopHook = "OnStop";
     public const string InputHook = "OnInput", UnhandledInputHook = "OnUnhandledInput";
 
+    /// <summary>Whether the engine calls a graph's function of that name by itself.</summary>
+    internal static bool IsHook(string function) => function is StartHook or FixedUpdateHook or UpdateHook or StopHook or InputHook or UnhandledInputHook;
+
     private const string NoFile = "there is no such file";
     private const string NoCompiler = "it is not compiled, and a copy of a game for players compiles none: export the game again";
     private readonly GraphHost _scripting;
@@ -63,6 +66,7 @@ public sealed partial class Graphs : IDisposable
         Stop = scripting.Api.Hook(StopHook);
         Input = scripting.Api.Hook(InputHook);
         UnhandledInput = scripting.Api.Hook(UnhandledInputHook);
+        Runtime.Said += Say;
         scripting.Host.Reloaded += Reloaded;
         scripting.Host.Reported += Reported;
         ScriptApiParts.Added += ApiAdded;
@@ -80,6 +84,9 @@ public sealed partial class Graphs : IDisposable
     } = UsualStepsACall;
 
     public GraphRuntime Runtime { get; }
+
+    /// <summary>A graph was read again: what others named in it may be another now.</summary>
+    internal Action? FilesChanged;
 
     public ScriptHost Host => _scripting.Host;
 
@@ -239,10 +246,21 @@ public sealed partial class Graphs : IDisposable
             if (_relink) Relink();
             return;
         }
-        if (loaded && graph.Pending is { } pending) graph.Found(pending);
+        if (loaded && graph.Pending is { } pending)
+        {
+            graph.Found(pending);
+            FilesChanged?.Invoke();
+        }
         // The newer code cannot go on where the older one stood.
         if (loaded && Runtime.Cut(module) is > 0 and var ended) Log.Info($"{graph.Path}: {ended} waiting calls ended, as the graph is another now");
         graph.Pending = null;
+    }
+
+    /// <summary>A graph says a message of its own: its thing is sent it, as any other.</summary>
+    private unsafe void Say(GraphSaid said)
+    {
+        if (said.Instance?.Owner is GraphScript { Graph: { } graph, IsAttached: true } script && said.Message < graph.Messages.Length)
+            script.World.Module<GraphWorld>().Send(script, graph.Messages[said.Message], said.Args);
     }
 
     private void Reported(ulong module, Diagnostic said)
@@ -326,6 +344,14 @@ public sealed class Graph
     /// <summary>Its variables as its code lays them out, with what a new instance holds.</summary>
     public IReadOnlyList<GraphVariable> Variables { get; private set; } = [];
 
+    /// <summary>What code and scenes call in it by its name.</summary>
+    public IReadOnlyDictionary<string, GraphEntry> Functions => _functions ??= GraphImage.Entries(Image, Graphs.Host, Module);
+    private Dictionary<string, GraphEntry>? _functions;
+
+    /// <summary>The messages of its own that it says about its thing.</summary>
+    internal GraphMessage[] Messages => _messages ??= GraphImage.Messages(Image, Graphs.Host.Api.Types);
+    private GraphMessage[]? _messages;
+
     /// <summary>What its code was read from.</summary>
     internal byte[] Image = [];
 
@@ -351,7 +377,7 @@ public sealed class Graph
 
     internal void Found(byte[] image)
     {
-        (Pending, Image) = (null, image);
+        (Pending, Image, _functions, _messages) = (null, image, null, null);
         var host = Graphs.Host;
         Variables = GraphImage.Variables(image, host.Api.Types);
         foreach (var variable in Variables)
@@ -409,7 +435,7 @@ public sealed class GraphVariable(string name, string type, int offset, byte[] i
 
 /// <summary>What lets graphs run in a world: the graphs it reads, and the clock that counts their waits with its time. Both are there once the first
 /// graph of the world begins, and cost nothing before.</summary>
-public sealed class GraphWorld : WorldModule
+public sealed class GraphWorld : WorldModule, IPartByAsset
 {
     private readonly Func<Graphs> _begin;
     private GraphClock? _clock;
@@ -421,19 +447,44 @@ public sealed class GraphWorld : WorldModule
     /// <summary>Lets the graphs that <paramref name="begin"/> gives run in a world that has none yet.</summary>
     internal static void Join(GameWorld world, Func<Graphs> begin)
     {
-        if (!world.TryGetModule<GraphWorld>(out _)) world.AddModule(new GraphWorld(begin));
+        if (world.TryGetModule<GraphWorld>(out _)) return;
+        world.AddModule(new GraphWorld(begin)).FindAgain();
     }
 
-    public Graphs Graphs => field ??= _begin();
+    public Graphs Graphs => _graphs ??= Joined(_begin());
+    private Graphs? _graphs;
+
+    private Graphs Joined(Graphs graphs)
+    {
+        graphs.FilesChanged += FindAgain;
+        return graphs;
+    }
+
+    /// <summary>What a scene's connections name in a graph may be another now.</summary>
+    private void FindAgain()
+    {
+        if (World.TryGetModule<SceneConnections>(out var connections)) connections.FindFilesAgain();
+    }
+
+    PartMessage? IPartByAsset.FindMessage(AssetId file, string name, out string wrong) => new GraphParts(Graphs).FindMessage(file, name, out wrong);
+    PartMethod? IPartByAsset.FindMethod(AssetId file, string name, out string wrong) => new GraphParts(Graphs).FindMethod(file, name, out wrong);
 
     /// <summary>What the graphs of this world wait by.</summary>
     public GraphClock Clock => _clock ??= Begin();
+
+    /// <summary>The values of the messages on their way: this frame's, and the last one's, which a call that was put off still takes.</summary>
+    private readonly SayingRoom[] _rooms = [new(), new()];
+    private int _room;
+
+    /// <summary>Those whose variables were asked for before they started.</summary>
+    private readonly List<GraphScript> _early = [];
 
     protected override void Initialize() { }
 
     private GraphClock Begin()
     {
         World.AddSystem(new GraphWaits(this));
+        World.Messages.Handle((Entity _, in GraphSaying said) => said.Script.Raise(said.Name));
         var clock = Graphs.Runtime.CreateClock();
         clock.BeginFrame();
         _hasBegun = true;
@@ -446,17 +497,27 @@ public sealed class GraphWorld : WorldModule
         else if (World.TryGetModule<ScriptLists>(out var lists)) lists.EndLoops();
     }
 
+    /// <summary>Sends a graph's thing a message of the graph's own.</summary>
+    internal unsafe void Send(GraphScript script, GraphMessage message, void** values) =>
+        World.Messages.Send(script.Entity.Id, new GraphSaying(script, message, _rooms[_room].Copy(message, values)));
+
+    internal void MadeEarly(GraphScript script) => _early.Add(script);
+
     /// <summary>The next frame begins: what begins to wait in it is passed over by its waits, and comes back in the one after at the
     /// earliest, as a C# script's does.</summary>
     private void BeginFrame()
     {
         _clock!.BeginFrame();
+        _room = 1 - _room;
+        _rooms[_room].Clear();
+        _early.RemoveAll(static script => script.HasStarted || script.EndsUnstarted());
         // No call goes on, so no loop does either: what is left was cut off, with its thing or by a reload.
         if (Graphs.Runtime.Waiting == 0) World.Lists.EndLoops();
     }
 
     public override void Dispose()
     {
+        if (_graphs is not null) _graphs.FilesChanged -= FindAgain;
         _clock?.Dispose();
         base.Dispose();
     }

@@ -22,8 +22,8 @@ internal static class LevelTests
         foreach (var action in (string[])["left", "right", "jump"]) game.Application.Input.Actions.Add(new InputActionDefinition(action, []));
         var (jumpSound, coinSound) = (game.Sound("jump.wav", 0.2f), game.Sound("coin.wav", 0.2f));
         const string Level = "user://level.scene";
-        var playing = game.Graph("player.fxgraph", GameGraphs.Player(Level, Lowest));
-        var coins = game.Graph("coin.fxgraph", GameGraphs.Coin());
+        var playing = game.Graph("player.fxgraph", PlayedGraphs.Player(Level, Lowest));
+        var coins = game.Graph("coin.fxgraph", PlayedGraphs.Coin());
 
         world.Spawn(Transform2D.At(0, 10), new Collider2D { Extents = new(200, 10) }).Name = "Floor";
         var player = world.Spawn(Transform2D.At(0, -8), new RigidBody2D { LockRotation = true, GravityScale = 10 }, new Collider2D { Extents = new(8, 8) });
@@ -47,7 +47,7 @@ internal static class LevelTests
         check(MathF.Abs(X()) < 0.5f && MathF.Abs(Y() + 8) < 1, $"a player who is told nothing stands: {X()}, {Y()}; {Wrong()}");
         Action("right").Press();
         game.Seconds(0.25f);
-        check(MathF.Abs(X() - (float)GameGraphs.WalkingSpeed * 0.25f) < 6, $"right takes it to the right at its speed: {X()}; {Wrong()}");
+        check(MathF.Abs(X() - (float)PlayedGraphs.WalkingSpeed * 0.25f) < 6, $"right takes it to the right at its speed: {X()}; {Wrong()}");
 
         Action("right").Release();
         Action("jump").Press();

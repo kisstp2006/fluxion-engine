@@ -42,10 +42,13 @@ public readonly unsafe ref struct ScriptAnswerArgs(void** args, ReadOnlySpan<str
     public ref T At<T>(int index) where T : unmanaged => ref *(T*)_args[index];
 
     /// <summary>The text at <paramref name="index"/>.</summary>
-    public string Text(int index) => _texts.IsEmpty ? new ApiArgs(_args).Text(index) : _texts[index] ?? "";
+    public string Text(int index) => TextBefore(index) ?? new ApiArgs(_args).Text(index);
 
     /// <summary>The text at <paramref name="index"/>, for a method that takes a span.</summary>
-    public ReadOnlySpan<char> Chars(int index) => _texts.IsEmpty ? new ApiArgs(_args).Chars(index) : _texts[index];
+    public ReadOnlySpan<char> Chars(int index) => TextBefore(index) is { } text ? text : new ApiArgs(_args).Chars(index);
+
+    /// <summary>One that a scene gives; null for one that comes with the call.</summary>
+    private string? TextBefore(int index) => _texts.IsEmpty ? null : _texts[index];
 }
 
 /// <summary>Calls a method of <paramref name="script"/>, whose type is the one that has it.</summary>

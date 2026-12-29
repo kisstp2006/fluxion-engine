@@ -18,7 +18,7 @@ namespace Fluxion.Core.Generators;
 [Generator(LanguageNames.CSharp)]
 public sealed class AssetGenerator : IIncrementalGenerator
 {
-    private const string UidExtension = ".uid";
+    internal const string UidExtension = ".uid";
     private const string UidScheme = "uid://";
     private const string RootProperty = "build_property.FluxionProjectRoot";
     private const string NamespaceProperty = "build_property.RootNamespace";
@@ -67,7 +67,7 @@ public sealed class AssetGenerator : IIncrementalGenerator
     }
 
     /// <summary>A .uid file's UUID as its 32 hex digits, <c>uid://</c> and dashes taken out; null when it is not one.</summary>
-    private static string? Digits(string text)
+    internal static string? Digits(string text)
     {
         var body = text.Trim();
         if (body.StartsWith(UidScheme, StringComparison.Ordinal)) body = body.Substring(UidScheme.Length);

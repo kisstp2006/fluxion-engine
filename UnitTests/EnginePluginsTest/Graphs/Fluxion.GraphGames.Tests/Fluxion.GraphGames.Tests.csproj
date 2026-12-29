@@ -16,6 +16,10 @@
     <ProjectReference Include="../../../../Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
     <ProjectReference Include="../../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
     <ProjectReference Include="../../../../Code/Engine/Animation/Fluxion.Animation.csproj" />
+    <!-- A graph that code calls by the names made of its file. -->
+    <AdditionalFiles Include="garden gate.fxgraph;garden gate.fxgraph.uid" />
+    <None Include="garden gate.fxgraph;garden gate.fxgraph.uid" CopyToOutputDirectory="PreserveNewest" />
+    <CompilerVisibleProperty Include="RootNamespace" />
     <!-- What makes the graphs, as an editor saves them. -->
     <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Tools/Libs/GraphCompiler/Fluxion.Graph.Compiler.csproj" />
     <ProjectReference Include="../../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"

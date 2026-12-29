@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Assets;
 using Fluxion.Core.Scripting;
 
 namespace Fluxion.Core.Scenes;
 
-/// <summary>A message a connection hears, and the assembly's part of the API that describes it.</summary>
-internal sealed record ConnectionMessage(ApiEvent Event, ScriptApiPart Part);
+/// <summary>A message a connection hears, and what it holds; null for nothing.</summary>
+internal sealed record ConnectionMessage(ApiEvent Event, ApiType? Holds);
 
-/// <summary>A method a connection calls: a script's, or a component's, which takes the entity it is on first.</summary>
+/// <summary>A method a connection calls: a script's, one that a file has, or a component's, which takes the entity it is on first.</summary>
 internal sealed record ConnectionMethod(string Part, string Name, ApiParameter[] Parameters, ScriptApiPart? Described)
 {
     public ScriptType? Script { get; init; }
@@ -14,11 +15,13 @@ internal sealed record ConnectionMethod(string Part, string Name, ApiParameter[]
     /// <summary>The component the entity must have; null for a method of the entity itself.</summary>
     public ApiComponent? Component { get; init; }
     public ApiFunction? Function { get; init; }
+    public PartMethod? InFile { get; init; }
 }
 
 /// <summary>Finds messages, methods and types by the names a scene gives them, in the tables the generators wrote. What was
 /// found is kept: many entities say the same.</summary>
-internal sealed class ConnectionNames
+/// <param name="files">What finds those that are named by a file; null where nothing does.</param>
+internal sealed class ConnectionNames(Func<IPartByAsset?> files)
 {
     private const string EntityClass = "Entity";
 
@@ -36,21 +39,44 @@ internal sealed class ConnectionNames
     {
         wrong = "";
         if (_messages.TryGetValue(name, out var known)) return known;
-        ConnectionMessage? found = null;
+        if (IsInFile(name))
+        {
+            if (FileOf(name, out var file, out var inFile, out wrong) is { } parts && parts.FindMessage(file, inFile, out wrong) is { } said) return _messages[name] = new(said.Event, said.Holds);
+            return null;
+        }
+        (ApiEvent Event, ScriptApiPart Part)? found = null;
         foreach (var part in ScriptApiParts.All)
             foreach (var message in part.Events)
             {
                 if (message.Name != name && Array.IndexOf(message.Former, name) < 0) continue;
-                if (found is not null)
+                if (found is { } other)
                 {
-                    wrong = $"{found.Part.Assembly} and {part.Assembly} both have a message \"{name}\", and which is meant is not known: one needs another name";
+                    wrong = $"{other.Part.Assembly} and {part.Assembly} both have a message \"{name}\", and which is meant is not known: one needs another name";
                     return null;
                 }
-                found = new(message, part);
+                found = (message, part);
             }
-        if (found is null) wrong = $"no code here has a message \"{name}\"";
-        else _messages[name] = found;
-        return found;
+        if (found is { } only) return _messages[name] = new(only.Event, only.Event.Payload is { } payload ? FindType(payload, only.Part) : null);
+        wrong = $"no code here has a message \"{name}\"";
+        return null;
+    }
+
+    /// <summary>Whether a name is one of something in a file, as <c>uid://….Opened</c>.</summary>
+    public static bool IsInFile(string name) => name.StartsWith(AssetId.Scheme, StringComparison.Ordinal);
+
+    /// <summary>The file and what is meant in it, whose name stands behind the last dot, and who finds that; null, with what is wrong, where nobody can.</summary>
+    private IPartByAsset? FileOf(string name, out AssetId file, out string inFile, out string wrong)
+    {
+        var dot = name.LastIndexOf('.');
+        (file, inFile) = (default, name[(dot + 1)..]);
+        if (dot < 0 || !AssetId.TryParse(name.AsSpan(0, dot), out file))
+        {
+            wrong = $"\"{name}\" is no file's uid:// and a name in it, as \"{AssetId.Scheme}….Opened\"";
+            return null;
+        }
+        var parts = files();
+        wrong = parts is null ? "nothing here runs what is in files, as graphs: a plugin does" : "";
+        return parts;
     }
 
     public ConnectionMethod? FindMethod(string call, out string wrong)
@@ -59,6 +85,11 @@ internal sealed class ConnectionNames
         {
             wrong = "";
             return known;
+        }
+        if (IsInFile(call))
+        {
+            if (FileOf(call, out var file, out var name, out wrong)?.FindMethod(file, name, out wrong) is not { } inFile) return null;
+            return _methods[call] = new(inFile.File, name, inFile.Parameters, null) { InFile = inFile };
         }
         var dot = call.LastIndexOf('.');
         if (dot <= 0)
