@@ -85,7 +85,8 @@ internal sealed class PlayedGame(GameApplicationOptions options) : GameApplicati
     public void Down(Key key) => Say(key, KeyAction.Press);
     public void Up(Key key) => Say(key, KeyAction.Release);
 
-    private void Say(Key key, KeyAction action) => HandleEvent(new Event { Kind = EventKind.Key, Key = new KeyData { Key = key, Action = action } });
+    /// <summary>Heard within the next frame, as a real key is: what is heard before a frame begins has no edge for its scripts.</summary>
+    private void Say(Key key, KeyAction action) => Send(new Event { Kind = EventKind.Key, Key = new KeyData { Key = key, Action = action } });
 
     /// <summary>Runs frames until something holds, and says so when it does not within the time.</summary>
     public void Until(Func<bool> holds, string what, int mostFrames = 1200)
