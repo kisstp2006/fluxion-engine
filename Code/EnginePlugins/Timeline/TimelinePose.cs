@@ -63,7 +63,7 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
         _timeline.Fit();
         Time = Math.Clamp(time, 0, timeline.Length);
         _timeline.Lay(new TimelineMoment(Time, Speed: 0, Leapt: true));
-        if (world.TryGetModule<LaidScriptFields>(out var scripts)) scripts.Settle();
+        Timelines.Settle(world);
         Problems = _timeline.Problems().ToDictionary();
         Shown(stage);
     }

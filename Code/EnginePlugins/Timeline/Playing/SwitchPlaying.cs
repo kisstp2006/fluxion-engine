@@ -43,7 +43,7 @@ internal sealed class SwitchPlaying : TrackPlaying
         while (last + 1 < _keys.Length && _keys[last + 1].Time <= moment.Time) last++;
         if (!_isLaid) _switched.Take(_entity);
         (_isLaid, _on) = (true, _keys[last].On);
-        _switched.Switch(_entity, _on);
+        _switched.Ask(_entity, _on);
     }
 
     public override void Lift() { }

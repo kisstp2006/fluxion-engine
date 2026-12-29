@@ -11,7 +11,7 @@ internal sealed class SwitchedEntities : WorldModule
 {
     private struct Switched
     {
-        public bool WasOn;
+        public bool WasOn, IsAskedOn;
         public int Users;
     }
 
@@ -27,9 +27,18 @@ internal sealed class SwitchedEntities : WorldModule
         switched.Users++;
     }
 
-    public void Switch(EntityId entity, bool on)
+    /// <summary>Wants a taken entity on or off: the last to ask gets it (<see cref="Settle"/>). To switch one puts all under it somewhere else, which is not to be done for each that asks.</summary>
+    public void Ask(EntityId entity, bool on) => CollectionsMarshal.GetValueRefOrNullRef(_all, entity).IsAskedOn = on;
+
+    /// <summary>Switches each as it was asked for last.</summary>
+    public void Settle()
     {
-        if (World.Tree.IsEnabled(entity) != on) World.Tree.SetEnabled(entity, on);
+        foreach (var (entity, switched) in _all) Switch(entity, switched.IsAskedOn);
+    }
+
+    private void Switch(EntityId entity, bool on)
+    {
+        if (World.Entities.IsAlive(entity) && World.Tree.IsEnabled(entity) != on) World.Tree.SetEnabled(entity, on);
     }
 
     /// <summary>One less: the last leaves the entity as it was.</summary>
@@ -40,6 +49,6 @@ internal sealed class SwitchedEntities : WorldModule
         if (kept is { } on) switched.WasOn = on;
         if (--switched.Users > 0) return;
         _all.Remove(entity, out var last);
-        if (World.Entities.IsAlive(entity)) Switch(entity, last.WasOn);
+        Switch(entity, last.WasOn);
     }
 }

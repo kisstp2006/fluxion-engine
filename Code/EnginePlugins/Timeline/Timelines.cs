@@ -116,9 +116,16 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
             if (!Step(_all[at], running, delta, clockDelta)) _all.RemoveAt(at--);
         foreach (var run in _active)
             if (run.IsActive) Lay(run);
-        if (World.TryGetModule<LaidScriptFields>(out var scripts)) scripts.Settle();
+        Settle(World);
         _active.RemoveAll(static run => !run.IsActive);
         live?.Tell(this);
+    }
+
+    /// <summary>Gives what several timelines may ask for at once to the one that was laid last, once all were.</summary>
+    internal static void Settle(GameWorld world)
+    {
+        if (world.TryGetModule<SwitchedEntities>(out var switched)) switched.Settle();
+        if (world.TryGetModule<LaidScriptFields>(out var scripts)) scripts.Settle();
     }
 
     /// <summary>Takes in the players that are new.</summary>

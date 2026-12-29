@@ -67,6 +67,9 @@ internal static class SharedTests
         var second = Play(game, lamp, Switch(true));
         game.Frames(2);
         Check(lamp.Enabled, "of two the later has the last word");
+        var before = game.World.Entities.Structure;
+        game.Frames(10);
+        Check(game.World.Entities.Structure == before, "and it is not switched to and fro for the two");
         Stop(game, first);
         Check(lamp.Enabled, "also when the first is over");
         Stop(game, second);
