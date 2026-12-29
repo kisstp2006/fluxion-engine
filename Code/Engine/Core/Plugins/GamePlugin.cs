@@ -42,6 +42,10 @@ public abstract class GameService : IDisposable
     /// service puts in the modules its systems read.</summary>
     protected virtual void WorldMade(GameWorld world) { }
 
+    /// <summary>Asked of a game that a tool runs for this alone (<c>--describe</c>), and that plays nothing: writes into <paramref name="folder"/>, into files of
+    /// its own, what is to be known of the game as it is built.</summary>
+    protected virtual void Describe(string folder) { }
+
     /// <summary>Its code was reloaded: it was made again in the newer code with its fields kept, and <c>Start</c> does
     /// not run again.</summary>
     protected virtual void Reloaded() { }
@@ -49,6 +53,7 @@ public abstract class GameService : IDisposable
     internal void RunStart() => Start();
     internal void RunWorldMade(GameWorld world) => WorldMade(world);
     internal void RunUpdate() => Update();
+    internal void RunDescribe(string folder) => Describe(folder);
     internal void RunStop() => Stop();
     internal void RunReloaded() => Reloaded();
 

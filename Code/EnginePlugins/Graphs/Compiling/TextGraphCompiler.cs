@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Text.Json;
 using Fluxion.Graph.Compiler;
 
 namespace Fluxion.Plugins.Scripting;
@@ -17,7 +16,7 @@ public sealed class TextGraphCompiler : IGraphCompiler
         {
             file = GraphFile.Parse(text);
         }
-        catch (Exception unreadable) when (unreadable is JsonException or FormatException or InvalidOperationException or KeyNotFoundException)
+        catch (Exception unreadable) when (GraphText.IsUnreadable(unreadable))
         {
             return new CompiledGraph(null, [new GraphProblem("", 0, $"not a graph's file: {unreadable.Message}", IsError: true)]);
         }

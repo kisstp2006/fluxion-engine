@@ -9,9 +9,6 @@ namespace Fluxion.Plugins.Scripting;
 /// <summary>What the engine reads of a compiled graph, which the VM has loaded and so found whole.</summary>
 internal static unsafe class GraphImage
 {
-    /// <summary>Whether a graph's file holds what the VM loads rather than the graph's text: the first four bytes say.</summary>
-    public static bool Is(ReadOnlySpan<byte> file) => MemoryMarshal.TryRead<uint>(file, out var first) && first == ImageFormat.Magic;
-
     /// <summary>The graph's variables; those the compiler made for its nodes are nobody's to see.</summary>
     public static GraphVariable[] Variables(byte[] image, Registry types)
     {

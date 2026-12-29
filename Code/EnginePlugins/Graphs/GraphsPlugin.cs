@@ -45,6 +45,9 @@ public sealed class GraphsService : GameService
 
     protected override void Update() => Host.Graphs.Watch?.Tell();
 
+    /// <summary>What graphs of this game can call, by which an export compiles them.</summary>
+    protected override void Describe(string folder) => File.WriteAllText(Path.Combine(folder, GraphText.ApiFile), Host.Graphs.Api);
+
     protected override void Dispose(bool disposing)
     {
         Host.Graphs.Watch?.Dispose();

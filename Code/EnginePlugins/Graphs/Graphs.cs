@@ -197,10 +197,9 @@ public sealed partial class Graphs : IDisposable
 
     private CompiledGraph Compile(byte[] file, string api)
     {
-        if (GraphImage.Is(file)) return new CompiledGraph(file, []);
+        if (GraphText.IsCompiled(file)) return new CompiledGraph(file, []);
         if (Compiler is null) return new CompiledGraph(null, [new GraphProblem("", 0, NoCompiler, IsError: true)]);
-        ReadOnlySpan<byte> text = file;
-        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), api, watched: Watch is not null);
+        return Compiler.Compile(GraphText.Of(file), api, watched: Watch is not null);
     }
 
     /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
@@ -297,7 +296,7 @@ public sealed class Graph
 
     /// <summary>The line of its file on which a node stands, from 1; nought where its file is no text, or has no such node.</summary>
     internal int LineOf(string function, uint node) => _lines.TryGetValue((function, node), out var known) ? known
-        : _lines[(function, node)] = GraphImage.Is(File) ? 0 : GraphText.LineOf(File, function, node);
+        : _lines[(function, node)] = GraphText.IsCompiled(File) ? 0 : GraphText.LineOf(File, function, node);
 
     /// <summary>The asset it is, or none for a graph given as text.</summary>
     public AssetId Asset { get; }
