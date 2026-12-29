@@ -25,7 +25,7 @@ public delegate bool PlatformEventHandler(in Event happened);
 /// <summary>A game in a window: the platform and its window, the input fed from its events, and the
 /// <see cref="GameState"/> whose world runs each frame. <see cref="Run"/> runs frames until the window is closed or
 /// <see cref="RequestQuit"/> is called; <see cref="RunFrame"/> runs one, for a host with its own loop.</summary>
-public class GameApplication : IDisposable
+public partial class GameApplication : IDisposable
 {
     private bool _disposed;
 
@@ -791,7 +791,7 @@ public class GameApplication : IDisposable
         if (Window is not null && RunsFreely && (minimized && !RunsMinimized || PictureRests)) WaitForEvents(LongestWaitMilliseconds);
         else Context.Pump();
         FitPointer();
-        while (Context.Poll(out var happened))
+        while (_cameMidFrame.TryDequeue(out var happened) || Context.Poll(out happened))
         {
             PlaceOnFlatLayers(ref happened);
             HandleEvent(happened);

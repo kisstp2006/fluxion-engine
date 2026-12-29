@@ -135,6 +135,74 @@ internal static class StateTests
         Check(alone.Joined.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() == false, "one that never came did not join");
     }
 
+    /// <summary>A script has the game stand in the middle of its frame, as a debugger of a graph does.</summary>
+    public static void HeldMidFrame()
+    {
+        using var game = new Watched();
+        var (goesOn, others, held) = (false, 0, new List<bool>());
+        Core.Diagnostics.Live.On("my-studio.go", _ => goesOn = true, alsoMidFrame: true);
+        Core.Diagnostics.Live.On("my-studio.other", _ => others++);
+        game.Application.HeldChanged += () => held.Add(game.Application.IsHeld);
+        var door = game.World.Named("Door");
+        door.AddScript<Door>();
+        var stopping = game.World.Named("Clock").AddScript(new Stopping(game.Application, () => goesOn));
+        game.Rest(0.1);
+        // The frames run here, so the editor's part is another thread's.
+        void Meanwhile(Action act)
+        {
+            var (editor, frame) = (Task.Run(act), game.World.Time.Frame);
+            stopping.IsToStop = true;
+            game.Until(() => editor.IsCompleted, "the frame ends that it stood in");
+            editor.GetAwaiter().GetResult();
+        }
+        static void Await(Func<bool> isSo, string what) => Check(SpinWait.SpinUntil(isSo, 10_000), what);
+
+        Meanwhile(() =>
+        {
+            Await(() => game.Live.State.IsHeld, "a game that stands in a frame says that it is held");
+            game.Live.Open(LiveGame.Top, 0, 10);
+            Await(() => game.Rows.Last?.Rows.Count == 2, "its things are listed");
+            game.Live.Pick([door.Id.Value]);
+            Await(() => game.Things.Last?.Id == door.Id.Value, "and looked into");
+            game.Live.Send("my-studio.other");
+            var change = game.Live.SetAsync(door.Id.Value, "scripts/0/Keys", "5");
+            Check(!change.Wait(300) && others == 0 && stopping.HasGoneOn == 0, "what changes it waits for the next frame");
+            game.Live.Send("my-studio.go");
+            Check(change.Wait(10_000) && change.Result is { Wrong: null, Now: "5" }, "in which it is done");
+        });
+        game.Until(() => others == 1 && !game.Live.State.IsHeld, "with all else, in the order it came");
+        Check(stopping.HasGoneOn == 1 && held is [true, false], "what plays without the frames stood still as well");
+        Check(stopping.Longest < 0.2, $"the time it stood is no frame's: {stopping.Longest}");
+
+        goesOn = false;
+        Meanwhile(() =>
+        {
+            Await(() => game.Live.State.IsHeld, "it stands again");
+            game.Application.Wake();
+            game.Live.Dispose();
+        });
+        game.Until(() => stopping.HasGoneOn == 2, "an editor that is gone holds it no longer");
+        Core.Diagnostics.Live.Off("my-studio.go");
+        Core.Diagnostics.Live.Off("my-studio.other");
+    }
+
+    /// <summary>Has the game stand still in the middle of its update, once each time it is to.</summary>
+    private sealed class Stopping(GameApplication application, Func<bool> goesOn) : Script
+    {
+        public volatile bool IsToStop;
+        public int HasGoneOn;
+        public float Longest;
+
+        protected override void OnUpdate(float delta)
+        {
+            Longest = Math.Max(Longest, delta);
+            if (!IsToStop) return;
+            IsToStop = false;
+            application.StandStill(() => goesOn() || !Core.Diagnostics.Live.IsWatched);
+            HasGoneOn++;
+        }
+    }
+
     public static void PluginsWords()
     {
         using var game = new Watched();

@@ -34,6 +34,7 @@ internal static class EditorLink
         Environment.SetEnvironmentVariable(LiveWire.Variable, null);
         _card = ulong.TryParse(Environment.GetEnvironmentVariable(LiveWire.CardVariable), CultureInfo.InvariantCulture, out var card) ? card : null;
         Environment.SetEnvironmentVariable(LiveWire.CardVariable, null);
+        Core.Diagnostics.Live.IsExpected = _live is not null;
         GameApplication.Opened += LookInto;
         GameApplicationOptions.Starting += Join;
     }
@@ -73,6 +74,7 @@ internal static class EditorLink
             options.OverlayRoot = welcome.Overlay ?? options.OverlayRoot;
             if (StartPlace.TryParse(welcome.At, out var place)) options.StartPlace = place;
             (options.Supervisor, pipe, _live) = (pipe, null, welcome.Live);
+            Core.Diagnostics.Live.IsExpected = _live is not null;
             Log.Info("The game joined the editor that has this project open.");
         }
         catch (UnauthorizedAccessException)
