@@ -25,7 +25,6 @@ public sealed record ProjectModule(string Id, string Name, string Summary, strin
 /// <c>template.xml</c> and a module by the <c>FluxionModule</c> properties of its <c>.csproj</c>.</summary>
 public sealed class ProjectCatalog
 {
-    private const string EngineProps = "Fluxion.props", LocalProps = "Fluxion.local.props", Libraries = "FluxionDeps";
     internal const string DescriptionFile = "template.xml", PreviewFile = "template.png";
     /// <summary>What a project's README says first: what there is to see in it, and what to change. It need not be there.</summary>
     internal const string GuideFile = "guide.md";
@@ -42,19 +41,12 @@ public sealed class ProjectCatalog
     public IReadOnlyList<ProjectStarter> Starters { get; }
     public IReadOnlyList<ProjectModule> Modules { get; }
 
-    public static bool IsEngine(string folder) => File.Exists(Path.Combine(folder, EngineProps));
+    public static bool IsEngine(string folder) => EngineFolders.IsEngine(folder);
 
     /// <summary>Where the libraries of an engine are, as its build finds them: where the computer says, else where the engine's tool noted it
     /// as it was built, else beside the engine.</summary>
     /// <returns>The folder, whole, with a slash at its end.</returns>
-    public static string LibrariesOf(string engineFolder)
-    {
-        var noted = Path.Combine(engineFolder, LocalProps);
-        var folder = Environment.GetEnvironmentVariable(Libraries) is { Length: > 0 } said ? said
-            : File.Exists(noted) && Load(noted).Descendants(Libraries).FirstOrDefault()?.Value is { } given && Directory.Exists(given) ? given
-            : Path.Combine(engineFolder, "..");
-        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
-    }
+    public static string LibrariesOf(string engineFolder) => EngineFolders.LibrariesOf(engineFolder);
 
     public static string FindEngine()
     {
@@ -68,14 +60,14 @@ public sealed class ProjectCatalog
 
     /// <summary>What the engine that a project is built with offers.</summary>
     /// <param name="folder">The project's.</param>
-    public static ProjectCatalog Of(string folder) => new(IdeFiles.EngineOf(Path.GetFullPath(folder)));
+    public static ProjectCatalog Of(string folder) => new(EngineFolders.EngineOf(Path.GetFullPath(folder)));
 
     public ProjectCatalog(string engineFolder)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(engineFolder);
         EngineFolder = Path.GetFullPath(engineFolder);
         if (!IsEngine(EngineFolder))
-            throw new DirectoryNotFoundException($"Choose the engine folder containing {EngineProps} or set FLUXION_ENGINE. Checked {EngineFolder}");
+            throw new DirectoryNotFoundException($"Choose the engine folder containing {EngineFolders.EngineProps} or set FLUXION_ENGINE. Checked {EngineFolder}");
         Templates = Path.Combine(EngineFolder, "Code", "Tools", "ProjectTool", "Templates");
         if (!Directory.Exists(Templates)) throw new DirectoryNotFoundException($"This engine has no templates: {Templates}");
         Starters = Directory.EnumerateDirectories(Templates).Select(folder => Path.Combine(folder, DescriptionFile)).Where(File.Exists)
@@ -90,7 +82,7 @@ public sealed class ProjectCatalog
 
     private static (int Order, ProjectStarter Starter) ReadStarter(string path)
     {
-        var entry = Load(path);
+        var entry = EngineFolders.Load(path);
         string Field(string field) => (string?)entry.Attribute(field) is { Length: > 0 } value
             ? value : throw new InvalidDataException($"{path}: missing {field}.");
         var folder = Path.GetDirectoryName(path)!;
@@ -111,7 +103,7 @@ public sealed class ProjectCatalog
 
     private ProjectModule? ReadModule(string path)
     {
-        var properties = Load(path).Elements("PropertyGroup").Elements().Where(property => property.Name.LocalName.StartsWith("FluxionModule", StringComparison.Ordinal))
+        var properties = EngineFolders.Load(path).Elements("PropertyGroup").Elements().Where(property => property.Name.LocalName.StartsWith("FluxionModule", StringComparison.Ordinal))
             .ToDictionary(property => property.Name.LocalName, property => property.Value.Trim());
         if (!properties.TryGetValue("FluxionModule", out var id)) return null;
         string Field(string field) => properties.GetValueOrDefault("FluxionModule" + field) is { Length: > 0 } value
@@ -126,12 +118,6 @@ public sealed class ProjectCatalog
 
     private static string[] Names(string? list) =>
         (list ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-    private static XElement Load(string path)
-    {
-        try { return XElement.Load(path); }
-        catch (System.Xml.XmlException error) { throw new InvalidDataException($"{path}: {error.Message}", error); }
-    }
 
     /// <summary>The projects below a folder, without looking inside one's own folder, where the build's output is.</summary>
     private static IEnumerable<string> EngineProjects(string folder)
@@ -160,7 +146,7 @@ public sealed class ProjectCatalog
             if (!projects.Add(path)) return;
             foreach (var child in References(path)) Include(child);
         }
-        foreach (var path in References(Path.Combine(EngineFolder, EngineProps))) Include(path);
+        foreach (var path in References(Path.Combine(EngineFolder, EngineFolders.EngineProps))) Include(path);
         foreach (var module in modules) Include(Path.GetFullPath(module.Project, EngineFolder));
         foreach (var project in listed ?? [])
             if (project.StartsWith(EngineFolder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(project)) Include(project);
@@ -174,13 +160,13 @@ public sealed class ProjectCatalog
     {
         if (_references.TryGetValue(path, out var cached)) return cached;
         if (!File.Exists(path)) throw new FileNotFoundException($"Missing engine project: {path}");
-        var project = Load(path);
+        var project = EngineFolders.Load(path);
         var directory = Path.GetDirectoryName(path)!;
         var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["MSBuildThisFileDirectory"] = directory + Path.DirectorySeparatorChar,
             ["FluxionEngine"] = Path.TrimEndingDirectorySeparator(EngineFolder) + Path.DirectorySeparatorChar,
-            [Libraries] = _libraries ??= LibrariesOf(EngineFolder),
+            [EngineFolders.Libraries] = _libraries ??= LibrariesOf(EngineFolder),
         };
         foreach (var property in project.Elements("PropertyGroup").Elements())
             properties.TryAdd(property.Name.LocalName, Environment.GetEnvironmentVariable(property.Name.LocalName) ?? property.Value);

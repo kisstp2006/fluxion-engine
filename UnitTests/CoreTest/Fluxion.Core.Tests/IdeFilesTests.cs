@@ -54,7 +54,7 @@ internal static partial class Program
         Check(IdeFiles.Add(folder)[^1].Contains("your own") && File.ReadAllText(At(Profiles)) == "{ \"profiles\": {} }", "an own launchSettings.json");
         Check(Throws<FileNotFoundException>(() => IdeFiles.Add(NewFolder("no-game"))), "a folder of no game");
         File.WriteAllText(At("Directory.Build.props"), "<Project><PropertyGroup><FluxionEngine>$(MSBuildThisFileDirectory)gone</FluxionEngine></PropertyGroup></Project>");
-        Check(Throws<DirectoryNotFoundException>(() => IdeFiles.EngineOf(folder)) || Environment.GetEnvironmentVariable("FLUXION_ENGINE") is not null, "an engine that is not there is not guessed");
+        Check(Throws<DirectoryNotFoundException>(() => EngineFolders.EngineOf(folder)) || Environment.GetEnvironmentVariable("FLUXION_ENGINE") is not null, "an engine that is not there is not guessed");
         FindsLibraries();
     }
 

@@ -1,34 +1,88 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Project;
 
 namespace Fluxion.Plugins.Scripting;
 
-/// <summary>MSBuild runs that write into folders which every game shares, those of the engine's projects: one at a time, whichever program of this person starts it, and
-/// past what an earlier one left half written.</summary>
+/// <summary>MSBuild runs that write into folders which games share, those of their engine and of its libraries: one at a time for each such folder, whichever program of
+/// this person starts it, and past what an earlier one left half written. Games of engines that have nothing in common are built at the same time.</summary>
 internal static class SharedBuild
 {
-    /// <summary>The mutex held while MSBuild runs: two at once, as of two editors opened together, would give each other files written by half.</summary>
-    public const string TurnName = "Fluxion.ProjectBuild";
+    private const string TurnName = "Fluxion.ProjectBuild.", LibraryFolders = "fluxion-*";
+
+    /// <summary>The mutexes that are held while a project is built, always taken in this order: two builds at once, as of two editors opened together, would give each other
+    /// files written by half. There is one for the engine that the project is built with, and one for each folder with libraries of it.</summary>
+    public static IReadOnlyList<string> TurnsOf(string project)
+    {
+        var game = Path.GetDirectoryName(Path.GetFullPath(project))!;
+        for (var above = new DirectoryInfo(game); above is not null; above = above.Parent)
+            if (File.Exists(Path.Combine(above.FullName, EngineFolders.BuildProps)))
+            {
+                game = above.FullName;
+                break;
+            }
+        string[] folders;
+        try
+        {
+            var engine = EngineFolders.EngineOf(game);
+            var libraries = Directory.EnumerateDirectories(EngineFolders.LibrariesOf(engine), LibraryFolders).Where(folder => !EngineFolders.IsEngine(folder));
+            folders = [Real(engine), .. libraries.Select(library => Path.GetDirectoryName(Real(library))!)];
+        }
+        // It has no engine, and its build will say so.
+        catch (Exception unknown) when (unknown is IOException or UnauthorizedAccessException or InvalidDataException) { folders = [Real(game)]; }
+        return [.. folders.Distinct(StringComparer.OrdinalIgnoreCase).Select(NameOf).Order(StringComparer.Ordinal)];
+    }
+
+    private static string NameOf(string folder) => TurnName + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())));
+
+    /// <summary>A folder by the one path that leads there through no link.</summary>
+    private static string Real(string folder)
+    {
+        var at = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
+        if (at.LinkTarget is not null) at = at.ResolveLinkTarget(returnFinalTarget: true) as DirectoryInfo ?? at;
+        return at.Parent is { } parent ? Path.Combine(Real(parent.FullName), at.Name) : at.FullName;
+    }
 
     /// <summary>The file in a project's folder for intermediate files by which a restore says all projects that are built with it.</summary>
-    public static string ProjectsOf(string project, string? intermediate = null) =>
+    private static string ProjectsOf(string project, string? intermediate) =>
         Path.Combine(intermediate ?? Path.Combine(Path.GetDirectoryName(project)!, "obj"), Path.GetFileName(project) + ".nuget.dgspec.json");
 
     /// <summary>Runs a build once it is its turn, on this thread.</summary>
-    /// <param name="projects">Where <see cref="ProjectsOf"/> has them. Before a project's first build they are not known.</param>
-    public static T Run<T>(string projects, Func<T> build, CancellationToken cancel)
+    /// <param name="intermediate">The project's folder for intermediate files, where it is not the usual one.</param>
+    public static T Run<T>(string project, string? intermediate, Func<T> build, CancellationToken cancel)
     {
-        using var turn = new Mutex(false, TurnName);
-        WaitFor(turn, cancel);
+        var held = new Stack<Mutex>();
         try
         {
+            foreach (var name in TurnsOf(project))
+            {
+                var turn = new Mutex(false, name);
+                try { WaitFor(turn, cancel); }
+                catch (OperationCanceledException)
+                {
+                    turn.Dispose();
+                    throw;
+                }
+                held.Push(turn);
+            }
+            // Before a project's first build they are not known.
+            var projects = ProjectsOf(project, intermediate);
             var areKnown = File.Exists(projects);
             if (areKnown) TakeOutWhatWasCut(projects);
             var built = build();
             return areKnown || TakeOutWhatWasCut(projects) == 0 ? built : build();
         }
-        finally { turn.ReleaseMutex(); }
+        finally
+        {
+            while (held.TryPop(out var turn))
+            {
+                turn.ReleaseMutex();
+                turn.Dispose();
+            }
+        }
     }
 
     private static void WaitFor(Mutex turn, CancellationToken cancel)
