@@ -171,7 +171,7 @@ public sealed class GraphGenerator : IIncrementalGenerator
         : Types.TryGetValue(type, out var known) ? known
         : ApiGenerator.ItemOfList(type) is { } item ? $"global::Fluxion.Core.Scripting.ScriptList<{item}>" : AnyValue;
 
-    /// <summary>What a parameter is where it is left out, as C# writes it; null where C# has no such constant or the graph gives none.</summary>
+    /// <summary>What a parameter is where it is left out, as C# writes it; null where the graph gives none, or none that the type has room for.</summary>
     private static string? DefaultOf(Dictionary<string, object?> parameter)
     {
         if (!parameter.TryGetValue("default", out var value) || value is null) return null;
@@ -179,12 +179,22 @@ public sealed class GraphGenerator : IIncrementalGenerator
         {
             ("bool", bool truth) => truth ? "true" : "false",
             ("string", string text) => Literal(text),
-            ("float", double number) => ((float)number).ToString("R", CultureInfo.InvariantCulture) + "f",
-            ("double", double number) => number.ToString("R", CultureInfo.InvariantCulture) + "d",
-            ("byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong", double number) when Math.Floor(number) == number => ((decimal)number).ToString(CultureInfo.InvariantCulture),
+            ("float", double number) when Math.Abs(number) <= float.MaxValue => ((float)number).ToString("R", CultureInfo.InvariantCulture) + "f",
+            ("double", double number) when Math.Abs(number) <= double.MaxValue => number.ToString("R", CultureInfo.InvariantCulture) + "d",
+            (var type, double number) when WholeNumbers.TryGetValue(type, out var range) && Math.Abs(number) < ReadExactly && (long)number is var whole && whole == number && whole >= range.Least && whole <= range.Most
+                => whole.ToString(CultureInfo.InvariantCulture),
             _ => null,
         };
     }
+
+    /// <summary>From here on a number read as a double may be the next one to what the file has.</summary>
+    private const double ReadExactly = 1L << 53;
+
+    private static readonly Dictionary<string, (long Least, long Most)> WholeNumbers = new(StringComparer.Ordinal)
+    {
+        ["sbyte"] = (sbyte.MinValue, sbyte.MaxValue), ["short"] = (short.MinValue, short.MaxValue), ["int"] = (int.MinValue, int.MaxValue), ["long"] = (long.MinValue, long.MaxValue),
+        ["byte"] = (0, byte.MaxValue), ["ushort"] = (0, ushort.MaxValue), ["uint"] = (0, uint.MaxValue), ["ulong"] = (0, long.MaxValue),
+    };
 
     /// <summary>A name as C# writes a parameter: <c>open speed</c> is openSpeed.</summary>
     private static string ParameterName(string name)
