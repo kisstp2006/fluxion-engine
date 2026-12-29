@@ -63,6 +63,18 @@ internal static class PlayedGraphTests
         check(things[0].GetProperty("name").GetString() == "Café door", "the thing of the scene is told: " + things);
         await Came("ran", ran => ran.GetProperty("function").GetString() == "OnUpdate", "what runs");
 
+        // Its values are changed and put back from outside, as the fields of a class are.
+        var id = things[0].GetProperty("id").GetUInt64();
+        async Task Becomes(string path, string? value, string was, string now)
+        {
+            var answer = await play.Live.SetAsync(id, path, value).WaitAsync(Patience);
+            check(answer is { Wrong: null } && answer.Was == was && answer.Now == now, $"{path}: {answer}");
+        }
+        await Becomes("scripts/0/how wide", "3.25", "1.5", "3.25");
+        await Becomes("scripts/0/how wide", null, "3.25", "1.5");
+        await Becomes("scripts/Fluxion.Plugins.Scripting.GraphScript/On~1off", "false", "true", "false");
+        check(await play.Live.SetAsync(id, "scripts/0/how deep", "1").WaitAsync(Patience) is { Wrong: not null }, "one that it does not have is no value of it");
+
         string Stops(params uint[] nodes) => "[" + string.Join(", ", nodes.Select(node => $$"""{ "graph": "{{graph}}", "function": "OnUpdate", "node": {{node}} }""")) + "]";
         Tell("stops", Stops(10));
         var held = await Came("held", _ => true, "that it stands still");

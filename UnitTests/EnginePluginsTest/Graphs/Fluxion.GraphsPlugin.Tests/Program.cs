@@ -121,6 +121,7 @@ unsafe void GraphsRun()
     *Handle(pointing, "target") = aimed.Id.Value;
     *Handle(pointing, "action") = world.Input.Actions.Find("ui_cancel")!.Handle;
     var pointed = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = holder.Id }));
+    Check(System.Text.Json.Nodes.JsonNode.Parse(SceneParts.StandardOf(pointing))!.AsObject().TryGetPropertyValue("target", out var nobody) && nobody is null, "a thing that nobody gave is nothing");
     Check(pointer.HasCode && pointed.Contains($"\"target\": \"{aimed.Uuid}\"") && !pointed.Contains("\"action\""),
           "a scene keeps a graph's entity handle by the entity's UUID, and no other object's: " + pointed);
     using (var again = new GameWorld(new FrameTime(FrameSeconds)))
@@ -166,6 +167,14 @@ unsafe void GraphsRun()
         Check(Said(readNamer, "title") == "fancy" && Said(readNamer, "code") == looksLikeUuid && Said(readNamer, "called") == "Lamp",
               $"and gives it back as text: {Said(readNamer, "title")} {Said(readNamer, "code")}");
     }
+    // One that runs takes a value at once, as a person changes it in the running game; and what it began with is known, also of what stands as it did.
+    SceneParts.Give(naming, """{ "title": "fancy" }""", world);
+    Check(Said(naming, "title") == "fancy" && Said(naming, "called") == "Lamp", $"a value given to one that runs is there at once: {Said(naming, "title")}");
+    var standard = System.Text.Json.Nodes.JsonNode.Parse(SceneParts.StandardOf(naming))!;
+    var whole = System.Text.Json.Nodes.JsonNode.Parse(SceneParts.AllOf(naming, world))!;
+    Check(standard["title"]?.ToString() == "plain" && whole["title"]?.ToString() == "fancy" && whole["code"]?.ToString() == looksLikeUuid, $"what it has, and what a new one has: {whole.ToJsonString()} {standard.ToJsonString()}");
+    SceneParts.Give(naming, standard.ToJsonString(), world);
+    Check(Said(naming, "title") == "plain" && Said(naming, "code") == standard["code"]?.ToString(), $"which can be given back: {Said(naming, "title")} {Said(naming, "code")}");
     lampNamed.Despawn();
 
     var presser = scripting.Graphs.Load("res://presser.fxgraph", GraphGame.Presser(api.Handle));
