@@ -41,6 +41,7 @@ internal static class ListTests
         Named(game, check);
         InAGraph(game, check);
         Found(game, check);
+        CutOff(game, check);
     }
 
     /// <summary>What a world does with its lists, whoever holds them.</summary>
@@ -222,5 +223,73 @@ internal static class ListTests
         Garbage(100);
         var (without, with) = (Garbage(0), Garbage(100));
         check(with <= without, $"400 lists asked for in a frame, for which there was room, make no garbage: {with} bytes, {without} without them");
+    }
+
+    /// <summary>Loops that end in the middle, while another graph waits all the time.</summary>
+    private static void CutOff(Game game, Action<bool, string> check)
+    {
+        var world = game.World;
+        var sleeping = new GraphFile { Name = "sleeper" };
+        Hook(sleeping, "OnStart").Do("flow.wait", "", Is("seconds", 1e6));
+        var sleeper = game.Graph("sleeper.fxgraph", sleeping.Write());
+        world.Spawn(Transform2D.At(0, 0)).AddGraph(sleeper);
+
+        // Goes over six numbers, one in a frame, and divides by the one it is told to.
+        GraphFile Walk()
+        {
+            var file = new GraphFile { Name = "walker" };
+            file.Variables.Add(new Variable { Name = "numbers", Type = "WholeList" });
+            file.Variables.Add(new Variable { Name = "by", Type = "int", Default = 1 });
+            file.Variables.Add(new Variable { Name = "sum", Type = "int" });
+            var steps = Hook(file, "OnStart");
+            Node The(string name) => steps.Value("var.get", name);
+            foreach (var number in (int[])[1, 2, 3, 4, 5, 6]) steps.DoCall("WholeList.add", Of("list", The("numbers")), Is("item", number));
+            var each = steps.Do("flow.for_each", "", Of("list", The("numbers")));
+            steps.After("body");
+            steps.Do("flow.next_frame", "");
+            steps.Do("var.set", "sum", Of("value", steps.Value("math.add", "", Of("a", The("sum")), Of("b", steps.Value("math.div", "", Of("a", each, "item"), Of("b", The("by")))))));
+            return file;
+        }
+        var file = Walk();
+        var graph = game.Graph("walker.fxgraph", file.Write());
+        GraphScript Walker() => world.Spawn(Transform2D.At(0, 0)).AddGraph(graph);
+        int Lists() => world.Lists.Count;
+        game.Frames(1);
+
+        var before = Lists();
+        var whole = Walker();
+        game.Frames(1);
+        check(Lists() == before + 2, $"a loop that waits has the list it goes over beside the graph's own: {before}, {Lists()}; {game.Said(graph)}");
+        var gone = Walker();
+        game.Frames(1);
+        gone.Entity.Despawn();
+        game.Frames(2);
+        check(Lists() == before + 2, $"with a thing goes what its loop went over, though others wait: {before} and then {Lists()}");
+        game.Frames(4);
+        check(whole.The<int>("sum") == 21 && Lists() == before + 1, $"and a loop that goes on meanwhile goes to its end: {whole.The<int>("sum")}, {Lists() - before} lists");
+
+        var wrong = Walker();
+        game.Frames(1);
+        wrong.The<int>("by") = 0;
+        game.Frames(2);
+        check(wrong.The<int>("sum") == 0 && Lists() == before + 2, $"with a run that ends with an error too: {Lists() - before} lists, {game.Said(graph)}");
+
+        var again = Walker();
+        game.Frames(1);
+        check(Lists() == before + 4, $"one more goes over its own: {Lists() - before}");
+        file.Variables.Add(new Variable { Name = "more", Type = "int" });
+        game.Graphs.Graphs.Reload(graph, file.Write());
+        game.Frames(1);
+        check(Lists() == before + 3, $"and with the calls that end as a graph is read again: {Lists() - before}");
+        foreach (var one in (GraphScript[])[whole, wrong, again]) one.Entity.Despawn();
+        game.Frames(2);
+        check(Lists() == before, $"nothing of them is left: {Lists() - before}");
+
+        for (var count = 0; count < 600; count++) world.Spawn(Transform2D.At(0, 0)).AddGraph(sleeper);
+        var last = Walker();
+        game.Frames(1);
+        last.Entity.Despawn();
+        game.Frames(6);
+        check(Lists() == before, $"nor where very many wait, a few frames later: {Lists() - before}");
     }
 }

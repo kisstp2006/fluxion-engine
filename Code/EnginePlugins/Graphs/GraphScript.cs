@@ -125,6 +125,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     {
         if (HasVariables && Entity.IsAlive && !World.IsDisposed) KeepValues();
         LetGoOfLists();
+        if (_instance is not null) _graph!.Graphs.CutOff++;
         _instance?.Dispose();
         _instance = null;
         _pointer = null;

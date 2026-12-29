@@ -73,6 +73,9 @@ internal abstract class HeldList(uint place, Type item)
 
     public uint Generation = 1;
 
+    /// <summary>Its place among what loops go over; less than nought where none does.</summary>
+    public int Loop = -1;
+
     public Type Item => item;
 
     // Places count from one, so that no list has the handle nought.
@@ -103,6 +106,10 @@ public sealed class ScriptLists : WorldModule
     private readonly Dictionary<Type, Stack<HeldList>> _free = [];
     private readonly List<HeldList> _passing = [], _looped = [];
 
+    /// <summary>What is asked of whoever runs the loops, kept for the next time.</summary>
+    private readonly List<ulong> _asked = [];
+    private readonly List<bool> _answers = [];
+
     protected override void Initialize() { }
 
     /// <summary>How many there are now.</summary>
@@ -131,6 +138,7 @@ public sealed class ScriptLists : WorldModule
         if (over.Count == 0) return default;
         var held = Take<T>();
         held.Items.AddRange(over.Items);
+        held.Loop = _looped.Count;
         _looped.Add(held);
         return new(held);
     }
@@ -140,14 +148,42 @@ public sealed class ScriptLists : WorldModule
     {
         if (looped.Count == 0) return;
         var held = looped.Held;
-        if (_looped.Remove(held)) LetGo(held);
+        if (held.Loop < 0) return;
+        var last = _looped[^1];
+        (_looped[held.Loop], last.Loop) = (last, held.Loop);
+        _looped.RemoveAt(_looped.Count - 1);
+        LetGo(held);
     }
+
+    /// <summary>How many loops there are that are not over, with those that were cut off since <see cref="EndLoops()"/>.</summary>
+    public int Loops => _looped.Count;
 
     /// <summary>Lets go of what loops went over that were cut off, as those of a thing that is gone: for whoever knows that no loop goes on.</summary>
     public void EndLoops()
     {
         foreach (var held in _looped) LetGo(held);
         _looped.Clear();
+    }
+
+    /// <summary>Says of lists, by their handles in rising order, which a loop still goes over.</summary>
+    public delegate void FindLooped(ReadOnlySpan<ulong> lists, Span<bool> looped);
+
+    /// <summary>The same where some loops may go on: <paramref name="find"/> says over which lists.</summary>
+    public void EndLoops(FindLooped find)
+    {
+        _looped.Sort(static (one, other) => one.Handle.CompareTo(other.Handle));
+        _asked.Clear();
+        foreach (var held in _looped) _asked.Add(held.Handle);
+        CollectionsMarshal.SetCount(_answers, _asked.Count);
+        find(CollectionsMarshal.AsSpan(_asked), CollectionsMarshal.AsSpan(_answers));
+        var left = 0;
+        for (var at = 0; at < _asked.Count; at++)
+        {
+            var held = _looped[at];
+            if (_answers[at]) (_looped[left], held.Loop) = (held, left++);
+            else LetGo(held);
+        }
+        _looped.RemoveRange(left, _looped.Count - left);
     }
 
     protected internal override void OnFrameEnd()
@@ -189,6 +225,7 @@ public sealed class ScriptLists : WorldModule
     private void LetGo(HeldList held)
     {
         held.Generation++;
+        held.Loop = -1;
         held.Empty();
         if (!_free.TryGetValue(held.Item, out var free)) _free[held.Item] = free = new();
         free.Push(held);

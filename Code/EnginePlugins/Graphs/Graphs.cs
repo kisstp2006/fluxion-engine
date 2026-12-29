@@ -85,6 +85,9 @@ public sealed partial class Graphs : IDisposable
 
     public GraphRuntime Runtime { get; }
 
+    /// <summary>How often calls may have ended in the middle: with their thing, by an error, or as their graph was read again.</summary>
+    internal int CutOff;
+
     /// <summary>A graph was read again: what others named in it may be another now.</summary>
     internal Action? FilesChanged;
 
@@ -278,7 +281,11 @@ public sealed partial class Graphs : IDisposable
             FilesChanged?.Invoke();
         }
         // The newer code cannot go on where the older one stood.
-        if (loaded && Runtime.Cut(module) is > 0 and var ended) Log.Info($"{graph.Path}: {ended} waiting calls ended, as the graph is another now");
+        if (loaded && Runtime.Cut(module) is > 0 and var ended)
+        {
+            CutOff++;
+            Log.Info($"{graph.Path}: {ended} waiting calls ended, as the graph is another now");
+        }
         graph.Pending = null;
     }
 
@@ -292,6 +299,7 @@ public sealed partial class Graphs : IDisposable
     private void Reported(ulong module, Diagnostic said)
     {
         if (!_byModule.TryGetValue(module, out var graph)) return;
+        CutOff++;
         // By the line an editor leads there, as to any other file; a graph that was compiled as the game was exported has none.
         var line = _isTrying ? GraphText.LineOf(graph.Tried, _reportedIn, said.Line) : graph.LineOf(said.Line);
         var where = (line == 0 ? graph.Path : $"{graph.Path}:{line}") + (said.Line == 0 ? "" : $", node {said.Line}");
@@ -551,8 +559,28 @@ public sealed class GraphWorld : WorldModule, IPartByAsset
         _room = 1 - _room;
         _rooms[_room].Clear();
         _early.RemoveAll(static script => script.HasStarted || script.EndsUnstarted());
-        // No call goes on, so no loop does either: what is left was cut off, with its thing or by a reload.
-        if (Graphs.Runtime.Waiting == 0) World.Lists.EndLoops();
+        if (World.Lists.Loops != 0) EndCutLoops();
+    }
+
+    /// <summary>With how many calls that wait each frame may be asked what loops go over.</summary>
+    private const int WaitsAskedAFrame = 250;
+    private int _framesUnasked;
+
+    /// <summary>The graphs' count as they were asked last, and with how many loops they are asked though it is the same: C# may have caught an error.</summary>
+    private int _cutOff;
+    private int _loopsToAsk;
+    private ScriptLists.FindLooped? _findLooped;
+
+    /// <summary>Lets go of what loops went over that were cut off, with their thing, by an error or as their graph was read again: a loop
+    /// that goes on is a call that waits. Where very many wait, not in each frame.</summary>
+    private void EndCutLoops()
+    {
+        _framesUnasked++;
+        if (_cutOff == Graphs.CutOff && World.Lists.Loops < _loopsToAsk) return;
+        if (_framesUnasked * (long)WaitsAskedAFrame < Graphs.Runtime.Waiting) return;
+        (_framesUnasked, _cutOff) = (0, Graphs.CutOff);
+        World.Lists.EndLoops(_findLooped ??= Graphs.Runtime.FindHeld);
+        _loopsToAsk = 2 * World.Lists.Loops + 16;
     }
 
     public override void Dispose()
