@@ -40,7 +40,7 @@ internal sealed class ConnectionNames
         foreach (var part in ScriptApiParts.All)
             foreach (var message in part.Events)
             {
-                if (message.Name != name) continue;
+                if (message.Name != name && Array.IndexOf(message.Former, name) < 0) continue;
                 if (found is not null)
                 {
                     wrong = $"{found.Part.Assembly} and {part.Assembly} both have a message \"{name}\", and which is meant is not known: one needs another name";
@@ -90,7 +90,7 @@ internal sealed class ConnectionNames
         var held = component is null ? null : Array.Find(described?.Components ?? [], each => each.Component == component.Type);
         var className = component is null ? EntityClass : held?.Name;
         var methods = Array.Find(described?.Classes ?? [], each => each.Name == className)?.Methods ?? [];
-        if (Array.Find(methods, method => method.Name == name) is { } function) return new(part, name, function.Parameters, described) { Component = held, Function = function };
+        if ((Array.Find(methods, method => method.Name == name) ?? Array.Find(methods, method => Array.IndexOf(method.Former, name) >= 0)) is { } function) return new(part, name, function.Parameters, described) { Component = held, Function = function };
         wrong = $"{part} has no method \"{name}\" in the scripting API";
         return null;
     }

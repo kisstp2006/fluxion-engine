@@ -117,7 +117,7 @@ public sealed class ConnectionGenerator : IIncrementalGenerator
             // The one other thing held by a handle is a resource, and a handle does not say of what sort.
             if (type == Handle && parameter.Type is INamedTypeSymbol { IsGenericType: true }) return $"{parameter.Name}: a scene gives no {parameter.Type.ToDisplayString()}";
             if (type == null) return $"{parameter.Name}: {why}";
-            parameters.Add($"new({Literal(parameter.Name)}, {Literal(type)}{(DefaultOf(parameter, type) is { } given ? ", " + given : "")})");
+            parameters.Add($"new({Literal(parameter.Name)}, {Literal(type)}{(DefaultOf(parameter, type) is { } given ? ", " + given : "")}){ApiGenerator.SaidOf(parameter)}");
         }
         return null;
     }
@@ -140,9 +140,12 @@ public sealed class ConnectionGenerator : IIncrementalGenerator
             {
                 if (!IsMarked(method) || WhyNotCalled(method, out var parameters) != null || !seen.Add(method.Name)) continue;
                 var arguments = string.Join(", ", method.Parameters.Select((parameter, index) => ApiGenerator.Argument(parameter.Type, index)));
+                var call = $"(({typeName})script).{method.Name}({arguments})";
+                // What no other language holds is let go.
+                var gives = new ApiGenerator.Describer().GivenBy(method, call, out _) ?? new(call + ";", null, null);
                 answers.Append("                new(").Append(Literal(method.Name)).Append(", ").Append(ApiGenerator.DocLiteral(method)).Append(", [")
-                    .Append(string.Join(", ", parameters)).Append("], static (script, args) => ((").Append(typeName).Append(")script).").Append(method.Name)
-                    .Append('(').Append(arguments).AppendLine(")),");
+                    .Append(string.Join(", ", parameters)).Append("], ").Append(gives.Result == null ? "null" : Literal(gives.Result))
+                    .Append(", static (script, args, result) => { ").Append(gives.Body).Append(" })").Append(ApiGenerator.SaidOf(method, gives)).AppendLine(",");
             }
         return answers.ToString();
     }

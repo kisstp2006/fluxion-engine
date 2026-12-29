@@ -41,7 +41,7 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
         Of(new CodeDescriber(), problems ?? [], scripting);
 
     internal static CodeDescription Of(CodeDescriber describer, IReadOnlyList<CodeProblem> problems, ScriptingHost scripting) =>
-        new(CurrentVersion, describer.Describe(), problems, scripting.Api.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports(), Assets = describer.DescribeAssets() };
+        new(CurrentVersion, describer.Describe(), problems, scripting.Engine.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports(), Assets = describer.DescribeAssets() };
 
     /// <summary>Writes it whole or not at all: another program may read the file at any time.</summary>
     public void Write(string file)

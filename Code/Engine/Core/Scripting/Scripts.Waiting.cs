@@ -44,6 +44,20 @@ public readonly struct ScriptWait : ICriticalNotifyCompletion
         .Wait(_script, _seconds, continuation);
 }
 
+/// <summary>The scripts' context made current while their code runs (<see cref="TimedCalls.Enter"/>), and the one before put back.</summary>
+public readonly struct ScriptContextScope : IDisposable
+{
+    private readonly SynchronizationContext? _before;
+
+    internal ScriptContextScope(SynchronizationContext context)
+    {
+        _before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(context);
+    }
+
+    public void Dispose() => SynchronizationContext.SetSynchronizationContext(_before);
+}
+
 public sealed partial class Scripts
 {
     /// <summary>What an <c>await</c> of a script comes back to.</summary>
@@ -66,20 +80,6 @@ public sealed partial class Scripts
         public override SynchronizationContext CreateCopy() => this;
     }
 
-    /// <summary>The scripts' context made current while their code runs, and the one before put back.</summary>
-    private readonly struct ContextScope : IDisposable
-    {
-        private readonly SynchronizationContext? _before;
-
-        public ContextScope(SynchronizationContext context)
-        {
-            _before = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(context);
-        }
-
-        public void Dispose() => SynchronizationContext.SetSynchronizationContext(_before);
-    }
-
     private ScriptContext _context = null!;
     private Waiting[] _waiting = new Waiting[InitialCapacity];
     private int _waitingCount;
@@ -93,7 +93,7 @@ public sealed partial class Scripts
     private readonly List<(SendOrPostCallback Callback, object? State, Script? Script)> _posted = [], _running = [];
     private volatile int _postedCount;
 
-    private ContextScope Enter() => new(_context);
+    internal ScriptContextScope Enter() => new(_context);
 
     internal void Wait(Script script, float seconds, Action continuation)
     {

@@ -91,6 +91,24 @@ public static class ApiTypeNames
 
     /// <summary>What an <see cref="IScriptHandle{TSelf}"/> is held by: the handle a class's methods take first.</summary>
     public const string Handle = "handle";
+
+    /// <summary>The name of one of C#'s numbers, of a bool or a character; null for another type.</summary>
+    internal static string? OfNumber(Type type) => type.IsEnum ? null : Type.GetTypeCode(type) switch
+    {
+        TypeCode.Boolean => "bool",
+        TypeCode.Char => "char",
+        TypeCode.SByte => "sbyte",
+        TypeCode.Byte => "byte",
+        TypeCode.Int16 => "short",
+        TypeCode.UInt16 => "ushort",
+        TypeCode.Int32 => "int",
+        TypeCode.UInt32 => "uint",
+        TypeCode.Int64 => "long",
+        TypeCode.UInt64 => "ulong",
+        TypeCode.Single => "float",
+        TypeCode.Double => "double",
+        _ => null,
+    };
 }
 
 /// <summary>Whether a type an assembly describes is an enum or a record.</summary>
@@ -122,15 +140,49 @@ public sealed class ApiType(string name, ApiTypeKind kind, int size, int alignme
     public bool IsFlags { get; init; }
 }
 
-/// <summary>A record's field: its name, its type's name and where it is.</summary>
-public readonly record struct ApiField(string Name, string Type, int Offset);
+/// <summary>A field of a record, or of a script: its name, its type's name and where it is.</summary>
+/// <param name="Offset">In a record, in bytes; nought for a script's, which is read and set by calls.</param>
+public readonly record struct ApiField(string Name, string Type, int Offset)
+{
+    /// <inheritdoc cref="ApiParameter.Kind"/>
+    public string? Kind { get; init; }
+
+    /// <inheritdoc cref="ApiParameter.Endings"/>
+    public string? Endings { get; init; }
+
+    /// <summary>Whether it is shown and not set: what the code works out by itself.</summary>
+    public bool ReadOnly { get; init; }
+
+    /// <summary>Whether the engine keeps it for itself and nobody is shown it, as <c>[Browsable(false)]</c> says.</summary>
+    public bool Hidden { get; init; }
+
+    /// <summary>What a script's says of itself; a component's are described with it elsewhere.</summary>
+    public string? Doc { get; init; }
+
+    /// <inheritdoc cref="ApiFunction.Node"/>
+    public GraphNodeAttribute? Node { get; init; }
+
+    /// <summary>The names it had before, with commas between; null for none.</summary>
+    public string? Former { get; init; }
+}
 
 /// <summary>An enum's member.</summary>
 public readonly record struct ApiMember(string Name, long Value);
 
 /// <summary>A parameter: its name, its type's name, and what a script that leaves it out is given: a bool or a number
 /// (an enum's as its integer), or null when a script must give it.</summary>
-public readonly record struct ApiParameter(string Name, string Type, object? Default = null);
+public readonly record struct ApiParameter(string Name, string Type, object? Default = null)
+{
+    /// <summary>What a handle is of, where it is no entity's: a class of the API, as <c>InputAction</c>, or the full name of a resource's type,
+    /// as an inspector has it for a field.</summary>
+    public string? Kind { get; init; }
+
+    /// <summary>What the files end in that an asset may be (<see cref="AssetFilterAttribute"/>), with commas between; null for one that may be any.</summary>
+    public string? Endings { get; init; }
+
+    /// <summary>What a graph calls it (<see cref="GraphNodeAttribute"/>); null for the words of its name.</summary>
+    public string? Title { get; init; }
+}
 
 /// <summary>A call of the scripting API: its arguments, a method's handle first, and where its result goes.</summary>
 public delegate void ApiInvoke(ApiArgs args, ApiResult result);
@@ -147,9 +199,21 @@ public sealed class ApiFunction(string name, string? doc, ApiParameter[] paramet
     public string? Result { get; } = result;
     public ApiInvoke Invoke { get; } = invoke;
     public bool Pure { get; } = pure;
+
+    /// <summary>What a handle it gives is of, as <see cref="ApiParameter.Kind"/> says it.</summary>
+    public string? ResultKind { get; init; }
+
+    /// <summary>Whether what it gives may come later, on the game's thread, by the <see cref="ITimedCaller"/> that calls it.</summary>
+    public bool TakesTime { get; init; }
+
+    /// <summary>How a graph shows it; null where nothing is said.</summary>
+    public GraphNodeAttribute? Node { get; init; }
+
+    /// <summary>The names it had before (<see cref="FormerNameAttribute"/>), by which older graphs and scenes find it.</summary>
+    public string[] Former { get; init; } = [];
 }
 
-/// <summary>A class of things a script holds by an entity: <c>Entity</c> itself, or a component.</summary>
+/// <summary>A class of things a script holds by an entity: <c>Entity</c> itself, a component, or a script.</summary>
 /// <param name="type">What the handle reaches: a record's type name, or null for none a script reads.</param>
 public sealed class ApiClass(string name, string? doc, string? type, ApiFunction[] methods)
 {
@@ -157,6 +221,19 @@ public sealed class ApiClass(string name, string? doc, string? type, ApiFunction
     public string? Doc { get; } = doc;
     public string? Type { get; } = type;
     public ApiFunction[] Methods { get; } = methods;
+
+    /// <summary>Whether it is a script's, whose methods fail on an entity that has no such script.</summary>
+    public bool IsScript { get; init; }
+
+    /// <summary>A script's fields that a scene saves: each is read by the method called <c>get_</c> and its name, and set by <c>set_</c> and its
+    /// name, where it may be.</summary>
+    public ApiField[] Fields { get; init; } = [];
+
+    /// <inheritdoc cref="ApiFunction.Node"/>
+    public GraphNodeAttribute? Node { get; init; }
+
+    /// <inheritdoc cref="ApiFunction.Former"/>
+    public string[] Former { get; init; } = [];
 }
 
 /// <summary>A component, read and written in place on an entity's handle.</summary>
@@ -166,6 +243,12 @@ public abstract class ApiComponent(string name, string? doc, string type)
     public string Name { get; } = name;
     public string? Doc { get; } = doc;
     public string Type { get; } = type;
+
+    /// <inheritdoc cref="ApiFunction.Node"/>
+    public GraphNodeAttribute? Node { get; init; }
+
+    /// <inheritdoc cref="ApiFunction.Former"/>
+    public string[] Former { get; init; } = [];
 
     /// <summary>The struct itself.</summary>
     public abstract Type Component { get; }
@@ -210,6 +293,15 @@ public class ApiEvent(string name, string? doc, string? payload)
     public string? Doc { get; } = doc;
     public string? Payload { get; } = payload;
 
+    /// <inheritdoc cref="ApiFunction.Node"/>
+    public GraphNodeAttribute? Node { get; init; }
+
+    /// <inheritdoc cref="ApiFunction.Former"/>
+    public string[] Former { get; init; } = [];
+
+    /// <summary>What sends it to an entity, which it takes first and the message after, if it holds anything; null for one no entity hears.</summary>
+    public virtual ApiFunction? Sender => null;
+
     /// <summary>Calls <paramref name="heard"/> with each one sent to <paramref name="entity"/>, as
     /// <see cref="Entity.Connect{TMessage}"/> does, until <see cref="Disconnect"/> is given what this returns; null
     /// when it is no message an entity hears.</summary>
@@ -226,6 +318,13 @@ public class ApiEvent(string name, string? doc, string? payload)
 /// <summary>The message <typeparamref name="T"/>, heard on entities.</summary>
 public sealed unsafe class ApiEvent<T>(string name, string? doc, string? payload) : ApiEvent(name, doc, payload) where T : unmanaged
 {
+    private ApiFunction? _sender;
+
+    public override ApiFunction Sender => _sender ??=
+        new($"{Name}.send", null, Payload is null ? [new("thing", ApiTypeNames.Handle)] : [new("thing", ApiTypeNames.Handle), new("message", Payload)], null, Send);
+
+    private void Send(ApiArgs args, ApiResult _) => ApiCall.FromHandle<Entity>(args.At<ulong>(0)).Send(Payload is null ? default : args.At<T>(1));
+
     public override object Connect(Entity entity, ApiHeard heard)
     {
         var handler = HandlerOf(heard);
@@ -343,6 +442,12 @@ public readonly unsafe struct ApiArgs(void** args)
     /// <summary>The argument at <paramref name="index"/>, in place.</summary>
     public ref T At<T>(int index) where T : unmanaged => ref *(T*)_args[index];
 
+    /// <summary>The same for a type that is known to hold no reference where this is called alone.</summary>
+    internal T Copy<T>(int index) => Unsafe.Read<T>(_args[index]);
+
+    /// <summary>Those past the handle a method takes first, for a script's.</summary>
+    internal ScriptAnswerArgs AfterFirst => new(_args + 1, default);
+
     /// <summary>The text at <paramref name="index"/>, as a string.</summary>
     public string Text(int index) => ((ApiText*)_args[index])->ToString();
 
@@ -368,6 +473,9 @@ public readonly unsafe struct ApiResult(void* at)
     private readonly void* _at = at;
 
     public void Set<T>(T value) where T : unmanaged => *(T*)_at = value;
+
+    /// <summary>The same for a type that is known to hold no reference where this is called alone.</summary>
+    internal void Copy<T>(T value) => Unsafe.Write(_at, value);
 
     /// <summary>Text, held for the caller until this thread returns text again.</summary>
     public void SetText(string? text) => *(ApiText*)_at = ApiText.Returned(text);

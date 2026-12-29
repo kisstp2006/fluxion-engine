@@ -223,20 +223,12 @@ public sealed unsafe class SceneConnections : WorldModule
         }
         if (method.Script is { } type)
         {
-            script = World.TryGetModule<Scripts>(out var scripts) ? FindScript(scripts, target, type) : null;
+            script = World.TryGetModule<Scripts>(out var scripts) ? scripts.Find(target, type) : null;
             if (script is not null) return true;
         }
         else if (method.Component is not { } component || component.Find(target.Value) != 0) return true;
         SayOnce(row, ConnectionRow.CallKey, $"{World.EntityOf(target)} has no {method.Part}");
         return false;
-    }
-
-    private static Script? FindScript(Scripts scripts, EntityId entity, ScriptType type)
-    {
-        if (scripts.ListOn(entity) is not { } all) return null;
-        foreach (var script in all)
-            if (!script.Stopped && (script.ScriptType == type || type.Type.IsInstanceOfType(script))) return script;
-        return null;
     }
 
     private static void SayOnce(ConnectionRow row, string key, string what)
