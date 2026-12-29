@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.World;
 
 namespace Fluxion.Core.Scripting;
 
@@ -61,6 +62,13 @@ public abstract class ScriptField(string name, string member, Type valueType)
     /// thread only.</summary>
     public virtual bool TryWrite(Script script, ReadOnlySpan<byte> from) => false;
 
+    /// <summary>Gives its value as the scripting API has it: a text as text, an entity or a component by the entity's handle, plain data as it is.</summary>
+    internal virtual void Give(Script script, ApiResult result) => throw new NotSupportedException($"{this} is no value of the scripting API");
+
+    /// <summary>Sets its value from the argument at <paramref name="index"/>, as <see cref="Give"/> gives it; a component is not set by an entity's
+    /// handle.</summary>
+    internal virtual void Take(Script script, ApiArgs args, int index) => throw new NotSupportedException($"{this} is not set by the scripting API");
+
     public override string ToString() => $"{Member}: {ValueType.Name}";
 }
 
@@ -92,6 +100,38 @@ public sealed class ScriptField<TScript, TValue>(string name, string member, Fun
         ArgumentOutOfRangeException.ThrowIfLessThan(from.Length, Unsafe.SizeOf<TValue>(), nameof(from));
         set(owner, Unsafe.ReadUnaligned<TValue>(ref MemoryMarshal.GetReference(from)));
         return true;
+    }
+
+    internal override void Give(Script script, ApiResult result)
+    {
+        var value = get((TScript)script);
+        if (typeof(TValue) == typeof(string)) result.SetText(Unsafe.As<TValue, string?>(ref value));
+        else if (typeof(TValue) == typeof(Entity)) result.Set(Unsafe.As<TValue, Entity>(ref value).Id.Value);
+        else if (value is IComponentHandle part) result.Set(part.Entity.Id.Value);
+        else if (!RuntimeHelpers.IsReferenceOrContainsReferences<TValue>()) result.Copy(value);
+        else base.Give(script, result);
+    }
+
+    internal override void Take(Script script, ApiArgs args, int index)
+    {
+        TValue value;
+        if (typeof(TValue) == typeof(string))
+        {
+            var text = args.Text(index);
+            value = Unsafe.As<string, TValue>(ref text);
+        }
+        else if (typeof(TValue) == typeof(Entity))
+        {
+            var entity = ApiCall.FromHandle<Entity>(args.At<ulong>(index));
+            value = Unsafe.As<Entity, TValue>(ref entity);
+        }
+        else if (!RuntimeHelpers.IsReferenceOrContainsReferences<TValue>()) value = args.Copy<TValue>(index);
+        else
+        {
+            base.Take(script, args, index);
+            return;
+        }
+        set((TScript)script, value);
     }
 }
 
@@ -139,11 +179,13 @@ public class ScriptType
     /// own.</summary>
     public IReadOnlyList<ScriptAnswer> Answers { get; init; } = [];
 
-    /// <summary>The one called <paramref name="name"/>, or null.</summary>
+    /// <summary>The one called <paramref name="name"/>, or called so before it was renamed; null for none.</summary>
     public ScriptAnswer? Answer(string name)
     {
         foreach (var answer in Answers)
             if (answer.Name == name) return answer;
+        foreach (var answer in Answers)
+            if (Array.IndexOf(answer.Former, name) >= 0) return answer;
         return null;
     }
 

@@ -32,6 +32,7 @@ if (args is ["bench"])
 }
 GraphsRun();
 GraphWorldTests.Run(Check);
+GraphCodeTests.Run(Check);
 GraphFilesReload();
 GraphPluginTests.Run(Check);
 GraphPlacesTests.Run(Check);

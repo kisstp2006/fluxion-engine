@@ -52,7 +52,8 @@ public sealed class KelvinAttribute : FieldHintAttribute;
 public sealed class MultilineAttribute : FieldHintAttribute;
 
 /// <summary>The files an <see cref="Assets.AssetId"/> may be, by their endings: <c>[AssetFilter("png", "jpg")]</c>. A
-/// <c>Handle&lt;T&gt;</c> is filtered by its type already.</summary>
+/// <c>Handle&lt;T&gt;</c> is filtered by its type already. On a parameter, a graph and an editor offer those files to give it.</summary>
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Parameter)]
 public sealed class AssetFilterAttribute(params string[] endings) : FieldHintAttribute
 {
     public IReadOnlyList<string> Endings { get; } = endings;
@@ -169,14 +170,15 @@ public sealed class HandleAttribute(HandleShape shape) : FieldHintAttribute
 }
 
 /// <summary>
-/// The names a script, a component, a field of theirs or an enum's member had before it was renamed, so that scenes
-/// saved with one still open. A former name is read and never written. A plugin's are the folders it had, by which projects turned it on.
+/// The names a script, a component, a field of theirs, an enum's member, a message, or a method that scenes and graphs call had before it was
+/// renamed, so that scenes and graphs saved with one still open. A former name is read and never written. A plugin's are the folders it had, by
+/// which projects turned it on.
 /// <code>
 /// [FormerName("Game.OldDoor")]
 /// public sealed class Door : Script { [FormerName("Speed")] public float OpeningSpeed = 1; }
 /// </code>
 /// </summary>
-[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Field | AttributeTargets.Property)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Method)]
 public sealed class FormerNameAttribute(params string[] names) : Attribute
 {
     public IReadOnlyList<string> Names { get; } = names;

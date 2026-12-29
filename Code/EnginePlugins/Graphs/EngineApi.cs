@@ -16,10 +16,13 @@ namespace Fluxion.Plugins.Scripting;
 /// whose signature changed is replaced in the core in place, and its older slot refused, so the core never calls into
 /// code that was unloaded nor with the arguments of an older signature.
 /// </summary>
-public sealed unsafe class EngineApi : IDisposable
+public sealed unsafe partial class EngineApi : IDisposable
 {
-    /// <summary>What a graph reads in a function's flags: a pure function is a value node.</summary>
-    private const uint PureFlag = 1;
+    /// <summary>What a graph reads in a function's flags: a pure function is a value node, and one that takes time is waited for.</summary>
+    private const uint PureFlag = 1, TakesTimeFlag = 2;
+
+    /// <summary>What the scripts' classes are registered under, as if an assembly gave them: they come of the scripts' own tables.</summary>
+    private const string ScriptsPart = "the scripts";
 
     /// <summary>The code an exception thrown by a call is raised with.</summary>
     private const int ThrownCode = 1;
@@ -33,6 +36,8 @@ public sealed unsafe class EngineApi : IDisposable
 
     private readonly ScriptApi _api;
     private readonly Dictionary<string, Registered> _registered = [];
+    /// <summary>What <see cref="ScriptClasses.Changes"/> said when the scripts were taken.</summary>
+    private int _scriptsAt = -1;
     private readonly Action<ScriptApiPart> _added;
 
     /// <summary>An assembly's part as it went in, and the slots of its calls and components by name, a method's by
@@ -46,6 +51,7 @@ public sealed unsafe class EngineApi : IDisposable
         _added = Register;
         ScriptApiParts.Added += _added;
         foreach (var part in ScriptApiParts.All) Register(part);
+        TakeScripts();
     }
 
     /// <summary>Raised when a part given again changed the core's API in place: what links to it by name, as a graph
@@ -63,6 +69,16 @@ public sealed unsafe class EngineApi : IDisposable
         }
     }
 
+    /// <summary>Takes the scripts as they are now, if any came or went since they were last taken: for whoever is about to look for one in the
+    /// core, as before code of another language is loaded that calls them. Their code comes in whichever order with the rest of its assembly's.</summary>
+    public void TakeScripts()
+    {
+        var changes = ScriptClasses.Changes;
+        if (changes == _scriptsAt) return;
+        _scriptsAt = changes;
+        Register(new ScriptApiPart(ScriptsPart, 0) { Classes = ScriptClasses.All() });
+    }
+
     private void Register(ScriptApiPart part)
     {
         if (_registered.TryGetValue(part.Assembly, out var before))
@@ -73,7 +89,7 @@ public sealed unsafe class EngineApi : IDisposable
         foreach (var type in part.Types) Attempt(part, type.Name, () => Define(type));
         var calls = new Dictionary<string, int>();
         var components = new Dictionary<string, int>();
-        foreach (var function in part.Functions) AddFunction(part, function, calls);
+        foreach (var function in FunctionsOf(part)) AddFunction(part, function, calls);
         foreach (var owner in part.Classes) AddClass(part, owner, calls);
         foreach (var component in part.Components) AddComponent(part, component, components);
         foreach (var heard in part.Events) AddEvent(part, heard);
@@ -108,6 +124,7 @@ public sealed unsafe class EngineApi : IDisposable
                     Point(ref _calls, slot, function.Invoke);
                     calls[name] = slot;
                     if (!SameDescription(older, function)) changed |= Attempt(part, name, () => _api.ReplaceFunction(Describe(name, function, slot)));
+                    changed |= !SameLook(older.Node, older.Former, function.Node, function.Former);
                     continue;
                 }
                 Point(ref _calls, slot, null);
@@ -131,6 +148,7 @@ public sealed unsafe class EngineApi : IDisposable
             if (!olderClasses.TryGetValue(owner.Name, out var older)) changed |= AddClass(part, owner, calls);
             else if (older.Type != owner.Type || older.Doc != owner.Doc || Otherwise(owner.Type))
                 changed |= Attempt(part, owner.Name, () => _api.ReplaceClass(owner.Name, ClassType(owner), doc: owner.Doc));
+            else changed |= !SameLook(older.Node, older.Former, owner.Node, owner.Former) || !older.Fields.SequenceEqual(owner.Fields);
         }
         foreach (var (name, slot) in before.Calls)
             if (!calls.ContainsKey(name)) Point(ref _calls, slot, null);
@@ -149,6 +167,7 @@ public sealed unsafe class EngineApi : IDisposable
             var older = olderComponents[component.Name];
             if (older.Type != component.Type || older.Doc != component.Doc || Otherwise(component.Type))
                 changed |= Attempt(part, component.Name, () => _api.ReplaceComponent(component.Name, TypeNamed(component.Type), &Find, &Add, &Remove, (void*)slot, component.Doc));
+            else changed |= !SameLook(older.Node, older.Former, component.Node, component.Former);
         }
         foreach (var (name, slot) in before.Components)
             if (!components.ContainsKey(name)) Point(ref _components, slot, null);
@@ -159,6 +178,7 @@ public sealed unsafe class EngineApi : IDisposable
             if (!olderEvents.TryGetValue(heard.Name, out var older)) changed |= AddEvent(part, heard);
             else if (older.Payload != heard.Payload || older.Doc != heard.Doc || Otherwise(heard.Payload))
                 changed |= Attempt(part, heard.Name, () => _api.ReplaceEvent(heard.Name, PayloadOf(heard), heard.Doc));
+            else changed |= !SameLook(older.Node, older.Former, heard.Node, heard.Former);
         }
         var olderHooks = before.Part.Hooks.ToDictionary(hook => hook.Name);
         foreach (var hook in part.Hooks)
@@ -211,9 +231,12 @@ public sealed unsafe class EngineApi : IDisposable
         return false;
     }
 
+    /// <summary>A part's functions, and what sends each of its messages.</summary>
+    private static IEnumerable<ApiFunction> FunctionsOf(ScriptApiPart part) => part.Functions.Concat(part.Events.Select(heard => heard.Sender).OfType<ApiFunction>());
+
     /// <summary>A part's functions and its classes' methods, each by its name in the core and its class, if any.</summary>
     private static IEnumerable<(string Name, ApiFunction Function, string? Owner)> CallsOf(ScriptApiPart part) =>
-        part.Functions.Select(function => (function.Name, function, (string?)null))
+        FunctionsOf(part).Select(function => (function.Name, function, (string?)null))
             .Concat(part.Classes.SelectMany(owner => owner.Methods.Select(method => ($"{owner.Name}.{method.Name}", method, (string?)owner.Name))));
 
     /// <summary>Whether a call takes and gives the same types: what linked to the older one calls the newer one
@@ -222,7 +245,11 @@ public sealed unsafe class EngineApi : IDisposable
         older.Result == newer.Result && older.Parameters.Select(parameter => parameter.Type).SequenceEqual(newer.Parameters.Select(parameter => parameter.Type));
 
     private static bool SameDescription(ApiFunction older, ApiFunction newer) =>
-        older.Doc == newer.Doc && older.Pure == newer.Pure && older.Parameters.SequenceEqual(newer.Parameters);
+        older.Doc == newer.Doc && older.Pure == newer.Pure && older.TakesTime == newer.TakesTime && older.ResultKind == newer.ResultKind && older.Parameters.SequenceEqual(newer.Parameters);
+
+    /// <summary>Whether a graph shows the two alike and finds them by the same names.</summary>
+    private static bool SameLook(GraphNodeAttribute? older, string[] olderNames, GraphNodeAttribute? newer, string[] newerNames) =>
+        Equals(older, newer) && olderNames.SequenceEqual(newerNames);
 
     private static bool SameType(ApiType older, ApiType newer) =>
         older.Kind == newer.Kind && older.Size == newer.Size && older.Alignment == newer.Alignment && older.Underlying == newer.Underlying
@@ -307,7 +334,7 @@ public sealed unsafe class EngineApi : IDisposable
         var parameters = function.Parameters;
         var defaults = parameters.Any(parameter => parameter.Default != null) ? parameters.Select(parameter => Encoded(parameter.Default)).ToArray() : null;
         return new(name, &Invoke, function.Result is { } result ? TypeNamed(result) : default, [.. parameters.Select(parameter => TypeNamed(parameter.Type))],
-                   [.. parameters.Select(parameter => parameter.Name)], function.Doc, (void*)slot, function.Pure ? PureFlag : 0, defaults);
+                   [.. parameters.Select(parameter => parameter.Name)], function.Doc, (void*)slot, (function.Pure ? PureFlag : 0) | (function.TakesTime ? TakesTimeFlag : 0), defaults);
     }
 
     /// <summary>A default as the bytes of its type: a bool's one byte, a number's own.</summary>
