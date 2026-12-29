@@ -20,6 +20,7 @@ public sealed class LaidSlot
     private readonly string _name;
     /// <summary>For a component's field, whose bytes may say more than a track's value does; null for the rest.</summary>
     private readonly LaidBytes? _bytes;
+    /// <summary>What was there and what was laid, for all but a component's field.</summary>
     private TrackValue _under, _laid;
     private bool _isLaid;
 
@@ -80,12 +81,21 @@ public sealed class LaidSlot
     /// lifts.</summary>
     public void Lay(in TrackValue value, float weight = 1)
     {
-        if (value.IsNone || !_rig.TryRead(_slot, out var under)) return;
-        _under = under;
-        _bytes?.Keep();
-        _rig.Put(_slot, weight >= 1 ? value : TrackValue.Lerp(under, value, weight));
-        _isLaid = _rig.TryRead(_slot, out _laid);
-        _bytes?.Settle();
+        if (value.IsNone) return;
+        if (_bytes is null)
+        {
+            if (!_rig.TryRead(_slot, out _under)) return;
+            _rig.Put(_slot, weight >= 1 ? value : TrackValue.Lerp(_under, value, weight));
+            _isLaid = _rig.TryRead(_slot, out _laid);
+        }
+        else
+        {
+            // Its bytes say what was there: as a value it is asked for only to go part of the way from it.
+            var under = value;
+            if ((weight < 1 && !_rig.TryRead(_slot, out under)) || !_bytes.Keep()) return;
+            _rig.Put(_slot, weight >= 1 ? value : TrackValue.Lerp(under, value, weight));
+            _isLaid = _bytes.Settle();
+        }
         _place?.IsMoved();
     }
 

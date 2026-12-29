@@ -83,6 +83,7 @@
     <Project Path="Code/Tools/Bench/Fluxion.Physics.Bench/Fluxion.Physics.Bench.csproj" />
     <Project Path="Code/Tools/Bench/Fluxion.Rooms.Bench/Fluxion.Rooms.Bench.csproj" />
     <Project Path="Code/Tools/Bench/Fluxion.Tiles.Bench/Fluxion.Tiles.Bench.csproj" />
+    <Project Path="Code/Tools/Bench/Fluxion.Timeline.Bench/Fluxion.Timeline.Bench.csproj" />
     <Project Path="Code/Tools/Bench/Fluxion.World3D.Bench/Fluxion.World3D.Bench.csproj" />
   </Folder>
   <Folder Name="/Dependencies/">

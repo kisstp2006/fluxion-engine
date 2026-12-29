@@ -15,8 +15,8 @@ internal sealed class LaidBytes(GameWorld world, EntityId entity, PropertyField 
     /// <summary>Notes what is there before something is laid over it: false where nothing can be, as the entity has no such component now.</summary>
     public bool Keep() => field.KeepBytes(world.Entities, entity, _under);
 
-    /// <summary>Notes what is there now as laid by the timeline.</summary>
-    public void Settle() => IsLaid = field.KeepBytes(world.Entities, entity, _laid);
+    /// <summary>Notes what is there now as laid by the timeline: whether there is anything.</summary>
+    public bool Settle() => IsLaid = field.KeepBytes(world.Entities, entity, _laid);
 
     public void Lay(ReadOnlySpan<byte> value)
     {
