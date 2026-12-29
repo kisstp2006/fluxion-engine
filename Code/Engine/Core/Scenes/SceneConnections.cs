@@ -22,9 +22,10 @@ namespace Fluxion.Core.Scenes;
 /// <c>on</c> is a message by its name in the scripting API, heard on this entity. <c>to</c> is the entity that is called: left
 /// out, this one. <c>call</c> is one of its parts, by the name a scene gives it, and a method of it: one of a script's marked
 /// <see cref="ConnectableAttribute"/>, one of a component's in the scripting API, or <c>Entity.Despawn</c> and the others an entity
-/// itself has. <c>with</c> gives the method what it takes, by the names of its parameters: a value, a field of the message
-/// (<c>from</c>), or the entity that sent it (<c>sender</c>); what is left out has the method's default. <c>once</c> has the row
-/// gone before it is called, from a game saved after it too. <c>later</c> has it called at the frame's end.
+/// itself has. Both may be named by a file that has them, as a graph: <c>uid://….Opened</c>. <c>with</c> gives the method what it
+/// takes, by the names of its parameters: a value, a field of the message (<c>from</c>), or the entity that sent it
+/// (<c>sender</c>); what is left out has the method's default. <c>once</c> has the row gone before it is called, from a game saved
+/// after it too. <c>later</c> has it called at the frame's end.
 /// <para>Rows are called in their order, after what code has connected. The entity that is called is sought at each call, so
 /// what comes later or comes and goes is found. A script that has not started is called once it has. A row that names what is not
 /// there is kept as it is written, does nothing, and is said once with its place. An instance's list stands in place of the one its
@@ -84,11 +85,12 @@ public sealed unsafe class SceneConnections : WorldModule
     }
 
     private readonly Dictionary<EntityId, List<ConnectionRow>> _byEntity = [];
-    private readonly ConnectionNames _names = new();
+    private ConnectionNames _names = null!;
+
     /// <summary>What waits for the frame's end, and for the script it calls to start.</summary>
     private readonly CallQueue _later = new(), _waiting = new();
 
-    protected override void Initialize() { }
+    protected override void Initialize() => _names = new(World.ModuleThatIs<IPartByAsset>);
 
     /// <summary>What <paramref name="entity"/>'s messages have called, in order. A row that cannot be read is not among them.</summary>
     public IReadOnlyList<SceneConnection> Of(GameEntity entity) =>
@@ -159,6 +161,28 @@ public sealed unsafe class SceneConnections : WorldModule
         else row.Call = call;
     }
 
+    /// <summary>Finds again what rows name by a file, as one was read anew or what runs them came, and says what is not there any more.</summary>
+    public void FindFilesAgain()
+    {
+        _names.Forget();
+        foreach (var rows in _byEntity.Values)
+        {
+            // All rows of an entity, so that they go on being called in their order.
+            if (!rows.Exists(static row => row.Says is { } says && (ConnectionNames.IsInFile(says.On) || ConnectionNames.IsInFile(says.Call)))) continue;
+            foreach (var row in rows) Unbind(row);
+            BindAgain(rows);
+        }
+    }
+
+    private void BindAgain(List<ConnectionRow> rows)
+    {
+        foreach (var row in rows)
+        {
+            Bind(row);
+            if (row is { Says: not null, Fault: { } fault }) Log.Warning($"{row.Place}/{fault.Key}: {fault.Message}");
+        }
+    }
+
     private void Unbind(ConnectionRow row)
     {
         if (row is { Connected: { } connected, Call: { } call }) call.Message.Event.DisconnectLast(World.EntityOf(row.Sender), connected);
@@ -221,9 +245,10 @@ public sealed unsafe class SceneConnections : WorldModule
             SayOnce(row, ConnectionRow.ToKey, row.Says!.To is { IsNil: false } to ? $"no entity here has the UUID {to}" : "the entity it called was deleted");
             return false;
         }
-        if (method.Script is { } type)
+        if (method.Script is not null || method.InFile is not null)
         {
-            script = World.TryGetModule<Scripts>(out var scripts) ? scripts.Find(target, type) : null;
+            script = method.InFile is { } inFile ? inFile.On(World.EntityOf(target))
+                : World.TryGetModule<Scripts>(out var scripts) ? scripts.Find(target, method.Script!) : null;
             if (script is not null) return true;
         }
         else if (method.Component is not { } component || component.Find(target.Value) != 0) return true;
@@ -274,12 +299,7 @@ public sealed unsafe class SceneConnections : WorldModule
     /// <summary>Finds everything again by its name in the newer code, and says what is not there any more.</summary>
     internal void BindAgain()
     {
-        foreach (var rows in _byEntity.Values)
-            foreach (var row in rows)
-            {
-                Bind(row);
-                if (row is { Says: not null, Fault: { } fault }) Log.Warning($"{row.Place}/{fault.Key}: {fault.Message}");
-            }
+        foreach (var rows in _byEntity.Values) BindAgain(rows);
     }
 }
 

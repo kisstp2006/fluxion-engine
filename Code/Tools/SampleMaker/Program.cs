@@ -6,6 +6,7 @@ using Fluxion.SampleMaker.ThirdPerson;
 // alone. The same code makes the same files, to the byte.
 Dictionary<string, Func<IEnumerable<(string File, byte[] Bytes)>>> samples = new()
 {
+    ["2d-graphs"] = () => [("template.png", GraphPicture.Preview())],
     ["cards"] = () =>
     [
         ("Assets/Cards.png", CardPictures.Sheet()), ("template.png", CardPictures.Preview()),

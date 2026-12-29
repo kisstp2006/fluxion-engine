@@ -2,19 +2,22 @@
 using System.Text.Json;
 using Fluxion.Plugins.Scripting;
 
-/// <summary>Holds a starter's scenes against the description of its code, which is all an editor knows of it: what they name has to be
-/// there under that name, and to be explained to who changes it.</summary>
+/// <summary>Holds a starter's scenes against the description of its code and against its graphs, which is all an editor knows of them: what
+/// they name has to be there under that name, and to be explained to who changes it.</summary>
 static class SceneAndCode
 {
     private const string Scripts = "scripts", Connections = "connections", Instance = "instance", TypeKey = "type", IdEnding = ".uid", AnyEntity = "Entity";
-    private static readonly string[] OwnKeys = [TypeKey, "enabled", "pause"];
+    private const string GraphKey = "graph", GraphFiles = "*.fxgraph", ThingType = "fx_scripting_handle";
+    private static readonly string[] OwnKeys = [TypeKey, "enabled", "pause", GraphKey];
 
     /// <summary>What does not fit, each in a sentence; none for a good starter.</summary>
     /// <param name="sceneFolder">All its scenes: one stands in another as an instance.</param>
-    public static List<string> Faults(string sceneFolder, CodeDescription code)
+    /// <param name="scriptFolder">Where its scripts and graphs are.</param>
+    public static List<string> Faults(string sceneFolder, string scriptFolder, CodeDescription code)
     {
         var faults = new List<string>();
         var used = new HashSet<string>();
+        var graphs = Directory.GetFiles(scriptFolder, GraphFiles, SearchOption.AllDirectories).ToDictionary(file => File.ReadAllText(file + IdEnding).Trim(), GraphOf);
         var scenes = Directory.GetFiles(sceneFolder, "*.json", SearchOption.AllDirectories).ToDictionary(file => file, EntitiesOf);
         var byId = scenes.Where(scene => File.Exists(scene.Key + IdEnding)).ToDictionary(scene => File.ReadAllText(scene.Key + IdEnding).Trim(), scene => scene.Value);
         foreach (var (file, entities) in scenes)
@@ -28,6 +31,11 @@ static class SceneAndCode
             if (!used.Contains(part.Name)) faults.Add($"{part.Name} is on nothing in a scene");
             if (string.IsNullOrEmpty(part.Doc)) faults.Add($"{part.Name} does not say what it does");
         }
+        foreach (var graph in graphs.Values)
+        {
+            if (!used.Contains(graph.Name)) faults.Add($"{graph.Name} is on nothing in a scene");
+            if (string.IsNullOrEmpty(graph.Doc)) faults.Add($"{graph.Name} does not say what it does");
+        }
         return faults;
 
         void CheckScene(Dictionary<string, JsonElement> entities)
@@ -37,19 +45,29 @@ static class SceneAndCode
                 foreach (var script in ScriptsOf(entity))
                 {
                     var name = script.GetProperty(TypeKey).GetString()!;
-                    used.Add(name);
                     if (PartOf(name) is not { IsScript: true, CanCreate: true } part)
                     {
                         faults.Add($"no script is called {name}");
                         continue;
                     }
+                    var fields = part.Fields;
+                    if (script.TryGetProperty(GraphKey, out var id))
+                    {
+                        if (!graphs.TryGetValue(id.GetString()!, out var graph))
+                        {
+                            faults.Add($"no graph has the id {id}");
+                            continue;
+                        }
+                        (name, fields) = (graph.Name, graph.Fields);
+                    }
+                    used.Add(name);
                     foreach (var field in script.EnumerateObject().Where(field => !OwnKeys.Contains(field.Name)))
                     {
-                        if (part.Fields.FirstOrDefault(known => known.Key == field.Name) is not { } known) faults.Add($"{name} has no field {field.Name}");
+                        if (fields.FirstOrDefault(known => known.Key == field.Name) is not { } known) faults.Add($"{name} has no field {field.Name}");
                         else if (known.Shape == FieldShape.Entity) CheckLink(entities, name, known, field.Value.GetString()!);
                     }
                     // A link that is left empty is one the person would have to find out about, unless it says what happens then.
-                    foreach (var link in part.Fields.Where(field => field.Shape == FieldShape.Entity && !SaysWhatNoneDoes(field) && !IsSet(entity, name, field.Key)))
+                    foreach (var link in fields.Where(field => field.Shape == FieldShape.Entity && !SaysWhatNoneDoes(field) && !IsSet(entity, script, field.Key)))
                         faults.Add($"{name}.{link.Key} points at nothing, and does not say what it does with none");
                 }
                 if (entity.TryGetProperty(Instance, out var source) && !byId.ContainsKey(source.GetString()!)) faults.Add($"no scene has the id {source}");
@@ -61,7 +79,7 @@ static class SceneAndCode
         PartDescription? PartOf(string name) => code.Parts.FirstOrDefault(part => part.Name == name);
 
         // In the scene itself, in the one that it is an instance of, or in all scenes that have an instance of the entity's own.
-        bool IsSet(JsonElement entity, string script, string field)
+        bool IsSet(JsonElement entity, JsonElement script, string field)
         {
             if (Gives(entity, script, field)) return true;
             if (entity.TryGetProperty(Instance, out var source)) return byId.TryGetValue(source.GetString()!, out var inside) && Gives(RootOf(inside), script, field);
@@ -114,8 +132,23 @@ static class SceneAndCode
 
     private static JsonElement RootOf(Dictionary<string, JsonElement> scene) => scene.Values.First(each => !each.TryGetProperty("parent", out _));
 
-    private static bool Gives(JsonElement entity, string script, string field) =>
-        ScriptsOf(entity).Any(each => each.GetProperty(TypeKey).ValueEquals(script) && each.TryGetProperty(field, out _));
+    private static bool Gives(JsonElement entity, JsonElement script, string field) =>
+        ScriptsOf(entity).Any(each => new[] { TypeKey, GraphKey }.All(key => Said(each, key) == Said(script, key)) && each.TryGetProperty(field, out _));
+
+    private static string? Said(JsonElement holder, string key) => holder.TryGetProperty(key, out var said) ? said.GetString() : null;
+
+    /// <summary>A graph as a scene knows it: its file's name, and as fields the variables that it shows.</summary>
+    private static (string Name, string? Doc, FieldDescription[] Fields) GraphOf(string file)
+    {
+        using var graph = JsonDocument.Parse(File.ReadAllText(file));
+        var fields = graph.RootElement.GetProperty("variables").EnumerateArray().Where(variable => variable.TryGetProperty("exported", out var shown) && shown.GetBoolean()).Select(variable =>
+        {
+            var (name, type) = (Said(variable, "name")!, Said(variable, "type")!);
+            var hints = variable.TryGetProperty("hints", out var given) ? given.EnumerateObject().ToDictionary(hint => hint.Name, hint => hint.Value.ToString()) : [];
+            return new FieldDescription(name, name, type == ThingType ? FieldShape.Entity : FieldShape.Other, type, Default: null, Said(variable, "doc"), Choices: [], hints, FormerNames: [], Fields: [], Item: null);
+        });
+        return (Path.GetFileName(file), Said(graph.RootElement, "doc"), [.. fields]);
+    }
 
     private static bool SaysWhatNoneDoes(FieldDescription link) => link.Doc?.Contains("With none", StringComparison.Ordinal) == true;
 

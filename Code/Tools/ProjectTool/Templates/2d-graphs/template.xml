@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project; Shares names the folder whose files the 2d starter has too. -->
+<Template Name="2D Graphs" Description="Collect five stars, in graphs instead of code" Group="Games" Order="41"
+          Title="My Game" Requires="Renderer2D,Animation,Graphs" Shares="balloon"
+          Controls="Move the balloon with WASD or the arrow keys to collect five stars. Press R to restart and Esc to quit." />

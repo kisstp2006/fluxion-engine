@@ -61,6 +61,15 @@ internal abstract class GraphLists(string name, string item, string title)
 
     protected abstract ApiFunction[] Functions();
 
+    /// <summary>The handle of a list of C#'s; null for anything else.</summary>
+    public abstract ulong? HandleOf(object? list);
+
+    /// <summary>The list a handle names, as C# has it: a <see cref="ScriptList{T}"/>.</summary>
+    public abstract object Held(ScriptLists lists, ulong handle);
+
+    /// <summary>Puts what one list holds into another, in place of what was there.</summary>
+    public abstract void Fill(ScriptLists lists, ulong into, ulong from);
+
     /// <summary>How many are in a list.</summary>
     public abstract int CountOf(ScriptLists lists, ulong list);
 
@@ -85,6 +94,12 @@ internal abstract class GraphLists(string name, string item, string title)
         protected abstract void Give(ApiResult result, T item);
         protected abstract void Write(SceneWriter scene, ReflectType type, T item);
         protected abstract T Read(ReflectType type, JsonElement item);
+
+        public override ulong? HandleOf(object? list) => list is ScriptList<T> held ? ApiCall.HandleOf(held) : null;
+
+        public override object Held(ScriptLists lists, ulong handle) => handle == 0 ? default(ScriptList<T>) : lists.Find<T>(handle);
+
+        public override void Fill(ScriptLists lists, ulong into, ulong from) => lists.Find<T>(into).Fill(from == 0 ? default : lists.Find<T>(from));
 
         public override int CountOf(ScriptLists lists, ulong list) => list == 0 ? 0 : lists.Find<T>(list).Count;
 

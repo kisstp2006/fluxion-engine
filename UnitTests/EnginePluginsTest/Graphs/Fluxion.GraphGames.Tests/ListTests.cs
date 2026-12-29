@@ -190,9 +190,11 @@ internal static class ListTests
         var file = new GraphFile { Name = "finder" };
         foreach (var name in (string[])["coins", "inside", "near"]) file.Variables.Add(new Variable { Name = name, Type = "int" });
         file.Variables.Add(new Variable { Name = "first", Type = "fx_scripting_handle" });
+        file.Variables.Add(new Variable { Name = "kept", Type = "ThingList" });
         var steps = On(file, "Timer.Timeout");
         var all = steps.Call("Things.InGroup", Is("group", "coins"));
         steps.Do("var.set", "coins", Of("value", steps.Call("ThingList.count", Of("list", all))));
+        steps.Do("var.set", "kept", Of("value", all));
         steps.Do("var.set", "first", Of("value", steps.Call("ThingList.at", Of("list", all), Is("index", 0))));
         steps.Do("var.set", "inside", Of("value", steps.Call("ThingList.count", Of("list", steps.Call("Things.ChildrenOf", Of("thing", steps.This()))))));
         steps.Do("var.set", "near", Of("value", steps.Call("ThingList.count", Of("list", steps.Call("PhysicsWorld2D.ThingsNear", Is("place", Two(1000, 0)), Is("reach", 50))))));
@@ -204,6 +206,8 @@ internal static class ListTests
         check(finder.The<int>("coins") == 3 && finder.The<ulong>("first") == first.Id.Value, $"the things of a group: {finder.The<int>("coins")}, {game.Said(graph)}");
         check(finder.The<int>("inside") == 1, $"what hangs from a thing: {finder.The<int>("inside")}");
         check(finder.The<int>("near") == 2, $"the bodies near a place: {finder.The<int>("near")}");
+        game.Frames(3);
+        check(finder.Get<ScriptList<Entity>>("kept").Items.SequenceEqual([first, second, far]), "a list that a function gave is there in later frames, once it was put into a variable");
         far.Despawn();
         game.Frames(1);
         long Garbage(int times)

@@ -352,6 +352,8 @@ public sealed partial class ProjectCompiler : IDisposable
                 },
                 allowUnsafe: IsTrue(allowUnsafe), optimizationLevel: IsTrue(optimize) ? OptimizationLevel.Release : OptimizationLevel.Debug,
                 checkOverflow: IsTrue(overflow),
+                // The same code gives the same assembly, by which it is known that nothing changed.
+                deterministic: true,
                 specificDiagnosticOptions: suppressed.Select(code => KeyValuePair.Create(char.IsAsciiDigit(code[0]) ? "CS" + code.PadLeft(4, '0') : code, ReportDiagnostic.Suppress)));
             return inputs;
         }

@@ -51,6 +51,8 @@ The CLI returns 2 for invalid arguments and 1 for project, build or I/O errors. 
 
 The starter `room` is one to read: things in scenes with scripts on them, a lamp, a switch and a crate that are scenes of their own and are used more than once, and connections in place of code that knows other code. Its sounds are made by `dotnet run --project Code/Tools/SampleMaker -- Code/Tools/ProjectTool/Templates`, as are the pictures and sounds of `cards`, and the form that wears the materials of `materials`.
 
+The starter `2d-graphs` is the game of `2d` without a line of C#: three graphs that stand in `Game/` as scripts do, `Balloon.fxgraph`, `Star.fxgraph` and `Round.fxgraph`, which the scene names as `{{Asset:Game/Balloon.fxgraph}}` on a `Fluxion.Plugins.Scripting.GraphScript`, with the values of the graph beside it. The two share their pictures, which are in the folder `balloon`; that is no starter.
+
 The folder `tour` is no starter: it has what the templates that lead one from stand to stand have alike, `Stand`, `TourCamera` and `Quit`. A tour's scene has things with a `Stand` on them and names them in the camera's list.
 
 The starter `materials` is a gallery to look through and to take from: materials of numbers alone, of nodes, toon ones and shaders written by hand, each a file that can be copied into another project. Four of its nodes are ported from Blender's renderer Cycles under the Apache License 2.0, and its studio is a picture in the public domain; its `Assets/Sources.md` says what is whose.

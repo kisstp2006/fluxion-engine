@@ -142,7 +142,48 @@ internal static class DescribedCode
         Imports(code);
         Assets(code);
         EngineAgrees(code);
+        NoThingIsANumber(code);
     }
+
+    /// <summary>Every place of the scripting API that takes or gives a whole number of 64 bits. None of them is a thing: that is told as a handle,
+    /// and in a graph no thing can be wired to a number. Whoever adds one here has made sure of it.</summary>
+    private static readonly string[] LargeNumbers =
+        ["Randomness.Seed(seed)", "FrameTime.Frame gives", "Uuid.A", "Uuid.B", "AudioPlayer.Voice", "AnimationPlayer.PosedLook"];
+
+    private static void NoThingIsANumber(CodeDescription code)
+    {
+        const string Number = "ulong", Handle = "fx_scripting_handle";
+        using var json = JsonDocument.Parse(code.ToJson());
+        var api = json.RootElement.GetProperty("api");
+        var (numbers, things) = (new List<string>(), 0);
+        void Look(string place, JsonElement of, string key = "type")
+        {
+            if (!of.TryGetProperty(key, out var type)) return;
+            if (type.ValueEquals(Number)) numbers.Add(place);
+            else if (type.ValueEquals(Handle)) things++;
+        }
+        void Function(string owner, JsonElement function)
+        {
+            var name = owner + function.GetProperty("name").GetString();
+            foreach (var parameter in Items(function, "params")) Look($"{name}({parameter.GetProperty("name").GetString()})", parameter);
+            Look($"{name} gives", function, "result");
+        }
+        foreach (var function in Items(api, "functions")) Function("", function);
+        foreach (var kind in (string[])["classes", "components", "types"])
+            foreach (var part in Items(api, kind))
+            {
+                var name = part.GetProperty("name").GetString();
+                foreach (var method in Items(part, "methods")) Function(name + ".", method);
+                foreach (var field in Items(part, "fields")) Look($"{name}.{field.GetProperty("name").GetString()}", field);
+            }
+        foreach (var message in Items(api, "events")) Look(message.GetProperty("name").GetString() + " holds", message, "payload");
+        foreach (var list in Items(api, "lists")) Look(list.GetProperty("type").GetString() + " of", list, "item");
+        Program.Check(things > 100, $"things are told as handles: {things}");
+        Program.Check(numbers.Except(LargeNumbers).ToList() is [], "a new large number in the scripting API, which must be no thing: " + string.Join(", ", numbers.Except(LargeNumbers)));
+        Program.Check(LargeNumbers.Except(numbers).ToList() is [], "one that is known is not there any more: " + string.Join(", ", LargeNumbers.Except(numbers)));
+    }
+
+    private static IEnumerable<JsonElement> Items(JsonElement of, string key) => of.TryGetProperty(key, out var items) && items.ValueKind == JsonValueKind.Array ? items.EnumerateArray() : [];
 
     private sealed class Heard : LogWriter
     {

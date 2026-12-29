@@ -17,7 +17,8 @@ internal readonly record struct SceneItem(string Name, int Start, int KeyEnd, in
 internal sealed record SceneItems(bool IsList, int Open, int Close, List<SceneItem> All)
 {
     /// <summary>Of a key written twice the last one counts, as it does for the engine.</summary>
-    public int IndexOf(string name) => All.FindLastIndex(item => item.Name == name);
+    public int IndexOf(string name) =>
+        !IsList ? All.FindLastIndex(item => item.Name == name) : int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var place) && place < All.Count && All[place].Name == name ? place : -1;
 
     public int EndBefore(int index) => index == 0 ? Open : All[index - 1].ValueEnd;
     public int StartOf(int index) => index == All.Count ? Close : All[index].Start;

@@ -21,6 +21,7 @@ LevelTests.Run(Check);
 DoorTests.Run(Check);
 CallTests.Run(Check);
 ListTests.Run(Check);
+OutsideTests.Run(Check);
 Console.WriteLine($"Fluxion.GraphGames: {checks} checks passed");
 
 namespace Fluxion.GraphGames.Tests
@@ -39,10 +40,13 @@ namespace Fluxion.GraphGames.Tests
         private readonly Sounds _sounds;
         private readonly float[] _mixed = new float[MixedAtOnce];
 
-        public Game(string name, params string[] plugins)
+        public Game(string name, params string[] plugins) : this(name, again: false, plugins) { }
+
+        /// <param name="again">Whether it is a game that is started again, with the files it had.</param>
+        public Game(string name, bool again, params string[] plugins)
         {
-            Folder = Path.Combine(Path.GetTempPath(), "fluxion-graph-games", name);
-            if (Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true);
+            Folder = FolderOf(name);
+            if (!again && Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true);
             Directory.CreateDirectory(Folder);
             Application = Open(plugins);
             Graphs = new GraphHost();
@@ -50,8 +54,11 @@ namespace Fluxion.GraphGames.Tests
             Application.SetState(new Playing());
             World.AddModule(new WorldSounds(_sounds));
             World.AddSystem(new PlayAudio(_sounds));
+            Graphs.Graphs.Attach(Application.Files);
             Graphs.Graphs.Attach(World);
         }
+
+        public static string FolderOf(string name) => Path.Combine(Path.GetTempPath(), "fluxion-graph-games", name);
 
         public string Folder { get; }
         public GameApplication Application { get; }
