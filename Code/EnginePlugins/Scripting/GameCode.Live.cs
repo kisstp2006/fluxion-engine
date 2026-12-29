@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Globalization;
+using System.Security.Cryptography;
 
 namespace Fluxion.Plugins.Scripting;
 
@@ -16,7 +17,8 @@ internal sealed partial class GameCode
     private const int FoldersKept = 2;
 
     private GameAssemblies? _given;
-    private string _givenOf = "";
+    /// <summary>The files as looked at when they were given, and what stands for their code.</summary>
+    private string _givenOf = "", _givenCode = "";
 
     /// <summary>The assemblies of the files as last looked at and compiled; null where only a build of the project itself makes them whole.</summary>
     public GameAssemblies? Assemblies()
@@ -24,19 +26,29 @@ internal sealed partial class GameCode
         if (NeedsMSBuild()) return null;
         // Where they were written is told once.
         if (_given is not null && _givenOf == Id) return _given = _given with { Changed = [] };
+        if (_projects.Any(static project => project.Compiler is null)) return null;
+        // What the generators read may be saved with the same code coming of it, as a graph is whose nodes alone are others: a game that runs
+        // is not to load that as newer.
+        var code = string.Join(' ', _projects.Select(static project => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(project.Compiler!.OutputPath)))));
+        _givenOf = Id;
+        if (_given is not null && _givenCode == code) return _given = _given with { Changed = ChangedPlaces() };
+        _givenCode = code;
         var folder = NewFolder();
         var files = new List<string>();
         foreach (var project in _projects)
         {
-            if (project.Compiler is not { } compiler) return null;
+            var compiler = project.Compiler!;
             var file = Path.Combine(folder, Path.GetFileName(compiler.OutputPath));
             File.Copy(compiler.OutputPath, file);
             if (Path.ChangeExtension(compiler.OutputPath, ".pdb") is var symbols && File.Exists(symbols)) File.Copy(symbols, Path.ChangeExtension(file, ".pdb"));
             files.Add(file);
         }
-        _givenOf = Id;
-        return _given = new(files, [.. _projects.SelectMany(project => project.Compiler!.TakeChanged()).Select(place => new CodePlace(Path.GetRelativePath(root, place.File).Replace(Path.DirectorySeparatorChar, '/'), place.Line))]);
+        return _given = new(files, ChangedPlaces());
     }
+
+    private List<CodePlace> ChangedPlaces() =>
+        [.. _projects.SelectMany(static project => project.Compiler!.TakeChanged())
+            .Select(place => new CodePlace(Path.GetRelativePath(root, place.File).Replace(Path.DirectorySeparatorChar, '/'), place.Line))];
 
     private string NewFolder()
     {

@@ -25,6 +25,17 @@ internal sealed class Steps
 
     public static Steps On(GraphFile graph, string @event) => new(graph, "On" + @event.Replace(".", ""), FunctionKind.Handler, @event);
 
+    /// <summary>A function of the graph's own.</summary>
+    public static Steps Function(GraphFile graph, string name, string result, params Param[] given)
+    {
+        var steps = new Steps(graph, name, FunctionKind.Function, "");
+        (steps._function.Result, steps._function.Params) = (result, [.. given]);
+        return steps;
+    }
+
+    /// <summary>Scenes may call it.</summary>
+    public void Offered() => _function.Connectable = true;
+
     /// <summary>What it begins with: the hook's or the event's values come from it.</summary>
     public Node Entry { get; }
 
@@ -68,6 +79,13 @@ internal sealed class Steps
     {
         Do("flow.branch", "", new Given("condition", null, condition, pin));
         _after = "true";
+    }
+
+    /// <summary>What follows is done after this way out of the last step, or of <paramref name="step"/>.</summary>
+    public Steps After(string way, Node? step = null)
+    {
+        (_last, _after) = (step ?? _last, way);
+        return this;
     }
 
     public Node This() => Value("self", "");

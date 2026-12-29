@@ -6,7 +6,7 @@ namespace Fluxion.GraphGames.Tests;
 
 using static Steps;
 
-internal static class GameGraphs
+internal static class PlayedGraphs
 {
     public const double WalkingSpeed = 120, JumpSpeed = 300, DoorSeconds = 0.5, DoorAngle = 90;
 

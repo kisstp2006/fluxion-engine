@@ -93,7 +93,7 @@ public static class ApiTypeNames
     public const string Handle = "handle";
 
     /// <summary>The name of one of C#'s numbers, of a bool or a character; null for another type.</summary>
-    internal static string? OfNumber(Type type) => type.IsEnum ? null : Type.GetTypeCode(type) switch
+    public static string? OfNumber(Type type) => type.IsEnum ? null : Type.GetTypeCode(type) switch
     {
         TypeCode.Boolean => "bool",
         TypeCode.Char => "char",
@@ -322,9 +322,9 @@ public class ApiEvent(string name, string? doc, string? payload)
     public virtual void Disconnect(Entity entity, object connection) { }
 
     /// <summary>As <see cref="Connect"/>, called after all that code has connected; let go of by <see cref="DisconnectLast"/>.</summary>
-    internal virtual object? ConnectLast(Entity entity, ApiHeard heard) => null;
+    public virtual object? ConnectLast(Entity entity, ApiHeard heard) => null;
 
-    internal virtual void DisconnectLast(Entity entity, object connection) { }
+    public virtual void DisconnectLast(Entity entity, object connection) { }
 }
 
 /// <summary>The message <typeparamref name="T"/>, heard on entities.</summary>
@@ -346,14 +346,14 @@ public sealed unsafe class ApiEvent<T>(string name, string? doc, string? payload
 
     public override void Disconnect(Entity entity, object connection) => entity.Disconnect((MessageHandler<T>)connection);
 
-    internal override object ConnectLast(Entity entity, ApiHeard heard)
+    public override object ConnectLast(Entity entity, ApiHeard heard)
     {
         var handler = HandlerOf(heard);
         entity.World.Messages.ConnectLast(entity.Id, handler);
         return handler;
     }
 
-    internal override void DisconnectLast(Entity entity, object connection) => entity.World.Messages.DisconnectLast(entity.Id, (MessageHandler<T>)connection);
+    public override void DisconnectLast(Entity entity, object connection) => entity.World.Messages.DisconnectLast(entity.Id, (MessageHandler<T>)connection);
 
     // A copy on the stack, which stays where it is while it is pointed at: the queue of messages may be moved.
     private static MessageHandler<T> HandlerOf(ApiHeard heard) => (Entity _, in T message) =>

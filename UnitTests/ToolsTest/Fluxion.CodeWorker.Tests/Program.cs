@@ -36,6 +36,7 @@ const string BadCode = EndlessCode + "\n" + """
     public sealed class Refuses : Script { public Refuses() => throw new InvalidOperationException("no luck"); }
     """;
 const int Saves = 5;
+const string WithGraphs = "Graphs";
 // Runs this program as a tool that follows the game in the folder after it, until it is ended.
 const string AsTool = "follow";
 if (args is [AsTool, var followed])
@@ -43,8 +44,8 @@ if (args is [AsTool, var followed])
     using var follows = CodeWorker.Start(followed, new CodeWorkerOptions());
     Thread.Sleep(Timeout.Infinite);
 }
-// Tries only the program the worker gives to be played, or only what builds do to each other: the rest takes minutes.
-const string ProgramAlone = "program", BuildsAlone = "builds";
+// Tries only the program the worker gives to be played, only what a game that runs goes on in, or only what builds do to each other: the rest takes minutes.
+const string ProgramAlone = "program", RunningAlone = "running", BuildsAlone = "builds";
 var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
@@ -58,9 +59,15 @@ try
     File.WriteAllText(guard, GuardCode);
     File.WriteAllText(bad, BadCode);
     File.WriteAllText(Path.Combine(root, "Game", "Where.cs"), WhereCode);
+    if (args is [RunningAlone])
+    {
+        using (var alone = CodeWorker.Start(NewGame("Játék, most", WithGraphs), new CodeWorkerOptions())) GoneOnIn(alone, "Játék, most");
+        Console.WriteLine($"Fluxion code worker: {checks} checks passed");
+        return;
+    }
     if (args is [ProgramAlone])
     {
-        using (var alone = CodeWorker.Start(NewGame("Játék, most"), new CodeWorkerOptions()))
+        using (var alone = CodeWorker.Start(NewGame("Játék, most", WithGraphs), new CodeWorkerOptions()))
         {
             Played(alone, "Játék, most");
             GoneOnIn(alone, "Játék, most");
@@ -95,7 +102,7 @@ try
         LaterEnd(worker);
         ProjectFile(worker);
     }
-    using (var worker = CodeWorker.Start(NewGame("Játék"), new CodeWorkerOptions()))
+    using (var worker = CodeWorker.Start(NewGame("Játék", WithGraphs), new CodeWorkerOptions()))
     {
         Played(worker, "Játék");
         GoneOnIn(worker, "Játék");
@@ -381,6 +388,18 @@ try
         Said($"a save went on in the running game after {watch.ElapsedMilliseconds} ms, of which the game took {took.Seconds * 1000:F0}");
         Check(took is { IsNewer: true, Wrong: null, Lost: [] }, $"the game goes on in it: {took} {string.Join("; ", took.Lost)}");
 
+        // A graph gives the code its functions' names, and no more.
+        string graph = Path.Combine(root, "Game", "Assets", "door.fxgraph");
+        string Door(string function, int x) => "{\"fluxion_graph\": 1, \"functions\": [{\"name\": \"" + function + "\", \"nodes\": [{\"id\": 1, \"kind\": \"return\", \"at\": [" + x + ", 0]}]}]}";
+        Directory.CreateDirectory(Path.GetDirectoryName(graph)!);
+        File.WriteAllText(graph + ".uid", "uid://6f0c7a52-7a4e-4b0d-9c56-1f0e6a1d2b3c\n");
+        File.WriteAllText(graph, Door("Open", 0));
+        var withGraph = AssembliesFrom(worker);
+        File.WriteAllText(graph, Door("Open", 40));
+        Check(AssembliesFrom(worker) is { Changed: [] } unmoved && unmoved.Files.SequenceEqual(withGraph!.Files), "a graph whose nodes alone are others is no newer code");
+        File.WriteAllText(graph, Door("Shut", 40));
+        Check(AssembliesFrom(worker) is { } renamed && renamed.Files[0] != withGraph!.Files[0], "one whose function has another name is");
+
         File.WriteAllText(script, "namespace Meadow; public sealed class Hops : Script { int _wrong = missing; }");
         Check(AssembliesFrom(worker) is null, "of code with an error there are none");
         File.WriteAllText(script, "namespace Meadow; public sealed class Hops : Script;");
@@ -512,10 +531,10 @@ void EndsWithItsStarter(string root)
     static object Known(string script) => new { Name = script, Fault = "ended the program", Code = "" };
 }
 
-string NewGame(string title)
+string NewGame(string title, params string[] plugins)
 {
     var root = Path.Combine(work.FullName, title);
-    ProjectTemplate.Plan(new ProjectCatalog(ProjectCatalog.FindEngine()), root, title, "empty", null, "Meadow").Create();
+    ProjectTemplate.Plan(new ProjectCatalog(ProjectCatalog.FindEngine()), root, title, "empty", plugins, "Meadow").Create();
     return root;
 }
 
