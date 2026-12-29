@@ -48,18 +48,19 @@ public enum SpriteBlend : byte { Alpha, Additive, Subtractive, Multiply }
 /// <summary>A picture on a <see cref="Transform2D"/>: a region of a texture, or of the white texel for none, tinted,
 /// sized in world units and turned about its pivot. Sorted back to front by <see cref="SortLayer"/>, then
 /// <see cref="SortOrder"/>; what shares a layer, an order, a blend, a material and a texture is one draw.</summary>
+/// <remarks>Beside an <see cref="AnimatedSprite2D"/> the picture, its size, its middle and how it is mirrored are those of the frame that is played.</remarks>
 [Component(Name = "Sprite", SnakeCaseFields = true)]
 public struct Sprite2D
 {
-    public TextureId Texture;
+    [UnusedBeside(typeof(AnimatedSprite2D))] public TextureId Texture;
     public Color Tint = Color.White;
-    public Region Region = Region.Full;
+    [UnusedBeside(typeof(AnimatedSprite2D))] public Region Region = Region.Full;
     /// <summary>World units; nought is the region's width in texels.</summary>
-    public float Width;
+    [UnusedBeside(typeof(AnimatedSprite2D))] public float Width;
     /// <summary>World units; nought is the region's height in texels.</summary>
-    public float Height;
+    [UnusedBeside(typeof(AnimatedSprite2D))] public float Height;
     /// <summary>The point of it, from nought to one across and down, that sits on its transform.</summary>
-    public float PivotX = 0.5f, PivotY = 0.5f;
+    [UnusedBeside(typeof(AnimatedSprite2D))] public float PivotX = 0.5f, PivotY = 0.5f;
     [SavedAs("layer")] public short SortLayer;
     public bool Visible = true;
     /// <summary>The render layers it is on: a camera draws it where its cull mask has one of them.</summary>
@@ -68,9 +69,9 @@ public struct Sprite2D
     /// <summary>What draws it otherwise than plainly: a shader of the game's, a tint, a blend that goes before its own.</summary>
     public Handle<Material2D> Material;
     /// <summary>Mirrored left to right.</summary>
-    [SavedAs("flip_h")] public bool FlipX;
+    [SavedAs("flip_h"), UnusedBeside(typeof(AnimatedSprite2D))] public bool FlipX;
     /// <summary>Mirrored top to bottom.</summary>
-    [SavedAs("flip_v")] public bool FlipY;
+    [SavedAs("flip_v"), UnusedBeside(typeof(AnimatedSprite2D))] public bool FlipY;
     /// <summary>Sorted between the layer and the texture.</summary>
     [SavedAs("order")] public float SortOrder;
 
