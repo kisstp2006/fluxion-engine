@@ -19,6 +19,7 @@ internal static partial class Program
         Check(SpinWait.SpinUntil(() => awaited.IsCompleted, WaitedMilliseconds) && awaited.Result != ownThread, "what is awaited is done meanwhile, on threads of its own");
         held.Set();
         Task.WaitAll(pieces);
+        WaitedLoop();
 
         var (counted, others) = (0, 0);
         var done = BackgroundWork.Run(() =>
@@ -54,5 +55,39 @@ internal static partial class Program
         Volatile.Write(ref isBusy, false);
         foreach (var other in programs) other.Join();
         Check(isDone, "it goes on while other programs keep every core busy");
+    }
+
+    /// <summary>A loop that a frame waits for, while others hold every thread of the pool and every one that is there to help.</summary>
+    private static void WaitedLoop()
+    {
+        const int Items = 1000, HeldMilliseconds = 5_000;
+        ThreadPool.GetMinThreads(out var leastWorkers, out var leastPorts);
+        ThreadPool.GetMaxThreads(out var mostWorkers, out var mostPorts);
+        var threads = Environment.ProcessorCount;
+        // Not disposed of here: a thread of a busy computer may look at it only after this is over.
+        var release = new ManualResetEventSlim();
+        using var taken = new CountdownEvent(threads + BackgroundWork.Awaited.MaximumConcurrencyLevel);
+        void Hold()
+        {
+            taken.Signal();
+            release.Wait(HeldMilliseconds);
+        }
+        Check(ThreadPool.SetMinThreads(threads, leastPorts) && ThreadPool.SetMaxThreads(threads, mostPorts), "the pool is made as small as the processor");
+        try
+        {
+            for (var one = 0; one < threads; one++) ThreadPool.UnsafeQueueUserWorkItem(_ => Hold(), null);
+            for (var one = 0; one < BackgroundWork.Awaited.MaximumConcurrencyLevel; one++)
+                _ = Task.Factory.StartNew(Hold, CancellationToken.None, TaskCreationOptions.DenyChildAttach, BackgroundWork.Awaited);
+            Check(taken.Wait(HeldMilliseconds), "every thread is held");
+            var (counted, began) = (0, Environment.TickCount64);
+            Parallel.For(0, Items, BackgroundWork.WaitedFor, _ => Interlocked.Increment(ref counted));
+            Check(counted == Items && !release.IsSet && Environment.TickCount64 - began < HeldMilliseconds / 2, $"a loop that is waited for is done by who waits where nobody else can: {counted} in {Environment.TickCount64 - began} ms");
+        }
+        finally
+        {
+            release.Set();
+            ThreadPool.SetMaxThreads(mostWorkers, mostPorts);
+            ThreadPool.SetMinThreads(leastWorkers, leastPorts);
+        }
     }
 }
