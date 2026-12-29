@@ -12,6 +12,7 @@ using Fluxion.Timelines.Tests;
     ("step", StepTests.Run),
     ("sound", SoundTests.Run),
     ("scene", SceneTests.Run),
+    ("story", StoryTests.Run),
     ("handle", HandleTests.Run),
     ("live", LiveTests.Run),
 ];

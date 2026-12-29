@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../Code/EnginePlugins/Timeline/Fluxion.Timeline.csproj" />
+    <ProjectReference Include="../../../../Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
     <Using Include="System.Numerics" />
     <ProjectReference Include="../../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
