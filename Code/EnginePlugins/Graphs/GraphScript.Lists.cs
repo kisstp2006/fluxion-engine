@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Text.Json;
-using Fluxion.Core.Scenes;
-using Fluxion.Ecs;
-using Fluxion.Id;
-
 namespace Fluxion.Plugins.Scripting;
 
 public sealed unsafe partial class GraphScript
@@ -26,15 +21,5 @@ public sealed unsafe partial class GraphScript
     {
         foreach (var list in _lists) World.Lists.LetGo(list);
         _lists.Clear();
-    }
-
-    /// <summary>The UUIDs in a list that a scene gives a variable, found as the things they may be; null for none.</summary>
-    private static List<EntityId>? ThingsIn(SceneReader scene, string name, Utf8JsonReader list)
-    {
-        List<EntityId>? things = null;
-        while (list.Read() && list.TokenType != JsonTokenType.EndArray)
-            if (list.TokenType == JsonTokenType.String && Uuid.TryParse(list.GetString(), out _)) (things ??= []).Add(scene.Entity(ref list, name));
-            else list.Skip();
-        return things;
     }
 }

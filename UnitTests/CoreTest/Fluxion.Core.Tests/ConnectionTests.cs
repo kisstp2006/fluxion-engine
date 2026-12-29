@@ -205,7 +205,7 @@ internal static partial class Program
             Check(PortalIn(world).Seen is ["open 1 True"], "a call that waited for a script another call has replaced waits for the new one: " + string.Join("; ", PortalIn(world).Seen));
         }
         using (var world = ConnectedWorld($$"""
-            { "on": "Scored", "to": "{{PortalUuid}}", "call": "{{Call}}.Count", "with": { "points": { "from": "Points" }, "by": { "from": "By" }, "side": { "from": "Side" }, "words": "goal!", "push": { "X": 1.5, "Times": 3 } } },
+            { "on": "Scored", "to": "{{PortalUuid}}", "call": "{{Call}}.Count", "with": { "points": { "from": "Points" }, "by": { "from": "By" }, "side": { "from": "Side" }, "words": "goal!", "push": { "x": 1.5, "Times": 3 } } },
             { "on": "Scored", "to": "{{PortalUuid}}", "call": "{{Call}}.Count", "with": { "points": 7, "by": { "sender": true }, "side": "left", "push": [2, 4] } },
             { "on": "Scored", "to": "{{PortalUuid}}", "call": "{{Call}}.Count", "with": { "points": 8, "by": "{{PortalUuid}}" }, "later": true },
             { "on": "Scored", "call": "Timer.Start", "with": { "seconds": 30 } }

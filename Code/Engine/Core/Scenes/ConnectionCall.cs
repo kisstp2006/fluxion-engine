@@ -34,7 +34,7 @@ internal sealed unsafe class ConnectionCall
         _constants = constants.Pinned();
         MessageSize = message.Holds?.Size ?? 0;
         // A result is written somewhere, and let go. A text is a pointer and a length.
-        _resultSlots = 2 + (method.InFile?.ResultSize ?? ((method.Function?.Result ?? method.Answer?.Result) is { } result ? ConnectionConstants.SizeOf(result, method.Described) : 0)) / sizeof(ulong);
+        _resultSlots = 2 + (method.InFile?.ResultSize ?? ((method.Function?.Result ?? method.Answer?.Result) is { } result ? DescribedValues.SizeOf(result, method.Described) : 0)) / sizeof(ulong);
     }
 
     public ConnectionMessage Message { get; }
@@ -176,8 +176,8 @@ internal sealed class ConnectionConstants(int count, ScriptApiPart? near, bool t
             offset = AddText(value.GetString()!, index);
             return null;
         }
-        var into = new byte[SizeOf(type, near)];
-        if (Write(type, value, into) is { } wrong) return wrong;
+        var into = new byte[DescribedValues.SizeOf(type, near)];
+        if (DescribedValues.Read(type, value, into, near: near) is { } wrong) return wrong;
         offset = Add(into);
         return null;
     }
@@ -187,7 +187,7 @@ internal sealed class ConnectionConstants(int count, ScriptApiPart? near, bool t
     {
         if (parameter.Default is string text) return AddText(text, index);
         if (parameter.Default is byte[] itself) return Add(itself);
-        var into = new byte[SizeOf(parameter.Type, near)];
+        var into = new byte[DescribedValues.SizeOf(parameter.Type, near)];
         Span<byte> number = stackalloc byte[sizeof(ulong)];
         switch (parameter.Default)
         {
@@ -229,91 +229,4 @@ internal sealed class ConnectionConstants(int count, ScriptApiPart? near, bool t
         foreach (var (at, bytes, length) in _pointers) *(ApiText*)(start + at) = new ApiText(start + bytes, (nuint)length);
         return pinned;
     }
-
-    /// <summary>How many bytes a type of the API has; 0 for one nothing describes.</summary>
-    public static int SizeOf(string type, ScriptApiPart? near) => type switch
-    {
-        "bool" or "byte" or "sbyte" => sizeof(byte),
-        "short" or "ushort" or "char" => sizeof(short),
-        "int" or "uint" or "float" => sizeof(int),
-        "long" or "ulong" or "double" or ApiTypeNames.Handle => sizeof(long),
-        ApiTypeNames.Text => 2 * sizeof(long),
-        _ => ConnectionNames.FindType(type, near)?.Size ?? 0,
-    };
-
-    /// <summary>Writes a value over <paramref name="into"/>: null, or what the type takes when it is none of it.</summary>
-    private string? Write(string type, JsonElement value, Span<byte> into)
-    {
-        var isNumber = value.ValueKind == JsonValueKind.Number;
-        switch (type)
-        {
-            case "bool": return value.ValueKind is JsonValueKind.True or JsonValueKind.False && Put(value.GetBoolean(), into) ? null : "true or false";
-            case "float": return isNumber && value.TryGetSingle(out var single) && Put(single, into) ? null : "a number";
-            case "double": return isNumber && value.TryGetDouble(out var precise) && Put(precise, into) ? null : "a number";
-            case "sbyte": return isNumber && value.TryGetSByte(out var smallest) && Put(smallest, into) ? null : "a whole number from -128 to 127";
-            case "byte": return isNumber && value.TryGetByte(out var small) && Put(small, into) ? null : "a whole number from 0 to 255";
-            case "short": return isNumber && value.TryGetInt16(out var little) && Put(little, into) ? null : "a 16-bit whole number";
-            case "ushort": return isNumber && value.TryGetUInt16(out var unsignedLittle) && Put(unsignedLittle, into) ? null : "an unsigned 16-bit whole number";
-            case "int": return isNumber && value.TryGetInt32(out var whole) && Put(whole, into) ? null : "a whole number";
-            case "uint": return isNumber && value.TryGetUInt32(out var unsigned) && Put(unsigned, into) ? null : "an unsigned whole number";
-            case "long": return isNumber && value.TryGetInt64(out var large) && Put(large, into) ? null : "a 64-bit whole number";
-            case "ulong": return isNumber && value.TryGetUInt64(out var largest) && Put(largest, into) ? null : "an unsigned 64-bit whole number";
-            case "char": return value.ValueKind == JsonValueKind.String && value.GetString() is [var letter] && Put(letter, into) ? null : "one letter";
-            case ApiTypeNames.Handle: return value.ValueKind == JsonValueKind.Null ? null : "an entity";
-        }
-        if (ConnectionNames.FindType(type, near) is not { } described) return $"a {type}, which no code here describes";
-        return described.Kind == ApiTypeKind.Enum ? WriteMember(described, value, into) : WriteRecord(described, value, into);
-    }
-
-    private static bool Put<T>(T value, Span<byte> into) where T : unmanaged
-    {
-        MemoryMarshal.Write(into, value);
-        return true;
-    }
-
-    /// <summary>An enum's member by its name, in snake case or as in code, or by its number.</summary>
-    private static string? WriteMember(ApiType type, JsonElement value, Span<byte> into)
-    {
-        long number = 0;
-        var isFound = value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out number);
-        if (value.ValueKind == JsonValueKind.String)
-        {
-            var name = value.GetString()!.Replace("_", "");
-            foreach (var member in type.Members)
-                if (string.Equals(member.Name.Replace("_", ""), name, StringComparison.OrdinalIgnoreCase)) (number, isFound) = (member.Value, true);
-        }
-        if (!isFound) return "one of " + string.Join(", ", type.Members.Select(static member => member.Name));
-        Span<byte> bytes = stackalloc byte[sizeof(long)];
-        MemoryMarshal.Write(bytes, number);
-        bytes[..into.Length].CopyTo(into);
-        return null;
-    }
-
-    /// <summary>A struct as an object of its fields, or as a list of all of them, as a scene has a vector.</summary>
-    private string? WriteRecord(ApiType type, JsonElement value, Span<byte> into)
-    {
-        if (type.Name == nameof(Uuid) && value.ValueKind == JsonValueKind.String)
-            return Uuid.TryParse(value.GetString(), out var uuid) && Put(uuid, into) ? null : "a UUID";
-        if (type.Name == nameof(AssetId) && value.ValueKind == JsonValueKind.String)
-            return AssetId.TryParse(value.GetString(), out var asset) && Put(asset, into) ? null : $"a file's {AssetId.Scheme}";
-        if (value.ValueKind == JsonValueKind.Array)
-        {
-            if (value.GetArrayLength() != type.Fields.Length) return $"a list of {type.Fields.Length} values";
-            var at = 0;
-            foreach (var item in value.EnumerateArray())
-                if (WriteField(type.Fields[at++], item, into) is { } wrong) return wrong;
-            return null;
-        }
-        if (value.ValueKind != JsonValueKind.Object) return $"an object of the fields of a {type.Name}";
-        foreach (var given in value.EnumerateObject())
-        {
-            var at = Array.FindIndex(type.Fields, field => field.Name == given.Name);
-            if (at < 0) return $"a {type.Name}, which has no \"{given.Name}\"";
-            if (WriteField(type.Fields[at], given.Value, into) is { } wrong) return wrong;
-        }
-        return null;
-    }
-
-    private string? WriteField(ApiField field, JsonElement value, Span<byte> into) =>
-        Write(field.Type, value, into.Slice(field.Offset, SizeOf(field.Type, near))) is { } wrong ? $"{wrong} at {field.Name}" : null;
 }

@@ -30,7 +30,7 @@ internal abstract class GraphLists(Type held, string item, string title)
         new Of<Vector2>(nameof(Vector2), "list of places in 2D"),
         new Of<Vector3>(nameof(Vector3), "list of places in 3D"),
         new Of<Color>(nameof(Color), "list of colours"),
-        new OfAssets(nameof(AssetId), "list of files"),
+        new Of<AssetId>(nameof(AssetId), "list of files"),
     ];
 
     /// <summary>What a list is given by when code was built that gives or takes it.</summary>
@@ -81,12 +81,11 @@ internal abstract class GraphLists(Type held, string item, string title)
     public abstract int CountOf(ScriptLists lists, ulong list);
 
     /// <summary>Writes a list as a JSON list, as a scene keeps it: a thing by its UUID, a file by its own.</summary>
-    /// <param name="item">What the reflection registry knows of an item.</param>
-    public abstract void Write(SceneWriter scene, ReflectType item, ulong list);
+    public abstract void Write(SceneWriter scene, ulong list);
 
-    /// <summary>Puts what a scene keeps as a JSON list into a list, in place of what was there.</summary>
-    /// <param name="things">The things among it, as the scene's reader found them.</param>
-    public abstract void Read(ScriptLists lists, ReflectType item, ulong list, string json, IReadOnlyList<EntityId>? things);
+    /// <summary>Puts what a scene keeps as a JSON list into a list, in place of what was there: null, or what it takes where something is none of it.</summary>
+    /// <param name="names">What the things and the files named in it are.</param>
+    public abstract string? Read(ScriptLists lists, ulong list, JsonElement given, SceneValue names);
 
     /// <summary>Writes how many are in a list, and the first of them, for a person: nothing for one that is gone.</summary>
     /// <param name="item">How one of them is written.</param>
@@ -99,8 +98,8 @@ internal abstract class GraphLists(Type held, string item, string title)
 
         protected abstract T Taken(ApiArgs args, int index);
         protected abstract void Give(ApiResult result, T item);
-        protected abstract void Write(SceneWriter scene, ReflectType type, T item);
-        protected abstract T Read(ReflectType type, JsonElement item);
+        protected abstract void Write(SceneWriter scene, T item);
+        protected abstract string? Read(JsonElement given, SceneValue names, GameWorld world, out T item);
 
         public override ulong? HandleOf(object? list) => list is ScriptList<T> held ? ApiCall.HandleOf(held) : null;
 
@@ -120,11 +119,11 @@ internal abstract class GraphLists(Type held, string item, string title)
 
         public override int CountOf(ScriptLists lists, ulong list) => list == 0 ? 0 : lists.Find<T>(list).Count;
 
-        public override void Write(SceneWriter scene, ReflectType type, ulong list)
+        public override void Write(SceneWriter scene, ulong list)
         {
             scene.Json.WriteStartArray();
             if (list != 0)
-                foreach (var item in scene.World.Lists.Find<T>(list)) Write(scene, type, item);
+                foreach (var item in scene.World.Lists.Find<T>(list)) Write(scene, item);
             scene.Json.WriteEndArray();
         }
 
@@ -143,12 +142,16 @@ internal abstract class GraphLists(Type held, string item, string title)
             if (at < found.Count) line.Cut();
         }
 
-        public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things)
+        public override string? Read(ScriptLists lists, ulong list, JsonElement given, SceneValue names)
         {
-            using var given = JsonDocument.Parse(json);
             var items = new List<T>();
-            foreach (var item in given.RootElement.EnumerateArray()) items.Add(Read(type, item));
+            if (given.ValueKind == JsonValueKind.Array)
+                foreach (var each in given.EnumerateArray())
+                    if (Read(each, names, lists.World, out var item) is { } wrong) return wrong;
+                    else items.Add(item);
+            else if (given.ValueKind != JsonValueKind.Null) return "a list";
             Fill(lists.Find<T>(list), items);
+            return null;
         }
 
         /// <summary>The place of the first that is the same as an argument, or less than nought.</summary>
@@ -193,25 +196,13 @@ internal abstract class GraphLists(Type held, string item, string title)
         protected override T Taken(ApiArgs args, int index) => args.At<T>(index);
         protected override void Give(ApiResult result, T item) => result.Set(item);
         protected override unsafe void Write(ref ShortLine line, GameWorld world, T item, ValueText text) => text.Write(ref line, (byte*)&item, world);
-        // Not written raw, which would stand on one line with its neighbours.
-        protected override unsafe void Write(SceneWriter scene, ReflectType type, T item)
-        {
-            using var json = JsonDocument.Parse(new Value(type, &item).ToJsonUtf8());
-            json.RootElement.WriteTo(scene.Json);
-        }
+        protected override void Write(SceneWriter scene, T item) => DescribedValues.Write(scene, Item, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in item)));
 
-        protected override unsafe T Read(ReflectType type, JsonElement given)
+        protected override string? Read(JsonElement given, SceneValue names, GameWorld world, out T item)
         {
-            T item = default;
-            new Value(type, &item).FromJson(given.GetRawText());
-            return item;
+            item = default;
+            return DescribedValues.Read(Item, given, MemoryMarshal.AsBytes(new Span<T>(ref item)), names);
         }
-    }
-
-    private sealed class OfAssets(string item, string title) : Of<AssetId>(item, title)
-    {
-        protected override void Write(SceneWriter scene, ReflectType type, AssetId item) => scene.AssetValue(item);
-        protected override AssetId Read(ReflectType type, JsonElement item) => item.ValueKind == JsonValueKind.String ? AssetId.Parse(item.GetString()!) : base.Read(type, item);
     }
 
     private sealed class OfThings(string item, string title) : With<Entity>(item, title)
@@ -226,15 +217,18 @@ internal abstract class GraphLists(Type held, string item, string title)
         }
 
         // One that is gone is not kept, as a variable that holds it is not.
-        protected override void Write(SceneWriter scene, ReflectType type, Entity item)
+        protected override void Write(SceneWriter scene, Entity item)
         {
             if (item.IsAlive) scene.EntityValue(item);
         }
 
-        protected override Entity Read(ReflectType type, JsonElement item) => throw new NotSupportedException("a thing is found by the scene's reader");
-
-        public override void Read(ScriptLists lists, ReflectType type, ulong list, string json, IReadOnlyList<EntityId>? things) =>
-            Fill(lists.Find<Entity>(list), (things ?? []).Select(lists.World.EntityOf));
+        protected override string? Read(JsonElement given, SceneValue names, GameWorld world, out Entity item)
+        {
+            EntityId thing = default;
+            var wrong = DescribedValues.Read(Item, given, MemoryMarshal.AsBytes(new Span<EntityId>(ref thing)), names);
+            item = world.EntityOf(thing);
+            return wrong;
+        }
     }
 
     private sealed class OfTexts(string item, string title) : With<string>(item, title)
@@ -242,8 +236,13 @@ internal abstract class GraphLists(Type held, string item, string title)
         protected override string Taken(ApiArgs args, int index) => args.Text(index);
         protected override void Give(ApiResult result, string item) => result.SetText(item);
         protected override void Write(ref ShortLine line, GameWorld world, string item, ValueText text) => line.Add(item);
-        protected override void Write(SceneWriter scene, ReflectType type, string item) => scene.Json.WriteStringValue(item);
-        protected override string Read(ReflectType type, JsonElement item) => item.GetString() ?? "";
+        protected override void Write(SceneWriter scene, string item) => scene.Json.WriteStringValue(item);
+
+        protected override string? Read(JsonElement given, SceneValue names, GameWorld world, out string item)
+        {
+            item = given.ValueKind == JsonValueKind.String ? given.GetString()! : "";
+            return given.ValueKind is JsonValueKind.String or JsonValueKind.Null ? null : "a text";
+        }
 
         // Compared where it lies, so that looking for a text makes none.
         protected override int Find(ScriptList<string> list, ApiArgs args, int index)

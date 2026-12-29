@@ -406,7 +406,7 @@ internal static class OutsideTests
     }
 
     /// <summary>What the log says meanwhile.</summary>
-    private static string Heard(Action action)
+    internal static string Heard(Action action)
     {
         var said = new Ear();
         Core.Diagnostics.Log.AddWriter(said);

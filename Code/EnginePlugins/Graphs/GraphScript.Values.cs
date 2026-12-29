@@ -17,14 +17,8 @@ namespace Fluxion.Plugins.Scripting;
 // taken off its thing.
 public sealed unsafe partial class GraphScript
 {
-    private const string Nothing = "null";
-
-    /// <summary>A value that a scene gave a variable: as it was read, and the things that its UUIDs name there, which a thing or a list of them takes and a
-    /// text does not.</summary>
-    private readonly record struct GivenValue(string Json, EntityId? Thing, List<EntityId>? Things);
-
     /// <summary>What a scene gave the variables, until there is code that has them.</summary>
-    private Dictionary<string, GivenValue>? _given;
+    private Dictionary<string, SceneValue>? _given;
 
     /// <summary>What a variable held as its graph was taken off: its bytes, the JSON of one with text, or a copy of its list.</summary>
     private readonly record struct KeptValue(string Name, string Type, object Value);
@@ -43,10 +37,7 @@ public sealed unsafe partial class GraphScript
     {
         var hasVariables = HasVariables;
         if (hasVariables && Found(name) is null) return false;
-        // A UUID is an entity, found in the scene first, then the world; or text. Which, the graph says.
-        EntityId? thing = value.TokenType == JsonTokenType.String && Uuid.TryParse(value.GetString(), out _) ? scene.Entity(ref value, name) : null;
-        var things = value.TokenType == JsonTokenType.StartArray ? ThingsIn(scene, name, value) : null;
-        var given = new GivenValue(scene.RawText(ref value), thing, things);
+        var given = SceneValue.Read(scene, name, ref value, hasVariables ? null : _given?.GetValueOrDefault(name));
         // One that is given while it runs counts from now on, as a field of a C# script's does.
         if (hasVariables) Take(name, given);
         else (_given ??= [])[name] = given;
@@ -65,7 +56,7 @@ public sealed unsafe partial class GraphScript
             foreach (var (name, given) in _given ?? [])
             {
                 scene.Json.WritePropertyName(name);
-                Write(scene, given);
+                given.Write(scene);
             }
     }
 
@@ -98,28 +89,14 @@ public sealed unsafe partial class GraphScript
             {
                 if (!scene.WritesAll && kind.CountOf(lists, *(ulong*)at) == 0) continue;
                 json.WritePropertyName(variable.Name);
-                kind.Write(scene, _graph.Graphs.TypeNamed(kind.Item), *(ulong*)at);
+                kind.Write(scene, *(ulong*)at);
                 continue;
             }
             if (!scene.WritesAll && (variable.HoldsText ? instance.AtInitial(variable.Name) : new ReadOnlySpan<byte>(at, variable.Size).SequenceEqual(variable.Initial))) continue;
             json.WritePropertyName(variable.Name);
-            if (variable.Type == nameof(AssetId)) scene.AssetValue(*(AssetId*)at);
-            else json.WriteRawValue(instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
+            if (variable.HoldsText || !IsAsDescribed(variable)) json.WriteRawValue(instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
+            else DescribedValues.Write(scene, variable.Type, new(at, variable.Size));
         }
-    }
-
-    /// <summary>What a scene gave a variable, as it was read, and each thing by its UUID in the scene written.</summary>
-    private static void Write(SceneWriter scene, GivenValue given)
-    {
-        if (given.Thing is { } thing && scene.World.Entities.IsAlive(thing)) scene.EntityValue(thing);
-        else if (given.Things is { } things)
-        {
-            scene.Json.WriteStartArray();
-            foreach (var each in things)
-                if (scene.World.Entities.IsAlive(each)) scene.EntityValue(each);
-            scene.Json.WriteEndArray();
-        }
-        else scene.Json.WriteRawValue(given.Json, skipInputValidation: true);
     }
 
     /// <summary>The variables have lists of their own, what they held before, and what a scene gave them: once there is code that has them.</summary>
@@ -134,8 +111,8 @@ public sealed unsafe partial class GraphScript
         foreach (var (name, value) in given ?? []) Take(name, value);
     }
 
-    /// <summary>What a scene gives a variable, into the instance: as the graph's type reads it.</summary>
-    private void Take(string name, GivenValue given)
+    /// <summary>What a scene gives a variable, into the instance: whatever of it fits the variable's type.</summary>
+    private void Take(string name, SceneValue given)
     {
         var graph = _graph!;
         if (Found(name) is not { } variable)
@@ -143,19 +120,26 @@ public sealed unsafe partial class GraphScript
             Log.Warning($"{graph.Path} has no variable \"{name}\", and the value a scene gave it is passed over");
             return;
         }
-        var (isNothing, place) = (given.Json == Nothing, _instance!.Variable(name)!.Value);
-        try
-        {
-            if (variable.Type == graph.Graphs.HandleType) *(EntityId*)place.Address = isNothing ? default : given.Thing ?? throw new FormatException("a thing goes by its UUID");
-            else if (variable.List is { } kind) kind.Read(World.Lists, graph.Graphs.TypeNamed(kind.Item), *(ulong*)place.Address, isNothing ? "[]" : given.Json, given.Things);
-            else if (variable.Type == nameof(AssetId) && (isNothing | TryReadAsset(given.Json, out var asset))) *(AssetId*)place.Address = asset;
-            else if (variable.HoldsText) GiveText(variable, place.Type, given.Json);
-            else place.FromJson(given.Json);
-        }
-        catch (Exception wrong) when (wrong is ReflectException or JsonException or InvalidOperationException or FormatException)
-        {
-            Log.Warning($"{graph.Path}: the value a scene gave \"{name}\" is no {variable.Type} ({wrong.Message}), and is passed over");
-        }
+        if (given.Before is { } before) Take(name, before);
+        using var json = given.Parsed();
+        var value = json.RootElement;
+        var at = (byte*)_instance!.Memory + variable.Offset;
+        var wrong = variable.List is { } kind ? kind.Read(World.Lists, *(ulong*)at, value, given)
+            : variable.HoldsText ? TakeText(variable, value)
+            : variable.Type == graph.Graphs.HandleType ? DescribedValues.Read(ApiTypeNames.Handle, value, new(at, variable.Size), given)
+            : IsAsDescribed(variable) ? DescribedValues.Read(variable.Type, value, new(at, variable.Size), given)
+            : $"a {variable.Type} as it was when its code was made";
+        if (wrong is not null) Log.Warning($"{graph.Path}: \"{name}\" takes {wrong}, and a scene gives it {given.Json}");
+    }
+
+    /// <summary>Whether its type is as the code has it now: a graph with a mistake runs on with what it had.</summary>
+    private static bool IsAsDescribed(GraphVariable variable) => DescribedValues.SizeOf(variable.Type) == variable.Size;
+
+    private string? TakeText(GraphVariable variable, JsonElement given)
+    {
+        if (given.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) return "a text";
+        GiveText(variable, _graph!.Graphs.TypeNamed(variable.Type), given.ValueKind == JsonValueKind.Null ? "\"\"" : given.GetRawText());
+        return null;
     }
 
     /// <summary>A variable that holds text given its JSON: read over a copy of what it holds, the text into an arena, then
@@ -198,12 +182,5 @@ public sealed unsafe partial class GraphScript
         if (variable.List is { } kind) kind.Fill(World.Lists, *(ulong*)at, kept.Value);
         else if (kept.Value is string json) GiveText(variable, _graph!.Graphs.TypeNamed(variable.Type), json);
         else if (kept.Value is byte[] bytes && bytes.Length == variable.Size) bytes.CopyTo(new Span<byte>(at, variable.Size));
-    }
-
-    /// <summary>A file's id as a scene keeps it, <c>uid://…</c>; false for anything else.</summary>
-    private static bool TryReadAsset(string json, out AssetId asset)
-    {
-        asset = default;
-        return json.StartsWith('"') && AssetId.TryParse(json.Trim('"'), out asset);
     }
 }

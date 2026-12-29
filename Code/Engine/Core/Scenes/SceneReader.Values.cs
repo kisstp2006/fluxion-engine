@@ -307,16 +307,28 @@ public sealed partial class SceneReader
             text = Find(ref file, "file"u8) ? Text(ref file, key) : throw Wrong(key, "a text");
         }
         else text = Text(ref json, key);
-        var assets = _options.Files?.Assets;
-        if (assets?.TryParse(text, out var id) ?? AssetId.TryParse(text, out id)) return id;
-        // By the UUID first, so a file moved with its .uid file is found where it went; by the path when nothing here
-        // holds that UUID.
-        if (_scope.AssetsByPath.TryGetValue(text, out var given))
-            return assets is not null && assets.PathOf(given) is null && assets.TryFindId(text, out id) ? id : given;
-        if (assets?.TryFindId(text, out id) == true) return id;
+        if (TryFindAsset(text, out var id)) return id;
         var wrong = Wrong(key, $"an asset by its id, and \"{text}\" has none: no .uid file is beside it");
         throw new SceneException(wrong.Message) { Place = wrong.Place, Reason = wrong.Reason, Kind = SceneProblemKind.MissingFile };
     }
+
+    private bool TryFindAsset(string text, out AssetId id)
+    {
+        var assets = _options.Files?.Assets;
+        if (assets?.TryParse(text, out id) ?? AssetId.TryParse(text, out id)) return true;
+        // By the UUID first, so a file moved with its .uid file is found where it went; by the path when nothing here
+        // holds that UUID.
+        if (_scope.AssetsByPath.TryGetValue(text, out var given))
+        {
+            if (assets is null || assets.PathOf(given) is not null || !assets.TryFindId(text, out id)) id = given;
+            return true;
+        }
+        return assets?.TryFindId(text, out id) == true;
+    }
+
+    /// <summary>Whether a text that may be anything is the id of an asset, or the path of one that has an id.</summary>
+    internal bool HasFile(string text) =>
+        (text.StartsWith(AssetId.Scheme, StringComparison.Ordinal) || text.StartsWith(AssetDatabase.ProjectScheme, StringComparison.Ordinal)) && TryFindAsset(text, out _);
 
     /// <summary>The resource an asset is: loaded now, shared with whatever else holds it.</summary>
     public Resources.Handle<T> Resource<T>(ref Utf8JsonReader json, string key) where T : class
