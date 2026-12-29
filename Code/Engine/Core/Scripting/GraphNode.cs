@@ -7,7 +7,7 @@ namespace Fluxion.Core.Scripting;
 /// it, or without a title, a node is called by the words of the name. On a type it says the group and the icon of all its
 /// members that say none, and on a parameter only the title.
 /// <code>
-/// [GraphNode("Play a sound", "Sound", Icon = "volumeUp", Words = "audio noise", IsCommon = true)]
+/// [GraphNode("Play a sound", "Sound", Icon = "volumeHigh", Words = "audio noise", IsCommon = true)]
 /// public static void Play(Entity thing, [GraphNode("Which one")] AssetId sound) => ...;
 /// </code></summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter, Inherited = false)]
@@ -19,7 +19,7 @@ public sealed class GraphNodeAttribute(string title = "", string group = "") : A
     /// <summary>What it stands under where nodes are chosen.</summary>
     public string Group { get; } = group;
 
-    /// <summary>By the name an editor has for it, as <c>volumeUp</c>.</summary>
+    /// <summary>By the name an editor has for it, as <c>volumeHigh</c>.</summary>
     public string Icon { get; init; } = "";
 
     /// <summary>What else it may be searched by, with blanks between.</summary>

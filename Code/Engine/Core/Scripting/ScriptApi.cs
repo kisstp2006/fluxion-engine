@@ -256,6 +256,9 @@ public abstract class ApiComponent(string name, string? doc, string type)
     /// <summary>The struct itself.</summary>
     public abstract Type Component { get; }
 
+    /// <summary>The bytes of a new one, as it is added.</summary>
+    public abstract byte[] New();
+
     /// <summary>Where the entity's component is in its storage, or 0 when it has none.</summary>
     public abstract nint Find(ulong entity);
 
@@ -270,6 +273,12 @@ public abstract class ApiComponent(string name, string? doc, string type)
 public sealed unsafe class ApiComponent<T>(string name, string? doc, string type) : ApiComponent(name, doc, type) where T : unmanaged
 {
     public override Type Component => typeof(T);
+
+    public override byte[] New()
+    {
+        var fresh = new T();
+        return MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in fresh)).ToArray();
+    }
 
     public override nint Find(ulong entity) =>
         ApiCall.FromHandle<Entity>(entity).TryGet<T>(out var component) ? (nint)Unsafe.AsPointer(ref component.Value) : 0;
@@ -361,6 +370,9 @@ public sealed class ApiHook(string name, string? doc, ApiParameter[] parameters,
     public string? Doc { get; } = doc;
     public ApiParameter[] Parameters { get; } = parameters;
     public string? Result { get; } = result;
+
+    /// <inheritdoc cref="ApiFunction.Node"/>
+    public GraphNodeAttribute? Node { get; init; }
 }
 
 /// <summary>What one assembly gives the scripting API, as its generator described it.</summary>
