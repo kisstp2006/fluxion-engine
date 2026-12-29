@@ -104,9 +104,10 @@ internal static class PlayedGraphTests
         await Came("ran", Leapt, "that it runs on in the newer code");
         taken = await Changed("""{ "id": 11, "kind": "var.set", "member": "swings" }""", """{ "id": 11, "kind": "var.set", "member": "gone" }""");
         check(taken.Wrong.SequenceEqual(["res://door.fxgraph"]) && taken.Read.Count == 0, "one with a problem is not taken");
+        var atLine = 1 + GraphWatchTests.Door.AsSpan(0, GraphWatchTests.Door.IndexOf("""{ "id": 11,""", StringComparison.Ordinal)).Count('\n');
         bool IsSaid()
         {
-            lock (said) return said.Exists(line => line.StartsWith("res://door.fxgraph:19, node 11: ", StringComparison.Ordinal));
+            lock (said) return said.Exists(line => line.StartsWith($"res://door.fxgraph:{atLine}, node 11: ", StringComparison.Ordinal));
         }
         for (var waited = 0; !IsSaid() && waited < 200; waited++) await Task.Delay(10);
         lock (said) check(IsSaid(), "which is said at its node: " + string.Join('\n', said));
