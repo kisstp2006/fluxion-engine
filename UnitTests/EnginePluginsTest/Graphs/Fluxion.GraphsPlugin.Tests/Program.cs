@@ -234,28 +234,30 @@ unsafe void GraphsRun()
 // What Code/Tools/Bench measures of a script's update, a field of its own moved each frame, done by a graph.
 unsafe void GraphBench()
 {
-    const int Count = 10_000, Frames = 500, Runs = 5;
-    static double Best(GameWorld world)
+    // Many short runs, of which the fastest had the processor to itself, whatever else the computer does meanwhile.
+    const int Count = 10_000, Frames = 10, Runs = 250;
+    static (double Best, double Median) Took(GameWorld world)
     {
         // Warmed up for a time rather than a number of frames: the runtime makes the code a frame runs fast only once
         // nothing new has been compiled for a while, and a short warm-up would measure part of it before.
         var warming = System.Diagnostics.Stopwatch.GetTimestamp();
         while (System.Diagnostics.Stopwatch.GetElapsedTime(warming).TotalSeconds < WarmUpSeconds) world.Step();
-        var best = double.MaxValue;
+        var took = new double[Runs];
         for (var run = 0; run < Runs; run++)
         {
             var began = System.Diagnostics.Stopwatch.GetTimestamp();
             for (var frame = 0; frame < Frames; frame++) world.Step();
-            best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames);
+            took[run] = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames;
         }
-        return best;
+        Array.Sort(took);
+        return (took[0], took[Runs / 2]);
     }
     using var scripting = new GraphHost();
-    double empty;
+    (double Best, double Median) empty;
     using (var world = new GameWorld(new FrameTime(FrameSeconds)))
     {
         scripting.Graphs.Attach(world);
-        empty = Best(world);
+        empty = Took(world);
     }
     using (var world = new GameWorld(new FrameTime(FrameSeconds)))
     {
@@ -263,8 +265,8 @@ unsafe void GraphBench()
         var mover = scripting.Graphs.Load("res://mover.fxgraph", GraphGame.Mover());
         var movers = new GraphScript[Count];
         for (var index = 0; index < Count; index++) movers[index] = world.Spawn().AddGraph(mover);
-        var frame = Best(world);
-        Console.WriteLine($"a graph's update, of {Count}:             {(frame - empty) / Count,8:F2} ns  ({*(float*)movers[^1].Instance!.Variable("x")!.Value.Address:F1} s)");
+        var frame = Took(world);
+        Console.WriteLine($"a graph's update, of {Count}:             {(frame.Best - empty.Best) / Count,8:F2} ns, median {(frame.Median - empty.Median) / Count:F2}  ({*(float*)movers[^1].Instance!.Variable("x")!.Value.Address:F1} s)");
 
         // Where it goes: the host's call for each instance, the compiled entry called straight, every instance in one
         // host call, and an update that does nothing: the VM's own cost of a call.
