@@ -76,6 +76,19 @@ public sealed partial class JsonText
     /// <summary>The line on which the key or the item at a path begins, from one; the first where it is not there.</summary>
     public int LineOf(string path) => TryFind(path, out var found) ? 1 + _text.AsSpan(..found.Start).Count((byte)'\n') : 1;
 
+    /// <summary>The lines of many, as <see cref="LineOf"/> gives them, with the text gone over once for all.</summary>
+    public int[] LinesOf(IReadOnlyList<string> paths)
+    {
+        int[] places = [.. paths.Select(path => TryFind(path, out var found, isKept: true) ? found.Start : 0)], lines = new int[places.Length];
+        var (line, counted) = (1, 0);
+        foreach (var index in Enumerable.Range(0, places.Length).OrderBy(index => places[index]))
+        {
+            line += _text.AsSpan(counted..places[index]).Count((byte)'\n');
+            (counted, lines[index]) = (places[index], line);
+        }
+        return lines;
+    }
+
     /// <summary>The text with a value at a path, or without it where <paramref name="json"/> is null. What is missing on the way is made,
     /// and the number behind a list's last item adds one. The same text when it says so already.</summary>
     /// <exception cref="ArgumentException">The path or the JSON is wrong.</exception>
@@ -111,13 +124,14 @@ public sealed partial class JsonText
     public override string ToString() => Encoding.UTF8.GetString(_text);
 
     /// <summary>Finds the value at a path, through what was found here before as far as that goes.</summary>
-    private bool TryFind(string path, out SceneItem found)
+    /// <param name="isKept">What leads to it is kept: more is asked that stands beside it.</param>
+    private bool TryFind(string path, out SceneItem found, bool isKept = false)
     {
         found = default;
         var (start, names) = (_start, SceneSyntax.Split(path));
         foreach (var name in names)
         {
-            if ((start == _start ? Items : _asked?.GetValueOrDefault(start)) is { } items)
+            if ((start == _start ? Items : isKept ? ItemsFrom(start) : _asked?.GetValueOrDefault(start)) is { } items)
             {
                 if (items.IndexOf(name) is not (>= 0 and var index)) return false;
                 found = items.All[index];

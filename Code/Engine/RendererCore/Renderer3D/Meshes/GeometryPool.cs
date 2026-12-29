@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -564,7 +565,7 @@ internal sealed class GeometryPool : IDisposable
     private static void OnEveryCore(int count, int atOnce, Action<int, int> pack)
     {
         if (count <= atOnce) pack(0, count);
-        else Parallel.ForEach(Partitioner.Create(0, count, atOnce), range => pack(range.Item1, range.Item2));
+        else Parallel.ForEach(Partitioner.Create(0, count, atOnce), BackgroundWork.WaitedFor, range => pack(range.Item1, range.Item2));
     }
 
     // Compiled well at the first call: most meshes are packed once, before the runtime would have it so.
