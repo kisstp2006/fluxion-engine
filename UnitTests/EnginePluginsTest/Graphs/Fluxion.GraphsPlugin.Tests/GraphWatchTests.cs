@@ -6,6 +6,7 @@ using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.World;
+using Fluxion.Graph.Compiler;
 using Fluxion.Plugins.Scripting;
 
 namespace Fluxion.GraphsPlugin.Tests;
@@ -76,6 +77,67 @@ internal static class GraphWatchTests
         }
     }
 
+    /// <summary>What a frame costs in which a graph does ten thousand things: in a game that no editor started, in one whose graph nobody follows, and followed.</summary>
+    public static void Bench()
+    {
+        const int Turns = 2000, Frames = 300;
+        var marks = 0;
+        try
+        {
+            foreach (var (what, isPlayed, isFollowed) in ((string, bool, bool)[])[("on its own", false, false), ("played by an editor", true, false), ("followed by it", true, true), ("only called back", false, true)])
+            {
+                Live.IsExpected = isPlayed;
+                using var project = new GraphProject(""" "plugins": { "enabled": ["Graphs"] } """);
+                var asset = project.Add("loop.fxgraph", Turning(Turns));
+                var editor = new Editor();
+                var loop = project.Put("Loop", asset);
+                project.Run(2);
+                if (!isPlayed && isFollowed)
+                {
+                    project.Graphs.Reload(loop.Graph!, GraphCompiler.Compile(GraphFile.Parse(Turning(Turns)), ApiDescription.Parse(project.Graphs.Api), watched: true).Image!);
+                    loop.Instance!.Watched = true;
+                    project.Graphs.Runtime.Marked += _ => marks++;
+                }
+                if (isPlayed && isFollowed)
+                {
+                    editor.Tell($$"""{ "watch": { "graph": "{{asset}}" } }""");
+                    void Count(Fluxion.Graph.GraphMark mark) => marks++;
+                    project.Graphs.Runtime.Marked += Count;
+                    project.Run(1);
+                    marks = 0;
+                    project.Run(1);
+                    project.Graphs.Runtime.Marked -= Count;
+                }
+                var took = new double[Frames];
+                project.Run(Frames);
+                for (var frame = 0; frame < Frames; frame++)
+                {
+                    var began = System.Diagnostics.Stopwatch.GetTimestamp();
+                    project.Run(1);
+                    took[frame] = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                }
+                Array.Sort(took);
+                Console.WriteLine($"a frame of {Turns} turns of a graph, {what}: {took[0]:F3} ms, median {took[Frames / 2]:F3}" + (isFollowed ? $"  ({marks} marks)" : ""));
+            }
+        }
+        finally
+        {
+            Live.IsExpected = false;
+            Live.SendBy(null);
+        }
+    }
+
+    private static string Turning(int turns)
+    {
+        var graph = new GraphFile { Name = "loop" };
+        graph.Variables.Add(new Variable { Name = "turns", Type = "int" });
+        var update = GraphGame.Hook(graph, "OnUpdate", out var entry);
+        var loop = GraphGame.Node(update, "flow.for").Set("from", 0).Set("to", turns);
+        update.Link(entry, "then", loop, "in");
+        update.Link(loop, "body", GraphGame.Add(update, "turns", null, null, 1), "in");
+        return graph.Write();
+    }
+
     private static void NotStartedByAnEditor(Action<bool, string> check)
     {
         using var project = new GraphProject();
@@ -117,12 +179,15 @@ internal static class GraphWatchTests
         check(Values(editor.Ran("Swing")).Count == 0, "what is as it was told is not told again: " + editor.Ran("Swing"));
 
         editor.Heard.Clear();
+        var began = System.Diagnostics.Stopwatch.GetTimestamp();
         for (var frame = 0; frame < 30; frame++)
         {
             project.Run(1);
             Thread.Sleep(10);
         }
-        check(editor.AllRan().Count(ran => ran.GetProperty("function").GetString() == "OnUpdate") is >= 2 and <= 6, "about ten times a second: " + editor.Heard.Count);
+        // Asked with the time that went by, which is any on a computer that has much else to do.
+        var (told, passed) = (editor.AllRan().Count(ran => ran.GetProperty("function").GetString() == "OnUpdate"), System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalSeconds);
+        check(told >= 2 && told <= passed * 10 + 1, $"at most ten times a second: {told} in {passed:F2} s");
 
         editor.Tell($$"""{ "watch": { "graph": "{{asset}}" } }""");
         editor.Heard.Clear();

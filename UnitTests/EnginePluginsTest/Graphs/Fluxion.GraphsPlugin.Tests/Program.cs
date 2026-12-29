@@ -25,6 +25,11 @@ void Check(bool condition, string what)
 }
 
 if (PlayedGraphTests.IsGame(args)) return;
+if (args is ["bench", "followed"])
+{
+    GraphWatchTests.Bench();
+    return;
+}
 if (args is ["bench"])
 {
     GraphBench();
