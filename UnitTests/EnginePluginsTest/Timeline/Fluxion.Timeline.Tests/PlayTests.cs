@@ -23,6 +23,7 @@ internal static class PlayTests
         SaysMarks();
         SwitchesThings();
         FindsRoles();
+        TellsWhoHasRoles();
         TwoOnOneThing();
         OthersWriteUnderIt();
     }
@@ -285,6 +286,28 @@ internal static class PlayTests
         other.Despawn();
         game.Frames(1);
         Check(XOf(hero) == 3 && XOf(hand) == 3, "one that is gone has it no more");
+    }
+
+    /// <summary>A tool that only asks is told the same as whoever plays it.</summary>
+    private static void TellsWhoHasRoles()
+    {
+        using var game = new Game();
+        var (hero, lamp, other) = (game.Spawn("Hero", new Lamp()), game.Spawn("Lamp", new Lamp()), game.Spawn("Other", new Lamp()));
+        lamp.SetParent(hero);
+        var timeline = new Timeline
+        {
+            Roles = { new TimelineRole("hero") { Entity = IdOf(hero) }, new("lamp") { Under = "hero", Path = "Lamp" }, new("round") { Under = "about", Path = "A" }, new("about") { Under = "round", Path = "B" }, new("nobody") },
+        };
+        var inner = new Timeline { Roles = { new TimelineRole("actor"), new("lamp") { Entity = IdOf(other) }, new("own") { Entity = IdOf(other) } } };
+        var player = game.Play(timeline);
+        var roles = new TimelineRoles(game.World, player.Id, timeline);
+        Check(roles.Of("hero") == hero.Id && roles.Of("lamp") == lamp.Id && roles.Of("") == player.Id, "by its id, by its path and the player itself");
+        Check(roles.Of("round").IsNone && roles.Of("nobody").IsNone && roles.Of("stranger").IsNone, "nobody has those");
+        var inside = roles.Inside(inner, new Dictionary<string, string> { ["actor"] = "hero" });
+        Check(inside.Of("actor") == hero.Id && inside.Of("lamp") == lamp.Id && inside.Of("own") == other.Id, "one inside it goes by the outer one first");
+        PlayerOf(player).Roles[0] = new RoleGiven { Role = "hero", Entity = other.Id };
+        roles = new TimelineRoles(game.World, player.Id, timeline);
+        Check(roles.Of("hero") == other.Id && roles.Of("lamp").IsNone, "whom the player gives it to, and what hangs from that one");
     }
 
     private static void TwoOnOneThing()
