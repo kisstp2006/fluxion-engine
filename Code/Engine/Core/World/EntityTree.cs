@@ -760,9 +760,9 @@ public sealed partial class EntityTree
     /// <summary>A group's members in the order they joined, the dead among them until the frame ends.</summary>
     internal List<EntityId>? MembersOf(string group) => _groups.GetValueOrDefault(group)?.Members;
 
-    /// <summary>A group's name as it was first given, or null for one never named.</summary>
-    internal string? GroupNamed(ReadOnlySpan<char> name) =>
-        _groups.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var kept, out _) ? kept : null;
+    /// <summary>The same by a name that is no string, with the name as it was first given; null for a group never named.</summary>
+    internal List<EntityId>? MembersOf(ReadOnlySpan<char> group, out string? name) =>
+        _groups.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(group, out name, out var roster) ? roster.Members : null;
 
     /// <summary>Every group named so far, empty ones too.</summary>
     public IEnumerable<string> GroupNames => _groups.Keys;

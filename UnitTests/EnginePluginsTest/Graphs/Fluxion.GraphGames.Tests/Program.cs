@@ -17,6 +17,11 @@ void Check(bool condition, string what)
     checks++;
 }
 
+if (args is ["first"])
+{
+    FirstTimes.Print();
+    return;
+}
 LevelTests.Run(Check);
 DoorTests.Run(Check);
 CallTests.Run(Check);

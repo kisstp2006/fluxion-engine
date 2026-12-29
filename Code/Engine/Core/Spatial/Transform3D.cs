@@ -308,6 +308,23 @@ public sealed class Transforms3D : WorldModule
         return TryResolve(entity, local, 1, out placed);
     }
 
+    /// <summary>The place of <see cref="TryWorldTransform"/> alone, to the last bit, without its turn and its scale.</summary>
+    public bool TryWorldPosition(EntityId entity, out Vector3 position)
+    {
+        position = default;
+        ref var local = ref _entities.Find<Transform3D>(entity, _transform);
+        if (Unsafe.IsNullRef(ref local)) return false;
+        position = local.Position;
+        var above = _tree.ParentOf(entity);
+        if (above.IsNone) return true;
+        ref var aboveLocal = ref _entities.Find<Transform3D>(above, _transform);
+        // One with no place of its own is where the world's origin is; a dead one takes its children.
+        if (Unsafe.IsNullRef(ref aboveLocal)) return _entities.IsAlive(above);
+        if (!TryResolve(above, aboveLocal, 1, out var parent)) return false;
+        position = parent.Apply(local.Position);
+        return true;
+    }
+
     /// <summary>Where the parent of <paramref name="entity"/> is in the world: the origin for none, or for a parent
     /// with no 3D place; false when the chain above is broken.</summary>
     public bool TryParentTransform(EntityId entity, out Transform3D parent)

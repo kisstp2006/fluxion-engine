@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -463,10 +464,12 @@ public readonly unsafe struct ApiArgs(void** args)
         var rooms = _rooms ??= new char[]?[FirstArguments];
         if (index >= rooms.Length) Array.Resize(ref rooms, Math.Max(index + 1, rooms.Length * 2));
         _rooms = rooms;
-        var needed = Encoding.UTF8.GetMaxCharCount(bytes.Length);
+        // No text has more chars than bytes.
         var room = rooms[index];
-        if (room is null || room.Length < needed) room = rooms[index] = new char[Math.Max(needed, FirstRoom)];
-        return room.AsSpan(0, Encoding.UTF8.GetChars(bytes, room));
+        if (room is null || room.Length < bytes.Length) room = rooms[index] = new char[Math.Max(bytes.Length, FirstRoom)];
+        // Names are plain letters nearly always, for which the general way took longer than what most calls do.
+        if (Ascii.ToUtf16(bytes, room, out var written) != OperationStatus.Done) written = Encoding.UTF8.GetChars(bytes, room);
+        return room.AsSpan(0, written);
     }
 }
 

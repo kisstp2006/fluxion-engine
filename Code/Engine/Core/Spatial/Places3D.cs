@@ -26,7 +26,7 @@ public static class Places3D
         /// <summary>Where it is in the world. Setting it leaves its turn and its scale.</summary>
         public Vector3 WorldPosition
         {
-            get => entity.WorldPlace.Position;
+            get => TransformsOf(entity).TryWorldPosition(entity.Id, out var position) ? position : throw NoPlace(entity);
             set => entity.SetWorldPlace(value, entity.WorldPlace.Rotation);
         }
 

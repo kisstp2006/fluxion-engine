@@ -6,6 +6,7 @@ using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
+using Fluxion.Renderer2D;
 
 internal static partial class Program
 {
@@ -26,6 +27,39 @@ internal static partial class Program
         child.WorldRotation = Quaternion.Identity;
         Check(near(child.WorldPlace.Forward, -Vector3.UnitZ), "and turned in the world");
         Check(Throws<InvalidOperationException>(() => _ = world.Spawn().WorldPosition), "an entity with no place says so");
+
+        // Its place alone is asked for by a shorter way, which has to come to the same, uneven scales and all.
+        Entity at = default, flat = default;
+        for (var link = 1; link <= 12; link++)
+        {
+            var (inner, innerFlat) = (world.Spawn(new Transform3D { Position = new(link, 0.3f * link, -1), RotationDegrees = new(10 * link, 25, link), Scale = new(1, 1 + 0.1f * link, 0.7f) }),
+                                      world.Spawn(new Transform2D { Position = new(link, 7), Rotation = 0.4f * link, ScaleX = 1.2f, ScaleY = 0.9f }));
+            if (link == 6) (inner, innerFlat) = (world.Spawn(), world.Spawn());
+            if (link > 1)
+            {
+                inner.SetParent(at);
+                innerFlat.SetParent(flat);
+            }
+            (at, flat) = (inner, innerFlat);
+            if (link == 6) continue;
+            Check(at.WorldPosition == at.WorldPlace.Position, $"a place alone is that of the whole transform, {link} deep: {at.WorldPosition}, {at.WorldPlace.Position}");
+            Check(world.ModuleOrAdd<Transforms2D>().TryWorldTransform(flat.Id, out var whole) && flat.PlaceIn2D() == whole.Position, $"and in 2D: {flat.PlaceIn2D()}, {whole.Position}");
+        }
+    }
+
+    private static unsafe void TextsOfCalls()
+    {
+        foreach (var text in (string[])["player", "", "játékosok 🎈 és mások", new string('a', 300), new string('é', 300), "the end is not plain: ő"])
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            fixed (byte* at = bytes)
+            {
+                var given = new ApiText(at, (nuint)bytes.Length);
+                void* argument = &given;
+                var args = &argument;
+                Check(new ApiArgs(args).Chars(0).SequenceEqual(text) && new ApiArgs(args).Text(0) == text, $"a text comes to a call as it was given: {text}");
+            }
+        }
     }
 
     private static void ScriptsByType()

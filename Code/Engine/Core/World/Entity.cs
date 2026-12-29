@@ -269,7 +269,7 @@ public readonly struct EntityGroups
     public EntityGroup this[string name] => new(_world, name);
 
     /// <summary>The same for a name that is no string, as a graph gives it: nothing is made for a group that something was ever in.</summary>
-    public EntityGroup this[ReadOnlySpan<char> name] => new(_world, _world.Tree.GroupNamed(name) ?? name.ToString());
+    public EntityGroup this[ReadOnlySpan<char> name] => _world.Tree.MembersOf(name, out var kept) is { } members ? new(_world, kept!, members) : new(_world, name.ToString());
 
     /// <summary>Every group named so far, empty ones too.</summary>
     public IEnumerable<string> Names => _world.Tree.GroupNames;
@@ -279,10 +279,12 @@ public readonly struct EntityGroups
 public readonly struct EntityGroup
 {
     private readonly GameWorld _world;
+    /// <summary>Its members where they were looked up with its name already.</summary>
+    private readonly List<EntityId>? _members;
 
-    internal EntityGroup(GameWorld world, string name)
+    internal EntityGroup(GameWorld world, string name, List<EntityId>? members = null)
     {
-        _world = world;
+        (_world, _members) = (world, members);
         Name = name;
     }
 
@@ -304,7 +306,7 @@ public readonly struct EntityGroup
         foreach (var member in this) _world.Messages.Send(member.Id, message);
     }
 
-    public Enumerator GetEnumerator() => new(_world, _world.Tree.MembersOf(Name));
+    public Enumerator GetEnumerator() => new(_world, _members ?? _world.Tree.MembersOf(Name));
 
     public struct Enumerator
     {

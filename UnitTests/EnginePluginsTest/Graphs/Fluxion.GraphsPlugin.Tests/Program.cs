@@ -35,6 +35,11 @@ if (args is ["bench", "followed"])
     GraphWatchTests.Bench();
     return;
 }
+if (args is ["bench", "waits"])
+{
+    GraphWaitBench.Run();
+    return;
+}
 if (args is ["bench"])
 {
     GraphBench();
