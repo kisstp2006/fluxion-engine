@@ -18,6 +18,7 @@
     <ProjectReference Include="../../../Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Timeline/Fluxion.Timeline.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
@@ -32,6 +33,7 @@
     <Played Include="light" Called="LightTour" Shares="tour" />
     <Played Include="physics" Called="Playground" Shares="tour" />
     <Played Include="vr" Called="VirtualReality" />
+    <Played Include="timeline" Called="NightFalls" />
     <Played Include="ui-tour" Called="InterfaceTour" />
     <Played Include="immediate-tour" Called="ImmediateTour" />
     <!-- What its pages show of themselves. -->
