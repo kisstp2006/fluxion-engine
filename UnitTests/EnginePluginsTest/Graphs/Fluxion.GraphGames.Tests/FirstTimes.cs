@@ -8,7 +8,8 @@ using Fluxion.Plugins.Scripting;
 
 namespace Fluxion.GraphGames.Tests;
 
-/// <summary>What the first door that opens in a game costs its frame, and how much of that is the runtime making code ready; with the argument <c>first</c>.</summary>
+/// <summary>What the first door that opens in a game costs its frame, and how much of that is the runtime making code ready; with the argument <c>first</c>,
+/// and <c>first remembered</c> for a game that has ready what the one before it called.</summary>
 internal static class FirstTimes
 {
     public static void Print()

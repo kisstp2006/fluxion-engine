@@ -36,6 +36,7 @@ public partial class GameApplication : IDisposable
         options.ProjectRoot ??= GameApplicationOptions.FindProjectRoot();
         if (!IsGuest) options.RaiseStarting();
         if (options.CacheRoot is { } caches) DiskCache.Root = caches;
+        if (options.RemembersCalls is true) EarlierCalls.MakeReady();
         if (options.MakeAheadFolder is { } made)
         {
             _makesAhead = true;

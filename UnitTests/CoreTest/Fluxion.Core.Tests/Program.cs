@@ -466,7 +466,7 @@ internal static partial class Program
         PipelinesKeptOnDisk,
         UnusedShadersTrimmed,
         KeptOnDisk,
-        KeptWhereToldAndMemorySaid,
+        KeptWhereToldAndMemorySaid, EarlierCallsAreReady,
         MadeAheadIsFoundAndCopied,
         ScenesDrawnForAnExport,
         ScriptsRun,
@@ -510,6 +510,11 @@ internal static partial class Program
     /// <summary>Runs all, or with "2/3" the second third of them, so that several of these programs share them out.</summary>
     private static int Main(string[] args)
     {
+        if (args is [CallsLate, ..])
+        {
+            CallLate(args);
+            return 0;
+        }
         int[] part = [.. (args is [var asked] ? asked : "1/1").Split('/').Select(int.Parse)];
         var (first, end) = (Tests.Length * (part[0] - 1) / part[1], Tests.Length * part[0] / part[1]);
         foreach (var test in Tests[first..end])

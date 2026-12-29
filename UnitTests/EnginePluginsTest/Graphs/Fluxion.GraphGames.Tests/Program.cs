@@ -17,8 +17,9 @@ void Check(bool condition, string what)
     checks++;
 }
 
-if (args is ["first"])
+if (args is ["first", ..])
 {
+    Game.RemembersCalls = args.Contains("remembered");
     FirstTimes.Print();
     return;
 }
@@ -62,6 +63,9 @@ namespace Fluxion.GraphGames.Tests
             Graphs.Graphs.Attach(World);
         }
 
+        /// <summary>Whether games that are made from now on do so as those that a player starts.</summary>
+        public static bool RemembersCalls { get; set; }
+
         public static string FolderOf(string name) => Path.Combine(Path.GetTempPath(), "fluxion-graph-games", name);
 
         public string Folder { get; }
@@ -74,7 +78,7 @@ namespace Fluxion.GraphGames.Tests
         public GameApplication Open(params string[] plugins) => new(new GameApplicationOptions
         {
             Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = Folder, UserRoot = Path.Combine(Folder, "user"),
-            Plugins = plugins, FixedFrameSeconds = FrameSeconds,
+            Plugins = plugins, FixedFrameSeconds = FrameSeconds, RemembersCalls = RemembersCalls, CacheRoot = RemembersCalls ? FolderOf("caches") : null,
         });
 
         /// <summary>A file of the game with an identity, and what it is known by.</summary>

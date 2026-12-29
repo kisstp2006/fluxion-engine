@@ -29,6 +29,9 @@ public sealed class GameApplicationOptions
     /// <summary>The folder of what is kept between runs because it is slow to make, compiled shaders and compressed pictures; null is
     /// the one every program on the engine shares (<see cref="Files.DiskCache.Root"/>).</summary>
     public string? CacheRoot { get; set; }
+    /// <summary>Whether what an earlier run of this program called is made ready off the game's thread from its start on, rather than in the frame that calls it first; null is no.
+    /// It is noted beside <see cref="CacheRoot"/>'s other files. A program that is started by its command line does so (<see cref="FromArguments"/>).</summary>
+    public bool? RemembersCalls { get; set; }
     /// <summary>Plays nothing, but makes ahead what the game's scenes are slow to draw for the first time, and copies it into this
     /// folder: what an export runs the game for. Null plays the game.</summary>
     public string? MakeAheadFolder { get; set; }
@@ -222,6 +225,8 @@ public sealed class GameApplicationOptions
             options.FixedFrameSeconds ??= Time.FrameTime.DefaultFixedDelta;
             options.FrameLimit ??= CaptureFrames;
         }
+        // One that plays nothing calls little of what a game does.
+        options.RemembersCalls ??= options.MakeAheadFolder is null && options.DescribeFolder is null;
         return options;
     }
 
