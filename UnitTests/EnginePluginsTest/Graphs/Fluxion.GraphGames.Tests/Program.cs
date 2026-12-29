@@ -22,6 +22,7 @@ DoorTests.Run(Check);
 CallTests.Run(Check);
 ListTests.Run(Check);
 OutsideTests.Run(Check);
+MemoryTests.Run(Check);
 Console.WriteLine($"Fluxion.GraphGames: {checks} checks passed");
 
 namespace Fluxion.GraphGames.Tests

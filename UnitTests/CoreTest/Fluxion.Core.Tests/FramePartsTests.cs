@@ -4,11 +4,14 @@ using Fluxion.Core.Diagnostics;
 
 internal static partial class Program
 {
+    private sealed class NamedWithin;
+
     /// <summary>What the parts of a frame take is counted once each, those within others too, and only while a report is kept, on the thread it is kept for.</summary>
     private static void PartsOfFrames()
     {
         const string Outer = "outer", Inner = "inner", Elsewhere = "elsewhere";
         const double Short = 2, Long = 12;
+        const int Frames = 100;
         using (FrameParts.Of(Outer)) { }
         Check(!FrameParts.AreKept && FrameParts.OfFrame.Count == 0, "no part is counted while no report is kept");
         FrameParts.Begin();
@@ -29,6 +32,14 @@ internal static partial class Program
             thread.Start();
             thread.Join();
             Check(!FrameParts.OfFrame.ContainsKey(Elsewhere), "what another thread does meanwhile is no part of the frame");
+            var within = new NamedWithin();
+            using (FrameParts.Of(within)) { }
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var frame = 0; frame < Frames; frame++)
+                using (FrameParts.Of(within)) { }
+            var made = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(made == 0 && FrameParts.OfFrame["Program.NamedWithin"].Times == Frames + 1,
+                  $"what is named after its kind and the one that has it is counted without garbage, which the report would take for the game's: {made} bytes");
             FrameParts.AddCard("shade", 2);
             FrameParts.AddCard("shade", 6);
             Check(FrameParts.OfCard.SequenceEqual([("shade", 4.0, 6.0)]), "a pass on the card has its mean and its most");

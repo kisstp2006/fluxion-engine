@@ -13,6 +13,8 @@ public static class FrameParts
 {
     private static readonly Dictionary<string, (long Ticks, int Times)> Taken = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, (double Sum, double Most, int Count)> CardTaken = new(StringComparer.Ordinal);
+    /// <summary>The names of kinds of things, put together once: made anew in each frame they would be in the report as the game's memory.</summary>
+    private static readonly Dictionary<Type, string> Names = [];
     private static Thread? _thread;
     /// <summary>What the parts took that ended within the open one.</summary>
     private static long _within;
@@ -24,10 +26,14 @@ public static class FrameParts
     public static Part Of(string name) => _thread is not null && _thread == Thread.CurrentThread ? new(name) : default;
 
     /// <summary>A part named after a kind of thing.</summary>
-    public static Part Of(object thing) => _thread is not null ? Of(NameOf(thing.GetType())) : default;
+    public static Part Of(object thing) => _thread is not null && _thread == Thread.CurrentThread ? new(NameOf(thing.GetType())) : default;
 
     /// <summary>That of a kind within another one says both: many have a "Layer".</summary>
-    private static string NameOf(Type kind) => kind.DeclaringType is { } outer ? $"{outer.Name}.{kind.Name}" : kind.Name;
+    private static string NameOf(Type kind)
+    {
+        ref var name = ref CollectionsMarshal.GetValueRefOrAddDefault(Names, kind, out _);
+        return name ??= kind.DeclaringType is { } outer ? $"{outer.Name}.{kind.Name}" : kind.Name;
+    }
 
     /// <summary>What a pass took on the graphics card, in milliseconds, in one frame that it has finished.</summary>
     public static void AddCard(string pass, double milliseconds)
@@ -41,6 +47,7 @@ public static class FrameParts
     {
         Taken.Clear();
         CardTaken.Clear();
+        Names.Clear();
         (_thread, _within) = (Thread.CurrentThread, 0);
     }
 

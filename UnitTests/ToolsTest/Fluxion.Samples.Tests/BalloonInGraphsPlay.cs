@@ -25,6 +25,17 @@ internal static class BalloonInGraphsPlay
         Check.True(Left() == Stars, "every star waits to be collected");
         game.Picture(pictures, "balloon 0");
 
+        // The least of a few rounds: a list that has to grow once is not a frame's.
+        const int Rounds = 3;
+        var least = long.MaxValue;
+        for (var round = 0; round < Rounds; round++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            game.Frames(60);
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        Check.True(least == 0 || pictures is not null, $"while nobody plays, a frame takes no memory: {least} bytes in 60");
+
         const int Frames = 30;
         game.Hold(Frames, Key.D);
         var way = PlaceOf("Balloon").X - start.X;
