@@ -469,6 +469,7 @@ internal static partial class Program
         MadeAheadIsFoundAndCopied,
         ScenesDrawnForAnExport,
         ScriptsRun,
+        ScriptsChooseTheirHooks,
         ScriptsStop,
         ScriptsAddedAndHeard,
         ScriptFailures,

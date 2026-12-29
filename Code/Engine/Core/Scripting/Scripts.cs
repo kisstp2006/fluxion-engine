@@ -36,7 +36,7 @@ public sealed partial class Scripts : WorldModule
     }
 
     /// <summary>Which hook a walk calls.</summary>
-    private enum Hook : byte { FixedUpdate, Update, Input, UnhandledInput }
+    private enum Walked : byte { FixedUpdate, Update, Input, UnhandledInput }
 
     private const int InitialCapacity = 16;
 
@@ -184,30 +184,42 @@ public sealed partial class Scripts : WorldModule
             if (script.Stopped) continue;
             script.Started = true;
             MarkActive(script);
-            var hooks = script.Hooks;
-            if ((hooks & ScriptHooks.FixedUpdate) != 0) _fixed.Add(script);
-            if ((hooks & ScriptHooks.Update) != 0) _update.Add(script);
-            if ((hooks & ScriptHooks.Input) != 0) _input.Add(script);
-            if ((hooks & ScriptHooks.UnhandledInput) != 0) _unhandled.Add(script);
-            if ((hooks & ScriptHooks.Stop) != 0) _stop.Add(script);
-            _current = script;
+            _current = _isStarting = script;
             try
             {
                 script.ScriptType.Hears?.Invoke(script);
-                if ((hooks & ScriptHooks.Start) != 0) script.Start();
+                if ((script.Hooks & ScriptHooks.Start) != 0) script.Start();
             }
             catch (Exception failure)
             {
                 Fail(script, "OnStart", failure);
             }
+            // By now it has said which it has a use for.
+            Hook(script);
         }
-        _current = null;
+        _current = _isStarting = null;
         _starting.Clear();
         // What a scene has called of them, now that they are started.
         var whenStarted = WhenStarted;
         WhenStarted = null;
         whenStarted?.Invoke();
     }
+
+    /// <summary>Into the lists of the hooks that are called of it.</summary>
+    private void Hook(Script script)
+    {
+        var hooks = script.Hooks;
+        if ((hooks & ScriptHooks.FixedUpdate) != 0) _fixed.Add(script);
+        if ((hooks & ScriptHooks.Update) != 0) _update.Add(script);
+        if ((hooks & ScriptHooks.Input) != 0) _input.Add(script);
+        if ((hooks & ScriptHooks.UnhandledInput) != 0) _unhandled.Add(script);
+        if ((hooks & ScriptHooks.Stop) != 0) _stop.Add(script);
+    }
+
+    /// <summary>Other hooks of a script are called from the next walk on. The one that starts just now is not in the lists yet.</summary>
+    internal void HooksChanged(Script script) => _areHooksOthers |= script.Started && script != _isStarting;
+    private bool _areHooksOthers;
+    private Script? _isStarting;
 
     /// <summary>Each event of the frame, in order: to each <c>OnInput</c> until one takes it; then, if none did and the
     /// interface did not have it, to each <c>OnUnhandledInput</c> until one takes it.</summary>
@@ -219,9 +231,9 @@ public sealed partial class Scripts : WorldModule
         var input = World.Input;
         foreach (var happened in input.Events)
         {
-            Walk(_input, Hook.Input, happened);
+            Walk(_input, Walked.Input, happened);
             if (happened.Handled || TakenByInterface(input, happened)) continue;
-            Walk(_unhandled, Hook.UnhandledInput, happened);
+            Walk(_unhandled, Walked.UnhandledInput, happened);
         }
     }
 
@@ -238,7 +250,7 @@ public sealed partial class Scripts : WorldModule
     {
         using var scope = Enter();
         if (_starting.Count > 0) StartAdded();
-        Walk(_fixed, Hook.FixedUpdate, null);
+        Walk(_fixed, Walked.FixedUpdate, null);
     }
 
     private void RunUpdate()
@@ -246,14 +258,15 @@ public sealed partial class Scripts : WorldModule
         using var scope = Enter();
         if (_starting.Count > 0) StartAdded();
         if (_waitingCount > 0) ResumeWaiting();
-        Walk(_update, Hook.Update, null);
+        Walk(_update, Walked.Update, null);
     }
 
     /// <summary>Calls one hook of every script in <paramref name="hook"/> that runs now: not taken off, switched on,
     /// running in this frame's pause, and on an active entity. An input hook stops at the script that takes the event.
     /// The try is around the walk, not each call: a hook that throws is reported and the walk goes on after it.</summary>
-    private void Walk(HookList hook, Hook which, InputEvent? happened)
+    private void Walk(HookList hook, Walked which, InputEvent? happened)
     {
+        if (_areHooksOthers) HookAgain();
         var world = World;
         var entities = world.Entities;
         if (entities.Structure != _activeAt) RefreshActive(entities);
@@ -276,13 +289,13 @@ public sealed partial class Scripts : WorldModule
                     if (entities.Structure == activeAt ? (state & Script.Inactive) != 0 : !script.Entity.IsActive) continue;
                     switch (which)
                     {
-                        case Hook.Update:
+                        case Walked.Update:
                             script.Update(delta);
                             break;
-                        case Hook.FixedUpdate:
+                        case Walked.FixedUpdate:
                             script.FixedUpdate(delta);
                             break;
-                        case Hook.Input:
+                        case Walked.Input:
                             script.HearInput(happened!);
                             if (happened!.Handled) return;
                             break;
@@ -297,9 +310,9 @@ public sealed partial class Scripts : WorldModule
             {
                 Fail(scripts[index], which switch
                 {
-                    Hook.Update => "OnUpdate",
-                    Hook.FixedUpdate => "OnFixedUpdate",
-                    Hook.Input => "OnInput",
+                    Walked.Update => "OnUpdate",
+                    Walked.FixedUpdate => "OnFixedUpdate",
+                    Walked.Input => "OnInput",
                     _ => "OnUnhandledInput",
                 }, failure);
                 index++;

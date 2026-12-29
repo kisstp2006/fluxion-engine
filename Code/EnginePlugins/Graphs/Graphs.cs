@@ -282,6 +282,7 @@ public sealed class Graph
         Path = path;
         Asset = asset;
         Module = module;
+        Host = graphs.Host;
     }
 
     public Graphs Graphs { get; }
@@ -312,7 +313,7 @@ public sealed class Graph
 
     public ulong Module { get; }
 
-    /// <summary>One more each time its code changes: what a script on it connects its handlers again by.</summary>
+    /// <summary>One more each time its code changes.</summary>
     public int Version { get; private set; }
 
     /// <summary>Whether it has code: false while it has never compiled.</summary>
@@ -329,7 +330,12 @@ public sealed class Graph
 
     /// <summary>The image a reload is loading, taken when the host says it loaded.</summary>
     internal byte[]? Pending { get; set; }
-    internal bool Starts, FixedUpdates, Updates, Stops, Inputs, UnhandledInputs;
+    internal bool Starts, Stops;
+    /// <summary>Those its code has of what is called again and again.</summary>
+    internal ScriptHooks Hooks;
+    internal readonly ScriptHost Host;
+    /// <summary>The scripts that run it.</summary>
+    internal readonly HashSet<GraphScript> Running = [];
     internal Handler[] Handlers = NoHandlers;
     internal Awaited[] Waited = NoneWaited;
 
@@ -348,11 +354,10 @@ public sealed class Graph
             if (variable.Exported && (Scene.KeepsForEveryScript(variable.Name) || variable.Name == GraphScript.GraphKey))
                 host.Report(Module, Severity.Warning, $"the variable \"{variable.Name}\" is called as something that a scene keeps for every graph, and what a scene gives it is lost: give it another name", Path);
         Starts = host.HasHook(Module, Graphs.Start);
-        FixedUpdates = host.HasHook(Module, Graphs.FixedUpdate);
-        Updates = host.HasHook(Module, Graphs.Update);
         Stops = host.HasHook(Module, Graphs.Stop);
-        Inputs = host.HasHook(Module, Graphs.Input);
-        UnhandledInputs = host.HasHook(Module, Graphs.UnhandledInput);
+        ScriptHooks Has(uint hook, ScriptHooks which) => host.HasHook(Module, hook) ? which : ScriptHooks.None;
+        Hooks = Has(Graphs.FixedUpdate, ScriptHooks.FixedUpdate) | Has(Graphs.Update, ScriptHooks.Update)
+                | Has(Graphs.Input, ScriptHooks.Input) | Has(Graphs.UnhandledInput, ScriptHooks.UnhandledInput);
         var handlers = new List<Handler>();
         foreach (var (function, heard) in GraphImage.Handlers(image))
             if (MessageNamed(heard) is { } message && host.Entry(Module, function) is { IsNull: false } entry) handlers.Add(new Handler(message, entry));
@@ -362,6 +367,7 @@ public sealed class Graph
             if (MessageNamed(name) is { } message) waited.Add(new Awaited(message, host.Api.Event(name)));
         Waited = waited.Count == 0 ? NoneWaited : [.. waited];
         Version++;
+        foreach (var script in Running) script.TakeCode();
         Graphs.Watch?.Changed(this);
     }
 
