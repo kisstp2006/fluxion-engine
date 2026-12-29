@@ -127,16 +127,37 @@ try
     await running.Task.WaitAsync(patience);
     Check((await hung.StopAsync()).Outcome == PlayOutcome.Stopped, "one that hangs is ended");
 
-    var givenUp = new PlaySession(Options("end"));
-    givenUp.Start();
-    await Task.Delay(300);
-    Check(await givenUp.StopAsync() == new PlayEnd(PlayOutcome.Stopped, null), "a build is given up");
+    var (givenUp, longest) = await StoppedAfter(300, Options("end"));
+    Check(givenUp == new PlayEnd(PlayOutcome.Stopped, null), "a build is given up");
+    // Windows looks long at a program it has not seen yet before it starts it, and at one of these times it does so.
+    var made = Path.Combine(folder.FullName, "Game", "bin", "Release", "net10.0");
+    foreach (var after in (int[])[5, 20, 40])
+    {
+        var unseen = folder.CreateSubdirectory("unseen" + after).FullName;
+        foreach (var file in Directory.GetFiles(made)) File.Copy(file, Path.Combine(unseen, Path.GetFileName(file)));
+        using (var program = File.Open(Path.Combine(unseen, "Game.exe"), FileMode.Append)) program.Write(BitConverter.GetBytes(Stopwatch.GetTimestamp()));
+        longest = Math.Max(longest, (await StoppedAfter(after, Options("play", program: Path.Combine(unseen, "Game.dll")))).Asked);
+    }
+    const double MostMilliseconds = 100;
+    Check(longest < MostMilliseconds, $"who asks for it goes on at once, also while a build is ended or a program starts: held up for {longest:0} ms at the most");
     Time("stopping");
     await DoorTests.Run(folder.FullName, Check);
     Time("games that come in by the door, and an editor that is gone");
     if (Environment.GetEnvironmentVariable("FLUXION_TEST_GAME") is { Length: > 0 } real) await PlayReal(real);
     Console.WriteLine($"Fluxion.Play: {checks} checks passed");
     return 0;
+
+    // How it ended, and for how long the one who asked for its end was held up, in milliseconds.
+    static async Task<(PlayEnd End, double Asked)> StoppedAfter(int milliseconds, PlayOptions options)
+    {
+        var session = new PlaySession(options);
+        session.Start();
+        await Task.Delay(milliseconds);
+        var asked = Stopwatch.GetTimestamp();
+        var ending = session.StopAsync();
+        var held = Stopwatch.GetElapsedTime(asked).TotalMilliseconds;
+        return (await ending, held);
+    }
 
     static int HeldThreads()
     {
@@ -145,9 +166,9 @@ try
         return most - free;
     }
 
-    PlayOptions Options(string? scene, bool build = true) => new()
+    PlayOptions Options(string? scene, bool build = true, string? program = null) => new()
     {
-        ProjectFolder = folder.FullName, Scene = scene, OverlayFolder = Path.Combine(folder.FullName, "unsaved"), Build = build, Arguments = ["--size", "640x360"],
+        ProjectFolder = folder.FullName, Scene = scene, OverlayFolder = Path.Combine(folder.FullName, "unsaved"), Build = build, Program = program, Arguments = ["--size", "640x360"],
         StopTime = TimeSpan.FromSeconds(1), Environment = new Dictionary<string, string> { ["MSBUILDDISABLENODEREUSE"] = "1" },
     };
 }

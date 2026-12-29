@@ -77,15 +77,20 @@ public sealed class PlaySession : IPlayedGame
     public async Task<PlayEnd> StopAsync()
     {
         if (!_started) return new PlayEnd(PlayOutcome.Stopped, null);
-        _stopping.Cancel();
-        Send("quit");
+        // On other threads: to end a build or to wait for a program that is starting takes Windows a good while, and who asks is mostly a window.
+        var givenUp = _stopping.CancelAsync();
+        await Task.Run(() => Write("quit")).ConfigureAwait(false);
+        await givenUp.ConfigureAwait(false);
         if (await Task.WhenAny(_end.Task, Task.Delay(_options.StopTime)).ConfigureAwait(false) != _end.Task) Kill();
         return await _end.Task.ConfigureAwait(false);
     }
 
     /// <summary>A command for the game's console, taken before its next frame: <c>renderer.vsync off</c>. False where no
     /// game runs.</summary>
-    public bool Send(string command)
+    public bool Send(string command) => _game is not null && Write(command);
+
+    /// <summary>The same for a game that may be starting just now: it is waited for.</summary>
+    private bool Write(string command)
     {
         lock (_program)
         {
