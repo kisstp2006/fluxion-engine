@@ -7,10 +7,14 @@
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
     <RootNamespace>Fluxion.Export</RootNamespace>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
     <Description>Makes a copy of a game that runs on another computer: its program, its files and the licences of what it is made with.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Tools/Libs/GraphCompiler/Fluxion.Graph.Compiler.csproj" />
+    <!-- Where in a graph's text a problem is; the plugin would bring the engine's running part of graphs with it. -->
+    <Compile Include="../../EnginePlugins/Graphs/GraphText.cs" Link="GraphText.cs" />
     <InternalsVisibleTo Include="Fluxion.Export.Tests" />
   </ItemGroup>
 </Project>
