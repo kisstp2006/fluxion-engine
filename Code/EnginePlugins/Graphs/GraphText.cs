@@ -5,18 +5,31 @@ using Fluxion.Core.Files;
 
 namespace Fluxion.Plugins.Scripting;
 
-/// <summary>What the engine reads of a graph's text, which is only where in it something stands.</summary>
+/// <summary>What is to be known of a graph's file besides what the graph is: whether it is its text or what that was compiled to, and where in the text something
+/// stands.</summary>
 internal static class GraphText
 {
+    /// <summary>What a game writes the API of its graphs into for the tools that ask it.</summary>
+    public const string ApiFile = "graphs.api.json";
     private const byte LineEnd = (byte)'\n';
     private const string EntryKind = "entry";
+
+    /// <summary>Whether it holds what the VM loads rather than the graph's text: the first four bytes say.</summary>
+    public static bool IsCompiled(ReadOnlySpan<byte> file) => file.StartsWith("FXGB"u8);
+
+    public static string Of(ReadOnlySpan<byte> file) => Encoding.UTF8.GetString(WithoutMark(file));
+
+    /// <summary>Whether reading a text throws this because it is no graph's.</summary>
+    public static bool IsUnreadable(Exception thrown) => thrown is JsonException or FormatException or InvalidOperationException or KeyNotFoundException;
+
+    private static ReadOnlySpan<byte> WithoutMark(ReadOnlySpan<byte> file) => file.StartsWith(Encoding.UTF8.Preamble) ? file[Encoding.UTF8.Preamble.Length..] : file;
 
     /// <summary>The line on which a node of a graph begins, or its function where the node is nought, counted from 1; nought where there is none.</summary>
     /// <param name="function">What the function is called; empty where it is not known. Functions may have nodes of the same number, and it is then the first
     /// that is more than where a function begins.</param>
     public static int LineOf(ReadOnlySpan<byte> file, string function, uint node)
     {
-        var text = file.StartsWith(Encoding.UTF8.Preamble) ? file[Encoding.UTF8.Preamble.Length..] : file;
+        var text = WithoutMark(file);
         try
         {
             return PlaceOf(text, function, node) is >= 0 and var at ? text[..(int)at].Count(LineEnd) + 1 : 0;

@@ -21,10 +21,15 @@ public sealed class BackgroundWork : TaskScheduler
     /// file or mesh stands before it there.</summary>
     public static BackgroundWork Awaited => AwaitedThreads.Made;
 
+    /// <summary>For a <see cref="Parallel"/> loop that a frame waits for: those threads help, and what none of them has begun is done
+    /// by who waits. On the thread pool it would wait until that has a thread for the loop, however long others keep them all.</summary>
+    public static ParallelOptions WaitedFor => AwaitedThreads.Loop;
+
     /// <summary>Begun with the first work for them, as many a game has none.</summary>
     private static class AwaitedThreads
     {
         public static readonly BackgroundWork Made = new("Awaited work");
+        public static readonly ParallelOptions Loop = new() { TaskScheduler = Made };
     }
 
     /// <summary>Whose thread this is; none on any other.</summary>

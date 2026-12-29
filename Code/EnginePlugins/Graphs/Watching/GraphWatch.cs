@@ -85,10 +85,10 @@ internal sealed class GraphWatch : IDisposable
     }
 
     /// <summary>How values of a type are written, found once for each.</summary>
-    public ValueText TextOf(ReflectType type, ReflectType handle)
+    public ValueText TextOf(ReflectType type)
     {
         ref var text = ref CollectionsMarshal.GetValueRefOrAddDefault(_texts, type.Pointer, out _);
-        return text ??= ValueText.Of(type, handle);
+        return text ??= ValueText.Of(type, _graphs.Owner.Engine);
     }
 
     private Followed Of(Graph graph)
@@ -219,12 +219,11 @@ internal sealed class GraphWatch : IDisposable
         json.WriteEndArray();
         json.WriteStartObject("variables");
         var memory = (byte*)script.Instance!.Memory;
-        var api = _graphs.Host.Api;
         Span<char> room = stackalloc char[ValueText.Longest];
         foreach (var variable in of.Graph.Variables)
         {
             var line = new ShortLine(room);
-            TextOf(api.Types.Find(variable.Type), api.HandleType).Write(ref line, memory + variable.Offset, script.World);
+            TextOf(_graphs.TypeNamed(variable.Type)).Write(ref line, memory + variable.Offset, script.World);
             json.WriteString(variable.Name, line.Text);
         }
         json.WriteEndObject();

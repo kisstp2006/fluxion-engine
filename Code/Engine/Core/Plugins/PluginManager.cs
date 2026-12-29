@@ -157,6 +157,12 @@ public sealed class PluginManager : IDisposable
         foreach (var service in _updated) service.RunUpdate();
     }
 
+    /// <summary>Each service writes down what is to be known of it.</summary>
+    internal void Describe(string folder)
+    {
+        foreach (var service in _services) service.RunDescribe(folder);
+    }
+
     /// <summary>The plugins, services and settings sections of the older code made again in the newer, with their
     /// fields kept; each plugin's description is the newer code's, so its systems are the newer ones.</summary>
     [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Fluxion.Core.Scripting.CodeReload.Why)]

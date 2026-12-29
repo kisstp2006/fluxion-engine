@@ -163,6 +163,16 @@ public abstract class Script
 
     // What the world calls: the hooks stay protected to every assembly alike.
     internal void Start() => OnStart();
+    /// <summary>Has only these of its class's hooks be called of this one, until it says otherwise: for a script that finds out as it runs which it has a use
+    /// for, as one made of nodes does. A hook that is not called costs nothing in a frame. In <see cref="OnStart"/> or later.</summary>
+    protected void CallOnly(ScriptHooks hooks)
+    {
+        hooks &= ScriptType.Hooks;
+        if (Hooks == hooks) return;
+        Hooks = hooks;
+        Owner?.HooksChanged(this);
+    }
+
     internal void FixedUpdate(float delta) => OnFixedUpdate(delta);
     internal void Update(float delta) => OnUpdate(delta);
     internal void Stop() => OnStop();

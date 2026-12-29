@@ -8,7 +8,6 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Project;
-using Fluxion.Graph.Compiler;
 using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
@@ -41,7 +40,6 @@ public sealed class DevelopmentRun : IDisposable
     private readonly Lock _guard = new();
     private readonly AutoResetEvent _changed = new(false);
     private readonly List<ulong> _ready = [];
-    private readonly HashSet<string> _graphsChanged = new(StringComparer.OrdinalIgnoreCase), _graphsReady = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The project's other files, by their <c>res://</c> paths, and when each was written last: one that is written all the while holds up nothing.</summary>
     private readonly Dictionary<string, long> _filesChanged = new(StringComparer.Ordinal);
     /// <summary>Those that the game reads again just now.</summary>
@@ -199,16 +197,6 @@ public sealed class DevelopmentRun : IDisposable
         var extension = Path.GetExtension(path);
         var relative = Path.GetRelativePath(ProjectFolder, path).Replace('\\', '/');
         if (relative.Contains("/bin/", StringComparison.Ordinal) || relative.Contains("/obj/", StringComparison.Ordinal)) return;
-        if (extension.Equals(GraphFile.Extension, StringComparison.OrdinalIgnoreCase))
-        {
-            lock (_guard)
-            {
-                if (change != WatcherChangeTypes.Deleted) _graphsChanged.Add(Path.GetFullPath(path));
-                _changedAt = Stopwatch.GetTimestamp();
-            }
-            _changed.Set();
-            return;
-        }
         if (extension.Equals(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase))
         {
             lock (_guard)
@@ -264,8 +252,6 @@ public sealed class DevelopmentRun : IDisposable
         {
             (game, plugins, restore, moved, ids) = (_gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved, _idsChanged);
             _gameChanged = _pluginsChanged = _projectFileChanged = _sourcesMoved = _idsChanged = false;
-            _graphsReady.UnionWith(_graphsChanged);
-            _graphsChanged.Clear();
         }
         if (ids)
         {
@@ -345,17 +331,13 @@ public sealed class DevelopmentRun : IDisposable
         ReadFiles();
         SayRead();
         ulong[] ready;
-        string[] graphs;
         lock (_guard)
         {
-            if (_ready.Count == 0 && _graphsReady.Count == 0) return;
-            (ready, graphs) = ([.. _ready], [.. _graphsReady]);
+            if (_ready.Count == 0) return;
+            ready = [.. _ready];
             _ready.Clear();
-            _graphsReady.Clear();
         }
         foreach (var module in ready) Scripting.Host.Reload(module, []);
-        foreach (var graph in graphs)
-            if (Scripting.Graphs.ReloadFile(graph)) Log.Info($"{Path.GetFileName(graph)} reloaded");
     }
 
     /// <summary>Has the game read again what was written and is left alone by now.</summary>
