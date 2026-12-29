@@ -453,17 +453,21 @@ void ClosedWhileItBuilds(bool byItsTool)
     Said(string.Create(CultureInfo.InvariantCulture, $"{(byItsTool ? "closed" : "its tool ended")} while it built, gone after {closed.ElapsedMilliseconds} ms"));
 }
 
-// Every game builds the engine's projects into the same folders: two that did so at once would give each other files written by half.
+// Games of one engine build its projects into the same folders: two that did so at once would give each other files written by half.
 void WaitsForItsTurn()
 {
     var root = NewGame("Waits");
-    using var turn = new Mutex(false, ProjectBuild.TurnName);
-    turn.WaitOne();
+    var turns = ProjectBuild.TurnsOf(Path.Combine(root, ProjectTemplate.GameProject)).Select(name => new Mutex(false, name)).ToArray();
+    foreach (var turn in turns) turn.WaitOne();
     using var worker = CodeWorker.Start(root, new CodeWorkerOptions());
     while (!Directory.Exists(Path.Combine(root, ".fluxion", "code"))) Thread.Sleep(10);
     Thread.Sleep(2000);
     Check(!Directory.Exists(Path.Combine(root, ".fluxion", "code", "Game", "obj")), "nothing is built while another program builds");
-    turn.ReleaseMutex();
+    foreach (var turn in turns)
+    {
+        turn.ReleaseMutex();
+        turn.Dispose();
+    }
     Settle(worker);
     Check(worker.State == CodeWorkerState.Ready, "and is as soon as that is done: " + string.Join("\n", worker.Problems));
     Said("waited for another build");

@@ -30,7 +30,7 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
     public static ProjectModules For(string folder, IEnumerable<string> plugins, string? engineFolder = null)
     {
         folder = Path.GetFullPath(folder);
-        var catalog = new ProjectCatalog(engineFolder ?? IdeFiles.EngineOf(folder));
+        var catalog = new ProjectCatalog(engineFolder ?? EngineFolders.EngineOf(folder));
         var modules = catalog.Resolve(plugins);
         var files = new List<FileChange>();
 
@@ -61,7 +61,7 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
     public static ProjectModules Without(string folder, string plugin, IEnumerable<string> enabled, string? engineFolder = null)
     {
         folder = Path.GetFullPath(folder);
-        var catalog = new ProjectCatalog(engineFolder ?? IdeFiles.EngineOf(folder));
+        var catalog = new ProjectCatalog(engineFolder ?? EngineFolders.EngineOf(folder));
         var leaving = catalog.NeededBy(plugin, enabled);
         var files = new List<FileChange>();
         foreach (var path in ((string[])[ProjectTemplate.PluginsProject, ProjectTemplate.GameProject]).Select(name => Path.Combine(folder, name)).Where(File.Exists))

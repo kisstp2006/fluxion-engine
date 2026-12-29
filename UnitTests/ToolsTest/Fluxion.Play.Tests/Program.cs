@@ -48,6 +48,7 @@ var folder = Directory.CreateTempSubdirectory("Fluxion play Égi út ");
 try
 {
     ReadsWhatIsSaid();
+    TurnTests.Run(folder.FullName, Check);
     var project = folder.CreateSubdirectory("Game").FullName;
     var code = Path.Combine(project, "Program.cs");
     File.WriteAllText(Path.Combine(project, "Game.csproj"), Project);

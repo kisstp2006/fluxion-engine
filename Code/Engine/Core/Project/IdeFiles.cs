@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Security;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Fluxion.Core.Project;
@@ -13,7 +12,7 @@ namespace Fluxion.Core.Project;
 /// </code></summary>
 public static class IdeFiles
 {
-    private const string LaunchProfiles = ProjectTemplate.GameFolder + "/Properties/launchSettings.json", BuildProps = "Directory.Build.props";
+    private const string LaunchProfiles = ProjectTemplate.GameFolder + "/Properties/launchSettings.json";
     /// <summary>Taken from the files every new project gets.</summary>
     private static readonly string[] LaunchFiles = [LaunchProfiles, ".vscode/launch.json"];
     private const string Hook = "Fluxion.PlayJoin";
@@ -30,7 +29,7 @@ public static class IdeFiles
     {
         folder = Path.GetFullPath(folder);
         if (!File.Exists(Path.Combine(folder, ProjectTemplate.GameProject))) throw new FileNotFoundException($"{folder} has no {ProjectTemplate.GameProject}: it is not a C# game's folder");
-        var catalog = new ProjectCatalog(engineFolder ?? EngineOf(folder));
+        var catalog = new ProjectCatalog(engineFolder ?? EngineFolders.EngineOf(folder));
         var done = new List<string>();
         // The solution first: a profile that joins needs the engine project the solution restores.
         var solutions = Directory.GetFiles(folder, "*.slnx");
@@ -46,21 +45,6 @@ public static class IdeFiles
         }
         if (!Joins(folder)) done.Add($"{LaunchProfiles} is your own and stays as it is: a profile joins the editor when its environmentVariables have \"DOTNET_STARTUP_HOOKS\": \"{Hook}\".");
         return done;
-    }
-
-    /// <summary>The engine a project's build uses, as <c>Directory.Build.props</c> of a new project looks for it.</summary>
-    internal static string EngineOf(string folder)
-    {
-        var props = Path.Combine(folder, BuildProps);
-        string? FromVariable(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } set && ProjectCatalog.IsEngine(set) ? set : null;
-        if (FromVariable("FluxionEngine") is { } given) return given;
-        if (File.Exists(props))
-            foreach (var named in XElement.Load(props).Descendants("FluxionEngine"))
-            {
-                var engine = Regex.Replace(named.Value.Trim(), @"\$\(MSBuildThisFileDirectory\)", _ => folder + Path.DirectorySeparatorChar, RegexOptions.IgnoreCase);
-                if (engine.Length > 0 && !engine.Contains("$(", StringComparison.Ordinal) && ProjectCatalog.IsEngine(Path.GetFullPath(engine, folder))) return Path.GetFullPath(engine, folder);
-            }
-        return FromVariable("FLUXION_ENGINE") ?? throw new DirectoryNotFoundException($"{props} names no engine that is there: name it, or set FLUXION_ENGINE to its folder");
     }
 
     private static void AddProjects(string folder, string solution, ProjectCatalog catalog, List<string> done)

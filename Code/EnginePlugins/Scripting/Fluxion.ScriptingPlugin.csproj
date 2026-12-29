@@ -16,6 +16,7 @@
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Engine/Core/Project/EngineFolders.cs" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-scripting/Code/Core/Scripting/Managed/Fluxion.Scripting.csproj" />
