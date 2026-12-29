@@ -199,11 +199,18 @@ public sealed partial class Graphs : IDisposable
         return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api);
     }
 
+    /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
+    private string _reportedIn = "";
+
     private void Report(ulong module, string path, IReadOnlyList<GraphProblem> problems)
     {
         foreach (var problem in problems)
+        {
+            _reportedIn = problem.Function;
             Host.Report(module, problem.IsError ? Severity.Error : Severity.Warning,
                         problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", path, problem.Node);
+        }
+        _reportedIn = "";
     }
 
     private void Reloaded(ulong module, bool loaded)
@@ -220,7 +227,9 @@ public sealed partial class Graphs : IDisposable
     private void Reported(ulong module, Diagnostic said)
     {
         if (!_byModule.TryGetValue(module, out var graph)) return;
-        var where = said.Line == 0 ? graph.Path : $"{graph.Path}, node {said.Line}";
+        // By the line an editor leads there, as to any other file; a graph that was compiled as the game was exported has none.
+        var line = graph.LineOf(_reportedIn, said.Line);
+        var where = (line == 0 ? graph.Path : $"{graph.Path}:{line}") + (said.Line == 0 ? "" : $", node {said.Line}");
         if (said.Severity == Severity.Error) Log.Error($"{where}: {said.Message}");
         else Log.Warning($"{where}: {said.Message}");
     }
@@ -263,7 +272,22 @@ public sealed class Graph
     public string Path { get; }
 
     /// <summary>What its file held when it was last loaded: what it is compiled from again when the API changes.</summary>
-    internal byte[] File { get; set; } = [];
+    internal byte[] File
+    {
+        get;
+        set
+        {
+            field = value;
+            _lines.Clear();
+        }
+    } = [];
+
+    /// <summary>Those that were asked for: an error may come again in each frame.</summary>
+    private readonly Dictionary<(string Function, uint Node), int> _lines = [];
+
+    /// <summary>The line of its file on which a node stands, from 1; nought where its file is no text, or has no such node.</summary>
+    internal int LineOf(string function, uint node) => _lines.TryGetValue((function, node), out var known) ? known
+        : _lines[(function, node)] = GraphImage.Is(File) ? 0 : GraphText.LineOf(File, function, node);
 
     /// <summary>The asset it is, or none for a graph given as text.</summary>
     public AssetId Asset { get; }

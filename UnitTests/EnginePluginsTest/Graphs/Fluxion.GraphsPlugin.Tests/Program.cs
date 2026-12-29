@@ -33,6 +33,7 @@ GraphsRun();
 GraphWorldTests.Run(Check);
 GraphFilesReload();
 GraphPluginTests.Run(Check);
+GraphPlacesTests.Run(Check);
 Console.WriteLine($"Fluxion.GraphsPlugin: {checks} checks passed");
 return;
 
