@@ -14,6 +14,7 @@ static class CopyTests
     {
         CopiesStandBehind();
         WhatHangsInParts();
+        SaysWhatWasPutIn();
         foreach (var scene in scenes) CopiesOf(scene);
         SameNumbers();
         Rehearses();
@@ -40,6 +41,22 @@ static class CopyTests
     }
 
     /// <summary>What hangs from a part of an instance goes with it, though the part is in no text here.</summary>
+    /// <summary>What a file beside the scene says of a thing can be said of its copy, by what the edit tells of it.</summary>
+    private static void SaysWhatWasPutIn()
+    {
+        var file = SceneFile.Read(Encoding.UTF8.GetBytes(Plain), "plain");
+        var text = "[" + string.Join(",", file.Entities.Where(entity => entity.Key == RoomKey || entity.Key == LampKey).Select(entity => Encoding.UTF8.GetString(entity.Object.Span))) + "]";
+        using var edit = file.Edit("copy");
+        Expect.Equal(edit.CalledNow.Count, 0, "nothing was put in yet");
+        var copies = edit.Copy([RoomKey]);
+        Expect.True(edit.CalledNow is [var first] && first.Count == 2 && first[RoomKey] == copies[0].Copy && file.Find(first[LampKey])!.Parent == first[RoomKey], "all that was copied, and not the topmost alone");
+        var added = edit.Add(text, null, null);
+        Expect.True(edit.CalledNow is [_, var second] && second[RoomKey] == added[0] && second[LampKey] == added[1], "and what was added from a text whose names are taken");
+        var renewed = edit.Renew([added[1]]);
+        Expect.True(edit.CalledNow[1][LampKey] == renewed[added[1]] && edit.CalledNow[0][LampKey] != added[1] && edit.CalledNow[2][added[1]] == renewed[added[1]], "by what they are called now");
+        edit.Cancel();
+    }
+
     private static void WhatHangsInParts()
     {
         const string Desk = "aaaaaaaa-0000-4000-8000-000000000001", Pen = "aaaaaaaa-0000-4000-8000-000000000002", Fly = "aaaaaaaa-0000-4000-8000-000000000003";

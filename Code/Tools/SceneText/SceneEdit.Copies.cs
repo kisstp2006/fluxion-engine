@@ -35,6 +35,7 @@ public sealed partial class SceneEdit
             }
             copies.Add((top.Key, keys[top.Key]));
         }
+        _calledNow.Add(keys);
         _file.PutAll(list);
         return copies;
 
@@ -68,6 +69,10 @@ public sealed partial class SceneEdit
         _listBefore ??= [.. _file.Entities];
         _file.PutAll([.. _file.Entities.Select(entity => keys.TryGetValue(entity.Key, out var key)
             ? new SceneEntity(key, _rewriter.Set(entity.Text.ToArray(), entity.Start, SceneSyntax.Uuid, Quoted(key))) : entity)]);
+        foreach (var called in _calledNow)
+            foreach (var (of, copy) in called.ToArray())
+                if (keys.TryGetValue(copy, out var now)) called[of] = now;
+        _calledNow.Add(new(keys));
         Rename(NowOf);
         return keys;
 

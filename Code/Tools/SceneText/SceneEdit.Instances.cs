@@ -64,6 +64,7 @@ public sealed partial class SceneEdit
         foreach (var (path, json) in staying) Set(top, path, json!);
         foreach (var link in links) SetLink(link);
         Rename(NameNow, target);
+        _calledNow.Add(keys);
         return SceneFile.Read(file.ToBytes(), making.Name);
 
         bool IsInside(Guid uuid) => keys.ContainsKey(uuid) || instances.Exists(instance => making.PartOf(instance, instance, uuid) is not null);

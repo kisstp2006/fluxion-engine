@@ -21,6 +21,7 @@ public sealed partial class SceneEdit : IDisposable
     private SceneEntity[]? _listBefore;
     /// <summary>The UUIDs that are written in more than one entity, or that none may have: they are no keys, and still taken.</summary>
     private HashSet<Guid>? _writtenTwice;
+    private readonly List<Dictionary<Guid, Guid>> _calledNow = [];
     private bool _isOver;
 
     internal SceneEdit(SceneFile file, string name)
@@ -30,6 +31,10 @@ public sealed partial class SceneEdit : IDisposable
     }
 
     public string Name { get; }
+
+    /// <summary>For each <see cref="Copy"/>, <see cref="Add"/>, <see cref="Renew"/> and <see cref="MakePrefab"/> of this edit what things are called by now, by what those were called that they are of:
+    /// in the scene, in the text that was added, or before they went into the file. What another file says of the first can so be said of the others.</summary>
+    public IReadOnlyList<IReadOnlyDictionary<Guid, Guid>> CalledNow => _calledNow;
 
     /// <summary>Gives a value at a path such as <c>SpotLight3D/intensity</c>. A component or field that is not there is
     /// added, and <c>scripts/2</c> where there are two adds a third.</summary>
@@ -114,6 +119,7 @@ public sealed partial class SceneEdit : IDisposable
             added.Add(key, new(key, isFree ? body : _rewriter.Set(body, 0, SceneSyntax.Uuid, Quoted(key))));
         }
         var instances = partOf is null ? [] : newUuids.Where(each => added[each.Value].Instance is not null).ToList();
+        if (newUuids.Count > 0) _calledNow.Add(newUuids);
         // They come one behind the other, which keeps their order below each parent.
         var place = PlaceBehind(parent, after);
         foreach (var entity in added.Values)

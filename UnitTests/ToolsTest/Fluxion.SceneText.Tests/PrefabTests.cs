@@ -194,6 +194,7 @@ static class PrefabTests
         using (var edit = file.Edit("Make"))
         {
             made = edit.MakePrefab(new(top), opened.Below(new(top)), new($"res://{name}", name, InInstance, opened.PartOf, opened.IsThere, uuid => opened.PathTo(new(top), uuid)) { StaysInScene = ["locked"] });
+            Expect.True(edit.CalledNow.Any(called => called[new(top)] == new Guid(top)), "and says what it is all called now");
             edit.Commit();
         }
         project.Write(name, made.ToBytes());
