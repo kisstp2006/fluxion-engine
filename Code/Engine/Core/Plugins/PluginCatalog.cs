@@ -13,7 +13,11 @@ public sealed record ServiceDescriptor(Type Type, Func<PluginContext, GameServic
 public sealed record PluginDescriptor(
     string Id, Type Type, string Name, string Version, string MinimumEngine, string Description, string[] LeaveOut, Fluxion.Rhi.Backend Graphics,
     Func<GamePlugin> Create, PluginDependency[] DependsOn, string[] UsesIfPresent, ServiceDescriptor[] Services,
-    Func<GameSystem>[] Systems);
+    Func<GameSystem>[] Systems)
+{
+    /// <summary>What it was called before, from <see cref="Scripting.FormerNameAttribute"/>: a project that still names it so has it.</summary>
+    public string[] FormerIds { get; init; } = [];
+}
 
 /// <summary>Every plugin built into the game, handed in by the generated code of each assembly as it loads.</summary>
 public static class PluginCatalog
@@ -33,10 +37,14 @@ public static class PluginCatalog
             foreach (var plugin in ById.Values.Where(plugin => plugin.Type.Assembly == assembly).ToList()) ById.Remove(plugin.Id);
     }
 
+    /// <param name="id">What it is called now, or was before.</param>
     public static PluginDescriptor? Find(string id)
     {
-        lock (Guard) return ById.GetValueOrDefault(id);
+        lock (Guard) return ById.GetValueOrDefault(id) ?? ById.Values.FirstOrDefault(plugin => plugin.FormerIds.Contains(id));
     }
+
+    /// <summary>What a plugin is called now that a project names; one that is not built in keeps the name it is given.</summary>
+    public static string IdNow(string id) => Find(id)?.Id ?? id;
 
     public static IReadOnlyCollection<PluginDescriptor> All
     {

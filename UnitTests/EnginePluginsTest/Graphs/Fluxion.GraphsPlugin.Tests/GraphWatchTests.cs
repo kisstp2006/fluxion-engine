@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A running graph looked into as an editor's page of it does: what runs, what its values are, and the game standing still at its nodes.
+using System.Buffers;
+using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.World;
+using Fluxion.Plugins.Scripting;
+
+namespace Fluxion.GraphsPlugin.Tests;
+
+internal static class GraphWatchTests
+{
+    private const string Channel = "fluxion.graphs";
+
+    /// <summary>Each frame it swings, which is a function of its own, and counts it; and it waits a moment as it starts.</summary>
+    public const string Door = """
+        {
+          "fluxion_graph": 2, "name": "door",
+          "variables": [
+            { "name": "swings", "type": "int" }, { "name": "is open", "type": "bool" }, { "name": "tint", "type": "Color", "default": { "R": 1, "G": 0.5, "B": 0, "A": 1 } },
+            { "name": "seen", "type": "Color" }, { "name": "sign", "type": "ReflectStr" }, { "name": "who", "type": "fx_scripting_handle" } ],
+          "functions": [
+            { "name": "OnStart", "kind": "hook",
+              "nodes": [
+                { "id": 1, "kind": "entry" },
+                { "id": 31, "kind": "flow.wait", "values": { "seconds": 0.05 } },
+                { "id": 32, "kind": "var.set", "member": "is open", "values": { "value": true } } ],
+              "links": [
+                { "from": { "node": 1, "pin": "then" }, "to": { "node": 31, "pin": "in" } },
+                { "from": { "node": 31, "pin": "then" }, "to": { "node": 32, "pin": "in" } } ] },
+            { "name": "OnUpdate", "kind": "hook",
+              "nodes": [
+                { "id": 1, "kind": "entry" },
+                { "id": 10, "kind": "graph.call", "member": "Swing" },
+                { "id": 11, "kind": "var.set", "member": "swings" },
+                { "id": 12, "kind": "math.add", "values": { "b": 1 } },
+                { "id": 13, "kind": "var.get", "member": "swings" } ],
+              "links": [
+                { "from": { "node": 1, "pin": "then" }, "to": { "node": 10, "pin": "in" } },
+                { "from": { "node": 10, "pin": "then" }, "to": { "node": 11, "pin": "in" } },
+                { "from": { "node": 12, "pin": "value" }, "to": { "node": 11, "pin": "value" } },
+                { "from": { "node": 13, "pin": "value" }, "to": { "node": 12, "pin": "a" } } ] },
+            { "name": "Swing",
+              "nodes": [
+                { "id": 1, "kind": "entry" },
+                { "id": 21, "kind": "var.set", "member": "sign", "values": { "value": "Nyitva: egy nagyon hosszú felirat, amelynek a vége már nem fér ki a táblára" } },
+                { "id": 22, "kind": "var.set", "member": "seen" },
+                { "id": 23, "kind": "var.get", "member": "tint" },
+                { "id": 24, "kind": "var.set", "member": "who" },
+                { "id": 25, "kind": "self" } ],
+              "links": [
+                { "from": { "node": 1, "pin": "then" }, "to": { "node": 21, "pin": "in" } },
+                { "from": { "node": 21, "pin": "then" }, "to": { "node": 22, "pin": "in" } },
+                { "from": { "node": 23, "pin": "value" }, "to": { "node": 22, "pin": "value" } },
+                { "from": { "node": 22, "pin": "then" }, "to": { "node": 24, "pin": "in" } },
+                { "from": { "node": 25, "pin": "value" }, "to": { "node": 24, "pin": "value" } } ] }
+          ]
+        }
+        """;
+
+    public static void Run(Action<bool, string> check)
+    {
+        try
+        {
+            NotStartedByAnEditor(check);
+            Watched(check);
+            StandsStill(check);
+            TakesNoMemory(check);
+        }
+        finally
+        {
+            Live.IsExpected = false;
+            Live.SendBy(null);
+        }
+    }
+
+    private static void NotStartedByAnEditor(Action<bool, string> check)
+    {
+        using var project = new GraphProject();
+        project.Put("Door", project.Add("door.fxgraph", Door));
+        project.Run(3);
+        check(!Live.Tell(Channel, JsonElement.Parse("{}")), "a game that no editor started has nobody who would follow a graph");
+    }
+
+    private static void Watched(Action<bool, string> check)
+    {
+        Live.IsExpected = true;
+        using var project = new GraphProject();
+        var (asset, other) = (project.Add("doors/café.fxgraph", Door), project.Add("other.fxgraph", GraphGame.Idler()));
+        var editor = new Editor();
+        var (first, second) = (project.Put("Café door 1", asset), project.Put("Café door 2", asset));
+        project.Put("Idler", other);
+        project.Run(3);
+        check(editor.Heard.Count == 0, "nothing is told before it is asked for: " + editor);
+
+        editor.Tell($$"""{ "watch": { "graph": "{{asset}}", "world": {{second.World.Number}}, "id": {{second.Entity.Id.Value}} } }""");
+        editor.Wait(project);
+        var things = editor.Last("things")!.Value;
+        check(things.GetProperty("graph").GetString() == asset.ToString() && things.GetProperty("count").GetInt32() == 2
+              && things.GetProperty("things").EnumerateArray().Select(thing => (thing.GetProperty("name").GetString(), thing.GetProperty("id").GetUInt64())).SequenceEqual([("Café door 1", first.Entity.Id.Value), ("Café door 2", second.Entity.Id.Value)]),
+              "the things that have the graph are named: " + things);
+        check(editor.AllRan().All(ran => ran.GetProperty("id").GetUInt64() == second.Entity.Id.Value), "only the one that is asked for is told of");
+        var swing = editor.Ran("Swing");
+        var values = Values(swing);
+        check(values[(21, "value", true)] is { Length: 64 } sign && sign.StartsWith("Nyitva: egy nagyon hosszú") && sign.EndsWith('…'), "a long text is cut: " + values[(21, "value", true)]);
+        check(values[(22, "value", true)] == "#ff8000" && values[(24, "value", true)] == $"Café door 2 #{second.Entity.Id.Value}", "a colour as one is written, a thing by its name and number: " + swing);
+
+        editor.Heard.Clear();
+        project.Run(1);
+        editor.Wait(project, frames: 5);
+        var update = editor.Ran("OnUpdate");
+        var (nodes, took) = (Pairs(update, "nodes"), Pairs(update, "took"));
+        check(nodes[10] == nodes[11] && nodes[10] >= 5 && !nodes.ContainsKey(12) && took[0] == nodes[10] && took[1] == nodes[10] && !took.ContainsKey(2), "how often each node ran, and the wires of the run by their places: " + update);
+        check(Values(update)[(11, "value", true)] == (ReadInt(second, "swings") - 1).ToString() && Values(update)[(12, "value", false)] == Values(update)[(11, "value", true)], "the last values: " + update);
+        check(Values(editor.Ran("Swing")).Count == 0, "what is as it was told is not told again: " + editor.Ran("Swing"));
+
+        editor.Heard.Clear();
+        for (var frame = 0; frame < 30; frame++)
+        {
+            project.Run(1);
+            Thread.Sleep(10);
+        }
+        check(editor.AllRan().Count(ran => ran.GetProperty("function").GetString() == "OnUpdate") is >= 2 and <= 6, "about ten times a second: " + editor.Heard.Count);
+
+        editor.Tell($$"""{ "watch": { "graph": "{{asset}}" } }""");
+        editor.Heard.Clear();
+        editor.Wait(project);
+        check(Values(editor.Ran("Swing")).Count > 0 && editor.Ran("Swing").GetProperty("world").GetInt32() == second.World.Number, "any thing with it, and all is told again to who asks again");
+        editor.Heard.Clear();
+        first.Entity.Despawn();
+        editor.Wait(project);
+        check(editor.Last("things")!.Value.GetProperty("count").GetInt32() == 1, "one that is gone is gone from the list");
+        project.Graphs.Reload(project.Graphs.Load(asset), Door.Replace("\"b\": 1", "\"b\": 2"));
+        editor.Heard.Clear();
+        editor.Wait(project);
+        var again = Values(editor.Ran("OnUpdate"));
+        check(int.Parse(again[(12, "value", false)]) == int.Parse(again[(13, "value", false)]) + 2, "a graph that is read again is followed on: " + editor.Ran("OnUpdate"));
+
+        editor.Tell("""{ "watch": {} }""");
+        editor.Heard.Clear();
+        editor.Wait(project);
+        check(editor.Heard.Count == 0, "nobody is followed any more: " + editor);
+    }
+
+    private static void StandsStill(Action<bool, string> check)
+    {
+        Live.IsExpected = true;
+        using var project = new GraphProject();
+        var asset = project.Add("door.fxgraph", Door);
+        var editor = new Editor();
+        string Stop(string function, uint node) => $$"""{ "stops": [ { "graph": "{{asset}}", "function": "{{function}}", "node": {{node}} } ] }""";
+        _ = project.Game;
+        // Before there is a thing that has it.
+        editor.Tell(Stop("OnStart", 31));
+        editor.Goes = _ => "next";
+        var door = project.Put("Door", asset);
+        project.Game.StandingStill += editor.LetGo;
+        project.Run(1);
+        check(editor.Held.Count == 1, "the game stands still at a node: " + editor);
+        var atWait = editor.Held[0];
+        check(At(atWait) == ("OnStart", 31) && atWait.GetProperty("name").GetString() == "Door" && atWait.GetProperty("graph").GetString() == asset.ToString(), "which is the one that was named: " + atWait);
+        check(atWait.GetProperty("variables").GetProperty("tint").GetString() == "#ff8000" && atWait.GetProperty("variables").GetProperty("swings").GetString() == "0"
+              && atWait.GetProperty("variables").GetProperty("is open").GetString() == "false" && Values(atWait)[(31, "seconds", true)] == "0.05", "its variables and values are told: " + atWait);
+        check(editor.Heard[^1].TryGetProperty("goes", out _), "and that it goes on");
+        project.Run(2);
+        check(editor.Held.Count == 1, "what it is not in does not have it stand");
+        project.Run(3);
+        check(editor.Held is [_, { } after] && At(after) == ("OnStart", 32) && after.GetProperty("variables").GetProperty("swings").GetString() == "3", "the next node is the one after the wait: " + editor);
+
+        editor.Held.Clear();
+        editor.Tell(Stop("OnUpdate", 10));
+        string[] ways = ["into", "next", "next", "out", "next"];
+        editor.Goes = _ => ways[Math.Min(editor.Held.Count, ways.Length) - 1];
+        project.Run(1);
+        check(editor.Held.Select(At).SequenceEqual([("OnUpdate", 10u), ("Swing", 1u), ("Swing", 21u), ("Swing", 22u), ("OnUpdate", 11u)]), "into a function, along it and out of it: " + string.Join(", ", editor.Held.Select(At)));
+        var inSwing = editor.Held[3];
+        check(string.Join(" ", inSwing.GetProperty("calls").EnumerateArray()) == """["Swing",22] ["OnUpdate",10]""", "who called whom: " + inSwing.GetProperty("calls"));
+        check(Values(inSwing).ContainsKey((21, "value", true)) && Values(inSwing)[(22, "value", true)] == "#ff8000", "all values of the function so far: " + inSwing.GetProperty("values"));
+
+        editor.Held.Clear();
+        editor.Tell("""{ "stops": [] }""");
+        project.Run(2);
+        check(editor.Held.Count == 0, "without a stop it runs on, and the next node of a call that is over is none of the next call's");
+
+        // Held by nobody: the editor is gone while it stands.
+        editor.Tell(Stop("Swing", 24));
+        var swings = ReadInt(door, "swings");
+        editor.Goes = _ =>
+        {
+            Live.SendBy(null);
+            return null;
+        };
+        project.Run(3);
+        check(editor.Held.Count == 1 && ReadInt(door, "swings") == swings + 3, "an editor that is gone lets it go on, and its stops go with it");
+
+        editor.Hear();
+        editor.Tell(Stop("Swing", 24));
+        editor.Goes = _ =>
+        {
+            project.Game.RequestQuit();
+            return null;
+        };
+        project.Run(1);
+        check(editor.Held.Count == 2 && project.Game.QuitRequested, "one that is to end does so");
+    }
+
+    private static void TakesNoMemory(Action<bool, string> check)
+    {
+        Live.IsExpected = true;
+        using var project = new GraphProject();
+        var asset = project.Add("door.fxgraph", Door);
+        for (var door = 0; door < 20; door++) project.Put("Door " + door, asset);
+        var (written, times) = (new ArrayBufferWriter<byte>(1 << 16), 0);
+        using var json = new Utf8JsonWriter(written);
+        Live.SendBy((_, members) =>
+        {
+            written.ResetWrittenCount();
+            json.Reset();
+            json.WriteStartObject();
+            members?.Invoke(json);
+            json.WriteEndObject();
+            json.Flush();
+            times++;
+        });
+        Live.Tell(Channel, JsonElement.Parse($$"""{ "watch": { "graph": "{{asset}}" } }"""));
+        long Taken()
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var frame = 0; frame < 40; frame++)
+            {
+                project.Run(1);
+                Thread.Sleep(5);
+            }
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Taken();
+        times = 0;
+        var taken = Taken();
+        check(times >= 4 && taken == 0, $"what is told of running graphs takes no memory: {taken} bytes in 40 frames, told {times} times");
+    }
+
+    private static (string?, uint) At(JsonElement held) => (held.GetProperty("function").GetString(), held.GetProperty("node").GetUInt32());
+
+    private static unsafe int ReadInt(GraphScript on, string name) => *(int*)on.Instance!.Variable(name)!.Value.Address;
+
+    private static Dictionary<(uint, string, bool), string> Values(JsonElement from) =>
+        from.GetProperty("values").EnumerateArray().ToDictionary(value => (value[0].GetUInt32(), value[1].GetString()!, value[2].GetBoolean()), value => value[3].GetString()!);
+
+    private static Dictionary<uint, int> Pairs(JsonElement from, string name) => from.GetProperty(name).EnumerateArray().ToDictionary(pair => pair[0].GetUInt32(), pair => pair[1].GetInt32());
+
+    /// <summary>What an editor does, without the wire between: it hears the game, and lets it go on where it stands.</summary>
+    private sealed class Editor
+    {
+        public Editor() => Hear();
+
+        public List<JsonElement> Heard { get; } = [];
+        /// <summary>Each time the game stood still.</summary>
+        public List<JsonElement> Held { get; } = [];
+        /// <summary>How it is to go on; null where nothing is said.</summary>
+        public Func<JsonElement, string?> Goes { get; set; } = _ => "on";
+
+        public void Hear() => Live.SendBy((name, members) =>
+        {
+            var written = new ArrayBufferWriter<byte>();
+            using var json = new Utf8JsonWriter(written);
+            json.WriteStartObject();
+            members?.Invoke(json);
+            json.WriteEndObject();
+            json.Flush();
+            var message = JsonElement.Parse(written.WrittenSpan);
+            Heard.Add(message);
+            if (message.TryGetProperty("held", out var held)) Held.Add(held);
+        });
+
+        public void Tell(string message)
+        {
+            if (!Live.Tell(Channel, JsonElement.Parse(message))) throw new InvalidOperationException("nobody hears " + message);
+        }
+
+        public void LetGo()
+        {
+            if (Goes(Held[^1]) is { } how) Tell($$"""{ "go": "{{how}}" }""");
+        }
+
+        /// <summary>Until what is new was told.</summary>
+        public void Wait(GraphProject project, int frames = 1)
+        {
+            project.Run(frames);
+            Thread.Sleep(110);
+            project.Run(1);
+        }
+
+        public JsonElement? Last(string kind) => Heard.FindLast(message => message.TryGetProperty(kind, out _)) is { ValueKind: JsonValueKind.Object } found ? found : null;
+        public IEnumerable<JsonElement> AllRan() => Heard.Where(message => message.TryGetProperty("ran", out _)).Select(message => message.GetProperty("ran"));
+        public JsonElement Ran(string function) => AllRan().Last(ran => ran.GetProperty("function").GetString() == function);
+        public override string ToString() => string.Join('\n', Heard);
+    }
+}
+
+/// <summary>Has the graphs of this program know what a colour is.</summary>
+public static class Paints
+{
+    [Fluxion.Core.Scripting.ScriptApi] public static Color Orange(float light) => new(light, light / 2, 0);
+}

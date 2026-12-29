@@ -8,7 +8,8 @@ public interface IGraphCompiler
     /// <param name="text">What the graph's file holds.</param>
     /// <param name="api">The scripting API it is compiled against, as <c>ScriptApi.Describe</c> says it: the same text object as long
     /// as nothing of it changed.</param>
-    CompiledGraph Compile(string text, string api);
+    /// <param name="watched">With marks, by which an editor follows what runs and has the game stand still at a node.</param>
+    CompiledGraph Compile(string text, string api, bool watched);
 }
 
 /// <param name="Image">What the VM loads; null where the graph has a problem.</param>

@@ -171,7 +171,8 @@ public sealed class HandleAttribute(HandleShape shape) : FieldHintAttribute
 
 /// <summary>
 /// The names a script, a component, a field of theirs, an enum's member, a message, or a method that scenes and graphs call had before it was
-/// renamed, so that scenes and graphs saved with one still open. A former name is read and never written.
+/// renamed, so that scenes and graphs saved with one still open. A former name is read and never written. A plugin's are the folders it had, by
+/// which projects turned it on.
 /// <code>
 /// [FormerName("Game.OldDoor")]
 /// public sealed class Door : Script { [FormerName("Speed")] public float OpeningSpeed = 1; }

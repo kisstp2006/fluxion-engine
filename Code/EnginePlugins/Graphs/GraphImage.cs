@@ -51,6 +51,35 @@ internal static unsafe class GraphImage
         }
     }
 
+    /// <summary>What the graph's functions are called, by their places in its file.</summary>
+    public static string[] Functions(byte[] image)
+    {
+        if (image.Length == 0) return [];
+        fixed (byte* at = image)
+        {
+            var section = ((ImageHeader*)at)->Functions;
+            var names = new string[section.Count];
+            for (var index = 0; index < names.Length; index++) names[index] = Text(at, ((ImageFunction*)(at + section.Offset))[index].Name);
+            return names;
+        }
+    }
+
+    /// <summary>What the marks of a graph compiled to be watched show, by the numbers they name it with: a pin's name, its type, and where in a call's frame it is.</summary>
+    public static (string Pin, string Type, int Offset)[] Sockets(byte[] image)
+    {
+        fixed (byte* at = image)
+        {
+            var section = ((ImageHeader*)at)->Sockets;
+            var sockets = new (string, string, int)[section.Count];
+            for (var index = 0; index < sockets.Length; index++)
+            {
+                var socket = ((ImageSocket*)(at + section.Offset))[index];
+                sockets[index] = (Text(at, socket.Pin), Text(at, socket.Type), (int)socket.Offset);
+            }
+            return sockets;
+        }
+    }
+
     private static bool HoldsText(ReflectType type)
     {
         if (type.IsNull || type.Kind != ReflectKind.Record) return !type.IsNull && type.Kind == ReflectKind.String;

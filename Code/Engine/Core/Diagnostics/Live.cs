@@ -13,18 +13,30 @@ namespace Fluxion.Core.Diagnostics;
 /// A name has a dot in it, by which it is told from the editor's own. What is heard comes on the game's thread, between two frames.</summary>
 public static class Live
 {
-    private static readonly Dictionary<string, Action<JsonElement>> Handlers = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, (Action<JsonElement> Hear, bool IsMidFrame)> Handlers = new(StringComparer.Ordinal);
     private static readonly Lock Naming = new();
     private static volatile Action<string, Action<Utf8JsonWriter>?>? _send;
 
     /// <summary>An editor hears what is said.</summary>
     public static bool IsWatched => _send is not null;
 
+    /// <summary>An editor started the game or was joined by it, and will hear what is said soon: known before the first plugin starts, for one that has to make
+    /// ready for it. Set by the link that joins them.</summary>
+    public static bool IsExpected { get; set; }
+
     /// <summary>Has messages of a name be given to <paramref name="hear"/>, in place of what took them before.</summary>
-    public static void On(string name, Action<JsonElement> hear)
+    /// <param name="alsoMidFrame">Also while the game stands still in the middle of a frame (<see cref="Application.GameApplication.StandStill"/>), where
+    /// nothing of the world may be changed. Others wait for the next frame.</param>
+    public static void On(string name, Action<JsonElement> hear, bool alsoMidFrame = false)
     {
         ArgumentNullException.ThrowIfNull(hear);
-        lock (Naming) Handlers[Named(name)] = hear;
+        lock (Naming) Handlers[Named(name)] = (hear, alsoMidFrame);
+    }
+
+    /// <summary>Whether a message of the name is taken at once by a game that stands still in the middle of a frame. For the link that brings it.</summary>
+    public static bool IsHeardMidFrame(string name)
+    {
+        lock (Naming) return Handlers.TryGetValue(name, out var handler) && handler.IsMidFrame;
     }
 
     /// <summary>Messages of the name are passed over again.</summary>
@@ -41,12 +53,12 @@ public static class Live
     /// <returns>False where nobody does.</returns>
     public static bool Tell(string name, JsonElement message)
     {
-        Action<JsonElement>? hear;
-        lock (Naming) Handlers.TryGetValue(name, out hear);
-        if (hear is null) return false;
+        (Action<JsonElement> Hear, bool) handler;
+        lock (Naming)
+            if (!Handlers.TryGetValue(name, out handler)) return false;
         try
         {
-            hear(message);
+            handler.Hear(message);
         }
         catch (Exception fault)
         {

@@ -24,6 +24,7 @@ void Check(bool condition, string what)
     checks++;
 }
 
+if (PlayedGraphTests.IsGame(args)) return;
 if (args is ["bench"])
 {
     GraphBench();
@@ -33,6 +34,10 @@ GraphsRun();
 GraphWorldTests.Run(Check);
 GraphCodeTests.Run(Check);
 GraphFilesReload();
+GraphPluginTests.Run(Check);
+GraphPlacesTests.Run(Check);
+GraphWatchTests.Run(Check);
+await PlayedGraphTests.Run(Check);
 Console.WriteLine($"Fluxion.GraphsPlugin: {checks} checks passed");
 return;
 

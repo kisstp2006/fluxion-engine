@@ -200,6 +200,7 @@ void ReadsWhatIsSaid()
                  ("res://art/hero.png cannot be read again (torn): what was read of it before stays", @"C:\Game\art\hero.png", 0, 0),
                  ("res://rust.shader3d:2:14: this value is vec2, and a vec3 was wanted", @"C:\Game\rust.shader3d", 2, 14),
                  ("res://words/en.json:7: a comma is missing", @"C:\Game\words\en.json", 7, 0),
+                 ("res://doors/Café door.fxgraph:15, node 7: division by zero", @"C:\Game\doors\Café door.fxgraph", 15, 0),
                  ("a scene of res://my scenes/night 2.scene.json.", @"C:\Game\my scenes\night 2.scene.json", 0, 0)])
         Check(PlayText.PlaceIn(text, @"C:\Game\") == new PlayPlace(file, line, column), $"{text}: {PlayText.PlaceIn(text, @"C:\Game\")}");
     Check(PlayText.PlaceIn("res://art/hero.png " + Thrown, @"c:\game\") == new PlayPlace(@"C:\Game\Door.cs", 12), "where code threw goes before the file it was about");

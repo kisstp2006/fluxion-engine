@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text.Json;
+using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
+using Fluxion.Platform;
+using Fluxion.Play;
+
+namespace Fluxion.GraphsPlugin.Tests;
+
+/// <summary>This program played as a game from an editor, in a process of its own: its graph is followed, has the game stand still, and is let go on.</summary>
+internal static class PlayedGraphTests
+{
+    private const string Channel = "fluxion.graphs", Main = "main.scene.json";
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    /// <summary>Whether this program was started as that game, and has run as it.</summary>
+    public static bool IsGame(string[] args)
+    {
+        if (!args.Contains("--supervised")) return false;
+        using var application = new GameApplication(GameApplicationOptions.FromArguments(args, new() { Backend = Backend.None }));
+        application.Run();
+        return true;
+    }
+
+    public static async Task Run(Action<bool, string> check)
+    {
+        var scene = AssetId.Parse("b3b0c6a2-6f0e-4a57-9e52-2f1b3d1c7a10");
+        using var project = new GraphProject($$""" "application": { "main_scene": "{{scene}}" }, "plugins": { "enabled": ["Graphs"] } """);
+        var graph = project.Add("door.fxgraph", GraphWatchTests.Door);
+        File.WriteAllText(project.PathOf(Main), $$"""
+            { "fluxion_scene": 3, "entities": [ { "uuid": "11111111-1111-4111-8111-111111111111", "name": "Café door",
+              "scripts": [ { "type": "Fluxion.Plugins.Scripting.GraphScript", "graph": "{{graph}}" } ] } ] }
+            """);
+        File.WriteAllText(project.PathOf(Main + ".uid"), scene.ToString());
+
+        var (said, heard) = (new List<string>(), new List<JsonElement>());
+        using var play = new PlaySession(new PlayOptions { ProjectFolder = project.Folder, Program = typeof(PlayedGraphTests).Assembly.Location, Arguments = ["--user", project.PathOf(".user")] });
+        play.Said += line => { lock (said) said.Add(line.Text); };
+        play.Live.On(Channel, message => { lock (heard) heard.Add(message.Clone()); });
+        JsonElement? Last(string kind)
+        {
+            lock (heard) return heard.FindLast(message => message.TryGetProperty(kind, out _)) is { ValueKind: JsonValueKind.Object } found ? found.GetProperty(kind) : null;
+        }
+        async Task<JsonElement> Came(string kind, Func<JsonElement, bool> fits, string what)
+        {
+            for (var waited = 0; waited < Patience.TotalMilliseconds; waited += 10)
+            {
+                if (Last(kind) is { } last && fits(last)) return last;
+                await Task.Delay(10);
+            }
+            lock (said) throw new TimeoutException($"{what} never came: {Last(kind)}\n{string.Join('\n', said)}");
+        }
+        void Tell(string member, string value) => play.Live.Send(Channel, json =>
+        {
+            json.WritePropertyName(member);
+            json.WriteRawValue(value);
+        });
+
+        play.Start();
+        check(await play.Live.Joined.WaitAsync(Patience), "a played game joins");
+        Tell("watch", $$"""{ "graph": "{{graph}}" }""");
+        var things = await Came("things", list => list.GetArrayLength() == 1, "the thing that has the graph");
+        check(things[0].GetProperty("name").GetString() == "Café door", "the thing of the scene is told: " + things);
+        await Came("ran", ran => ran.GetProperty("function").GetString() == "OnUpdate", "what runs");
+
+        string Stops(params uint[] nodes) => "[" + string.Join(", ", nodes.Select(node => $$"""{ "graph": "{{graph}}", "function": "OnUpdate", "node": {{node}} }""")) + "]";
+        Tell("stops", Stops(10));
+        var held = await Came("held", _ => true, "that it stands still");
+        var swings = int.Parse(held.GetProperty("variables").GetProperty("swings").GetString()!);
+        check(held.GetProperty("node").GetUInt32() == 10, "it stands still at its node: " + held);
+        for (var waited = 0; !play.Live.State.IsHeld && waited < 200; waited++) await Task.Delay(10);
+        check(play.Live.State.IsHeld, "and says that it is held");
+        await Task.Delay(300);
+        Tell("go", "\"next\"");
+        held = await Came("held", now => now.GetProperty("node").GetUInt32() == 11, "the next node");
+        check(held.GetProperty("variables").GetProperty("swings").GetString() == swings.ToString(), "it stood still all the while: " + held);
+        Tell("stops", Stops());
+        Tell("go", "\"on\"");
+        await Came("ran", ran => ran.GetProperty("values").EnumerateArray().Any(value => value[0].GetUInt32() == 11 && int.Parse(value[3].GetString()!) > swings + 5), "that it runs on");
+
+        // It stands still again as the editor that played it stops it.
+        Tell("stops", Stops(10));
+        await Task.Delay(300);
+        var end = await play.StopAsync().WaitAsync(Patience);
+        check(end == new PlayEnd(PlayOutcome.Stopped, 0), $"one that stands still ends when it is to: {end}");
+        lock (said) check(!said.Exists(line => line.Contains("rror")), "and nothing went wrong: " + string.Join('\n', said));
+    }
+}
