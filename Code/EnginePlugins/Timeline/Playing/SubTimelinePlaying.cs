@@ -57,7 +57,8 @@ internal sealed class SubTimelinePlaying : TrackPlaying
             if (InnerOf(block) is not { } inner) continue;
             var given = block.Given;
             var end = MathF.Min(given.At + given.LengthOf(inner.Timeline.Length), given.At + (inner.Timeline.Length - given.From) / given.Speed);
-            if (leg.Within(given.At, end) is not { } inside) continue;
+            // One that is to begin past its own end has nothing to pass.
+            if (end < given.At || leg.Within(given.At, end) is not { } inside) continue;
             inner.Fit();
             inner.Pass(new TimelineLeg(TimeIn(block, inner, inside.From, end), TimeIn(block, inner, inside.To, end), inside.WithStart, inside.IsSkipped));
         }

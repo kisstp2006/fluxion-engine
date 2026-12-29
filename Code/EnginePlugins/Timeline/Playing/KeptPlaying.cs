@@ -2,6 +2,7 @@
 using System.Text.Json;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
+using Fluxion.Core.Files;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
@@ -58,7 +59,7 @@ internal sealed class KeptPlaying : TrackPlaying
 
     private static string? TypeOf(string script)
     {
-        using var document = JsonDocument.Parse(script);
+        using var document = JsonDocument.Parse(script, HandWrittenJson.Document);
         return document.RootElement.TryGetProperty(TypeKey, out var type) ? type.GetString() : null;
     }
 

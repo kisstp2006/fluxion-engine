@@ -147,8 +147,16 @@ internal sealed class TimelineBinding
         var track = place.Track;
         place.Entity = RoleOf(track.Role);
         (_binder.Entity, _binder.Why) = (place.Entity, null);
-        if (place.Entity.IsNone && track.NeedsRole) _binder.Refuse(WhyNobodyHas(track.Role));
-        else place.Playing = track.Bind(_binder);
+        try
+        {
+            if (place.Entity.IsNone && track.NeedsRole) _binder.Refuse(WhyNobodyHas(track.Role));
+            else place.Playing = track.Bind(_binder);
+        }
+        catch (Exception wrong)
+        {
+            // Its values are what a person wrote, and a script that is made to read them is the game's own code: whatever is wrong there, the other tracks play.
+            _binder.Refuse(wrong.Message);
+        }
         var why = _binder.Why;
         if (why is not null && why != place.Why && track is not UnknownTrack) Stage.Say($"track {track.Id} moves nothing: {why}", Timeline);
         place.Why = why;

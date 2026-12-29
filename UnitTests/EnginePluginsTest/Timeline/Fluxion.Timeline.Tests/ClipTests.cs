@@ -21,6 +21,7 @@ internal static class ClipTests
         ReadsAhead();
         PlaysOthersInside();
         ReadsAgainWhatChanged();
+        PassesOverWhatBeginsPastTheEnd();
     }
 
     /// <summary>Clips that hold a place: one x and y, one only x.</summary>
@@ -224,5 +225,32 @@ internal static class ClipTests
         entity.Get<TimelinePlayer>().Value.Stop();
         game.Frames(1);
         Check(PlaceOf(entity).X == 100, "with what was there before");
+    }
+
+    private static void PassesOverWhatBeginsPastTheEnd()
+    {
+        using var game = new Game();
+        var inner = game.Write("short.timeline", """
+            { "fluxion_timeline": 1, "length": 0.5, "tracks": { "a": { "kind": "event", "marks": [ { "at": 0.5, "name": "inside" } ] } } }
+            """);
+        game.Application.Resources.Load<Timeline>(inner);
+        var player = game.Play(new Timeline
+        {
+            Length = 2,
+            Tracks =
+            {
+                new SubTimelineTrack { Id = "a", Blocks = { new SubTimelineBlock { At = 0.5f, From = 0.75f, Timeline = inner }, new SubTimelineBlock { At = 1, From = 0.75f, Length = 0.5f, Timeline = inner } } },
+                new EventTrack { Id = "b", Marks = { new TimelineMark(1.5f, "outside") } },
+            },
+        });
+        var door = new Door();
+        Fluxion.Core.Scripting.EntityScripts.AddScript(player, door);
+        game.Frames(17);
+        Check(string.Join(", ", door.Heard) == "outside, finished", "a timeline that is begun past its end has nothing to say, and the one around it goes on: " + string.Join(", ", door.Heard));
+        player.Get<TimelinePlayer>().Value.Play();
+        game.Frames(1);
+        player.Get<TimelinePlayer>().Value.Skip();
+        game.Frames(1);
+        Check(door.Heard.Count(static heard => heard == "finished") == 2, "also when it is skipped");
     }
 }

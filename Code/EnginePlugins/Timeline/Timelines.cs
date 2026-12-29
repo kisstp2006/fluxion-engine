@@ -164,7 +164,9 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
         {
             if (run.IsActive) Finish(run);
             var isOnItsWay = application.Resources.StateOf(player.Timeline) == Core.Resources.ResourceState.Loading;
-            if (!isOnItsWay) (player.Playing, player.Request) = (false, TimelineRequest.None);
+            if (isOnItsWay) return;
+            if (application.Resources.ErrorOf(player.Timeline) is { } wrong && (player.Playing || player.Autoplay || player.Request != TimelineRequest.None)) Say($"A timeline is not played: {wrong}");
+            (player.Playing, player.Request) = (false, TimelineRequest.None);
             return;
         }
         Take(run, timeline, player.Roles);
