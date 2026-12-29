@@ -125,6 +125,27 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     Check(Hear().Left > 0.3f, "and sounds on when it is let go");
 }
 
+// A sound that is played at twice the pitch takes half as long.
+{
+    const float Fast = 2, Slow = 0.5f;
+    const int Loops = 10;
+    var ramp = new float[SampleRate * 4];
+    var played = NewWorld().Spawn(new AudioPlayer { Clip = sounds.FromSamples(ramp, 1, SampleRate), Autoplay = true, Pitch = Fast });
+    float Passed()
+    {
+        application.RunFrame();
+        var before = played.Get<AudioPlayer>().Value.Position;
+        for (var time = 0; time < Loops; time++) sounds.Device.Mix(2, SampleRate, mixed);
+        application.RunFrame();
+        return played.Get<AudioPlayer>().Value.Position - before;
+    }
+    var wait = Loops * (mixed.Length / 2) / (float)SampleRate;
+    application.RunFrame();
+    Near(wait * Fast, Passed(), 0.01f, "at twice the pitch twice as much of it passes");
+    played.Get<AudioPlayer>().Value.Pitch = Slow;
+    Near(wait * Slow, Passed(), 0.01f, "and half as much at half");
+}
+
 // A file that changes while its sound is played.
 {
     const string Loud = "res://again.wav";
