@@ -25,7 +25,7 @@ namespace Fluxion.Plugins.Scripting;
 /// world.Spawn(new Timer { WaitTime = 1, Autostart = true }).AddGraph(scripting.Graphs.Load(blinkAsset));
 /// </code>
 /// </summary>
-public sealed unsafe class GraphScript : Script, IScriptVariables
+public sealed unsafe partial class GraphScript : Script, IScriptVariables
 {
     private Graph? _graph;
     private GraphInstance? _instance;

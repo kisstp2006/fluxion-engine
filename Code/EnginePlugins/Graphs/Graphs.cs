@@ -23,7 +23,7 @@ namespace Fluxion.Plugins.Scripting;
 /// What goes wrong in a graph, as it compiles or as it runs, is said in the log at its node and kept with its module
 /// (<see cref="ScriptHost.Diagnostics"/>).
 /// </summary>
-public sealed class Graphs : IDisposable
+public sealed partial class Graphs : IDisposable
 {
     /// <summary>What a graph's file ends in, whether it holds its text or, in a copy for players, what that was compiled to.</summary>
     public const string Extension = ".fxgraph";
@@ -49,6 +49,9 @@ public sealed class Graphs : IDisposable
         _scripting = scripting;
         Runtime = new GraphRuntime(scripting.Host, RuntimeName, [Extension], UsualStepsACall);
         Runtime.IsThere = IsThere;
+        IGraphCompiler? compiler = null;
+        TakeCompiler(ref compiler);
+        Compiler = compiler;
         HandleType = scripting.Api.HandleType.Name;
         Start = scripting.Api.Hook(StartHook);
         FixedUpdate = scripting.Api.Hook(FixedUpdateHook);
@@ -62,9 +65,15 @@ public sealed class Graphs : IDisposable
         scripting.Engine.Changed += ApiChanged;
     }
 
-    /// <summary>How many times one call may go back to an earlier node, as a loop does at each turn, before it is ended with an error
-    /// at the node: what tells of a loop without end where the game would stand still for good.</summary>
     public const int UsualStepsACall = 10_000_000;
+
+    /// <summary>How many times one call may go back to an earlier node, as a loop does at each turn, before it is ended with an error
+    /// at the node: what tells of a loop without end where the game would stand still for good. 0 is without a limit.</summary>
+    public int StepsACall
+    {
+        get;
+        set => Runtime.Budget = (uint)(field = value);
+    } = UsualStepsACall;
 
     public GraphRuntime Runtime { get; }
 
@@ -75,7 +84,10 @@ public sealed class Graphs : IDisposable
     public string Api => _api ??= _scripting.Api.Describe();
 
     /// <summary>What compiles a graph's text; null in a copy for players, which loads graphs that are compiled already.</summary>
-    public IGraphCompiler? Compiler { get; set; } = new TextGraphCompiler();
+    public IGraphCompiler? Compiler { get; set; }
+
+    /// <summary>Done by what is in the folder Compiling, which a copy for players is built without.</summary>
+    static partial void TakeCompiler(ref IGraphCompiler? compiler);
 
     /// <summary>What a variable is of that holds an entity or another object of the engine's.</summary>
     internal string HandleType { get; }

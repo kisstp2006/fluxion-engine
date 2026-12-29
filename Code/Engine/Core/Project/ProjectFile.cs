@@ -121,8 +121,8 @@ public sealed class ProjectFile : IDisposable
         return TryGetSection(PluginsSection, out var plugins) && plugins.TryGetProperty(EnabledKey, out enabled) && enabled.ValueKind == JsonValueKind.Array;
     }
 
-    /// <summary>The plugins turned on, by their folders, in the file's order. A list given is what
-    /// <see cref="Save"/> writes.</summary>
+    /// <summary>The plugins turned on, by their folders, in the file's order; one that the file names as it was called before is there as it is
+    /// called now. A list given is what <see cref="Save"/> writes.</summary>
     public IReadOnlyList<string> EnabledPlugins
     {
         get
@@ -130,7 +130,7 @@ public sealed class ProjectFile : IDisposable
             if (!TryGetEnabled(out var enabled)) return [];
             var names = new List<string>(enabled.GetArrayLength());
             foreach (var plugin in enabled.EnumerateArray())
-                if (plugin.ValueKind == JsonValueKind.String && plugin.GetString() is { Length: > 0 } name) names.Add(name);
+                if (plugin.ValueKind == JsonValueKind.String && plugin.GetString() is { Length: > 0 } name && Plugins.PluginCatalog.IdNow(name) is var now && !names.Contains(now)) names.Add(now);
             return names;
         }
         set

@@ -28,3 +28,8 @@ public sealed class TextGraphCompiler : IGraphCompiler
 
     private static GraphProblem Said(Problem problem, bool isError) => new(problem.Function, problem.Node, problem.Message, isError);
 }
+
+public sealed partial class Graphs
+{
+    static partial void TakeCompiler(ref IGraphCompiler? compiler) => compiler = new TextGraphCompiler();
+}

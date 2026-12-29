@@ -8,14 +8,25 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Fluxion.Plugins.Scripting</RootNamespace>
     <Description>Graphs on entities, run by the graph VM among their C# scripts: their hooks, their entity's messages and their waits, against the engine's scripting API and the game's.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Graphs</FluxionModule>
+    <FluxionModuleName>Graphs</FluxionModuleName>
+    <FluxionModuleGroup>Tools</FluxionModuleGroup>
+    <FluxionModuleSummary>Scripts made of nodes and wires, without a line of code.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-scripting/Code/Core/Scripting/Managed/Fluxion.Scripting.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Core/Graph/Managed/Fluxion.Graph.csproj" />
-    <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Tools/Libs/GraphCompiler/Fluxion.Graph.Compiler.csproj" />
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+  <!-- What compiles the text of a graph: in every build but that of a copy for players, whose graphs were compiled as it was exported. -->
+  <ItemGroup Condition="'$(FluxionExport)' != 'true'">
+    <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Tools/Libs/GraphCompiler/Fluxion.Graph.Compiler.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FluxionExport)' == 'true'">
+    <Compile Remove="Compiling/**" />
   </ItemGroup>
 </Project>

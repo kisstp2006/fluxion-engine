@@ -52,6 +52,7 @@ namespace TestGame.Plugins.Scores
     [Plugin("Scoreboard", Version = "2.0", LeaveOut = ["Examples/**"])]
     [DependsOn(typeof(Net.NetPlugin), MinimumVersion = "1.2")]
     [UsesIfPresent(typeof(Unused.UnusedPlugin))]
+    [FormerName("Points", "HighScores")]
     public sealed class ScoresPlugin : GamePlugin
     {
         public override void Start(PluginContext context) => Happened.Log.Add("scores started with " + context.Service<Net.NetClient>().Settings.Host);
@@ -134,6 +135,9 @@ internal static partial class Program
               "what it needs and uses, by id");
         Check(scores.LeaveOut.SequenceEqual(["Examples/**"]) && scores.Services.Select(service => service.Type.Name).SequenceEqual(["Board", "ScoreBoard"]),
               "its files left out of an export, and its services, each after those it asks for");
+        Check(PluginCatalog.Find("Points") == scores && PluginCatalog.IdNow("HighScores") == "Scores" && PluginCatalog.IdNow("Nowhere") == "Nowhere", "found by what it was called before");
+        using (var older = ProjectFile.FromText("""{ "fluxion_project": 2, "plugins": { "enabled": ["Points", "Net", "Scores"] } }"""))
+            Check(older.EnabledPlugins.SequenceEqual(["Scores", "Net"]), "a project that names it so has it, once: " + string.Join(", ", older.EnabledPlugins));
         Check(scores.Systems.Length == 1 && scores.Systems[0]() is TestGame.Plugins.Scores.Sender, "and its systems");
         Check(SettingsCatalog.Find(typeof(TestGame.Plugins.Net.NetSettings)) is { Section: "net", Label: "Networking", Plugin: "Net" }, "a plugin's settings are its own");
         var game = SettingsCatalog.Find(typeof(TestGameSettings))!;
