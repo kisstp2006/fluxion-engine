@@ -69,6 +69,7 @@ internal static class GraphWatchTests
             NotStartedByAnEditor(check);
             Watched(check);
             ListsAreShown(check);
+            WaitsAreTold(check);
             WatchedInTheNextGame(check);
             StandsStill(check);
             TakesNoMemory(check);
@@ -232,6 +233,45 @@ internal static class GraphWatchTests
         editor.Heard.Clear();
         editor.Wait(project);
         check(editor.Heard.Count == 0, "nobody is followed any more: " + editor);
+    }
+
+    /// <summary>Where the calls of whom is followed wait is told each time that it is elsewhere, and at once to who begins to follow in the middle of it.</summary>
+    private static void WaitsAreTold(Action<bool, string> check)
+    {
+        const double Seconds = 1;
+        Live.IsExpected = true;
+        using var project = new GraphProject();
+        var graph = new GraphFile { Name = "sleeps" };
+        var rest = new Function { Name = "Rest" };
+        graph.Functions.Add(rest);
+        var began = rest.Add("entry");
+        var wait = GraphGame.Node(rest, "flow.wait").Set("seconds", Seconds);
+        rest.Link(began, "then", wait, "in");
+        var start = GraphGame.Hook(graph, "OnStart", out var entry);
+        var call = GraphGame.Node(start, "graph.call", "Rest");
+        start.Link(entry, "then", call, "in");
+        var asset = project.Add("sleeps.fxgraph", graph.Write());
+        var editor = new Editor();
+        project.Put("Sleeper", asset);
+        project.Run(3);
+        editor.Tell($$"""{ "watch": { "graph": "{{asset}}" } }""");
+        editor.Wait(project);
+        check(WaitsIn(editor) == $"OnStart {call.Id}, Rest {wait.Id}", "where it waits, and what called that: " + editor);
+        editor.Heard.Clear();
+        editor.Wait(project);
+        check(WaitsIn(editor) is null, "it is not told again: " + editor);
+        editor.Wait(project, frames: (int)(Seconds / GraphProject.FrameSeconds));
+        check(WaitsIn(editor) == "", "it went on: " + editor);
+
+        var second = project.Put("Second sleeper", asset);
+        editor.Wait(project);
+        check(WaitsIn(editor) == $"OnStart {call.Id}, Rest {wait.Id}", "another that waits: " + editor);
+        second.Entity.Despawn();
+        editor.Wait(project);
+        check(WaitsIn(editor) == "", "one that is gone waits no longer: " + editor);
+
+        static string? WaitsIn(Editor editor) => editor.Last("waits") is { } told
+            ? string.Join(", ", told.GetProperty("waits").GetProperty("at").EnumerateArray().Select(at => $"{at[0].GetString()} {at[1].GetUInt32()}").Order(StringComparer.Ordinal)) : null;
     }
 
     /// <summary>A list is told of by how many there are and the first of them, again each time it holds something else.</summary>

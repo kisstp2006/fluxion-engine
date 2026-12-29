@@ -21,6 +21,7 @@ namespace Fluxion.Plugins.Scripting;
 /// game:   { "graph": "uid://…", "count": 1, "things": [ { "graph": "uid://…", "world": 1, "id": 42, "name": "Café door 1" } ] }
 ///         { "ran": { "graph": "uid://…", "world": 1, "id": 42, "function": "Open", "nodes": [[node, times]], "took": [[wire, times]],
 ///                    "values": [[node, "pin", isInput, "text"]] } }
+///         { "waits": { "graph": "uid://…", "at": [["Open", 1414213562]] } }   where the calls of whom is followed wait, each time that is elsewhere
 ///         { "held": { "graph": "uid://…", "world": 1, "id": 42, "name": "Café door 1", "function": "Open", "node": 1414213562, "calls": [["Open", 1414213562]],
 ///                     "variables": { "Opening time": "0.8" }, "values": [[node, "pin", isInput, "text"]] } }
 ///         { "goes": true }
@@ -58,6 +59,11 @@ internal sealed class GraphWatch : IDisposable
     private GraphScript? _standing;
     private Go? _go;
     private bool _areThingsOthers, _isHeard;
+    /// <summary>Where calls wait, each a node by its <see cref="Key"/>: now, and as it was told last.</summary>
+    private HashSet<ulong> _waits = [], _toldWaits = [];
+    /// <summary>Whose waits were told last: null as somebody else is followed, and another once the graph was read again.</summary>
+    private SeenOfGraph? _toldWaitsOf;
+    private GraphPlace[] _places = new GraphPlace[8];
     private long _due;
 
     /// <summary>One graph's things, and what was seen of it.</summary>
@@ -304,6 +310,7 @@ internal sealed class GraphWatch : IDisposable
         _watched = watch.TryGetProperty("graph", out var graph) ? graph.GetString() : null;
         _thing = watch.TryGetProperty("id", out var id) ? (watch.GetProperty("world").GetInt32(), id.GetUInt64()) : null;
         _areThingsOthers = _watched is not null;
+        _toldWaitsOf = null;
         foreach (var of in _followed)
             if (Names(of, _watched)) of.Seen?.TellAll();
     }
@@ -346,7 +353,43 @@ internal sealed class GraphWatch : IDisposable
             {
                 if (seen.HasRun(function)) Live.Send(Channel, function.Write);
             }
+            TellWaits(of, seen);
         }
+    }
+
+    private void TellWaits(Followed of, SeenOfGraph seen)
+    {
+        _waits.Clear();
+        if (_graphs.Runtime.Waiting > 0)
+            foreach (var script in of.Things)
+                if (script is { IsFollowed: true, Instance: { } instance }) FindWaits(instance);
+        if (_toldWaitsOf == seen && _waits.SetEquals(_toldWaits)) return;
+        (_waits, _toldWaits, _toldWaitsOf) = (_toldWaits, _waits, seen);
+        Live.Send(Channel, WriteWaits);
+    }
+
+    private void WriteWaits(Utf8JsonWriter json)
+    {
+        json.WriteStartObject("waits");
+        json.WriteString("graph", _watched);
+        json.WriteStartArray("at");
+        foreach (var at in _toldWaits)
+        {
+            json.WriteStartArray();
+            json.WriteStringValue(_toldWaitsOf!.Functions[at >> 32].Name);
+            json.WriteNumberValue((uint)at);
+            json.WriteEndArray();
+        }
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    private void FindWaits(GraphInstance instance)
+    {
+        var count = instance.Waits(_places);
+        if (count > _places.Length) count = instance.Waits(_places = new GraphPlace[count * 2]);
+        foreach (var place in _places.AsSpan(0, count))
+            if (place.Node != ImageFormat.None) _waits.Add(Key(place.Function, place.Node));
     }
 
     private void WriteThings(Utf8JsonWriter json)
