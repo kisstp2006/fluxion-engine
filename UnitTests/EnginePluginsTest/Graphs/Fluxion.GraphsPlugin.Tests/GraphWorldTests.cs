@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Graphs in worlds: whose time their waits count, when they stand still, what
+// ends a loop that would not end, what they hear and what is said of them.
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.Time;
+using Fluxion.Core.World;
+using Fluxion.Graph.Compiler;
+using Fluxion.Plugins.Scripting;
+using Fluxion.Scripting;
+using Timer = Fluxion.Core.Time.Timer;
+
+namespace Fluxion.GraphsPlugin.Tests;
+
+using Graph = Fluxion.Plugins.Scripting.Graph;
+
+internal static unsafe class GraphWorldTests
+{
+    private const float FrameSeconds = 1f / 60;
+    private const double WaitSeconds = 0.5;
+    private const int WaitFrames = 30;
+
+    /// <summary>Runs all of them, and says what failed together rather than the first alone.</summary>
+    public static void Run(Action<bool, string> check)
+    {
+        var failed = new List<string>();
+        void Collect(bool condition, string what)
+        {
+            if (condition) check(true, what);
+            else failed.Add(what);
+        }
+        TwoWorlds(Collect);
+        FramesOfAWait(Collect);
+        StandsStill(Collect);
+        PauseMenu(Collect);
+        EndlessLoop(Collect);
+        WaitsForAMessage(Collect);
+        AsksWhatIsThere(Collect);
+        KeepsToItself(Collect);
+        AllocatesNothing(Collect);
+        check(failed.Count == 0, string.Join("\n  ", failed));
+    }
+
+    private static GameWorld World(GraphHost scripting)
+    {
+        var world = new GameWorld(new FrameTime(FrameSeconds));
+        world.AddSystem(new FrameTimers());
+        scripting.Graphs.Attach(world);
+        return world;
+    }
+
+    private static void Step(GameWorld world, int frames)
+    {
+        for (var frame = 0; frame < frames; frame++) world.Step();
+    }
+
+    private static T Read<T>(GraphScript script, string name) where T : unmanaged => *(T*)script.Instance!.Variable(name)!.Value.Address;
+
+    private static string Said(GraphHost scripting, Graph graph) =>
+        string.Join("; ", scripting.Host.Diagnostics(graph.Module).Select(said => $"{said.Severity} at {said.Line}: {said.Message}"));
+
+    /// <summary>Counts <c>steps</c> after each of two waits its <c>OnStart</c> begins one after the other.</summary>
+    private static string Waiter(double seconds)
+    {
+        var graph = new GraphFile { Name = "waiter" };
+        graph.Variables.Add(new Variable { Name = "steps", Type = "int" });
+        var start = GraphGame.Hook(graph, "OnStart", out var last);
+        for (var wait = 0; wait < 2; wait++)
+        {
+            var waiting = GraphGame.Node(start, "flow.wait").Set("seconds", seconds);
+            start.Link(last, "then", waiting, "in");
+            last = GraphGame.Add(start, "steps", null, null, 1);
+            start.Link(waiting, "then", last, "in");
+        }
+        return graph.Write();
+    }
+
+    private static void TwoWorlds(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var one = World(scripting);
+        using var other = World(scripting);
+        var waiter = scripting.Graphs.Load("res://waiter.fxgraph", Waiter(WaitSeconds));
+        GraphScript first = one.Spawn().AddGraph(waiter), second = other.Spawn().AddGraph(waiter);
+        for (var frame = 0; frame < WaitFrames - 5; frame++) { one.Step(); other.Step(); }
+        check(Read<int>(first, "steps") == 0 && Read<int>(second, "steps") == 0, $"of two worlds each counts its graphs' waits by its own time: {Read<int>(first, "steps")}, {Read<int>(second, "steps")}");
+        Step(one, 10);
+        check(Read<int>(first, "steps") == 1 && Read<int>(second, "steps") == 0, "and the one that goes on brings back its own alone");
+
+        var entityOf = scripting.Graphs.Load("res://named.fxgraph", NamedAfterAWait(ApiDescription.Parse(scripting.Graphs.Api)));
+        var lamp = one.Spawn();
+        lamp.Name = "Lamp";
+        for (var many = 0; many < 5; many++) other.Spawn().Name = "Another";
+        var naming = lamp.AddGraph(entityOf);
+        for (var frame = 0; frame < 5; frame++) { other.Step(); one.Step(); }
+        check(((Fluxion.Reflect.ReflectStr*)naming.Instance!.Variable("called")!.Value.Address)->ToString() == "Lamp", "what follows a wait finds its entity in its own world: " + Said(scripting, entityOf));
+    }
+
+    private static string NamedAfterAWait(ApiDescription api)
+    {
+        var graph = new GraphFile { Name = "named" };
+        graph.Variables.Add(new Variable { Name = "called", Type = api.Types.Values.First(type => type.Kind == TypeKind.String).Name });
+        var start = GraphGame.Hook(graph, "OnStart", out var entry);
+        var wait = GraphGame.Node(start, "flow.next_frame");
+        start.Link(entry, "then", wait, "in");
+        var name = GraphGame.Node(start, "call", "Entity.Name");
+        start.Link(GraphGame.Node(start, "self"), "value", name, "self");
+        var called = GraphGame.Node(start, "var.set", "called");
+        start.Link(name, "value", called, "value");
+        start.Link(wait, "then", called, "in");
+        return graph.Write();
+    }
+
+    private static void FramesOfAWait(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        var waiter = scripting.Graphs.Load("res://waiter.fxgraph", Waiter(0));
+        var script = world.Spawn().AddGraph(waiter);
+        world.Step();
+        var began = Read<int>(script, "steps");
+        world.Step();
+        var next = Read<int>(script, "steps");
+        world.Step();
+        check((began, next, Read<int>(script, "steps")) == (0, 1, 2), $"a wait of nought comes back in the next frame, as a C# script's does: {began}, {next}, {Read<int>(script, "steps")}");
+    }
+
+    private static void StandsStill(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        var waiter = scripting.Graphs.Load("res://waiter.fxgraph", Waiter(WaitSeconds));
+        foreach (var (what, set) in new (string, Action<GraphScript, bool>)[]
+                 {
+                     ("switched off", (script, still) => script.Enabled = !still),
+                     ("whose entity is not active", (script, still) => { var entity = script.Entity; entity.Enabled = !still; }),
+                     ("in a world that is paused", (script, still) => script.World.Paused = still),
+                 })
+        {
+            using var world = World(scripting);
+            var script = world.Spawn().AddGraph(waiter);
+            Step(world, WaitFrames / 2);
+            set(script, true);
+            Step(world, 2 * WaitFrames);
+            var still = Read<int>(script, "steps");
+            set(script, false);
+            Step(world, WaitFrames / 2 - 2);
+            var early = Read<int>(script, "steps");
+            Step(world, 5);
+            check((still, early, Read<int>(script, "steps")) == (0, 0, 1), $"the waits of a graph {what} stand still, and then go on where they were: {still}, {early}, {Read<int>(script, "steps")}");
+        }
+    }
+
+    private static void PauseMenu(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        var waiter = scripting.Graphs.Load("res://waiter.fxgraph", Waiter(WaitSeconds));
+        var menu = world.Spawn().AddGraph(waiter);
+        menu.Pause = PauseBehavior.WhenPaused;
+        world.Paused = true;
+        Step(world, WaitFrames + 5);
+        check(Read<int>(menu, "steps") == 1, $"a pause menu's graph waits while the world is paused: {Read<int>(menu, "steps")}");
+        world.Paused = false;
+
+        // "Every few seconds" counts the time its thing was played.
+        var graph = new GraphFile { Name = "shooter" };
+        graph.Variables.Add(new Variable { Name = "shots", Type = "int" });
+        var update = GraphGame.Hook(graph, "OnUpdate", out var frame);
+        var every = GraphGame.Node(update, "flow.every").Set("seconds", 1.0);
+        update.Link(frame, "then", every, "in");
+        update.Link(every, "then", GraphGame.Add(update, "shots", null, null, 1), "in");
+        var shooter = world.Spawn().AddGraph(scripting.Graphs.Load("res://shooter.fxgraph", graph.Write()));
+        Step(world, 5);
+        world.Paused = true;
+        Step(world, 100);
+        world.Paused = false;
+        Step(world, 5);
+        check(Read<int>(shooter, "shots") == 1, $"what a thing does every few seconds is not nearer after a pause: {Read<int>(shooter, "shots")}");
+    }
+
+    private static void EndlessLoop(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        var graph = new GraphFile { Name = "endless" };
+        var update = GraphGame.Hook(graph, "OnUpdate", out var entry);
+        var loop = GraphGame.Node(update, "flow.while").Set("condition", true);
+        update.Link(entry, "then", loop, "in");
+        var endless = scripting.Graphs.Load("res://endless.fxgraph", graph.Write());
+        world.Spawn().AddGraph(endless);
+        var stepped = Task.Run(world.Step);
+        var ended = stepped.Wait(TimeSpan.FromSeconds(5));
+        check(ended && scripting.Host.Diagnostics(endless.Module).Any(said => said.Line == loop.Id && said.Severity == Severity.Error),
+              "a loop that never ends is ended, with an error at its node" + (ended ? ": " + Said(scripting, endless) : ""));
+        // The world is still in the loop's hands: nothing of this program can be let go any more.
+        if (!ended) throw new Exception("check failed: a loop that never ends hangs the game");
+    }
+
+    private static void WaitsForAMessage(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        var graph = new GraphFile { Name = "listener" };
+        graph.Variables.Add(new Variable { Name = "heard", Type = "int" });
+        var start = GraphGame.Hook(graph, "OnStart", out var entry);
+        var wait = GraphGame.Node(start, "event.wait", "Timer.Timeout");
+        start.Link(entry, "then", wait, "in");
+        var heard = GraphGame.Add(start, "heard", null, null, 1);
+        start.Link(wait, "came", heard, "in");
+        var listener = scripting.Graphs.Load("res://listener.fxgraph", graph.Write());
+        var script = world.Spawn(new Timer { WaitTime = 0.1f, Autostart = true }).AddGraph(listener);
+        world.Spawn(new Timer { WaitTime = 0.02f, Autostart = true });
+        Step(world, 4);
+        var before = Read<int>(script, "heard");
+        Step(world, 30);
+        check(before == 0 && Read<int>(script, "heard") == 1, $"a graph waits for a message of its own entity, once: {before}, {Read<int>(script, "heard")}; {Said(scripting, listener)}");
+    }
+
+    private static void AsksWhatIsThere(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        var api = ApiDescription.Parse(scripting.Graphs.Api);
+        var graph = new GraphFile { Name = "asks" };
+        graph.Variables.Add(new Variable { Name = "target", Type = api.Handle });
+        graph.Variables.Add(new Variable { Name = "there", Type = "bool" });
+        var update = GraphGame.Hook(graph, "OnUpdate", out var frame);
+        var asked = GraphGame.Node(update, "thing.there");
+        update.Link(GraphGame.Node(update, "var.get", "target"), "value", asked, "of");
+        var set = GraphGame.Node(update, "var.set", "there");
+        update.Link(asked, "value", set, "value");
+        update.Link(frame, "then", set, "in");
+        var asks = scripting.Graphs.Load("res://asks.fxgraph", graph.Write());
+        var script = world.Spawn().AddGraph(asks);
+        var target = world.Spawn();
+        world.Step();
+        var none = Read<bool>(script, "there");
+        *(ulong*)script.Instance!.Variable("target")!.Value.Address = target.Id.Value;
+        world.Step();
+        var alive = Read<bool>(script, "there");
+        target.Despawn();
+        Step(world, 2);
+        var gone = Read<bool>(script, "there");
+        *(ulong*)script.Instance!.Variable("target")!.Value.Address = world.Input.Actions.Find("ui_accept")!.Handle;
+        world.Step();
+        check((none, alive, gone, Read<bool>(script, "there")) == (false, true, false, true),
+              $"a graph is told whether an entity still is, and that another of the engine's things is: {none}, {alive}, {gone}, {Read<bool>(script, "there")}; {Said(scripting, asks)}");
+    }
+
+    /// <summary>What the compiler keeps for itself is no variable, and a name a scene has another meaning for is said.</summary>
+    private static void KeepsToItself(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        var graph = new GraphFile { Name = "keeps" };
+        graph.Variables.Add(new Variable { Name = "enabled", Type = "bool", Exported = true });
+        graph.Variables.Add(new Variable { Name = "speed", Type = "float", Exported = true });
+        var update = GraphGame.Hook(graph, "OnUpdate", out var frame);
+        update.Link(frame, "then", GraphGame.Node(update, "flow.once"), "in");
+        var keeps = scripting.Graphs.Load("res://keeps.fxgraph", graph.Write());
+        check(keeps.HasCode && keeps.Variables.Select(variable => variable.Name).SequenceEqual(["enabled", "speed"]),
+              "what a node keeps between calls is none of the graph's variables: " + string.Join(", ", keeps.Variables));
+        var said = scripting.Host.Diagnostics(keeps.Module);
+        check(said.Length == 1 && said[0].Severity == Severity.Warning && said[0].Message.Contains("\"enabled\""), "a shown variable named as what a scene has for every script is warned of: " + Said(scripting, keeps));
+    }
+
+    private static void AllocatesNothing(Action<bool, string> check)
+    {
+        using var scripting = new GraphHost();
+        using var world = World(scripting);
+        var waiter = scripting.Graphs.Load("res://waiter.fxgraph", Waiter(1000));
+        for (var many = 0; many < 100; many++) world.Spawn().AddGraph(waiter);
+        Step(world, 200);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Step(world, 200);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        check(allocated == 0, $"a hundred graphs that wait allocate nothing in a frame: {allocated} bytes in 200");
+    }
+}

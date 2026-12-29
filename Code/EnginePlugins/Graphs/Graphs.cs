@@ -3,8 +3,10 @@ using System.Text;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
+using Fluxion.Ecs;
 using Fluxion.Graph;
 using Fluxion.Scripting;
 
@@ -45,7 +47,8 @@ public sealed class Graphs : IDisposable
     internal Graphs(GraphHost scripting)
     {
         _scripting = scripting;
-        Runtime = new GraphRuntime(scripting.Host, RuntimeName, [Extension]);
+        Runtime = new GraphRuntime(scripting.Host, RuntimeName, [Extension], UsualStepsACall);
+        Runtime.IsThere = IsThere;
         HandleType = scripting.Api.HandleType.Name;
         Start = scripting.Api.Hook(StartHook);
         FixedUpdate = scripting.Api.Hook(FixedUpdateHook);
@@ -58,6 +61,10 @@ public sealed class Graphs : IDisposable
         ScriptApiParts.Added += ApiAdded;
         scripting.Engine.Changed += ApiChanged;
     }
+
+    /// <summary>How many times one call may go back to an earlier node, as a loop does at each turn, before it is ended with an error
+    /// at the node: what tells of a loop without end where the game would stand still for good.</summary>
+    public const int UsualStepsACall = 10_000_000;
 
     public GraphRuntime Runtime { get; }
 
@@ -90,6 +97,11 @@ public sealed class Graphs : IDisposable
     {
         if (!world.TryGetModule<GraphWorld>(out _)) world.AddModule(new GraphWorld(this));
     }
+
+    /// <summary>What a graph's "Is there" is told of a handle: whether the entity still is. Another object's, whose upper half is
+    /// nought, is held by the engine as long as a graph can hold it.</summary>
+    private static bool IsThere(ulong handle) =>
+        handle <= uint.MaxValue || GameWorld.Running is { } world && world.Entities.IsAlive(new EntityId(handle));
 
     /// <summary>The graph of <paramref name="asset"/>, read from the files attached and compiled when first asked
     /// for.</summary>
@@ -223,6 +235,7 @@ public sealed class Graphs : IDisposable
 public sealed class Graph
 {
     private static readonly Handler[] NoHandlers = [];
+    private static readonly Awaited[] NoneWaited = [];
 
     internal Graph(Graphs graphs, string path, AssetId asset, ulong module)
     {
@@ -258,15 +271,22 @@ public sealed class Graph
     internal byte[]? Pending { get; set; }
     internal bool Starts, FixedUpdates, Updates, Stops, Inputs, UnhandledInputs;
     internal Handler[] Handlers = NoHandlers;
+    internal Awaited[] Waited = NoneWaited;
 
     /// <summary>A handler of a message an entity hears: the message, and the graph's function that hears it.</summary>
     internal readonly record struct Handler(ApiEvent Message, ScriptEntry Entry);
+
+    /// <summary>A message its code waits for in the middle of a call, by its id in the core.</summary>
+    internal readonly record struct Awaited(ApiEvent Message, uint Id);
 
     internal void Found(byte[] image)
     {
         Pending = null;
         var host = Graphs.Host;
         Variables = GraphImage.Variables(image, host.Api.Types);
+        foreach (var variable in Variables)
+            if (variable.Exported && (Scene.KeepsForEveryScript(variable.Name) || variable.Name == GraphScript.GraphKey))
+                host.Report(Module, Severity.Warning, $"the variable \"{variable.Name}\" is called as something that a scene keeps for every graph, and what a scene gives it is lost: give it another name", Path);
         Starts = host.HasHook(Module, Graphs.Start);
         FixedUpdates = host.HasHook(Module, Graphs.FixedUpdate);
         Updates = host.HasHook(Module, Graphs.Update);
@@ -277,6 +297,10 @@ public sealed class Graph
         foreach (var (function, heard) in GraphImage.Handlers(image))
             if (MessageNamed(heard) is { } message && host.Entry(Module, function) is { IsNull: false } entry) handlers.Add(new Handler(message, entry));
         Handlers = handlers.Count == 0 ? NoHandlers : [.. handlers];
+        var waited = new List<Awaited>();
+        foreach (var name in Graphs.Runtime.EventsWaitedFor(Module))
+            if (MessageNamed(name) is { } message) waited.Add(new Awaited(message, host.Api.Event(name)));
+        Waited = waited.Count == 0 ? NoneWaited : [.. waited];
         Version++;
     }
 
@@ -309,19 +333,46 @@ public sealed class GraphVariable(string name, string type, int offset, byte[] i
     public override string ToString() => $"{Name}: {Type}";
 }
 
-/// <summary>What lets graphs run in a world: the graphs it reads, and their waits counted with its time.</summary>
+/// <summary>What lets graphs run in a world: the graphs it reads, and the clock that counts their waits with its time.</summary>
 public sealed class GraphWorld(Graphs graphs) : WorldModule
 {
     public Graphs Graphs { get; } = graphs;
 
-    protected override void Initialize() => World.AddSystem(new GraphWaits(Graphs.Runtime));
+    /// <summary>What the graphs of this world wait by.</summary>
+    public GraphClock Clock { get; } = graphs.Runtime.CreateClock();
+
+    protected override void Initialize()
+    {
+        World.AddSystem(new GraphWaits(this));
+        Clock.BeginFrame();
+    }
+
+    /// <summary>The next frame begins: what begins to wait in it is passed over by its waits, and comes back in the one after at the
+    /// earliest, as a C# script's does.</summary>
+    protected override void OnFrameEnd() => Clock.BeginFrame();
+
+    public override void Dispose()
+    {
+        Clock.Dispose();
+        base.Dispose();
+    }
 
     public override string ToString() => nameof(GraphWorld);
 }
 
-/// <summary>The graphs' waits, counted with the world's time once a frame, standing still while it is paused.</summary>
-[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
-public sealed class GraphWaits(GraphRuntime runtime) : GameSystem
+/// <summary>The graphs' waits, counted with the world's time once a frame, where the waits of C# scripts are. Those of a graph whose
+/// script does not run stand still.</summary>
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
+[RunBefore(typeof(ScriptFrameSystem))]
+public sealed class GraphWaits(GraphWorld graphs) : GameSystem
 {
-    protected override void Update() => runtime.Tick(World.Time.Delta);
+    private Func<GraphInstance, bool>? _mayRun;
+
+    protected override void Update()
+    {
+        if (graphs.Graphs.Runtime.Waiting == 0 || !World.TryGetModule<Scripts>(out var scripts)) return;
+        graphs.Clock.Tick(World.Time.Delta, _mayRun ??= MayRun(scripts));
+    }
+
+    private static Func<GraphInstance, bool> MayRun(Scripts scripts) => on => on.Owner is not GraphScript script || scripts.Runs(script);
 }

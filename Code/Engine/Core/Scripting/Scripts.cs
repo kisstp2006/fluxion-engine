@@ -316,8 +316,9 @@ public sealed partial class Scripts : WorldModule
     private static void MarkActive(Script script) =>
         script.State = (byte)(script.Stopped || script.Entity.IsActive ? script.State & ~Script.Inactive : script.State | Script.Inactive);
 
-    /// <summary>Whether its hooks are called now, asked of one script alone.</summary>
-    private bool Runs(Script script) =>
+    /// <summary>Whether a script's hooks are called now: it is switched on, runs in this frame's pause, and its entity is active.
+    /// While they are not, what it waits for stands still.</summary>
+    public bool Runs(Script script) =>
         (script.State & (World.Paused ? Script.RunsWhenPaused : Script.RunsUnpaused)) != 0 && (script.State & Script.Blocked) == 0 &&
         script.Entity.IsActive;
 

@@ -48,8 +48,10 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         Asset = graph.Asset;
     }
 
+    internal const string GraphKey = "graph";
+
     /// <summary>The graph's asset: what a scene holds it by.</summary>
-    [SavedAs("graph")]
+    [SavedAs(GraphKey)]
     public AssetId Asset;
 
     /// <summary>Its graph, once it has started or was given one.</summary>
@@ -60,8 +62,10 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
 
     protected override void OnStart()
     {
-        _graph ??= World.Module<GraphWorld>().Graphs.Load(Asset);
-        _instance = _graph.Graphs.Runtime.CreateInstance(_graph.Module, Entity.Id.Value);
+        var world = World.Module<GraphWorld>();
+        _graph ??= world.Graphs.Load(Asset);
+        _instance = _graph.Graphs.Runtime.CreateInstance(_graph.Module, Entity.Id.Value, world.Clock);
+        _instance.Owner = this;
         _pointer = (void*)_instance.Pointer;
         TakeGiven();
         Connect();
@@ -209,13 +213,15 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         }
     }
 
-    /// <summary>Its handlers of messages, connected to its entity for the graph's code as it is now.</summary>
+    /// <summary>What it hears of its entity's messages, connected for the graph's code as it is now: first those its calls wait for, so
+    /// that one that begins to wait in a handler waits for the next, then its handlers.</summary>
     private void Connect()
     {
         Disconnect();
-        var handlers = _graph!.Handlers;
-        _hearing = handlers.Length == 0 ? [] : new Hearing[handlers.Length];
-        for (var index = 0; index < handlers.Length; index++) _hearing[index] = new Hearing(this, handlers[index]);
+        var (waited, handlers) = (_graph!.Waited, _graph.Handlers);
+        _hearing = waited.Length + handlers.Length == 0 ? [] : new Hearing[waited.Length + handlers.Length];
+        for (var index = 0; index < waited.Length; index++) _hearing[index] = new Hearing(this, waited[index]);
+        for (var index = 0; index < handlers.Length; index++) _hearing[waited.Length + index] = new Hearing(this, handlers[index]);
         _connectedVersion = _graph.Version;
     }
 
@@ -225,26 +231,37 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         _hearing = [];
     }
 
-    /// <summary>One handler of the graph's, hearing one message on the entity.</summary>
+    /// <summary>One message heard on the entity, by a handler of the graph's or by its calls that wait for it.</summary>
     private sealed class Hearing
     {
         private readonly GraphScript _script;
-        private readonly Graph.Handler _handler;
+        private readonly ApiEvent _message;
+        private readonly ScriptEntry _entry;
+        private readonly uint _waited;
         private readonly object? _connection;
 
         public Hearing(GraphScript script, Graph.Handler handler)
         {
-            _script = script;
-            _handler = handler;
-            _connection = handler.Message.Connect(script.Entity, Hear);
+            (_script, _message, _entry) = (script, handler.Message, handler.Entry);
+            _connection = _message.Connect(script.Entity, Hear);
+        }
+
+        public Hearing(GraphScript script, Graph.Awaited waited)
+        {
+            (_script, _message, _waited) = (script, waited.Message, waited.Id);
+            _connection = _message.Connect(script.Entity, HearWaited);
+        }
+
+        private void HearWaited(void* message)
+        {
+            if (_script.IsAttached) _script._instance?.Hear(_waited, message);
         }
 
         private void Hear(void* message)
         {
             if (!_script.IsAttached || _script._instance is null) return;
             void** args = stackalloc void*[] { message };
-            var entry = _handler.Entry;
-            entry.Call(entry.Context, (void*)_script._instance.Pointer, args, null);
+            _entry.Call(_entry.Context, (void*)_script._instance.Pointer, args, null);
             if (FluxionScripting.TakeError() is { } failed)
             {
                 var graph = _script._graph!;
@@ -254,7 +271,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
 
         public void Disconnect()
         {
-            if (_connection is not null) _handler.Message.Disconnect(_script.Entity, _connection);
+            if (_connection is not null) _message.Disconnect(_script.Entity, _connection);
         }
     }
 }

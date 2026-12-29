@@ -30,6 +30,7 @@ if (args is ["bench"])
     return;
 }
 GraphsRun();
+GraphWorldTests.Run(Check);
 GraphFilesReload();
 Console.WriteLine($"Fluxion.GraphsPlugin: {checks} checks passed");
 return;
