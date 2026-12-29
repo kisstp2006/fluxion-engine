@@ -9,7 +9,7 @@ namespace Fluxion.Plugins.Scripting;
 /// <summary>A program of a <see cref="CodeWorker"/>'s that runs: what it is told, what it says, and why it ended.</summary>
 internal sealed class WorkerProcess : IDisposable
 {
-    private const string Unhandled = "Unhandled exception. ", StackPlace = "   at ";
+    private const string Unhandled = "Unhandled exception. ", Cause = " ---> ", StackPlace = "   at ";
 
     private readonly Process _program;
     private readonly Thread _errors;
@@ -20,7 +20,7 @@ internal sealed class WorkerProcess : IDisposable
     /// <summary>How it ended: what it had said last, whether it was ended as it did not go on, and its exit code.</summary>
     public readonly record struct Ending(WorkerLine Last, bool Hung, int Code);
 
-    /// <summary>What it said on its error output last, of an exception what was thrown and where; empty when nothing.</summary>
+    /// <summary>What it said on its error output last, of an exception what was thrown first and where; empty when nothing.</summary>
     public string Error { get; private set; } = "";
 
     /// <summary>Whether an exception ended it. Those of constructors and initializers are caught, so a thread that the
@@ -70,6 +70,8 @@ internal sealed class WorkerProcess : IDisposable
         if (string.IsNullOrEmpty(line)) return;
         if (line.StartsWith(Unhandled, StringComparison.Ordinal)) (Threw, Error) = (true, line[Unhandled.Length..]);
         else if (!Threw) Error = line;
+        // An exception that another one caused, as by a type's initializer, says little: the innermost stands last, and its place first.
+        else if (!_saidPlace && line.StartsWith(Cause, StringComparison.Ordinal)) Error = line[Cause.Length..];
         else if (!_saidPlace && line.StartsWith(StackPlace, StringComparison.Ordinal)) (_saidPlace, Error) = (true, $"{Error} {line.Trim()}");
         // .NET ends it by itself, but writes the whole stack first, which takes seconds.
         if (line.StartsWith("Stack overflow", StringComparison.Ordinal)) _program.Kill();

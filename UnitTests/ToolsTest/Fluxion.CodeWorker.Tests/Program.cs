@@ -44,8 +44,9 @@ if (args is [AsTool, var followed])
     using var follows = CodeWorker.Start(followed, new CodeWorkerOptions());
     Thread.Sleep(Timeout.Infinite);
 }
-// Tries only the program the worker gives to be played, only what a game that runs goes on in, or only what builds do to each other: the rest takes minutes.
-const string ProgramAlone = "program", RunningAlone = "running", BuildsAlone = "builds";
+// Tries only the program the worker gives to be played, only what a game that runs goes on in, only what builds do to each other, or only code
+// that ends the program: the rest takes minutes.
+const string ProgramAlone = "program", RunningAlone = "running", BuildsAlone = "builds", EndingsAlone = "endings";
 var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
@@ -76,6 +77,19 @@ try
         Console.WriteLine($"Fluxion code worker: {checks} checks passed");
         return;
     }
+    if (args is [EndingsAlone])
+    {
+        File.Delete(bad);
+        using (var alone = CodeWorker.Start(root, new CodeWorkerOptions()))
+        {
+            Show(alone);
+            Settle(alone);
+            Initializers(alone);
+            LaterEnd(alone);
+        }
+        Console.WriteLine($"Fluxion code worker: {checks} checks passed");
+        return;
+    }
     ClosedWhileItBuilds(byItsTool: true);
     ClosedWhileItBuilds(byItsTool: false);
     WaitsForItsTurn();
@@ -88,7 +102,7 @@ try
     EndsWithItsStarter(root);
     using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
     {
-        if (Environment.GetEnvironmentVariable("FLUXION_TEST_SHOW") is not null) worker.Changed += () => Said($"{worker.State} {string.Join(", ", worker.Problems)}");
+        Show(worker);
         Constructors(worker);
         Check(!Directory.Exists(Path.Combine(root, "Game", "obj")) && !Directory.Exists(Path.Combine(root, "Plugins", "bin")), "nothing is written but in its own folder");
         Mended(worker);
@@ -291,6 +305,13 @@ try
             """);
         WaitFor(worker, () => worker.State == CodeWorkerState.Failed && worker.Problems is [{ IsError: true } problem] && problem.Message.Contains("too late at Meadow.Late."),
               "code that ends the program after it was described is said, with where");
+        File.WriteAllText(bad, """
+            namespace Meadow;
+            static class Gate { public static readonly int Width = Measured(); static int Measured() => throw new Exception("no gate"); }
+            public sealed class Late : Script { public Late() => new Thread(() => { Thread.Sleep(300); _ = Gate.Width; }).Start(); }
+            """);
+        WaitFor(worker, () => worker.State == CodeWorkerState.Failed && worker.Problems is [{ IsError: true } problem] && problem.Message.Contains("no gate at Meadow.Gate.Measured"),
+              "of an exception that another one caused, the cause is said");
         File.WriteAllText(guard, GuardCode.Replace("Speed", "Calm"));
         File.Delete(bad);
         WaitFor(worker, () => IsGuardWith(worker, "Calm"), "and mended, it is followed again");
@@ -542,6 +563,11 @@ void Settle(CodeWorker worker)
 {
     using var stop = new CancellationTokenSource(waitAtMost);
     worker.Settled(stop.Token).GetAwaiter().GetResult();
+}
+
+void Show(CodeWorker worker)
+{
+    if (Environment.GetEnvironmentVariable("FLUXION_TEST_SHOW") is not null) worker.Changed += () => Said($"{worker.State} {string.Join(", ", worker.Problems)}");
 }
 
 void WaitFor(CodeWorker worker, Func<bool> isSo, string what)
