@@ -182,6 +182,9 @@ public readonly record struct ApiParameter(string Name, string Type, object? Def
 
     /// <summary>What a graph calls it (<see cref="GraphNodeAttribute"/>); null for the words of its name.</summary>
     public string? Title { get; init; }
+
+    /// <summary>Whether it is the thing that the function is written on (<c>this Entity</c>): a graph gives its own where none is wired.</summary>
+    public bool IsOwn { get; init; }
 }
 
 /// <summary>A call of the scripting API: its arguments, a method's handle first, and where its result goes.</summary>

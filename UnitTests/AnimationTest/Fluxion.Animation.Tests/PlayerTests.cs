@@ -21,6 +21,7 @@ internal static class PlayerTests
     public static void Run()
     {
         PlaysAndSays();
+        PlaysByTheThing();
         LoopsBouncesAndQueues();
         AutoplaysPausesAndSeeks();
         BackwardsPausedAndQueueForgotten();
@@ -80,6 +81,26 @@ internal static class PlayerTests
             heard.Last = said.Animation;
         });
         return new Rigged(application, world, root, child, heard);
+    }
+
+    /// <summary>What graphs call, on the thing itself.</summary>
+    private static void PlaysByTheThing()
+    {
+        var it = MakeRigged();
+        it.Root.PlayAnimation("fade");
+        it.Root.PlayAnimationNext("blink");
+        Apps.Steps(it.World, 2);
+        Check(it.Root.CurrentAnimation() == "fade", "a thing plays an animation by its name");
+        Near(0.5f, it.Look.Modulate.A, "half way");
+        it.Root.PauseAnimation();
+        Apps.Steps(it.World, 4);
+        Near(0.5f, it.Look.Modulate.A, "held it stays there");
+        it.Player.Value.Paused = false;
+        Apps.Steps(it.World, 3);
+        Check(it.Root.CurrentAnimation() == "blink", "the next one follows");
+        it.Root.StopAnimation();
+        it.World.Step();
+        Check(!it.Player.Value.Playing, "and it stops");
     }
 
     private static void PlaysAndSays()

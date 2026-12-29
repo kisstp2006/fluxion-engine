@@ -104,54 +104,54 @@ public sealed class ControlTexts : WorldModule
 /// <summary>Typed methods shared by C# gameplay and the scripting host.</summary>
 public static class ControlExtensions
 {
-    [ScriptApi]
+    [ScriptApi, GraphNode("Text it shows", "Interface", Icon = "documentWords", Words = "get label button written typed")]
     public static string UiText(this Entity entity) => entity.World.ModuleOrAdd<ControlTexts>().Get(entity.Id, ControlTexts.Member.Text);
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Show a text", "Interface", Icon = "documentWords", Words = "set label button score write print", IsCommon = true)]
     public static void SetUiText(this Entity entity, string text) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Text, text ?? "");
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Show a text while nothing is typed", "Interface", Icon = "documentWords", Words = "placeholder hint field")]
     public static void SetUiPlaceholder(this Entity entity, string text) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Placeholder, text ?? "");
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Show a text under the mouse", "Interface", Icon = "speechBubble", Words = "tooltip hint hover")]
     public static void SetUiTooltip(this Entity entity, string text) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Tooltip, text ?? "");
 
-    [ScriptApi]
-    public static void SetUiTexture(this Entity entity, string path) =>
+    [ScriptApi, GraphNode("Show a picture", "Interface", Icon = "picture", Words = "texture image icon")]
+    public static void SetUiTexture(this Entity entity, [AssetFilter(".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi")] string path) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Texture, path ?? "");
 
     /// <summary>The font of a control's words, which its <see cref="ThemeOverride.OverrideFont"/> has count.</summary>
-    [ScriptApi]
-    public static void SetUiFont(this Entity entity, string path) =>
+    [ScriptApi, GraphNode("Give it a font", "Interface", Icon = "documentWords", Words = "typeface letters")]
+    public static void SetUiFont(this Entity entity, [AssetFilter(".ttf", ".otf")] string path) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Font, path ?? "");
 
     /// <summary>The theme of a control and of what is in it, over the project's.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Give it a theme", "Interface", Icon = "pen", Words = "look style colours")]
     public static void SetUiTheme(this Entity entity, string path) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Theme, path ?? "");
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Which action a touch button holds", "Interface", Icon = "hand", Words = "input press")]
     public static void SetTouchAction(this Entity entity, string name) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Action, name ?? "");
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Show the end of what is typed", "Interface", Icon = "documentWords", Words = "reveal scroll caret")]
     public static void RevealUiText(this Entity entity) => entity.World.ModuleOrAdd<Interface>().Controls?.RevealText(entity);
 
-    [ScriptApi]
-    public static void SetUiButtonIcon(this Entity entity, string path) =>
+    [ScriptApi, GraphNode("Give a button an icon", "Interface", Icon = "picture", Words = "image")]
+    public static void SetUiButtonIcon(this Entity entity, [AssetFilter(".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi")] string path) =>
         entity.World.ModuleOrAdd<ControlTexts>().Set(entity.Id, ControlTexts.Member.Icon, path ?? "");
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Show or hide", "Interface", Icon = "eye", Words = "visible open close menu panel", IsCommon = true)]
     public static void SetUiVisible(this Entity entity, bool visible) => entity.Get<Control>().Value.Visible = visible;
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Is it chosen for the keys", "Interface", Icon = "keyboard", Words = "focus selected")]
     public static bool UiHasFocus(this Entity entity) =>
         entity.World.TryGetModule<Interface>(out var layer) && layer.Service?.LayoutOf(entity) is { } ui && ui.IsFocused(ControlTree.Id(entity, stackalloc byte[ControlTree.IdLength]));
 
-    [ScriptApi]
+    [ScriptApi, GraphNode("Choose it for the keys", "Interface", Icon = "keyboard", Words = "focus select first menu")]
     public static void FocusUi(this Entity entity)
     {
         if (entity.World.TryGetModule<Interface>(out var layer)) layer.Service?.LayoutOf(entity)?.SetFocus(ControlTree.Id(entity, stackalloc byte[ControlTree.IdLength]));

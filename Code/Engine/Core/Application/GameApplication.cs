@@ -448,6 +448,10 @@ public partial class GameApplication : IDisposable
 
     /// <summary>The game's files: <c>res://</c>, <c>user://</c>, <c>program://</c> and <c>uid://</c>.</summary>
     public GameFiles Files { get; }
+    /// <summary>What the game keeps by name from one run to the next, read from the player's folder when first asked for.</summary>
+    public SavedValues Saved => _saved ??= new SavedValues(Files);
+
+    private SavedValues? _saved;
     /// <summary>The loaded resources, made each frame as their background loads come in.</summary>
     public ResourceManager Resources { get; }
     /// <summary>What takes in a scene opened in the background before it opens (<see cref="GameState.LoadSceneAsync"/>): the
@@ -755,6 +759,7 @@ public partial class GameApplication : IDisposable
         if (State is not { } state) return;
         if (state.WorldIfActive is { } world) world.Time.ToolSpeed = ToolSpeed;
         state.Update();
+        _saved?.Write(now: false);
     }
 
     private bool _runsOne;
@@ -962,7 +967,7 @@ public partial class GameApplication : IDisposable
     /// window. The log goes last, for what the others say.</summary>
     private void LetGo(ref ExceptionDispatchInfo? failed, bool savesSettings) => DoAll(ref failed,
         Plugins.Dispose, Resources.Dispose, () => _diagnostics?.Dispose(), () => Graphics?.Dispose(), _pacer.Dispose, () => Window?.Destroy(), () => Context?.Dispose(),
-        () => { if (savesSettings) SaveSettings(); }, Files.Dispose, StopLogging);
+        () => { if (savesSettings) SaveSettings(); }, () => _saved?.Write(now: true), Files.Dispose, StopLogging);
 
     /// <summary>Writes the settings and the player's inputs, each where the run changed it.</summary>
     private void SaveSettings()

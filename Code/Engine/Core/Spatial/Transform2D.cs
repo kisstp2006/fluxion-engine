@@ -13,6 +13,7 @@ namespace Fluxion.Renderer2D;
 /// <see cref="Interpolate"/>d is drawn between its last two fixed steps, so what moves in <see cref="Phase.Fixed"/>
 /// slides on a screen faster than the steps.</summary>
 [Component(Name = "Transform2D", SnakeCaseFields = true)]
+[GraphNode("Place in 2D", "Moving", Icon = "move", Words = "transform position rotation scale")]
 public struct Transform2D
 {
     private const float LeastScale = 1e-12f;

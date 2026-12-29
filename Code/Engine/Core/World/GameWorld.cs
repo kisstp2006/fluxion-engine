@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Input;
 using Fluxion.Core.Messages;
@@ -145,10 +146,13 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     public TModule Module<TModule>() where TModule : WorldModule =>
         TryGetModule<TModule>(out var module) ? module : throw new KeyNotFoundException($"the world has no {typeof(TModule).Name}");
 
+    /// <summary>The lists that graphs hold by handles.</summary>
+    public Scripting.ScriptLists Lists => ModuleOrAdd<Scripting.ScriptLists>();
+
     // ---- Entities ---------------------------------------------------------------------------------
 
     /// <summary>A new entity with no components, last among the roots nobody placed.</summary>
-    [ScriptApi]
+    [ScriptApi, GraphNode("Make an empty thing", "Things", Icon = "boxAdd", Words = "spawn create new")]
     public Entity Spawn() => new(this, Entities.Spawn());
 
     /// <summary>A new entity with one component.</summary>
@@ -184,11 +188,11 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
 
     /// <summary>The first living entity called <paramref name="name"/>, in the order they were given it; none when
     /// nothing is.</summary>
-    [ScriptApi]
+    [ScriptApi, Pure, GraphNode("Find a thing by name", "Things", Icon = "search", Words = "get player object called", IsCommon = true)]
     public Entity FindByName(string name) => new(this, Tree.Find(name));
 
     /// <summary>Where a path of names leads from the roots: "Level/Door".</summary>
-    [ScriptApi]
+    [ScriptApi, Pure, GraphNode("Find a thing by a path", "Things", Icon = "search", Words = "get object")]
     public Entity FindPath(ReadOnlySpan<char> path) => new(this, Tree.FindPath(default, path));
 
     /// <summary>The living entity with <paramref name="uuid"/>, or none.</summary>

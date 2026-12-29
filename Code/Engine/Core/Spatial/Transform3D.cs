@@ -13,6 +13,7 @@ namespace Fluxion.Core.Spatial;
 /// steps. A parent with no <see cref="Transform3D"/> places nothing: a 3D entity under a 2D one is a root of its
 /// own.</summary>
 [Component(Name = "Transform3D", SnakeCaseFields = true)]
+[GraphNode("Place in 3D", "Moving", Icon = "move", Words = "transform position rotation scale")]
 public struct Transform3D
 {
     private const float LeastScale = 1e-12f;

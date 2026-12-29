@@ -50,6 +50,7 @@ public enum SpriteBlend : byte { Alpha, Additive, Subtractive, Multiply }
 /// <see cref="SortOrder"/>; what shares a layer, an order, a blend, a material and a texture is one draw.</summary>
 /// <remarks>Beside an <see cref="AnimatedSprite2D"/> the picture, its size, its middle and how it is mirrored are those of the frame that is played.</remarks>
 [Component(Name = "Sprite", SnakeCaseFields = true)]
+[GraphNode("Sprite", "Drawing", Icon = "picture", Words = "image colour tint flip")]
 public struct Sprite2D
 {
     [UnusedBeside(typeof(AnimatedSprite2D))] public TextureId Texture;

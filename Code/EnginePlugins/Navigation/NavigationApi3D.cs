@@ -6,32 +6,39 @@ namespace Fluxion.Plugins.Navigation;
 
 /// <summary>What a script does with a navigation agent or region through its entity: what graphs reach. A C# script has
 /// the same as operations on the component's handle.</summary>
-[ScriptApi(Name = "Navigation3D")]
+[ScriptApi(Name = "Navigation3D"), GraphNode("", "Finding the way", Icon = "gps")]
 public static class NavigationEntities3D
 {
     private static NavigationWorld3D NavigationOf(Entity entity) => entity.World.ModuleOrAdd<NavigationWorld3D>();
 
     /// <summary>Where the agent should head next: the next corner of its way, found when its target moved, or where it
     /// is once it has finished.</summary>
+    [GraphNode("Where to go next", Words = "path corner agent enemy follow", IsCommon = true)]
     public static Vector3 NextPathPosition(this Entity agent) => NavigationOf(agent).NextPathPosition(agent.Id);
 
     /// <summary>Whether the agent has stopped: there, or as near as its way goes.</summary>
+    [GraphNode("Has its way ended", Words = "navigation finished arrived stopped", IsCommon = true)]
     public static bool IsNavigationFinished(this Entity agent) => NavigationOf(agent).IsFinished(agent.Id);
 
     /// <summary>Whether the agent got to its target.</summary>
+    [GraphNode("Is it where it was to go", Words = "target reached arrived")]
     public static bool IsTargetReached(this Entity agent) => NavigationOf(agent).IsTargetReached(agent.Id);
 
     /// <summary>How far the agent is from its target, straight.</summary>
+    [GraphNode("How far it still is", Words = "distance target")]
     public static float DistanceToTarget(this Entity agent) => NavigationOf(agent).DistanceToTarget(agent.Id);
 
     /// <summary>The velocity the agent wants: the one that keeps out of the others' way comes back at the end of the fixed
     /// step.</summary>
+    [GraphNode("Which way it wants to go", Words = "velocity avoid others")]
     public static void SetVelocity(this Entity agent, Vector3 velocity) => NavigationOf(agent).SetVelocity(agent.Id, velocity);
 
     /// <summary>Bakes the region's navigation mesh from what it takes now, kept in memory.</summary>
+    [GraphNode("Work out where one can walk", Words = "bake navigation mesh")]
     public static void BakeNavigationMesh(this Entity region) => NavigationOf(region).Bake(region.Id);
 
     /// <summary>Bakes the region's navigation mesh into a <c>.navmesh</c> in the project.</summary>
+    [GraphNode("Work out where one can walk, into a file", Words = "bake navigation mesh save")]
     public static void BakeNavigationMeshInto(this Entity region, string path) => NavigationOf(region).BakeInto(region.Id, path);
 }
 
