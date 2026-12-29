@@ -41,8 +41,15 @@ if (args is ["bench"])
     GraphCosts.Print();
     return;
 }
+if (args is ["turns"])
+{
+    GraphTurnsTests.Run(Check);
+    Console.WriteLine($"turns: {checks} checks passed");
+    return;
+}
 GraphsRun();
 GraphWorldTests.Run(Check);
+GraphTurnsTests.Run(Check);
 GraphCodeTests.Run(Check);
 GraphFilesTests.Run(Check);
 GraphPluginTests.Run(Check);
@@ -301,6 +308,8 @@ unsafe void GraphBench()
         var frame = Took(world);
         Console.WriteLine($"a graph's update, of {Count}:             {(frame.Best - empty.Best) / Count,8:F2} ns, median {(frame.Median - empty.Median) / Count:F2}  ({*(float*)movers[^1].Instance!.Variable("x")!.Value.Address:F1} s)");
 
+        MixedBench(mover, empty.Best, empty.Median);
+
         // Where it goes: the host's call for each instance, the compiled entry called straight, every instance in one
         // host call, and an update that does nothing: the VM's own cost of a call.
         var idler = scripting.Graphs.Load("res://idler.fxgraph", GraphGame.Idler());
@@ -320,6 +329,33 @@ unsafe void GraphBench()
         var runtime = scripting.Graphs.Runtime;
         Console.WriteLine($"  a native call doing nothing:           {Native(runtime, switched: true),8:F2} ns");
         Console.WriteLine($"  the same without the GC's switch:      {Native(runtime, switched: false),8:F2} ns");
+    }
+
+    // What a frame costs in which there is more than one graph, or none.
+    void MixedBench(Graph mover, double emptyBest, double emptyMedian)
+    {
+        var other = scripting.Graphs.Load("res://other mover.fxgraph", GraphGame.Mover());
+        Action<GameWorld, int> graph = (world, _) => world.Spawn().AddGraph(mover), script = (world, _) => world.Spawn().AddScript(new Moving());
+        foreach (var (what, add, comesAndGoes) in ((string, Action<GameWorld, int>, bool)[])
+                 [
+                     ("C# scripts", script, false),
+                     ("two graphs in alternation", (world, index) => world.Spawn().AddGraph(index % 2 == 0 ? mover : other), false),
+                     ("two graphs, two of each", (world, index) => world.Spawn().AddGraph(index % 4 < 2 ? mover : other), false),
+                     ("two graphs, four of each", (world, index) => world.Spawn().AddGraph(index % 8 < 4 ? mover : other), false),
+                     ("two graphs, eight of each", (world, index) => world.Spawn().AddGraph(index % 16 < 8 ? mover : other), false),
+                     ("C# scripts and graphs in alternation", (world, index) => (index % 2 == 0 ? graph : script)(world, index), false),
+                     ("a graph, and a thing comes and goes in each frame", graph, true),
+                     ("C# scripts, and a thing comes and goes in each frame", script, true),
+                     ("nothing, and a thing comes and goes in each frame", (world, _) => world.Spawn(), true),
+                 ])
+        {
+            using var world = new GameWorld(new FrameTime(FrameSeconds));
+            scripting.Graphs.Attach(world);
+            if (comesAndGoes) world.AddSystem(new Coming(mover));
+            for (var index = 0; index < Count; index++) add(world, index);
+            var (best, median) = Took(world);
+            Console.WriteLine($"  an update of {what}: {(best - emptyBest) / Count:F2} ns, median {(median - emptyMedian) / Count:F2}");
+        }
     }
 
     static double Native(Fluxion.Graph.GraphRuntime runtime, bool switched)
@@ -368,3 +404,23 @@ unsafe void GraphBench()
 // A graph given by its asset, its file saved again: what a development run reloads between two frames.
 /// <summary>How the graph bench calls an update.</summary>
 internal enum Way { HostCall, Entry, AllAtOnce }
+
+/// <summary>What the mover's graph does, in C#.</summary>
+internal sealed class Moving : Script
+{
+    private float _x;
+    protected override void OnUpdate(float delta) => _x += delta;
+}
+
+/// <summary>Has a thing with a graph come in each frame, and the one of the frame before go.</summary>
+internal sealed class Coming(Graph graph) : GameSystem
+{
+    private Entity _last;
+
+    protected override void Update()
+    {
+        if (!_last.IsNone) _last.Despawn();
+        _last = World.Spawn();
+        _last.AddGraph(graph);
+    }
+}

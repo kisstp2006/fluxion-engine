@@ -300,7 +300,7 @@ internal static partial class Program
               && ProjectTemplate.IsName(ProjectTemplate.SuggestName("2 Fast")), "game titles and C# identifiers are distinct");
         Check(ProjectTemplate.SuggestName("night flight") == "NightFlight" && ProjectTemplate.SuggestName("Entity") == "GameEntity"
               && ProjectTemplate.SuggestName("system") == "GameSystem" && ProjectTemplate.SuggestName("Script") == "GameScript", "a title's words are capitalised, and none hides a type the game uses");
-        foreach (var id in (string[])["ui-basic", "ui-tour", "immediate-tour", "cards", "2d", "2d-basic", "platformer", "top-down", "3d", "3d-basic", "third-person", "vr", "materials", "shaders", "light", "physics", "timeline"])
+        foreach (var id in (string[])["ui-basic", "ui-tour", "immediate-tour", "cards", "2d", "2d-graphs", "2d-basic", "platformer", "top-down", "3d", "3d-basic", "third-person", "vr", "materials", "shaders", "light", "physics", "timeline"])
         {
             var ui = ProjectTemplate.Plan(catalog, folder + " scene " + id, "Paper", id);
             ui.Create();

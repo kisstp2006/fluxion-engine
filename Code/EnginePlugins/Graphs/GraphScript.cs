@@ -39,6 +39,18 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     private bool _hasStarted;
     /// <summary>Whether an editor is told what it does.</summary>
     internal bool IsFollowed;
+    /// <summary>What sees it, for whatever reason.</summary>
+    internal SeenOfGraph? SeenBy
+    {
+        get;
+        set
+        {
+            // The machine takes who is seen anew to be in another call.
+            if (field == value) return;
+            field = value;
+            _instance!.See(value?.Seen);
+        }
+    }
     private Hearing[] _hearing = [];
 
     /// <summary>One whose graph a scene gives, by <see cref="Asset"/>.</summary>
@@ -125,6 +137,10 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     protected override void OnUpdate(float delta) => Call(_graph!, _graph!.Graphs.Update, &delta);
 
+    protected override ScriptCrowd? Crowd => _pointer is null ? null : _graph!.Crowd;
+
+    protected override nint Member => (nint)_pointer;
+
     protected override void OnStop()
     {
         if (_instance is null) return;
@@ -156,7 +172,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         var record = ScriptInput.Of(input);
         byte taken = 0;
         void** args = stackalloc void*[] { &record };
-        if (_graph!.Graphs.Host.CallHook(_graph.Module, hook, _pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
+        if (_graph!.Host.CallHook(_graph.Module, hook, _pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
     }
 
     bool IScriptVariables.ReadVariable(SceneReader scene, string name, ref Utf8JsonReader value)

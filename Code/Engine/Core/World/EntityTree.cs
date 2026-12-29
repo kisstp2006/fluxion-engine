@@ -556,7 +556,11 @@ public sealed partial class EntityTree
             if (Unsafe.IsNullRef(ref held) || !held.Itself) return;
             // Still off for its ancestor's sake, where that is off.
             if (entities.Has<Inactive>(ParentOf(entity))) held.Itself = false;
-            else entities.Remove<Inactive>(entity);
+            else
+            {
+                entities.Remove<Inactive>(entity);
+                TellScripts(entity);
+            }
         }
         else
         {
@@ -566,8 +570,16 @@ public sealed partial class EntityTree
                 return;
             }
             entities.Add(entity, new Inactive { Itself = true });
+            TellScripts(entity);
         }
         SettleBelow(entity);
+    }
+
+    /// <summary>An entity is switched on or off by now, which may be in the middle of its scripts' walk.</summary>
+    private void TellScripts(EntityId entity)
+    {
+        ref var node = ref NodeOf(entity);
+        if (!Unsafe.IsNullRef(ref node) && node.Scripted && _world.TryGetModule<Scripts>(out var scripts)) scripts.Switched(entity);
     }
 
     /// <summary>Puts an entity in step with its parent, on or off, and what hangs from it with it.</summary>
@@ -585,10 +597,12 @@ public sealed partial class EntityTree
         {
             if (!Unsafe.IsNullRef(ref held)) return false;
             entities.Add(entity, new Inactive { Itself = false });
+            TellScripts(entity);
             return true;
         }
         if (Unsafe.IsNullRef(ref held) || held.Itself) return false;
         entities.Remove<Inactive>(entity);
+        TellScripts(entity);
         return true;
     }
 

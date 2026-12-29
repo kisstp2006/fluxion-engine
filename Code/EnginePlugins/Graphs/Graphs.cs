@@ -305,6 +305,7 @@ public sealed class Graph
         Asset = asset;
         Module = module;
         Host = graphs.Host;
+        Crowd = new GraphCrowd(this);
     }
 
     public Graphs Graphs { get; }
@@ -368,6 +369,8 @@ public sealed class Graph
     internal readonly HashSet<GraphScript> Running = [];
     internal Handler[] Handlers = NoHandlers;
     internal Awaited[] Waited = NoneWaited;
+    /// <summary>What runs its things together.</summary>
+    internal readonly GraphCrowd Crowd;
 
     /// <summary>A handler of a message an entity hears: the message, and the graph's function that hears it.</summary>
     internal readonly record struct Handler(ApiEvent Message, ScriptEntry Entry);
@@ -396,10 +399,14 @@ public sealed class Graph
         foreach (var name in Graphs.Runtime.EventsWaitedFor(Module))
             if (MessageNamed(name) is { } message) waited.Add(new Awaited(message, host.Api.Event(name)));
         Waited = waited.Count == 0 ? NoneWaited : [.. waited];
+        Crowd.TakeCode();
         Version++;
         foreach (var script in Running) script.TakeCode();
         Graphs.Watch?.Changed(this);
     }
+
+    /// <summary>Says what ended a call of its code that was not the host's, at its node.</summary>
+    internal void Report(ScriptError failed) => Host.Report(Module, Severity.Error, failed.Message, failed.File, failed.Line, failed.Column, failed.Code);
 
     private static ApiEvent? MessageNamed(string name)
     {

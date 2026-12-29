@@ -49,7 +49,9 @@ public abstract class Script
     private const int PauseShift = 3;
     internal const int RunsUnpaused = 1 << PauseShift + (int)PauseBehavior.Pausable | 1 << PauseShift + (int)PauseBehavior.Always;
     internal const int RunsWhenPaused = 1 << PauseShift + (int)PauseBehavior.WhenPaused | 1 << PauseShift + (int)PauseBehavior.Always;
-    internal byte State = 1 << PauseShift + (int)PauseBehavior.Pausable;
+    internal byte State { get; private set; } = 1 << PauseShift + (int)PauseBehavior.Pausable;
+    /// <summary>Where it stands in the walks of its crowd.</summary>
+    [NotCarriedOver] internal int PlaceInUpdate, PlaceInFixed;
 
     internal bool Stopped
     {
@@ -57,7 +59,21 @@ public abstract class Script
         set => Flag(Stopping, value);
     }
 
-    private void Flag(byte flag, bool on) => State = (byte)(on ? State | flag : State & ~flag);
+    internal void Flag(byte flag, bool on) => Take((byte)(on ? State | flag : State & ~flag));
+
+    private void Take(byte state)
+    {
+        if (State == state) return;
+        State = state;
+        if (Crowd is not null) Owner?.Follow(this);
+    }
+
+    /// <summary>What can call its <see cref="OnUpdate"/> and <see cref="OnFixedUpdate"/> together with others', from its <see cref="OnStart"/> on; null for one that is always called
+    /// by itself, as those are that are written in C#.</summary>
+    protected internal virtual ScriptCrowd? Crowd => null;
+
+    /// <summary>What its <see cref="Crowd"/> knows it by, as long as it runs.</summary>
+    protected internal virtual nint Member => 0;
 
     /// <summary>The entity it is on.</summary>
     public Entity Entity { get; internal set; }
@@ -91,7 +107,7 @@ public abstract class Script
     public PauseBehavior Pause
     {
         get => (PauseBehavior)BitOperations.TrailingZeroCount(State >> PauseShift);
-        set => State = (byte)(State & (1 << PauseShift) - 1 | 1 << PauseShift + (int)value);
+        set => Take((byte)(State & (1 << PauseShift) - 1 | 1 << PauseShift + (int)value));
     }
 
     /// <summary>Whether it is on an entity and has not been taken off.</summary>
