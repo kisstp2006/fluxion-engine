@@ -41,6 +41,7 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
         var lines = modules.Where(module => !named.Any(reference => IsOf(reference, module)))
             .Select(module => $"<{Reference} Include=\"$(FluxionEngine){SecurityElement.Escape(module.Project)}\" />").ToArray();
         if (project is not null && lines.Length > 0) files.Add(new(project.Path, project.Bytes, project.WithItems(Reference, lines)));
+        if (File.Exists(Path.Combine(folder, ProjectTemplate.GameProject)) && IdeFiles.WithGenerated(folder, catalog) is { } given) files.Add(given);
         foreach (var solution in Directory.GetFiles(folder, "*.slnx"))
             if (IdeFiles.WithProjects(folder, solution, catalog, modules) is { } change) files.Add(change);
         return new([.. modules.Select(module => module.Id)], files);

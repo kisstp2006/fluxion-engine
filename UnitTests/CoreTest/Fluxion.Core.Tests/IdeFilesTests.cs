@@ -35,6 +35,8 @@ internal static partial class Program
             Check(IdeFiles.Add(folder).Count == 0 && Encoding.UTF8.GetString(File.ReadAllBytes(solution)) == after && !File.Exists(solution + ".new"), "a second time changes nothing");
         }
 
+        OlderProjectsForGenerators(folder);
+
         // Solutions with no folder of the engine's projects, or an empty one.
         foreach (var bare in (string[])["<Solution>\n  <Project Path=\"Game/Game.csproj\" />\n</Solution>\n", "<Solution>\n  <Folder Name=\"/Fluxion/\" />\n</Solution>\n", "<Solution/>"])
         {
@@ -56,6 +58,29 @@ internal static partial class Program
         File.WriteAllText(At("Directory.Build.props"), "<Project><PropertyGroup><FluxionEngine>$(MSBuildThisFileDirectory)gone</FluxionEngine></PropertyGroup></Project>");
         Check(Throws<DirectoryNotFoundException>(() => EngineFolders.EngineOf(folder)) || Environment.GetEnvironmentVariable("FLUXION_ENGINE") is not null, "an engine that is not there is not guessed");
         FindsLibraries();
+    }
+
+    /// <summary>A sort of file that the generators of an older engine did not read has no names in code until the game's project gives it them.</summary>
+    private static void OlderProjectsForGenerators(string folder)
+    {
+        const string Graphs = ";$(FluxionProjectRoot)**/*.fxgraph", Line = """    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.fxgraph" Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />""";
+        var project = Path.Combine(folder, ProjectTemplate.GameProject);
+        var made = File.ReadAllText(project);
+        Check(made.Contains(Graphs), "a new project gives them the graphs");
+        foreach (var before in (string[])[made.Replace(Graphs, ""), "\uFEFF" + made.Replace(Graphs, "").Replace("\n", "\r\n")])
+        {
+            var end = before.Contains('\r') ? "\r\n" : "\n";
+            File.WriteAllBytes(project, Encoding.UTF8.GetBytes(before));
+            Check(ProjectModules.For(folder, ["Graphs"]).Files.Any(file => file.Path == project), "a plugin more is a reason to look too");
+            Check(IdeFiles.Add(folder) is [var done] && done.Contains(ProjectTemplate.GameProject) && done.Contains("*.fxgraph"), "an older one is given them, which is said");
+            var after = Encoding.UTF8.GetString(File.ReadAllBytes(project));
+            Check(after.Contains(Line + end) && after.Replace(Line + end, "") == before, "by one line, and keeps the rest: " + after);
+            Check(IdeFiles.Add(folder).Count == 0 && ProjectModules.For(folder, ["Graphs"]).Files.All(file => file.Path != project), "a second time nothing is missing");
+        }
+        // Its author has taken the generators' files out.
+        File.WriteAllText(project, "<Project><ItemGroup /></Project>");
+        Check(IdeFiles.Add(folder).Count == 0, "one that gives them nothing is left alone");
+        File.WriteAllText(project, made);
     }
 
     /// <summary>The libraries that an engine is built on are found as its build finds them.</summary>

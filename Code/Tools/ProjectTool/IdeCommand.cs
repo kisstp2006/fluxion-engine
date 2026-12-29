@@ -12,7 +12,8 @@ internal static class IdeCommand
 
         Writes what a project made by an older engine lacks to be started from a C# IDE: the launch
         profiles in Game/Properties/launchSettings.json and .vscode/launch.json, with which the game
-        joins the editor that has the project open, and the engine projects its solution does not list.
+        joins the editor that has the project open, the engine projects its solution does not list, and
+        the sorts of files that Game/Game.csproj does not give the generators, for names in code.
         Files that are there stay as they are, and a second run changes nothing. The engine is the one
         the project's Directory.Build.props names, unless --engine says another.
         """;
