@@ -89,7 +89,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     internal void TakeFirstCode()
     {
         TakeValues();
-        StartAgain();
+        CallStartAgain();
     }
 
     private GraphWorld Runs => World.TryGetModule<GraphWorld>(out var world) ? world : throw new InvalidOperationException(NoPlugin);
@@ -142,9 +142,9 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
 
     protected override void OnUpdate(float delta) => Call(_graph!, _graph!.Graphs.Update, &delta);
 
-    protected override ScriptCrowd? Crowd => _pointer is null ? null : _graph!.Crowd;
+    protected override ScriptCrowd? ScriptCrowd => _pointer is null ? null : _graph!.Crowd;
 
-    protected override nint Member => (nint)_pointer;
+    protected override nint CrowdMember => (nint)_pointer;
 
     protected override void OnStop()
     {

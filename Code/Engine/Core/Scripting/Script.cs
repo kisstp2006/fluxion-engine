@@ -65,15 +65,15 @@ public abstract class Script
     {
         if (State == state) return;
         State = state;
-        if (Crowd is not null) Owner?.Follow(this);
+        if (ScriptCrowd is not null) Owner?.Follow(this);
     }
 
     /// <summary>What can call its <see cref="OnUpdate"/> and <see cref="OnFixedUpdate"/> together with others', from its <see cref="OnStart"/> on; null for one that is always called
     /// by itself, as those are that are written in C#.</summary>
-    protected internal virtual ScriptCrowd? Crowd => null;
+    protected internal virtual ScriptCrowd? ScriptCrowd => null;
 
-    /// <summary>What its <see cref="Crowd"/> knows it by, as long as it runs.</summary>
-    protected internal virtual nint Member => 0;
+    /// <summary>What its <see cref="ScriptCrowd"/> knows it by, as long as it runs.</summary>
+    protected internal virtual nint CrowdMember => 0;
 
     /// <summary>The entity it is on.</summary>
     public Entity Entity { get; internal set; }
@@ -191,7 +191,7 @@ public abstract class Script
 
     /// <summary>Has <see cref="OnStart"/> be called once more, before its other hooks of the next frame: for one that had nothing to begin with when it was put
     /// on its entity, as one whose file had a mistake that is mended now.</summary>
-    protected void StartAgain() => Owner?.StartAgain(this);
+    protected void CallStartAgain() => Owner?.StartAgain(this);
 
     internal void FixedUpdate(float delta) => OnFixedUpdate(delta);
     internal void Update(float delta) => OnUpdate(delta);

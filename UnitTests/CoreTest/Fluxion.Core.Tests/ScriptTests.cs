@@ -55,7 +55,7 @@ internal sealed class Choosing(ScriptHooks first, List<string> seen, string name
 /// <summary>Begins once more as it is told to, as one does whose file had a mistake at first.</summary>
 internal sealed class Beginning(List<string> seen, string name) : Script, IHears<Opened>
 {
-    public void Again() => StartAgain();
+    public void Again() => CallStartAgain();
 
     protected override void OnStart() => seen.Add(name + " start");
     protected override void OnUpdate(float delta) => seen.Add(name + " update");

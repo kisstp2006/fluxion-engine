@@ -18,7 +18,7 @@ public sealed partial class Scripts
     private sealed class Lineup(bool isFixed)
     {
         public List<Group> Groups { get; } = [];
-        /// <summary>For each place of the list the script's <see cref="Script.Member"/> while it runs, and 0 while not, or where it is in no crowd.</summary>
+        /// <summary>For each place of the list the script's <see cref="Script.CrowdMember"/> while it runs, and 0 while not, or where it is in no crowd.</summary>
         public nint[] Members { get; private set; } = [];
         /// <summary>Whether some of the list are of a crowd: one without any is walked as if there were none.</summary>
         public bool HasCrowds { get; private set; }
@@ -26,7 +26,7 @@ public sealed partial class Scripts
         private bool _isStale = true;
         private int _allowed;
 
-        public void Added(Script script) => (_isStale, HasCrowds) = (true, HasCrowds || script.Crowd is not null);
+        public void Added(Script script) => (_isStale, HasCrowds) = (true, HasCrowds || script.ScriptCrowd is not null);
         public void Changed() => _isStale = true;
         public void Cleared() => (_isStale, HasCrowds) = (true, false);
 
@@ -43,13 +43,13 @@ public sealed partial class Scripts
             for (var place = 0; place < hook.Count; place++)
             {
                 var script = hook.Items[place];
-                var its = script.Crowd;
+                var its = script.ScriptCrowd;
                 if (its != crowd)
                 {
                     Close(crowd, first, place);
                     (first, crowd) = (place, its);
                 }
-                Members[place] = its is not null && Runs(script) ? script.Member : 0;
+                Members[place] = its is not null && Runs(script) ? script.CrowdMember : 0;
                 if (its is null) continue;
                 if (isFixed) script.PlaceInFixed = place;
                 else script.PlaceInUpdate = place;
@@ -74,7 +74,7 @@ public sealed partial class Scripts
         public void Follow(HookList hook, Script script)
         {
             var place = isFixed ? script.PlaceInFixed : script.PlaceInUpdate;
-            if (!_isStale && place < hook.Count && hook.Items[place] == script) Members[place] = Runs(script) ? script.Member : 0;
+            if (!_isStale && place < hook.Count && hook.Items[place] == script) Members[place] = Runs(script) ? script.CrowdMember : 0;
         }
 
         private bool Runs(Script script) => (script.State & _allowed) != 0 && (script.State & (Script.Blocked | Script.Inactive)) == 0;
@@ -85,7 +85,7 @@ public sealed partial class Scripts
     {
         _update.Lineup!.Follow(_update, script);
         _fixed.Lineup!.Follow(_fixed, script);
-        script.Crowd!.Switched(script);
+        script.ScriptCrowd!.Switched(script);
     }
 
     /// <summary>An entity was switched on or off, itself or by what it hangs from. Said by the tree, as it is done.</summary>
