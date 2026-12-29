@@ -35,6 +35,7 @@ public sealed class GraphsService : GameService
         Host.Graphs.StepsACall = settings.StepsACall;
         if (context.Application is not { } application) return;
         Host.Graphs.Attach(application.Files);
+        application.Resources.AddReloader(Host.Graphs);
         if (Live.IsExpected) Host.Graphs.Watch = new GraphWatch(Host.Graphs, application);
     }
 

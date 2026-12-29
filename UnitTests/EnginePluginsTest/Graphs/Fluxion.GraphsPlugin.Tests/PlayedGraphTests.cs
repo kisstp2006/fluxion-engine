@@ -34,7 +34,8 @@ internal static class PlayedGraphTests
         File.WriteAllText(project.PathOf(Main + ".uid"), scene.ToString());
 
         var (said, heard) = (new List<string>(), new List<JsonElement>());
-        using var play = new PlaySession(new PlayOptions { ProjectFolder = project.Folder, Program = typeof(PlayedGraphTests).Assembly.Location, Arguments = ["--user", project.PathOf(".user")] });
+        var unsaved = Directory.CreateDirectory(project.PathOf(".unsaved")).FullName;
+        using var play = new PlaySession(new PlayOptions { ProjectFolder = project.Folder, OverlayFolder = unsaved, Program = typeof(PlayedGraphTests).Assembly.Location, Arguments = ["--user", project.PathOf(".user")] });
         play.Said += line => { lock (said) said.Add(line.Text); };
         play.Live.On(Channel, message => { lock (heard) heard.Add(message.Clone()); });
         JsonElement? Last(string kind)
@@ -77,6 +78,26 @@ internal static class PlayedGraphTests
         Tell("stops", Stops());
         Tell("go", "\"on\"");
         await Came("ran", ran => ran.GetProperty("values").EnumerateArray().Any(value => value[0].GetUInt32() == 11 && int.Parse(value[3].GetString()!) > swings + 5), "that it runs on");
+
+        // An editor lays a graph over the project that is not saved yet, and tells the game so.
+        async Task<LiveFiles> Changed(string from, string to)
+        {
+            File.WriteAllText(Path.Combine(unsaved, "door.fxgraph"), GraphWatchTests.Door.Replace(from, to));
+            return await play.Live.ReadAgainAsync([("res://door.fxgraph", graph.ToString())]).WaitAsync(Patience);
+        }
+        const int Leap = 100_000;
+        var taken = await Changed("""{ "b": 1 }""", $$"""{ "b": {{Leap}} }""");
+        check(taken.Read.SequenceEqual(["res://door.fxgraph"]), $"a graph that is not saved yet reaches the running game: {string.Join(", ", taken.Wrong)}");
+        bool Leapt(JsonElement ran) => ran.GetProperty("values").EnumerateArray().Any(value => value[0].GetUInt32() == 11 && int.Parse(value[3].GetString()!) > Leap);
+        await Came("ran", Leapt, "that it runs on in the newer code");
+        taken = await Changed("""{ "id": 11, "kind": "var.set", "member": "swings" }""", """{ "id": 11, "kind": "var.set", "member": "gone" }""");
+        check(taken.Wrong.SequenceEqual(["res://door.fxgraph"]) && taken.Read.Count == 0, "one with a problem is not taken");
+        bool IsSaid()
+        {
+            lock (said) return said.Exists(line => line.StartsWith("res://door.fxgraph:19, node 11: ", StringComparison.Ordinal));
+        }
+        for (var waited = 0; !IsSaid() && waited < 200; waited++) await Task.Delay(10);
+        lock (said) check(IsSaid(), "which is said at its node: " + string.Join('\n', said));
 
         // It stands still again as the editor that played it stops it.
         Tell("stops", Stops(10));

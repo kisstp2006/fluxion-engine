@@ -147,7 +147,7 @@ public sealed partial class Graphs : IDisposable
     public Graph Load(string path, byte[] file, AssetId asset = default)
     {
         if (_byPath.TryGetValue(path, out var held)) return held;
-        var compiled = Compile(file);
+        var compiled = Compile(file, Api);
         _scripting.Engine.TakeScripts();
         var loaded = Host.Load(path, compiled.Image ?? [], out var module) == ScriptingStatus.Ok;
         var graph = new Graph(this, path, asset, module) { File = file };
@@ -164,10 +164,11 @@ public sealed partial class Graphs : IDisposable
     public bool Reload(Graph graph, string text) => Reload(graph, Encoding.UTF8.GetBytes(text));
 
     /// <summary>The same for what the file holds as it is.</summary>
-    public bool Reload(Graph graph, byte[] file)
+    public bool Reload(Graph graph, byte[] file) => Take(graph, file, Compile(file, Api));
+
+    private bool Take(Graph graph, byte[] file, CompiledGraph compiled)
     {
         graph.File = file;
-        var compiled = Compile(file);
         _scripting.Engine.TakeScripts();
         var loaded = false;
         if (compiled.Image is { } image)
@@ -194,24 +195,12 @@ public sealed partial class Graphs : IDisposable
         return reloaded;
     }
 
-    /// <summary>The graph loaded from its asset whose file on disk is <paramref name="file"/>, read again and reloaded:
-    /// what a development run does when the file is saved. Whether one was reloaded.</summary>
-    public bool ReloadFile(string file)
-    {
-        if (_files is null) return false;
-        file = System.IO.Path.GetFullPath(file);
-        foreach (var graph in _byAsset.Values)
-            if (_files.Assets.FileSystemPathOf(graph.Asset) is { } path && string.Equals(System.IO.Path.GetFullPath(path), file, StringComparison.OrdinalIgnoreCase))
-                return Reload(graph, File.ReadAllBytes(file));
-        return false;
-    }
-
-    private CompiledGraph Compile(byte[] file)
+    private CompiledGraph Compile(byte[] file, string api)
     {
         if (GraphImage.Is(file)) return new CompiledGraph(file, []);
         if (Compiler is null) return new CompiledGraph(null, [new GraphProblem("", 0, NoCompiler, IsError: true)]);
         ReadOnlySpan<byte> text = file;
-        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api, watched: Watch is not null);
+        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), api, watched: Watch is not null);
     }
 
     /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
@@ -238,6 +227,8 @@ public sealed partial class Graphs : IDisposable
             return;
         }
         if (loaded && graph.Pending is { } pending) graph.Found(pending);
+        // The newer code cannot go on where the older one stood.
+        if (loaded && Runtime.Cut(module) is > 0 and var ended) Log.Info($"{graph.Path}: {ended} waiting calls ended, as the graph is another now");
         graph.Pending = null;
     }
 

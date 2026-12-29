@@ -33,7 +33,7 @@ if (args is ["bench"])
 GraphsRun();
 GraphWorldTests.Run(Check);
 GraphCodeTests.Run(Check);
-GraphFilesReload();
+GraphFilesTests.Run(Check);
 GraphPluginTests.Run(Check);
 GraphPlacesTests.Run(Check);
 GraphWatchTests.Run(Check);
@@ -333,33 +333,5 @@ unsafe void GraphBench()
 
 
 // A graph given by its asset, its file saved again: what a development run reloads between two frames.
-unsafe void GraphFilesReload()
-{
-    var folder = Path.Combine(Path.GetTempPath(), $"fluxion-graph-files-{Environment.ProcessId}");
-    Directory.CreateDirectory(folder);
-    try
-    {
-        var file = Path.Combine(folder, "door.fxgraph");
-        File.WriteAllText(file, GraphGame.Blinker(1));
-        var files = new Fluxion.Core.Files.GameFiles(folder, Path.Combine(folder, "user"));
-        using var scripting = new GraphHost();
-        using var world = new GameWorld(new FrameTime(FrameSeconds));
-        scripting.Graphs.Attach(files);
-        scripting.Graphs.Attach(world);
-        var door = world.Spawn(new Timer()).AddGraph(scripting.Graphs.Load(files.Assets.EnsureId("res://door.fxgraph")));
-        world.Step();
-        var ticks = *(int*)door.Instance!.Variable("ticks")!.Value.Address;
-        File.WriteAllText(file, GraphGame.Blinker(2));
-        Check(scripting.Graphs.ReloadFile(file) && !scripting.Graphs.ReloadFile(Path.Combine(folder, "other.fxgraph")),
-              "a graph's saved file reloads it, and a file of no graph's reloads nothing");
-        world.Step();
-        Check(*(int*)door.Instance!.Variable("ticks")!.Value.Address == ticks + 2, "and its newer code runs from the next frame");
-    }
-    finally
-    {
-        Directory.Delete(folder, recursive: true);
-    }
-}
-
 /// <summary>How the graph bench calls an update.</summary>
 internal enum Way { HostCall, Entry, AllAtOnce }
