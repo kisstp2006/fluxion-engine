@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Plugins.Timeline.Playing;
+
 namespace Fluxion.Plugins.Timeline.Tracks;
 
 /// <summary>Plays animations of the role's <c>AnimatedSprite2D</c>, by their names among its frames.</summary>
@@ -24,6 +26,8 @@ public sealed class SpriteTrack : TimelineTrack
         BlockFields.Write(json, block);
         json.Text("animation", block.Animation);
     });
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => SpritePlaying.Of(this, binder);
 }
 
 /// <summary>An animation that a <see cref="SpriteTrack"/> plays.</summary>

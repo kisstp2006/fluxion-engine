@@ -6,6 +6,12 @@ using Fluxion.Timelines.Tests;
 (string Name, Action Run)[] groups =
 [
     ("file", FileTests.Run),
+    ("play", PlayTests.Run),
+    ("pose", PoseTests.Run),
+    ("clip", ClipTests.Run),
+    ("step", StepTests.Run),
+    ("sound", SoundTests.Run),
+    ("scene", SceneTests.Run),
 ];
 foreach (var (name, run) in groups)
 {

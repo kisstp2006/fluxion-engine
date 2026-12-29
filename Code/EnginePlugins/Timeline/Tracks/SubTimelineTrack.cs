@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Plugins.Timeline.Playing;
+
 namespace Fluxion.Plugins.Timeline.Tracks;
 
 /// <summary>Plays other timelines inside this one.</summary>
@@ -34,6 +36,15 @@ public sealed class SubTimelineTrack : TimelineTrack
             foreach (var (theirs, ours) in block.Roles) json.Json(theirs, TimelineText.Quoted(ours));
         });
     });
+
+    protected internal override bool NeedsRole => false;
+
+    protected internal override void ReadAhead(TimelineAssets assets)
+    {
+        foreach (var block in Blocks) assets.Of<Timeline>(block.Timeline);
+    }
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => SubTimelinePlaying.Of(this, binder);
 }
 
 /// <summary>A timeline that a <see cref="SubTimelineTrack"/> plays.</summary>

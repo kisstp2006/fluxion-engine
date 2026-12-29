@@ -69,13 +69,13 @@ public sealed class TimelineObject
         return value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : throw Wrong(field, "has to be true or false");
     }
 
-    /// <summary>Two numbers, <c>[-0.4, 0]</c>; null where there are none.</summary>
-    public Vector2? Pair(string field)
+    /// <summary>The handle of a key, <c>[-0.4, 0]</c>; null where there is none.</summary>
+    public TimelineHandle? Handle(string field)
     {
         if (!_json.TryGetProperty(field, out var value)) return null;
-        if (value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 2 && value[0].ValueKind == JsonValueKind.Number && value[1].ValueKind == JsonValueKind.Number)
-            return new Vector2(value[0].GetSingle(), value[1].GetSingle());
-        throw Wrong(field, "has to be two numbers, [seconds, value]");
+        if (value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 2 && value[0].ValueKind == JsonValueKind.Number)
+            return new TimelineHandle(value[0].GetSingle(), value[1].GetRawText());
+        throw Wrong(field, "has to be a list of its seconds and its value from the key, [seconds, value]");
     }
 
     /// <summary>Any value that has to be there, as its JSON.</summary>

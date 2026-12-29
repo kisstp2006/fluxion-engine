@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
+using Fluxion.Animation.Evaluation;
+using Fluxion.Plugins.Timeline.Playing;
 
 namespace Fluxion.Plugins.Timeline.Tracks;
 
@@ -16,6 +18,19 @@ public abstract class KeyedTrack : TimelineTrack
 
     public override float End => Keys.Count == 0 ? 0 : Keys[^1].Time;
 
+    /// <summary>The key whose value a track that steps has at a time: the last that has come, and the first before any has.</summary>
+    internal int IndexAt(float time)
+    {
+        var (from, to) = (0, Keys.Count);
+        while (from < to)
+        {
+            var middle = (from + to) / 2;
+            if (Keys[middle].Time <= time) from = middle + 1;
+            else to = middle;
+        }
+        return Math.Max(from - 1, 0);
+    }
+
     protected internal override void Read(TimelineObject json)
     {
         Steps = json.Text(UpdateField) switch
@@ -25,7 +40,7 @@ public abstract class KeyedTrack : TimelineTrack
             _ => throw json.Wrong(UpdateField, $"has to be \"{WayWord}\" or \"{StepsWord}\""),
         };
         foreach (var key in json.List("keys"))
-            Keys.Add(new TimelineKey(key.Time("time"), key.Json("value")) { Ease = EaseOf(key), In = key.Pair("in"), Out = key.Pair("out") });
+            Keys.Add(new TimelineKey(key.Time("time"), key.Json("value")) { Ease = EaseOf(key), In = key.Handle("in"), Out = key.Handle("out") });
         Sort(Keys, static key => key.Time);
     }
 
@@ -37,8 +52,8 @@ public abstract class KeyedTrack : TimelineTrack
             json.Json("time", TimelineText.Of(key.Time));
             json.Json("value", key.Value);
             if (key.Ease != Ease.Linear) json.Text("ease", Easing.NameOf(key.Ease));
-            json.Pair("in", key.In);
-            json.Pair("out", key.Out);
+            json.Handle("in", key.In);
+            json.Handle("out", key.Out);
         });
     }
 
@@ -87,6 +102,13 @@ public sealed class PropertyTrack(string field = "") : KeyedTrack
         json.Text("field", Field);
         base.Write(json);
     }
+
+    protected internal override void ReadAhead(TimelineAssets assets)
+    {
+        if (MovesField) assets.ReadFor(PropertyField.ResolveWhole(Field)?.Component.Name ?? "", Keys);
+    }
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => PropertyPlaying.Of(this, binder);
 }
 
 /// <summary>Moves a field of a C# script of the role: <c>Door</c>'s <c>speed</c>.</summary>
@@ -113,6 +135,10 @@ public sealed class ScriptTrack(string script = "", string field = "") : KeyedTr
         json.Text("field", Field);
         base.Write(json);
     }
+
+    protected internal override void ReadAhead(TimelineAssets assets) => assets.ReadFor(Script, Keys);
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => ScriptPlaying.Of(this, binder);
 }
 
 /// <summary>Switches the role on and off, with all that is under it: keys of <c>true</c> and <c>false</c>. What it was before the first of them it is
@@ -123,6 +149,8 @@ public sealed class SwitchTrack : KeyedTrack
     internal const string On = "true", Off = "false";
 
     public override string Kind => KindName;
+
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => SwitchPlaying.Of(this, binder);
 
     protected internal override void Read(TimelineObject json)
     {

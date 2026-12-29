@@ -17,5 +17,7 @@ internal static class Checks
     public static void Near(float value, float expected, string what, float tolerance = 0.0005f) =>
         Check(MathF.Abs(value - expected) <= tolerance, $"{what}: {value} is not {expected}");
 
+    public static string Text(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+
     public static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
 }

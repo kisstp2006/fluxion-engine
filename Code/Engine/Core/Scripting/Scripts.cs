@@ -55,6 +55,9 @@ public sealed partial class Scripts : WorldModule
     /// <summary>How many scripts are on entities.</summary>
     public int Count { get; private set; }
 
+    /// <summary>How many were ever put on an entity, those that are gone too: another number tells that one came since.</summary>
+    public long Added => _added;
+
     /// <summary>How many hooks have thrown.</summary>
     public int Failures { get; private set; }
 
@@ -104,6 +107,14 @@ public sealed partial class Scripts : WorldModule
         if (_byEntity.TryGetValue(entity.Id, out var onEntity))
             foreach (var script in onEntity)
                 if (!script.Stopped && script is TScript found) return found;
+        return null;
+    }
+
+    internal Script? Find(Entity entity, string type)
+    {
+        if (_byEntity.TryGetValue(entity.Id, out var onEntity))
+            foreach (var script in onEntity)
+                if (!script.Stopped && script.ScriptType.Name == type) return script;
         return null;
     }
 
@@ -427,7 +438,7 @@ public sealed partial class Scripts : WorldModule
 
     /// <summary>The scripts' frame, before the game's: what waited comes back first.</summary>
     [RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
-    internal sealed class FrameScripts(Scripts scripts) : GameSystem
+    internal sealed class FrameScripts(Scripts scripts) : ScriptFrameSystem
     {
         protected override void Update() => scripts.RunUpdate();
     }

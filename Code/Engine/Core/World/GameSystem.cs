@@ -110,6 +110,12 @@ public sealed class RunsStillAttribute : Attribute;
 /// </code></summary>
 public abstract class AnimatingSystem : GameSystem;
 
+/// <summary>The system that runs the scripts' frame, <see cref="Scripting.Script.Update"/>. What scripts are to find done, and may change after it, runs before it.
+/// <code>
+/// [RunBefore(typeof(ScriptFrameSystem))]
+/// </code></summary>
+public abstract class ScriptFrameSystem : GameSystem;
+
 /// <summary>Where a system runs, as its attributes say, and whether it runs in a still world (<see cref="RunsStillAttribute"/>).</summary>
 public sealed record SystemDescription(Phase Phase, SystemBand Band, PauseBehavior Pause, Type[] After, Type[] Before, bool RunsStill = false);
 

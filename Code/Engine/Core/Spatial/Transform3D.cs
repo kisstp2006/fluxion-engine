@@ -204,6 +204,14 @@ public sealed class Transforms3D : WorldModule
         }
     }
 
+    /// <summary>Has an interpolated thing drawn where it is until the next fixed step, and not on its way there from where the last one had it: for one that is moved
+    /// each frame rather than each step, as along an animation, or that was put somewhere else at once.</summary>
+    public void Jumped(EntityId entity)
+    {
+        var index = entity.Index;
+        if (index < (uint)_kept.Length && _kept[index].Id == entity) _kept[index].Id = default;
+    }
+
     /// <summary><paramref name="local"/> between where it was at the start of the step and where it is,
     /// <paramref name="alpha"/> of the way, the rotation along the shortest arc.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

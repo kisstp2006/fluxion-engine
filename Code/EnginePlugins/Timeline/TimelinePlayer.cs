@@ -53,6 +53,10 @@ public struct TimelinePlayer
     [Browsable(false)] public TimelineRequest Request;
     /// <summary>Where a play or a seek asked to go, in seconds.</summary>
     [Browsable(false), Unit("s")] public float From;
+    /// <summary>Where play is in its round, there and back again being one: <see cref="Time"/> but for one that goes back and forth.</summary>
+    [Browsable(false), Unit("s")] public float Position;
+    /// <summary>Whether what is just where it stands is still to be passed.</summary>
+    [Browsable(false)] public bool Fresh;
     /// <summary>Whether the pass has looked at it yet, and so at <see cref="Autoplay"/>.</summary>
     [Browsable(false)] public bool Started;
 
