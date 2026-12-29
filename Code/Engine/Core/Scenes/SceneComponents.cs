@@ -229,6 +229,10 @@ public static class SceneComponents
     private static readonly List<SceneComponent> Added = [];
     private static readonly FormerNames<SceneComponent> ByFormerName = new();
     private static SceneComponent[] _all = [];
+    private static int _changes;
+
+    /// <summary>Counts up when a component is handed in or let go of, as those of newer code: what keeps one looks then whether it is still <see cref="Find"/>'s.</summary>
+    public static int Changes => Volatile.Read(ref _changes);
 
     public static void Add<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write, FieldHints? hints = null,
         params SceneField[] fields) where T : unmanaged
@@ -240,6 +244,7 @@ public static class SceneComponents
             Added.Add(component);
             ByFormerName.Add(name, component.Hints, component.Type, component);
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
+            _changes++;
         }
         LoadedCode.WhenUnloaded(typeof(T).Assembly, Forget);
     }
@@ -257,6 +262,7 @@ public static class SceneComponents
                 ByFormerName.Add(component.Name, component.Hints, component.Type, component);
             }
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
+            _changes++;
         }
     }
 
