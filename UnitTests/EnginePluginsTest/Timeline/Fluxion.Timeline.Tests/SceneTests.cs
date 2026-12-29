@@ -46,7 +46,7 @@ internal static class SceneTests
     private static string WriteDoor(Game game)
     {
         var timeline = game.Write("open.timeline", $$"""
-            { "fluxion_timeline": 1, "length": 1, "roles": { "leaf": { "entity": "{{Leaf}}", "known_as": "Leaf" } }, "tracks": {
+            { "fluxion_timeline": 1, "length": 1, "roles": { "leaf": { "entity": "{{Leaf}}", "name": "Leaf" } }, "tracks": {
               "a": { "kind": "property", "role": "leaf", "field": "Transform2D.x", "keys": [ { "time": 0, "value": 0 }, { "time": 1, "value": 8 } ] } } }
             """);
         return game.Write("door.scene", $$"""

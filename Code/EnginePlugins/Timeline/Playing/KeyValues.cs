@@ -32,12 +32,11 @@ internal static class KeyValues
             }
             values[at] = value;
         }
-        wrong = "";
-        Fill(into, track, values);
-        return true;
+        wrong = Fill(into, track, values) ?? "";
+        return wrong.Length == 0;
     }
 
-    /// <summary>The way from each of a track's keys to the next, of values that were read already.</summary>
+    /// <summary>The way from each of a track's keys to the next, of values that were read already. A handle that is none is left out.</summary>
     public static AnimationTrack WayOf(KeyedTrack track, Func<int, TrackValue> valueAt)
     {
         var made = new AnimationTrack("", "");
@@ -45,11 +44,34 @@ internal static class KeyValues
         return made;
     }
 
-    private static void Fill(AnimationTrack into, KeyedTrack track, TrackValue[] values)
+    /// <summary>Gives a track its keys and their handles; what is wrong with the first handle that is none.</summary>
+    private static string? Fill(AnimationTrack into, KeyedTrack track, TrackValue[] values)
     {
         into.Update = track.Steps ? TrackUpdate.Discrete : TrackUpdate.Continuous;
         into.Keys.Capacity = values.Length;
         for (var at = 0; at < values.Length; at++) into.Keys.Add(new AnimationKey(track.Keys[at].Time, values[at], track.Keys[at].Ease));
+        string? wrong = null;
+        for (var at = 0; at < values.Length; at++)
+        {
+            var key = track.Keys[at];
+            if (key.In is null && key.Out is null) continue;
+            into.SetHandles(at, new KeyHandles(HandleOf(key, key.In, values[at].Kind, ref wrong), HandleOf(key, key.Out, values[at].Kind, ref wrong)));
+        }
+        return wrong;
+    }
+
+    /// <summary>A handle in the shape of what its key holds: each part of it, and one number, the share of the way, for a rotation. Null for none, and beside a value that has no
+    /// way to another.</summary>
+    private static KeyHandle? HandleOf(in TimelineKey key, TimelineHandle? handle, ValueKind kind, ref string? wrong)
+    {
+        if (handle is not { } given || kind is ValueKind.None or ValueKind.Flag or ValueKind.Name) return null;
+        var held = kind == ValueKind.Rotation ? ValueKind.Number : kind;
+        using var document = JsonDocument.Parse(given.Value);
+        // A colour's of three numbers leaves how solid it is alone.
+        if (AnimationFile.ValueOf(document.RootElement, held) is { } value && (value.Kind == held || (held == ValueKind.Color && value.Kind == ValueKind.Vector3)))
+            return new KeyHandle(given.Time, value.Data);
+        wrong ??= $"the handle [{TimelineText.Of(given.Time)}, {given.Value}] of the key at {TimelineText.Of(key.Time)} s is not {(kind == ValueKind.Rotation ? "a share of the way, one number" : NameOf(kind))} beside its seconds";
+        return null;
     }
 
     public static string WhyNot(in TimelineKey key, ValueKind kind) => $"the key at {TimelineText.Of(key.Time)} s holds {key.Value}, which is not {NameOf(kind)}";

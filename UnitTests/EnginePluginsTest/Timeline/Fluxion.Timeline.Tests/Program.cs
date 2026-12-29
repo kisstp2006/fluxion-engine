@@ -12,6 +12,7 @@ using Fluxion.Timelines.Tests;
     ("step", StepTests.Run),
     ("sound", SoundTests.Run),
     ("scene", SceneTests.Run),
+    ("handle", HandleTests.Run),
     ("live", LiveTests.Run),
 ];
 foreach (var (name, run) in groups)
