@@ -191,7 +191,9 @@ public sealed partial class Graphs : IDisposable
     }
 
     /// <summary>The graph's file holds <paramref name="text"/> now: compiled and loaded in place of its code, the
-    /// variables of its instances kept by name. Whether it loaded; if not, the older code runs on.</summary>
+    /// variables of its instances kept by name. One that holds the start value of the older code has the newer one's, unless a scene or a person
+    /// gave it that. Nothing takes note of what the graph or the game's code writes: a variable that they set back to its start value goes with it.
+    /// Whether it loaded; if not, the older code runs on.</summary>
     public bool Reload(Graph graph, string text) => Reload(graph, Encoding.UTF8.GetBytes(text));
 
     /// <summary>The same for what the file holds as it is.</summary>

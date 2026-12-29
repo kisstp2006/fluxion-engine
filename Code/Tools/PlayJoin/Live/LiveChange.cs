@@ -198,6 +198,7 @@ internal sealed class LiveChange(Entity thing, string path, SceneLoadOptions opt
             if (place < 0) throw new KeyNotFoundException($"it has no script {which}");
             var (script, before) = (Live()[place], Whole()[Scripts]![place]!);
             Give(script, Changed(before, Standard(script), field, value, isGiven), before);
+            if (!isGiven && field.Length == 1) (script as IScriptVariables)?.TakeBack(field[0]);
             return;
         }
         if (!isGiven)
@@ -213,7 +214,11 @@ internal sealed class LiveChange(Entity thing, string path, SceneLoadOptions opt
         var now = place >= 0 && Live()[place].ScriptType == type ? Live()[place] : null;
         if (now is not null)
         {
-            Give(now, Over(Standard(now).ToJsonString(), given), Whole()[Scripts]![place]!);
+            var (before, standard) = (Whole()[Scripts]![place]!, Standard(now).ToJsonString());
+            Give(now, Over(standard, given), before);
+            if (now is IScriptVariables own)
+                foreach (var (key, _) in Over(standard, before).AsObject())
+                    if (!given.ContainsKey(key)) own.TakeBack(key);
             return;
         }
         now = type.Create();

@@ -134,13 +134,16 @@ internal static class PlayedGraphTests
         file.Variables.Add(new Variable { Name = "said", Type = "ReflectStr", Default = "hello", Exported = true });
         file.Variables.Add(new Variable { Name = "notes", Type = "NumberList", Exported = true });
         file.Variables.Add(new Variable { Name = "friend", Type = "fx_scripting_handle", Exported = true });
+        file.Variables.Add(new Variable { Name = "ever", Type = "int", Default = 1, Exported = true });
+        file.Variables.Add(new Variable { Name = "wide", Type = "int", Default = 1, Exported = true });
         var update = GraphGame.Hook(file, "OnUpdate", out var entry);
         update.Link(entry, "then", GraphGame.Add(update, "way", GraphGame.Node(update, "var.get", "speed"), "value", null), "in");
+        var runner = project.Add("runner.fxgraph", file.Write());
         // The thing stands inside a house, which the scene has an instance of.
         File.WriteAllText(project.PathOf("house.scene"), $$"""
             { "fluxion_scene": 3, "entities": [ { "uuid": "11111111-1111-4111-8111-111111111114", "name": "House" },
               { "uuid": "11111111-1111-4111-8111-111111111112", "name": "Runner", "parent": "11111111-1111-4111-8111-111111111114",
-                "scripts": [ { "type": "Fluxion.Plugins.Scripting.GraphScript", "graph": "{{project.Add("runner.fxgraph", file.Write())}}", "said": "from the house", "notes": [ 1, 2 ] } ] },
+                "scripts": [ { "type": "Fluxion.Plugins.Scripting.GraphScript", "graph": "{{runner}}", "wide": 4, "said": "from the house", "notes": [ 1, 2 ] } ] },
               { "uuid": "11111111-1111-4111-8111-111111111113", "name": "Friend", "parent": "11111111-1111-4111-8111-111111111114" } ] }
             """);
         File.WriteAllText(project.PathOf("house.scene.uid"), house.ToString());
@@ -201,6 +204,18 @@ internal static class PlayedGraphTests
         await Becomes("notes", null, "[ 5, 6, 7 ]", "[]");
         await Becomes("friend", $"\"{friend}\"", "null", $"\"{friend}\"");
         await Becomes("friend", null, $"\"{friend}\"", "null");
+
+        // The graph has other start values: a thing has them where nobody gave it one, or where that was taken back, and not where a hand did, though it gave the very same.
+        await Give("ever", "1");
+        await Becomes("wide", null, "4", "1");
+        foreach (var variable in file.Variables)
+            if (variable.Type == "int") variable.Default = 2;
+        File.WriteAllText(project.PathOf("runner.fxgraph"), file.Write());
+        var taken = await play.Live.ReadAgainAsync([("res://runner.fxgraph", runner.ToString())]).WaitAsync(Patience);
+        check(taken.Read.Count == 1, $"the graph is read again: {string.Join(", ", taken.Wrong)}");
+        await Becomes("speed", "3", "2", "3");
+        await Becomes("ever", "3", "1", "3");
+        await Becomes("wide", "3", "2", "3");
         check(await play.StopAsync().WaitAsync(Patience) == new PlayEnd(PlayOutcome.Stopped, 0), "and it ends");
     }
 }

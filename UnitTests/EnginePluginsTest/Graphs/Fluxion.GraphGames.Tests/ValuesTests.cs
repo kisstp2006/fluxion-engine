@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
+using System.Text.Json.Nodes;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
@@ -23,7 +24,7 @@ internal static class ValuesTests
         using var game = new Game("values");
         game.Graph("walker.fxgraph", Walker());
         var failed = new List<string>();
-        foreach (var test in (Action<Game, Action<bool, string>>[])[SpentAndSaved, GivenAsItRuns, BrokenAtFirst, PutOnAgain])
+        foreach (var test in (Action<Game, Action<bool, string>>[])[SpentAndSaved, GivenAsItRuns, BrokenAtFirst, PutOnAgain, NewerStarts])
         {
             try
             {
@@ -163,6 +164,56 @@ internal static class ValuesTests
         game.Frames(1);
         check(script.Get<int>("starts") == 1 && script.The<float>("way") == 18, "has it go on");
         room.Despawn();
+        game.Frames(1);
+    }
+
+    /// <summary>The graph says other start values while the game runs: what holds the one it said before has the new one, and what was given or changed stays.</summary>
+    private static void NewerStarts(Game game, Action<bool, string> check)
+    {
+        static string Door(double opening, string said, JsonNode place)
+        {
+            var graph = new GraphFile { Name = "opener" };
+            graph.Variables.Add(new Variable { Name = "opening", Type = "float", Default = opening, Exported = true });
+            graph.Variables.Add(new Variable { Name = "said", Type = Text, Default = said, Exported = true });
+            graph.Variables.Add(new Variable { Name = "place", Type = "Vector2", Default = place, Exported = true });
+            graph.Variables.Add(new Variable { Name = "notes", Type = "NumberList", Exported = true });
+            return graph.Write();
+        }
+        var opener = game.Graph("opener.fxgraph", Door(0, "hello", Two(3, 4)));
+        Entity Loaded(string name, string given)
+        {
+            game.File(name, System.Text.Encoding.UTF8.GetBytes(RoomOf(opener.Asset, given)));
+            return game.State.LoadSceneRoot("res://" + name);
+        }
+        // The scene gives the first another value, and the second the very one that the graph has.
+        var (other, same) = (Loaded("other.scene", """ "opening": 3, "said": "rich" """), Loaded("same.scene", """ "opening": 0, "said": "hello", "place": { "x": 3 } """));
+        var (never, changed, byHand, off) = (game.World.Spawn(), game.World.Spawn(), game.World.Spawn(), game.World.Spawn());
+        foreach (var thing in (Entity[])[never, changed, byHand, off]) thing.AddGraph(opener);
+        game.Frames(2);
+        On(changed).Set("opening", 7);
+        On(changed).The<Vector2>("place") = new(1, 1);
+        On(changed).Get<ScriptList<float>>("notes").Add(5);
+        SceneParts.Give(On(byHand), """{ "opening": 0, "said": "hello" }""", game.World);
+        var taken = On(off);
+        taken.Set("said", "off");
+        taken.Remove();
+        game.Frames(2);
+
+        static string Look(GraphScript script) => $"{script.Get<float>("opening")}; {script.Get<string>("said")}; {script.Get<Vector2>("place")}; {string.Join(',', script.Get<ScriptList<float>>("notes").Items.ToArray())}";
+        void Are(string never_, string changed_, string byHand_, string other_, string same_, string when)
+        {
+            var (held, wanted) = (string.Join(" | ", ((Entity[])[never, changed, byHand, other, same]).Select(static thing => Look(On(thing)))), string.Join(" | ", never_, changed_, byHand_, other_, same_));
+            check(held == wanted, $"{when}:\n    {held}\n  and not\n    {wanted}");
+        }
+        check(game.Graphs.Graphs.Reload(opener, Door(1, "good day", Two(5, 6))), "it has other start values");
+        Are("1; good day; <5, 6>; ", "7; good day; <1, 1>; 5", "0; hello; <5, 6>; ", "3; rich; <5, 6>; ", "0; hello; <3, 4>; ", "each has the new ones where nobody gave it anything");
+        check(game.Graphs.Graphs.Reload(opener, Door(2, "bye", Two(7, 8))), "and others again");
+        game.Frames(2);
+        Are("2; bye; <7, 8>; ", "7; bye; <1, 1>; 5", "0; hello; <7, 8>; ", "3; rich; <7, 8>; ", "0; hello; <3, 4>; ", "and once more");
+        off.AddScript(taken);
+        game.Frames(1);
+        check(Look(taken) == "2; off; <7, 8>; ", $"one that was off its thing meanwhile has them too, and what it was changed to: {Look(taken)}");
+        foreach (var thing in (Entity[])[never, changed, byHand, off, other, same]) thing.Despawn();
         game.Frames(1);
     }
 

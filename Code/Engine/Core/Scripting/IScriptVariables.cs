@@ -20,4 +20,8 @@ public interface IScriptVariables
 
     /// <summary>Writes all of its own keys with what a new one like it holds; none where nobody knows that yet.</summary>
     void WriteStandards(SceneWriter scene) { }
+
+    /// <summary>A person takes back what the key was given, after which it has been given what a new one holds: it goes on with
+    /// what a new one holds when the code of that is another.</summary>
+    void TakeBack(string name) { }
 }

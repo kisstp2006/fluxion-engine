@@ -21,7 +21,8 @@ public sealed unsafe partial class GraphScript
     private Dictionary<string, SceneValue>? _given;
 
     /// <summary>What a variable held as its graph was taken off: its bytes, the JSON of one with text, or a copy of its list.</summary>
-    private readonly record struct KeptValue(string Name, string Type, object Value);
+    /// <param name="WasGiven">Whether a scene or a person had given it something: see <see cref="GraphInstance.Keep"/>.</param>
+    private readonly record struct KeptValue(string Name, string Type, object Value, bool WasGiven);
 
     /// <summary>What the variables held as it was taken off its thing: put on one again it has them still, as a C# script its fields.</summary>
     private List<KeptValue>? _kept;
@@ -46,6 +47,12 @@ public sealed unsafe partial class GraphScript
 
     /// <summary>Whether its variables are there, to be read and given values.</summary>
     private bool HasVariables => _instance is not null && _graph!.HasCode;
+
+    void IScriptVariables.TakeBack(string name)
+    {
+        if (!HasVariables) _given?.Remove(name);
+        else if (Found(name) is not null) _instance!.Keep(name, false);
+    }
 
     void IScriptVariables.WriteVariables(SceneWriter scene)
     {
@@ -130,6 +137,8 @@ public sealed unsafe partial class GraphScript
             : IsAsDescribed(variable) ? DescribedValues.Read(variable.Type, value, new(at, variable.Size), given)
             : $"a {variable.Type} as it was when its code was made";
         if (wrong is not null) Log.Warning($"{graph.Path}: \"{name}\" takes {wrong}, and a scene gives it {given.Json}");
+        // Also where it is what the graph has: a newer version of the graph with another start value leaves it.
+        else _instance.Keep(name);
     }
 
     /// <summary>Whether its type is as the code has it now: a graph with a mistake runs on with what it had.</summary>
@@ -167,10 +176,13 @@ public sealed unsafe partial class GraphScript
         foreach (var variable in _graph!.Variables)
         {
             var at = (byte*)_instance!.Memory + variable.Offset;
+            var wasGiven = _instance.Keeps(variable.Name);
+            // One that is as the graph has it is so again, whatever the graph has by then.
+            if (!wasGiven && variable.List is null && _instance.AtInitial(variable.Name)) continue;
             _kept.Add(new KeptValue(variable.Name, variable.Type,
                 variable.List is { } kind ? kind.Copy(World.Lists, *(ulong*)at)
                 : variable.HoldsText ? Encoding.UTF8.GetString(_instance.Variable(variable.Name)!.Value.ToJsonUtf8())
-                : new ReadOnlySpan<byte>(at, variable.Size).ToArray()));
+                : new ReadOnlySpan<byte>(at, variable.Size).ToArray(), wasGiven));
         }
     }
 
@@ -178,6 +190,7 @@ public sealed unsafe partial class GraphScript
     private void Take(KeptValue kept)
     {
         if (Found(kept.Name) is not { } variable || variable.Type != kept.Type) return;
+        if (kept.WasGiven) _instance!.Keep(kept.Name);
         var at = (byte*)_instance!.Memory + variable.Offset;
         if (variable.List is { } kind) kind.Fill(World.Lists, *(ulong*)at, kept.Value);
         else if (kept.Value is string json) GiveText(variable, _graph!.Graphs.TypeNamed(variable.Type), json);
