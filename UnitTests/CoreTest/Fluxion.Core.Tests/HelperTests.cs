@@ -44,9 +44,15 @@ internal static partial class Program
 
     private sealed class SlowReadier : ISceneReadier
     {
-        public int Asked;
+        public int Asked, LetGo;
+        private SceneContents? _scene;
 
-        public float Ready(SceneContents scene, TimeSpan time) => scene.AllRead ? Math.Min(++Asked / 2f, 1) : 0;
+        public float Ready(SceneContents scene, TimeSpan time)
+        {
+            if (_scene != scene) scene.WhenLetGo(() => LetGo++);
+            _scene = scene;
+            return scene.AllRead ? Math.Min(++Asked / 2f, 1) : 0;
+        }
     }
 
     /// <summary>What a component's field holds says what a file is read as where its ending does not, as a picture in 3D is another one than in 2D: it is read
@@ -93,8 +99,10 @@ internal static partial class Program
         Check(application.Resources.LoadedFrom<TextResource>(["res://note.txt"]).Single().Text == "a note" && application.State!.World.Roots.Count == 0,
               "its files are here, and nothing of it is in the world");
         var used = application.Resources.Load<TextResource>("res://note.txt");
+        Check(readier.LetGo == 0, "whoever readies it may hold what it needs meanwhile");
         preload.LetGo();
         preload.LetGo();
+        Check(readier.LetGo == 1, "and is told once to let go of it");
         Check(application.Resources.Get(used) is { Text: "a note" }, "let go, a file somebody uses stays");
         application.Resources.Release(used);
         Check(!application.Resources.LoadedFrom<TextResource>(["res://note.txt"]).Any(), "and goes with the last who does");
