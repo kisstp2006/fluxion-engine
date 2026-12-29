@@ -25,9 +25,9 @@ void Check(bool condition, string what)
 }
 
 if (PlayedGraphTests.IsGame(args)) return;
-if (args is [GraphGamesTests.WithoutGraphsArgument])
+if (args is [GraphGamesTests.PlayArgument, var graphs])
 {
-    GraphGamesTests.PlayWithoutGraphs();
+    GraphGamesTests.PlayWith(int.Parse(graphs));
     return;
 }
 if (args is ["bench", "followed"])
@@ -262,6 +262,27 @@ unsafe void GraphBench()
         }
         Array.Sort(took);
         return (took[0], took[Runs / 2]);
+    }
+    // The first graph of a game, for which all that runs them is made: one that was compiled, as in a copy for players, and a text.
+    var compiled = GraphCompiler.Compile(GraphFile.Parse(GraphGame.Idler()), ApiDescription.Parse(OfAnother())).Image!;
+    static string OfAnother()
+    {
+        using var another = new GraphHost();
+        return another.Graphs.Api;
+    }
+    foreach (var (what, file) in ((string, byte[])[])[("compiled before", compiled), ("a text", Encoding.UTF8.GetBytes(GraphGame.Idler()))])
+    {
+        var took = new double[20];
+        for (var time = 0; time < took.Length; time++)
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            using var made = new GraphHost();
+            made.Graphs.Load("res://first.fxgraph", file);
+            took[time] = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+        }
+        var first = took[0];
+        Array.Sort(took);
+        Console.WriteLine($"the first graph of a game, {what}: {first:F2} ms, once the code is warm {took[0]:F2}, median {took[took.Length / 2]:F2}");
     }
     using var scripting = new GraphHost();
     (double Best, double Median) empty;

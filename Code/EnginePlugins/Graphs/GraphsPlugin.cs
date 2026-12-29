@@ -25,8 +25,8 @@ public sealed class GraphSettings
 }
 
 /// <summary>What the graphs of a game run on: under <c>fluxion run</c> the host that holds the project's C# too and reads what changes again,
-/// otherwise one of its own. They are read from the application's files and run in each world it makes. It is there once the first graph begins:
-/// a game that has none loads nothing for them.</summary>
+/// otherwise one of its own. They are read from the application's files and run in each world it makes. It is made as a game starts that has
+/// graphs, so that the first of them does not hold a frame up; a game that has none loads nothing for them.</summary>
 public sealed class GraphsService : GameService
 {
     private readonly GameApplication? _application;
@@ -37,8 +37,8 @@ public sealed class GraphsService : GameService
     public GraphsService(PluginContext context, GraphSettings settings)
     {
         (_application, _stepsACall) = (context.Application, settings.StepsACall);
-        // An editor asks after them before the first begins.
-        if (Live.IsExpected) _graphs = Begin();
+        // An editor asks after them before there is one.
+        if (Live.IsExpected || _application?.Files.Assets.HasAny(Scripting.Graphs.Extension) is true) _graphs = Begin();
     }
 
     public Scripting.Graphs Graphs => _graphs ??= Begin();

@@ -265,21 +265,30 @@ internal static unsafe class GraphGamesTests
 
     // ---- None at all
 
-    public const string WithoutGraphsArgument = "without-graphs";
+    public const string PlayArgument = "play-with";
 
     private static void WithoutGraphs(Action<bool, string> check)
     {
-        var start = new ProcessStartInfo(Environment.ProcessPath!, [WithoutGraphsArgument]) { RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
-        using var game = Process.Start(start)!;
-        var said = game.StandardOutput.ReadToEnd().Trim().Split('\n')[^1];
-        game.WaitForExit();
-        check(said == "nothing", "a game without a graph takes in nothing of what runs them: " + said);
+        static string TakenIn(int graphs)
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath!, [PlayArgument, graphs.ToString()]) { RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 };
+            using var game = Process.Start(start)!;
+            var said = game.StandardOutput.ReadToEnd().Trim().Split('\n')[^1];
+            game.WaitForExit();
+            return said;
+        }
+        var none = TakenIn(0);
+        check(none == "nothing", "a game without a graph takes in nothing of what runs them: " + none);
+        var one = TakenIn(1);
+        check(one.Contains("fluxion_graph"), "one that has a graph is ready before that begins: " + one);
     }
 
-    /// <summary>A game with the plugin on and no graph, in a program of its own: says what of the graphs' it has taken in by its tenth frame.</summary>
-    public static void PlayWithoutGraphs()
+    /// <summary>A game with the plugin on and so many graphs in its folder, none of which begins, in a program of its own: says what of the graphs' it has taken
+    /// in by its tenth frame.</summary>
+    public static void PlayWith(int graphs)
     {
         using var project = new GraphProject();
+        for (var graph = 0; graph < graphs; graph++) project.Add($"graphs/{graph}.fxgraph", GraphGame.Idler());
         project.Run(10);
         string[] natives = [.. from ProcessModule module in Process.GetCurrentProcess().Modules where module.ModuleName.StartsWith("fluxion_graph", StringComparison.OrdinalIgnoreCase) || module.ModuleName.StartsWith("fluxion_scripting", StringComparison.OrdinalIgnoreCase) select module.ModuleName];
         string[] managed = [.. from assembly in AppDomain.CurrentDomain.GetAssemblies() let name = assembly.GetName().Name where name is "Fluxion.Graph" or "Fluxion.Scripting" or "Fluxion.Graph.Compiler" select name + ".dll"];

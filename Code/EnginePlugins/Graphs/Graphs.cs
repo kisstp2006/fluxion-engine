@@ -152,7 +152,7 @@ public sealed partial class Graphs : IDisposable
 
     /// <summary>The same for what the file holds as it is: its text, or what that was compiled to.</summary>
     public Graph Load(string path, byte[] file, AssetId asset = default) =>
-        _byPath.TryGetValue(path, out var held) ? held : Take(path, file, Compile(file, Api), asset);
+        _byPath.TryGetValue(path, out var held) ? held : Take(path, file, Compile(file), asset);
 
     private Graph Take(string path, byte[] file, CompiledGraph compiled, AssetId asset)
     {
@@ -175,7 +175,7 @@ public sealed partial class Graphs : IDisposable
     public bool Reload(Graph graph, string text) => Reload(graph, Encoding.UTF8.GetBytes(text));
 
     /// <summary>The same for what the file holds as it is.</summary>
-    public bool Reload(Graph graph, byte[] file) => Take(graph, file, Compile(file, Api));
+    public bool Reload(Graph graph, byte[] file) => Take(graph, file, Compile(file));
 
     private bool Take(Graph graph, byte[] file, CompiledGraph compiled)
     {
@@ -205,6 +205,9 @@ public sealed partial class Graphs : IDisposable
             if (Reload(graph, graph.File)) reloaded++;
         return reloaded;
     }
+
+    // Describing the API takes a while, and nothing asks for it in a copy for players.
+    private CompiledGraph Compile(byte[] file) => Compile(file, GraphText.IsCompiled(file) ? "" : Api);
 
     private CompiledGraph Compile(byte[] file, string api)
     {
@@ -440,6 +443,7 @@ public sealed class GraphWorld : WorldModule
     protected override void OnFrameEnd()
     {
         if (_hasBegun) BeginFrame();
+        else if (World.TryGetModule<ScriptLists>(out var lists)) lists.EndLoops();
     }
 
     /// <summary>The next frame begins: what begins to wait in it is passed over by its waits, and comes back in the one after at the

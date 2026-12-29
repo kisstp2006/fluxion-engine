@@ -71,6 +71,18 @@ public sealed class AssetDatabase
         }
     }
 
+    /// <summary>Whether there is an asset whose file ends in <paramref name="extension"/>, written with its dot.</summary>
+    public bool HasAny(string extension)
+    {
+        NeedAll();
+        lock (_guard)
+        {
+            foreach (var path in _pathById.Values)
+                if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+    }
+
     /// <summary>Forgets what it knew and reads every <c>.uid</c> file again: after files were moved outside the
     /// engine.</summary>
     public void Rescan()
