@@ -37,6 +37,8 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
     private Dictionary<string, string>? _given;
     private Dictionary<string, EntityId>? _givenEntities;
     private int _connectedVersion;
+    /// <summary>Whether an editor is told what it does.</summary>
+    internal bool IsFollowed;
     private Hearing[] _hearing = [];
 
     /// <summary>One whose graph a scene gives, by <see cref="Asset"/>.</summary>
@@ -67,6 +69,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         _instance = _graph.Graphs.Runtime.CreateInstance(_graph.Module, Entity.Id.Value, world.Clock);
         _instance.Owner = this;
         _pointer = (void*)_instance.Pointer;
+        _graph.Graphs.Watch?.Began(this);
         TakeGiven();
         Connect();
         if (_graph.Starts) Call(_graph.Graphs.Start, null);
@@ -88,6 +91,7 @@ public sealed unsafe partial class GraphScript : Script, IScriptVariables
         if (_instance is null) return;
         if (_graph!.Stops) Call(_graph.Graphs.Stop, null);
         Disconnect();
+        _graph.Graphs.Watch?.Ended(this);
         _instance.Dispose();
         _instance = null;
         _pointer = null;

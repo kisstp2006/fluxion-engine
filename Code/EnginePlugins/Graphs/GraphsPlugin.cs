@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Scripting;
@@ -32,12 +33,21 @@ public sealed class GraphsService : GameService
     {
         Host = GraphHost.Development ?? (_own = new GraphHost());
         Host.Graphs.StepsACall = settings.StepsACall;
-        if (context.Application is { } application) Host.Graphs.Attach(application.Files);
+        if (context.Application is not { } application) return;
+        Host.Graphs.Attach(application.Files);
+        if (Live.IsExpected) Host.Graphs.Watch = new GraphWatch(Host.Graphs, application);
     }
 
     public GraphHost Host { get; }
 
     protected override void WorldMade(GameWorld world) => Host.Graphs.Attach(world);
 
-    protected override void Dispose(bool disposing) => _own?.Dispose();
+    protected override void Update() => Host.Graphs.Watch?.Tell();
+
+    protected override void Dispose(bool disposing)
+    {
+        Host.Graphs.Watch?.Dispose();
+        Host.Graphs.Watch = null;
+        _own?.Dispose();
+    }
 }

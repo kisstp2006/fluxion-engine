@@ -57,9 +57,22 @@ public record struct Color
     /// <summary><c>#rrggbb</c>, with the alpha after it where it is not opaque: what <see cref="TryParse"/> reads.</summary>
     public readonly string ToHex()
     {
+        Span<char> hex = stackalloc char[LongestHex];
+        return new string(hex[..WriteHex(hex)]);
+    }
+
+    /// <summary>How many characters <see cref="WriteHex"/> writes at most.</summary>
+    public const int LongestHex = 9;
+
+    /// <summary>The same as <see cref="ToHex"/> into <paramref name="hex"/>, without taking memory. How many characters it is.</summary>
+    public readonly int WriteHex(Span<char> hex)
+    {
         static int Byte(float channel) => (int)MathF.Round(Math.Clamp(channel, 0, 1) * byte.MaxValue);
-        var opaque = $"#{Byte(R):x2}{Byte(G):x2}{Byte(B):x2}";
-        return Byte(A) == byte.MaxValue ? opaque : opaque + Byte(A).ToString("x2");
+        var alpha = Byte(A);
+        var isOpaque = alpha == byte.MaxValue;
+        var number = (uint)(Byte(R) << 16 | Byte(G) << 8 | Byte(B));
+        hex[0] = '#';
+        return 1 + ((isOpaque ? number : number << 8 | (uint)alpha).TryFormat(hex[1..], out var written, isOpaque ? "x6" : "x8") ? written : 0);
     }
 
     /// <summary>Linear light, stored with the sRGB curve.</summary>

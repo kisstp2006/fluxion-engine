@@ -86,6 +86,10 @@ public sealed partial class Graphs : IDisposable
     /// <summary>What compiles a graph's text; null in a copy for players, which loads graphs that are compiled already.</summary>
     public IGraphCompiler? Compiler { get; set; }
 
+    /// <summary>What an editor looks into the running graphs by; null in a game that none started. Graphs are compiled with marks where it is set
+    /// before they are read.</summary>
+    internal GraphWatch? Watch { get; set; }
+
     /// <summary>Done by what is in the folder Compiling, which a copy for players is built without.</summary>
     static partial void TakeCompiler(ref IGraphCompiler? compiler);
 
@@ -196,7 +200,7 @@ public sealed partial class Graphs : IDisposable
         if (GraphImage.Is(file)) return new CompiledGraph(file, []);
         if (Compiler is null) return new CompiledGraph(null, [new GraphProblem("", 0, NoCompiler, IsError: true)]);
         ReadOnlySpan<byte> text = file;
-        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api);
+        return Compiler.Compile(Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text), Api, watched: Watch is not null);
     }
 
     /// <summary>The function that a problem is in which is being reported, by which its node is found in the text.</summary>
@@ -303,6 +307,12 @@ public sealed class Graph
     /// <summary>Its variables as its code lays them out, with what a new instance holds.</summary>
     public IReadOnlyList<GraphVariable> Variables { get; private set; } = [];
 
+    /// <summary>What its code was read from.</summary>
+    internal byte[] Image = [];
+
+    /// <summary>What an editor follows of it.</summary>
+    internal GraphWatch.Followed? Followed;
+
     /// <summary>The image a reload is loading, taken when the host says it loaded.</summary>
     internal byte[]? Pending { get; set; }
     internal bool Starts, FixedUpdates, Updates, Stops, Inputs, UnhandledInputs;
@@ -317,7 +327,7 @@ public sealed class Graph
 
     internal void Found(byte[] image)
     {
-        Pending = null;
+        (Pending, Image) = (null, image);
         var host = Graphs.Host;
         Variables = GraphImage.Variables(image, host.Api.Types);
         foreach (var variable in Variables)
@@ -338,6 +348,7 @@ public sealed class Graph
             if (MessageNamed(name) is { } message) waited.Add(new Awaited(message, host.Api.Event(name)));
         Waited = waited.Count == 0 ? NoneWaited : [.. waited];
         Version++;
+        Graphs.Watch?.Changed(this);
     }
 
     private static ApiEvent? MessageNamed(string name)
