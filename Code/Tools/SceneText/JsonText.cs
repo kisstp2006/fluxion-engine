@@ -53,7 +53,7 @@ public sealed partial class JsonText
     private JsonText(byte[] text, JsonText of) => (_text, Name, _start, _rewriter) = (text, of.Name, of._start, of._rewriter);
 
     /// <summary>What it holds; null for a single value.</summary>
-    private SceneItems? Items => _items ??= SceneSyntax.ItemsAt(_text, _start);
+    private SceneItems? Items => _items ??= SoundText.ItemsAt(_text, _start);
 
     /// <summary>The path it was read from, or the name it was given.</summary>
     public string Name { get; }
