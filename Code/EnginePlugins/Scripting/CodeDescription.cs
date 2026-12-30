@@ -29,8 +29,11 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
     /// <summary>The kinds of files that classes of the engine, of plugins and of the game describe, by the kind: materials among them.</summary>
     public IReadOnlyList<AssetDescription> Assets { get; init; } = [];
 
+    /// <summary>The sections of a project's settings that the engine, its plugins and the game have, by the section.</summary>
+    public IReadOnlyList<SettingsDescription> Settings { get; init; } = [];
+
     /// <summary>The version of the file this writes and reads.</summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     private const int MostTries = 100;
     private static readonly TimeSpan TryAgain = TimeSpan.FromMilliseconds(20);
@@ -41,7 +44,7 @@ public sealed record CodeDescription(int Version, IReadOnlyList<PartDescription>
         Of(new CodeDescriber(), problems ?? [], scripting);
 
     internal static CodeDescription Of(CodeDescriber describer, IReadOnlyList<CodeProblem> problems, ScriptingHost scripting) =>
-        new(CurrentVersion, describer.Describe(), problems, scripting.Engine.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports(), Assets = describer.DescribeAssets() };
+        new(CurrentVersion, describer.Describe(), problems, scripting.Engine.Describe()) { EntityAnswers = describer.DescribeEntity(), Imports = describer.DescribeImports(), Assets = describer.DescribeAssets(), Settings = describer.DescribeSettings() };
 
     /// <summary>Writes it whole or not at all: another program may read the file at any time.</summary>
     public void Write(string file)
@@ -139,6 +142,14 @@ public sealed record AssetDescription(string Kind, IReadOnlyList<string> Endings
     /// <summary>The class, its namespace before it: as a field says it that holds one.</summary>
     public string Type { get; init; } = "";
 }
+
+/// <summary>A section of a project's settings.</summary>
+/// <param name="Section">As the project's file calls it, <c>rendering_3d</c>.</param>
+/// <param name="Label">What the code calls it for people.</param>
+/// <param name="Plugin">The engine's plugin that it is part of; null for one of the engine itself and of the game.</param>
+/// <param name="Fields">What a file may say of it, but for what is kept secret, each with what it is where no file says; one without that is
+/// left to whoever reads it. What is written in a way of its own, as an input action, has the shape <see cref="FieldShape.Other"/>.</param>
+public sealed record SettingsDescription(string Section, string Label, string? Plugin, string? Doc, IReadOnlyList<FieldDescription> Fields);
 
 /// <summary>A field a scene holds.</summary>
 /// <param name="Key">What a scene keys it by; the keys joined by <c>", "</c> for a vector saved under one each.</param>

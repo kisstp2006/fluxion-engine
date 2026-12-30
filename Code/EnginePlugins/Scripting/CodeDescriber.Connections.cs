@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Project;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Scripting;
 
-// What a scene connects, a message to a method, and the settings files are imported by.
+// What a scene connects, a message to a method, the settings files are imported by, and those of a project.
 internal sealed partial class CodeDescriber
 {
     private const string PointsAt = "pointsAt", SetterStart = "Set";
@@ -42,6 +44,38 @@ internal sealed partial class CodeDescriber
             }
         }
     }
+
+    /// <summary>The sections of a project's settings, by the section.</summary>
+    public List<SettingsDescription> DescribeSettings() => [.. SettingsCatalog.All.OrderBy(settings => settings.Section, StringComparer.Ordinal).Select(Describe)];
+
+    private SettingsDescription Describe(SettingsDescriptor settings)
+    {
+        JsonElement? usual = null;
+        try
+        {
+            var text = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(text))
+            {
+                writer.WriteStartObject();
+                settings.Write(settings.Create(), writer, secrets: false);
+                writer.WriteEndObject();
+            }
+            usual = JsonElement.Parse(text.WrittenSpan);
+        }
+        catch (Exception)
+        {
+            // A class of the game's may throw as it is made: it is described without defaults.
+        }
+        return new(settings.Section, settings.Label, settings.Plugin, settings.Hints.Doc, [.. settings.Fields.Where(field => !field.Secret).Select(field =>
+        {
+            var described = Describe(settings.Type, field.Key, field.Name, field.Type, field.Hints, usual, null, snakeCase: true);
+            return IsWrittenItsOwnWay(ItemOf(field.Type) ?? field.Type) ? described with { Shape = FieldShape.Other, Fields = [], Item = null } : described;
+        })]);
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = Reflects)]
+    private static bool IsWrittenItsOwnWay(Type type) =>
+        type.GetInterfaces().Any(contract => contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(ISettingValue<>));
 
     /// <summary>The kinds of files that classes describe, each key with what it is where no file says.</summary>
     public List<AssetDescription> DescribeAssets() => [.. AssetFieldsCatalog.All.Select(Describe)];

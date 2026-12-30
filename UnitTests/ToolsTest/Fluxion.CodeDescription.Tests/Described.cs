@@ -141,6 +141,7 @@ internal static class DescribedCode
         Connections(code);
         Imports(code);
         Assets(code);
+        Settings(code);
         EngineAgrees(code);
         NoThingIsANumber(code);
     }
@@ -333,6 +334,18 @@ internal static class DescribedCode
 
         static IEnumerable<(string Key, FieldDescription Field)> Within(FieldDescription field, string key) =>
             field.Fields.SelectMany(inner => Within(inner, $"{key}/{inner.Key}")).Prepend((key, field));
+    }
+
+    /// <summary>The sections of a project's settings: each with its plugin, and its fields with what they are where no file says, or with nothing where
+    /// that is the renderer's to say.</summary>
+    private static void Settings(CodeDescription code)
+    {
+        SettingsDescription Of(string section) => code.Settings.Single(settings => settings.Section == section);
+        FieldDescription FieldOf(string section, string key) => Of(section).Fields.Single(field => field.Key == key);
+        Program.Check(Of("rendering_3d") is { Label: "3D rendering", Plugin: "Renderer3D", Doc.Length: > 0 } && Of("time").Plugin is null, "a section, and the plugin it is of: " + Of("rendering_3d").Plugin);
+        Program.Check(FieldOf("rendering_3d", "occlusion_culling") is { Shape: FieldShape.Switch, Default: null, Doc.Length: > 0 }, "a setting that is left to the renderer: " + FieldOf("rendering_3d", "occlusion_culling"));
+        Program.Check(FieldOf("time", "max_fixed_steps") is { Shape: FieldShape.Whole, Default.Length: > 0 }, "one with what it is where no file says: " + FieldOf("time", "max_fixed_steps"));
+        Program.Check(FieldOf("input", "actions") is { Shape: FieldShape.Other, Item: null }, "and one that is written its own way: " + FieldOf("input", "actions"));
     }
 
     /// <summary>Of every engine component: each struct's fields are the keys a scene has, and each choice is read as its
