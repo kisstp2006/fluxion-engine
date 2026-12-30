@@ -29,7 +29,6 @@ const float subsurface_alpha = 64.0;
 // times as long, as much of the profile as each holds.
 const uint samples_a_near_one = 4u;
 const uint tile_side = 8u;
-const float golden_angle = 2.39996323;
 // Burley's shape over the mean free path, for an albedo of about skin's (their scaling for the search light).
 const float shape_over_path = 0.5;
 // How far a sample's depth may be from the pixel's, in reaches, before it no longer counts.

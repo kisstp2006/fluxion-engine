@@ -68,6 +68,7 @@ static class GlobalIllumination
         ManyLamps(graphics, files, path, folder, check);
         SunlitMirrors(graphics, files, path, folder, check);
         IdleProbes(graphics, files, path, check);
+        SidesOfAWall(graphics, files, path, check);
         Paces(graphics, files, path, check);
     }
 
@@ -242,6 +243,42 @@ static class GlobalIllumination
             check(Round(at, spacing * 2).All(place => Awake(watched, 1, place)), $"{what}: {which} has the next cascade's lit at every turn of theirs");
             return watched;
         }
+    }
+
+    /// <summary>A probe standing in a room's wall over its ceiling's edge has a way out about as short down into the room as out behind the wall,
+    /// and few of its rays find the room: it goes out on the side of the eye, which is in the room, at whatever turn it is lit first.
+    /// From behind the wall it would tell of another place, and leave the room's surfaces without its light for as long as it stands there.</summary>
+    public static void SidesOfAWall(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        // The probes stand at whole metres: how far to the side and below them the room's edge is, and how far behind them the wall ends.
+        const float Aside = 0.1f, Below = 0.2f, Behind = 0.3f;
+        const float Large = 2.5f, Length = 6;
+        // Each start is lit by the ways of another turn, and once more from where it was pushed.
+        const int Starts = 32, FramesAStart = 3, ProbesEachWay = 2;
+        using var stage = Lighting.Lit(graphics, files, path, out _);
+        stage.World.Spawn(new GlobalIllumination3D());
+        var grey = Lighting.Matte(stage, "grey", new Vector4(Reflectance, Reflectance, Reflectance, 1));
+        void Slab(string name, Vector3 low, Vector3 high) => stage.Place(stage.Mesh(name, Mesh3D.Box(high - low, grey)), (low + high) / 2);
+        Slab("wall", new Vector3(-Aside, -Large, -Length / 2), new Vector3(Behind, Large, Length / 2));
+        Slab("ceiling", new Vector3(-Large, -Below, -Length / 2), new Vector3(-Aside, Large, Length / 2));
+        Look(stage, new Vector3(-2, -0.6f, 5), new Vector3(-1, -1, 0));
+        AwaitFields(stage);
+        stage.Draw();
+        var gi = stage.Renderer.Gi!;
+        var states = new float[ProbeGi3D.PerCascade * 8];
+        var (stood, behind) = (0, 0);
+        for (var start = 0; start < Starts; start++)
+        {
+            gi.Probes.Forget(gi.Atlas);
+            for (var frame = 0; frame < FramesAStart; frame++) stage.Draw();
+            stage.Graphics.Device.ReadBuffer(gi.Probes.States, 0, states.AsSpan());
+            for (var along = -ProbesEachWay; along <= ProbesEachWay; along++)
+            {
+                var pushed = states.AsSpan(Slot(new Vector3(0, 0, along)) * 8, 3);
+                (stood, behind) = (stood + 1, behind + (pushed[0] < -Aside && pushed[1] < -Below ? 0 : 1));
+            }
+        }
+        check(behind == 0, $"{graphics.Device.Backend} {path}, probes standing in a room's wall: each goes out into the room, where the eye is, at whatever turn it is lit first ({behind} of {stood} did not)");
     }
 
     /// <summary>The eight probes <paramref name="spacing"/> apart round <paramref name="point"/>, in spacings: each

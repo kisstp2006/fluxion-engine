@@ -181,7 +181,7 @@ if (mode == "toon")
 if (mode == "gi")
 {
     // The light from everywhere alone, on the first GPU (the low-power one, "low") through Direct3D 12 or the backend
-    // named: its field, its rooms, its reflections, its lightmaps, or all of them.
+    // named: its field, its rooms, how its probes stand in walls, its reflections, its lightmaps, or all of them.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     var part = args.Skip(2).FirstOrDefault(arg => arg != "low");
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
@@ -195,6 +195,7 @@ if (mode == "gi")
             FieldFollowing.Run(gpu, files, run.Say);
         }
         if (part is null or "rooms") GlobalIllumination.Run(gpu, files, path, folder, run.Say);
+        if (part is "walls") GlobalIllumination.SidesOfAWall(gpu, files, path, run.Say);
         if (part is null or "reflections") Reflections.Run(gpu, files, path, folder, run.Say);
         if (part is null or "lightmaps") GlobalIllumination.Lightmapped(gpu, files, path, folder, run.Say);
     }

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The rays of the probes lit this frame, shaded where they ended: a ray that met nothing brings the sky's light (its
 // environment blurred, without the sun's disc, which the surfaces' own lighting has) or the ambient light; one that
-// met a back brings none and is kept as a back face for the probe to be pushed out by; one that ran out of steps
-// brings the probes' light where it stopped; one that met a front brings that surface's light (gi-hit.fxs). Each is
-// kept in the atlas's units, no brighter than the block says. Of what glows and the probes ask for its light besides
-// (gi-probe-glow.fxs) a ray brings its share. Included by gi-probe-shade.fxs and
-// gi-probe-shade-array.fxs once they have declared their pictures.
+// met a back, or looked for the way out, brings none, and has its way kept in the light's place for the probe to be
+// pushed out by; one that ran out of steps brings the probes' light where it stopped; one that met a front brings that
+// surface's light (gi-hit.fxs). Each is kept in the atlas's units, no brighter than the block says. Of
+// what glows and the probes ask for its light besides (gi-probe-glow.fxs) a ray brings its share. Included by
+// gi-probe-shade.fxs and gi-probe-shade-array.fxs once they have declared their pictures.
 #include "gi-probes.fxs"
 #include "gi-probe-rays.fxs"
 
@@ -27,6 +27,11 @@ readonly buffer uint probe_list : 4;
 
 #include "gi-hit.fxs"
 #include "gi-glows.fxs"
+
+// How a ray that met a back is kept: its distance below nought.
+float back_met(float far) {
+    return -0.2 * max(far, 0.001);
+}
 
 compute(72) {
     uint update = probe_list[group_id.x];
@@ -58,13 +63,16 @@ compute(72) {
                 distance_to = gi_probe_settings.z * gi_probe_cascades[cascade].w;
             }
         }
+    } else if (ray.w == met_the_way_out) {
+        dir = way_out(local_index);
+        distance_to = back_met(ray.x);
     } else if (ray.w > 2.5) {
         probes_share = vec3(1.0);
     } else {
         int ended = int(ray.z + 0.5);
         vec3 n = field_normal(ended, p);
         if (ray.w > 1.5 || dot(n, dir) > 0.0) {
-            distance_to = -0.2 * max(ray.x, 0.001);
+            distance_to = back_met(ray.x);
         } else {
             voxel = gi_field_cascades[ended].w;
             radiance = hit_direct(p, n, ray.y, voxel);
@@ -83,5 +91,5 @@ compute(72) {
     if (!(radiance.r + radiance.g + radiance.b >= 0.0)) {
         radiance = vec3(0.0);
     }
-    probe_rays[index] = vec4(radiance, distance_to);
+    probe_rays[index] = vec4(distance_to < 0.0 ? dir : radiance, distance_to);
 }

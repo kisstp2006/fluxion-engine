@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Numbers many shaders share, and where a loop ends that a buffer's number asks for.
 const float two_pi = 6.2831853;
+// Each place of a spiral the last turned by this fills it evenly.
+const float golden_angle = 2.39996323;
 
 // The least taken for something rather than nothing, so that nothing is divided by nought: of a length, a cosine or a
 // share; of a length squared, or a sum of weights; of light; and of an exposure.

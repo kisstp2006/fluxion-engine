@@ -2,7 +2,7 @@
 // The rays of the probes lit this frame, marched through the world's distance field: a group a probe, a thread a ray, the
 // last few of them its last turn's again where the light may have changed of late.
 // Each ray's end is kept for the shading pass: how far it went, the instance it met, the cascade it ended in, and
-// whether it met a front, a back or nothing. The probes are those gi-probe-wake listed.
+// whether it met a front, a back or nothing, or looked for the way out. The probes are those gi-probe-wake listed.
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 #include "gi-probe-rays.fxs"
@@ -33,10 +33,9 @@ compute(72) {
     if (local_index >= gi_probe_rays && !probe_listens(origin, probe_states[probe].offset, probe_turn(cascade) + 1u - uint(probe_states[probe].place.w))) {
         // Nothing to look for: the ray is not sent again.
         probe_rays[index] = vec4(0.0);
-    } else    // A probe standing in something has each ray say how far it is out that way, as a back face: the nearest is
-    // the way out.
-    if (field_inside(origin)) {
-        probe_rays[index] = vec4(field_exit(origin, dir, spacing), -1.0, 0.0, 2.0);
+    } else if (field_inside(origin)) {
+        // A probe standing in something has each ray say how far it is out that way.
+        probe_rays[index] = vec4(field_exit(origin, way_out(local_index), spacing), -1.0, 0.0, met_the_way_out);
     } else {
         vec2 ended = field_march(origin, dir, most);
         float owner = -1.0;

@@ -10,3 +10,13 @@ uniform ProbeRays : 1 {
 vec3 probe_ray(uint update, uint ray) {
     return gi_ray_ways[update < lit_per_cascade() ? ray : gi_all_probe_rays + ray].xyz;
 }
+
+// The ways a probe that stands in something looks for the way out, spread as evenly but the same at every turn: which
+// it takes is then a matter of where it stands, and not of the turn it is lit first.
+vec3 way_out(uint ray) {
+    float rise = 1.0 - (2.0 * float(ray % gi_probe_rays) + 1.0) / float(gi_probe_rays);
+    float turned = float(ray) * golden_angle;
+    return vec3(vec2(cos(turned), sin(turned)) * sqrt(1.0 - rise * rise), rise);
+}
+// What gi-probe-trace says of such a ray, past what field_march says a ray met.
+const float met_the_way_out = 4.0;
