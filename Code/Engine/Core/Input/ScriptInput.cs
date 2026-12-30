@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics.Contracts;
 using System.Numerics;
+using Fluxion.Core.Scripting;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -37,6 +39,15 @@ public struct ScriptInput
     /// <summary>An axis's place, a finger's pressure, a click's or a tap's count, a pinch's factor or a turn's
     /// radians.</summary>
     public float Value;
+
+    /// <summary>Whether it is this key going down: once for each press, and not while the key is held. Whether a key was just pressed is true for the
+    /// whole frame instead, and so for everything else that the player does in it.</summary>
+    [ScriptApi, Pure, GraphNode("Is it a press of a key", "Input", Icon = "keyboard", Words = "hit down pressed", IsCommon = true)]
+    public static bool IsPress(ScriptInput input, Key key) => input is { Kind: InputKind.Key, Pressed: true, Echo: false } && input.Key == key;
+
+    /// <summary>Whether it is this button of the mouse going down: once for each click.</summary>
+    [ScriptApi, Pure, GraphNode("Is it a click", "Input", Icon = "target", Words = "mouse button press shoot", IsCommon = true)]
+    public static bool IsClick(ScriptInput input, MouseButton button = MouseButton.Left) => input is { Kind: InputKind.MouseButton, Pressed: true } && input.Button == button;
 
     /// <summary>What <paramref name="input"/> says, as a record.</summary>
     public static ScriptInput Of(InputEvent input) => input switch

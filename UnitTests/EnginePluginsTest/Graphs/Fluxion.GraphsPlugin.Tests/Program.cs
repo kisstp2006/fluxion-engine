@@ -272,6 +272,18 @@ unsafe void GraphsRun()
     Check(Taken("presses") == 1 && Taken("unhandled") == 1 && !world.Input.Events[0].Handled, "and what it does not take its OnUnhandledInput hears");
     taking.Remove();
 
+    var knocker = scripting.Graphs.Load("res://knocker.fxgraph", GraphGame.Knocker());
+    var knocking = world.Spawn().AddGraph(knocker);
+    int Knocked(string name) => *(int*)knocking.Instance!.Variable(name)!.Value.Address;
+    world.Input.BeginFrame();
+    world.Input.Apply(space);
+    world.Input.Apply(space with { Key = space.Key with { Action = Fluxion.Platform.KeyAction.Release } });
+    world.Step();
+    Check(knocker.HasCode && Knocked("knocks") == 1 && Knocked("asked") == 2,
+          $"a key pressed and let go within a frame is one press, of which its state is told with both: {(knocker.HasCode ? (Knocked("knocks"), Knocked("asked")) : default)}; "
+          + string.Join("; ", scripting.Host.Diagnostics(knocker.Module).Select(said => said.Message)));
+    knocking.Remove();
+
     script.Remove();
     world.Step();
     Check(script.Instance is null && !script.IsAttached, "taken off, its instance goes");

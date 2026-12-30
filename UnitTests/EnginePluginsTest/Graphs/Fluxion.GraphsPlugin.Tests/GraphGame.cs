@@ -121,6 +121,30 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>Counts how often its <c>OnInput</c> hears the space bar pressed: by the event itself, and by the key's state.</summary>
+    public static string Knocker()
+    {
+        var graph = new GraphFile { Name = "knocker" };
+        graph.Variables.Add(new Variable { Name = "knocks", Type = "int" });
+        graph.Variables.Add(new Variable { Name = "asked", Type = "int" });
+        var input = Hook(graph, "OnInput", out var heard);
+        var both = Node(input, "flow.sequence");
+        input.Link(heard, "then", both, "in");
+        Count("0", "knocks", "ScriptInput.IsPress");
+        Count("1", "asked", "Keyboard.JustPressed");
+        return graph.Write();
+
+        void Count(string way, string counted, string question)
+        {
+            var isSo = Node(input, "call", question).Set("key", "Space");
+            if (question.StartsWith("ScriptInput")) input.Link(heard, "input", isSo, "input");
+            var branch = Node(input, "flow.branch");
+            input.Link(both, way, branch, "in");
+            input.Link(isSo, "value", branch, "condition");
+            input.Link(branch, "true", Add(input, counted, null, null, 1), "in");
+        }
+    }
+
     /// <summary>Keeps <c>Doors.Twice</c> of 3 each frame, what else it takes left to its defaults: a graph linked to a
     /// game's own part of the API.</summary>
     public static string Speeder()
