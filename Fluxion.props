@@ -102,7 +102,7 @@
        inputs: the sources, references, generators and their options, one "kind=value" a line. Then what else the program is
        made of, by which a tool knows whether it is still that of these files: where the engine is, the projects of the generators,
        what is put into the assembly and what is copied beside it. -->
-  <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true'">
+  <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true' and '$(DesignTimeBuild)' != 'true'">
     <ItemGroup>
       <_FluxionBeside Include="@(None->HasMetadata('CopyToOutputDirectory'));@(Content->HasMetadata('CopyToOutputDirectory'))" />
       <_FluxionBeside Include="$(ApplicationIcon);$(ApplicationManifest);$(Win32Resource)" />
