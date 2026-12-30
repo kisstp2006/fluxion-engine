@@ -30,6 +30,9 @@ internal sealed class LightList : IDisposable
     /// <summary>What a flag of <see cref="Extras"/> is multiplied by among <see cref="MaterialFeatures"/>.</summary>
     public const uint ExtraOfFlag = 1 << 24;
     private const uint KindProbe = 6;
+    /// <summary>The index of a lamp turned down to nothing: it lights nothing and has no record. Its shadow still asks for its place in the atlas,
+    /// so that no other's changes as it is turned on.</summary>
+    internal const int LeftOut = -1;
 
     private readonly Device _device;
     private readonly ResourceManager _resources;
@@ -142,11 +145,10 @@ internal sealed class LightList : IDisposable
                 var fade = Fade(light.DistanceFade, light.DistanceFadeBegin, light.DistanceFadeLength, at.Position, camera.Eye);
                 if (fade <= 0 || light.Range <= 0) continue;
                 var (candela, band) = Candela(light.Intensity, light.Unit, light.Profile);
-                var before = BinnedCount;
-                AddPointLike(at, KindPoint, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
+                var index = AddPointLike(at, KindPoint, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     Vector2.Zero, 0, Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
-                    AskLamp(entities[row], before, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
+                    AskLamp(entities[row], index, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
             }
         }
         foreach (var chunk in world.Entities.Query<Transform3D, SpotLight3D>())
@@ -167,11 +169,10 @@ internal sealed class LightList : IDisposable
                 var outer = MathF.Cos(angle);
                 var softening = (1 - outer) * Math.Clamp(light.Blend, 0, 1);
                 var scale = softening > 1 / SharpestCone ? 1 / softening : SharpestCone;
-                var before = BinnedCount;
-                AddPointLike(at, KindSpot, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
+                var index = AddPointLike(at, KindSpot, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     new Vector2(scale, -outer * scale), MathF.Tan(angle), Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
-                    AskLamp(entities[row], before, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
+                    AskLamp(entities[row], index, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
             }
         }
         foreach (var chunk in world.Entities.Query<Transform3D, AreaLight3D>())
@@ -186,10 +187,9 @@ internal sealed class LightList : IDisposable
                 ref readonly var light = ref lights[row];
                 var fade = Fade(light.DistanceFade, light.DistanceFadeBegin, light.DistanceFadeLength, at.Position, camera.Eye);
                 if (fade <= 0 || light.Range <= 0) continue;
-                var before = BinnedCount;
-                AddArea(at, light, fade, viewRow);
+                var index = AddArea(at, light, fade, viewRow);
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
-                    AskLamp(entities[row], before, light.Shape switch { AreaShape3D.Disc => KindDisc, AreaShape3D.Tube => KindTube, _ => KindRectangle }, at,
+                    AskLamp(entities[row], index, light.Shape switch { AreaShape3D.Disc => KindDisc, AreaShape3D.Tube => KindTube, _ => KindRectangle }, at,
                         light.Range, 0.5f * MathF.Max(light.Width, light.Height), 0, shadows[row]);
             }
         }
@@ -220,7 +220,7 @@ internal sealed class LightList : IDisposable
         BinnedCount = kept.Length;
         var requests = 0;
         foreach (var request in ShadowRequests)
-            if (request.Sun) _requests[requests++] = request;
+            if (request.Sun || request.Index == LeftOut) _requests[requests++] = request;
             else if (kept.BinarySearch(request.Index) is >= 0 and var index) _requests[requests++] = request with { Index = index };
         _requestCount = requests;
     }
@@ -299,9 +299,11 @@ internal sealed class LightList : IDisposable
         return code;
     }
 
-    private void AddPointLike(in Transform3D at, uint kind, Vector3 colour, float range, float radius, float specular, float band,
-                              Handle<Picture> cookie, Vector2 cone, float coneTangent, float volumetric, Vector4 viewRow)
+    /// <summary>A point or spot light's record; its index, or <see cref="LeftOut"/>.</summary>
+    private int AddPointLike(in Transform3D at, uint kind, Vector3 colour, float range, float radius, float specular, float band,
+                             Handle<Picture> cookie, Vector2 cone, float coneTangent, float volumetric, Vector4 viewRow)
     {
+        if (colour == Vector3.Zero) return LeftOut;
         var (middle, reach) = kind == KindSpot ? SphereOfCone(at.Position, at.Forward, MathF.Atan(coneTangent), range) : (at.Position, range);
         var record = NextBinned(middle, reach, viewRow);
         record.Put(LightTexel.Place, at.Position, range);
@@ -311,6 +313,7 @@ internal sealed class LightList : IDisposable
         record.Put(LightTexel.Right, at.Right, CookieOf(cookie));
         record.Put(LightTexel.Up, Vector3.Transform(Vector3.UnitY, at.Rotation), volumetric);
         record.Put(LightTexel.Soft, new Vector3(coneTangent, 0, 0), 0);
+        return BinnedCount - 1;
     }
 
     /// <summary>A reflection probe whose light is in the atlas: a binned light of a kind of its own, its box and slot in its texels
@@ -329,8 +332,8 @@ internal sealed class LightList : IDisposable
         record.Put(LightTexel.Soft, Vector3.Zero, 0);
     }
 
-    /// <summary>An area light: its face's nits from lumens spread evenly over it (π times its area), or as given.</summary>
-    private void AddArea(in Transform3D at, in AreaLight3D light, float fade, Vector4 viewRow)
+    /// <summary>An area light, its face's nits from lumens spread evenly over it (π times its area), or as given; its index, or <see cref="LeftOut"/>.</summary>
+    private int AddArea(in Transform3D at, in AreaLight3D light, float fade, Vector4 viewRow)
     {
         var (width, height) = (MathF.Max(light.Width, Least.Size), MathF.Max(light.Height, Least.Size));
         var (kind, area) = light.Shape switch
@@ -341,15 +344,18 @@ internal sealed class LightList : IDisposable
             _ => (KindRectangle, width * height),
         };
         var nits = light.Unit == LightUnit3D.Nits ? light.Intensity : light.Intensity / (MathF.PI * area);
+        var (colour, dust) = (light.Color.LinearRgb * (nits * fade), Dust(light.Volumetric, light.FastMoving));
+        if (colour == Vector3.Zero) return LeftOut;
         var record = NextBinned(at.Position, light.Range, viewRow);
         Flags |= HasAreas;
         record.Put(LightTexel.Place, at.Position, light.Range);
         record.Put(LightTexel.Way, at.Forward, kind);
-        record.Put(LightTexel.Color, light.Color.LinearRgb * (nits * fade), light.Specular);
+        record.Put(LightTexel.Color, colour, light.Specular);
         record.Put(LightTexel.Shape, new Vector3(0, 0, kind == KindTube ? height * 0.5f : 0), NoPicture);
         record.Put(LightTexel.Right, at.Right * (width * 0.5f), CookieOf(light.Cookie));
-        record.Put(LightTexel.Up, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), Dust(light.Volumetric, light.FastMoving));
+        record.Put(LightTexel.Up, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), dust);
         record.Put(LightTexel.Soft, Vector3.Zero, 0);
+        return BinnedCount - 1;
     }
 
     /// <summary>A light's dust as its record keeps it: its volumetric strength, or for a light that moves fast that plus one,

@@ -20,6 +20,8 @@ internal struct ShadowView
     public bool Perspective;
     /// <summary>Whether something that moves is drawn over what stands still in it this frame.</summary>
     public bool Moves;
+    /// <summary>Its lamp lights nothing now: nothing is drawn into it until it does.</summary>
+    public bool Waits;
     public int Entry;
     /// <summary>A lamp view's place and axis, and how many texels a unit across covers a unit along it.</summary>
     public Vector3 Place, Axis;
@@ -40,7 +42,7 @@ internal struct ShadowRequest
 {
     public EntityId Light;
     public bool Sun;
-    /// <summary>Its record among the suns or the binned lights, before they are sorted.</summary>
+    /// <summary>Its record among the suns or the binned lights, before they are sorted; <see cref="LightList.LeftOut"/> of a lamp that has none.</summary>
     public int Index;
     public uint Kind;
     public Vector3 Place, Forward;
@@ -436,8 +438,10 @@ internal sealed class ShadowPlanner
             view.Facing = request.Kind is LightList.KindRectangle or LightList.KindDisc ? way : Vector3.Zero;
             view.Detail = side / (2 * widened * ErrorTexels);
             view.Entry = entry;
+            view.Waits = request.Index == LightList.LeftOut;
             (view.Place, view.Axis, view.Scale, view.Near) = (request.Place, axis, side / (2 * widened), near);
         }
+        if (request.Index == LightList.LeftOut) return;
         var record = lights.Record(false, request.Index);
         var coneTangent = ((ReadOnlySpan<float>)record).Get(LightTexel.Soft).X;
         record.Put(LightTexel.Soft, coneTangent, MathF.Max(settings.Blur, 0), MathF.Max(request.Radius, 0), ContactOf(settings));
@@ -526,7 +530,7 @@ internal sealed class ShadowPlanner
     }
 
     /// <summary>Each view's pieces: all of it where it is new, where the still casters changed, and where those that
-    /// move are now and were last frame.</summary>
+    /// move are now and were last frame. A view that waits gathers what changes in it until its lamp lights something.</summary>
     private void MarkChanges(ShadowCasters casters, GpuScene scene)
     {
         for (var at = 0; at < ViewCount; at++)
@@ -536,6 +540,7 @@ internal sealed class ShadowPlanner
             var side = (int)view.Info.X;
             if (!entry.Drawn || casters.AllChanged) entry.Dirty = TexelRect.Whole(side);
             else foreach (var sphere in casters.Changed) entry.Dirty = entry.Dirty.Union(RectOf(view, sphere, side));
+            if (view.Waits) continue;
             entry.MovedBefore = entry.Moved;
             entry.Moved = TexelRect.Empty;
         }
@@ -545,13 +550,14 @@ internal sealed class ShadowPlanner
             if ((instance.Flags & (uint)InstanceFlags.CastsShadow) == 0 || instance.Layers == 0 || instance.Sphere.W <= 0) continue;
             for (var at = 0; at < ViewCount; at++)
             {
-                if (Behind(_views[at], instance.Sphere)) continue;
+                if (_views[at].Waits || Behind(_views[at], instance.Sphere)) continue;
                 ref var entry = ref _entryList[_views[at].Entry];
                 entry.Moved = entry.Moved.Union(RectOf(_views[at], instance.Sphere, (int)_views[at].Info.X));
             }
         }
         for (var at = 0; at < ViewCount; at++)
         {
+            if (_views[at].Waits) continue;
             ref var entry = ref _entryList[_views[at].Entry];
             var whole = entry.Dirty == TexelRect.Whole((int)_views[at].Info.X);
             if (!whole && !entry.Rows.IsEmpty)

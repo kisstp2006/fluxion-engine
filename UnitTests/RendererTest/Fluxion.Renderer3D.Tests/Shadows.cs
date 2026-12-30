@@ -45,6 +45,7 @@ static class Shadows
         Contact(graphics, files, path, check);
         ContactSeenLow(graphics, files, path, check);
         Moving(graphics, files, path, check);
+        TurnedDown(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
         SeenClose(graphics, files, path, check);
         FittedAfterTheFirst(graphics, files, path, check);
@@ -604,6 +605,63 @@ static class Shadows
         var gone = stage.Draw(FirstFrames);
         var (shadowless, open) = (At(stage, gone, new Vector3(-1, 0, 1.5f)), At(stage, started, new Vector3(-1, 0, 1.5f)));
         check(Limit.AtLeast(shadowless, open * (1 - LitTolerance)), $"{path}, a still box told to cast no shadow: none left ({shadowless / open:P0} let through)");
+    }
+
+    /// <summary>A lamp of each kind turned down to nothing: the picture is as without it, and nothing is drawn into its shadow. Turned up again, after a
+    /// still box was put elsewhere and another slid along, its shadows are where the boxes are from the first frame on.</summary>
+    private static void TurnedDown(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float bright = 2000;
+        const int steps = 6;
+        Vector3 stillBefore = new(-1, 0.3f, 0), stillAfter = new(-0.6f, 0.3f, 0.8f), slidingBefore = new(1, 0.3f, -0.6f), step = new(-0.1f, 0, 0.1f);
+        using var stage = Lit(graphics, files, path, new Vector3(0, 5, 5), Vector3.Zero, 100);
+        using var other = Lit(graphics, files, path, new Vector3(0, 5, 5), Vector3.Zero, 100);
+        (Entity Still, Entity Sliding, Entity[] Lamps) Place(Stage into, Vector3 still, Vector3 sliding)
+        {
+            Ground(into);
+            var down = Transform3D.At(0.5f, 3, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) };
+            into.World.Spawn(Transform3D.At(2, 3, 2), new PointLight3D { Intensity = bright / 4, Range = 12, Radius = 0.05f }, new Shadow3D());
+            return (Box(into, new Vector3(0.6f), still, "still"), Box(into, new Vector3(0.6f), sliding, "sliding"),
+            [
+                into.World.Spawn(down, new PointLight3D { Intensity = bright, Range = 10, Radius = 0.1f }, new Shadow3D()),
+                into.World.Spawn(down with { Position = new Vector3(-2, 3, 0) }, new SpotLight3D { Intensity = bright, Range = 10, Angle = 0.8f, Radius = 0.1f }, new Shadow3D()),
+                into.World.Spawn(down with { Position = new Vector3(0, 3, 2) }, new AreaLight3D { Intensity = bright, Range = 10, Width = 0.5f, Height = 0.5f }, new Shadow3D()),
+            ]);
+        }
+        void Turn(Entity[] lamps, float intensity)
+        {
+            lamps[0].Get<PointLight3D>().Value.Intensity = intensity;
+            lamps[1].Get<SpotLight3D>().Value.Intensity = intensity;
+            lamps[2].Get<AreaLight3D>().Value.Intensity = intensity;
+        }
+        var (still, sliding, lamps) = Place(stage, stillBefore, slidingBefore);
+        stage.Draw(StillFrames);
+        sliding.Get<Transform3D>().Value.Position = slidingBefore + step;
+        stage.Draw();
+        var moversWhileUp = stage.Renderer.ShadowStatistics.MoverPieces;
+        Turn(lamps, 0);
+        still.Get<Transform3D>().Value.Position = stillAfter;
+        for (var at = 1; at <= steps; at++)
+        {
+            sliding.Get<Transform3D>().Value.Position = slidingBefore + at * step;
+            stage.Draw();
+        }
+        var moversWhileDown = stage.Renderer.ShadowStatistics.MoverPieces;
+        var down = stage.Draw(StillFrames);
+        Turn(lamps, bright);
+        var up = stage.Draw();
+
+        var (_, _, others) = Place(other, stillAfter, slidingBefore + steps * step);
+        var anew = other.Draw(StillFrames);
+        Turn(others, 0);
+        other.Draw();
+        foreach (var lamp in others) lamp.Get<Shadow3D>().Value.Enabled = false;
+        var without = other.Draw(StillFrames);
+        Capture(stage, path, "turned-up", up);
+        var (whileDown, whileUp) = (Pictures.Differing(down, without), Pictures.Differing(up, anew));
+        check(down.Any(static channel => channel > 60) && whileDown == 0, $"{path}, lamps turned down to nothing: the picture is as without them ({whileDown} pixels differ)");
+        check(whileUp == 0, $"{path}, lamps turned up again: their shadows are where things are now ({whileUp} pixels differ)");
+        check(moversWhileDown > 0 && moversWhileDown < moversWhileUp, $"{path}, lamps turned down: what moves is drawn into the shadow of the one left on alone ({moversWhileDown} views of {moversWhileUp})");
     }
 
     /// <summary>A floor under a roof far above it, seen from so near that the sun's shadow is fitted to a small part of it:
