@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
+using Fluxion.Core.Resources;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -26,12 +27,15 @@ public sealed class SceneOpening : IDisposable
     private readonly FilesOnTheirWay? _files;
     private readonly SceneReader _reader;
     private readonly IEnumerator<float> _steps;
+    private readonly ResourceManager? _resources;
+    /// <summary>What it has loaded: its world's, once all of it is there.</summary>
+    private readonly HeldResources _held = new();
     private bool _areFilesHere, _isAtWork, _isLetGo;
     private float _made;
 
-    internal SceneOpening(GameWorld world, SceneReader reader, IEnumerable<float> steps, FilesOnTheirWay? files)
+    internal SceneOpening(GameWorld world, SceneReader reader, IEnumerable<float> steps, FilesOnTheirWay? files, ResourceManager? resources)
     {
-        (_world, _reader, _steps, _files) = (world, reader, steps.GetEnumerator(), files);
+        (_world, _reader, _steps, _files, _resources) = (world, reader, steps.GetEnumerator(), files, resources);
         _areFilesHere = files is null;
     }
 
@@ -75,7 +79,8 @@ public sealed class SceneOpening : IDisposable
                 _reader.Scenes = _files.Scenes;
                 if (!isWhole && Stopwatch.GetTimestamp() >= until) return false;
             }
-            while (!_isLetGo && _steps.MoveNext())
+            Func<bool> goOn = _steps.MoveNext;
+            while (!_isLetGo && _held.While(_resources, goOn))
             {
                 _made = _steps.Current;
                 if (!isWhole && Stopwatch.GetTimestamp() >= until) return false;
@@ -86,7 +91,8 @@ public sealed class SceneOpening : IDisposable
             Roots = roots;
             Finished = true;
             _steps.Dispose();
-            _files?.LetGo(onlyIfShared: true);
+            _files?.HandTo(_held);
+            _world.SceneResources.Take(_held);
             _reader.Show();
             return true;
         }
@@ -116,5 +122,6 @@ public sealed class SceneOpening : IDisposable
         _steps.Dispose();
         if (!_world.IsDisposed) _reader.LetGoOfAll();
         _files?.LetGo();
+        _held.LetGo();
     }
 }

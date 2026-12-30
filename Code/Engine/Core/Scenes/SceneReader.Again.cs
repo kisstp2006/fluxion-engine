@@ -47,6 +47,7 @@ public sealed partial class SceneReader
         foreach (var name in gone)
             if (name is Scene.UuidKey or Scene.InstanceKey || isInstance && name is not Scene.ParentKey) return null;
 
+        using var noting = world.SceneResources.Note(options.Resources);
         fixed (byte* whole = now)
         {
             var reader = new SceneReader(world, options, AgainSource, [], []) { _whole = whole, _length = now.Length, _entityIndex = index, ReadsAgain = !isInstance };
@@ -86,6 +87,7 @@ public sealed partial class SceneReader
         if (SceneBeside.Find(key) is not { } beside) return false;
         var reader = new SceneReader(world, new SceneLoadOptions { Files = options.Files, Resources = options.Resources, AssetsByPath = options.AssetsByPath, WithoutCode = true }, AgainSource, [], []);
         if (!reader.MayUse(beside.GetType())) return false;
+        using var noting = world.SceneResources.Note(options.Resources);
         try
         {
             var json = new Utf8JsonReader(given, HandWrittenJson.Reader);

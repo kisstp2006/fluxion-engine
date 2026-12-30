@@ -33,7 +33,7 @@ internal static class MakingAhead
             var path = Files.GameFiles.ProjectScheme + asset.Path;
             if (scenes.Contains(path) || application.Resources.LoadFile(path, component: "") is not { } file) continue;
             while (!file.Finished && application.RunFrame()) { }
-            file.LetGo(onlyIfShared: false);
+            file.LetGo();
         }
     }
 

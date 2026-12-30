@@ -28,7 +28,7 @@ public sealed class TimelineAssets
         {
             if (_isLetGo || _file is { Finished: false }) return _isLetGo;
             if (Handle.IsNone) Handle = resources.LoadAsync<T>(name);
-            _file?.LetGo(onlyIfShared: false);
+            _file?.LetGo();
             _file = null;
             return resources.StateOf(Handle) != ResourceState.Loading;
         }
@@ -42,7 +42,7 @@ public sealed class TimelineAssets
         public override void LetGo()
         {
             _isLetGo = true;
-            _file?.LetGo(onlyIfShared: false);
+            _file?.LetGo();
             _file = null;
             if (!Handle.IsNone) resources.Release(Handle);
             Handle = default;
@@ -53,7 +53,7 @@ public sealed class TimelineAssets
     {
         public override bool Read() => file.Finished;
 
-        public override void LetGo() => file.LetGo(onlyIfShared: false);
+        public override void LetGo() => file.LetGo();
     }
 
     /// <summary>How long a frame reads what only the game's thread can; one file at least.</summary>

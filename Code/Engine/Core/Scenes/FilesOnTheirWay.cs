@@ -57,13 +57,11 @@ internal sealed class FilesOnTheirWay
         if (Begin()) _named!.Finish();
     }
 
-    /// <summary>What was held for it is let go: it holds what it uses by now, or is not wanted any more.</summary>
-    /// <param name="onlyIfShared">Keeps what nothing else holds, which was asked for by the scene all the same.</param>
-    public void LetGo(bool onlyIfShared = false)
-    {
-        if (onlyIfShared) _named?.LetGo();
-        else _named?.LetGoOfAll();
-    }
+    /// <summary>It is open: what was held for it is <paramref name="owner"/>'s from now on.</summary>
+    public void HandTo(HeldResources owner) => _named?.HandTo(owner);
+
+    /// <summary>It is not wanted any more, or holds what it uses itself: what was held for it is let go.</summary>
+    public void LetGo() => _named?.LetGo();
 
     /// <summary>Has the files read that the text names; false where nothing loads any.</summary>
     private bool Begin()

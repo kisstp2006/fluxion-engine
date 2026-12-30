@@ -41,7 +41,7 @@ public sealed class ScenePreload
     /// then holds what it uses itself. A file that nothing else uses goes from memory.</summary>
     public void LetGo()
     {
-        _named?.LetGoOfAll();
+        _named?.LetGo();
         Finished = true;
     }
 

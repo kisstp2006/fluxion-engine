@@ -174,6 +174,8 @@ public sealed partial class SceneReader
     /// <summary>A new script, whose constructor is the game's: what it throws is a fault like any other.</summary>
     private Script CreateOrSay(ScriptType type)
     {
+        // What a script loads as it is made, into a field of its class for one, is held by it and not by the scene.
+        using var noting = new Resources.HeldResources.Noting(_options.Resources, owner: null);
         try
         {
             return type.Create();

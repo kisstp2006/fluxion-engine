@@ -567,11 +567,17 @@ public partial class GameApplication : IDisposable
         }
         (_next, _moves) = (null, false);
         var previous = State;
+        // Let go of when the next state is there, so that what both use is not read again.
+        var unused = previous?.WorldIfActive?.SceneResources.HandOver();
         State = null;
-        previous?.Deactivate();
-        if (state == null) return;
-        state.Activate(this);
-        State = state;
+        try
+        {
+            previous?.Deactivate();
+            if (state == null) return;
+            state.Activate(this);
+            State = state;
+        }
+        finally { unused?.LetGo(); }
     }
 
     /// <summary>The state to move to at the end of the frame, and whether to.</summary>

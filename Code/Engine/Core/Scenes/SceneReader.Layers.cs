@@ -262,6 +262,7 @@ public sealed partial class SceneReader
     /// <summary>Reads a link's field again as things stand now.</summary>
     internal static unsafe void ReadLink(GameWorld world, SceneLink link, SceneLoadOptions options)
     {
+        using var noting = world.SceneResources.Note(options.Resources);
         var text = Encoding.UTF8.GetBytes($"{{{link.Field}}}");
         fixed (byte* whole = text)
         {
@@ -278,6 +279,7 @@ public sealed partial class SceneReader
     /// <summary>Makes a change to a part of the instance <paramref name="root"/> that a layer has brought by now.</summary>
     internal static unsafe void ReadLateChange(GameWorld world, EntityId root, string change, SceneScope scope, SceneLoadOptions options, List<SceneLink> links)
     {
+        using var noting = world.SceneResources.Note(options.Resources);
         var text = Encoding.UTF8.GetBytes(change);
         fixed (byte* whole = text)
         {

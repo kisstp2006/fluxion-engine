@@ -203,14 +203,19 @@ public sealed class ModelImports : GameService, IMemoryHolder
     {
         if (!_assets.TryGetPart(id, out var owner, out var part) || _assets.PathOf(owner) is not { } path || !ModelImporter.CanImport(path)) return null;
         var handle = _resources.Load<ModelResource>(path);
-        if (_resources.Get(handle) is { } resource)
+        try
+        {
+            if (_resources.Get(handle) is not { } resource) return null;
             for (var index = 0; index < resource.Model.Meshes.Count; index++)
                 if (part == ModelResource.PartName(ModelResource.MeshPart, index))
                 {
                     var mesh = resource.Model.Meshes[index];
                     return new MeshShape(mesh.Positions.ToArray(), mesh.Indices.ToArray());
                 }
-        return null;
+            return null;
+        }
+        // The shape is a copy of its own.
+        finally { _resources.Release(handle); }
     }
 
     protected override void WorldMade(GameWorld world)

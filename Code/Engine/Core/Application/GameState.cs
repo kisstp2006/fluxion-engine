@@ -123,10 +123,14 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     {
         if (_nextScene is not { } path) return;
         _nextScene = null;
+        var stay = new List<Entity>();
         foreach (var root in World.Roots)
             if (root.IsSaved) root.Despawn();
+            else stay.Add(root);
         _loadedScenes.Clear();
-        LoadScene(path);
+        var unused = World.SceneResources.Leave(stay);
+        try { LoadScene(path); }
+        finally { unused.LetGo(); }
     }
 
     /// <summary>The last of the state, before its world goes.</summary>

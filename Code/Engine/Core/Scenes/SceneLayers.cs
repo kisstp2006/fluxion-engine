@@ -565,7 +565,11 @@ public sealed class SceneLayers : WorldModule
 
     public override void Dispose()
     {
-        foreach (var (layer, _) in _layers) Stop(layer);
+        foreach (var (layer, _) in _layers)
+        {
+            Stop(layer);
+            World.SceneResources.Take(layer.Held);
+        }
         base.Dispose();
     }
 }

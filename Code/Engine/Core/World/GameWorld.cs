@@ -43,6 +43,8 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
 
     /// <summary>What the entities hang from, what they are called, their groups and their UUIDs.</summary>
     public EntityTree Tree { get; }
+    /// <summary>What its scenes have loaded of files.</summary>
+    internal Scenes.SceneResources SceneResources { get; } = new();
     public Schedule Schedule { get; } = new();
     public MessageBus Messages { get; } = new();
     public FrameTime Time { get; }
@@ -326,6 +328,7 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
             _modules.Clear();
             _found = [];
             Entities.Dispose();
+            SceneResources.HandOver().LetGo();
         }
     }
 }

@@ -342,6 +342,10 @@ public sealed partial class SceneReader
         return resource;
     }
 
+    /// <summary>Takes over a hold on what was just loaded for what is read, as a plugin does that keeps its files by numbers of its own: it is let go of with what the
+    /// scene has loaded else.</summary>
+    public void Hold(Resources.ResourceHold hold) => _options.Resources?.Noting?.Add(hold);
+
     /// <summary>What a plugin gives out by a name: see <see cref="ISceneNamed{TSelf}"/>.</summary>
     public T Named<T>(ref Utf8JsonReader json, string key) where T : struct, ISceneNamed<T> => T.Read(this, ref json, key);
 }

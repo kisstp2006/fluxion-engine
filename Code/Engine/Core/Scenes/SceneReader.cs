@@ -104,7 +104,7 @@ public sealed partial class SceneReader
     {
         var reader = ReaderOf(world, options, source);
         reader.PointAt(whole, length);
-        return new(world, reader, reader.MakeOpened(null, options.Parent), files);
+        return new(world, reader, reader.MakeOpened(null, options.Parent), files, options.Resources);
     }
 
     /// <summary>The same from a text of its own, over many frames: what it makes is hidden from what runs in the world meanwhile.</summary>
@@ -112,7 +112,7 @@ public sealed partial class SceneReader
     {
         var reader = ReaderOf(world, options, source);
         if (!options.WithoutCode) reader._hiding = new HiddenParts(world);
-        return new(world, reader, reader.MakeOpened(json, options.Parent), files);
+        return new(world, reader, reader.MakeOpened(json, options.Parent), files, options.Resources);
     }
 
     private static SceneReader ReaderOf(GameWorld world, SceneLoadOptions options, string source)
@@ -174,6 +174,7 @@ public sealed partial class SceneReader
     internal static unsafe void ReadPart(GameEntity entity, SceneComponent component, ReadOnlySpan<byte> json, SceneLoadOptions options)
     {
         const string Source = "a component";
+        using var noting = entity.World.SceneResources.Note(options.Resources);
         fixed (byte* whole = json)
         {
             var reader = new SceneReader(entity.World, options, Source, [], []) { _whole = whole, _length = json.Length };
@@ -207,6 +208,7 @@ public sealed partial class SceneReader
     internal static unsafe void ReadFields(GameWorld world, Script script, ReadOnlySpan<byte> json, SceneLoadOptions? options)
     {
         const string Source = "a script";
+        using var noting = world.SceneResources.Note(options?.Resources);
         fixed (byte* whole = json)
         {
             var reader = new SceneReader(world, options ?? new SceneLoadOptions(), Source, [], []) { _whole = whole, _length = json.Length };

@@ -506,6 +506,10 @@ internal static partial class Program
         FaultsListed,
         WrongScriptsPlayed,
         ReadWithoutCode,
+        WorldLetsGoOfItsFiles,
+        WorldLetsGoOfTheFilesOfItsLayers,
+        OpeningGivenUpLetsGoOfItsFiles,
+        ChangedSceneLetsGoOfItsFiles,
     ];
 
     /// <summary>Runs all, or with "2/3" the second third of them, so that several of these programs share them out.</summary>

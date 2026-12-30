@@ -66,17 +66,17 @@ internal sealed class SceneFiles
         foreach (var file in _loading) file.FinishNow();
     }
 
-    /// <summary>The scene holds what it uses by now: what was held for it is let go.</summary>
-    public void LetGo()
+    /// <summary>The scene is open: what was held for it is <paramref name="owner"/>'s from now on, as what the scene names may be asked for later.</summary>
+    public void HandTo(HeldResources owner)
     {
-        foreach (var file in _loading) file.LetGo(onlyIfShared: true);
+        foreach (var file in _loading) file.HandTo(owner);
         Contents.LetGo();
     }
 
     /// <summary>The scene is not waited for any more: what was held for it is let go, and goes where nothing else uses it.</summary>
-    public void LetGoOfAll()
+    public void LetGo()
     {
-        foreach (var file in _loading) file.LetGo(onlyIfShared: false);
+        foreach (var file in _loading) file.LetGo();
         Contents.LetGo();
     }
 

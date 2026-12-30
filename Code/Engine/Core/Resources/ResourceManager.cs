@@ -490,9 +490,11 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         /// <summary>Waits for it and makes it, reading it on this thread where no other has begun to.</summary>
         internal abstract void FinishNow();
 
-        /// <summary>Lets go of what was held of it since it was asked for; with <paramref name="onlyIfShared"/>, only where
-        /// another holds it by now.</summary>
-        public abstract void LetGo(bool onlyIfShared);
+        /// <summary>Lets go of what was held of it since it was asked for.</summary>
+        public abstract void LetGo();
+
+        /// <summary>Hands that over to <paramref name="next"/>, but for what was read for the opening of a scene alone, which goes.</summary>
+        internal abstract void HandTo(HeldResources next);
     }
 
     private sealed class LoadingFile<T>(ResourceManager owner, Handle<T> handle, bool held, bool onlyForScene = false) : LoadingFile where T : class
@@ -506,12 +508,18 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             if (store.SlotOf(handle) is var slot and >= 0) owner.FinishNow(store, slot);
         }
 
-        public override void LetGo(bool onlyIfShared)
+        public override void LetGo()
         {
-            var store = owner.StoreOf<T>();
-            if (!held || store.SlotOf(handle) is not (var slot and >= 0) || onlyIfShared && !onlyForScene && store.At(slot).Holders < 2) return;
+            if (!held) return;
             held = false;
             owner.Release(handle);
+        }
+
+        internal override void HandTo(HeldResources next)
+        {
+            if (held && !onlyForScene) next.Add(owner, handle);
+            else LetGo();
+            held = false;
         }
     }
 

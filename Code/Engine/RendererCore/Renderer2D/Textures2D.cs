@@ -4,6 +4,7 @@ using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Rhi;
 using RhiFilter = Fluxion.Rhi.Filter;
@@ -51,7 +52,11 @@ public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
             }
         }
         var asset = Graphics2D.AssetIn(reader, ref json, key);
-        return asset.IsNone ? None : Graphics2D.Of(reader, key).Textures.LoadNamed(asset, filter, wrap);
+        if (asset.IsNone) return None;
+        var textures = Graphics2D.Of(reader, key).Textures;
+        var texture = textures.LoadNamed(asset, filter, wrap);
+        reader.Hold(new TextureHold(textures, texture));
+        return texture;
     }
 
     static void ISceneNamed<TextureId>.Write(SceneWriter writer, TextureId texture)
@@ -70,6 +75,12 @@ public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
         if (wrap is { } edge) writer.Member(WrapKey, (long)edge, WrapNames);
         writer.Json.WriteEndObject();
     }
+}
+
+/// <summary>A scene's hold on a texture that it names.</summary>
+internal sealed record TextureHold(Textures2D Textures, TextureId Texture) : ResourceHold
+{
+    public override void LetGo() => Textures.Release(Texture);
 }
 
 /// <summary>How a texture is read between its texels when it is drawn bigger or smaller.</summary>
