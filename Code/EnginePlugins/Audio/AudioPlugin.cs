@@ -21,7 +21,7 @@ namespace Fluxion.Plugins.Audio;
 /// <summary>Sound for the game. Turned on by <c>"Audio"</c> in <c>plugins.enabled</c>; <see cref="Sounds"/> loads
 /// the clips and holds the buses, an <see cref="AudioPlayer"/> plays one.</summary>
 [Plugin("Audio", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Clips from .wav, .ogg and .mp3 files, played by entities, placed in the 2D or the 3D world and mixed on buses.")]
+        Description = "Playback of .wav, .ogg and .mp3 files with 2D and 3D spatial audio and mixer buses.")]
 public sealed class AudioPlugin : GamePlugin;
 
 /// <summary>A clip <see cref="Sounds"/> loaded. Default: none. A scene names it by its file's <c>uid://</c>, in a
@@ -101,7 +101,7 @@ public struct AudioPlayer
     public AudioPlayer() { }
 
     /// <summary>Plays from <paramref name="from"/> seconds in: from the start of what it plays already, too.</summary>
-    [GraphNode("Start the thing's sound", Icon = "volumeHigh", Words = "play music audio", IsCommon = true)]
+    [GraphNode("Start audio player", Icon = "volumeHigh", Words = "play music audio", IsCommon = true)]
     public void Play(float from = 0)
     {
         Request = AudioRequest.Play;
@@ -110,7 +110,7 @@ public struct AudioPlayer
     }
 
     /// <summary>Stops, back at the start, saying nothing.</summary>
-    [GraphNode("Stop the thing's sound", Icon = "volumeDisabled", Words = "end music audio silence", IsCommon = true)]
+    [GraphNode("Stop audio player", Icon = "volumeDisabled", Words = "end music audio silence", IsCommon = true)]
     public void Stop()
     {
         Request = AudioRequest.Stop;
@@ -119,7 +119,7 @@ public struct AudioPlayer
 
     /// <summary>To <paramref name="to"/> seconds in, playing or held as it is. One that was just asked to play starts there, and one that
     /// was asked to stop stops.</summary>
-    [GraphNode("Go to a place in the thing's sound", Icon = "timeline", Words = "seek jump time")]
+    [GraphNode("Seek audio player", Icon = "timeline", Words = "seek jump time")]
     public void Seek(float to)
     {
         From = MathF.Max(to, 0);
@@ -127,14 +127,14 @@ public struct AudioPlayer
     }
 
     /// <summary>A clip that does not loop played to its end.</summary>
-    [GraphNode("The sound is over", "Sound", Icon = "speaker", Words = "finished ended music", IsCommon = true)]
+    [GraphNode("Sound finished", "Sound", Icon = "speaker", Words = "finished ended music", IsCommon = true)]
     [Message] public readonly record struct Finished;
 }
 
 /// <summary>Beside an <see cref="AudioPlayer"/> and a <c>Transform2D</c>: the player is quieter the farther it is
 /// from the listener, and panned to the side it is on.</summary>
 [Component(Name = "AudioSpatial2D", SnakeCaseFields = true)]
-[GraphNode("Sound from its place in 2D", "Sound", Icon = "speaker", Words = "spatial distance")]
+[GraphNode("2D sound position", "Sound", Icon = "speaker", Words = "spatial distance")]
 public struct AudioSpatial2D
 {
     private const float LeastSideReach = 0.01f, LeastAttenuation = 0.01f;
@@ -164,7 +164,7 @@ public struct AudioSpatial2D
 /// <summary>Where the sounds in the world are heard from, beside a <c>Transform2D</c>: the first found that is
 /// current. With none, the middle of what the camera shows.</summary>
 [Component(Name = "AudioListener2D", SnakeCaseFields = true)]
-[GraphNode("Ear in 2D", "Sound", Icon = "speaker", Words = "listener")]
+[GraphNode("2D listener", "Sound", Icon = "speaker", Words = "listener")]
 public struct AudioListener2D
 {
     public bool Current = true;

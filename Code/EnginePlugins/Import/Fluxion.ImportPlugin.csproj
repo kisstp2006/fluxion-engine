@@ -12,7 +12,7 @@
     <FluxionModule>Import</FluxionModule>
     <FluxionModuleName>Asset import</FluxionModuleName>
     <FluxionModuleGroup>Tools</FluxionModuleGroup>
-    <FluxionModuleSummary>Brings in glTF, VRM and FBX models with their animations.</FluxionModuleSummary>
+    <FluxionModuleSummary>Imports glTF, VRM and FBX models with their materials, textures and animations.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

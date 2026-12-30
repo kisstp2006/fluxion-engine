@@ -104,7 +104,7 @@ public sealed class InputAction : IScriptHandle<InputAction>
         Name = name;
     }
 
-    [ScriptApi, GraphNode("Name of an action", "Input", Icon = "tag")] public string Name { get; internal set; }
+    [ScriptApi, GraphNode("Action name", "Input", Icon = "tag")] public string Name { get; internal set; }
 
     /// <summary>What a script holds it by: its place among every action its set has made, which no other takes.</summary>
     public ulong Handle { get; internal set; }
@@ -125,28 +125,28 @@ public sealed class InputAction : IScriptHandle<InputAction>
     public IReadOnlyList<InputBinding> Bindings => BindingList;
 
     /// <summary>False once the action is taken out of its set.</summary>
-    [ScriptApi, GraphNode("Is an action still there", "Input", Icon = "eye")] public bool Alive => _input != null;
+    [ScriptApi, GraphNode("Action is valid", "Input", Icon = "eye")] public bool Alive => _input != null;
 
-    [ScriptApi, GraphNode("Is an action held down", "Input", Icon = "keyboard", Words = "pressed")] public bool IsDown => State.Down;
+    [ScriptApi, GraphNode("Action is down", "Input", Icon = "keyboard", Words = "pressed")] public bool IsDown => State.Down;
 
     /// <summary>From nought to one: one for a key, and for a stick or a trigger how far past the dead zone.</summary>
-    [ScriptApi, GraphNode("How far an action is pressed", "Input", Icon = "gauge", Words = "strength")] public float Strength => State.Strength;
+    [ScriptApi, GraphNode("Action strength", "Input", Icon = "gauge", Words = "strength")] public float Strength => State.Strength;
 
     /// <summary>The same without what the keyboard gives: what an interface moves by while its keys are for
     /// typing.</summary>
     public float StrengthOffKeys => State.StrengthOffKeys;
 
     /// <summary>Whether it went down this frame, or since the last fixed step in a fixed system.</summary>
-    [ScriptApi, GraphNode("Was an action just pressed", "Input", Icon = "keyboard")] public bool JustPressed => _input?.Clock == InputClock.Fixed ? State.FixedPressed : State.Pressed;
+    [ScriptApi, GraphNode("Action was just pressed", "Input", Icon = "keyboard")] public bool JustPressed => _input?.Clock == InputClock.Fixed ? State.FixedPressed : State.Pressed;
 
-    [ScriptApi, GraphNode("Was an action just let go", "Input", Icon = "keyboard", Words = "released")] public bool JustReleased => _input?.Clock == InputClock.Fixed ? State.FixedReleased : State.Released;
+    [ScriptApi, GraphNode("Action was just released", "Input", Icon = "keyboard", Words = "released")] public bool JustReleased => _input?.Clock == InputClock.Fixed ? State.FixedReleased : State.Released;
 
     /// <summary>Two actions as one axis, from -1 to 1.</summary>
-    [ScriptApi, GraphNode("One action or the other", "Input", Icon = "expandWidth", Words = "axis")] public static float Axis(InputAction negative, InputAction positive) => positive.Strength - negative.Strength;
+    [ScriptApi, GraphNode("Axis of given actions", "Input", Icon = "expandWidth", Words = "axis")] public static float Axis(InputAction negative, InputAction positive) => positive.Strength - negative.Strength;
 
     /// <summary>Four actions as a direction no longer than one, up negative as the world's y is: what a character
     /// walks by.</summary>
-    [ScriptApi, GraphNode("Direction of four given actions", "Input", Icon = "directions", Words = "vector")] public static Vector2 Vector(InputAction left, InputAction right, InputAction up, InputAction down)
+    [ScriptApi, GraphNode("Direction of given actions", "Input", Icon = "directions", Words = "vector")] public static Vector2 Vector(InputAction left, InputAction right, InputAction up, InputAction down)
     {
         var toward = new Vector2(Axis(left, right), Axis(up, down));
         var length = toward.Length();
@@ -191,14 +191,14 @@ public sealed class InputAction : IScriptHandle<InputAction>
 
     /// <summary>Holds the action down from code at <paramref name="strength"/>, what a button on a touch screen does,
     /// until <see cref="Release"/>. It goes down at once, with its edge, if nothing held it.</summary>
-    [ScriptApi, GraphNode("Press an action", "Input", Icon = "keyboard", Words = "hold simulate")] public void Press(float strength = 1)
+    [ScriptApi, GraphNode("Press action", "Input", Icon = "keyboard", Words = "hold simulate")] public void Press(float strength = 1)
     {
         State.Forced = float.IsNaN(strength) ? 1 : Math.Clamp(strength, MinForcedStrength, 1);
         _input?.Evaluate(this);
     }
 
     /// <summary>Lets go of what <see cref="Press"/> held. It comes up at once unless an input still holds it.</summary>
-    [ScriptApi, GraphNode("Let an action go", "Input", Icon = "keyboard", Words = "release simulate")] public void Release()
+    [ScriptApi, GraphNode("Release action", "Input", Icon = "keyboard", Words = "release simulate")] public void Release()
     {
         State.Forced = 0;
         _input?.Evaluate(this);
@@ -356,7 +356,7 @@ public sealed class InputActions : IScriptCurrent<InputActions>
         _compiledStale = false;
     }
 
-    [ScriptApi, GraphNode("Action by its name", "Input", Icon = "keyboard", Words = "find input key")] public InputAction? Find(string name) => _byName.GetValueOrDefault(name);
+    [ScriptApi, GraphNode("Find action by name", "Input", Icon = "keyboard", Words = "find input key")] public InputAction? Find(string name) => _byName.GetValueOrDefault(name);
 
     /// <summary>The action called <paramref name="name"/>, without garbage; throws for none.</summary>
     private InputAction Named(ReadOnlySpan<char> name) =>
@@ -367,26 +367,26 @@ public sealed class InputActions : IScriptCurrent<InputActions>
     // ---- By the name, for who keeps no action ------------------------------------------------------
 
     /// <summary>Whether the action is held down.</summary>
-    [ScriptApi, Pure, GraphNode("Is held down", "Input", Icon = "keyboard", Words = "key button action pressed input", IsCommon = true)]
+    [ScriptApi, Pure, GraphNode("Action is down (by name)", "Input", Icon = "keyboard", Words = "key button action pressed input", IsCommon = true)]
     public bool IsDown([GraphNode("Action")] ReadOnlySpan<char> action) => Named(action).IsDown;
 
     /// <summary>Whether it went down since the last frame, or in a fixed update since the last of those.</summary>
-    [ScriptApi, Pure, GraphNode("Was just pressed", "Input", Icon = "keyboard", Words = "key button action down input jump", IsCommon = true)]
+    [ScriptApi, Pure, GraphNode("Action was just pressed (by name)", "Input", Icon = "keyboard", Words = "key button action down input jump", IsCommon = true)]
     public bool JustPressed([GraphNode("Action")] ReadOnlySpan<char> action) => Named(action).JustPressed;
 
-    [ScriptApi, Pure, GraphNode("Was just let go", "Input", Icon = "keyboard", Words = "key button action released up input")]
+    [ScriptApi, Pure, GraphNode("Action was just released (by name)", "Input", Icon = "keyboard", Words = "key button action released up input")]
     public bool JustReleased([GraphNode("Action")] ReadOnlySpan<char> action) => Named(action).JustReleased;
 
     /// <summary>How far it is pressed, from 0 to 1.</summary>
-    [ScriptApi, Pure, GraphNode("How far it is pressed", "Input", Icon = "gauge", Words = "strength trigger analog action input")]
+    [ScriptApi, Pure, GraphNode("Action strength (by name)", "Input", Icon = "gauge", Words = "strength trigger analog action input")]
     public float Strength([GraphNode("Action")] ReadOnlySpan<char> action) => Named(action).Strength;
 
     /// <summary>From -1 to 1 by two actions, as left and right.</summary>
-    [ScriptApi, Pure, GraphNode("Left or right", "Input", Icon = "expandWidth", Words = "axis action direction walk input", IsCommon = true)]
-    public float Axis([GraphNode("To -1")] ReadOnlySpan<char> negative, [GraphNode("To 1")] ReadOnlySpan<char> positive) => InputAction.Axis(Named(negative), Named(positive));
+    [ScriptApi, Pure, GraphNode("Axis of actions (by name)", "Input", Icon = "expandWidth", Words = "axis action direction walk input", IsCommon = true)]
+    public float Axis([GraphNode("Negative direction")] ReadOnlySpan<char> negative, [GraphNode("Positive direction")] ReadOnlySpan<char> positive) => InputAction.Axis(Named(negative), Named(positive));
 
     /// <summary>A direction by four actions, no longer than 1.</summary>
-    [ScriptApi, Pure, GraphNode("Direction of four actions", "Input", Icon = "directions", Words = "vector stick wasd arrows walk input")]
+    [ScriptApi, Pure, GraphNode("Direction of actions (by name)", "Input", Icon = "directions", Words = "vector stick wasd arrows walk input")]
     public Vector2 Vector(ReadOnlySpan<char> left, ReadOnlySpan<char> right, ReadOnlySpan<char> up, ReadOnlySpan<char> down) =>
         InputAction.Vector(Named(left), Named(right), Named(up), Named(down));
 

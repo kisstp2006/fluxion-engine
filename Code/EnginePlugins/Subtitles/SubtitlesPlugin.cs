@@ -17,7 +17,7 @@ namespace Fluxion.Plugins.Subtitles;
 /// every <see cref="AudioPlayer"/> whose sound has a <see cref="SoundWords"/> file beside it is shown from then on, and a world's
 /// <see cref="Subtitles"/> is what the game's menu sets.</summary>
 [Plugin("Subtitles", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "The words of the sounds that are heard, from a words file beside each sound, at the bottom of the screen.")]
+        Description = "Subtitles for sounds, read from the text file next to each sound.")]
 [DependsOn(typeof(AudioPlugin))]
 [DependsOn(typeof(UIPlugin))]
 public sealed class SubtitlesPlugin : GamePlugin;

@@ -88,8 +88,8 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
 
     /// <summary>Reads a scene into the state's world as <see cref="LoadScene"/> does, for scripts of other languages,
     /// which hold no list: its first root, or none for a scene with no entity.</summary>
-    [ScriptApi, GraphNode("Add a scene", "Scenes", Icon = "film", Words = "load open level part file")]
-    public Entity LoadSceneRoot([AssetFilter(".scene", ".json")] string path, [GraphNode("Under")] Entity parent = default)
+    [ScriptApi, GraphNode("Load additional scene", "Scenes", Icon = "film", Words = "load open level part file")]
+    public Entity LoadSceneRoot([AssetFilter(".scene", ".json")] string path, [GraphNode("Parent")] Entity parent = default)
     {
         var roots = LoadScene(path, parent);
         return roots.Count == 0 ? default : roots[0];
@@ -101,22 +101,22 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     /// var enemy = state.Spawn("res://enemies/slime.json");
     /// enemy.Get&lt;Transform2D&gt;().Value.Position = door;
     /// </code></summary>
-    [ScriptApi, GraphNode("Make a thing", "Scenes", Icon = "boxAdd", Words = "spawn create instance prefab scene model new", IsCommon = true)]
-    public Entity Spawn([GraphNode("Of"), AssetFilter(".scene", ".json", ".glb", ".gltf", ".vrm")] string path, [GraphNode("Under")] Entity parent = default) =>
+    [ScriptApi, GraphNode("Spawn object from prefab", "Scenes", Icon = "boxAdd", Words = "spawn create instance prefab scene model new", IsCommon = true)]
+    public Entity Spawn([GraphNode("Prefab or model"), AssetFilter(".scene", ".json", ".glb", ".gltf", ".vrm")] string path, [GraphNode("Parent")] Entity parent = default) =>
         Scene.Spawn(World, path, Scenes.SceneLoading.OptionsOf(Application.Files, Application.Resources, parent.IsNone ? default : parent.Id, Application.SceneReadiers));
 
     /// <summary>Writes the state's world, or a branch of it, as a scene: where a game may write, as <c>user://garden.scene</c>.</summary>
-    [ScriptApi, GraphNode("Save the things to a file", "Scenes", Icon = "floppy", Words = "write scene keep level")]
-    public void SaveScene([GraphNode("File")] string path, [GraphNode("Thing and what is under it")] Entity root = default) =>
+    [ScriptApi, GraphNode("Save scene to file", "Scenes", Icon = "floppy", Words = "write scene keep level")]
+    public void SaveScene([GraphNode("File")] string path, [GraphNode("Root object")] Entity root = default) =>
         Scene.Save(World, Application.Files, path, new SceneSaveOptions { Resources = Application.Resources, Root = root.IsNone ? default : root.Id });
 
     /// <summary>Goes to another scene before the next frame: everything goes but what no scene keeps (<see cref="Entity.IsSaved"/>), as a
     /// thing that plays the music, and the scene is read. The last one asked for in a frame counts; the one that is open begins anew.</summary>
-    [ScriptApi, GraphNode("Go to a scene", "Scenes", Icon = "film", Words = "change load open level restart next again", IsCommon = true)]
+    [ScriptApi, GraphNode("Change scene", "Scenes", Icon = "film", Words = "change load open level restart next again", IsCommon = true)]
     public void ChangeScene([AssetFilter(".scene", ".json"), GraphNode("Scene")] string path) => _nextScene = path;
 
     /// <summary>Ends the game after this frame.</summary>
-    [ScriptApi, GraphNode("End the game", "Scenes", Icon = "exitRight", Words = "quit exit close stop leave")]
+    [ScriptApi, GraphNode("Quit game", "Scenes", Icon = "exitRight", Words = "quit exit close stop leave")]
     public void Quit() => Application.RequestQuit();
 
     private void OpenNextScene()

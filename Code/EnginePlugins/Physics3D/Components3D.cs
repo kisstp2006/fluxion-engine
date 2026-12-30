@@ -22,7 +22,7 @@ public enum MotionMode3D : byte { Grounded, Floating }
 /// <summary>A body that the physics moves: on a <c>Transform3D</c>, which it writes back each fixed step, with a
 /// <see cref="Collider3D"/> beside it or below it for its shape. Writing a velocity into it moves it.</summary>
 [Component(Name = "RigidBody3D", SnakeCaseFields = true)]
-[GraphNode("Body in 3D", "Physics", Icon = "boxOpen", Words = "rigid body fall gravity")]
+[GraphNode("Rigid body (3D)", "Physics", Icon = "boxOpen", Words = "rigid body fall gravity")]
 public struct RigidBody3D
 {
     [SavedAs("type")] public BodyKind3D Kind = BodyKind3D.Dynamic;
@@ -46,7 +46,7 @@ public struct RigidBody3D
 /// <summary>A shape: of the body on its entity, of the nearest body or area above it, or a static body of its own.
 /// Its size is scaled with its entity.</summary>
 [Component(Name = "Collider3D", SnakeCaseFields = true)]
-[GraphNode("Collider in 3D", "Physics", Icon = "marquee", Words = "shape hit solid sensor trigger")]
+[GraphNode("Collider (3D)", "Physics", Icon = "marquee", Words = "shape hit solid sensor trigger")]
 public struct Collider3D
 {
     public ColliderShape3D Shape;
@@ -81,11 +81,11 @@ public struct Collider3D
 
     /// <summary>Sent to a body, an area or a collider's own static body as one of its colliders begins touching another
     /// object's: the other object, the two colliders, and whether either is a sensor.</summary>
-    [GraphNode("Something touches it in 3D", "Physics", Icon = "marquee", Words = "contact collision hit enter", IsCommon = true)]
+    [GraphNode("Contact started (3D)", "Physics", Icon = "marquee", Words = "contact collision hit enter", IsCommon = true)]
     [Message] public readonly record struct ContactBegan(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
 
     /// <summary>Sent as two colliders stop touching, the other side already gone or not.</summary>
-    [GraphNode("Something no longer touches it in 3D", "Physics", Icon = "marquee", Words = "contact collision leave exit")]
+    [GraphNode("Contact ended (3D)", "Physics", Icon = "marquee", Words = "contact collision leave exit")]
     [Message] public readonly record struct ContactEnded(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
 }
 
@@ -169,38 +169,38 @@ public struct Area3D
     public Area3D() { }
 
     /// <summary>A body came into an <see cref="Area3D"/>: sent at its first collider in.</summary>
-    [GraphNode("Something comes into the area", "Physics", Icon = "enter", Words = "body entered trigger zone door", IsCommon = true)]
+    [GraphNode("Body entered area", "Physics", Icon = "enter", Words = "body entered trigger zone door", IsCommon = true)]
     [Message] public readonly record struct BodyEntered(EntityId Body);
 
     /// <summary>A body left an <see cref="Area3D"/>: sent at its last collider out.</summary>
-    [GraphNode("Something leaves the area", "Physics", Icon = "exitRight", Words = "body exited trigger zone door", IsCommon = true)]
+    [GraphNode("Body exited area", "Physics", Icon = "exitRight", Words = "body exited trigger zone door", IsCommon = true)]
     [Message] public readonly record struct BodyExited(EntityId Body);
 
     /// <summary>One collider of a body came into one of an area's: the body, its collider and the area's.</summary>
-    [GraphNode("A collider comes into the area", "Physics", Icon = "enter", Words = "shape entered")]
+    [GraphNode("Body collider entered area", "Physics", Icon = "enter", Words = "shape entered")]
     [Message] public readonly record struct BodyColliderEntered(EntityId Body, EntityId Collider, EntityId OwnCollider);
 
-    [GraphNode("A collider leaves the area", "Physics", Icon = "exitRight", Words = "shape exited")]
+    [GraphNode("Body collider exited area", "Physics", Icon = "exitRight", Words = "shape exited")]
     [Message] public readonly record struct BodyColliderExited(EntityId Body, EntityId Collider, EntityId OwnCollider);
 
     /// <summary>A monitorable area came into this one.</summary>
-    [GraphNode("Another area comes into the area", "Physics", Icon = "enter", Words = "area entered overlap")]
+    [GraphNode("Other area entered area", "Physics", Icon = "enter", Words = "area entered overlap")]
     [Message] public readonly record struct AreaEntered(EntityId Area);
 
-    [GraphNode("Another area leaves the area", "Physics", Icon = "exitRight", Words = "area exited overlap")]
+    [GraphNode("Other area exited area", "Physics", Icon = "exitRight", Words = "area exited overlap")]
     [Message] public readonly record struct AreaExited(EntityId Area);
 
-    [GraphNode("Another area's collider comes into the area", "Physics", Icon = "enter", Words = "shape entered")]
+    [GraphNode("Other area's collider entered area", "Physics", Icon = "enter", Words = "shape entered")]
     [Message] public readonly record struct AreaColliderEntered(EntityId Area, EntityId Collider, EntityId OwnCollider);
 
-    [GraphNode("Another area's collider leaves the area", "Physics", Icon = "exitRight", Words = "shape exited")]
+    [GraphNode("Other area's collider exited area", "Physics", Icon = "exitRight", Words = "shape exited")]
     [Message] public readonly record struct AreaColliderExited(EntityId Area, EntityId Collider, EntityId OwnCollider);
 }
 
 /// <summary>A ray from its entity to <see cref="Target"/>, in the entity's space, asked what it hits after every
 /// physics step.</summary>
 [Component(Name = "RayCast3D", SnakeCaseFields = true)]
-[GraphNode("Ray", "Physics", Icon = "arrowRight", Words = "cast look aim")]
+[GraphNode("Raycast", "Physics", Icon = "arrowRight", Words = "cast look aim")]
 public struct RayCast3D
 {
     [Handle(HandleShape.Offset), Unit("m")] public Vector3 Target = -Vector3.UnitY;

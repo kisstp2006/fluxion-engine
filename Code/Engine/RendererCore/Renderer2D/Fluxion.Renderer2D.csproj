@@ -12,7 +12,7 @@
     <FluxionModule>Renderer2D</FluxionModule>
     <FluxionModuleName>2D renderer</FluxionModuleName>
     <FluxionModuleGroup>Graphics</FluxionModuleGroup>
-    <FluxionModuleSummary>Sprites, cameras, text, sprite animations and tile maps.</FluxionModuleSummary>
+    <FluxionModuleSummary>Sprites, text, sprite animations and tile maps, drawn by a 2D camera in batches.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

@@ -1,64 +1,64 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The nodes of material graphs that hold a value, hand one on, or take one apart and put it together.
 
-// A value: a number, a colour or a vector that others can be joined to.
-[[node("constant"), name("Value"), group("value"), icon("Sliders"), also("number", "constant", "parameter"), everyday, passes, types("float", "color3", "color4", "vector2", "vector3", "vector4", "integer", "boolean")]]
+// A constant number, color or vector.
+[[node("constant"), name("Constant"), group("value"), icon("Sliders"), also("number", "constant", "parameter"), everyday, passes, types("float", "color3", "color4", "vector2", "vector3", "vector4", "integer", "boolean")]]
 any constant([[name("Value"), typed, value(0)]] any value) {
     return value;
 }
 
-// A bend in a wire: it hands on what it is given.
-[[node("dot"), name("Bend"), group("value"), icon("Circle"), also("reroute", "pass"), passes, types("color3", "float", "color4", "vector2", "vector3", "vector4", "integer", "boolean")]]
+// Routes a connection and passes the value on unchanged.
+[[node("dot"), name("Reroute"), group("value"), icon("Circle"), also("reroute", "pass"), passes, types("color3", "float", "color4", "vector2", "vector3", "vector4", "integer", "boolean")]]
 any handed_on([[input("in"), name("Value"), value(0)]] any value) {
     return value;
 }
 
-// Makes a value of one type of one of another: a grey of a number, a direction of a colour.
-[[node("convert"), name("Other type"), group("value"), icon("Refresh"), also("cast"), passes, types("color3", "float", "color4", "vector2", "vector3", "vector4", "integer", "boolean")]]
+// Converts a value to another type.
+[[node("convert"), name("Convert type"), group("value"), icon("Refresh"), also("cast"), passes, types("color3", "float", "color4", "vector2", "vector3", "vector4", "integer", "boolean")]]
 any other_type([[input("in"), anything, name("Value"), value(0)]] any value) {
     return value;
 }
 
-// One part of a colour or of a vector.
-[[node("extract"), name("One part"), group("value"), icon("Crosshair"), also("channel", "swizzle"), everyday, picture]]
+// A single component of a color or a vector.
+[[node("extract"), name("Extract component"), group("value"), icon("Crosshair"), also("channel", "swizzle"), everyday, picture]]
 float one_part([[input("in"), anything, name("Value"), value(0)]] vec4 value,
-               // Which part it is: 0 is red or across, 1 green or up, 2 blue, 3 how much is there.
-               [[typed, name("Part"), value(0), range(0, 3)]] int index) {
+               // The index of the component: 0 is R or X, 1 is G or Y, 2 is B or Z, 3 is A or W.
+               [[typed, name("Component"), value(0), range(0, 3)]] int index) {
     return index == 0 ? value.x : index == 1 ? value.y : index == 2 ? value.z : value.w;
 }
 
-// The two parts of a vector.
-[[node("separate2"), name("Take apart, 2"), group("value"), icon("Boxes"), also("split", "channels"), outputs("outx", "outy")]]
+// The two components of a vector as separate outputs.
+[[node("separate2"), name("Separate, 2 components"), group("value"), icon("Boxes"), also("split", "channels"), outputs("outx", "outy")]]
 vec2 taken_apart_2([[input("in"), name("Value"), value(0)]] vec2 value) {
     return value;
 }
 
-// The three parts of a colour or of a vector.
-[[node("separate3"), name("Take apart, 3"), group("value"), icon("Boxes"), also("split", "channels", "rgb"), everyday, outputs("outx", "outy", "outz")]]
+// The three components of a color or a vector as separate outputs.
+[[node("separate3"), name("Separate, 3 components"), group("value"), icon("Boxes"), also("split", "channels", "rgb"), everyday, outputs("outx", "outy", "outz")]]
 vec3 taken_apart_3([[input("in"), name("Value"), value(0)]] vec3 value) {
     return value;
 }
 
-// The four parts of a colour or of a vector.
-[[node("separate4"), name("Take apart, 4"), group("value"), icon("Boxes"), also("split", "channels", "rgba"), outputs("outx", "outy", "outz", "outw")]]
+// The four components of a color or a vector as separate outputs.
+[[node("separate4"), name("Separate, 4 components"), group("value"), icon("Boxes"), also("split", "channels", "rgba"), outputs("outx", "outy", "outz", "outw")]]
 vec4 taken_apart_4([[input("in"), name("Value"), value(0)]] vec4 value) {
     return value;
 }
 
-// A vector of two numbers.
-[[node("combine2"), name("Put together, 2"), group("value"), icon("Box"), also("join", "vector"), picture]]
-vec2 together_2([[name("Across"), value(0)]] float in1, [[name("Up"), value(0)]] float in2) {
+// Builds a vector from two numbers.
+[[node("combine2"), name("Combine, 2 components"), group("value"), icon("Box"), also("join", "vector"), picture]]
+vec2 together_2([[name("X"), value(0)]] float in1, [[name("Y"), value(0)]] float in2) {
     return vec2(in1, in2);
 }
 
-// A colour or a vector of three numbers.
-[[node("combine3"), name("Put together, 3"), group("value"), icon("Box"), also("join", "rgb", "vector"), picture, types("color3", "vector3")]]
+// Builds a color or a vector from three numbers.
+[[node("combine3"), name("Combine, 3 components"), group("value"), icon("Box"), also("join", "rgb", "vector"), picture, types("color3", "vector3")]]
 vec3 together_3([[name("First"), value(0)]] float in1, [[name("Second"), value(0)]] float in2, [[name("Third"), value(0)]] float in3) {
     return vec3(in1, in2, in3);
 }
 
-// A colour or a vector of four numbers.
-[[node("combine4"), name("Put together, 4"), group("value"), icon("Box"), also("join", "rgba", "vector"), picture, types("color4", "vector4")]]
+// Builds a color or a vector from four numbers.
+[[node("combine4"), name("Combine, 4 components"), group("value"), icon("Box"), also("join", "rgba", "vector"), picture, types("color4", "vector4")]]
 vec4 together_4([[name("First"), value(0)]] float in1, [[name("Second"), value(0)]] float in2, [[name("Third"), value(0)]] float in3, [[name("Fourth"), value(1)]] float in4) {
     return vec4(in1, in2, in3, in4);
 }

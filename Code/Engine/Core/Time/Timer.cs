@@ -43,21 +43,21 @@ public struct Timer
 
     /// <summary>Starts it again from the top: from <paramref name="seconds"/>, which becomes its wait, or from its wait
     /// when nought or less.</summary>
-    [GraphNode("Start the timer", Words = "begin countdown restart")]
+    [GraphNode("Start timer", Words = "begin countdown restart")]
     public void Start(float seconds = -1)
     {
         if (seconds > 0) WaitTime = seconds;
         TimeLeft = Math.Max(WaitTime, 0);
     }
 
-    [GraphNode("Stop the timer", Words = "end countdown cancel")]
+    [GraphNode("Stop timer", Words = "end countdown cancel")]
     public void Stop() => TimeLeft = 0;
 
-    [GraphNode("Has the timer stopped", Words = "over done running")]
+    [GraphNode("Timer is stopped", Words = "over done running")]
     public readonly bool IsStopped => TimeLeft <= 0;
 
     /// <summary>A <see cref="Timer"/> ran out.</summary>
-    [GraphNode("The timer runs out", "Time", Icon = "alarmClock", Words = "timeout finished over", IsCommon = true)]
+    [GraphNode("Timer timeout", "Time", Icon = "alarmClock", Words = "timeout finished over", IsCommon = true)]
     [Message] public readonly record struct Timeout;
 }
 

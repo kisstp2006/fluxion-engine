@@ -16,7 +16,7 @@ public enum TextAlignment : byte { Left, Center, Right }
 /// right as <see cref="Alignment"/> says. What it says is the world's <see cref="Texts2D"/>, kept beside the entities:
 /// <c>entity.SetText("Score")</c>.</summary>
 [Component(Name = "Text2D", SnakeCaseFields = true)]
-[GraphNode("Text in 2D", "Text", Icon = "documentWords", Words = "write label")]
+[GraphNode("Text (2D)", "Text", Icon = "documentWords", Words = "write label")]
 public struct Text2D
 {
     public FontId Font;
@@ -131,7 +131,7 @@ file static class TextRegistration
 public static class TextExtensions
 {
     /// <summary>What its <see cref="Text2D"/> says.</summary>
-    [ScriptApi, GraphNode("Show a text in the world", "Text", Icon = "documentWords", Words = "set text label write say score words 2d 3d")]
+    [ScriptApi, GraphNode("Set text in the world", "Text", Icon = "documentWords", Words = "set text label write say score words 2d 3d")]
     public static void SetText(this Entity entity, ReadOnlySpan<char> text) => entity.World.ModuleOrAdd<Texts2D>().Set(entity.Id, text);
 
     public static ReadOnlySpan<char> Text(this Entity entity) => entity.World.ModuleOrAdd<Texts2D>().Of(entity.Id);

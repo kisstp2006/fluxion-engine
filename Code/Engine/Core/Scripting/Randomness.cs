@@ -20,7 +20,7 @@ public static class Randomness
     [ThreadStatic] private static bool _seeded;
 
     /// <summary>Starts this thread's sequence again from <paramref name="seed"/>.</summary>
-    [GraphNode("Begin chance anew from a number", Words = "seed same repeat")]
+    [GraphNode("Set random seed", Words = "seed same repeat")]
     public static void Seed(ulong seed)
     {
         _state = seed;
@@ -28,16 +28,16 @@ public static class Randomness
     }
 
     /// <summary>A number from nought up to one, one left out.</summary>
-    [GraphNode("Random part of one", Words = "chance 0 1 fraction")]
+    [GraphNode("Random number from 0 to 1", Words = "chance 0 1 fraction")]
     public static float Float() => (Next() >> FloatShift) * FloatScale;
 
     /// <summary>A number from <paramref name="min"/> up to <paramref name="max"/>.</summary>
-    [GraphNode("Random number between two", Words = "range")]
+    [GraphNode("Random number in range", Words = "range")]
     public static float Range(float min, float max) => min + (max - min) * Float();
 
     /// <summary>A whole number from <paramref name="min"/> up to <paramref name="max"/>, <paramref name="max"/> left
     /// out; <paramref name="min"/> when there is none between.</summary>
-    [GraphNode("Random whole number below", Words = "range dice index")]
+    [GraphNode("Random integer in range", Words = "range dice index")]
     public static int Int(int min, int max)
     {
         if (max <= min) return min;
@@ -46,7 +46,7 @@ public static class Randomness
     }
 
     /// <summary>True as often as <paramref name="probability"/> says: half the time for 0.5.</summary>
-    [GraphNode("By chance", Words = "luck perhaps probability percent maybe", IsCommon = true)]
+    [GraphNode("Random chance", Words = "luck perhaps probability percent maybe", IsCommon = true)]
     public static bool Chance(float probability) => Float() < probability;
 
     private static ulong Next()

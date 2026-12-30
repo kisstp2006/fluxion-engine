@@ -12,7 +12,7 @@
     <FluxionModule>Subtitles</FluxionModule>
     <FluxionModuleName>Subtitles</FluxionModuleName>
     <FluxionModuleGroup>Interface</FluxionModuleGroup>
-    <FluxionModuleSummary>The words of the sounds that are heard, on the screen.</FluxionModuleSummary>
+    <FluxionModuleSummary>Subtitles for sounds, read from the text file next to each sound.</FluxionModuleSummary>
     <FluxionModuleRequires>Audio,UI</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

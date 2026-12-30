@@ -12,7 +12,7 @@ namespace Fluxion.Plugins.Timeline;
 /// <summary>Things of a scene moved along a line of time. Turned on by <c>"Timeline"</c> in <c>plugins.enabled</c>: every entity with a
 /// <see cref="TimelinePlayer"/> plays its <see cref="Timeline"/> from then on.</summary>
 [Plugin("Timeline", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Moves the things of a scene along a line of time: fields of components and scripts, clips, sprite animations, sounds, events and other timelines.")]
+        Description = "Sequences that animate properties, clips, sprites, sounds, events and nested timelines.")]
 [DependsOn(typeof(AnimationPlugin))]
 [UsesIfPresent(typeof(AudioPlugin))]
 [UsesIfPresent(typeof(Renderer2DPlugin))]

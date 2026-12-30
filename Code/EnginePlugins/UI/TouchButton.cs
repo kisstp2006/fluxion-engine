@@ -17,10 +17,10 @@ public struct TouchButton
     public bool PassbyPress;
     public TouchButtonVisibility Visibility;
 
-    [GraphNode("The touch button is pressed", "Interface", Icon = "hand", Words = "finger phone")]
+    [GraphNode("Touch button pressed", "Interface", Icon = "hand", Words = "finger phone")]
     [Message] public readonly record struct Pressed;
 
-    [GraphNode("The touch button is let go", "Interface", Icon = "hand", Words = "finger phone released")]
+    [GraphNode("Touch button released", "Interface", Icon = "hand", Words = "finger phone released")]
     [Message] public readonly record struct Released;
 }
 

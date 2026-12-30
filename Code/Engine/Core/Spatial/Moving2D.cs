@@ -12,15 +12,15 @@ namespace Fluxion.Renderer2D;
 /// <code>
 /// if (coin.MoveTowards(player.PlaceIn2D(), Speed * delta)) coin.Despawn();
 /// </code></summary>
-[ScriptApi, GraphNode("", "Moving", Icon = "move")]
+[ScriptApi, GraphNode("", "Movement", Icon = "move")]
 public static class Moving2D
 {
     /// <summary>Where it is in the world.</summary>
-    [Pure, GraphNode("Place in 2D", Words = "position location where x y", IsCommon = true)]
+    [Pure, GraphNode("Position (2D)", Words = "position location where x y", IsCommon = true)]
     public static Vector2 PlaceIn2D(this Entity thing) => TransformsOf(thing).TryWorldPosition(thing.Id, out var place) ? place : throw NoPlace(thing);
 
     /// <summary>Puts it at a place of the world at once, with nothing drawn on the way.</summary>
-    [GraphNode("Put at a place in 2D", Words = "set position teleport location")]
+    [GraphNode("Set position (2D)", Words = "set position teleport location")]
     public static void PutAt(this Entity thing, Vector2 place)
     {
         ref var own = ref Own(thing);
@@ -29,12 +29,12 @@ public static class Moving2D
     }
 
     /// <summary>Moves it by so much, along the axes of what it hangs from.</summary>
-    [GraphNode("Move in 2D", Words = "translate position walk go", IsCommon = true)]
+    [GraphNode("Move object (2D)", Words = "translate position walk go", IsCommon = true)]
     public static void Move(this Entity thing, Vector2 by) => Own(thing).Position += by;
 
     /// <summary>Moves it straight towards a place of the world by no more than <paramref name="distance"/>, and never past it: whether it
     /// is there.</summary>
-    [GraphNode("Move towards a place in 2D", Words = "follow chase go position")]
+    [GraphNode("Move object towards target (2D)", Words = "follow chase go position")]
     public static bool MoveTowards(this Entity thing, Vector2 place, float distance)
     {
         var from = thing.PlaceIn2D();
@@ -46,19 +46,19 @@ public static class Moving2D
     }
 
     /// <summary>Turns it by so many degrees, clockwise on screen.</summary>
-    [GraphNode("Turn in 2D", Icon = "refresh", Words = "rotate spin angle", IsCommon = true)]
+    [GraphNode("Rotate object (2D)", Icon = "refresh", Words = "rotate spin angle", IsCommon = true)]
     public static void Turn(this Entity thing, float degrees) => Own(thing).Rotation += float.DegreesToRadians(degrees);
 
     /// <summary>How far it is turned in what it hangs from, in degrees.</summary>
-    [Pure, GraphNode("Angle in 2D", Icon = "angle", Words = "rotation degrees")]
+    [Pure, GraphNode("Rotation angle (2D)", Icon = "angle", Words = "rotation degrees")]
     public static float AngleIn2D(this Entity thing) => float.RadiansToDegrees(Own(thing).Rotation);
 
     /// <summary>Turns it to an angle, in degrees, in what it hangs from.</summary>
-    [GraphNode("Turn to an angle in 2D", Icon = "angle", Words = "set rotation degrees")]
+    [GraphNode("Set rotation (2D)", Icon = "angle", Words = "set rotation degrees")]
     public static void SetAngle(this Entity thing, float degrees) => Own(thing).Rotation = float.DegreesToRadians(degrees);
 
     /// <summary>Turns it so that its right side faces a place of the world. A place where it stands leaves it as it was.</summary>
-    [GraphNode("Look at a place in 2D", Icon = "eye", Words = "face aim turn rotate towards")]
+    [GraphNode("Point object at target (2D)", Icon = "eye", Words = "face aim turn rotate towards")]
     public static void Face(this Entity thing, Vector2 place)
     {
         var way = InParent(thing, place) - Own(thing).Position;
@@ -66,7 +66,7 @@ public static class Moving2D
     }
 
     /// <summary>How far another thing is from it.</summary>
-    [Pure, GraphNode("Distance to a thing in 2D", Icon = "ruler", Words = "far near length")]
+    [Pure, GraphNode("Distance between two objects (2D)", Icon = "ruler", Words = "far near length")]
     public static float DistanceIn2D(this Entity thing, Entity other) => Vector2.Distance(thing.PlaceIn2D(), other.PlaceIn2D());
 
     private static Transforms2D TransformsOf(Entity thing) => thing.World.ModuleOrAdd<Transforms2D>();

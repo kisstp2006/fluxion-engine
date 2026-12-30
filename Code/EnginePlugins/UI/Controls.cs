@@ -56,16 +56,16 @@ public struct Control
 
     public static Control Fill() => new() { Placement = ControlPosition.Anchored, AnchorRight = 1, AnchorBottom = 1 };
 
-    [GraphNode("The pointer comes over it", "Interface", Icon = "target", Words = "mouse hover enter", IsCommon = true)]
+    [GraphNode("Pointer entered control", "Interface", Icon = "target", Words = "mouse hover enter", IsCommon = true)]
     [Message] public readonly record struct PointerEntered;
 
-    [GraphNode("The pointer leaves it", "Interface", Icon = "target", Words = "mouse hover exit")]
+    [GraphNode("Pointer exited control", "Interface", Icon = "target", Words = "mouse hover exit")]
     [Message] public readonly record struct PointerExited;
 
-    [GraphNode("It is chosen for the keys", "Interface", Icon = "keyboard", Words = "focus selected")]
+    [GraphNode("Control focused", "Interface", Icon = "keyboard", Words = "focus selected")]
     [Message] public readonly record struct FocusEntered;
 
-    [GraphNode("It is no longer chosen for the keys", "Interface", Icon = "keyboard", Words = "focus lost")]
+    [GraphNode("Control lost focus", "Interface", Icon = "keyboard", Words = "focus lost")]
     [Message] public readonly record struct FocusExited;
 }
 
@@ -126,7 +126,7 @@ public struct PanelContainer
 }
 
 [Component(Name = "ColorRect", SnakeCaseFields = true)]
-[GraphNode("Coloured rectangle", "Interface", Icon = "marquee", Words = "box fade")]
+[GraphNode("Color rectangle", "Interface", Icon = "marquee", Words = "box fade")]
 public struct ColorRect
 {
     public Color Color = Color.White;
@@ -172,16 +172,16 @@ public struct Button
 
     public Button() { }
 
-    [GraphNode("The button is pressed", "Interface", Icon = "buttonAdd", Words = "click menu start", IsCommon = true)]
+    [GraphNode("Button pressed", "Interface", Icon = "buttonAdd", Words = "click menu start", IsCommon = true)]
     [Message] public readonly record struct Pressed;
 
-    [GraphNode("The button goes down", "Interface", Icon = "buttonAdd", Words = "click press hold")]
+    [GraphNode("Button down", "Interface", Icon = "buttonAdd", Words = "click press hold")]
     [Message] public readonly record struct Down;
 
-    [GraphNode("The button comes up", "Interface", Icon = "buttonAdd", Words = "click release")]
+    [GraphNode("Button up", "Interface", Icon = "buttonAdd", Words = "click release")]
     [Message] public readonly record struct Up;
 
-    [GraphNode("It is ticked or not", "Interface", Icon = "checkboxChecked", Words = "toggled checked switch", IsCommon = true)]
+    [GraphNode("Toggle button changed", "Interface", Icon = "checkboxChecked", Words = "toggled checked switch", IsCommon = true)]
     [Message] public readonly record struct Toggled(bool Checked);
 }
 
@@ -197,10 +197,10 @@ public struct LineEdit
     public bool Multiline, Password, Disabled;
     public uint MaxLength;
 
-    [GraphNode("What is typed changes", "Interface", Icon = "documentWords", Words = "text field input")]
+    [GraphNode("Text field changed", "Interface", Icon = "documentWords", Words = "text field input")]
     [Message] public readonly record struct TextChanged;
 
-    [GraphNode("What is typed is done", "Interface", Icon = "documentWords", Words = "submitted enter text field", IsCommon = true)]
+    [GraphNode("Text field submitted", "Interface", Icon = "documentWords", Words = "submitted enter text field", IsCommon = true)]
     [Message] public readonly record struct Submitted;
 }
 
@@ -213,7 +213,7 @@ public struct Slider
 
     public Slider() { }
 
-    [GraphNode("The slider is moved", "Interface", Icon = "sliders", Words = "value changed volume", IsCommon = true)]
+    [GraphNode("Slider value changed", "Interface", Icon = "sliders", Words = "value changed volume", IsCommon = true)]
     [Message] public readonly record struct ValueChanged(float Value);
 }
 
@@ -244,7 +244,7 @@ public struct Popup
 
     public Popup() { }
 
-    [GraphNode("The popup closes", "Interface", Icon = "window", Words = "closed menu dialog")]
+    [GraphNode("Popup closed", "Interface", Icon = "window", Words = "closed menu dialog")]
     [Message] public readonly record struct Closed;
 }
 
@@ -255,7 +255,7 @@ public struct TabContainer
 
     public TabContainer() { }
 
-    [GraphNode("Another tab is opened", "Interface", Icon = "window", Words = "tab changed page")]
+    [GraphNode("Selected tab changed", "Interface", Icon = "window", Words = "tab changed page")]
     [Message] public readonly record struct TabChanged(int Index);
 }
 
@@ -273,7 +273,7 @@ public struct MouseCursor { public CursorShape Shape; }
 
 
 [Component(Name = "TextureRect", SnakeCaseFields = true)]
-[GraphNode("Picture on the screen", "Interface", Icon = "picture", Words = "texture image")]
+[GraphNode("Image", "Interface", Icon = "picture", Words = "texture image")]
 public struct TextureRect
 {
     public Core.Graphics.Color Tint = Core.Graphics.Color.White;

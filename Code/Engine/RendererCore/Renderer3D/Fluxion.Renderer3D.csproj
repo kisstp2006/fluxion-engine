@@ -12,7 +12,7 @@
     <FluxionModule>Renderer3D</FluxionModule>
     <FluxionModuleName>3D renderer</FluxionModuleName>
     <FluxionModuleGroup>Graphics</FluxionModuleGroup>
-    <FluxionModuleSummary>Meshes, materials, lights, shadows and sky.</FluxionModuleSummary>
+    <FluxionModuleSummary>Physically based 3D rendering with lights, shadows, global illumination, post-processing and GPU-driven culling.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

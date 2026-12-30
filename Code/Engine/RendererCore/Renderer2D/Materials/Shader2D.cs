@@ -38,8 +38,8 @@ public sealed class Shader2D : FlatShader
         Words =
         [
             .. Words,
-            new("VERTEX", ShaderWordUse.Writes, "vec2", "Where the corner is from the thing's own top left, in world units across and down the thing, turned as that is.", VertexStage),
-            new("WORLD_POSITION", ShaderWordUse.Reads, "vec2", "Where in the world the pixel or the corner is."),
+            new("VERTEX", ShaderWordUse.Writes, "vec2", "Vertex position from the top left corner of the object, in world units, rotated with the object.", VertexStage),
+            new("WORLD_POSITION", ShaderWordUse.Reads, "vec2", "World position of the pixel or vertex."),
         ],
         Renamed = new Dictionary<string, string> { [TargetWord] = "sprite_target" },
         EnginePart = file => PicturesOf(file) + Box.Value + Over.Value + Draw.Value + (file.HasStage(VertexStage) ? "" : "\nvoid sprite_moved() {\n}\n"),

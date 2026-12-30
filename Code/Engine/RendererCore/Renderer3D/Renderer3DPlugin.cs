@@ -16,7 +16,7 @@ namespace Fluxion.Renderer3D;
 /// debug view. Turned on by <c>"Renderer3D"</c> in <c>plugins.enabled</c>. It draws best with Direct3D 12: there every picture
 /// keeps its own size, where Direct3D 11 has them all in one array of one size.</summary>
 [Plugin("3D renderer", Version = "1.0.0", MinimumEngine = "0.5", Graphics = Rhi.Backend.D3D12,
-        Description = "Meshes cut into meshlets, culled on the GPU in two phases against a depth pyramid and drawn through mesh shaders or indirect draws.")]
+        Description = "Physically based 3D rendering with lights, shadows, global illumination, post-processing and GPU-driven culling.")]
 public sealed class Renderer3DPlugin : GamePlugin;
 
 /// <summary>What the 3D world is drawn with while the game runs, and the layer that draws the running state's world.

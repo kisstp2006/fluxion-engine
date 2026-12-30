@@ -23,17 +23,17 @@ public abstract class FlatShader : IDisposable
     /// <summary>What every flat shader may read and write.</summary>
     internal static readonly ShaderWord[] Words =
     [
-        new(TargetWord, ShaderWordUse.Writes, "vec4", "What is drawn: red, green and blue, and how much of what is there it hides.", FragmentStage),
-        new(PictureWord, ShaderWordUse.Reads, "texture2d", "What the thing shows: its picture, a letter's sheet, white where it has none."),
-        new("UV", ShaderWordUse.Reads, "vec2", "Where in TEXTURE the pixel is."),
-        new("REGION", ShaderWordUse.Reads, "vec4", "The part of TEXTURE the thing shows: its first corner and its last."),
-        new("BOX_UV", ShaderWordUse.Reads, "vec2", "Where in the thing itself the pixel is, nought to one across and down, whatever part of its picture it shows."),
-        new(ColorWord, ShaderWordUse.Reads, "vec4", "The thing's own colour, with its fade. A shader that does not read it draws without either."),
-        new(TimeWord, ShaderWordUse.Reads, "float", "The seconds that have gone by."),
-        new(ScreenWord, ShaderWordUse.Reads, "texture2d", "What is drawn so far, under the thing.", FragmentStage),
-        new("SCREEN_UV", ShaderWordUse.Reads, "vec2", "Where in SCREEN_TEXTURE the pixel is.", FragmentStage),
-        new("SCREEN_PIXEL_SIZE", ShaderWordUse.Reads, "vec2", "One over the screen's width and height in pixels."),
-        new("VIEW_UV", ShaderWordUse.Reads, "vec2", "Where on the screen the pixel is, nought to one from its top left.", FragmentStage),
+        new(TargetWord, ShaderWordUse.Writes, "vec4", "Output color: red, green, blue and alpha.", FragmentStage),
+        new(PictureWord, ShaderWordUse.Reads, "texture2d", "Texture or font atlas of the object. White if there is none."),
+        new("UV", ShaderWordUse.Reads, "vec2", "UV coordinate of the pixel in TEXTURE."),
+        new("REGION", ShaderWordUse.Reads, "vec4", "Displayed region of TEXTURE: UV coordinates of its first and last corner."),
+        new("BOX_UV", ShaderWordUse.Reads, "vec2", "Position of the pixel within the rectangle of the object, from 0 to 1, regardless of the displayed region."),
+        new(ColorWord, ShaderWordUse.Reads, "vec4", "Color and opacity of the object. Neither is applied if the shader does not use it."),
+        new(TimeWord, ShaderWordUse.Reads, "float", "Elapsed time in seconds."),
+        new(ScreenWord, ShaderWordUse.Reads, "texture2d", "Image drawn so far behind the object.", FragmentStage),
+        new("SCREEN_UV", ShaderWordUse.Reads, "vec2", "UV coordinate of the pixel in SCREEN_TEXTURE.", FragmentStage),
+        new("SCREEN_PIXEL_SIZE", ShaderWordUse.Reads, "vec2", "Size of one pixel in screen UV: 1 / screen resolution."),
+        new("VIEW_UV", ShaderWordUse.Reads, "vec2", "Position of the pixel on the screen, from 0 to 1, starting at the top left.", FragmentStage),
     ];
 
     private bool _isSaid;

@@ -7,7 +7,7 @@ namespace Fluxion.Renderer2D;
 /// <summary>What the 2D world is seen through: the active one with the highest <see cref="Priority"/>, looking at its
 /// transform. <see cref="Fitting"/> always shows a field whole, whatever shape the window is.</summary>
 [Component(Name = "Camera2D", SnakeCaseFields = true)]
-[GraphNode("Camera in 2D", "Camera", Icon = "camera", Words = "zoom view")]
+[GraphNode("Camera (2D)", "Camera", Icon = "camera", Words = "zoom view")]
 public struct Camera2D
 {
     /// <summary>A limit no world reaches.</summary>

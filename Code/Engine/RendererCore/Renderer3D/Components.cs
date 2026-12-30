@@ -18,7 +18,7 @@ public static class RenderLayers3D
 /// <summary>A mesh drawn where the entity's <see cref="Core.Spatial.Transform3D"/> puts it, with its own materials
 /// unless a <see cref="Material3D"/> beside it says otherwise.</summary>
 [Component(Name = "MeshInstance3D", SnakeCaseFields = true)]
-[GraphNode("Shape in 3D", "Drawing", Icon = "cube", Words = "mesh model visible")]
+[GraphNode("Mesh shape", "Drawing", Icon = "cube", Words = "mesh model visible")]
 public struct MeshInstance3D
 {
     [UnusedBeside(typeof(PrimitiveMesh3D))] public Handle<Mesh3D> Mesh;
@@ -76,7 +76,7 @@ public struct RenderView3D
 /// its transform's -z. A perspective camera sees <see cref="FieldOfView"/> from top to bottom; an orthographic one
 /// sees <see cref="Size"/> metres from top to bottom.</summary>
 [Component(Name = "Camera3D", SnakeCaseFields = true)]
-[GraphNode("Camera in 3D", "Camera", Icon = "camera", Words = "view zoom field")]
+[GraphNode("Camera (3D)", "Camera", Icon = "camera", Words = "view zoom field")]
 public struct Camera3D
 {
     /// <summary>What a camera has unless told: how high it sees, in radians, and how near and far, in metres.</summary>

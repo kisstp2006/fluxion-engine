@@ -30,7 +30,7 @@ public sealed class Touch : IScriptCurrent<Touch>
     /// <summary>This frame's fingers in the order they touched: those down, and those lifted this frame.</summary>
     public ReadOnlySpan<TouchPoint> Points => _fingers.AsSpan(0, _count);
 
-    [ScriptApi, GraphNode("Fingers of this frame", "Input", Icon = "hand", Words = "touch screen count")]
+    [ScriptApi, GraphNode("Touch count in frame", "Input", Icon = "hand", Words = "touch screen count")]
     public int Count => _count;
 
     /// <summary>The <paramref name="index"/>th of this frame's <see cref="Points"/>.</summary>
@@ -39,11 +39,11 @@ public sealed class Touch : IScriptCurrent<Touch>
     static Touch IScriptCurrent<Touch>.Current => ApiCall.Current<GameWorld>().Input.Touch;
 
     /// <summary>The finger at <paramref name="index"/> of <see cref="Points"/>, or none past the last.</summary>
-    [ScriptApi, Pure, GraphNode("Finger by its place", "Input", Icon = "hand", Words = "touch point screen")]
+    [ScriptApi, Pure, GraphNode("Touch by index", "Input", Icon = "hand", Words = "touch point screen")]
     public TouchPoint PointAt(int index) => (uint)index < (uint)_count ? _fingers[index] : default;
 
     /// <summary>The finger numbered <paramref name="finger"/> this frame, or none.</summary>
-    [ScriptApi, Pure, GraphNode("Finger by its number", "Input", Icon = "hand", Words = "touch screen")]
+    [ScriptApi, Pure, GraphNode("Touch by finger number", "Input", Icon = "hand", Words = "touch screen")]
     public TouchPoint Finger(uint finger) => TryGet(finger, out var touch) ? touch : default;
 
     public bool TryGet(uint finger, out TouchPoint touch)
@@ -58,7 +58,7 @@ public sealed class Touch : IScriptCurrent<Touch>
         return false;
     }
 
-    [ScriptApi, GraphNode("Fingers on the screen", "Input", Icon = "hand", Words = "touch count down", IsCommon = true)]
+    [ScriptApi, GraphNode("Pressed finger count", "Input", Icon = "hand", Words = "touch count down", IsCommon = true)]
     public int FingersDown
     {
         get
@@ -71,11 +71,11 @@ public sealed class Touch : IScriptCurrent<Touch>
     }
 
     /// <summary>What two fingers did this frame.</summary>
-    [ScriptApi, GraphNode("What two fingers did", "Input", Icon = "hand", Words = "pinch zoom turn touch gesture")]
+    [ScriptApi, GraphNode("Two-finger gesture", "Input", Icon = "hand", Words = "pinch zoom turn touch gesture")]
     public TwoFingers TwoFingers => _gestures.TwoFingers;
 
     /// <summary>A screen a finger has touched.</summary>
-    [ScriptApi, GraphNode("Is there a touch screen", "Input", Icon = "phonePortrait", Words = "finger phone tablet")]
+    [ScriptApi, GraphNode("Touchscreen is available", "Input", Icon = "phonePortrait", Words = "finger phone tablet")]
     public bool HasTouchscreen { get; private set; }
 
     /// <summary>Whether the left mouse button is a finger as well (<see cref="MouseAsFinger"/>): to try a game made for

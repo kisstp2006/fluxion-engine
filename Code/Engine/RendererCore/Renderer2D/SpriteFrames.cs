@@ -286,15 +286,15 @@ public struct AnimatedSprite2D
     public readonly float PlayingSpeed => Playing ? Speed * CustomSpeed : 0;
 
     /// <summary>An animation of an <see cref="AnimatedSprite2D"/> reached its end with no loop.</summary>
-    [GraphNode("The sprite's animation is over", "Animation", Icon = "film", Words = "finished ended frames", IsCommon = true)]
+    [GraphNode("Sprite animation finished", "Animation", Icon = "film", Words = "finished ended frames", IsCommon = true)]
     [Message] public readonly record struct Finished;
 
     /// <summary>An animation of an <see cref="AnimatedSprite2D"/> went round again.</summary>
-    [GraphNode("The sprite's animation goes round again", "Animation", Icon = "film", Words = "looped frames")]
+    [GraphNode("Sprite animation looped", "Animation", Icon = "film", Words = "looped frames")]
     [Message] public readonly record struct Looped;
 
     /// <summary>An <see cref="AnimatedSprite2D"/> moved on to another frame.</summary>
-    [GraphNode("The sprite moves on to another picture", "Animation", Icon = "film", Words = "frame changed step sound")]
+    [GraphNode("Sprite frame changed", "Animation", Icon = "film", Words = "frame changed step sound")]
     [Message] public readonly record struct FrameChanged;
 }
 

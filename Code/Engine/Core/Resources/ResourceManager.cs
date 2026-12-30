@@ -71,7 +71,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     public TimeSpan FinishBudget { get; set; } = new LoadingSettings().ResourceTime;
 
     /// <summary>The background loads since the last time none were left.</summary>
-    [ScriptApi, GraphNode("How far the loading is", "Scenes", Icon = "loader", Words = "progress resources files")]
+    [ScriptApi, GraphNode("Loading progress", "Scenes", Icon = "loader", Words = "progress resources files")]
     public LoadingReport Loading => new(_pending, _done, _failed);
 
     /// <summary>Something is on its way in the background, for the first time or read again, and so what is drawn may change.</summary>

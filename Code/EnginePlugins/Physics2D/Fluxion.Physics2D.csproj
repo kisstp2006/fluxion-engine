@@ -12,7 +12,7 @@
     <FluxionModule>Physics2D</FluxionModule>
     <FluxionModuleName>2D physics</FluxionModuleName>
     <FluxionModuleGroup>Physics</FluxionModuleGroup>
-    <FluxionModuleSummary>Rigid bodies, colliders and rays for the 2D world.</FluxionModuleSummary>
+    <FluxionModuleSummary>2D rigid bodies, colliders, contacts, ray casts and joints with a fixed time step.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

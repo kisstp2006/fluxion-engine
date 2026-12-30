@@ -1,59 +1,59 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The nodes of material graphs that say where a pixel is, which way the surface faces there, and when it is.
 
-// Where the pixel is, in metres.
+// The position of the pixel in meters.
 [[node("position"), name("Position"), group("place"), icon("Location"), also("world position", "coordinates"), everyday, picture, ignores("space", "index")]]
 vec3 surface_position([[given(position), engine]] vec3 here) {
     return here;
 }
 
-// Which way the surface faces.
+// The normal of the surface.
 [[node("normal"), name("Normal"), group("place"), icon("Angle"), also("direction"), picture("direction"), ignores("space", "index")]]
 vec3 surface_normal([[given(normal), engine]] vec3 way) {
     return way;
 }
 
-// Which way the surface's pictures go across.
+// The tangent of the surface, along U.
 [[node("tangent"), name("Tangent"), group("place"), icon("Angle"), picture("direction"), ignores("space", "index")]]
 vec3 surface_tangent([[given(tangent), engine]] vec3 way) {
     return way;
 }
 
-// Which way the surface's pictures go up.
+// The bitangent of the surface, along V.
 [[node("bitangent"), name("Bitangent"), group("place"), icon("Angle"), picture("direction"), ignores("space", "index")]]
 vec3 surface_bitangent([[given(bitangent), engine]] vec3 way) {
     return way;
 }
 
-// The colour that a model's corners have there.
-[[node("geomcolor"), only_in("mtlx"), name("Colour of the corners"), group("place"), icon("Circle"), also("vertex color", "painted"), picture, types("color3", "color4", "float"), ignores("index")]]
+// The vertex color of the model.
+[[node("geomcolor"), only_in("mtlx"), name("Vertex color"), group("place"), icon("Circle"), also("vertex color", "painted"), picture, types("color3", "color4", "float"), ignores("index")]]
 any corner_colour([[word("COLOR")]] vec4 colour) {
     return colour.any;
 }
 
-// The way from the camera to the pixel.
+// The direction from the camera to the pixel.
 [[node("viewdirection"), name("View direction"), group("place"), icon("Eye"), also("camera", "eye"), picture("direction"), ignores("space", "index")]]
 vec3 view_direction([[given(view), engine]] vec3 way) {
     return way;
 }
 
-// How much the surface faces the camera: one where it looks right at it, nought at the thing's edge.
-[[node("facingratio"), name("Faces the camera"), group("place"), icon("Eye"), also("fresnel", "rim", "edge"), everyday, picture]]
+// 1 where the surface faces the camera, 0 at its silhouette.
+[[node("facingratio"), name("Facing ratio (Fresnel)"), group("place"), icon("Eye"), also("fresnel", "rim", "edge"), everyday, picture]]
 float facing_ratio([[given(view), seldom, name("View direction")]] vec3 viewdirection,
                    [[given(normal), name("Normal")]] vec3 normal,
-                   // Whether the back of a thin sheet counts as its front does.
-                   [[input("faceforward"), value(1), seldom, name("Both sides")]] bool either_side,
-                   // One at the edge, nought in the middle.
-                   [[value(0), name("Turned round")]] bool invert) {
+                   // Treats the back face like the front face.
+                   [[input("faceforward"), value(1), seldom, name("Two-sided")]] bool either_side,
+                   // 1 at the silhouette, 0 in the middle.
+                   [[value(0), name("Invert")]] bool invert) {
     float facing = -dot(viewdirection, normal);
     float seen = clamp(either_side ? abs(facing) : facing, 0.0, 1.0);
     return invert ? 1.0 - seen : seen;
 }
 
-// The seconds that the world has run.
+// The running time of the world in seconds.
 [[node("time"), name("Time"), group("place"), icon("Clock"), also("seconds", "animate", "clock"), everyday]]
 float seconds([[given(time), engine]] float time,
-              // How fast it goes: 2 is twice as fast.
+              // The time factor.
               [[value(1), name("Speed"), usual(0, 4)]] float speed) {
     return time * speed;
 }

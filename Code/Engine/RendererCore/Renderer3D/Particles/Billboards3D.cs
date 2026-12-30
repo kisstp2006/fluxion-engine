@@ -59,7 +59,7 @@ public struct Sprite3D
 /// <see cref="Size"/> <see cref="PixelSize"/> metres across, turned as the entity is or toward the camera, drawn with
 /// the see-through surfaces. What it says is the world's <see cref="Texts2D"/>: <c>entity.SetText("Exit")</c>.</summary>
 [Component(Name = "Label3D", SnakeCaseFields = true)]
-[GraphNode("Text in 3D", "Text", Icon = "documentWords", Words = "write label")]
+[GraphNode("Text (3D)", "Text", Icon = "documentWords", Words = "write label")]
 public struct Text3D
 {
     public FontId Font;
@@ -201,7 +201,7 @@ public struct Particles3D
     public Particles3D() { }
 
     /// <summary>A one-shot <see cref="Particles3D"/>'s burst is over: its last particle is gone, and it emits no more.</summary>
-    [GraphNode("The particles are over", "Drawing", Icon = "star", Words = "finished ended effect")]
+    [GraphNode("Particle system finished", "Drawing", Icon = "star", Words = "finished ended effect")]
     [Message] public readonly record struct Finished;
 }
 

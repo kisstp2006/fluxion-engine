@@ -168,11 +168,11 @@ public struct AnimationPlayer
         (ulong)(uint)HashCode.Combine(BlendX, BlendY, Weight, Mode, Mask, Over, Order) << 1 | 1;
 
     /// <summary>A player began a clip or space: from <see cref="AnimationPlayer.Play"/>, or the next of its queue.</summary>
-    [GraphNode("An animation begins", "Animation", Icon = "film", Words = "started clip")]
+    [GraphNode("Animation started", "Animation", Icon = "film", Words = "started clip")]
     [Message] public readonly record struct AnimationStarted(short Animation);
 
     /// <summary>A player's clip that does not loop got to its end (its start, played backwards) and stopped there.</summary>
-    [GraphNode("An animation is over", "Animation", Icon = "film", Words = "finished ended clip", IsCommon = true)]
+    [GraphNode("Animation finished", "Animation", Icon = "film", Words = "finished ended clip", IsCommon = true)]
     [Message] public readonly record struct AnimationFinished(short Animation);
 }
 

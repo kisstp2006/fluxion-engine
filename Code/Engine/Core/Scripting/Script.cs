@@ -121,20 +121,20 @@ public abstract class Script
     }
 
     /// <summary>Before anything else of it: in the first fixed step or frame after it was added.</summary>
-    [ScriptHook, GraphNode("When it starts", Icon = "playButton", Words = "begin ready load first", IsCommon = true)]
+    [ScriptHook, GraphNode("On start", Icon = "playButton", Words = "begin ready load first", IsCommon = true)]
     protected virtual void OnStart() { }
 
     /// <summary>Every fixed step, at <see cref="FrameTime.FixedDelta"/>, while its entity is active.</summary>
-    [ScriptHook, GraphNode("Each fixed step", Icon = "refresh", Words = "update tick physics always")]
-    protected virtual void OnFixedUpdate([GraphNode("Seconds since the last")] float delta) { }
+    [ScriptHook, GraphNode("On fixed update", Icon = "refresh", Words = "update tick physics always")]
+    protected virtual void OnFixedUpdate([GraphNode("Delta time")] float delta) { }
 
     /// <summary>Every frame, while its entity is active.</summary>
-    [ScriptHook, GraphNode("Each frame", Icon = "refresh", Words = "update tick always", IsCommon = true)]
-    protected virtual void OnUpdate([GraphNode("Seconds since the last")] float delta) { }
+    [ScriptHook, GraphNode("On update", Icon = "refresh", Words = "update tick always", IsCommon = true)]
+    protected virtual void OnUpdate([GraphNode("Delta time")] float delta) { }
 
     /// <summary>Last, if it started: at the end of the frame its entity died in or it was taken off, or when the world
     /// ends.</summary>
-    [ScriptHook, GraphNode("When it stops", Icon = "exitRight", Words = "end leave gone last")]
+    [ScriptHook, GraphNode("On stop", Icon = "exitRight", Words = "end leave gone last")]
     protected virtual void OnStop() { }
 
     /// <summary>Its code was reloaded: it was made again in the newer code with its fields kept, before the next frame.
@@ -154,13 +154,13 @@ public abstract class Script
 
     /// <summary>Each thing the player did this frame, in order, before the frame's fixed steps, as a record of its
     /// values; giving true takes it from the scripts after and from every <c>OnUnhandledInput</c>.</summary>
-    [ScriptHook(Name = nameof(OnInput)), GraphNode("When the player does something", Icon = "hand", Words = "input key mouse touch press click", IsCommon = true)]
+    [ScriptHook(Name = nameof(OnInput)), GraphNode("On input event", Icon = "hand", Words = "input key mouse touch press click", IsCommon = true)]
     private static bool OnInputDescribed(ScriptInput input) => false;
 
     /// <summary>What no script's <c>OnInput</c> took and the interface did not have, as a record of its values: a click
     /// on the world rather than on a button over it, a key while no field has the keys. Giving true takes it from the
     /// scripts after.</summary>
-    [ScriptHook(Name = nameof(OnUnhandledInput)), GraphNode("When the player does what nobody took", Icon = "hand", Words = "unhandled input key mouse touch press click")]
+    [ScriptHook(Name = nameof(OnUnhandledInput)), GraphNode("On unhandled input event", Icon = "hand", Words = "unhandled input key mouse touch press click")]
     private static bool OnUnhandledInputDescribed(ScriptInput input) => false;
 
     /// <summary>Waits <paramref name="seconds"/> of the world's time while the script runs:

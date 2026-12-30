@@ -77,72 +77,72 @@ public static class AnimatorEntities
     private static AnimatorInstance? InstanceOf(Entity entity) => entity.World.ModuleOrAdd<AnimatorWorld>().InstanceOf(entity.Id);
 
     /// <summary>The animator's parameter called <paramref name="name"/> set to a number.</summary>
-    [GraphNode("Give the animator a number", Words = "set parameter float speed", IsCommon = true)]
+    [GraphNode("Set animator number", Words = "set parameter float speed", IsCommon = true)]
     public static void SetAnimatorFloat(this Entity entity, string name, float value)
     {
         if (InstanceOf(entity) is { } instance) instance.SetValue(instance.ParameterIndex(name), value);
     }
 
     /// <summary>The animator's parameter called <paramref name="name"/>, as a number; nought for none.</summary>
-    [GraphNode("Number the animator has", Words = "get parameter float")]
+    [GraphNode("Animator number", Words = "get parameter float")]
     public static float GetAnimatorFloat(this Entity entity, string name) =>
         InstanceOf(entity) is { } instance ? instance.ValueAt(instance.ParameterIndex(name)) : 0;
 
     /// <summary>The animator's whole-number parameter called <paramref name="name"/> set.</summary>
-    [GraphNode("Give the animator a whole number", Words = "set parameter integer")]
+    [GraphNode("Set animator integer", Words = "set parameter integer")]
     public static void SetAnimatorInt(this Entity entity, string name, int value) => SetAnimatorFloat(entity, name, value);
 
-    [GraphNode("Whole number the animator has", Words = "get parameter integer")]
+    [GraphNode("Animator integer", Words = "get parameter integer")]
     public static int GetAnimatorInt(this Entity entity, string name) => (int)GetAnimatorFloat(entity, name);
 
     /// <summary>The animator's flag called <paramref name="name"/> set.</summary>
-    [GraphNode("Give the animator a yes or no", Words = "set parameter bool", IsCommon = true)]
+    [GraphNode("Set animator boolean", Words = "set parameter bool", IsCommon = true)]
     public static void SetAnimatorBool(this Entity entity, string name, bool value) => SetAnimatorFloat(entity, name, value ? 1 : 0);
 
-    [GraphNode("Yes or no the animator has", Words = "get parameter bool")]
+    [GraphNode("Animator boolean", Words = "get parameter bool")]
     public static bool GetAnimatorBool(this Entity entity, string name) => GetAnimatorFloat(entity, name) != 0;
 
     /// <summary>The animator's trigger called <paramref name="name"/> set: the next transition it lets through turns
     /// it off again.</summary>
-    [GraphNode("Pull a trigger of the animator", Words = "set parameter once jump attack", IsCommon = true)]
+    [GraphNode("Set animator trigger", Words = "set parameter once jump attack", IsCommon = true)]
     public static void SetAnimatorTrigger(this Entity entity, string name) => SetAnimatorFloat(entity, name, 1);
 
-    [GraphNode("Let go a trigger of the animator", Words = "reset parameter")]
+    [GraphNode("Reset animator trigger", Words = "reset parameter")]
     public static void ResetAnimatorTrigger(this Entity entity, string name) => SetAnimatorFloat(entity, name, 0);
 
     /// <summary>Whether the animator's layer is in the state at <paramref name="path"/>, <c>Base/Airborne/Fall</c>.</summary>
-    [GraphNode("Is the animator in a state", Words = "playing current")]
+    [GraphNode("Animator is in state", Words = "playing current")]
     public static bool IsInAnimatorState(this Entity entity, string path, int layer) =>
         InstanceOf(entity)?.IsInState(AnimatorState.Of(path), new AnimatorLayer(layer)) ?? false;
 
     /// <summary>How far the animator's layer is through its state: one a cycle.</summary>
-    [GraphNode("How far the animator's state is", Words = "time progress")]
+    [GraphNode("Animator state time", Words = "time progress")]
     public static float AnimatorStateTime(this Entity entity, int layer) => InstanceOf(entity)?.CurrentState(new AnimatorLayer(layer)).NormalizedTime ?? 0;
 
-    [GraphNode("Is the animator between two states", Words = "transition blending")]
+    [GraphNode("Animator is in transition", Words = "transition blending")]
     public static bool IsInAnimatorTransition(this Entity entity, int layer) => InstanceOf(entity)?.IsInTransition(new AnimatorLayer(layer)) ?? false;
 
     /// <summary>The animator's layer goes into the state at <paramref name="path"/> at once.</summary>
-    [GraphNode("Put the animator into a state", Words = "play start animation")]
+    [GraphNode("Play animator state", Words = "play start animation")]
     public static void PlayAnimatorState(this Entity entity, string path, int layer) =>
         InstanceOf(entity)?.Play(AnimatorState.Of(path), new AnimatorLayer(layer));
 
     /// <summary>The animator's layer fades into the state at <paramref name="path"/> over <paramref name="seconds"/>.</summary>
-    [GraphNode("Take the animator over into a state", Words = "cross fade blend animation")]
+    [GraphNode("Cross-fade to animator state", Words = "cross fade blend animation")]
     public static void CrossFadeAnimatorState(this Entity entity, string path, float seconds, int layer) =>
         InstanceOf(entity)?.CrossFade(AnimatorState.Of(path), seconds, new AnimatorLayer(layer));
 
-    [GraphNode("How much a layer of the animator counts", Words = "weight blend")]
+    [GraphNode("Set animator layer weight", Words = "weight blend")]
     public static void SetAnimatorLayerWeight(this Entity entity, int layer, float weight) =>
         InstanceOf(entity)?.SetLayerWeight(new AnimatorLayer(layer), weight);
 
     /// <summary>A hand or a foot pulled toward a place in the world: left foot nought, right foot one, left hand two,
     /// right hand three.</summary>
-    [GraphNode("Where a hand or a foot reaches", Icon = "hand", Words = "ik position goal")]
+    [GraphNode("Set IK target position", Icon = "hand", Words = "ik position goal")]
     public static void SetAnimatorIKPosition(this Entity entity, int goal, Vector3 position, float weight) =>
         InstanceOf(entity)?.SetIKPosition((AvatarGoal)goal, position, weight);
 
     /// <summary>The head turned toward a place in the world.</summary>
-    [GraphNode("Where the figure looks", Icon = "eye", Words = "look at head")]
+    [GraphNode("Set character look target", Icon = "eye", Words = "look at head")]
     public static void SetAnimatorLookAt(this Entity entity, Vector3 target, float weight) => InstanceOf(entity)?.SetLookAt(target, weight);
 }

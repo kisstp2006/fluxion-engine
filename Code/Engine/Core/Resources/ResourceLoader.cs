@@ -83,22 +83,22 @@ public sealed class TextResource(string text)
 public static class ScriptTexts
 {
     /// <summary>A file's text, read now.</summary>
-    [GraphNode("Load a text file", Words = "read open")]
+    [GraphNode("Load text file", Words = "read open")]
     public static Handle<TextResource> Load(string path) => Resources.Load<TextResource>(path);
 
     /// <summary>Read on a loading thread: <see cref="State"/> says when it is ready.</summary>
-    [GraphNode("Load a text file beside the game", Words = "read open async background")]
+    [GraphNode("Load text file in background", Words = "read open async background")]
     public static Handle<TextResource> LoadAsync(string path) => Resources.LoadAsync<TextResource>(path);
 
-    [Pure, GraphNode("Is a text file loaded", Words = "state ready")]
+    [Pure, GraphNode("Text file load state", Words = "state ready")]
     public static ResourceState State(Handle<TextResource> text) => Resources.StateOf(text);
 
     /// <summary>The text, or none before it is ready.</summary>
-    [Pure, GraphNode("Text of a file", Words = "read content")]
+    [Pure, GraphNode("Read text file", Words = "read content")]
     public static string Read(Handle<TextResource> text) => Resources.Get(text)?.Text ?? "";
 
     /// <summary>Lets it go: the last who loaded it frees it.</summary>
-    [GraphNode("Let a text file go", Words = "release free")]
+    [GraphNode("Release text file", Words = "release free")]
     public static void Release(Handle<TextResource> text) => Resources.Release(text);
 
     private static ResourceManager Resources => ApiCall.Current<ResourceManager>();

@@ -12,7 +12,7 @@
     <FluxionModule>Ragdoll</FluxionModule>
     <FluxionModuleName>Ragdolls</FluxionModuleName>
     <FluxionModuleGroup>Physics</FluxionModuleGroup>
-    <FluxionModuleSummary>Characters that fall limp under the 3D physics.</FluxionModuleSummary>
+    <FluxionModuleSummary>Ragdoll physics for skeletons, with blending back to animation.</FluxionModuleSummary>
     <FluxionModuleRequires>Physics3D,Animation</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

@@ -12,7 +12,7 @@ namespace Fluxion.Plugins.XR;
 /// <summary>The game in an OpenXR headset. Turned on by <c>"XR"</c> in <c>plugins.enabled</c> or by
 /// <c>--plugin XR</c>; <see cref="XrService"/> opens the headset and says why when the game stays on the monitor.</summary>
 [Plugin("VR headset", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "The game in an OpenXR headset: a 3D world all round the player with its interface on a panel, a 2D game on a big screen, the camera and controllers following the head and hands, and the monitor mirroring it.")]
+        Description = "OpenXR headsets and controllers, with the interface on a panel and a mirror view on the monitor.")]
 [DependsOn(typeof(Renderer3DPlugin))]
 public sealed class XRPlugin : GamePlugin;
 

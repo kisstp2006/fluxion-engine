@@ -31,16 +31,16 @@ public sealed class PassShader : FlatShader
     /// <summary>What is there over a 3D world alone.</summary>
     private static readonly ShaderWord[] WorldWords =
     [
-        new("DEPTH", ShaderWordUse.Reads, "float", "How near the pixel is: one right before the camera, nought where nothing but the sky is.", FragmentStage),
-        new("DISTANCE", ShaderWordUse.Reads, "float", "How many metres from the camera what the pixel shows is; a million where that is the sky.", FragmentStage),
-        new("NORMAL", ShaderWordUse.Reads, "vec3", "Which way what the pixel shows faces, in the world; nought where that is the sky.", FragmentStage),
-        new("MOTION", ShaderWordUse.Reads, "vec2", "How far what the pixel shows moved over the picture since the last frame, in parts of the picture across and down.", FragmentStage),
-        new("WORLD_POSITION", ShaderWordUse.Reads, "vec3", "Where in the world what the pixel shows is.", FragmentStage),
-        new("depth_at", ShaderWordUse.Calls, "float depth_at(vec2 uv)", "DEPTH at another place of the picture."),
-        new("distance_at", ShaderWordUse.Calls, "float distance_at(vec2 uv)", "DISTANCE at another place of the picture."),
-        new("normal_at", ShaderWordUse.Calls, "vec3 normal_at(vec2 uv)", "NORMAL at another place of the picture."),
-        new("motion_at", ShaderWordUse.Calls, "vec2 motion_at(vec2 uv)", "MOTION at another place of the picture."),
-        new("position_at", ShaderWordUse.Calls, "vec3 position_at(vec2 uv)", "WORLD_POSITION at another place of the picture."),
+        new("DEPTH", ShaderWordUse.Reads, "float", "Depth of the pixel: 1 at the near plane, 0 at the sky.", FragmentStage),
+        new("DISTANCE", ShaderWordUse.Reads, "float", "Distance of the pixel from the camera in meters. 1,000,000 at the sky.", FragmentStage),
+        new("NORMAL", ShaderWordUse.Reads, "vec3", "World space surface normal. Zero at the sky.", FragmentStage),
+        new("MOTION", ShaderWordUse.Reads, "vec2", "Movement of the pixel since the previous frame, in UV.", FragmentStage),
+        new("WORLD_POSITION", ShaderWordUse.Reads, "vec3", "World position of the surface visible at the pixel.", FragmentStage),
+        new("depth_at", ShaderWordUse.Calls, "float depth_at(vec2 uv)", "DEPTH at the given UV coordinate."),
+        new("distance_at", ShaderWordUse.Calls, "float distance_at(vec2 uv)", "DISTANCE at the given UV coordinate."),
+        new("normal_at", ShaderWordUse.Calls, "vec3 normal_at(vec2 uv)", "NORMAL at the given UV coordinate."),
+        new("motion_at", ShaderWordUse.Calls, "vec2 motion_at(vec2 uv)", "MOTION at the given UV coordinate."),
+        new("position_at", ShaderWordUse.Calls, "vec3 position_at(vec2 uv)", "WORLD_POSITION at the given UV coordinate."),
     ];
 
     /// <summary>What its files may say and are given, for whoever reads or writes one.</summary>
@@ -50,13 +50,13 @@ public sealed class PassShader : FlatShader
         Stages = [new(FragmentStage, "pass_drawn", "it writes the pixel's colour into `target`, and how much of the picture that hides", IsNeeded: true)],
         Words =
         [
-            new(TargetWord, ShaderWordUse.Writes, "vec4", "What is drawn: red, green and blue, and how much of the picture it hides.", FragmentStage),
-            new(ScreenWord, ShaderWordUse.Reads, "texture2d", "The picture so far, with the passes before this one."),
-            new("UV", ShaderWordUse.Reads, "vec2", "Where in SCREEN_TEXTURE the pixel is.", FragmentStage),
-            new("SCREEN_UV", ShaderWordUse.Reads, "vec2", "The same as UV, as other shaders call it.", FragmentStage),
-            new("VIEW_UV", ShaderWordUse.Reads, "vec2", "Where on the picture the pixel is, nought to one from its top left.", FragmentStage),
-            new("SCREEN_PIXEL_SIZE", ShaderWordUse.Reads, "vec2", "One over the picture's width and height in pixels."),
-            new(TimeWord, ShaderWordUse.Reads, "float", "The seconds that have gone by."),
+            new(TargetWord, ShaderWordUse.Writes, "vec4", "Output color: red, green, blue and alpha.", FragmentStage),
+            new(ScreenWord, ShaderWordUse.Reads, "texture2d", "Image after the previous passes."),
+            new("UV", ShaderWordUse.Reads, "vec2", "UV coordinate of the pixel in SCREEN_TEXTURE.", FragmentStage),
+            new("SCREEN_UV", ShaderWordUse.Reads, "vec2", "Same as UV, named as in other shaders.", FragmentStage),
+            new("VIEW_UV", ShaderWordUse.Reads, "vec2", "Position of the pixel in the image, from 0 to 1, starting at the top left.", FragmentStage),
+            new("SCREEN_PIXEL_SIZE", ShaderWordUse.Reads, "vec2", "Size of one pixel in UV: 1 / image resolution."),
+            new(TimeWord, ShaderWordUse.Reads, "float", "Elapsed time in seconds."),
             .. WorldWords,
         ],
         Renamed = new Dictionary<string, string> { [TargetWord] = "pass_target" },

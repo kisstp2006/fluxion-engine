@@ -47,7 +47,7 @@ public enum AvatarGoal : byte { LeftFoot, RightFoot, LeftHand, RightHand }
 /// does with Write Defaults off, so the states that should put it back key it.</para>
 /// </summary>
 [Component(Name = "Animator", SnakeCaseFields = true)]
-[GraphNode("Animations by states", "Animation", Icon = "branch", Words = "animator")]
+[GraphNode("State animator", "Animation", Icon = "branch", Words = "animator")]
 public struct Animator
 {
     /// <summary>What it plays: an <c>.animator</c> controller, or an override controller.</summary>
@@ -77,19 +77,19 @@ public struct Animator
     public static Animator Of(Handle<AnimatorController> controller) => new() { Controller = controller };
 
     /// <summary>A layer of an animator went into a state, as a transition to it began, or as it started.</summary>
-    [GraphNode("The animator comes into a state", "Animation", Icon = "branch", Words = "entered")]
+    [GraphNode("Animator state entered", "Animation", Icon = "branch", Words = "entered")]
     [Message] public readonly record struct StateEntered(int Layer, int State);
 
     /// <summary>A layer of an animator left a state, as a transition from it ended.</summary>
-    [GraphNode("The animator leaves a state", "Animation", Icon = "branch", Words = "exited")]
+    [GraphNode("Animator state exited", "Animation", Icon = "branch", Words = "exited")]
     [Message] public readonly record struct StateExited(int Layer, int State);
 
     /// <summary>A layer of an animator began a transition from one state to another.</summary>
-    [GraphNode("The animator goes over to a state", "Animation", Icon = "branch", Words = "transition started blend")]
+    [GraphNode("Animator transition started", "Animation", Icon = "branch", Words = "transition started blend")]
     [Message] public readonly record struct TransitionStarted(int Layer, int From, int To);
 
     /// <summary>A layer with the IK pass on was posed: goals set now are reached at the next pass.</summary>
-    [GraphNode("Hands and feet are placed", "Animation", Icon = "hand", Words = "ik pass")]
+    [GraphNode("IK pass", "Animation", Icon = "hand", Words = "ik pass")]
     [Message] public readonly record struct IKPass(int Layer);
 }
 

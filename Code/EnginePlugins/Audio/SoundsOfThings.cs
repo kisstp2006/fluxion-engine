@@ -22,12 +22,12 @@ public static class SoundsOfThings
     /// <summary>Plays a sound once, as loud wherever the player is. More of the same can play at a time.</summary>
     /// <param name="volume">1 as loud as the file is, 0 not at all.</param>
     /// <param name="pitch">Above 1 faster and higher, below 1 slower and lower.</param>
-    [GraphNode("Play a sound", Words = "audio noise music once effect", IsCommon = true)]
+    [GraphNode("Play sound", Words = "audio noise music once effect", IsCommon = true)]
     public static void Play([AssetFilter(".wav", ".ogg", ".mp3")] AssetId sound, float volume = 1, float pitch = 1) =>
         Made(ApiCall.Current<GameWorld>(), sound, volume, pitch);
 
     /// <summary>Plays a sound once from where a thing is, and goes with it while it plays: quieter the farther the listener is.</summary>
-    [GraphNode("Play a sound from a thing", Words = "audio noise at place once effect 3d 2d spatial")]
+    [GraphNode("Play sound at object", Words = "audio noise at place once effect 3d 2d spatial")]
     public static void PlaySound(this Entity thing, [AssetFilter(".wav", ".ogg", ".mp3")] AssetId sound, float volume = 1, float pitch = 1)
     {
         var playing = Made(thing.World, sound, volume, pitch);
@@ -45,7 +45,7 @@ public static class SoundsOfThings
     }
 
     /// <summary>Gives a thing's own sound another file: it is heard when the thing plays it next.</summary>
-    [GraphNode("Change a thing's sound", Words = "audio clip file set")]
+    [GraphNode("Set sound of object", Words = "audio clip file set")]
     public static void SetSound(this Entity thing, [AssetFilter(".wav", ".ogg", ".mp3")] AssetId sound) =>
         thing.Get<AudioPlayer>().Value.Clip = SoundsOf(thing.World).Load(sound);
 

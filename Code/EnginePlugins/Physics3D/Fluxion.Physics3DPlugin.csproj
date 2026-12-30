@@ -12,7 +12,7 @@
     <FluxionModule>Physics3D</FluxionModule>
     <FluxionModuleName>3D physics</FluxionModuleName>
     <FluxionModuleGroup>Physics</FluxionModuleGroup>
-    <FluxionModuleSummary>Rigid bodies, characters, areas and joints for the 3D world.</FluxionModuleSummary>
+    <FluxionModuleSummary>3D rigid bodies, colliders, joints, characters, areas, ray casts and contacts with a fixed time step.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

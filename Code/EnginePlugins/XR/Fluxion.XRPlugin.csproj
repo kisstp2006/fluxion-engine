@@ -12,7 +12,7 @@
     <FluxionModule>XR</FluxionModule>
     <FluxionModuleName>VR headset</FluxionModuleName>
     <FluxionModuleGroup>Graphics</FluxionModuleGroup>
-    <FluxionModuleSummary>Shows the 3D world in an OpenXR headset, and on the monitor without one.</FluxionModuleSummary>
+    <FluxionModuleSummary>OpenXR headsets and controllers, with the interface on a panel and a mirror view on the monitor.</FluxionModuleSummary>
     <FluxionModuleRequires>Renderer3D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

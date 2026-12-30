@@ -11,7 +11,7 @@
     <FluxionModule>Audio</FluxionModule>
     <FluxionModuleName>Audio</FluxionModuleName>
     <FluxionModuleGroup>Motion and sound</FluxionModuleGroup>
-    <FluxionModuleSummary>Plays .wav, .ogg and .mp3 files from entities, mixed on buses.</FluxionModuleSummary>
+    <FluxionModuleSummary>Playback of .wav, .ogg and .mp3 files with 2D and 3D spatial audio and mixer buses.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

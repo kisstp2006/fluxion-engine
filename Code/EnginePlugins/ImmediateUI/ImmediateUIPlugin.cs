@@ -11,7 +11,7 @@ namespace Fluxion.Plugins.ImmediateUI;
 /// console, the log, the frame's numbers and the settings) and each system's time, opened by their keys, and the game's own windows through <see cref="ToolInterface.Draw"/>. Turned on
 /// by <c>"ImmediateUI"</c> in <c>plugins.enabled</c>.</summary>
 [Plugin("Immediate UI", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Tool windows over the game: the console of commands and settings, metrics and the systems' profile.")]
+        Description = "Immediate mode tool windows: console, metrics and system profiler.")]
 [UsesIfPresent(typeof(AnimationPlugin))]
 public sealed class ImmediateUIPlugin : GamePlugin;
 

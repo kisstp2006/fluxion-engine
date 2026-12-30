@@ -12,7 +12,7 @@ namespace Fluxion.Plugins.XRBody;
 /// <summary>The player's avatar as their body. Turned on by <c>"XRBody"</c> in <c>plugins.enabled</c>: an
 /// <see cref="XrBody3D"/> beside the play space's <see cref="XrOrigin3D"/> wears it.</summary>
 [Plugin("VR avatar body", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "A VRM avatar as the player's body in a headset: its head, arms and fingers follow theirs, and its legs step after them.")]
+        Description = "A VRM avatar as the body of the player, with tracked head, arms and fingers and procedural steps.")]
 [DependsOn(typeof(XRPlugin))]
 [DependsOn(typeof(ImportPlugin))]
 [DependsOn(typeof(AnimationPlugin))]

@@ -40,7 +40,7 @@ public struct Tween
     public Tween() { }
 
     /// <summary>Every step of a tween played, every loop of them: it is done.</summary>
-    [GraphNode("The tween is over", "Animation", Icon = "forward", Words = "finished ended")]
+    [GraphNode("Tween finished", "Animation", Icon = "forward", Words = "finished ended")]
     [Message] public readonly record struct Finished;
 }
 

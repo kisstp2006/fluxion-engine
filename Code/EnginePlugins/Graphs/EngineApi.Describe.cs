@@ -16,7 +16,7 @@ public sealed unsafe partial class EngineApi
     /// The API as JSON: what the core says of it (<see cref="Fluxion.Scripting.ScriptApi.Describe"/>), and beside that what the core keeps
     /// nothing of. A function, a method, a class, a component, an event and a hook may have
     /// <code>
-    /// "node": {"title": "Play a sound", "group": "Sound", "icon": "volumeHigh", "words": "audio noise", "common": true, "sockets": {"sound": "Which one"}},
+    /// "node": {"title": "Play sound", "group": "Sound", "icon": "volumeHigh", "words": "audio noise", "common": true, "sockets": {"sound": "Which one"}},
     /// "former": ["PlaySound"]
     /// </code>
     /// a parameter <c>"own": true</c> where it is the thing the function is written on, which is the graph's own unless one is wired; a parameter, a

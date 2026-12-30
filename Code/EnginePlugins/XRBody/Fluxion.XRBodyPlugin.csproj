@@ -12,7 +12,7 @@
     <FluxionModule>XRBody</FluxionModule>
     <FluxionModuleName>VR avatar body</FluxionModuleName>
     <FluxionModuleGroup>Graphics</FluxionModuleGroup>
-    <FluxionModuleSummary>The player's own VRM avatar as their body in a headset.</FluxionModuleSummary>
+    <FluxionModuleSummary>A VRM avatar as the body of the player, with tracked head, arms and fingers and procedural steps.</FluxionModuleSummary>
     <FluxionModuleRequires>XR,Import,Animation</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

@@ -155,7 +155,7 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     // ---- Entities ---------------------------------------------------------------------------------
 
     /// <summary>A new entity with no components, last among the roots nobody placed.</summary>
-    [ScriptApi, GraphNode("Make an empty thing", "Things", Icon = "boxAdd", Words = "spawn create new")]
+    [ScriptApi, GraphNode("Spawn empty object", "Objects", Icon = "boxAdd", Words = "spawn create new")]
     public Entity Spawn() => new(this, Entities.Spawn());
 
     /// <summary>A new entity with one component.</summary>
@@ -191,11 +191,11 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
 
     /// <summary>The first living entity called <paramref name="name"/>, in the order they were given it; none when
     /// nothing is.</summary>
-    [ScriptApi, Pure, GraphNode("Find a thing by name", "Things", Icon = "search", Words = "get player object called", IsCommon = true)]
+    [ScriptApi, Pure, GraphNode("Find object by name", "Objects", Icon = "search", Words = "get player object called", IsCommon = true)]
     public Entity FindByName(string name) => new(this, Tree.Find(name));
 
     /// <summary>Where a path of names leads from the roots: "Level/Door".</summary>
-    [ScriptApi, Pure, GraphNode("Find a thing by a path", "Things", Icon = "search", Words = "get object")]
+    [ScriptApi, Pure, GraphNode("Find object by path", "Objects", Icon = "search", Words = "get object")]
     public Entity FindPath(ReadOnlySpan<char> path) => new(this, Tree.FindPath(default, path));
 
     /// <summary>The living entity with <paramref name="uuid"/>, or none.</summary>

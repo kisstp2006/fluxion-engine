@@ -16,7 +16,7 @@ namespace Fluxion.Renderer2D;
 /// <summary>The 2D world drawn on the GPU: sprites, text, animations and tile maps through a camera. Turned on by
 /// <c>"Renderer2D"</c> in <c>plugins.enabled</c>.</summary>
 [Plugin("2D renderer", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Sprites, text, sprite animations and tile maps, drawn through a 2D camera in one instanced draw for each texture.")]
+        Description = "Sprites, text, sprite animations and tile maps, drawn by a 2D camera in batches.")]
 public sealed class Renderer2DPlugin : GamePlugin;
 
 /// <summary>What the 2D world is drawn from and with: its textures, fonts, animations and tile sets, held while the

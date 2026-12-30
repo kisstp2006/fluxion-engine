@@ -11,7 +11,7 @@
     <FluxionModule>ImmediateUI</FluxionModule>
     <FluxionModuleName>Immediate UI</FluxionModuleName>
     <FluxionModuleGroup>Interface</FluxionModuleGroup>
-    <FluxionModuleSummary>Tool windows drawn from code, with the developer console.</FluxionModuleSummary>
+    <FluxionModuleSummary>Immediate mode tool windows: console, metrics and system profiler.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

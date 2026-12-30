@@ -13,7 +13,7 @@ namespace Fluxion.Plugins.Navigation;
 /// <summary>Agents finding their way in the 3D world. Turned on by <c>"Navigation"</c> in <c>plugins.enabled</c>; a
 /// world's <see cref="NavigationWorld3D"/> is its map, its agents and its bakes.</summary>
 [Plugin("Navigation", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Navigation meshes baked from the 3D world's colliders, paths across them and agents that follow them and keep out of each other's way.")]
+        Description = "Navigation meshes baked from 3D colliders, pathfinding, and agents with obstacle avoidance.")]
 [DependsOn(typeof(Physics3DPlugin))]
 public sealed class NavigationPlugin : GamePlugin;
 

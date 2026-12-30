@@ -12,7 +12,7 @@
     <FluxionModule>Csg</FluxionModule>
     <FluxionModuleName>CSG shapes</FluxionModuleName>
     <FluxionModuleGroup>Graphics</FluxionModuleGroup>
-    <FluxionModuleSummary>Walls with doors cut out: boxes, cylinders and balls joined and cut.</FluxionModuleSummary>
+    <FluxionModuleSummary>Constructive solid geometry: union, difference and intersection of basic shapes and closed meshes.</FluxionModuleSummary>
     <FluxionModuleRequires>Renderer3D,Physics3D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

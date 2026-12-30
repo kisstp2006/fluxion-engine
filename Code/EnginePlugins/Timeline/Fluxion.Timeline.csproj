@@ -12,7 +12,7 @@
     <FluxionModule>Timeline</FluxionModule>
     <FluxionModuleName>Timeline</FluxionModuleName>
     <FluxionModuleGroup>Motion and sound</FluxionModuleGroup>
-    <FluxionModuleSummary>Moves, clips, sounds and events of a scene along a line of time.</FluxionModuleSummary>
+    <FluxionModuleSummary>Sequences that animate properties, clips, sprites, sounds, events and nested timelines.</FluxionModuleSummary>
     <FluxionModuleRequires>Animation</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

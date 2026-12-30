@@ -15,7 +15,7 @@ namespace Fluxion.Core.Files;
 /// <code>
 /// if (coins > Application.Saved.Number("best")) Application.Saved.SetNumber("best", coins);
 /// </code></summary>
-[GraphNode("", "Saving", Icon = "floppy")]
+[GraphNode("", "Save data", Icon = "floppy")]
 public sealed class SavedValues : IScriptCurrent<SavedValues>
 {
     private const string Folder = "user://values", Slot = "saved";
@@ -53,15 +53,15 @@ public sealed class SavedValues : IScriptCurrent<SavedValues>
 
     static SavedValues IScriptCurrent<SavedValues>.Current => ApiCall.Current<GameState>().Application.Saved;
 
-    [ScriptApi, GraphNode("Save a number", Words = "keep store remember score best", IsCommon = true)]
+    [ScriptApi, GraphNode("Save number", Words = "keep store remember score best", IsCommon = true)]
     public void SetNumber(ReadOnlySpan<char> name, float value) => Set(name, new Value(value, false, null, JsonValueKind.Number));
 
     /// <summary>The number saved by that name, or what is given for none.</summary>
     [ScriptApi, Pure, GraphNode("Saved number", Words = "load read remember score best")]
-    public float Number(ReadOnlySpan<char> name, [GraphNode("If there is none")] float otherwise = 0) =>
+    public float Number(ReadOnlySpan<char> name, [GraphNode("Default value")] float otherwise = 0) =>
         TryGet(name, JsonValueKind.Number, out var value) ? (float)value.Number : otherwise;
 
-    [ScriptApi, GraphNode("Save a text", Words = "keep store remember name")]
+    [ScriptApi, GraphNode("Save text", Words = "keep store remember name")]
     public void SetText(ReadOnlySpan<char> name, ReadOnlySpan<char> value)
     {
         if (!TryGet(name, JsonValueKind.String, out var held) || !value.SequenceEqual(held.Text)) Set(name, new Value(0, false, value.ToString(), JsonValueKind.String));
@@ -71,15 +71,15 @@ public sealed class SavedValues : IScriptCurrent<SavedValues>
     [ScriptApi, Pure, GraphNode("Saved text", Words = "load read remember name")]
     public string Text(ReadOnlySpan<char> name) => TryGet(name, JsonValueKind.String, out var value) ? value.Text! : "";
 
-    [ScriptApi, GraphNode("Save a yes or no", Words = "keep store remember flag bool switch")]
+    [ScriptApi, GraphNode("Save boolean", Words = "keep store remember flag bool switch")]
     public void SetYes(ReadOnlySpan<char> name, bool value) => Set(name, new Value(0, value, null, JsonValueKind.True));
 
     /// <summary>Whether yes was saved by that name; no for nothing saved.</summary>
-    [ScriptApi, Pure, GraphNode("Saved yes or no", Words = "load read remember flag bool switch")]
+    [ScriptApi, Pure, GraphNode("Saved boolean", Words = "load read remember flag bool switch")]
     public bool IsYes(ReadOnlySpan<char> name) => TryGet(name, JsonValueKind.True, out var value) && value.IsYes;
 
     /// <summary>Forgets what was saved by that name, whatever it was.</summary>
-    [ScriptApi, GraphNode("Forget what was saved", Icon = "trash", Words = "delete remove clear reset")]
+    [ScriptApi, GraphNode("Delete saved value", Icon = "trash", Words = "delete remove clear reset")]
     public void Forget(ReadOnlySpan<char> name)
     {
         if (Lookup.Remove(name)) Changed();

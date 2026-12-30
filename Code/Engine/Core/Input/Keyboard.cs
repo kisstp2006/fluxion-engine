@@ -48,7 +48,7 @@ public sealed class Keyboard : IScriptCurrent<Keyboard>
     internal Keyboard(InputManager input) => _input = input;
 
     /// <summary>What was held down when the last event came, from the keyboard or the mouse.</summary>
-    [GraphNode("Shift, Ctrl and Alt that are held", Words = "modifiers")]
+    [GraphNode("Pressed modifier keys", Words = "modifiers")]
     public Mods Mods { get; internal set; }
 
     /// <summary>Everything typed this frame, in order.</summary>
@@ -57,23 +57,23 @@ public sealed class Keyboard : IScriptCurrent<Keyboard>
     /// <summary>Every key that went down, came up or repeated this frame, in order.</summary>
     public ReadOnlySpan<KeyData> Events => _events.AsSpan(0, _eventCount);
 
-    [GraphNode("Is any key held down", Words = "press anything")]
+    [GraphNode("Any key is down", Words = "press anything")]
     public bool AnyDown => !_down.IsEmpty;
 
-    [Pure, GraphNode("Is a key held down", Words = "pressed hold", IsCommon = true)]
+    [Pure, GraphNode("Key is down", Words = "pressed hold", IsCommon = true)]
     public bool IsDown(Key key) => KeyBits.TryIndex(key, out var index) && _down.Contains(index);
 
     /// <summary>Whether it went down this frame, or since the last fixed step in a fixed system.</summary>
-    [Pure, GraphNode("Was a key just pressed", Words = "hit down", IsCommon = true)]
+    [Pure, GraphNode("Key was just pressed", Words = "hit down", IsCommon = true)]
     public bool JustPressed(Key key) =>
         KeyBits.TryIndex(key, out var index) && (_input.Clock == InputClock.Fixed ? _fixedPressed : _pressed).Contains(index);
 
-    [Pure, GraphNode("Was a key just let go", Words = "released up")]
+    [Pure, GraphNode("Key was just released", Words = "released up")]
     public bool JustReleased(Key key) =>
         KeyBits.TryIndex(key, out var index) && (_input.Clock == InputClock.Fixed ? _fixedReleased : _released).Contains(index);
 
     /// <summary>-1, 0 or 1 from two keys held.</summary>
-    [Pure, GraphNode("One key or the other", Words = "axis left right")]
+    [Pure, GraphNode("Axis of keys", Words = "axis left right")]
     public float Axis(Key negative, Key positive) => (IsDown(positive) ? 1 : 0) - (IsDown(negative) ? 1 : 0);
 
     /// <summary>How far down a key binding is, nought or one; <paramref name="tapped"/> is set when it went down this

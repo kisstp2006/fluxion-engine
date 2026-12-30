@@ -19,7 +19,7 @@ namespace Fluxion.Plugins.Import;
 /// <see cref="ModelResource"/> loads from a <c>.glb</c>, <c>.gltf</c>, <c>.vrm</c>, <c>.vrma</c> or <c>.fbx</c>, and
 /// its parts are kept by the asset database under the model's UUID.</summary>
 [Plugin("Asset import", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "glTF, VRM, VRM animations and FBX brought in with meshlets, cluster levels, toon data, BC pictures and an .anim library of their clips.")]
+        Description = "Imports glTF, VRM and FBX models with their materials, textures and animations.")]
 [UsesIfPresent(typeof(Fluxion.Animation.AnimationPlugin))]
 [UsesIfPresent(typeof(Renderer3DPlugin))]
 public sealed class ImportPlugin : GamePlugin;

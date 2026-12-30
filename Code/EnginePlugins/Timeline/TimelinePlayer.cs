@@ -69,7 +69,7 @@ public struct TimelinePlayer
     public static TimelinePlayer Of(Handle<Timeline> timeline, bool autoplay = false) => new() { Timeline = timeline, Autoplay = autoplay };
 
     /// <summary>Goes on from where <see cref="Pause"/> held it, or else plays from the start: from the end when it goes backwards.</summary>
-    [GraphNode("Play the timeline", Icon = "playButton", Words = "start cutscene film scene", IsCommon = true)]
+    [GraphNode("Play timeline", Icon = "playButton", Words = "start cutscene film scene", IsCommon = true)]
     public void Play()
     {
         if (!Playing || !Paused) (Request, From) = (TimelineRequest.Play, FromItsStart);
@@ -77,17 +77,17 @@ public struct TimelinePlayer
     }
 
     /// <summary>Holds it where it is.</summary>
-    [GraphNode("Hold the timeline", Words = "pause cutscene")]
+    [GraphNode("Pause timeline", Words = "pause cutscene")]
     public void Pause() => Paused = true;
 
     /// <summary>Ends it now, back at its start and saying nothing. What it moved goes back, or stays as it is with
     /// <see cref="TimelineEnd.Keep"/>.</summary>
-    [GraphNode("Stop the timeline", Words = "end cutscene")]
+    [GraphNode("Stop timeline", Words = "end cutscene")]
     public void Stop() => (Request, Playing, Paused) = (TimelineRequest.Stop, false, false);
 
     /// <summary>To <paramref name="to"/> seconds in, playing or held as it is, and passing over the marks between. One that does not play is held
     /// there.</summary>
-    [GraphNode("Go to a place in the timeline", Words = "seek jump time")]
+    [GraphNode("Seek timeline", Words = "seek jump time")]
     public void Seek(float to)
     {
         From = MathF.Max(to, 0);
@@ -98,18 +98,18 @@ public struct TimelinePlayer
 
     /// <summary>To its end at once, for someone who has seen it: of the marks it passes only those that are always said are, and it is over as if it
     /// had been played. Nothing for one that does not play.</summary>
-    [GraphNode("Go to the timeline's end", Icon = "jumpForward", Words = "skip cutscene")]
+    [GraphNode("Skip timeline to end", Icon = "jumpForward", Words = "skip cutscene")]
     public void Skip()
     {
         if (Playing) (Request, Paused) = (TimelineRequest.Skip, false);
     }
 
     /// <summary>It came to its end, or to its start played backwards, and does not loop; or it was skipped.</summary>
-    [GraphNode("The timeline is over", "Timelines", Icon = "timeline", Words = "finished ended cutscene", IsCommon = true)]
+    [GraphNode("Timeline finished", "Timelines", Icon = "timeline", Words = "finished ended cutscene", IsCommon = true)]
     [Message] public readonly record struct Finished;
 
     /// <summary>Play passed a mark: one of an <see cref="Tracks.EventTrack"/>'s.</summary>
-    [Message, GraphNode("The timeline comes to a mark", "Timelines", Icon = "flag", Words = "marker reached event", IsCommon = true)]
+    [Message, GraphNode("Timeline marker reached", "Timelines", Icon = "flag", Words = "marker reached event", IsCommon = true)]
     public readonly record struct MarkReached(int Name, float Number, int Text)
     {
         public string NameText => AnimationNames.TextOf(Name);

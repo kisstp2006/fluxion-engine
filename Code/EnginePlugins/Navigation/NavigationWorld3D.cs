@@ -247,7 +247,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
     }
 
     /// <summary>The point of the map nearest <paramref name="point"/>; the point itself with no map.</summary>
-    [ScriptApi, GraphNode("Nearest place one can walk", "Finding the way", Icon = "gps", Words = "closest point navigation")]
+    [ScriptApi, GraphNode("Closest point on navigation mesh", "Navigation", Icon = "gps", Words = "closest point navigation")]
     public Vector3 ClosestPoint(Vector3 point) => Map?.ClosestPoint(point) is { } near ? near.Point : point;
 
     /// <summary>The way from <paramref name="from"/> to <paramref name="to"/> into the scratch path: whether it gets all
@@ -272,11 +272,11 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
 
     /// <summary>Finds the way from <paramref name="from"/> to <paramref name="to"/>: how many corners it has, each told
     /// by <see cref="FoundPathPoint"/> until the next.</summary>
-    [ScriptApi, GraphNode("Find a way between two places", "Finding the way", Icon = "gps", Words = "path corners count")]
+    [ScriptApi, GraphNode("Find path between two points", "Navigation", Icon = "gps", Words = "path corners count")]
     public int FindPathPoints(Vector3 from, Vector3 to) => FindPath(from, to).Length;
 
     /// <summary>A corner of the way <see cref="FindPathPoints"/> found last, from the start.</summary>
-    [ScriptApi, GraphNode("Corner of the found way", "Finding the way", Icon = "gps", Words = "path point")]
+    [ScriptApi, GraphNode("Point of found path", "Navigation", Icon = "gps", Words = "path point")]
     public Vector3 FoundPathPoint(int index) => (uint)index < (uint)_asked.Count ? _asked[index] : Vector3.Zero;
 
     // ---- Agents ----------------------------------------------------------------------------------

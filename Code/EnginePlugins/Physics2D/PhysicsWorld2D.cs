@@ -118,7 +118,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     public float DefaultAngularDamp { get; set; } = DefaultAngularDampValue;
 
     /// <summary>Which way and how hard things fall, in units a second each second.</summary>
-    [ScriptApi, GraphNode("Gravity in 2D", "Physics", Icon = "arrowDown", Words = "fall weight")]
+    [ScriptApi, GraphNode("Gravity (2D)", "Physics", Icon = "arrowDown", Words = "fall weight")]
     public Vector2 Gravity
     {
         get => Physics.Gravity;
@@ -166,7 +166,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     /// <summary>The first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
     /// <paramref name="mask"/>, sensors too with <paramref name="sensors"/>. A script is given a hit of no collider
     /// for none.</summary>
-    [ScriptApi, GraphNode("What a ray hits in 2D", "Physics", Icon = "arrowRight", Words = "raycast line see shoot")]
+    [ScriptApi, GraphNode("Raycast (2D)", "Physics", Icon = "arrowRight", Words = "raycast line see shoot")]
     public RayHit2D? CastRay(Vector2 from, Vector2 to, uint mask = uint.MaxValue, bool sensors = false)
     {
         var options = QueryOptions.Default;
@@ -182,18 +182,18 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     public EntityId OverlapPoint(Vector2 point) => EntityOf(Physics.OverlapPoint(point));
 
     /// <summary>The entity of the collider under <paramref name="point"/>, or none.</summary>
-    [ScriptApi, GraphNode("Thing at a place in 2D", "Physics", Icon = "location", Words = "collider point under mouse")]
+    [ScriptApi, GraphNode("Object at point (2D)", "Physics", Icon = "location", Words = "collider point under mouse")]
     public Entity ColliderAt(Vector2 point) => World.EntityOf(OverlapPoint(point));
 
     /// <summary>The entity of the first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
     /// <paramref name="mask"/>, sensors left out; none for nothing.</summary>
-    [ScriptApi, GraphNode("First thing between two places in 2D", "Physics", Icon = "eye", Words = "raycast line of sight see", IsCommon = true)]
+    [ScriptApi, GraphNode("First object between two points (2D)", "Physics", Icon = "eye", Words = "raycast line of sight see", IsCommon = true)]
     public Entity FirstCollider(Vector2 from, Vector2 to, uint mask) =>
         World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Body : EntityId.None);
 
     /// <summary>The bodies and colliders that a circle about <paramref name="place"/> touches on a layer of <paramref name="mask"/>, each once,
     /// sensors left out.</summary>
-    [ScriptApi, Pure, GraphNode("Things near a place in 2D", "Physics", Icon = "list", Words = "all every each overlap circle around bodies loop", IsCommon = true)]
+    [ScriptApi, Pure, GraphNode("Objects near a point (2D)", "Physics", Icon = "list", Words = "all every each overlap circle around bodies loop", IsCommon = true)]
     public ScriptList<Entity> ThingsNear(Vector2 place, float reach, uint mask = uint.MaxValue)
     {
         var near = World.Lists.Pass<Entity>();

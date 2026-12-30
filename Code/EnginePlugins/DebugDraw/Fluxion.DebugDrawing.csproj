@@ -11,7 +11,7 @@
     <FluxionModule>DebugDraw</FluxionModule>
     <FluxionModuleName>Debug drawing</FluxionModuleName>
     <FluxionModuleGroup>Tools</FluxionModuleGroup>
-    <FluxionModuleSummary>Lines, shapes and text drawn over the game from anywhere.</FluxionModuleSummary>
+    <FluxionModuleSummary>Lines, shapes and text for debugging, plus overlays for colliders, bodies, transforms, sprites, cameras and frame statistics.</FluxionModuleSummary>
     <FluxionModuleRequires>Renderer2D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

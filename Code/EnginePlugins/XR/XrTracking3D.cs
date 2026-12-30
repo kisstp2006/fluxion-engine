@@ -24,18 +24,18 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
     public bool Running { get; internal set; }
 
     /// <summary>Whether a headset is open: only then is a game without a rig given one.</summary>
-    [ScriptApi, GraphNode("Is a headset worn", "Headset", Icon = "eye", Words = "vr xr open")]
+    [ScriptApi, GraphNode("Headset is active", "XR", Icon = "eye", Words = "vr xr open")]
     public bool HeadsetOpen { get; internal set; }
 
     /// <summary>How much of the view's edges is darkened, from 0 for none to 1 for a narrow tunnel: what makes moving and
     /// turning without the body easier on the stomach.</summary>
-    [ScriptApi, GraphNode("How dark the edge of the view is", "Headset", Icon = "eye", Words = "vr vignette comfort")]
+    [ScriptApi, GraphNode("Vignette strength", "XR", Icon = "eye", Words = "vr vignette comfort")]
     public float Vignette { get; set; }
 
     /// <summary>Where the dark is full at a <see cref="Vignette"/> of 1, in degrees from straight ahead, from 12 to 60; and its colour.</summary>
-    [ScriptApi, GraphNode("How wide the clear view is", "Headset", Icon = "eye", Words = "vr vignette comfort")]
+    [ScriptApi, GraphNode("Vignette opening angle", "XR", Icon = "eye", Words = "vr vignette comfort")]
     public float VignetteOpening { get; set; } = UsualVignetteOpening;
-    [ScriptApi, GraphNode("Colour of the view's edge", "Headset", Icon = "eye", Words = "vr vignette comfort")]
+    [ScriptApi, GraphNode("Vignette color", "XR", Icon = "eye", Words = "vr vignette comfort")]
     public Color VignetteColor { get; set; } = Color.Black;
     public const float UsualVignetteOpening = 25;
 
@@ -44,7 +44,7 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
 
     /// <summary>How black the whole view is, from 0 for none to 1 for nothing seen: for a head in a wall, or a cut from one
     /// place to another. An <c>XrLocomotion3D</c> with a body sets it.</summary>
-    [ScriptApi, GraphNode("How far the view is faded out", "Headset", Icon = "eye", Words = "vr black screen")]
+    [ScriptApi, GraphNode("View fade", "XR", Icon = "eye", Words = "vr black screen")]
     public float Fade { get; set; }
 
     /// <summary>Whether something else draws the player's hands, an avatar say, so that the bare ones are not.</summary>
@@ -83,28 +83,28 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
     public ReadOnlySpan<HandJointPlace> Joints(XrHand hand) => _headset is null ? default : _headset.Joints(hand);
 
     /// <summary>How far a hand's trigger is pulled, from 0 to 1.</summary>
-    [ScriptApi, GraphNode("How far a hand's trigger is pulled", "Headset", Icon = "hand", Words = "vr controller")]
+    [ScriptApi, GraphNode("XR controller trigger", "XR", Icon = "hand", Words = "vr controller")]
     public float Trigger(XrHand hand) => _hands[(int)hand].Trigger;
 
     /// <summary>How far a hand's grip is squeezed, from 0 to 1.</summary>
-    [ScriptApi, GraphNode("How hard a hand squeezes", "Headset", Icon = "hand", Words = "vr controller grip")]
+    [ScriptApi, GraphNode("XR controller squeeze", "XR", Icon = "hand", Words = "vr controller grip")]
     public float Squeeze(XrHand hand) => _hands[(int)hand].Squeeze;
 
     /// <summary>A hand's thumbstick, right and up positive.</summary>
-    [ScriptApi, GraphNode("Way of a hand's stick", "Headset", Icon = "directions", Words = "vr controller thumbstick")]
+    [ScriptApi, GraphNode("XR controller stick direction", "XR", Icon = "directions", Words = "vr controller thumbstick")]
     public Vector2 Stick(XrHand hand) => _hands[(int)hand].Stick;
 
     /// <summary>How fast a hand moves in the play space, in metres a second.</summary>
-    [ScriptApi, GraphNode("How fast a hand moves", "Headset", Icon = "hand", Words = "vr controller velocity throw")]
+    [ScriptApi, GraphNode("Hand velocity", "XR", Icon = "hand", Words = "vr controller velocity throw")]
     public Vector3 HandVelocity(XrHand hand) => _hands[(int)hand].Velocity;
 
     /// <summary>Buzzes a hand's controller for <paramref name="seconds"/> as hard as <paramref name="strength"/> says, from
     /// 0 to 1; nothing without a headset.</summary>
-    [ScriptApi, GraphNode("Buzz a hand", "Headset", Icon = "hand", Words = "vr controller haptic vibrate")]
+    [ScriptApi, GraphNode("Vibrate XR controller", "XR", Icon = "hand", Words = "vr controller haptic vibrate")]
     public void Buzz(XrHand hand, float strength, float seconds) => _headset?.Buzz(hand, strength, seconds);
 
     /// <summary>Centres the play space on the player, once the headset can find the head.</summary>
-    [ScriptApi, GraphNode("Put the player in the middle", "Headset", Icon = "home", Words = "vr recenter")]
+    [ScriptApi, GraphNode("Recenter play space", "XR", Icon = "home", Words = "vr recenter")]
     public void Recenter() => RecenterWanted = true;
 
     /// <summary>What <paramref name="headset"/> saw this frame; with none, nothing is tracked.</summary>

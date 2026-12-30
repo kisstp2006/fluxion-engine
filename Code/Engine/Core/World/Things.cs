@@ -5,10 +5,10 @@ using Fluxion.Core.Scripting;
 namespace Fluxion.Core.World;
 
 /// <summary>What graphs do with the groups of things, a C# script through <see cref="Entity.Groups"/>.</summary>
-[ScriptApi, GraphNode("", "Things", Icon = "tags")]
+[ScriptApi, GraphNode("", "Objects", Icon = "tags")]
 public static class Things
 {
-    [Pure, GraphNode("Is in a group", Words = "has tag kind enemy player", IsCommon = true)]
+    [Pure, GraphNode("Object is in group", Words = "has tag kind enemy player", IsCommon = true)]
     public static bool IsInGroup(this Entity thing, ReadOnlySpan<char> group)
     {
         foreach (var name in thing.Groups)
@@ -16,14 +16,14 @@ public static class Things
         return false;
     }
 
-    [GraphNode("Put into a group", Words = "add tag")]
+    [GraphNode("Add to group", Words = "add tag")]
     public static void AddToGroup(this Entity thing, string group) => thing.Groups.Add(group);
 
-    [GraphNode("Take out of a group", Words = "remove tag")]
+    [GraphNode("Remove from group", Words = "remove tag")]
     public static void TakeFromGroup(this Entity thing, string group) => thing.Groups.Remove(group);
 
     /// <summary>The first thing of a group, as the player; none where nothing is in it.</summary>
-    [Pure, GraphNode("Thing of a group", Icon = "search", Words = "find tag player enemy first", IsCommon = true)]
+    [Pure, GraphNode("First object of group", Icon = "search", Words = "find tag player enemy first", IsCommon = true)]
     public static Entity FirstInGroup(ReadOnlySpan<char> group)
     {
         foreach (var thing in ApiCall.Current<GameWorld>().Groups[group]) return thing;
@@ -31,7 +31,7 @@ public static class Things
     }
 
     /// <summary>All the things of a group, as they are now.</summary>
-    [Pure, GraphNode("Things of a group", Icon = "list", Words = "all every each find tag enemies loop", IsCommon = true)]
+    [Pure, GraphNode("Objects of group", Icon = "list", Words = "all every each find tag enemies loop", IsCommon = true)]
     public static ScriptList<Entity> InGroup(ReadOnlySpan<char> group)
     {
         var world = ApiCall.Current<GameWorld>();
@@ -41,7 +41,7 @@ public static class Things
     }
 
     /// <summary>What hangs from the thing itself, as it is now, and not what hangs from that.</summary>
-    [Pure, GraphNode("Children of a thing", Icon = "list", Words = "all every each parts inside loop")]
+    [Pure, GraphNode("Children of object", Icon = "list", Words = "all every each parts inside loop")]
     public static ScriptList<Entity> ChildrenOf(this Entity thing)
     {
         var found = thing.World.Lists.Pass<Entity>();

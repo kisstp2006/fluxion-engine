@@ -14,7 +14,7 @@ public enum ContinuousDetection : byte { Disabled, CastRay, CastShape }
 /// <summary>A body that the physics moves: on a <c>Transform2D</c>, which it writes back each fixed step, with a
 /// <see cref="Collider2D"/> beside it or below it for its shape. Writing a velocity into it moves it.</summary>
 [Component(Name = "RigidBody2D", SnakeCaseFields = true)]
-[GraphNode("Body in 2D", "Physics", Icon = "boxOpen", Words = "rigid body fall gravity")]
+[GraphNode("Rigid body (2D)", "Physics", Icon = "boxOpen", Words = "rigid body fall gravity")]
 public struct RigidBody2D
 {
     [SavedAs("type")] public BodyKind2D Kind = BodyKind2D.Dynamic;
@@ -40,7 +40,7 @@ public enum ColliderShape2D : byte { Rectangle, Circle, Capsule }
 /// <summary>A shape: of the body on its entity, of the nearest body above it, or a static body of its own. A size of
 /// nought is its sprite's.</summary>
 [Component(Name = "Collider2D", SnakeCaseFields = true)]
-[GraphNode("Collider in 2D", "Physics", Icon = "marquee", Words = "shape hit solid sensor trigger")]
+[GraphNode("Collider (2D)", "Physics", Icon = "marquee", Words = "shape hit solid sensor trigger")]
 public struct Collider2D
 {
     public ColliderShape2D Shape;
@@ -71,11 +71,11 @@ public struct Collider2D
 
     /// <summary>Sent to a body, a collider's own static body or a tile map as one of its colliders begins touching another
     /// object's: the other object, the two colliders, and whether either is a sensor.</summary>
-    [GraphNode("Something touches it in 2D", "Physics", Icon = "marquee", Words = "contact collision hit enter overlap coin", IsCommon = true)]
+    [GraphNode("Contact started (2D)", "Physics", Icon = "marquee", Words = "contact collision hit enter overlap coin", IsCommon = true)]
     [Message] public readonly record struct ContactBegan(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
 
     /// <summary>Sent as two colliders stop touching, the other side already gone or not.</summary>
-    [GraphNode("Something no longer touches it in 2D", "Physics", Icon = "marquee", Words = "contact collision leave exit", IsCommon = true)]
+    [GraphNode("Contact ended (2D)", "Physics", Icon = "marquee", Words = "contact collision leave exit", IsCommon = true)]
     [Message] public readonly record struct ContactEnded(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
 }
 

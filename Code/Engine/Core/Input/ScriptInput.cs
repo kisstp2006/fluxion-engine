@@ -42,11 +42,11 @@ public struct ScriptInput
 
     /// <summary>Whether it is this key going down: once for each press, and not while the key is held. Whether a key was just pressed is true for the
     /// whole frame instead, and so for everything else that the player does in it.</summary>
-    [ScriptApi, Pure, GraphNode("Is it a press of a key", "Input", Icon = "keyboard", Words = "hit down pressed", IsCommon = true)]
+    [ScriptApi, Pure, GraphNode("Event is a key press", "Input", Icon = "keyboard", Words = "hit down pressed", IsCommon = true)]
     public static bool IsPress(ScriptInput input, Key key) => input is { Kind: InputKind.Key, Pressed: true, Echo: false } && input.Key == key;
 
     /// <summary>Whether it is this button of the mouse going down: once for each click.</summary>
-    [ScriptApi, Pure, GraphNode("Is it a click", "Input", Icon = "target", Words = "mouse button press shoot", IsCommon = true)]
+    [ScriptApi, Pure, GraphNode("Event is a click", "Input", Icon = "target", Words = "mouse button press shoot", IsCommon = true)]
     public static bool IsClick(ScriptInput input, MouseButton button = MouseButton.Left) => input is { Kind: InputKind.MouseButton, Pressed: true } && input.Button == button;
 
     /// <summary>What <paramref name="input"/> says, as a record.</summary>

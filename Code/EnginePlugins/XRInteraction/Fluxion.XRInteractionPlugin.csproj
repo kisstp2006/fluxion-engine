@@ -10,9 +10,9 @@
     <Description>What a player in a headset does with their hands: walks and turns with the sticks, teleports where an arc lands, and picks up and throws things that have 3D physics bodies.</Description>
     <!-- Offers the plugin to new projects. -->
     <FluxionModule>XRInteraction</FluxionModule>
-    <FluxionModuleName>VR moving and grabbing</FluxionModuleName>
+    <FluxionModuleName>VR interaction</FluxionModuleName>
     <FluxionModuleGroup>Graphics</FluxionModuleGroup>
-    <FluxionModuleSummary>Walking, teleporting, turning, and picking things up in a headset.</FluxionModuleSummary>
+    <FluxionModuleSummary>Locomotion, teleport and snap turn with VR controllers, and grabbing and throwing physics bodies.</FluxionModuleSummary>
     <FluxionModuleRequires>XR,Physics3D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

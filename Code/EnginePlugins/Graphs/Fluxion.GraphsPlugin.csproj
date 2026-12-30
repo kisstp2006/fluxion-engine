@@ -12,7 +12,7 @@
     <FluxionModule>Graphs</FluxionModule>
     <FluxionModuleName>Graphs</FluxionModuleName>
     <FluxionModuleGroup>Tools</FluxionModuleGroup>
-    <FluxionModuleSummary>Scripts made of nodes and wires, without a line of code.</FluxionModuleSummary>
+    <FluxionModuleSummary>Runs the visual scripts of the game.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

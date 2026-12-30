@@ -32,38 +32,38 @@ public sealed class Mouse : IScriptCurrent<Mouse>
     internal Mouse(InputManager input) => _input = input;
 
     /// <summary>In the game area's pixels from its top left.</summary>
-    [GraphNode("Place of the mouse", Words = "cursor pointer position screen", IsCommon = true)]
+    [GraphNode("Mouse position", Words = "cursor pointer position screen", IsCommon = true)]
     public Vector2 Position { get; private set; }
     /// <summary>How far the pointer moved this frame.</summary>
-    [GraphNode("How far the mouse moved", Words = "delta look around", IsCommon = true)]
+    [GraphNode("Mouse movement", Words = "delta look around", IsCommon = true)]
     public Vector2 Delta { get; private set; }
     /// <summary>In pixels a second, over at least <see cref="VelocityWindow"/>.</summary>
-    [GraphNode("How fast the mouse moves", Words = "velocity speed")]
+    [GraphNode("Mouse velocity", Words = "velocity speed")]
     public Vector2 Velocity { get; private set; }
-    [GraphNode("Is the mouse in the window", Words = "inside cursor")]
+    [GraphNode("Mouse is in window", Words = "inside cursor")]
     public bool Inside { get; internal set; } = true;
     /// <summary>Locks the pointer to the game's window and hides it, for a game that looks round with the mouse: the
     /// position stays where it was and only the delta moves. While another program has the keyboard, or the game is held
     /// still, the pointer is free.</summary>
-    [GraphNode("Is the mouse locked", Icon = "lock", Words = "capture hide cursor first person")]
+    [GraphNode("Mouse lock", Icon = "lock", Words = "capture hide cursor first person")]
     public bool Locked { get; set; }
     /// <summary>How far the wheel turned this frame, in notches; positive y is away from the player.</summary>
-    [GraphNode("How far the wheel turned", Words = "scroll zoom")]
+    [GraphNode("Mouse wheel movement", Words = "scroll zoom")]
     public Vector2 Wheel { get; private set; }
     /// <summary>Whether a finger's mouse is heard: the pointer it moves and the left button it holds.</summary>
     public bool FromTouch { get; set; } = true;
 
-    [GraphNode("Mouse buttons that are held", Words = "pressed")]
+    [GraphNode("Pressed mouse buttons", Words = "pressed")]
     public MouseButtons Held => (MouseButtons)_down;
 
-    [Pure, GraphNode("Is a mouse button held down", Words = "pressed click hold", IsCommon = true)]
+    [Pure, GraphNode("Mouse button is down", Words = "pressed click hold", IsCommon = true)]
     public bool IsDown(MouseButton button) => (_down & ButtonBit(button)) != 0;
-    [Pure, GraphNode("Was a mouse button just pressed", Words = "click shoot", IsCommon = true)]
+    [Pure, GraphNode("Mouse button was just pressed", Words = "click shoot", IsCommon = true)]
     public bool JustPressed(MouseButton button) => ((_input.Clock == InputClock.Fixed ? _fixedPressed : _pressed) & ButtonBit(button)) != 0;
-    [Pure, GraphNode("Was a mouse button just let go", Words = "released up")]
+    [Pure, GraphNode("Mouse button was just released", Words = "released up")]
     public bool JustReleased(MouseButton button) => ((_input.Clock == InputClock.Fixed ? _fixedReleased : _released) & ButtonBit(button)) != 0;
     /// <summary>Whether its press this frame was the second of a double click, by the system's rule.</summary>
-    [Pure, GraphNode("Was it a double click", Words = "twice")]
+    [Pure, GraphNode("Double click", Words = "twice")]
     public bool DoubleClicked(MouseButton button) => (_double & ButtonBit(button)) != 0;
 
     /// <summary>How far down a button binding is, nought or one; <paramref name="tapped"/> is set when it went down

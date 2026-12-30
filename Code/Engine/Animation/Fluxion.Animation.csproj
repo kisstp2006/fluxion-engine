@@ -12,7 +12,7 @@
     <FluxionModule>Animation</FluxionModule>
     <FluxionModuleName>Animation</FluxionModuleName>
     <FluxionModuleGroup>Motion and sound</FluxionModuleGroup>
-    <FluxionModuleSummary>Clips, blend spaces, layers, humanoid retargeting and tweens.</FluxionModuleSummary>
+    <FluxionModuleSummary>Animation clips, blend spaces, masks and layers, humanoid retargeting, VRM avatars and tweens.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

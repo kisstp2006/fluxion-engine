@@ -19,31 +19,31 @@ namespace Fluxion.Animation.Tweens;
 /// await Wait(3);
 /// await door.TurnTo(Vector3.Zero, seconds: 1.5f, Ease.QuadInOut);
 /// </code></summary>
-[ScriptApi, GraphNode("", "Moving", Icon = "move")]
+[ScriptApi, GraphNode("", "Movement", Icon = "move")]
 public static class Gliding2D
 {
     private const string Place = "Transform2D.x, y", Angle = "Transform2D.rotation";
 
-    [GraphNode("Slide to a place in 2D", Words = "tween animate glide move over time seconds platform")]
+    [GraphNode("Move object over time (2D)", Words = "tween animate glide move over time seconds platform")]
     public static Task SlideTo(this Entity thing, Vector2 place, float seconds, Ease ease = Ease.Linear) => Gliding.Take<Transform2D>(thing, Place, TrackValue.Of(place), seconds, ease);
 
     /// <summary>Turns it to an angle in degrees, clockwise on screen: the way round that the number says, so 360 is once round.</summary>
-    [GraphNode("Swing to an angle in 2D", Icon = "refresh", Words = "tween animate rotate turn over time seconds")]
+    [GraphNode("Rotate object over time (2D)", Icon = "refresh", Words = "tween animate rotate turn over time seconds")]
     public static Task TurnTo(this Entity thing, float degrees, float seconds, Ease ease = Ease.Linear) =>
         Gliding.Take<Transform2D>(thing, Angle, TrackValue.Of(float.DegreesToRadians(degrees)), seconds, ease);
 }
 
 /// <summary>The same as <see cref="Gliding2D"/> in the 3D world.</summary>
-[ScriptApi, GraphNode("", "Moving", Icon = "move")]
+[ScriptApi, GraphNode("", "Movement", Icon = "move")]
 public static class Gliding3D
 {
     private const string Place = "Transform3D.position", Rotation = "Transform3D.rotation";
 
-    [GraphNode("Slide to a place in 3D", Words = "tween animate glide move over time seconds platform")]
+    [GraphNode("Move object over time (3D)", Words = "tween animate glide move over time seconds platform")]
     public static Task SlideTo(this Entity thing, Vector3 place, float seconds, Ease ease = Ease.Linear) => Gliding.Take<Transform3D>(thing, Place, TrackValue.Of(place), seconds, ease);
 
     /// <summary>Turns it to pitch, yaw and roll in degrees, about x, y and z, the shortest way round.</summary>
-    [GraphNode("Swing to angles in 3D", Icon = "refresh", Words = "tween animate rotate turn door open close over time seconds", IsCommon = true)]
+    [GraphNode("Rotate object over time (3D)", Icon = "refresh", Words = "tween animate rotate turn door open close over time seconds", IsCommon = true)]
     public static Task TurnTo(this Entity thing, Vector3 degrees, float seconds, Ease ease = Ease.Linear) =>
         Gliding.Take<Transform3D>(thing, Rotation, TrackValue.Of(new Transform3D { RotationDegrees = degrees }.Rotation), seconds, ease);
 }

@@ -272,18 +272,18 @@ public sealed class TileMaps : WorldModule
 public static class ScriptTileSets
 {
     /// <summary>A <c>.tileset</c> and its sheets, read now, or the one kept under that name.</summary>
-    [GraphNode("Load a tile set", Words = "sheet file")]
+    [GraphNode("Load tile set", Words = "sheet file")]
     public static Handle<TileSet> Load(string path) => Resources.Load<TileSet>(path);
 
     /// <summary>Read on a loading thread: <see cref="State"/> says when it is ready.</summary>
-    [GraphNode("Load a tile set beside the game", Words = "sheet file async background")]
+    [GraphNode("Load tile set in background", Words = "sheet file async background")]
     public static Handle<TileSet> LoadAsync(string path) => Resources.LoadAsync<TileSet>(path);
 
-    [Pure, GraphNode("Is a tile set loaded", Words = "state ready")]
+    [Pure, GraphNode("Tile set load state", Words = "state ready")]
     public static ResourceState State(Handle<TileSet> set) => Resources.StateOf(set);
 
     /// <summary>Lets it go: the last who loaded it frees it.</summary>
-    [GraphNode("Let a tile set go", Words = "release free")]
+    [GraphNode("Release tile set", Words = "release free")]
     public static void Release(Handle<TileSet> set) => Resources.Release(set);
 
     private static ResourceManager Resources => ApiCall.Current<ResourceManager>();
@@ -295,19 +295,19 @@ public static class ScriptTileSets
 public static class TileExtensions
 {
     /// <summary>See <see cref="TileMaps.SetTile"/>.</summary>
-    [GraphNode("Set a tile", Words = "paint put cell")]
+    [GraphNode("Set tile", Words = "paint put cell")]
     public static bool SetTile(this Entity map, int x, int y, TileCell cell) => map.World.ModuleOrAdd<TileMaps>().SetTile(map.Id, x, y, cell);
 
     /// <summary>Paints the tile at <paramref name="column"/>, <paramref name="row"/> of its set's source
     /// <paramref name="source"/>, as a script names a tile: by where it is on the sheet.</summary>
-    [GraphNode("Paint a tile", Words = "put set cell ground wall build", IsCommon = true)]
+    [GraphNode("Place tile from tile set", Words = "put set cell ground wall build", IsCommon = true)]
     public static bool PaintTile(this Entity map, int x, int y, byte column, byte row, byte source = 0) =>
         map.SetTile(x, y, TileCell.At(source, column, row));
 
-    [GraphNode("Take a tile away", Words = "erase remove clear dig break", IsCommon = true)]
+    [GraphNode("Erase tile", Words = "erase remove clear dig break", IsCommon = true)]
     public static bool EraseTile(this Entity map, int x, int y) => map.SetTile(x, y, TileCell.Empty);
 
-    [GraphNode("Tile at a place", Words = "get cell")]
+    [GraphNode("Tile of cell", Words = "get cell")]
     public static TileCell TileAt(this Entity map, int x, int y) => map.World.ModuleOrAdd<TileMaps>().TileAt(map.Id, x, y);
 }
 

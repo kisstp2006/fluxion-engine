@@ -14,15 +14,15 @@ namespace Fluxion.Core.Spatial;
 /// guard.Face(door.PlaceIn3D());
 /// guard.MoveForward(Speed * delta);
 /// </code></summary>
-[ScriptApi, GraphNode("", "Moving", Icon = "move")]
+[ScriptApi, GraphNode("", "Movement", Icon = "move")]
 public static class Moving3D
 {
     /// <summary>Where it is in the world.</summary>
-    [Pure, GraphNode("Place in 3D", Words = "position location where x y z", IsCommon = true)]
+    [Pure, GraphNode("Position (3D)", Words = "position location where x y z", IsCommon = true)]
     public static Vector3 PlaceIn3D(this Entity thing) => thing.WorldPosition;
 
     /// <summary>Puts it at a place of the world at once, with nothing drawn on the way.</summary>
-    [GraphNode("Put at a place in 3D", Words = "set position teleport location")]
+    [GraphNode("Set position (3D)", Words = "set position teleport location")]
     public static void PutAt(this Entity thing, Vector3 place)
     {
         thing.WorldPosition = place;
@@ -30,16 +30,16 @@ public static class Moving3D
     }
 
     /// <summary>Moves it by so many metres, along the axes of what it hangs from.</summary>
-    [GraphNode("Move in 3D", Words = "translate position go", IsCommon = true)]
+    [GraphNode("Move object (3D)", Words = "translate position go", IsCommon = true)]
     public static void Move(this Entity thing, Vector3 by) => Own(thing).Translate(by);
 
     /// <summary>Moves it the way it faces, by so many metres; below nought backwards.</summary>
-    [GraphNode("Move forward", Icon = "forward", Words = "walk go ahead back")]
+    [GraphNode("Move object forward", Icon = "forward", Words = "walk go ahead back")]
     public static void MoveForward(this Entity thing, float distance) => Own(thing).TranslateLocal(-Vector3.UnitZ * distance);
 
     /// <summary>Moves it straight towards a place of the world by no more than <paramref name="distance"/>, and never past it: whether it
     /// is there.</summary>
-    [GraphNode("Move towards a place in 3D", Words = "follow chase go position")]
+    [GraphNode("Move object towards target (3D)", Words = "follow chase go position")]
     public static bool MoveTowards(this Entity thing, Vector3 place, float distance)
     {
         var from = thing.WorldPosition;
@@ -51,34 +51,34 @@ public static class Moving3D
     }
 
     /// <summary>Turns it to its left by so many degrees, about the up of what it hangs from; below nought to its right.</summary>
-    [GraphNode("Turn left", Icon = "refresh", Words = "rotate spin yaw angle right", IsCommon = true)]
+    [GraphNode("Rotate object left", Icon = "refresh", Words = "rotate spin yaw angle right", IsCommon = true)]
     public static void TurnLeft(this Entity thing, float degrees) => Own(thing).RotateY(float.DegreesToRadians(degrees));
 
     /// <summary>Turns it by so many degrees about an axis of what it hangs from.</summary>
-    [GraphNode("Turn about an axis", Icon = "refresh", Words = "rotate spin roll pitch angle")]
+    [GraphNode("Rotate object around axis", Icon = "refresh", Words = "rotate spin roll pitch angle")]
     public static void TurnAbout(this Entity thing, Vector3 axis, float degrees)
     {
         if (axis != Vector3.Zero) Own(thing).RotateAbout(axis, float.DegreesToRadians(degrees));
     }
 
     /// <summary>How it is turned in what it hangs from: pitch, yaw and roll in degrees, about x, y and z.</summary>
-    [Pure, GraphNode("Angles in 3D", Icon = "angle", Words = "rotation degrees pitch yaw roll")]
+    [Pure, GraphNode("Rotation angles (3D)", Icon = "angle", Words = "rotation degrees pitch yaw roll")]
     public static Vector3 AnglesIn3D(this Entity thing) => Own(thing).RotationDegrees;
 
     /// <summary>Turns it to pitch, yaw and roll in degrees, about x, y and z, in what it hangs from.</summary>
-    [GraphNode("Turn to angles in 3D", Icon = "angle", Words = "set rotation degrees pitch yaw roll")]
+    [GraphNode("Set rotation (3D)", Icon = "angle", Words = "set rotation degrees pitch yaw roll")]
     public static void SetAngles(this Entity thing, Vector3 degrees) => Own(thing).RotationDegrees = degrees;
 
     /// <summary>Turns it to face a place of the world. A place where it stands leaves it as it was.</summary>
-    [GraphNode("Look at a place in 3D", Icon = "eye", Words = "face aim turn rotate towards")]
+    [GraphNode("Point object at target (3D)", Icon = "eye", Words = "face aim turn rotate towards")]
     public static void Face(this Entity thing, Vector3 place) => Places3D.LookAt(thing, place, Vector3.UnitY);
 
     /// <summary>The way it faces in the world, a metre long.</summary>
-    [Pure, GraphNode("Way it faces", Icon = "compass", Words = "forward direction ahead")]
+    [Pure, GraphNode("Forward direction (3D)", Icon = "compass", Words = "forward direction ahead")]
     public static Vector3 FacingIn3D(this Entity thing) => thing.WorldPlace.Forward;
 
     /// <summary>How many metres another thing is from it.</summary>
-    [Pure, GraphNode("Distance to a thing in 3D", Icon = "ruler", Words = "far near length")]
+    [Pure, GraphNode("Distance between two objects (3D)", Icon = "ruler", Words = "far near length")]
     public static float DistanceIn3D(this Entity thing, Entity other) => Vector3.Distance(thing.WorldPosition, other.WorldPosition);
 
     private static ref Transform3D Own(Entity thing) => ref thing.Get<Transform3D>().Value;

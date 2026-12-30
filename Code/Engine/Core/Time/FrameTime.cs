@@ -31,17 +31,17 @@ public sealed class FrameTime : IScriptCurrent<FrameTime>
 
     /// <summary>The seconds the running phase covers: one fixed step inside <see cref="Phase.Fixed"/>, the last frame
     /// everywhere else, scaled by <see cref="Scale"/> and clamped by <see cref="MaxDelta"/>.</summary>
-    [ScriptApi, GraphNode("Seconds since the last frame", "Time", Icon = "clock", Words = "delta time step", IsCommon = true)] public float Delta { get; internal set; }
+    [ScriptApi, GraphNode("Frame time", "Time", Icon = "clock", Words = "delta time step", IsCommon = true)] public float Delta { get; internal set; }
     /// <summary><see cref="Delta"/> before <see cref="Scale"/>: what a pause menu animates on.</summary>
-    [ScriptApi, GraphNode("Seconds since the last frame, however fast time goes", "Time", Icon = "clock", Words = "unscaled delta pause menu real")] public float UnscaledDelta { get; private set; }
+    [ScriptApi, GraphNode("Unscaled frame time", "Time", Icon = "clock", Words = "unscaled delta pause menu real")] public float UnscaledDelta { get; private set; }
     /// <summary>Seconds since the first frame, scaled. Double: a float stops telling a sixtieth of a second apart
     /// after about a day.</summary>
-    [ScriptApi, GraphNode("Seconds since the game began", "Time", Icon = "clock", Words = "elapsed total now", IsCommon = true)] public double Elapsed { get; private set; }
-    [ScriptApi, GraphNode("Number of the frame", "Time", Icon = "film", Words = "count")] public ulong Frame { get; private set; }
+    [ScriptApi, GraphNode("Elapsed game time", "Time", Icon = "clock", Words = "elapsed total now", IsCommon = true)] public double Elapsed { get; private set; }
+    [ScriptApi, GraphNode("Frame number", "Time", Icon = "film", Words = "count")] public ulong Frame { get; private set; }
     /// <summary>Over the last whole second; zero until one has gone by.</summary>
-    [ScriptApi, GraphNode("Frames each second", "Time", Icon = "gauge", Words = "fps speed rate")] public float FramesPerSecond { get; private set; }
+    [ScriptApi, GraphNode("Frames per second", "Time", Icon = "gauge", Words = "fps speed rate")] public float FramesPerSecond { get; private set; }
     /// <summary>0.5 is slow motion, 0 is paused. Scales the fixed steps too.</summary>
-    [ScriptApi, GraphNode("How fast time goes", "Time", Icon = "gauge", Words = "time scale slow motion pause freeze", IsCommon = true)] public float Scale { get; set; } = 1;
+    [ScriptApi, GraphNode("Time scale", "Time", Icon = "gauge", Words = "time scale slow motion pause freeze", IsCommon = true)] public float Scale { get; set; } = 1;
     /// <summary>How fast the clock itself runs, for a tool that watches the game slowly or quickly: beside <see cref="Scale"/>, which stays as the game
     /// set it, and over <see cref="UnscaledDelta"/> too, so a pause menu slows down with the rest.</summary>
     public float ToolSpeed { get; set; } = 1;
@@ -52,7 +52,7 @@ public sealed class FrameTime : IScriptCurrent<FrameTime>
     public float Accumulator { get; private set; }
 
     /// <summary>Where the frame sits between two fixed steps, from 0 to 1: what interpolation blends by.</summary>
-    [ScriptApi, GraphNode("How far it is to the next step", "Time", Icon = "clock", Words = "alpha interpolation fixed")] public float Alpha => Math.Clamp(Accumulator / FixedDelta, 0, 1);
+    [ScriptApi, GraphNode("Fixed step interpolation", "Time", Icon = "clock", Words = "alpha interpolation fixed")] public float Alpha => Math.Clamp(Accumulator / FixedDelta, 0, 1);
 
     /// <summary>The next frame is exactly one fixed step, even paused: an editor's Step button.</summary>
     public void StepOnce() => _stepOnce = true;

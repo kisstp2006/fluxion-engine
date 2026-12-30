@@ -12,7 +12,7 @@ namespace Fluxion.Plugins.Ragdoll;
 /// <summary>Characters that go limp. Turned on by <c>"Ragdoll"</c> in <c>plugins.enabled</c>: a <see cref="Ragdoll3D"/>
 /// beside a skeleton or on an avatar's root hands its bones to the physics while it is active.</summary>
 [Plugin("Ragdolls", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "A character's bones as physics bodies on joints while it is limp, and back to its animation after.")]
+        Description = "Ragdoll physics for skeletons, with blending back to animation.")]
 [DependsOn(typeof(Physics3DPlugin))]
 [DependsOn(typeof(AnimationPlugin))]
 public sealed class RagdollPlugin : GamePlugin;

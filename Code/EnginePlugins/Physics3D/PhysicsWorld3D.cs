@@ -168,7 +168,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     public float DefaultAngularDamp { get; set; } = DefaultAngularDampValue;
 
     /// <summary>Which way and how hard things fall, in metres a second each second.</summary>
-    [ScriptApi, GraphNode("Gravity in 3D", "Physics", Icon = "arrowDown", Words = "fall weight")]
+    [ScriptApi, GraphNode("Gravity (3D)", "Physics", Icon = "arrowDown", Words = "fall weight")]
     public Vector3 Gravity
     {
         get => Physics.Gravity;

@@ -12,7 +12,7 @@
     <FluxionModule>Navigation</FluxionModule>
     <FluxionModuleName>Navigation</FluxionModuleName>
     <FluxionModuleGroup>Physics</FluxionModuleGroup>
-    <FluxionModuleSummary>Navigation meshes, paths and agents that avoid each other.</FluxionModuleSummary>
+    <FluxionModuleSummary>Navigation meshes baked from 3D colliders, pathfinding, and agents with obstacle avoidance.</FluxionModuleSummary>
     <FluxionModuleRequires>Physics3D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>

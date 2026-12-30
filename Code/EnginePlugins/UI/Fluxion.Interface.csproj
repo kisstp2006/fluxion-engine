@@ -12,7 +12,7 @@
     <FluxionModule>UI</FluxionModule>
     <FluxionModuleName>Fluxion UI</FluxionModuleName>
     <FluxionModuleGroup>Interface</FluxionModuleGroup>
-    <FluxionModuleSummary>The game's own menus and HUD, laid out by scenes and themes.</FluxionModuleSummary>
+    <FluxionModuleSummary>In-game user interface with containers, buttons, input fields, lists, windows and themes.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

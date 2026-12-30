@@ -15,77 +15,77 @@ vec3 normal_texel(vec3 way, vec3 normal, vec3 tangent, vec3 bitangent) {
     return in_frame / max(length(in_frame), 1e-12) * 0.5 + vec3(0.5);
 }
 
-// The surface that most materials are made with: OpenPBR, which other programs know too. It is a metal or not, clear or not, and may have a coat, a fuzz and a thin film.
-[[end("open_pbr_surface"), name("Surface"), group("surface"), icon("Circle"), also("openpbr", "output", "pbr"), everyday, only_in("mtlx")]]
+// A general physically based surface by the OpenPBR standard, with metalness, transmission, coat, fuzz and thin film.
+[[end("open_pbr_surface"), name("OpenPBR surface"), group("surface"), icon("Circle"), also("openpbr", "output", "pbr"), everyday, only_in("mtlx")]]
 void open_pbr_surface(
-    // How much of the colour under the shine there is.
+    // The weight of the base color.
     [[group("Base"), name("Amount"), value(1), range(0, 1), seldom]] float base_weight,
-    // The colour of the surface; of a metal, what it throws back.
-    [[group("Base"), name("Colour"), value(0.8), colour]] vec3 base_color,
-    // How dusty it looks: clay and plaster are rough under their shine.
-    [[group("Base"), name("Dustiness"), value(0), range(0, 1), seldom]] float base_diffuse_roughness,
-    // Whether it is a metal: one, or nought.
-    [[group("Base"), name("Metal"), value(0), range(0, 1)]] float base_metalness,
-    // How strong the shine is.
-    [[group("Shine"), name("Strength"), value(1), range(0, 1), seldom]] float specular_weight,
-    // What the shine is tinted by.
-    [[group("Shine"), name("Colour"), value(1), colour, seldom]] vec3 specular_color,
-    // Nought is a mirror, one is chalk.
-    [[group("Shine"), name("Roughness"), value(0.3), range(0, 1)]] float specular_roughness,
-    // How much it bends light: water 1.33, glass 1.5, diamond 2.4.
-    [[group("Shine"), name("Index of refraction"), value(1.5), usual(1, 2.5), seldom]] float specular_ior,
-    // How much the shine is drawn long, as on brushed metal.
-    [[group("Shine"), name("Drawn long"), value(0), range(0, 1), seldom]] float specular_roughness_anisotropy,
-    // How much light goes through it, as through glass.
-    [[group("Seen through"), name("Amount"), value(0), range(0, 1)]] float transmission_weight,
-    // What light is tinted by as it goes through.
-    [[group("Seen through"), name("Colour"), value(1), colour, seldom]] vec3 transmission_color,
-    // How deep light has gone when it has that colour; nought tints it at the surface alone.
-    [[group("Seen through"), name("Depth"), value(0), usual(0, 1, curved), unit("m"), seldom]] float transmission_depth,
-    // What is scattered inside, as in milky glass.
-    [[group("Seen through"), name("Scattered"), value(0), colour, seldom]] vec3 transmission_scatter,
-    // Whether it is scattered onward (one), back (minus one) or all round.
-    [[group("Seen through"), name("Scattered onward"), value(0), range(-1, 1), seldom]] float transmission_scatter_anisotropy,
-    // How much it parts light into colours, as a prism does.
-    [[group("Seen through"), name("Parts colours"), value(0), range(0, 1), seldom]] float transmission_dispersion_scale,
-    // How little it parts them: glass is between 20 and 90.
-    [[group("Seen through"), name("Abbe number"), value(20), usual(9, 91), seldom]] float transmission_dispersion_abbe_number,
-    // How much light goes under the surface and comes out beside it, as in skin and wax.
-    [[group("Under the surface"), name("Amount"), value(0), range(0, 1)]] float subsurface_weight,
-    [[group("Under the surface"), name("Colour"), value(0.8), colour, seldom]] vec3 subsurface_color,
-    // How far it goes.
-    [[group("Under the surface"), name("Reach"), value(0.001), usual(0, 0.05, curved), unit("m"), seldom]] float subsurface_radius,
-    // How far each colour goes beside that: red goes farthest in skin.
-    [[group("Under the surface"), name("Reach of each colour"), value(1, 0.5, 0.25), colour, seldom]] vec3 subsurface_radius_scale,
-    [[group("Under the surface"), name("Scattered onward"), value(0), range(-1, 1), seldom]] float subsurface_scatter_anisotropy,
-    // How much fuzz lies on it, as on velvet or as dust.
+    // The base color of the surface; for metals, the color of the reflection.
+    [[group("Base"), name("Color"), value(0.8), colour]] vec3 base_color,
+    // The roughness of the diffuse reflection, for example of clay or plaster.
+    [[group("Base"), name("Diffuse roughness"), value(0), range(0, 1), seldom]] float base_diffuse_roughness,
+    // Metalness: 0 is a dielectric, 1 is a metal.
+    [[group("Base"), name("Metalness"), value(0), range(0, 1)]] float base_metalness,
+    // The weight of the specular reflection.
+    [[group("Specular"), name("Strength"), value(1), range(0, 1), seldom]] float specular_weight,
+    // The tint of the specular reflection.
+    [[group("Specular"), name("Color"), value(1), colour, seldom]] vec3 specular_color,
+    // The roughness of the reflection: 0 is a mirror, 1 is matte.
+    [[group("Specular"), name("Roughness"), value(0.3), range(0, 1)]] float specular_roughness,
+    // The index of refraction: water 1.33, glass 1.5, diamond 2.4.
+    [[group("Specular"), name("IOR"), value(1.5), usual(1, 2.5), seldom]] float specular_ior,
+    // The stretching of the reflection, for example on brushed metal.
+    [[group("Specular"), name("Anisotropy"), value(0), range(0, 1), seldom]] float specular_roughness_anisotropy,
+    // The weight of the transmission, for example for glass.
+    [[group("Transmission"), name("Amount"), value(0), range(0, 1)]] float transmission_weight,
+    // The color of the transmitted light.
+    [[group("Transmission"), name("Color"), value(1), colour, seldom]] vec3 transmission_color,
+    // The distance at which light reaches the transmission color. At 0 only the surface tints it.
+    [[group("Transmission"), name("Depth"), value(0), usual(0, 1, curved), unit("m"), seldom]] float transmission_depth,
+    // The scattering inside the medium, for example in milky glass.
+    [[group("Transmission"), name("Scatter"), value(0), colour, seldom]] vec3 transmission_scatter,
+    // The scattering direction: 1 forward, -1 backward, 0 uniform.
+    [[group("Transmission"), name("Scatter anisotropy"), value(0), range(-1, 1), seldom]] float transmission_scatter_anisotropy,
+    // The amount of dispersion, as in a prism.
+    [[group("Transmission"), name("Dispersion"), value(0), range(0, 1), seldom]] float transmission_dispersion_scale,
+    // The Abbe number: lower values give stronger dispersion. Glass is between 20 and 90.
+    [[group("Transmission"), name("Abbe number"), value(20), usual(9, 91), seldom]] float transmission_dispersion_abbe_number,
+    // The weight of the subsurface scattering, for example for skin or wax.
+    [[group("Subsurface"), name("Amount"), value(0), range(0, 1)]] float subsurface_weight,
+    [[group("Subsurface"), name("Color"), value(0.8), colour, seldom]] vec3 subsurface_color,
+    // The radius of the scattering.
+    [[group("Subsurface"), name("Radius"), value(0.001), usual(0, 0.05, curved), unit("m"), seldom]] float subsurface_radius,
+    // The radius factor of each color channel. In skin, red is the largest.
+    [[group("Subsurface"), name("Radius scale"), value(1, 0.5, 0.25), colour, seldom]] vec3 subsurface_radius_scale,
+    [[group("Subsurface"), name("Scatter anisotropy"), value(0), range(-1, 1), seldom]] float subsurface_scatter_anisotropy,
+    // The weight of the fuzz layer, for example for velvet or dust.
     [[group("Fuzz"), name("Amount"), value(0), range(0, 1)]] float fuzz_weight,
-    [[group("Fuzz"), name("Colour"), value(1), colour, seldom]] vec3 fuzz_color,
+    [[group("Fuzz"), name("Color"), value(1), colour, seldom]] vec3 fuzz_color,
     [[group("Fuzz"), name("Roughness"), value(0.5), range(0, 1), seldom]] float fuzz_roughness,
-    // How much of a clear coat lies on it, as on a car.
+    // The weight of the clear coat, for example for car paint.
     [[group("Coat"), name("Amount"), value(0), range(0, 1)]] float coat_weight,
-    [[group("Coat"), name("Colour"), value(1), colour, seldom]] vec3 coat_color,
+    [[group("Coat"), name("Color"), value(1), colour, seldom]] vec3 coat_color,
     [[group("Coat"), name("Roughness"), value(0), range(0, 1), seldom]] float coat_roughness,
-    [[group("Coat"), name("Drawn long"), value(0), range(0, 1), seldom]] float coat_roughness_anisotropy,
-    [[group("Coat"), name("Index of refraction"), value(1.6), usual(1, 2.5), seldom]] float coat_ior,
-    // How much the coat makes what is under it darker.
+    [[group("Coat"), name("Anisotropy"), value(0), range(0, 1), seldom]] float coat_roughness_anisotropy,
+    [[group("Coat"), name("IOR"), value(1.6), usual(1, 2.5), seldom]] float coat_ior,
+    // The darkening of the layer below the coat.
     [[group("Coat"), name("Darkening"), value(1), range(0, 1), seldom]] float coat_darkening,
-    // How much of a film lies on it, which shines in colours as a soap bubble does.
+    // The weight of the iridescent thin film, for example for a soap bubble.
     [[group("Thin film"), name("Amount"), value(0), range(0, 1)]] float thin_film_weight,
     [[group("Thin film"), name("Thickness"), value(0.5), usual(0, 1), unit("µm"), seldom]] float thin_film_thickness,
-    [[group("Thin film"), name("Index of refraction"), value(1.4), usual(1, 2.5), seldom]] float thin_film_ior,
-    // How much light it gives off: a screen has some hundreds.
-    [[group("Glow"), name("Brightness"), value(0), usual(0, 20000, curved), unit("cd/m²")]] float emission_luminance,
-    [[group("Glow"), name("Colour"), value(1), colour]] vec3 emission_color,
-    // How much of the surface is there. What is less than one is seen through.
-    [[group("Form"), name("Opacity"), value(1), range(0, 1)]] float geometry_opacity,
-    // Whether it is a thin sheet, as a leaf or a bubble: light goes straight through.
-    [[group("Form"), name("Thin sheet"), value(0), seldom]] bool geometry_thin_walled,
-    // The way the surface faces: a normal map, or a relief.
-    [[group("Form"), name("Normal"), given(normal)]] vec3 geometry_normal,
+    [[group("Thin film"), name("IOR"), value(1.4), usual(1, 2.5), seldom]] float thin_film_ior,
+    // The luminance of the emitted light in cd/m². A screen has a few hundred.
+    [[group("Emission"), name("Brightness"), value(0), usual(0, 20000, curved), unit("cd/m²")]] float emission_luminance,
+    [[group("Emission"), name("Color"), value(1), colour]] vec3 emission_color,
+    // The opacity of the surface.
+    [[group("Geometry"), name("Opacity"), value(1), range(0, 1)]] float geometry_opacity,
+    // Treats the surface as a thin sheet, for example a leaf or a bubble.
+    [[group("Geometry"), name("Thin walled"), value(0), seldom]] bool geometry_thin_walled,
+    // The normal of the surface, for example from a normal map.
+    [[group("Geometry"), name("Normal"), given(normal)]] vec3 geometry_normal,
     [[group("Coat"), name("Normal"), given(normal), seldom]] vec3 geometry_coat_normal,
-    [[group("Shine"), name("Way it is drawn"), given(tangent), seldom]] vec3 geometry_tangent,
-    [[group("Coat"), name("Way it is drawn"), given(tangent), seldom]] vec3 geometry_coat_tangent) {
+    [[group("Specular"), name("Anisotropy direction"), given(tangent), seldom]] vec3 geometry_tangent,
+    [[group("Coat"), name("Anisotropy direction"), given(tangent), seldom]] vec3 geometry_coat_tangent) {
 }
 
 [[writes("ALBEDO", "open_pbr_surface")]]
@@ -118,49 +118,49 @@ vec3 open_normal(vec3 geometry_normal, [[given(normal), engine]] vec3 normal, [[
     return normal_texel(geometry_normal, normal, tangent, bitangent);
 }
 
-// Autodesk's standard surface, as older documents have it. It is read as OpenPBR.
-[[end("standard_surface"), name("Standard surface"), group("surface"), icon("Circle"), also("arnold", "output"), only_in("mtlx")]]
+// The Autodesk Standard Surface model. It is read as OpenPBR.
+[[end("standard_surface"), name("Autodesk Standard Surface"), group("surface"), icon("Circle"), also("arnold", "output"), only_in("mtlx")]]
 void standard_surface(
     [[group("Base"), name("Amount"), value(1), range(0, 1)]] float base,
-    [[group("Base"), name("Colour"), value(0.8), colour]] vec3 base_color,
-    [[group("Base"), name("Dustiness"), value(0), range(0, 1), seldom]] float diffuse_roughness,
-    [[group("Base"), name("Metal"), value(0), range(0, 1)]] float metalness,
-    [[group("Shine"), name("Strength"), value(1), range(0, 1), seldom]] float specular,
-    [[group("Shine"), name("Colour"), value(1), colour, seldom]] vec3 specular_color,
-    [[group("Shine"), name("Roughness"), value(0.2), range(0, 1)]] float specular_roughness,
-    [[group("Shine"), name("Index of refraction"), value(1.5), usual(1, 2.5), seldom]] float specular_IOR,
-    [[group("Shine"), name("Drawn long"), value(0), range(0, 1), seldom]] float specular_anisotropy,
-    // How far the way it is drawn is turned; one is once round.
-    [[group("Shine"), name("Turned"), value(0), range(0, 1), seldom]] float specular_rotation,
-    [[group("Seen through"), name("Amount"), value(0), range(0, 1)]] float transmission,
-    [[group("Seen through"), name("Colour"), value(1), colour, seldom]] vec3 transmission_color,
-    [[group("Seen through"), name("Depth"), value(0), usual(0, 1, curved), unit("m"), seldom]] float transmission_depth,
-    [[group("Seen through"), name("Scattered"), value(0), colour, seldom]] vec3 transmission_scatter,
-    [[group("Seen through"), name("Scattered onward"), value(0), range(-1, 1), seldom]] float transmission_scatter_anisotropy,
-    [[group("Seen through"), name("Parts colours"), value(0), usual(0, 91), seldom]] float transmission_dispersion,
-    [[group("Under the surface"), name("Amount"), value(0), range(0, 1)]] float subsurface,
-    [[group("Under the surface"), name("Colour"), value(1), colour, seldom]] vec3 subsurface_color,
-    [[group("Under the surface"), name("Reach of each colour"), value(1), colour, seldom]] vec3 subsurface_radius,
-    [[group("Under the surface"), name("Reach"), value(0.001), usual(0, 0.05, curved), unit("m"), seldom]] float subsurface_scale,
-    [[group("Under the surface"), name("Scattered onward"), value(0), range(-1, 1), seldom]] float subsurface_anisotropy,
+    [[group("Base"), name("Color"), value(0.8), colour]] vec3 base_color,
+    [[group("Base"), name("Diffuse roughness"), value(0), range(0, 1), seldom]] float diffuse_roughness,
+    [[group("Base"), name("Metalness"), value(0), range(0, 1)]] float metalness,
+    [[group("Specular"), name("Strength"), value(1), range(0, 1), seldom]] float specular,
+    [[group("Specular"), name("Color"), value(1), colour, seldom]] vec3 specular_color,
+    [[group("Specular"), name("Roughness"), value(0.2), range(0, 1)]] float specular_roughness,
+    [[group("Specular"), name("IOR"), value(1.5), usual(1, 2.5), seldom]] float specular_IOR,
+    [[group("Specular"), name("Anisotropy"), value(0), range(0, 1), seldom]] float specular_anisotropy,
+    // The rotation of the anisotropy. 1 is a full turn.
+    [[group("Specular"), name("Anisotropy rotation"), value(0), range(0, 1), seldom]] float specular_rotation,
+    [[group("Transmission"), name("Amount"), value(0), range(0, 1)]] float transmission,
+    [[group("Transmission"), name("Color"), value(1), colour, seldom]] vec3 transmission_color,
+    [[group("Transmission"), name("Depth"), value(0), usual(0, 1, curved), unit("m"), seldom]] float transmission_depth,
+    [[group("Transmission"), name("Scatter"), value(0), colour, seldom]] vec3 transmission_scatter,
+    [[group("Transmission"), name("Scatter anisotropy"), value(0), range(-1, 1), seldom]] float transmission_scatter_anisotropy,
+    [[group("Transmission"), name("Dispersion"), value(0), usual(0, 91), seldom]] float transmission_dispersion,
+    [[group("Subsurface"), name("Amount"), value(0), range(0, 1)]] float subsurface,
+    [[group("Subsurface"), name("Color"), value(1), colour, seldom]] vec3 subsurface_color,
+    [[group("Subsurface"), name("Radius scale"), value(1), colour, seldom]] vec3 subsurface_radius,
+    [[group("Subsurface"), name("Radius"), value(0.001), usual(0, 0.05, curved), unit("m"), seldom]] float subsurface_scale,
+    [[group("Subsurface"), name("Scatter anisotropy"), value(0), range(-1, 1), seldom]] float subsurface_anisotropy,
     [[group("Fuzz"), name("Amount"), value(0), range(0, 1)]] float sheen,
-    [[group("Fuzz"), name("Colour"), value(1), colour, seldom]] vec3 sheen_color,
+    [[group("Fuzz"), name("Color"), value(1), colour, seldom]] vec3 sheen_color,
     [[group("Fuzz"), name("Roughness"), value(0.3), range(0, 1), seldom]] float sheen_roughness,
     [[group("Coat"), name("Amount"), value(0), range(0, 1)]] float coat,
-    [[group("Coat"), name("Colour"), value(1), colour, seldom]] vec3 coat_color,
+    [[group("Coat"), name("Color"), value(1), colour, seldom]] vec3 coat_color,
     [[group("Coat"), name("Roughness"), value(0.1), range(0, 1), seldom]] float coat_roughness,
-    [[group("Coat"), name("Drawn long"), value(0), range(0, 1), seldom]] float coat_anisotropy,
-    [[group("Coat"), name("Index of refraction"), value(1.5), usual(1, 2.5), seldom]] float coat_IOR,
-    [[group("Coat"), name("Roughens what is under it"), value(0), range(0, 1), seldom]] float coat_affect_roughness,
+    [[group("Coat"), name("Anisotropy"), value(0), range(0, 1), seldom]] float coat_anisotropy,
+    [[group("Coat"), name("IOR"), value(1.5), usual(1, 2.5), seldom]] float coat_IOR,
+    [[group("Coat"), name("Affects underlying roughness"), value(0), range(0, 1), seldom]] float coat_affect_roughness,
     [[group("Thin film"), name("Thickness"), value(0), usual(0, 1200), unit("nm")]] float thin_film_thickness,
-    [[group("Thin film"), name("Index of refraction"), value(1.5), usual(1, 2.5), seldom]] float thin_film_IOR,
-    [[group("Glow"), name("Brightness"), value(0), usual(0, 20000, curved), unit("cd/m²")]] float emission,
-    [[group("Glow"), name("Colour"), value(1), colour]] vec3 emission_color,
-    [[group("Form"), name("Opacity"), value(1), colour]] vec3 opacity,
-    [[group("Form"), name("Thin sheet"), value(0), seldom]] bool thin_walled,
-    [[group("Form"), name("Normal"), given(normal)]] vec3 normal,
+    [[group("Thin film"), name("IOR"), value(1.5), usual(1, 2.5), seldom]] float thin_film_IOR,
+    [[group("Emission"), name("Brightness"), value(0), usual(0, 20000, curved), unit("cd/m²")]] float emission,
+    [[group("Emission"), name("Color"), value(1), colour]] vec3 emission_color,
+    [[group("Geometry"), name("Opacity"), value(1), colour]] vec3 opacity,
+    [[group("Geometry"), name("Thin walled"), value(0), seldom]] bool thin_walled,
+    [[group("Geometry"), name("Normal"), given(normal)]] vec3 normal,
     [[group("Coat"), name("Normal"), given(normal), seldom]] vec3 coat_normal,
-    [[group("Shine"), name("Way it is drawn"), given(tangent), seldom]] vec3 tangent) {
+    [[group("Specular"), name("Anisotropy direction"), given(tangent), seldom]] vec3 tangent) {
 }
 
 [[writes("ALBEDO", "standard_surface")]]
@@ -194,34 +194,34 @@ vec3 standard_normal([[input("normal")]] vec3 way, [[given(normal), engine]] vec
     return normal_texel(way, normal, tangent, bitangent);
 }
 
-// The surface of a glTF model.
+// The physically based surface of glTF 2.0.
 [[end("gltf_pbr"), name("glTF surface"), group("surface"), icon("Circle"), also("gltf", "output"), only_in("mtlx")]]
 void gltf_pbr(
-    [[group("Base"), name("Colour"), value(1), colour]] vec3 base_color,
-    [[group("Base"), name("Metal"), value(1), range(0, 1)]] float metallic,
-    [[group("Shine"), name("Roughness"), value(1), range(0, 1)]] float roughness,
-    [[group("Form"), name("Normal"), given(normal)]] vec3 normal,
-    // How much of the light from everywhere reaches it: less in its folds.
-    [[group("Form"), name("Occlusion"), value(1), range(0, 1)]] float occlusion,
-    [[group("Seen through"), name("Amount"), value(0), range(0, 1)]] float transmission,
-    [[group("Shine"), name("Strength"), value(1), range(0, 1), seldom]] float specular,
-    [[group("Shine"), name("Colour"), value(1), colour, seldom]] vec3 specular_color,
-    [[group("Shine"), name("Index of refraction"), value(1.5), usual(1, 2.5), seldom]] float ior,
-    [[group("Form"), name("Opacity"), value(1), range(0, 1)]] float alpha,
+    [[group("Base"), name("Color"), value(1), colour]] vec3 base_color,
+    [[group("Base"), name("Metalness"), value(1), range(0, 1)]] float metallic,
+    [[group("Specular"), name("Roughness"), value(1), range(0, 1)]] float roughness,
+    [[group("Geometry"), name("Normal"), given(normal)]] vec3 normal,
+    // Ambient occlusion: the share of indirect light that reaches the surface.
+    [[group("Geometry"), name("Ambient occlusion"), value(1), range(0, 1)]] float occlusion,
+    [[group("Transmission"), name("Amount"), value(0), range(0, 1)]] float transmission,
+    [[group("Specular"), name("Strength"), value(1), range(0, 1), seldom]] float specular,
+    [[group("Specular"), name("Color"), value(1), colour, seldom]] vec3 specular_color,
+    [[group("Specular"), name("IOR"), value(1.5), usual(1, 2.5), seldom]] float ior,
+    [[group("Geometry"), name("Opacity"), value(1), range(0, 1)]] float alpha,
     [[group("Thin film"), name("Amount"), value(0), range(0, 1)]] float iridescence,
-    [[group("Thin film"), name("Index of refraction"), value(1.3), usual(1, 2.5), seldom]] float iridescence_ior,
+    [[group("Thin film"), name("IOR"), value(1.3), usual(1, 2.5), seldom]] float iridescence_ior,
     [[group("Thin film"), name("Thickness"), value(100), usual(0, 1200), unit("nm"), seldom]] float iridescence_thickness,
-    [[group("Fuzz"), name("Colour"), value(0), colour]] vec3 sheen_color,
+    [[group("Fuzz"), name("Color"), value(0), colour]] vec3 sheen_color,
     [[group("Fuzz"), name("Roughness"), value(0), range(0, 1), seldom]] float sheen_roughness,
     [[group("Coat"), name("Amount"), value(0), range(0, 1)]] float clearcoat,
     [[group("Coat"), name("Roughness"), value(0), range(0, 1), seldom]] float clearcoat_roughness,
     [[group("Coat"), name("Normal"), given(normal), seldom]] vec3 clearcoat_normal,
-    [[group("Glow"), name("Colour"), value(0), colour]] vec3 emissive,
-    [[group("Glow"), name("Brightness"), value(1), usual(0, 20000, curved), unit("cd/m²")]] float emissive_strength,
-    [[group("Seen through"), name("Depth"), value(0), usual(0, 1, curved), unit("m"), seldom]] float attenuation_distance,
-    [[group("Seen through"), name("Colour"), value(1), colour, seldom]] vec3 attenuation_color,
-    [[group("Shine"), name("Drawn long"), value(0), range(0, 1), seldom]] float anisotropy_strength,
-    [[group("Shine"), name("Turned"), value(0), usual(0, 6.2831853), seldom]] float anisotropy_rotation) {
+    [[group("Emission"), name("Color"), value(0), colour]] vec3 emissive,
+    [[group("Emission"), name("Brightness"), value(1), usual(0, 20000, curved), unit("cd/m²")]] float emissive_strength,
+    [[group("Transmission"), name("Depth"), value(0), usual(0, 1, curved), unit("m"), seldom]] float attenuation_distance,
+    [[group("Transmission"), name("Color"), value(1), colour, seldom]] vec3 attenuation_color,
+    [[group("Specular"), name("Anisotropy"), value(0), range(0, 1), seldom]] float anisotropy_strength,
+    [[group("Specular"), name("Anisotropy rotation"), value(0), usual(0, 6.2831853), seldom]] float anisotropy_rotation) {
 }
 
 [[writes("ALBEDO", "gltf_pbr")]]
@@ -259,19 +259,19 @@ vec3 gltf_normal([[input("normal")]] vec3 way, [[given(normal), engine]] vec3 no
     return normal_texel(way, normal, tangent, bitangent);
 }
 
-// Pixar's preview surface, which USD files have.
-[[end("UsdPreviewSurface"), name("USD preview surface"), group("surface"), icon("Circle"), also("usd", "output"), only_in("mtlx")]]
+// The standard preview surface of USD files.
+[[end("UsdPreviewSurface"), name("USD Preview Surface"), group("surface"), icon("Circle"), also("usd", "output"), only_in("mtlx")]]
 void usd_preview_surface(
-    [[group("Base"), name("Colour"), value(0.18), colour]] vec3 diffuseColor,
-    [[group("Glow"), name("Colour"), value(0), colour]] vec3 emissiveColor,
-    [[group("Base"), name("Metal"), value(0), range(0, 1)]] float metallic,
-    [[group("Shine"), name("Roughness"), value(0.5), range(0, 1)]] float roughness,
+    [[group("Base"), name("Color"), value(0.18), colour]] vec3 diffuseColor,
+    [[group("Emission"), name("Color"), value(0), colour]] vec3 emissiveColor,
+    [[group("Base"), name("Metalness"), value(0), range(0, 1)]] float metallic,
+    [[group("Specular"), name("Roughness"), value(0.5), range(0, 1)]] float roughness,
     [[group("Coat"), name("Amount"), value(0), range(0, 1)]] float clearcoat,
     [[group("Coat"), name("Roughness"), value(0.01), range(0, 1), seldom]] float clearcoatRoughness,
-    [[group("Form"), name("Opacity"), value(1), range(0, 1)]] float opacity,
-    [[group("Shine"), name("Index of refraction"), value(1.5), usual(1, 2.5), seldom]] float ior,
-    [[group("Form"), name("Normal"), given(normal)]] vec3 normal,
-    [[group("Form"), name("Occlusion"), value(1), range(0, 1)]] float occlusion) {
+    [[group("Geometry"), name("Opacity"), value(1), range(0, 1)]] float opacity,
+    [[group("Specular"), name("IOR"), value(1.5), usual(1, 2.5), seldom]] float ior,
+    [[group("Geometry"), name("Normal"), given(normal)]] vec3 normal,
+    [[group("Geometry"), name("Ambient occlusion"), value(1), range(0, 1)]] float occlusion) {
 }
 
 [[writes("ALBEDO", "UsdPreviewSurface")]]

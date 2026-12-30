@@ -11,7 +11,7 @@ namespace Fluxion.Plugins.Graphs;
 
 /// <summary>Scripts made of nodes, on entities beside those of C#. <see cref="GraphsService"/> gives what they run on.</summary>
 [Plugin("Graphs", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Scripts made of nodes on the things of a scene, run by a small machine of their own: read from the game's files, their waits counted with their world's time.")]
+        Description = "Runs the visual scripts of the game.")]
 [FormerName("Scripting")]
 public sealed class GraphsPlugin : GamePlugin;
 

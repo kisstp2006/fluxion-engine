@@ -16,7 +16,7 @@ namespace Fluxion.Animation;
 /// <c>plugins.enabled</c>; a world's <see cref="AnimationPlayers"/> plays them, its <see cref="SkeletonPoses"/> holds
 /// each skeleton's bones.</summary>
 [Plugin("Animation", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Animation libraries of clips, blend spaces and masks, played, faded and layered on the job threads; skeletons, humanoid retargeting, VRM avatars and tweens.")]
+        Description = "Animation clips, blend spaces, masks and layers, humanoid retargeting, VRM avatars and tweens.")]
 public sealed class AnimationPlugin : GamePlugin;
 
 /// <summary>Reads <c>.anim</c> files: what a player's library handle loads.</summary>
