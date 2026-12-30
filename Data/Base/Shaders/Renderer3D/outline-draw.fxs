@@ -29,6 +29,11 @@ uint walked_tiles() {
     return tiles_reaching;
 }
 
+// It takes the light from everywhere as it is lit.
+bool leaves_around() {
+    return false;
+}
+
 // An outline lays no decals.
 vec4 mesh_decal_layer(vec2 at, float layer) {
     return vec4(0.0, 0.0, 0.0, 1.0);

@@ -90,6 +90,7 @@ internal sealed class ToonRenderer3D : IDisposable
     private GameWorld? _world;
     private GpuBuffer _vertices;
     private uint _layers;
+    private CameraView3D _camera;
     private readonly record struct AskedShadow(int Slot, Vector3 Middle, float Radius, Vector3 Toward, float From);
 
     private readonly NearestFew<EntityId> _charactersNear = new(static places => $"the 3D renderer shades at most {places} toon characters as characters: the nearest are kept");
@@ -410,19 +411,19 @@ internal sealed class ToonRenderer3D : IDisposable
         return world.LengthSquared() > 0 ? Vector3.Normalize(world) : Vector3.UnitY;
     }
 
-    /// <summary>Starts the frame's draws for a camera seeing through <paramref name="viewProjection"/> the layers
-    /// <paramref name="layers"/>, from the pool's vertices <paramref name="vertices"/>.</summary>
-    public void Begin(in Matrix4x4 viewProjection, uint layers, GpuBuffer vertices)
+    /// <summary>Starts the frame's draws for <paramref name="camera"/>, of the layers <paramref name="layers"/>, from the pool's vertices
+    /// <paramref name="vertices"/>.</summary>
+    public void Begin(in CameraView3D camera, uint layers, GpuBuffer vertices)
     {
-        (_count, OutlineCount, InViewCount, _layers, _vertices) = (0, 0, 0, layers, vertices);
-        CameraView3D.Planes(viewProjection, _frustum);
+        (_count, OutlineCount, InViewCount, _layers, _vertices, _camera) = (0, 0, 0, layers, vertices, camera);
+        CameraView3D.Planes(camera.ViewProjection, _frustum);
     }
 
     /// <summary>An instance's toon surfaces, those with outlines where it is in view and those of a character that casts
     /// its own shadow.</summary>
     public void Offer(GeometryPool.ToonDraw3D[] surfaces, in GpuInstance gpu)
     {
-        if ((gpu.Layers & _layers) == 0) return;
+        if ((gpu.Layers & _layers) == 0 || !gpu.SeenSoFar(_camera)) return;
         var character = (gpu.Flags & GpuScene.CharacterMask) >> GpuScene.CharacterShift;
         var shadowed = character is > 0 and <= MostCharacters && _tileOf[character - 1] >= 0;
         var seen = InView(gpu.Sphere);

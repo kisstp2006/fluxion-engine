@@ -16,6 +16,9 @@ namespace Fluxion.Renderer3D;
 // The passes that cull, draw and light the world, each as it is recorded.
 public sealed partial class SceneRenderer3D
 {
+    /// <summary>How many pixels a mesh's level may be off by.</summary>
+    private float LodErrorPixels(Scene3D scene) => MathF.Max(scene.LodErrorPixels / DetailScale, Scene3D.LeastLodErrorPixels);
+
     private void WriteView(Scene3D scene)
     {
         var plain = _camera.PlainViewProjection;
@@ -23,7 +26,7 @@ public sealed partial class SceneRenderer3D
         {
             _cullingPrevious = _hasPrevious ? _cullingPlain : plain;
             (_cullingPlain, _cullingEye, _cullingForward, _cullingOrthographic) = (plain, _camera.Eye, _camera.Forward, _camera.Orthographic);
-            _cullingDetail = _camera.Projection.M22 * _outHeight / 2 / MathF.Max(scene.LodErrorPixels, Scene3D.LeastLodErrorPixels);
+            _cullingDetail = _camera.Projection.M22 * _outHeight / 2 / LodErrorPixels(scene);
         }
         else _cullingPrevious = _cullingPlain;
         var view = new ViewBlock
@@ -33,7 +36,7 @@ public sealed partial class SceneRenderer3D
             CullingViewProjection = _cullingPlain, CullingPreviousViewProjection = _cullingPrevious,
             Eye = new Vector4(_cullingEye, _cullingOrthographic ? 1 : 0), Forward = new Vector4(_cullingForward, _cullingDetail),
             Screen = new Vector4(_width, _height, 1f / _width, 1f / _height),
-            Pyramid = new Vector4(_pyramidWidth, _pyramidHeight, _pyramidLevels, _pyramidHolds ? 1 : 0),
+            Pyramid = new Vector4(_pyramidWidth, _pyramidHeight, _pyramidLevels, !_pyramidHolds ? NoPyramid : OcclusionCulling ? PyramidCulls : PyramidHolds),
             InstanceCount = (uint)Scene.Count, ViewLayers = _viewLayers, DebugView = (uint)_debugView, FrameIndex = (uint)_frame,
             ItemCapacity = Math.Min((uint)_items.Room, MostItems), ClusterCapacity = (uint)_clusters.Room, CornerCapacity = CornerCapacity, IndexCapacity = (uint)_clusterIndices.Room,
         };
@@ -363,10 +366,12 @@ public sealed partial class SceneRenderer3D
     /// <summary>The frame's light, cleared to nothing drawn, over the prepass's depth.</summary>
     private PassDesc ShadeTarget()
     {
-        var pass = new PassDesc { ColorCount = 2 };
+        var pass = new PassDesc { ColorCount = (uint)ShadeFormats.Length };
         pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gLight), Load = LoadOp.Clear, ClearColor = new Color4(0, 0, 0, 0) };
         // Where nothing is drawn nothing is reflected: as rough as a surface goes.
         pass.Colors[1] = new ColorAttachment { Texture = _surfaces, Load = LoadOp.Clear, ClearColor = new Color4(1, 1, 1, 1) };
+        for (var at = 0; at < _gLeft.Length; at++)
+            pass.Colors[FirstLeft + at] = new ColorAttachment { Texture = _graph.TextureOf(_gLeft[at]), Load = LoadOp.Clear, ClearColor = new Color4(0, 0, 0, 0) };
         pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = LoadOp.Keep };
         return pass;
     }
@@ -497,8 +502,10 @@ public sealed partial class SceneRenderer3D
         {
             var plain = _lit.Plain.For(_frameHasExtras);
             var onlyPlain = (_lit.Features & ~MaterialFeatures.Custom) == MaterialFeatures.None;
-            DrawSurfaces(list, plain, onlyPlain ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
-            if (!onlyPlain)
+            // The rest's shader has the code of all the kinds.
+            var asOne = !ShadersByKind && !_lit.Extended.IsNone;
+            DrawSurfaces(list, asOne ? _lit.Extended.For(_frameHasExtras) : plain, onlyPlain || asOne ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
+            if (!onlyPlain && !asOne)
             {
                 // A kind new to the materials is drawn plain until its shading is made.
                 if (AsksFor(GpuConstants.ShadesOpenBase))
@@ -507,6 +514,30 @@ public sealed partial class SceneRenderer3D
                     DrawSurfaces(list, _lit.Extended.IsNone ? plain : _lit.Extended.For(_frameHasExtras), GpuConstants.ShadesExtended);
             }
         }
+        list.EndPass();
+    }
+
+    /// <summary>The light from everywhere added to the opaque surfaces', as much of it as their shading left for it: a shader of its own
+    /// for it reads the many probes on far more pixels at a time than the surfaces' own could (light-around.fxs).</summary>
+    private void LightAround(CommandList list)
+    {
+        var pass = new PassDesc { ColorCount = 1 };
+        pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gLight), Load = LoadOp.Keep };
+        list.BeginPass(pass);
+        list.SetViewport(new Viewport(0, 0, _width, _height));
+        list.SetPipeline(_frameHasExtras ? _aroundLightWithExtras : _aroundLight);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(SlotLights, _lights.Texture, _point);
+        list.SetTexture(SlotTiles, _graph.TextureOf(_gTiles), _point);
+        BindGi(list);
+        list.SetTexture(SlotExposure, _exposureState, _point);
+        _sky.Bind(list);
+        list.SetTexture(SlotNormals, _graph.TextureOf(_gPrepass), _point);
+        list.SetTexture(SlotSurfaces, _surfaces, _point);
+        for (var at = 0; at < _gLeft.Length; at++) list.SetTexture(LeftSlots[at], _graph.TextureOf(_gLeft[at]), _point);
+        list.SetTexture(SlotDepth, _graph.TextureOf(_gDepth), _point);
+        list.Draw(WholePicture);
         list.EndPass();
     }
 
@@ -803,14 +834,15 @@ public sealed partial class SceneRenderer3D
         BindTransparent(list, pipeline);
         if (mode != TransparentDraws3D.Mode.Sorted)
         {
-            _after.Record(list, mode);
+            if (mode == TransparentDraws3D.Mode.Accumulate) _after.Record(list, mode, null, _drawAfterWith);
+            else _after.Record(list, mode);
             list.EndPass();
             return;
         }
         // The sprites cut by their alpha first, as the solid surfaces; then the flat things among the sorted surfaces,
         // the farthest first.
         if (_billboards.DrawSolid(list, _characterDecals.Untouched1x1, _linear)) BindTransparent(list, pipeline);
-        if (!pipeline.IsNone) _after.Record(list, mode, _drawFlatFartherThan, _rebindTransparent);
+        if (!pipeline.IsNone) _after.Record(list, mode, _drawFlatFartherThan, _drawAfterWith);
         DrawFlatFartherThan(list, float.NegativeInfinity);
         list.EndPass();
     }

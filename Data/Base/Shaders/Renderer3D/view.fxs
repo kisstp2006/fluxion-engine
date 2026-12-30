@@ -23,7 +23,8 @@ uniform View : 0 {
     vec4 forward;
     // The picture: its width and height in pixels, and one over each.
     vec4 screen;
-    // The pyramid: its first level's width and height, its levels, and 1 while it holds a frame to test against.
+    // The pyramid: its first level's width and height, its levels, and 1 while it holds a frame, 2 where things are also left out that
+    // are hidden in it.
     vec4 pyramid;
     uint instance_count;
     uint view_layers;

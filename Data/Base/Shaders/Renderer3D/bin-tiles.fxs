@@ -216,7 +216,7 @@ compute(8, 8) {
     }
     group_barrier();
     [[dont_unroll]] for (uint light = local_index; light < binned_count; light = light + threads) {
-        if (reaches_tile(light_spheres[light])) {
+        if ((light_flags & lighting_every_light) != 0u || reaches_tile(light_spheres[light])) {
             atomic_or(reaching_words[light / lights_a_word], 1u << (light % lights_a_word));
             atomic_add(tile_lights, 1u);
         }
@@ -280,7 +280,7 @@ compute(8, 8) {
         uint word = light / lights_a_word;
         uint bit = 1u << (light % lights_a_word);
         if ((reaching_words[word] & bit) != 0u) {
-            bool lit = false;
+            bool lit = (light_flags & lighting_every_light) != 0u;
             [[dont_unroll]] for (uint at = 0u; at < blocks && !lit; at = at + 1u) {
                 vec4 sphere = block_spheres[at];
                 if (sphere.w >= 0.0) {

@@ -116,6 +116,25 @@ public sealed partial class SceneRenderer3D
     public int SubsurfaceSamples { get => Preset.SubsurfaceSamples; set => Use(Preset with { SubsurfaceSamples = value }); }
     public int SkySteps { get => Preset.SkySteps; set => Use(Preset with { SkySteps = value }); }
 
+    /// <summary>How fine the levels of detail are that meshes are drawn at, over the world's own <see cref="Scene3D.LodErrorPixels"/>: at 2 a level
+    /// may be off by half as many pixels, and at 0.5 by twice as many, which draws fewer triangles.</summary>
+    public float DetailScale { get => Preset.DetailScale; set => Use(Preset with { DetailScale = value }); }
+
+    /// <summary>How many times as far as their <see cref="MeshInstance3D.VisibleFrom"/> and <see cref="MeshInstance3D.VisibleTo"/> say things are seen.</summary>
+    public float DrawDistance { get => Preset.DrawDistance; set => Use(Preset with { DrawDistance = value }); }
+
+    /// <summary>Whether what stands wholly behind something else is found on the GPU and not drawn: on, as it starts, and the picture is the
+    /// same without, which shows what it saves.</summary>
+    public bool OcclusionCulling { get; set; } = true;
+
+    /// <summary>Whether each tile of the screen has the lamps that reach it found first, so that a pixel goes through those alone: on, as it
+    /// starts, and the picture is the same without.</summary>
+    public bool LightTiles { get; set; } = true;
+
+    /// <summary>Whether plain surfaces, and those OpenPBR draws with no more than its base, are lit by shaders without the code only the rest
+    /// need: on, as it starts, and the picture is the same without.</summary>
+    public bool ShadersByKind { get; set; } = true;
+
     /// <summary>How many drawn pixels a cell of the fog's grid spans across and down, a power of two from 4 to 32.</summary>
     public uint FogCellPixels { get => Preset.FogCellPixels; set => Use(Preset with { FogCellPixels = value }); }
 

@@ -68,6 +68,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.Rg16Float, StateFormat = Format.Rgba32Float;
     // The texture and uniform slots the lit passes read, as lighting.fxs, lights.fxs and brdf.fxs name them.
     private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotCustomLayers = 5, SlotTables = 6;
+    // Those of the light from everywhere, as light-around.fxs names them.
+    private const string AroundName = "light-around";
+    private const uint SlotNormals = 5, SlotSurfaces = 12, SlotDepth = 13;
+    private static readonly uint[] LeftSlots = [7, 10, 11];
+    private static readonly string[] LeftNames = ["left to scatter", "left to mirror", "left to the coat"];
+    private const int FirstLeft = 2;
+    /// <summary>The corners of the one triangle that covers a picture.</summary>
+    private const uint WholePicture = 3;
     private const uint SlotMeshDecals = 7, SlotExposure = 9, SlotColourPyramid = 14, SlotSheets = 15;
     /// <summary>The colour pyramid's most levels, the first at half the picture's size: the last blurs the frame over
     /// 2^7 pixels, as far as a rough surface that lets light through blurs what is behind it (transparent-draw.fxs).</summary>
@@ -77,6 +85,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const int SurfaceBytes = 4, LightBytes = 8;
     /// <summary>What weighted blending keeps of what is behind: one channel.</summary>
     private const Format RevealFormat = Format.R16Float;
+    /// <summary>What the shading leaves for the light from everywhere: how much of what scatters and of what mirrors counts,
+    /// with the way the surface faces, and the coat's share.</summary>
+    private const Format LeftFormat = Format.Rgba16Float;
+    /// <summary>What the opaque surfaces' shading writes: the light, the surface for the next frame's screen reflections, and what
+    /// is left for the light from everywhere (light-around.fxs).</summary>
+    internal static readonly Format[] ShadeFormats = [LightFormat, ScreenGi3D.SurfaceFormat, LeftFormat, LeftFormat, LeftFormat];
     /// <summary>The seconds after which the shaders' clock begins again: an hour, kept to the millisecond by a float.</summary>
     private const double ClockSeconds = 3600;
     /// <summary>The subsurface pass's tiles' side in pixels, and the words of an indirect draw's arguments.</summary>
@@ -102,7 +116,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The lighting block's flag past the kinds of light: local exposure is on; a headset's lens hides tiles of
     /// the eye drawn (LensMask3D).</summary>
     private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512, LensFlag = 1024,
-        CoarseShadowsFlag = 2048, HiddenTooFlag = 4096;
+        CoarseShadowsFlag = 2048, HiddenTooFlag = 4096, EveryLightFlag = 8192;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -123,6 +137,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Light times its opacity over what is behind, and the opacity added to the alpha, which past one is how
     /// reactive the pixel is; light and weights added up; what is behind multiplied by what each lets through.</summary>
     private static readonly BlendState Over = new(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha, BlendOp.Add, BlendFactor.One, BlendFactor.One, BlendOp.Add);
+    /// <summary>Light added to the frame's, whose alpha is kept: it marks toon and subsurface pixels and the temporal pass's reactive ones.</summary>
+    private static readonly BlendState Added = new(true, BlendFactor.One, BlendFactor.One, BlendOp.Add, BlendFactor.Zero, BlendFactor.One, BlendOp.Add);
     private static readonly BlendState Summed = new(true, BlendFactor.One, BlendFactor.One, BlendOp.Add, BlendFactor.One, BlendFactor.One, BlendOp.Add);
     private static readonly BlendState Revealing = new(true, BlendFactor.Zero, BlendFactor.OneMinusSrcColor, BlendOp.Add, BlendFactor.Zero, BlendFactor.OneMinusSrcAlpha, BlendOp.Add);
 
@@ -166,12 +182,12 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private LitPipelines3D? _overdrawOf, _viewedOf;
 
     private bool _frameHasExtras;
-    private readonly Pipeline _subsurfaceReset, _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
+    private readonly Pipeline _subsurfaceReset, _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite, _aroundLight, _aroundLightWithExtras;
     private readonly TransparentDraws3D _after;
     private readonly ParticleRenderer3D _particles;
     private readonly BillboardRenderer3D _billboards;
     private readonly Func<CommandList, float, bool> _drawFlatFartherThan;
-    private readonly Action<CommandList> _rebindTransparent;
+    private readonly Action<CommandList, MaterialFeatures> _drawAfterWith;
     private int _particlesPass;
 
     /// <summary>The emitters' particles on the GPU: for the tests.</summary>
@@ -295,7 +311,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gDecalBounds, _gDecalGroups;
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2], _gHistoryToon = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
-    private int _scatterPass, _skinPass, _movePass, _boundPass, _shadePass, _overdrawPass;
+    /// <summary>What the shading leaves for the light from everywhere (<see cref="LightAround"/>), as <see cref="ShadeFormats"/> has them.</summary>
+    private GraphResource[] _gLeft = [];
+    private int _scatterPass, _skinPass, _movePass, _boundPass, _shadePass, _overdrawPass, _aroundPass;
     private int _skyDrawPass;
     private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _customPass, _subsurfaceBackPass;
     private int _boundDecalsPass, _binDecalTilesPass;
@@ -335,6 +353,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// too many: the levels are chosen for the picture an upscale shows, as the streamed levels and the pictures' mip bias
     /// are, not for the smaller world drawn into it.</summary>
     private float _cullingDetail;
+    /// <summary>What the view says of the depth pyramid: that it holds no frame, that it holds one, and that what is hidden in it is left out.</summary>
+    private const float NoPyramid = 0, PyramidHolds = 1, PyramidCulls = 2;
     private bool _cullingOrthographic, _hasPrevious;
     private uint _viewLayers = uint.MaxValue;
     private long _frame;
@@ -387,7 +407,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _point = _device.CreateSampler(Samplers3D.Nearest);
         _linear = _device.CreateSampler(Samplers3D.Linear);
         _trilinear = _device.CreateSampler(Samplers3D.Trilinear);
-        _after = new TransparentDraws3D(_device);
+        _after = new TransparentDraws3D(_device, Materials);
         WorkInTurns.MayPause();
         _toon = new ToonRenderer3D(_device, _shaders);
         if (owner is null) Scene.CharacterOf = _toon.CharacterOf;
@@ -413,7 +433,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _billboards = new BillboardRenderer3D(_device, resources, MakeBillboardDraw);
         WorkInTurns.MayPause();
         _drawFlatFartherThan = DrawFlatFartherThan;
-        _rebindTransparent = list => BindTransparent(list, _lit.Transparent);
+        _drawAfterWith = (list, kind) => BindTransparent(list, AfterPipeline(kind));
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
         _views = owner is null ? new RenderViews3D(this, resources) : null;
         _mirrorViews = owner is null ? new MirrorViews3D(this, resources) : null;
@@ -491,6 +511,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
+        _aroundLight = Raster(AroundName, LightFormat, Everything, Added, [], NoExtensions, depthTarget: false);
+        _aroundLightWithExtras = Raster(AroundName, LightFormat, Everything, Added, [], (uint)MaterialFeatures.FrameExtras, depthTarget: false);
         _post = new PostRenderer3D(_device, _shaders, resources, _point, _linear, _nothing)
         {
             BindFrame = list => { BindView(list); BindLighting(list); },
@@ -644,7 +666,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             _cullMeshlets, _emit, _prepass, _prepassMasked, _overdraw, _viewed, _meshPrepass, _meshPrepassMasked,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _readTexels, _readVolume, _subsurfaceReset, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
-            _colourPyramidFirst, _giColourFirst, _composite, _overlayDepthCopy, _pictureLayer, _mirror,
+            _colourPyramidFirst, _giColourFirst, _composite, _aroundLight, _aroundLightWithExtras, _overlayDepthCopy, _pictureLayer, _mirror,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);

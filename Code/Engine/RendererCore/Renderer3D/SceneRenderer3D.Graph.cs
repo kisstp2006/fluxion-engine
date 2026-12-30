@@ -138,6 +138,7 @@ public sealed partial class SceneRenderer3D
         _graph.Resize(_gDepth, Attachment(DepthFormat));
         _graph.Resize(_gPrepass, Attachment(PrepassFormat));
         _graph.Resize(_gLight, LightDesc());
+        foreach (var left in _gLeft) _graph.Resize(left, Attachment(LeftFormat));
         _graph.Resize(_gTiles, TilesDesc());
         _graph.Replace(_gLocalCounts, _localCounts);
         _graph.Replace(_gLocalBlurred, _localBlurred);
@@ -357,6 +358,7 @@ public sealed partial class SceneRenderer3D
         _gDepth = graph.Transient(Attachment(DepthFormat), "depth");
         _gPrepass = graph.Transient(Attachment(PrepassFormat), "normals and motion");
         _gLight = graph.Transient(LightDesc(), "light");
+        _gLeft = [.. LeftNames.Select(name => graph.Transient(Attachment(LeftFormat), name))];
         _gFsrMotion = graph.Import(_fsrTextures[0], "motion for FSR", storage: true);
         _gFsrLight = graph.Import(_fsrTextures[1], "light FSR gathered", storage: true);
         _gToonAtlas = graph.Import(_toon.Atlas, "toon atlas");
@@ -488,8 +490,14 @@ public sealed partial class SceneRenderer3D
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
                 .Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
         }
-        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas).Reads(_gCustomLayers).Draws(_gSurfaces);
-        new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas).Reads(_gCustomLayers).Draws(_gSurfaces);
+        foreach (var pass in (ReadOnlySpan<int>)[_shadePass, _overdrawPass])
+        {
+            var shades = new RenderGraph.PassBuilder(graph, pass).Reads(_gToonAtlas).Reads(_gCustomLayers).Draws(_gSurfaces);
+            foreach (var left in _gLeft) shades.Draws(left);
+        }
+        var around = graph.AddPass("light from everywhere", LightAround).Reads(_gDepth).Reads(_gPrepass).Reads(_gSurfaces).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource);
+        foreach (var left in _gLeft) around.Reads(left);
+        _aroundPass = around.Draws(_gLight).Index;
         _outlinePass = graph.AddPass("toon outlines", list => Outlines(list, false))
             .Reads(_gPool).Reads(_gAfterIndices).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Reads(_gToonAtlas)
             .Draws(_gDepth).Draws(_gLight).Index;
@@ -525,7 +533,7 @@ public sealed partial class SceneRenderer3D
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
         if ((_gi?.AtlasResource ?? _eyeGi?.AtlasResource) is { } giAtlas)
-            foreach (var pass in (ReadOnlySpan<int>)[_shadePass, _overdrawPass, _outlinePass, _accumulatePass, _revealPass, _transparentPass])
+            foreach (var pass in (ReadOnlySpan<int>)[_shadePass, _overdrawPass, _aroundPass, _outlinePass, _accumulatePass, _revealPass, _transparentPass])
                 new RenderGraph.PassBuilder(graph, pass).Reads(giAtlas);
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _outlinePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));

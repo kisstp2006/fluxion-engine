@@ -20,6 +20,13 @@ bool in_frustum(vec4 sphere) {
     return inside;
 }
 
+// Whether the culling camera is as far from the middle of an instance as the instance is seen from. A picture without a middle to be
+// far from, an orthographic camera's, shows it always.
+bool seen_so_far(vec4 sphere, vec4 seen_within) {
+    float away = distance(eye.xyz, sphere.xyz);
+    return eye.w > 0.5 || away >= seen_within.x && (seen_within.y <= 0.0 || away < seen_within.y);
+}
+
 // How far the culling camera is from the nearest point of a sphere in the world: nought within it.
 float nearest_distance(vec4 sphere) {
     return max(distance(eye.xyz, sphere.xyz) - sphere.w, 0.0);
@@ -103,7 +110,7 @@ uint screen_test(vec4 sphere, mat4 seen_by, bool against_pyramid) {
         // A pixel is drawn where its middle is covered: a box between two middles on either axis covers none.
         if (floor(first.x + 0.5) == floor(last.x + 0.5) || floor(first.y + 0.5) == floor(last.y + 0.5)) {
             result = too_small;
-        } else if (against_pyramid && pyramid.w > 0.5 && nearest < 1.0) {
+        } else if (against_pyramid && pyramid.w > 1.5 && nearest < 1.0) {
             first = clamp(first, vec2(0.0), screen.xy) * 0.5;
             last = clamp(last, vec2(0.0), screen.xy) * 0.5;
             // The level where the box is at most one texel across, so four texels hold it.

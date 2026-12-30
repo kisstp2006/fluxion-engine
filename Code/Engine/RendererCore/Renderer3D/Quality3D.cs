@@ -35,8 +35,12 @@ public readonly record struct QualityPreset3D(
     public int SubsurfaceSamples { get; init; } = 12;
     /// <summary>In how many steps along a way the light the air scatters is gathered, for the sky.</summary>
     public int SkySteps { get; init; } = 30;
+    /// <summary>How fine a level of a mesh is drawn: at 2 one may be off by half as many pixels as at 1, at 0.5 by twice as many.</summary>
+    public float DetailScale { get; init; } = 1;
+    /// <summary>How many times as far as they say themselves things are seen that go out of sight far off.</summary>
+    public float DrawDistance { get; init; } = 1;
 
-    private const float LeastRenderScale = 0.25f;
+    private const float LeastRenderScale = 0.25f, LeastDetailScale = 1 / 64f, MostDetailScale = 64;
     /// <summary>The most a loop of the card's takes, so that no number makes it seem to hang.</summary>
     internal const int MostSteps = 512, MostSlices = 32;
     private const int LeastShadowAtlas = 512, MostShadowAtlas = 16384, MostAnisotropy = 16, UsualAnisotropy = 8;
@@ -69,6 +73,7 @@ public readonly record struct QualityPreset3D(
         ContactShadowSteps = Math.Clamp(ContactShadowSteps, 1, MostSteps), SoftShadowSamples = Math.Clamp(SoftShadowSamples, 8, MostSteps),
         ScreenLightSlices = Math.Clamp(ScreenLightSlices, 1, MostSlices), ScreenLightSteps = Math.Clamp(ScreenLightSteps, 1, MostSteps),
         ReflectionSteps = Math.Clamp(ReflectionSteps, 1, MostSteps), SubsurfaceSamples = Math.Clamp(SubsurfaceSamples, 4, MostSteps), SkySteps = Math.Clamp(SkySteps, 4, MostSteps),
+        DetailScale = Math.Clamp(DetailScale, LeastDetailScale, MostDetailScale), DrawDistance = MathF.Max(DrawDistance, 0),
     };
 
     private static int PowerOfTwo(int value, int least, int most) => (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, least, most));

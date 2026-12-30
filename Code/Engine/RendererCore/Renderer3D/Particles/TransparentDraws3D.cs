@@ -33,6 +33,7 @@ internal sealed class TransparentDraws3D : IDisposable
         public int Order;
         public Vector4 WorldX, WorldY, WorldZ;
         public uint Material, FirstIndex, IndexCount, VertexBase, Flags;
+        public MaterialFeatures Kind;
     }
 
     /// <summary>A draw's numbers as transparent-draw.fxs's uniform block lays them out.</summary>
@@ -61,8 +62,11 @@ internal sealed class TransparentDraws3D : IDisposable
     private int _capacity;
     private Vector4 _depthRow;
     private uint _layers;
+    private CameraView3D _camera;
 
-    public TransparentDraws3D(Device device) => _device = device;
+    private readonly MaterialTable _materials;
+
+    public TransparentDraws3D(Device device, MaterialTable materials) => (_device, _materials) = (device, materials);
 
     /// <summary>The sorted draws this frame, farthest first.</summary>
     public int SortedCount { get; private set; }
@@ -71,28 +75,28 @@ internal sealed class TransparentDraws3D : IDisposable
     /// <summary>Whether some draw this frame shows what is behind it bent, and needs the colour pyramid.</summary>
     public bool Refracts { get; private set; }
 
-    /// <summary>Starts the frame's list for a camera seeing through <paramref name="viewProjection"/>, its depth along the
-    /// view <paramref name="depthRow"/>, drawing the layers <paramref name="layers"/>.</summary>
-    public void Begin(in Matrix4x4 viewProjection, Vector4 depthRow, uint layers)
+    /// <summary>Starts the frame's list for <paramref name="camera"/>, drawing the layers <paramref name="layers"/>.</summary>
+    public void Begin(in CameraView3D camera, uint layers)
     {
-        (SortedCount, WeightedCount, Refracts, _depthRow, _layers) = (0, 0, false, depthRow, layers);
-        CameraView3D.Planes(viewProjection, _frustum);
+        (SortedCount, WeightedCount, Refracts, _depthRow, _layers, _camera) = (0, 0, false, LightList.ViewDepthRow(camera.View), layers, camera);
+        CameraView3D.Planes(camera.ViewProjection, _frustum);
     }
 
     /// <summary>An instance's surfaces drawn after the opaque ones, where the instance is in view.</summary>
     public void Offer(GeometryPool.AfterSurface[] surfaces, in Matrix4x4 world, in GpuInstance gpu)
     {
-        if ((gpu.Layers & _layers) == 0 || !InView(gpu.Sphere)) return;
+        if ((gpu.Layers & _layers) == 0 || !gpu.SeenSoFar(_camera) || !InView(gpu.Sphere)) return;
         var mirrored = (gpu.Flags & (uint)InstanceFlags.Mirrored) != 0 ? MirroredFlag : 0;
         var worn = gpu.Material != GpuConstants.NoMaterial;
         foreach (var surface in surfaces)
         {
             var middle = Vector3.Transform(surface.Middle, world);
+            var material = worn ? gpu.Material : surface.Material;
             var draw = new Draw
             {
                 Depth = Vector3.Dot(new Vector3(_depthRow.X, _depthRow.Y, _depthRow.Z), middle) + _depthRow.W,
                 WorldX = gpu.WorldX, WorldY = gpu.WorldY, WorldZ = gpu.WorldZ,
-                Material = worn ? gpu.Material : surface.Material,
+                Material = material, Kind = _materials.AfterKind((int)material),
                 FirstIndex = (uint)surface.FirstIndex, IndexCount = (uint)surface.IndexCount, VertexBase = gpu.VertexBase,
             };
             Refracts |= surface.Refracts;
@@ -134,11 +138,11 @@ internal sealed class TransparentDraws3D : IDisposable
     /// <summary>Records the draws of <paramref name="mode"/>, the pass and its pipeline already set.</summary>
     public void Record(CommandList list, Mode mode) => Record(list, mode, null, null);
 
-    /// <summary>The draws of <paramref name="mode"/>; before each sorted one, <paramref name="drawFartherThan"/> draws
-    /// what else is farther along the view, and where it drew anything <paramref name="rebind"/> binds the pass's own
-    /// again.</summary>
-    public void Record(CommandList list, Mode mode, Func<CommandList, float, bool>? drawFartherThan, Action<CommandList>? rebind)
+    /// <summary>The draws of <paramref name="mode"/>, each with what <paramref name="use"/> binds for its kind of material; before each sorted one,
+    /// <paramref name="drawFartherThan"/> draws what else is farther along the view, with bindings of its own.</summary>
+    public void Record(CommandList list, Mode mode, Func<CommandList, float, bool>? drawFartherThan, Action<CommandList, MaterialFeatures>? use)
     {
+        MaterialFeatures? used = null;
         var (first, count, draws) = mode switch
         {
             Mode.Sorted => (0, SortedCount, _sorted),
@@ -147,7 +151,12 @@ internal sealed class TransparentDraws3D : IDisposable
         };
         for (var at = 0; at < count; at++)
         {
-            if (drawFartherThan is not null && drawFartherThan(list, draws[at].Depth)) rebind?.Invoke(list);
+            if (drawFartherThan is not null && drawFartherThan(list, draws[at].Depth)) used = null;
+            if (use is not null && used != draws[at].Kind)
+            {
+                use(list, draws[at].Kind);
+                used = draws[at].Kind;
+            }
             list.SetUniformBuffer(UniformSlot, _buffer, (uint)((first + at) * SlotBytes), SlotBytes);
             list.DrawIndexed(draws[at].IndexCount, 1, draws[at].FirstIndex, (int)draws[at].VertexBase);
         }

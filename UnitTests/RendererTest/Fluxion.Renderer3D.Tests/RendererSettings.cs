@@ -63,6 +63,11 @@ static class RendererSettings
             "reflection_steps": 40,
             "subsurface_samples": 24,
             "sky_steps": 20,
+            "detail_scale": 0.5,
+            "draw_distance": 2,
+            "occlusion_culling": false,
+            "light_tiles": false,
+            "shaders_by_kind": false,
             "reflection_probe_size": 128,
             "most_reflection_probes": 40,
             "probe_faces_per_frame": 2
@@ -115,7 +120,7 @@ static class RendererSettings
     {
         using var stage = new Stage(graphics, files, path);
         var renderer = stage.Renderer;
-        check(renderer.Preset == QualityPreset3D.Default && renderer is { PresetName: null, Quality: null, FsrSharpness: 0.2f, PictureLayerSize: 256, LampShadowShare: 0.5f, CharacterDecalSize: 512, ReflectionProbeSize: 64, MostReflectionProbes: 160, ProbeFacesPerFrame: 1, TextureBudget: 0 },
+        check(renderer.Preset == QualityPreset3D.Default && renderer is { PresetName: null, Quality: null, FsrSharpness: 0.2f, PictureLayerSize: 256, LampShadowShare: 0.5f, CharacterDecalSize: 512, ReflectionProbeSize: 64, MostReflectionProbes: 160, ProbeFacesPerFrame: 1, OcclusionCulling: true, LightTiles: true, ShadersByKind: true, TextureBudget: 0 },
               $"{path}: a renderer starts as it always did ({renderer.Preset})");
         using (var nothing = ProjectFile.FromText("""{ "fluxion_project": 2 }"""))
         {
@@ -124,16 +129,23 @@ static class RendererSettings
         }
 
         using var project = ProjectFile.FromText(Everything);
+        var before = RenderingSettings3D.Of(renderer);
         project.Settings<RenderingSettings3D>().ApplyTo(renderer);
+        before.ApplyTo(renderer);
+        check(TextOf(RenderingSettings3D.Of(renderer)) == TextOf(before) && renderer.Preset == QualityPreset3D.Default, $"{path}: what a renderer was is given back to it, whatever a project said since");
+        project.Settings<RenderingSettings3D>().ApplyTo(renderer);
+        check(LeftOutOf(RenderingSettings3D.Of(renderer)) is [], $"{path}: and nothing is left out of it: {string.Join(", ", LeftOutOf(RenderingSettings3D.Of(renderer)))}");
         var expected = QualityPreset3D.Of(Quality3D.Medium) with
         {
             RenderScale = 0.5f, MostShadowedLights = 5, SmaaSearch = 20, Anisotropy = 4, ShadowAtlasSize = 1024, ShadowFilter = ShadowFilter3D.Hard, MostSunCascades = 2,
             ProbeSpread = 2, ScreenLight = false, ScreenReflections = false, FogCellPixels = 16, FocusSamples = 9, BlurSamples = 7, GlowLevels = 4, GlowStart = 2,
             ContactShadowSteps = 16, SoftShadowSamples = 32, ScreenLightSlices = 3, ScreenLightSteps = 6, ReflectionSteps = 40, SubsurfaceSamples = 24, SkySteps = 20,
+            DetailScale = 0.5f, DrawDistance = 2,
         };
         check(renderer.Preset == expected && renderer.PresetName == "handheld" && renderer.Quality is null, $"{path}: the project's preset is used and its other settings over it ({renderer.Preset})");
         check(renderer is { Antialiasing: Antialiasing3D.Fsr, FsrSharpness: 0.7f, PaperWhite: 150, Peak: 600, GeometryBudget: 100_000_000, GeometryPerFrame: 3_000_000,
-                            TextureBudget: 200_000_000, TexturePerFrame: 4_000_000, PictureLayerSize: 512, LampShadowShare: 0.8f, CharacterDecalSize: 1024, ReflectionProbeSize: 128, MostReflectionProbes: 40, ProbeFacesPerFrame: 2, ShadowAtlasSize: 1024 }, $"{path}: and what no preset holds");
+                            TextureBudget: 200_000_000, TexturePerFrame: 4_000_000, PictureLayerSize: 512, LampShadowShare: 0.8f, CharacterDecalSize: 1024, ReflectionProbeSize: 128, MostReflectionProbes: 40, ProbeFacesPerFrame: 2, ShadowAtlasSize: 1024,
+                            OcclusionCulling: false, LightTiles: false, ShadersByKind: false }, $"{path}: and what no preset holds");
         check(renderer.Presets["plainer"] == QualityPreset3D.Of(Quality3D.Medium) with { RenderScale = 0.5f, MostShadowedLights = 5, ContactShadows = false },
               $"{path}: a preset of the project's may begin with another of its own");
         renderer.Use("plainer");
@@ -147,6 +159,21 @@ static class RendererSettings
         var said = Log.WarningCount;
         unknown.Settings<RenderingSettings3D>().ApplyTo(renderer);
         check(Log.WarningCount == said + 1 && renderer is { GlowLevels: 2, ShadowAtlasSize: 2048 }, $"{path}: a preset there is none of is said, and the rest is set");
+    }
+
+    private static string TextOf(RenderingSettings3D settings)
+    {
+        using var project = ProjectFile.FromText("""{ "fluxion_project": 2 }""");
+        project.Set(settings);
+        return project.Text;
+    }
+
+    /// <summary>The fields that say nothing, but for those that are no setting of a renderer.</summary>
+    private static string[] LeftOutOf(RenderingSettings3D settings)
+    {
+        using var said = System.Text.Json.JsonDocument.Parse(TextOf(settings));
+        return [.. SettingsCatalog.Find(typeof(RenderingSettings3D))!.Fields.Where(field => !said.RootElement.GetProperty("rendering_3d").TryGetProperty(field.Key, out _)).Select(field => field.Name)
+            .Except([nameof(RenderingSettings3D.Quality), nameof(RenderingSettings3D.Presets), nameof(RenderingSettings3D.MadeWhenAsked)])];
     }
 
     /// <summary>A project that names a layer the renderer has a use for is told, and an inspector shows it by the engine's name.</summary>

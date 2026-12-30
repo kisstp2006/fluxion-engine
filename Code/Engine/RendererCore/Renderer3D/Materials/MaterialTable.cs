@@ -47,7 +47,7 @@ internal enum MaterialFeatures : uint
     /// <summary>Not a material's: a lit pass with the code of the debug views.</summary>
     DebugViews = 8388608,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
-    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon,
+    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon | Dispersion,
 }
 
 /// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials 64 texels
@@ -91,6 +91,8 @@ internal sealed class MaterialTable : IDisposable
     private readonly List<Handle<SurfaceShader3D>> _shaderFrom = [];
     /// <summary>Whether each material was drawn after the opaque surfaces when it was last written.</summary>
     private readonly List<bool> _after = [];
+    /// <summary>What the shading of each material drawn after the opaque surfaces is compiled with, and the kinds of these there are.</summary>
+    private readonly List<MaterialFeatures> _afterKindOf = [], _afterKinds = [];
     /// <summary>Whether each was alpha-tested then, and whether a custom surface shader says where its holes are.</summary>
     private readonly List<bool> _isCut = [], _cutByShader = [];
     /// <summary>The materials written while a picture of theirs was still on its way or not there, to be written again with it.</summary>
@@ -254,6 +256,26 @@ internal sealed class MaterialTable : IDisposable
     public PictureStreaming Streaming { get; }
     /// <summary>Every extension a material of the table has: what the lit passes are compiled with.</summary>
     public MaterialFeatures Features { get; private set; }
+
+    /// <summary>The most kinds of material drawn after the opaque surfaces that have a shading of their own; those that come later are drawn by the one with
+    /// the code of all.</summary>
+    private const int MostAfterKinds = 12;
+    /// <summary>The kinds of material drawn after the opaque surfaces, in the order they came.</summary>
+    public IReadOnlyList<MaterialFeatures> AfterKinds => _afterKinds;
+    /// <summary>The kind of the material at <paramref name="index"/>, where it is drawn after the opaque surfaces.</summary>
+    public MaterialFeatures AfterKind(int index) => _afterKindOf[index];
+
+    /// <summary>What the shading of a material with <paramref name="features"/> is compiled with after the opaque surfaces, and whether it is weighted. An OpenPBR
+    /// surface lets light through by its own layers and not as the other materials do.</summary>
+    private static MaterialFeatures AfterKindOf(MaterialFeatures features) =>
+        features & (MaterialFeatures.Compiled | MaterialFeatures.WeightedBlend) & ~((features & MaterialFeatures.OpenPbr) != 0 ? MaterialFeatures.Transmission : 0);
+
+    /// <summary>Keeps which kind a material drawn after the opaque surfaces is of; one with a custom shader is drawn with all of these there are.</summary>
+    private void NoteAfterKind(int index, MaterialFeatures features)
+    {
+        var kind = _afterKindOf[index] = AfterKindOf(features);
+        if (_after[index] && (kind & MaterialFeatures.Custom) == 0 && _afterKinds.Count < MostAfterKinds && !_afterKinds.Contains(kind)) _afterKinds.Add(kind);
+    }
     /// <summary>The subsurface profiles: for each slot a material with subsurface scattering took, how far light goes
     /// under it in metres for red, green and blue, and how reactive it is for temporal antialiasing.</summary>
     public List<Vector4> Profiles { get; } = [];
@@ -393,6 +415,7 @@ internal sealed class MaterialTable : IDisposable
         _asked.Add(null);
         _shaderFrom.Add(default);
         _after.Add(false);
+        _afterKindOf.Add(MaterialFeatures.None);
         _isCut.Add(false);
         _cutByShader.Add(false);
         _cornersWritten.Add(0);
@@ -1031,6 +1054,7 @@ internal sealed class MaterialTable : IDisposable
         var features = FeaturesOf(material, shader is { SaysSurface: true });
         // A solid surface has its shader run before it is shaded; what is drawn after is compiled with those it asks for.
         Features |= features & ~MaterialFeatures.Custom | (_after[index] && _asked[index] is { SaysSurface: true } ? MaterialFeatures.Custom : 0);
+        NoteAfterKind(index, features);
         var texels = TexelsOf(index);
         // Below nought, it is for the shader's own ALPHA (cut-out.fxs).
         var cutoff = material.AlphaMode != AlphaMode3D.Mask ? 0 : _cutByShader[index] ? -material.AlphaCutoff : material.AlphaCutoff;

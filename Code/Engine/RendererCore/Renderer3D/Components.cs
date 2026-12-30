@@ -28,6 +28,9 @@ public struct MeshInstance3D
     public bool Visible = true;
     /// <summary>How it takes part in the light from everywhere.</summary>
     public GiMode3D GiMode;
+    /// <summary>From how far from the camera to its middle it is seen, and up to how far, nought for any distance: a small thing that
+    /// goes out of sight, or two shapes of which the plainer takes the other's place. Its shadow stays.</summary>
+    [Unit("m"), Usual(0, 500)] public float VisibleFrom, VisibleTo;
 
     public MeshInstance3D() { }
 

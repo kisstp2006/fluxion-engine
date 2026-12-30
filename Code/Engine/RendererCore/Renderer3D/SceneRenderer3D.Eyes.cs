@@ -229,5 +229,6 @@ public sealed partial class SceneRenderer3D
         other.LampShadowShare = LampShadowShare;
         other.CharacterDecalSize = CharacterDecalSize;
         other.MovementDistance = MovementDistance;
+        (other.OcclusionCulling, other.LightTiles, other.ShadersByKind) = (OcclusionCulling, LightTiles, ShadersByKind);
     }
 }

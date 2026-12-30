@@ -31,6 +31,8 @@ struct Instance {
     uint layers;
     // Where its lightmap UVs are on the lightmap: times xy, plus zw (where instance_lightmapped says it has a place).
     vec4 lightmap;
+    // From how far (x) to how far (y, nought for any distance) from the camera it is seen.
+    vec4 seen_within;
 }
 
 // A mesh: its bounds, its meshlets (those of solid materials first, then the alpha-tested ones) and its vertices.

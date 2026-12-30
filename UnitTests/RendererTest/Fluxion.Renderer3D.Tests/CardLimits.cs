@@ -18,6 +18,7 @@ static partial class CardLimits
     {
         [("lit.fxs", "light_walk_going()")] = ("light-bins.fxs", "walk_last"),
         [("toon.fxs", "light_walk_going()")] = ("light-bins.fxs", "walk_last"),
+        [("light-around.fxs", "light_walk_going()")] = ("light-bins.fxs", "walk_last"),
         [("path-trace-body.fxs", "going")] = ("path-trace-body.fxs", "bounces"),
         [("path-trace-tree.fxs", "going")] = null,
         [("path-trace-rays.fxs", "ray_next(ray)")] = null,

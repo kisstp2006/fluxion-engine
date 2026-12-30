@@ -18,8 +18,6 @@ internal sealed class DriverShaders3D
     private const int Corners = 3;
     /// <summary>The most devices that compile at once: each takes memory of the card for as long.</summary>
     private const int MostDevices = 4;
-    /// <summary>What the lit passes write: the light, and the surface for the screen's GI.</summary>
-    private const Format Light = Format.Rgba16Float, Surface = ScreenGi3D.SurfaceFormat;
 
     /// <summary>What Windows calls the device that draws on the processor. It keeps what it compiled for itself alone, so
     /// drawing with a shader beside the frames would only do the work twice.</summary>
@@ -79,15 +77,12 @@ internal sealed class DriverShaders3D
 
     private static int DrawWith(Device device, IReadOnlyList<(ShaderSources Sources, ShaderAttribute[] Attributes)> shaders)
     {
-        var light = Target(device, Light);
-        var surface = Target(device, Surface);
         var corners = device.CreateBuffer(BufferKind.Vertex, (nuint)(Corners * Attribute(ShaderType.Vec4).Bytes));
         // All made before the first is drawn with: the driver begins on each as it is made, on threads of its own.
         var pipelines = shaders.Select(shader => PipelineOf(device, shader.Sources, shader.Attributes)).ToArray();
         var commands = new CommandList();
-        var pass = PassDesc.To(light);
-        pass.ColorCount = 2;
-        pass.Colors[1] = ColorAttachment.To(surface);
+        var pass = new PassDesc { ColorCount = (uint)SceneRenderer3D.ShadeFormats.Length };
+        for (var at = 0; at < SceneRenderer3D.ShadeFormats.Length; at++) pass.Colors[at] = ColorAttachment.To(Target(device, SceneRenderer3D.ShadeFormats[at]));
         for (var at = 0; at < pipelines.Length; at++)
         {
             commands.Clear();
@@ -123,7 +118,8 @@ internal sealed class DriverShaders3D
             Attributes = [.. attributes.Select(attribute => new VertexAttribute(attribute.Location, Attribute(attribute.Type).Format, 0))],
             Buffers = attributes.Length > 0 ? [new VertexBufferLayout(Attribute(ShaderType.Vec4).Bytes)] : [],
             Cull = Cull.None,
-            ColorFormats = [Light, Surface],
+            // Those of the lit passes, whose shaders are the largest.
+            ColorFormats = SceneRenderer3D.ShadeFormats,
         });
 
     private static (VertexFormat Format, uint Bytes) Attribute(ShaderType type)

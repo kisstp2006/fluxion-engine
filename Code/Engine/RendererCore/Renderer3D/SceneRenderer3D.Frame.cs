@@ -204,12 +204,12 @@ public sealed partial class SceneRenderer3D
         WorkInTurns.MayPause();
         if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
         Scene.SpreadsNewMeshes = Mirroring;
-        (Scene.Eye, Scene.MovementDistance) = (_camera.Eye, MovementDistance);
+        (Scene.Eye, Scene.MovementDistance, Scene.DrawDistance) = (_camera.Eye, MovementDistance, DrawDistance);
         Scene.Gather(world, alpha, ClockOf(world));
         WorkInTurns.MayPause();
         _meshDecals.Gather(world, scene.Transforms, alpha);
         _characterDecals.Gather(world, scene.Transforms, alpha, Scene, Pool);
-        Pool.Streaming.Update(Scene, ViewFrom(frame), scene.LodErrorPixels, _outHeight);
+        Pool.Streaming.Update(Scene, ViewFrom(frame), LodErrorPixels(scene), _outHeight);
         WorkInTurns.MayPause();
         var remade = Pool.Upload() | _remadeBetween;
         _remadeBetween = false;
@@ -387,6 +387,7 @@ public sealed partial class SceneRenderer3D
         var showsOverdraw = _debugView == DebugView3D.Overdraw;
         _graph.SetEnabled(_shadePass, !showsOverdraw);
         _graph.SetEnabled(_overdrawPass, showsOverdraw);
+        _graph.SetEnabled(_aroundPass, _debugView == DebugView3D.None);
         if (showsOverdraw) MakeOverdraw();
         else if (!ShowsLight) MakeViewed(ref _viewed, ref _viewedOf, Shading, default);
         _customOn = Hold(_customTextures, Materials.SolidDrawn.Count > 0, now);
@@ -402,7 +403,7 @@ public sealed partial class SceneRenderer3D
     /// <summary>The passes of what is drawn after the opaque surfaces, and the levels of the light it and the screen's light read.</summary>
     private void EnableTransparentPasses(ref FrameAtWork frame)
     {
-        _after.Begin(_camera.ViewProjection, LightList.ViewDepthRow(_camera.View), _viewLayers);
+        _after.Begin(_camera, _viewLayers);
         if (ShowsLight) Scene.OfferDrawnAfter(_after);
         _after.Finish();
         // None are drawn before the passes that draw them are made (RemakeShading).
@@ -425,7 +426,7 @@ public sealed partial class SceneRenderer3D
     /// <summary>The passes of the toon surfaces' own shadows, outlines and lines.</summary>
     private void EnableToonPasses(ref FrameAtWork frame)
     {
-        _toon.Begin(_camera.ViewProjection, _viewLayers, Pool.Vertices.Buffer);
+        _toon.Begin(_camera, _viewLayers, Pool.Vertices.Buffer);
         if (_toon.Made && frame.Capturing is null) Scene.OfferToon(_toon);
         _toon.Finish();
         _graph.SetEnabled(_toonShadowPass, _toon.Made && _toon.Shadows);
@@ -603,7 +604,7 @@ public sealed partial class SceneRenderer3D
         (_exposedByHand, _exposesLocally) = (manual > 0, exposure.Local && !_stereo);
         var flags = _lights.Flags | (_exposesLocally ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0)
-            | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0);
+            | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0) | (LightTiles ? 0 : EveryLightFlag);
         _frameHasExtras = (flags & (LightList.Extras | MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0;
         var block = new LightingBlock
         {

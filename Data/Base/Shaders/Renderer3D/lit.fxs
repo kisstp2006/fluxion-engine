@@ -13,7 +13,9 @@
 //   picture_level(code, uv, level)  its colour at a level said, for what is read inside a loop;
 // and, for a ray leaving here inside a surface that lets light through, depth on along it (or as far as what is behind
 // when below nought) and blurred as much as roughness says:
-//   light_behind(here, ray, depth, roughness)  the light, not exposed, that comes from behind along it.
+//   light_behind(here, ray, depth, roughness)  the light, not exposed, that comes from behind along it;
+// and leaves_around(), whether the light from everywhere is gathered after for the whole picture (light-around.fxs),
+// lit_pixel leaving how much of it counts, or with the rest of the pixel's light.
 #include "numbers.fxs"
 #include "picture-code.fxs"
 #include "picture-number.fxs"
@@ -26,16 +28,15 @@
 #include "decals.fxs"
 #include "probe-ambient.fxs"
 #include "gi.fxs"
+#include "around.fxs"
 #include "toon.fxs"
 
 const float most_light = 60000.0;
+// What a lamp must give a pixel, of white, for its shadows to be looked up: a hundred lamps of less are not one step of the
+// picture's darkest shades.
+const float least_seen = 4.0e-6;
 // How far a sun's contact shadow is let reach: it has no distance of its own.
 const float sun_distance = 1000000.0;
-// How far toward the normal the light a rough surface mirrors is taken from (Lagarde and de Rousiers 2014): the
-// mirror direction for a smooth one, the normal for a rough.
-float mirror_lean(float alpha) {
-    return (1.0 - alpha) * (sqrt(1.0 - alpha) + alpha);
-}
 // Specular antialiasing (Tokuyoshi and Kaplanyan 2019): the normal's spread over the pixel, scaled as theirs, widens
 // a lobe by at most this much of alpha squared.
 const float normal_spread_scale = 0.15915494;
@@ -49,6 +50,8 @@ const float subsurface_alpha = 64.0;
 // spreads it on the screen, by the profile in subsurface_slot, or it is drawn where it went in; the colour it comes out
 // for glTF's surface, times its weight; and how far each colour goes under it (metres).
 private vec3 scattered_light;
+// least_seen before the exposure.
+private float least_light_seen;
 // How much of what is behind the pixel's surface it hides, for the passes that blend it over what is behind.
 private float surface_opacity;
 private uint spreads_on_screen;
@@ -179,6 +182,164 @@ vec3 light_through(vec3 n, vec3 l, vec3 colour) {
     return translucency.rgb * colour * behind;
 }
 
+// What of a sun's or a lamp's light, colour as it arrives from toward with nothing in its way, leaves the surface toward the eye: what a surface
+// is comes as in light_response, share is how much of the diffuse lobe the light fills, spread how wide the gloss sees it, gloss how much
+// of it the gloss takes and terminator what the smooth normal leaves. What goes under the surface is gathered apart (scattered_light).
+vec3 point_response(vec3 n, vec3 v, vec3 toward, float n_v, vec3 diffuse_colour, vec3 f0, vec4 surface, vec3 compensation, vec4 coat,
+                    vec3 coat_normal, vec4 sheen, vec4 grain, vec3 grain_tangent, vec4 film, vec3 transmitted, float share, float spread,
+                    float gloss, float terminator, vec3 colour) {
+    vec3 behind = compiled(material_translucent) ? light_through(n, toward, colour) : vec3(0.0);
+    if (compiled(material_openpbr) && open_drawn != 0u) {
+        return open_shine(n, v, toward, share, spread, gloss, colour * terminator) + behind;
+    }
+    if (compiled(material_subsurface)) {
+        scattered_light = scattered_light + scatter_colour * (inverse_pi * share * surface.z * terminator) * colour;
+    }
+    vec3 under = diffuse_colour * (inverse_pi * share)
+        + gloss_response(n, v, toward, n_v, f0, surface.y, surface.x, spread, compensation, grain, grain_tangent, film) * gloss;
+    vec3 result = under * surface.z;
+    if (compiled(material_sheen)) {
+        result = result + sheen_response(n, v, toward, n_v, sheen);
+    }
+    if (compiled(material_clearcoat) && coat.x > 0.0) {
+        result = result + coat_response(coat_normal, v, toward, coat, spread) * gloss;
+    }
+    if (compiled(material_transmission)) {
+        result = result + through_response(n, v, toward, n_v, surface.x, transmitted);
+    }
+    return result * colour * terminator + behind;
+}
+
+// The same of an area light's: kind its shape, to_middle the way to its middle, shines the way it faces and shape its sizes.
+vec3 area_response(uint index, uint kind, vec3 to_middle, vec4 shines, vec4 shape, vec3 n, vec3 v, float n_v, vec3 diffuse_colour, vec3 f0, vec4 surface,
+                   vec3 compensation, vec4 coat, vec3 coat_normal, vec4 sheen, vec4 film, float gloss, vec3 colour) {
+    vec4 sides = light_at(index, light_texel_right);
+    vec4 rises = light_at(index, light_texel_up);
+    vec3 across = sides.xyz;
+    vec3 along = rises.xyz;
+    if (kind == light_tube) {
+        // A tube is the rectangle through its axis that faces the point: as long as the tube and its caps,
+        // as wide as it.
+        vec3 axis = normalize(sides.xyz);
+        vec3 facing = cross(axis, to_middle);
+        float facing_length = length(facing);
+        along = sides.xyz + axis * shape.z;
+        across = facing_length > least_length ? facing * (shape.z / facing_length) : vec3(0.0);
+    }
+    vec3 x_axis = view_across(n, v, n_v);
+    vec3 y_axis = cross(n, x_axis);
+    vec4 lobe = area_lobe(surface.w, n_v);
+    // Each lobe sees the light through its own transform: the diffuse, the gloss, the sheen and the coat, or
+    // an OpenPBR surface's gloss, fuzz and coat in their places. They are taken in one loop, so that the
+    // light's shape is written once.
+    bool sheened_lobe = compiled(material_sheen) && sheen.w > 0.0;
+    bool coat_lobe_used = compiled(material_clearcoat) && coat.x > 0.0;
+    vec3 gloss_x = x_axis * lobe.x + n * lobe.y;
+    vec3 gloss_y = y_axis * lobe.z;
+    vec3 gloss_z = x_axis * lobe.w + n;
+    vec3 sheen_x = vec3(0.0);
+    vec3 sheen_y = vec3(0.0);
+    if (sheened_lobe) {
+        vec2 sheen_shape = sheen_lobe(n_v, sheen.w);
+        sheen_x = x_axis * sheen_shape.x + n * sheen_shape.y;
+        sheen_y = y_axis * sheen_shape.x;
+    }
+    float coat_n_v = 0.0;
+    vec3 coat_x = vec3(0.0);
+    vec3 coat_y = vec3(0.0);
+    vec3 coat_z = vec3(0.0);
+    if (coat_lobe_used) {
+        coat_n_v = max(dot(coat_normal, v), least_length);
+        vec4 coat_lobe = area_lobe(coat.z, coat_n_v);
+        vec3 coat_side = v - coat_normal * coat_n_v;
+        float coat_side_length = length(coat_side);
+        coat_side = coat_side_length > least_length ? coat_side / coat_side_length : x_axis;
+        coat_x = coat_side * coat_lobe.x + coat_normal * coat_lobe.y;
+        coat_y = cross(coat_normal, coat_side) * coat_lobe.z;
+        coat_z = coat_side * coat_lobe.w + coat_normal;
+    }
+    bool open_lobes = compiled(material_openpbr) && open_drawn != 0u;
+    if (open_lobes) {
+        open_area_lobes(n, v, x_axis, y_axis);
+        gloss_x = open_area_gloss_x;
+        gloss_y = open_area_gloss_y;
+        gloss_z = open_area_gloss_z;
+        sheened_lobe = open_fuzz.w > 0.0;
+        sheen_x = open_area_fuzz_x;
+        sheen_y = open_area_fuzz_y;
+        coat_lobe_used = open_coat.w > 0.0;
+        coat_x = open_area_coat_x;
+        coat_y = open_area_coat_y;
+        coat_z = open_area_coat_z;
+    }
+    float scattered = 0.0;
+    float glossed = 0.0;
+    float sheened = 0.0;
+    float coat_seen = 0.0;
+    [[dont_unroll]] for (uint taken = 0u; taken < 4u; taken += 1u) {
+        if (taken < 2u || (taken == 2u && sheened_lobe) || (taken == 3u && coat_lobe_used)) {
+            vec3 row_x = x_axis;
+            vec3 row_y = y_axis;
+            vec3 row_z = n;
+            if (taken == 1u) {
+                row_x = gloss_x;
+                row_y = gloss_y;
+                row_z = gloss_z;
+            } else if (taken == 2u) {
+                row_x = sheen_x;
+                row_y = sheen_y;
+            } else if (taken == 3u) {
+                row_x = coat_x;
+                row_y = coat_y;
+                row_z = coat_z;
+            }
+            // The standard coat sees a tube from its front alone.
+            float seen = area_seen(taken == 3u && kind == light_tube && !open_lobes ? light_rectangle : kind, to_middle, across, along, row_x,
+                                   row_y, row_z);
+            if (taken == 0u) {
+                scattered = seen;
+            } else if (taken == 1u) {
+                glossed = seen;
+            } else if (taken == 2u) {
+                sheened = seen;
+            } else {
+                coat_seen = seen;
+            }
+        }
+    }
+    vec3 area_colour = colour;
+    if (frame_has(lights_have_cookies) && sides.w >= 0.0 && kind != light_tube) {
+        // What the gloss sees of the picture: where the reflected ray meets the light, blurred with roughness.
+        vec3 reflected = reflect(-v, n);
+        float toward_light = dot(reflected, shines.xyz);
+        float ray_length = toward_light < -least_length ? dot(to_middle, shines.xyz) / toward_light : 0.0;
+        vec3 hit = reflected * max(ray_length, 0.0) - to_middle;
+        vec2 cookie_spot = clamp(vec2(dot(hit, across) / max(dot(across, across), least_squared), dot(hit, along) / max(dot(along, along), least_squared)), vec2(-1.0), vec2(1.0));
+        area_colour = area_colour * picture_level(sides.w, vec2(0.5) + cookie_spot * vec2(0.5, -0.5), 4.0 * sqrt(surface.w)).rgb;
+    }
+    if (open_lobes) {
+        return open_area(scattered, glossed, coat_seen, sheened, gloss, area_colour);
+    }
+    if (compiled(material_subsurface)) {
+        scattered_light = scattered_light + scatter_colour * (scattered * surface.z) * area_colour;
+    }
+    vec4 table = reflectance_at(surface.w, n_v);
+    vec3 mirror = single_scatter(table, f0, surface.y) * compensation;
+    if (compiled(material_iridescence)) {
+        mirror = mix(mirror, film.rgb * (table.x + table.y), film.w);
+    }
+    vec3 under = diffuse_colour * scattered + mirror * (glossed * gloss);
+    vec3 result = under * surface.z;
+    if (sheened_lobe) {
+        result = result + sheen.rgb * sheened;
+    }
+    if (coat_lobe_used) {
+        vec4 coat_table = reflectance_at(coat.z, coat_n_v);
+        result = result + vec3((0.04 * coat_table.x + coat_table.y) * coat.x * coat_seen * gloss);
+    }
+    return result * area_colour;
+}
+
 // One light's light leaving p toward the eye: the surface is n and v, the geometric normal face, the vertices' vertex_n, its diffuse colour,
 // f0, (alpha, f90, what of the base is left under its coat and sheen, roughness widened by the pixel) in surface, how
 // far the normal spreads over the pixel, the gloss's compensation, the coat (factor, alpha, roughness widened by the
@@ -199,10 +360,9 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, vec3 vertex_n
     vec4 shape = light_at(index, light_texel_shape);
     uint kind = uint(shines.w + 0.5);
     vec3 result = vec3(0.0);
-    vec3 reflected = reflect(-v, n);
     // A sun or a lamp that reaches p says where it is (toward), how much of the diffuse lobe it fills, how wide the
-    // gloss sees it and its colour; an area light, where its middle is and its colour. Every kind is then shadowed by one
-    // call, so that the compiler writes the shadow filters once, and shaded after by what light is left.
+    // gloss sees it and its colour; an area light, where its middle is and its colour. Every kind is then shaded, and shadowed after by
+    // one call, so that the compiler writes the shadow filters once.
     bool point_like = false;
     bool area_like = false;
     vec3 toward = vec3(0.0);
@@ -261,164 +421,28 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, vec3 vertex_n
     // A normal map tilted toward the light on a surface turned away from it is not lit: the smooth one, as the light's
     // end would follow the flat faces' edges.
     float terminator = point_like ? smoothstep(-0.05, 0.05, dot(vertex_n, toward)) : 1.0;
-    if (area_like || (point_like && terminator > 0.0)) {
-        colour = colour * shadow_toward(index, kind == light_sun, p, face, vertex_n, toward, shadow_reach);
+    // What it gives with nothing in its way comes first: many a light reaches a pixel whose surface shows nothing of it, as clean glass
+    // does but where it mirrors one, and its shadows, which take the longest, are not looked up.
+    vec3 scattered_before = scattered_light;
+    if (point_like) {
+        result = point_response(n, v, toward, n_v, diffuse_colour, f0, surface, compensation, coat, coat_normal, sheen, grain, grain_tangent, film,
+                                transmitted, diffuse_share, spread, tint.w, terminator, colour);
+    } else if (area_like) {
+        result = area_response(index, kind, to_middle, shines, shape, n, v, n_v, diffuse_colour, f0, surface, compensation, coat, coat_normal, sheen,
+                               film, tint.w, colour);
+    }
+    vec3 gives = result + scattered_light - scattered_before;
+    bool lights_here = max(gives.r, max(gives.g, gives.b)) > least_light_seen;
+    float arrives = 1.0;
+    if (lights_here && terminator > 0.0) {
+        arrives = shadow_toward(index, kind == light_sun, p, face, vertex_n, toward, shadow_reach);
     }
     // A body of the sky is shaded by the clouds between it and the point.
-    if (kind == light_sun && light_at(index, light_texel_up).x > 0.5) {
-        colour = colour * cloud_sunlight(p, toward);
+    if (kind == light_sun && lights_here && light_at(index, light_texel_up).x > 0.5) {
+        arrives = arrives * cloud_sunlight(p, toward);
     }
-    // What stands in a light's shadow is not shaded by it: many lights reach further than the walls round them.
-    bool lights_here = dot(colour, colour) > 0.0;
-    if (area_like && lights_here) {
-        vec4 sides = light_at(index, light_texel_right);
-        vec4 rises = light_at(index, light_texel_up);
-        vec3 across = sides.xyz;
-        vec3 along = rises.xyz;
-        if (kind == light_tube) {
-            // A tube is the rectangle through its axis that faces the point: as long as the tube and its caps,
-            // as wide as it.
-            vec3 axis = normalize(sides.xyz);
-            vec3 facing = cross(axis, to_middle);
-            float facing_length = length(facing);
-            along = sides.xyz + axis * shape.z;
-            across = facing_length > least_length ? facing * (shape.z / facing_length) : vec3(0.0);
-        }
-        vec3 x_axis = view_across(n, v, n_v);
-        vec3 y_axis = cross(n, x_axis);
-        vec4 lobe = area_lobe(surface.w, n_v);
-        // Each lobe sees the light through its own transform: the diffuse, the gloss, the sheen and the coat, or
-        // an OpenPBR surface's gloss, fuzz and coat in their places. They are taken in one loop, so that the
-        // light's shape is written once.
-        bool sheened_lobe = compiled(material_sheen) && sheen.w > 0.0;
-        bool coat_lobe_used = compiled(material_clearcoat) && coat.x > 0.0;
-        vec3 gloss_x = x_axis * lobe.x + n * lobe.y;
-        vec3 gloss_y = y_axis * lobe.z;
-        vec3 gloss_z = x_axis * lobe.w + n;
-        vec3 sheen_x = vec3(0.0);
-        vec3 sheen_y = vec3(0.0);
-        if (sheened_lobe) {
-            vec2 sheen_shape = sheen_lobe(n_v, sheen.w);
-            sheen_x = x_axis * sheen_shape.x + n * sheen_shape.y;
-            sheen_y = y_axis * sheen_shape.x;
-        }
-        float coat_n_v = 0.0;
-        vec3 coat_x = vec3(0.0);
-        vec3 coat_y = vec3(0.0);
-        vec3 coat_z = vec3(0.0);
-        if (coat_lobe_used) {
-            coat_n_v = max(dot(coat_normal, v), least_length);
-            vec4 coat_lobe = area_lobe(coat.z, coat_n_v);
-            vec3 coat_side = v - coat_normal * coat_n_v;
-            float coat_side_length = length(coat_side);
-            coat_side = coat_side_length > least_length ? coat_side / coat_side_length : x_axis;
-            coat_x = coat_side * coat_lobe.x + coat_normal * coat_lobe.y;
-            coat_y = cross(coat_normal, coat_side) * coat_lobe.z;
-            coat_z = coat_side * coat_lobe.w + coat_normal;
-        }
-        bool open_lobes = compiled(material_openpbr) && open_drawn != 0u;
-        if (open_lobes) {
-            open_area_lobes(n, v, x_axis, y_axis);
-            gloss_x = open_area_gloss_x;
-            gloss_y = open_area_gloss_y;
-            gloss_z = open_area_gloss_z;
-            sheened_lobe = open_fuzz.w > 0.0;
-            sheen_x = open_area_fuzz_x;
-            sheen_y = open_area_fuzz_y;
-            coat_lobe_used = open_coat.w > 0.0;
-            coat_x = open_area_coat_x;
-            coat_y = open_area_coat_y;
-            coat_z = open_area_coat_z;
-        }
-        float scattered = 0.0;
-        float glossed = 0.0;
-        float sheened = 0.0;
-        float coat_seen = 0.0;
-        [[dont_unroll]] for (uint taken = 0u; taken < 4u; taken += 1u) {
-            if (taken < 2u || (taken == 2u && sheened_lobe) || (taken == 3u && coat_lobe_used)) {
-                vec3 row_x = x_axis;
-                vec3 row_y = y_axis;
-                vec3 row_z = n;
-                if (taken == 1u) {
-                    row_x = gloss_x;
-                    row_y = gloss_y;
-                    row_z = gloss_z;
-                } else if (taken == 2u) {
-                    row_x = sheen_x;
-                    row_y = sheen_y;
-                } else if (taken == 3u) {
-                    row_x = coat_x;
-                    row_y = coat_y;
-                    row_z = coat_z;
-                }
-                // The standard coat sees a tube from its front alone.
-                float seen = area_seen(taken == 3u && kind == light_tube && !open_lobes ? light_rectangle : kind, to_middle, across, along, row_x,
-                                       row_y, row_z);
-                if (taken == 0u) {
-                    scattered = seen;
-                } else if (taken == 1u) {
-                    glossed = seen;
-                } else if (taken == 2u) {
-                    sheened = seen;
-                } else {
-                    coat_seen = seen;
-                }
-            }
-        }
-        vec3 area_colour = colour;
-        if (frame_has(lights_have_cookies) && sides.w >= 0.0 && kind != light_tube) {
-            // What the gloss sees of the picture: where the reflected ray meets the light, blurred with roughness.
-            float toward_light = dot(reflected, shines.xyz);
-            float ray_length = toward_light < -least_length ? dot(to_middle, shines.xyz) / toward_light : 0.0;
-            vec3 hit = reflected * max(ray_length, 0.0) - to_middle;
-            vec2 cookie_spot = clamp(vec2(dot(hit, across) / max(dot(across, across), least_squared), dot(hit, along) / max(dot(along, along), least_squared)), vec2(-1.0), vec2(1.0));
-            area_colour = area_colour * picture_level(sides.w, vec2(0.5) + cookie_spot * vec2(0.5, -0.5), 4.0 * sqrt(surface.w)).rgb;
-        }
-        if (open_lobes) {
-            return open_area(scattered, glossed, coat_seen, sheened, tint.w, area_colour);
-        }
-        if (compiled(material_subsurface)) {
-            scattered_light = scattered_light + scatter_colour * (scattered * surface.z) * area_colour;
-        }
-        vec4 table = reflectance_at(surface.w, n_v);
-        vec3 mirror = single_scatter(table, f0, surface.y) * compensation;
-        if (compiled(material_iridescence)) {
-            mirror = mix(mirror, film.rgb * (table.x + table.y), film.w);
-        }
-        vec3 under = diffuse_colour * scattered + mirror * (glossed * tint.w);
-        result = under * surface.z;
-        if (sheened_lobe) {
-            result = result + sheen.rgb * sheened;
-        }
-        if (coat_lobe_used) {
-            vec4 coat_table = reflectance_at(coat.z, coat_n_v);
-            result = result + vec3((0.04 * coat_table.x + coat_table.y) * coat.x * coat_seen * tint.w);
-        }
-        result = result * area_colour;
-    }
-    if (point_like && lights_here) {
-        vec3 behind = compiled(material_translucent) ? light_through(n, toward, colour) : vec3(0.0);
-        if (compiled(material_openpbr) && open_drawn != 0u) {
-            return open_shine(n, v, toward, diffuse_share, spread, tint.w, colour * terminator) + behind;
-        }
-        if (compiled(material_subsurface)) {
-            scattered_light = scattered_light + scatter_colour * (inverse_pi * diffuse_share * surface.z * terminator) * colour;
-        }
-        vec3 under = diffuse_colour * (inverse_pi * diffuse_share)
-            + gloss_response(n, v, toward, n_v, f0, surface.y, surface.x, spread, compensation, grain, grain_tangent, film) * tint.w;
-        result = under * surface.z;
-        if (compiled(material_sheen)) {
-            result = result + sheen_response(n, v, toward, n_v, sheen);
-        }
-        if (compiled(material_clearcoat) && coat.x > 0.0) {
-            result = result + coat_response(coat_normal, v, toward, coat, spread) * tint.w;
-        }
-        if (compiled(material_transmission)) {
-            result = result + through_response(n, v, toward, n_v, surface.x, transmitted);
-        }
-        result = result * colour * terminator + behind;
-    }
-    return result;
+    scattered_light = lights_here ? scattered_before + (scattered_light - scattered_before) * arrives : scattered_before;
+    return lights_here ? result * arrives : vec3(0.0);
 }
 
 // How many lights reach a pixel: the suns and the binned lights whose bits its tile and depth both have.
@@ -471,6 +495,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     vec4 base = first * picture_colour(details.x, uv);
     uint flags = uint(details.w + 0.5);
     float exposure = frame_exposure();
+    least_light_seen = least_seen / max(exposure, least_exposure);
     vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
     open_drawn = 0u;
     spreads_on_screen = 0u;
@@ -479,6 +504,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     scatter_radius = vec3(0.0);
     subsurface_slot = 0.0;
     translucency = vec4(0.0);
+    around_cleared();
     decals_cleared();
     if (compiled(frame_extras) && (flags & material_unlit) == 0u) {
         // The decals laid on it, each channel's layer kept for where the model reads that channel (decals.fxs).
@@ -711,7 +737,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             uint index = light_walk_step();
             if (index != no_light) {
                 if (frame_has(lights_have_probes) && uint(light_at(index, light_texel_way).w + 0.5) == light_probe) {
-                    probe_take(index, here, n, reflect(-v, n), reflect(-v, coat_normal), roughness, coat.z, compiled(material_clearcoat) && coat.x > 0.0);
+                    if (!leaves_around()) {
+                        probe_take(index, here, n, reflect(-v, n), reflect(-v, coat_normal), roughness, coat.z, compiled(material_clearcoat) && coat.x > 0.0);
+                    }
                 } else {
                     light = light + light_response(index, here, n, v, face, vertex_normal, n_v, diffuse_colour, f0, surface, pixel_spread, compensation, coat,
                                                    coat_normal, sheen, grain, grain_tangent, film, transmitted);
@@ -727,92 +755,48 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             specular_left = specular_occlusion_bent(bent, reflected, occlusion, roughness);
         }
         specular_left = specular_left * horizon_occlusion(reflected, face);
-        // The light from everywhere is the sky's where the world has one: its irradiance for what scatters, its roughness
-        // levels, looked up where the lobe is, for what mirrors.
-        vec3 around_diffuse = ambient.rgb;
-        vec3 around_specular = ambient.rgb;
-        vec3 around_coat = ambient.rgb;
-        bool has_sky = (light_flags & lighting_has_sky) != 0u;
-        if (has_sky) {
-            ivec2 sky_corner = ivec2(int(sky_block_origin_x), int(sky_block_origin_y));
-            int sky_side = int(sky_block_side);
-            float mirror_alpha = roughness * roughness;
-            around_diffuse = environment_diffuse(sky_corner, sky_side, n);
-            around_specular = environment_specular(sky_corner, sky_side, normalize(mix(n, reflected, mirror_lean(mirror_alpha))), roughness);
-            if (compiled(material_clearcoat) && coat.x > 0.0) {
-                around_coat = environment_specular(sky_corner, sky_side, reflect(-v, coat_normal), coat.z);
-            }
+        // How much each part of the light from everywhere counts for the surface, and what comes through it from behind.
+        counts_diffuse = diffuse_colour * (occlusion * base_left);
+        if (compiled(material_sheen)) {
+            counts_diffuse = counts_diffuse + sheen.rgb * occlusion;
         }
-        // The GI's probes, where the world has them, stand in for the sky's light: all of what scatters, and of what
-        // mirrors as much as they saw no sky that way, so a closed room shows none.
-        bool probes_found = (gi_flags & gi_has_probes) != 0u;
-        if (probes_found) {
-            float mirror_alpha = roughness * roughness;
-            // An eye that looks along one way (orthographic) is as far as anything.
-            vec3 to_viewer = eye_place.w > 0.5 ? v * 100000.0 : eye_place.xyz - here;
-            vec4 found = gi_probe_light(here, vertex_normal, n, to_viewer, normalize(mix(n, reflected, mirror_lean(mirror_alpha))), vec4(around_diffuse, 1.0),
-                                        gi_least_seen, true);
-            around_diffuse = found.rgb;
-            around_specular = mix(gi_reflected.rgb, around_specular, gi_reflected.a);
-            around_coat = mix(gi_reflected.rgb, around_coat, gi_reflected.a);
+        counts_specular = reflected_in_all * (specular_left * base_left);
+        if (compiled(material_clearcoat)) {
+            counts_coat = coat_single * specular_left;
         }
-        // A still surface the lightmap holds takes its light from everywhere from it; the probes still give what it
-        // mirrors.
-        bool lightmapped = gi_on_screen != 0u && (gi_flags & gi_has_lightmap) != 0u && gi_lightmap_place.x >= 0.0;
-        if (lightmapped) {
-            around_diffuse = gi_lightmap_light(gi_lightmap_place, n);
+        vec3 indirect_light = vec3(0.0);
+        if (compiled(material_transmission) && transmission > 0.0) {
+            float dispersion = compiled(material_dispersion) ? material_at(material, material_texel_anisotropy).w : 0.0;
+            indirect_light = transmitted * seen_through(here, n, v, roughness, ior, through_depth, dispersion);
         }
-        // Where a probe's box holds the surface, its light stands in for the sky's, as far as its box and blend say.
-        if (frame_has(lights_have_probes) && probe_open < 1.0) {
-            float covered = 1.0 - probe_open;
-            float share = 1.0 / max(probe_weight, least_squared);
-            if (!probes_found && !lightmapped) {
-                around_diffuse = mix(around_diffuse, probe_diffuse_sum * share, covered);
-            }
-            around_specular = mix(around_specular, probe_specular_sum * share, covered);
-            around_coat = mix(around_coat, probe_coat_sum * share, covered);
+        if (compiled(material_subsurface) || compiled(material_translucent)) {
+            counts_scattered = scatter_colour * occlusion;
         }
-        // What the screen found for an opaque surface it saw: the light from nearby over how open the point is, and
-        // what it reflects where it is sure, for a surface no rougher than the block lets.
+        if (open_drawn != 0u) {
+            indirect_light = open_around(here, n, v, occlusion, specular_left);
+            emitted = emitted * open_emission_kept(n_v);
+        }
+        counts_diffuse = counts_diffuse + translucency.rgb * occlusion;
         if (gi_on_screen != 0u) {
             gi_surface_roughness = roughness;
             gi_surface_glows = luminance_of(emitted) > luminance_of(light) ? 1u : 0u;
-            if ((gi_flags & (gi_has_screen | gi_has_reflections)) != 0u) {
-                gi_screen_weigh(pixel, here, vertex_normal);
+        }
+        // A still surface the lightmap holds takes the light it scatters from it.
+        bool lightmapped = gi_on_screen != 0u && (gi_flags & gi_has_lightmap) != 0u && gi_lightmap_place.x >= 0.0;
+        if (leaves_around()) {
+            if (lightmapped) {
+                vec3 held = gi_lightmap_light(gi_lightmap_place, n);
+                indirect_light = indirect_light + counts_diffuse * held;
+                scattered_light = scattered_light + counts_scattered * held;
+                counts_diffuse = vec3(0.0);
+                counts_scattered = vec3(0.0);
             }
-            // The lightmap has the light from nearby in it already.
-            if ((gi_flags & gi_has_screen) != 0u && !lightmapped) {
-                vec4 nearby = gi_screen_light();
-                around_diffuse = around_diffuse * nearby.a + nearby.rgb;
-            }
-            if ((gi_flags & gi_has_reflections) != 0u && roughness <= gi_screen_settings.w) {
-                vec4 mirrored = gi_screen_reflection();
-                // Toward the roughest the screen reflects, the probes take over: gently where the fade begins, as the
-                // lobe already dims fastest there.
-                float kept = mirrored.a * smoothstep(0.0, 1.0, (gi_screen_settings.w - roughness) / (0.25 * gi_screen_settings.w));
-                around_specular = mix(around_specular, mirrored.rgb, kept);
-            }
-        }
-        vec3 surrounding_diffuse = diffuse_colour * (occlusion * base_left);
-        vec3 surrounding_mirror = reflected_in_all * (specular_left * base_left);
-        if (compiled(material_sheen)) {
-            surrounding_diffuse = surrounding_diffuse + sheen.rgb * occlusion;
-        }
-        vec3 indirect_light = surrounding_diffuse * around_diffuse + surrounding_mirror * around_specular;
-        if (compiled(material_clearcoat)) {
-            indirect_light = indirect_light + vec3(coat_single * specular_left) * around_coat;
-        }
-        if (compiled(material_transmission) && transmission > 0.0) {
-            float dispersion = compiled(material_dispersion) ? material_at(material, material_texel_anisotropy).w : 0.0;
-            indirect_light = indirect_light + transmitted * seen_through(here, n, v, roughness, ior, through_depth, dispersion);
-        }
-        if (compiled(material_subsurface) || compiled(material_translucent)) {
-            scattered_light = scattered_light + scatter_colour * around_diffuse * occlusion;
-            indirect_light = indirect_light + translucency.rgb * around_diffuse * occlusion;
-        }
-        if (open_drawn != 0u) {
-            indirect_light = open_around(here, n, v, around_diffuse, around_specular, around_coat, occlusion, specular_left) + translucency.rgb * around_diffuse * occlusion;
-            emitted = emitted * open_emission_kept(n_v);
+            left_facing = folded(n);
+            left_coat = vec4(counts_coat, coat.z, folded(coat_normal));
+        } else {
+            gather_around(here, vertex_normal, n, v, roughness, compiled(material_clearcoat) && coat.x > 0.0, coat_normal, coat.z, lightmapped, pixel);
+            indirect_light = indirect_light + counts_diffuse * around_diffuse + counts_specular * around_specular + vec3(counts_coat) * around_coat;
+            scattered_light = scattered_light + counts_scattered * around_diffuse;
         }
         scattered_light = clamp(scattered_light * exposure, vec3(0.0), vec3(most_light));
         // The air and the fog between the surface and the camera are laid on after: over the opaque frame by fog-apply.fxs,
@@ -858,12 +842,20 @@ vec3 seen_through(vec3 here, vec3 n, vec3 v, float roughness, float ior, float d
 
 // A lit pixel as the opaque passes leave it: where its light under the surface is spread on the screen, the pixels of
 // one parity of a checkerboard keep that light and the others the rest, alpha the profile's slot past
-// subsurface_alpha, for the subsurface pass to put together again.
+// subsurface_alpha, for the subsurface pass to put together again. So is what the pixel leaves of the light from
+// everywhere, where that is gathered after.
 vec4 subsurface_split(vec4 lit, vec2 pixel) {
     vec4 result = vec4(lit.rgb + scattered_light, lit.a);
     if (compiled(material_subsurface) && spreads_on_screen != 0u) {
         bool keeps_scattered = ((int(pixel.x) + int(pixel.y)) & 1) == 0;
         result = vec4(keeps_scattered ? scattered_light : lit.rgb, subsurface_alpha + subsurface_slot);
+        if (keeps_scattered) {
+            counts_diffuse = counts_scattered;
+            counts_specular = vec3(0.0);
+            left_coat.x = 0.0;
+        }
+    } else {
+        counts_diffuse = counts_diffuse + counts_scattered;
     }
     return result;
 }

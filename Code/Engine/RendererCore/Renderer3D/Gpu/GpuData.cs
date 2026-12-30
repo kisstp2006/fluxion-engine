@@ -19,6 +19,15 @@ internal struct GpuInstance
     public uint Layers;
     /// <summary>Where its lightmap UVs are on the lightmap: times xy, plus zw, where its flags say it is lightmapped.</summary>
     public Vector4 Lightmap;
+    /// <summary>From how far to how far from the camera it is seen, nought for any distance.</summary>
+    public Vector4 SeenWithin;
+
+    /// <summary>Whether a camera sees it from where it is, as culling.fxs asks it.</summary>
+    public readonly bool SeenSoFar(in CameraView3D camera)
+    {
+        var away = Vector3.Distance(camera.Eye, new Vector3(Sphere.X, Sphere.Y, Sphere.Z));
+        return camera.Orthographic || away >= SeenWithin.X && (SeenWithin.Y <= 0 || away < SeenWithin.Y);
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]

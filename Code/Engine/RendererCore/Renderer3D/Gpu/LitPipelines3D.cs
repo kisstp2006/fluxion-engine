@@ -23,8 +23,11 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     /// <summary>The shading of the surfaces whose materials have no extension, of those OpenPBR draws with no more than its
     /// base, and of the rest, each where there may be any: the same picture as one shading of all, drawn faster.</summary>
     public Shading Plain, OpenBase, Extended;
-    /// <summary>What is drawn after the opaque surfaces, sorted or weighted; none until a mesh is.</summary>
+    /// <summary>What is drawn after the opaque surfaces, sorted or weighted, by a shader with the code of all their materials; none until a mesh is.</summary>
     public Pipeline Transparent, Accumulate, Reveal;
+    /// <summary>The shading of each kind of material drawn after the opaque surfaces (<see cref="MaterialTable.AfterKindOf"/>) with no more code than it asks for:
+    /// the same picture as <see cref="Transparent"/>'s or <see cref="Accumulate"/>'s. A pane over the whole picture is lit in half the time so.</summary>
+    private readonly Dictionary<MaterialFeatures, Shading> _afterOfKind = [];
     /// <summary>The toon surfaces' outlines and own shadows; none until a material is toon.</summary>
     public Pipeline OutlinePrepass, Outline, OwnShadow;
 
@@ -36,6 +39,8 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     public int SurfacesRevision => surfacesRevision;
     /// <summary>The custom surface shaders in what is drawn after the opaque surfaces, which run their own before (<see cref="CustomSurfaces3D"/>).</summary>
     public required IReadOnlyList<SurfaceShader3D> Surfaces { get; init; }
+    /// <summary>The kinds of material drawn after the opaque surfaces that have a shading of their own.</summary>
+    public required IReadOnlyList<MaterialFeatures> AfterKinds { get; init; }
     /// <summary>How well Direct3D 11's shaders are optimised: quickly compiled until the optimised are there
     /// (<see cref="ShaderLibrary3D.Optimised"/>).</summary>
     public HlslOptimization Optimization { get; } = shaders.IsOptimised ? HlslOptimization.Full : HlslOptimization.FastCompile;
@@ -54,6 +59,21 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     /// then.</summary>
     public void Begin(PipelineSetup setup, Action<Pipeline> use) => _making.Add((BegunPipeline.Begin(device, setup), use));
 
+    /// <summary>Has the shadings of <see cref="AfterKinds"/> made that the last set did not have; <paramref name="setup"/> says one of a kind, with the code for what
+    /// few frames have or without.</summary>
+    public void BeginAfterKinds(Func<MaterialFeatures, bool, PipelineSetup> setup)
+    {
+        foreach (var kind in AfterKinds)
+        {
+            if (Kept?._afterOfKind.ContainsKey(kind) == true) continue;
+            Begin(setup(kind, false), made => _afterOfKind[kind] = _afterOfKind.GetValueOrDefault(kind) with { Usual = made });
+            Begin(setup(kind, true), made => _afterOfKind[kind] = _afterOfKind.GetValueOrDefault(kind) with { WithExtras = made });
+        }
+    }
+
+    /// <summary>What draws a material of <paramref name="kind"/> after the opaque surfaces; none where it has no shading of its own.</summary>
+    public Pipeline AfterOf(MaterialFeatures kind, bool extras) => _afterOfKind.GetValueOrDefault(kind).For(extras);
+
     /// <summary>Waits for those not made yet, and puts these in the last set's place, which is let go.</summary>
     public void Finish()
     {
@@ -66,6 +86,8 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
             Take(ref OpenBase.WithExtras, ref kept.OpenBase.WithExtras);
             Take(ref OutlinePrepass, ref kept.OutlinePrepass);
             Take(ref OwnShadow, ref kept.OwnShadow);
+            foreach (var kind in AfterKinds)
+                if (kept._afterOfKind.Remove(kind, out var made)) _afterOfKind.TryAdd(kind, made);
         }
         if (KeptOpaque is { } whole)
         {
@@ -96,6 +118,11 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     {
         foreach (var (begun, _) in _making) begun.LetGo(device);
         _making.Clear();
+        foreach (var (usual, withExtras) in _afterOfKind.Values.Select(made => (made.Usual, made.WithExtras)))
+        {
+            if (!usual.IsNone) device.Destroy(usual);
+            if (!withExtras.IsNone) device.Destroy(withExtras);
+        }
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)
                  [Plain.Usual, Plain.WithExtras, OpenBase.Usual, OpenBase.WithExtras, Extended.Usual, Extended.WithExtras,
                   Transparent, Accumulate, Reveal, OutlinePrepass, Outline, OwnShadow])

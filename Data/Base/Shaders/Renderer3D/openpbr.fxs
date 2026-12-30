@@ -704,7 +704,7 @@ vec3 open_seen_behind(vec3 here, vec3 n, vec3 v, float ior, float depth, float r
 
 // The light that comes through it: bent as its IOR says unless it is a thin sheet, split by its Abbe number, blurred
 // as much as it is rough, coloured by the way through it, and what scatters in the medium added.
-vec3 open_transmitted(vec3 here, vec3 n, vec3 v, float roughness, vec3 around) {
+vec3 open_transmitted(vec3 here, vec3 n, vec3 v, float roughness) {
     bool thin = open_base.w > 0.5;
     float ior = open_coat_dark.w;
     vec3 seen = vec3(0.0);
@@ -722,13 +722,13 @@ vec3 open_transmitted(vec3 here, vec3 n, vec3 v, float roughness, vec3 around) {
         float cosine = max(dot(n, v), 0.05);
         tint = pow(max(tint, vec3(least_length)), vec3(1.0 / sqrt(max(1.0 - (1.0 - cosine * cosine) / (ior * ior), 0.01))));
     }
-    float forward = 1.0 + open_medium.w * dot(n, v) * 0.5;
-    return seen * tint + open_scatter * around * forward;
+    return seen * tint;
 }
 
-// The light from everywhere, around, on the surface: what it mirrors as much as specular_left leaves it, what it lets
-// through, what its coat mirrors, and what it scatters as much as occlusion leaves it, under its coat and fuzz.
-vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, vec3 glossy, vec3 coated, float occlusion, float specular_left) {
+// How much each part of the light from everywhere counts for the surface (around.fxs): what it mirrors as much as
+// specular_left leaves it, what its coat mirrors, and what it scatters as much as occlusion leaves it, under its coat and
+// fuzz. Gives what comes through it from behind.
+vec3 open_around(vec3 here, vec3 n, vec3 v, float occlusion, float specular_left) {
     vec3 albedo = open_albedo;
     float metallic = open_metallic;
     float n_v = open_lobe.x;
@@ -742,29 +742,36 @@ vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, vec3 glossy, vec3 coate
         }
         mirror = mirror + metal * (vec3(1.0) + at_view * open_kept_by) * metallic;
     }
-    vec3 under = mirror * glossy * specular_left;
+    vec3 through = vec3(0.0);
+    vec3 scatters = vec3(0.0);
     if (open_transmit.w > 0.0) {
-        under = under + open_transmitted(here, n, v, open_lobe.y, around) * (open_transmit.w * (1.0 - metallic) * open_not_mirrored);
+        float let_through = open_transmit.w * (1.0 - metallic) * open_not_mirrored;
+        through = open_transmitted(here, n, v, open_lobe.y) * let_through;
+        // Its medium throws some of the light round the surface back out.
+        scatters = open_scatter * ((1.0 + open_medium.w * dot(n, v) * 0.5) * let_through);
     }
     float scattered_share = (1.0 - metallic) * (1.0 - open_transmit.w) * open_not_mirrored * occlusion;
-    under = under + open_diffuse_whole(albedo, n_v, open_base.x) * around * (scattered_share * (1.0 - open_sub.w));
+    scatters = scatters + open_diffuse_whole(albedo, n_v, open_base.x) * (scattered_share * (1.0 - open_sub.w));
     vec3 layers = vec3(1.0);
-    vec3 over = vec3(0.0);
+    float coat_mirrors = 0.0;
     if (open_coat.w > 0.0) {
         float coat_v = max(dot(open_coat_normal, v), least_length);
         layers = open_under_coat(albedo, metallic, coat_v);
         vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
         vec2 coat_fit = open_lobe_albedo(coat_v, sqrt(coat_alphas.x * coat_alphas.y));
         float coat_whole = (open_coat_gloss.z * coat_fit.x + coat_fit.y) * open_kept(coat_fit, vec3(open_fresnel(coat_v, open_coat_gloss.w))).x;
-        over = coated * (open_coat.w * coat_whole * specular_left);
+        coat_mirrors = open_coat.w * coat_whole * specular_left;
     }
+    vec3 over = vec3(0.0);
     if (open_fuzz.w > 0.0) {
         float fuzz = open_fuzz.w * clamp(open_fuzz_albedo(n_v, open_fuzz_film.x), 0.0, 1.0);
         layers = layers * (1.0 - fuzz);
-        over = over * (1.0 - fuzz) + open_fuzz.rgb * around * (fuzz * occlusion);
+        coat_mirrors = coat_mirrors * (1.0 - fuzz);
+        over = open_fuzz.rgb * (fuzz * occlusion);
     }
-    vec3 result = under * layers + over;
-    vec3 under_surface = open_sub.rgb * around * (open_sub.w * scattered_share) * layers;
-    scattered_light = scattered_light + under_surface;
-    return result;
+    counts_diffuse = scatters * layers + over;
+    counts_specular = mirror * layers * specular_left;
+    counts_coat = coat_mirrors;
+    counts_scattered = counts_scattered + open_sub.rgb * (open_sub.w * scattered_share) * layers;
+    return through * layers;
 }

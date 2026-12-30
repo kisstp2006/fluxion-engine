@@ -107,4 +107,7 @@ fragment {
     begin_shadow_rise(surface_place - eye_place.xyz, normal, along_normal, back_face);
     target = shaded_pixel(surface_place, normal, smooth_grain, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
     target1 = surface_kept(surface_place);
+    target2 = left_diffuse();
+    target3 = left_specular();
+    target4 = left_coat;
 }

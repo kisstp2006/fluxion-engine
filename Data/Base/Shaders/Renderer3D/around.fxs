@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The light from everywhere on a surface, not exposed: the sky's, in its place the GI probes', nearer the reflection
+// probes', and over them what the screen found. A surface that the pass draws over others gathers it as it is lit
+// (lit.fxs); the opaque ones leave how much each part of it counts for them, and light-around.fxs gathers it for the
+// whole picture at once: a small shader that waits for its many readings of the probes on far more pixels at a time
+// than one that holds a material and its lights besides. Included after sky-ambient.fxs, probe-ambient.fxs and gi.fxs.
+
+// What scatters on the surface, what it mirrors, and what a clear coat over it does.
+private vec3 around_diffuse;
+private vec3 around_specular;
+private vec3 around_coat;
+// How much of each counts for the surface, which its material says, and how much of what scatters goes under the surface
+// first, to come out further round it.
+private vec3 counts_diffuse;
+private vec3 counts_specular;
+private float counts_coat;
+private vec3 counts_scattered;
+// The way a surface that leaves its light to light-around.fxs faces, on the octahedron folded flat; and of its coat how
+// much counts, how rough it is and the way it faces.
+private vec2 left_facing;
+private vec4 left_coat;
+
+void around_cleared() {
+    counts_diffuse = vec3(0.0);
+    counts_specular = vec3(0.0);
+    counts_coat = 0.0;
+    counts_scattered = vec3(0.0);
+    left_facing = vec2(0.0);
+    left_coat = vec4(0.0);
+}
+
+// How far toward the normal the light a rough surface mirrors is taken from (Lagarde and de Rousiers 2014): the
+// mirror direction for a smooth one, the normal for a rough.
+float mirror_lean(float alpha) {
+    return (1.0 - alpha) * (sqrt(1.0 - alpha) + alpha);
+}
+
+// Gathers it at p, on a surface facing n whose vertices' normal is vertex_n, seen from v, as rough as said; its coat, where
+// it is coated, facing coat_n. The reflection probes that hold p have been taken (probe_take) where the frame has any.
+void gather_around(vec3 p, vec3 vertex_n, vec3 n, vec3 v, float roughness, bool coated, vec3 coat_n, float coat_roughness, bool lightmapped, vec2 pixel) {
+    around_diffuse = ambient.rgb;
+    around_specular = ambient.rgb;
+    around_coat = ambient.rgb;
+    float alpha = roughness * roughness;
+    vec3 mirrored_way = normalize(mix(n, reflect(-v, n), mirror_lean(alpha)));
+    // The sky's, where the world has one: its irradiance for what scatters, its roughness levels, looked up where the lobe
+    // is, for what mirrors.
+    if ((light_flags & lighting_has_sky) != 0u) {
+        ivec2 sky_corner = ivec2(int(sky_block_origin_x), int(sky_block_origin_y));
+        int sky_side = int(sky_block_side);
+        around_diffuse = environment_diffuse(sky_corner, sky_side, n);
+        around_specular = environment_specular(sky_corner, sky_side, mirrored_way, roughness);
+        if (coated) {
+            around_coat = environment_specular(sky_corner, sky_side, reflect(-v, coat_n), coat_roughness);
+        }
+    }
+    // The GI's probes, where the world has them, stand in for the sky's light: all of what scatters, and of what
+    // mirrors as much as they saw no sky that way, so a closed room shows none.
+    bool probes_found = (gi_flags & gi_has_probes) != 0u;
+    if (probes_found) {
+        // An eye that looks along one way (orthographic) is as far as anything.
+        vec3 to_viewer = eye_place.w > 0.5 ? v * 100000.0 : eye_place.xyz - p;
+        around_diffuse = gi_probe_light(p, vertex_n, n, to_viewer, mirrored_way, vec4(around_diffuse, 1.0), gi_least_seen, true).rgb;
+        around_specular = mix(gi_reflected.rgb, around_specular, gi_reflected.a);
+        around_coat = mix(gi_reflected.rgb, around_coat, gi_reflected.a);
+    }
+    // A still surface the lightmap holds takes its light from everywhere from it; the probes still give what it mirrors.
+    if (lightmapped) {
+        around_diffuse = gi_lightmap_light(gi_lightmap_place, n);
+    }
+    // Where a probe's box holds the surface, its light stands in for the sky's, as far as its box and blend say.
+    if (frame_has(lights_have_probes) && probe_open < 1.0) {
+        float covered = 1.0 - probe_open;
+        float share = 1.0 / max(probe_weight, least_squared);
+        if (!probes_found && !lightmapped) {
+            around_diffuse = mix(around_diffuse, probe_diffuse_sum * share, covered);
+        }
+        around_specular = mix(around_specular, probe_specular_sum * share, covered);
+        around_coat = mix(around_coat, probe_coat_sum * share, covered);
+    }
+    // What the screen found for an opaque surface it saw: the light from nearby over how open the point is, and
+    // what it reflects where it is sure, for a surface no rougher than the block lets.
+    if (gi_on_screen != 0u) {
+        if ((gi_flags & (gi_has_screen | gi_has_reflections)) != 0u) {
+            gi_screen_weigh(pixel, p, vertex_n);
+        }
+        // The lightmap has the light from nearby in it already.
+        if ((gi_flags & gi_has_screen) != 0u && !lightmapped) {
+            vec4 nearby = gi_screen_light();
+            around_diffuse = around_diffuse * nearby.a + nearby.rgb;
+        }
+        if ((gi_flags & gi_has_reflections) != 0u && roughness <= gi_screen_settings.w) {
+            vec4 mirrored = gi_screen_reflection();
+            // Toward the roughest the screen reflects, the probes take over: gently where the fade begins, as the
+            // lobe already dims fastest there.
+            float kept = mirrored.a * smoothstep(0.0, 1.0, (gi_screen_settings.w - roughness) / (0.25 * gi_screen_settings.w));
+            around_specular = mix(around_specular, mirrored.rgb, kept);
+        }
+    }
+}

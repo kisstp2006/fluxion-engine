@@ -145,11 +145,20 @@ vertex {
     uv = picture_place;
 }
 
+// Drawn over others, it takes the light from everywhere as it is lit.
+bool leaves_around() {
+    return false;
+}
+
 fragment {
     bool back_face = (draw_flags & draw_mirrored) != 0u ? front_facing : !front_facing;
     uint mode = draw_flags >> draw_mode_shift;
     vec4 result = vec4(0.0);
-    if (mode == mode_reveal) {
+    // Which side it is comes first: a sheet's backs and fronts are two draws of the same corners, and neither lights the other's. All
+    // of a triangle's pixels go the same way, so that none misses what its neighbours tell it.
+    if (back_face ? (draw_flags & draw_back) == 0u : (draw_flags & draw_front_hidden) != 0u) {
+        discard;
+    } else if (mode == mode_reveal) {
         result = vec4(opacity_at(draw_material, uv, surface_place, normal));
     } else {
         toon_character = 0u;
@@ -169,9 +178,6 @@ fragment {
                 least_weight, most_weight);
             result = vec4(light, opacity) * weight;
         }
-    }
-    if (back_face ? (draw_flags & draw_back) == 0u : (draw_flags & draw_front_hidden) != 0u) {
-        discard;
     }
     target = result;
 }

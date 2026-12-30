@@ -136,6 +136,21 @@ internal sealed class GpuScene : IDisposable
 
     /// <summary>How far from <see cref="Eye"/> a thing is still moved whose shader asks where it is, in metres; nought for any distance.</summary>
     internal float MovementDistance { get; set; }
+    /// <summary>How many times as far as they say things are seen.</summary>
+    internal float DrawDistance
+    {
+        get => _drawDistance;
+        set
+        {
+            if (value == _drawDistance) return;
+            _drawDistance = value;
+            for (var slot = 0; slot < Count; slot++)
+                if (Instances[slot].SeenWithin != default) _reachesChanged = true;
+        }
+    }
+    private float _drawDistance = 1;
+    private bool _reachesChanged;
+
     /// <summary>Where the world was last seen from.</summary>
     internal Vector3 Eye { get; set; }
 
@@ -399,9 +414,9 @@ internal sealed class GpuScene : IDisposable
         foreach (var entity in _dressOf.Gone) Due(SlotOf(entity));
         foreach (var entity in _looksChanged) Due(SlotOf(entity));
         _looksChanged.Clear();
-        if (_lightmapsChanged)
+        if (_lightmapsChanged || _reachesChanged)
             for (var slot = 0; slot < Count; slot++) Due(slot);
-        _lightmapsChanged = false;
+        _lightmapsChanged = _reachesChanged = false;
         FindDueCharacters();
     }
 
@@ -579,7 +594,8 @@ internal sealed class GpuScene : IDisposable
         if (worn is { ShowsBack: true }) styled |= InstanceFlags.BackDrawn;
         if (worn is { ShowsFront: false }) styled |= InstanceFlags.FrontHidden;
         var casts = (instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0) | (instance.GiMode == GiMode3D.Off ? (uint)InstanceFlags.NoGi : 0);
-        if (!moved && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == drawnWith
+        var within = new Vector4(instance.VisibleFrom, instance.VisibleTo, 0, 0) * DrawDistance;
+        if (!moved && gpu.SeenWithin == within && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == drawnWith
             && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi | InstanceFlags.Masked | InstanceFlags.BackDrawn | InstanceFlags.FrontHidden)) == (casts | (uint)styled) && (gpu.Flags & CharacterMask) == character
             && kept.LightmapRevision == _lightmapRevision && kept.Movement == movement) return;
         if (moved)
@@ -601,6 +617,7 @@ internal sealed class GpuScene : IDisposable
         if (instance.GiMode == GiMode3D.Off) flags |= InstanceFlags.NoGi;
         gpu.Scale = scale;
         gpu.Layers = instance.Visible ? instance.RenderLayers : 0;
+        gpu.SeenWithin = within;
         if (kept.Bent && (!bent || kept.BentMesh != entry)) StopBending(slot);
         if (kept.Movement != movement || bent)
         {

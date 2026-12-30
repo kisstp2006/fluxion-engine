@@ -30,7 +30,7 @@ compute(64) {
     bool tested = false;
     if (phase == first_phase) {
         instance = thread;
-        tested = thread < instance_count && (instances[thread].layers & view_layers) != 0u;
+        tested = thread < instance_count && (instances[thread].layers & view_layers) != 0u && seen_so_far(instances[thread].sphere, instances[thread].seen_within);
     } else if (thread < counters[count_retest]) {
         instance = retests[thread];
         tested = true;
