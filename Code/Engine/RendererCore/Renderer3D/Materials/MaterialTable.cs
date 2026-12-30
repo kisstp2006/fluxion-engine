@@ -689,14 +689,14 @@ internal sealed class MaterialTable : IDisposable
             place = TakePlace(picture, texture);
             if (place < 0)
             {
-                Log.Warning($"the 3D renderer's picture table holds {_tableSize} pictures; {picture.Name} is drawn white");
+                Log.Warning($"The texture table of the 3D renderer is full ({_tableSize} textures). {picture.Name} is drawn white.");
                 place = _tableSize;
             }
             if (picture.View.IsNone && !isReady) picture.LetGo += _gone.Add;
         }
         else if (_freeLayers.Count == 0 && _layers.Count == MostLayers)
         {
-            Log.Warning($"the 3D renderer holds {MostLayers} pictures on this device; {picture.Name} is drawn white");
+            Log.Warning($"The 3D renderer is limited to {MostLayers} textures on this device. {picture.Name} is drawn white.");
             place = WhitePlace;
             if (picture.View.IsNone) picture.LetGo += _gone.Add;
         }
@@ -825,7 +825,7 @@ internal sealed class MaterialTable : IDisposable
         }
         catch (Exception problem)
         {
-            Log.Warning($"{name} could not be read for the 3D renderer's picture array: {problem.Message}");
+            Log.Warning($"{name} could not be loaded into the texture array of the 3D renderer: {problem.Message}");
         }
         return new Picture(side, side, Format.Rgba8UnormSrgb, LayerOf(texels, width, height, side, use));
     }
@@ -1355,6 +1355,6 @@ internal sealed class MaterialTable : IDisposable
         {
             stopped = refused.Message;
         }
-        if (stopped is not null) Log.Warning($"the 3D renderer closed without the graphics card: {stopped}");
+        if (stopped is not null) Log.Warning($"The 3D renderer closed without the graphics card: {stopped}");
     }
 }

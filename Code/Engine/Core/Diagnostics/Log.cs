@@ -57,7 +57,7 @@ public abstract class LogWriter
 /// <code>
 /// using (Log.Group("Plugins"))
 ///     Log.Info("Renderer2D 1.0.0");
-/// Log.Warning("The door has no sound for closing", Entity);
+/// Log.Warning("The door has no closing sound.", Entity);
 /// </code>
 /// The thing it is about, where one is given, stands beside the message in the editor and is picked by a click.</summary>
 public static class Log

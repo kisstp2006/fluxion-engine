@@ -183,7 +183,7 @@ internal sealed class TimelineBinding
         (place.Held, place.Missing) = ([.. _binder.Held], [.. _binder.Missing]);
         Stage.Assets.LetGo(before);
         var why = _binder.Why;
-        if (why is not null && why != place.Why && track is not UnknownTrack) Stage.Say($"track {track.Id} moves nothing: {why}", Timeline);
+        if (why is not null && why != place.Why && track is not UnknownTrack) Stage.Say($"Track {track.Id} has no effect: {why}", Timeline);
         place.Why = why;
     }
 
@@ -193,10 +193,10 @@ internal sealed class TimelineBinding
 
     private string WhyNobodyHas(string name)
     {
-        if (name.Length == 0) return "it names no role, and no player here has this timeline";
-        if (Timeline.RoleOf(name) is not { } role) return $"the timeline has no role called {name}";
-        if (role.Path is { } path) return $"nothing is at {path} under {(role.Under.Length == 0 ? "the player" : role.Under)}";
-        if (role.Entity.IsNil) return $"nobody is given the role {name}";
-        return $"{(role.KnownAs.Length == 0 ? "the entity" : role.KnownAs)} ({role.Entity}), who has the role {name}, is not here";
+        if (name.Length == 0) return "no role is set, and no entity plays this timeline";
+        if (Timeline.RoleOf(name) is not { } role) return $"role '{name}' does not exist";
+        if (role.Path is { } path) return $"{(role.Under.Length == 0 ? "the player" : role.Under)} has no child '{path}'";
+        if (role.Entity.IsNil) return $"no entity is assigned to role '{name}'";
+        return $"{(role.KnownAs.Length == 0 ? "the entity" : role.KnownAs)} ({role.Entity}), assigned to role '{name}', does not exist";
     }
 }

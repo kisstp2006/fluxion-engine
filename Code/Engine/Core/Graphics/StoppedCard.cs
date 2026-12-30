@@ -7,7 +7,7 @@ namespace Fluxion.Core.Graphics;
 /// goes on without it.
 /// <code>
 /// try { LetGoOfAll(); }
-/// catch (Exception failure) when (StoppedCard.IsWhy(failure)) { Log.Warning($"Ended without the graphics card: {failure.Message}"); }
+/// catch (Exception failure) when (StoppedCard.IsWhy(failure)) { Log.Warning($"Closed without the graphics card: {failure.Message}"); }
 /// </code></summary>
 public static class StoppedCard
 {

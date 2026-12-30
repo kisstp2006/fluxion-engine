@@ -27,7 +27,7 @@ public sealed partial class SceneReader
 
     private SceneException Wrong(string key, string expected)
     {
-        var reason = "expected " + expected;
+        var reason = "Expected " + expected;
         return new SceneException($"{Where(key)}: {reason}") { Place = PlaceOf(key), Reason = reason };
     }
 
@@ -263,9 +263,9 @@ public sealed partial class SceneReader
             if (!missing.Entity.IsAlive || missing.IsThere(World.Entities, missing.Entity.Id)) continue;
             // What pointed at it was taken out of an instance since.
             if (!missing.On.IsNil && !World.FindUuid(missing.On).IsAlive) continue;
-            var reason = $"{missing.Entity} has no {missing.Part}, which this points at";
+            var reason = $"{missing.Entity} has no {missing.Part} component, which this property refers to";
             if (ListsProblems) _problems!.Add(new(missing.On, missing.IsInside ? missing.Where : missing.Place, reason, SceneProblemKind.MissingEntity));
-            else Log.Warning($"{missing.Where}: {reason}");
+            else Log.Warning($"{missing.Where}: {reason}.");
         }
         _missingParts.Clear();
     }
@@ -282,7 +282,7 @@ public sealed partial class SceneReader
         var entity = EntityOf(uuid);
         if (!entity.IsNone || uuid.IsNil) return entity;
         _options.Missing?.Add(uuid);
-        if (ListsProblems) AddProblem(PlaceOf(key), $"no entity here has the UUID {uuid}", SceneProblemKind.MissingEntity);
+        if (ListsProblems) AddProblem(PlaceOf(key), $"No entity has the UUID {uuid}", SceneProblemKind.MissingEntity);
         return entity;
     }
 
@@ -292,7 +292,7 @@ public sealed partial class SceneReader
     {
         var id = AssetNamed(ref json, key);
         if (ListsProblems && !id.IsNone && _options.Files?.Assets is { } assets && (assets.PathOf(id) is null || assets.FileSystemPathOf(id) is { } file && !File.Exists(file)))
-            AddProblem(PlaceOf(key), $"no file here has the id {assets.Spell(id)}", SceneProblemKind.MissingFile);
+            AddProblem(PlaceOf(key), $"No file has the ID {assets.Spell(id)}", SceneProblemKind.MissingFile);
         return id;
     }
 
@@ -308,7 +308,7 @@ public sealed partial class SceneReader
         }
         else text = Text(ref json, key);
         if (TryFindAsset(text, out var id)) return id;
-        var wrong = Wrong(key, $"an asset by its id, and \"{text}\" has none: no .uid file is beside it");
+        var wrong = Wrong(key, $"an asset ID, but '{text}' has none because its .uid file is missing");
         throw new SceneException(wrong.Message) { Place = wrong.Place, Reason = wrong.Reason, Kind = SceneProblemKind.MissingFile };
     }
 
@@ -335,8 +335,8 @@ public sealed partial class SceneReader
     {
         var id = AssetNamed(ref json, key);
         if (id.IsNone) return Resources.Handle<T>.None;
-        var resources = _options.Resources ?? throw Wrong(key, "a resource, which a scene read without a resource manager cannot load");
-        if (!resources.Loads<T>()) FailWithoutService(key, $"nothing here loads a {typeof(T).Name}, as the plugin that does is off");
+        var resources = _options.Resources ?? throw Wrong(key, "a resource manager to load the resource");
+        if (!resources.Loads<T>()) FailWithoutService(key, $"The plugin that loads {typeof(T).Name} is not enabled");
         var resource = resources.Load<T>(id);
         if (ListsProblems && resources.ErrorOf(resource) is { } error) AddProblem(PlaceOf(key), error, SceneProblemKind.MissingFile);
         return resource;

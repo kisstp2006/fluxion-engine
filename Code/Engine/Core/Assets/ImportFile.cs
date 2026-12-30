@@ -76,6 +76,6 @@ public static class ImportFile
 
         string? MisfitFor(JsonElement preset) =>
             kind is not null && preset.TryGetProperty(ForKey, out var named) && named.ValueKind == JsonValueKind.String && named.GetString() is { } other && other != kind
-                ? $"is for a {other} and not for a {kind}" : null;
+                ? $"is a preset for '{other}' instead of '{kind}'" : null;
     }
 }

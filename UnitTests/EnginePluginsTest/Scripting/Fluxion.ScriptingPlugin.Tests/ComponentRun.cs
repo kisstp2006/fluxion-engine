@@ -148,7 +148,7 @@ internal static class ComponentRun
         check(Wrong(scripting, module, made) == "", $"each has what it had: {Wrong(scripting, module, made)}; {string.Join("; ", said)}");
         check(Wrong(scripting, module, there) == "", $"and in another world: {Wrong(scripting, module, there)}");
         check(Call(scripting, module, "Kept", keeper, made[1]) is "", $"what a script holds: {Call(scripting, module, "Kept", keeper, made[1])}");
-        check(world.Entities.Find("Game.Left") is null && said.Any(line => line.Contains("Game.Left is not in the newer code: 12 things")), "one that is gone is taken off and said: " + string.Join("; ", said));
+        check(world.Entities.Find("Game.Left") is null && said.Any(line => line.Contains("Component Game.Left does not exist in the new code. It was removed from 12 entities.")), "one that is gone is taken off and said: " + string.Join("; ", said));
         check(said.Count(line => line.Contains("Door.Useless")) == 1 && !said.Any(line => line.Contains("Speed")), "a field that is gone is said once, a renamed one is not");
         check(Holders(world, "Game.Same").Order().SequenceEqual(orderBefore.Order()), "nobody is lost");
         check(scripting.CSharp.CodeOf(module)!.RemadeComponents == 2 * (Few + Few / 2 + Few / 5 * 2), $"how many were made again: {scripting.CSharp.CodeOf(module)!.RemadeComponents}");

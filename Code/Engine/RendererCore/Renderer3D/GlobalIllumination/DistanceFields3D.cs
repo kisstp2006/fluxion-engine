@@ -546,7 +546,7 @@ internal sealed class DistanceFields3D : IDisposable
                 _pending--;
                 return false;
             }
-            if (!_warnedFull) Log.Warning("the 3D renderer's mesh distance field atlas is full: later meshes' fields are made coarser to fit");
+            if (!_warnedFull) Log.Warning("The mesh distance field atlas is full. The fields of further meshes are less detailed.");
             _warnedFull = true;
             if (field.Halved() is not { } coarser)
             {

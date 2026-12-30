@@ -192,7 +192,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         _renderer = renderer;
         Headset.Began += Began;
         MonitorReason = null;
-        Log.Info("The game shows in the headset, which sets the pace while its session runs.");
+        Log.Info("The game runs in the headset. The headset sets the frame rate while its session is active.");
     }
 
     /// <summary>Says why the game is on the monitor: as a warning when a headset should have shown it, and as a plain

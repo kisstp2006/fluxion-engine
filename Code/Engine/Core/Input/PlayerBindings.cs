@@ -227,7 +227,7 @@ public sealed class PlayerBindings
         catch (Exception wrong) when (wrong is JsonException or FormatException or InvalidOperationException)
         {
             ResetAll();
-            return [$"{path} cannot be read: {wrong.Message}"];
+            return [$"{path} could not be read: {wrong.Message}"];
         }
     }
 }

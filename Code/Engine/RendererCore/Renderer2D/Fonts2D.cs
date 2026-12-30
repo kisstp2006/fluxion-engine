@@ -235,7 +235,7 @@ public sealed partial class Fonts2D : IDisposable
         }
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException or Fluxion.RendererCore.Fonts.FontException)
         {
-            Log.Warning($"a font cannot be had ({failed.Message}): its words are in the default one");
+            Log.Warning($"A font could not be loaded ({failed.Message}). The default font is used.");
             return _byAsset[asset] = Add(null, asset);
         }
     }

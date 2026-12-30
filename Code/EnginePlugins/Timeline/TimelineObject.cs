@@ -18,7 +18,7 @@ public sealed class TimelineObject
     internal TimelineObject(TimelineSource source, JsonElement json, string place)
     {
         (_source, _json, _place) = (source, json, place);
-        if (json.ValueKind != JsonValueKind.Object) throw source.Wrong(place, "has to be an object");
+        if (json.ValueKind != JsonValueKind.Object) throw source.Wrong(place, "must be an object");
     }
 
     /// <summary>What the file is called in what is said of it.</summary>
@@ -32,7 +32,7 @@ public sealed class TimelineObject
     public string Text(string field)
     {
         if (!_json.TryGetProperty(field, out var value)) return "";
-        return HandWrittenJson.TextOf(value) ?? throw Wrong(field, "has to be a text");
+        return HandWrittenJson.TextOf(value) ?? throw Wrong(field, "must be a text");
     }
 
     /// <summary>A text that has to be there.</summary>
@@ -43,21 +43,21 @@ public sealed class TimelineObject
     {
         var name = Name(field);
         return name.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && AssetId.TryParse(AssetDatabase.FileOf(name), out _)
-            ? name : throw Wrong(field, $"has to name an asset by its id, {AssetId.Scheme}…");
+            ? name : throw Wrong(field, $"must be an asset ID, {AssetId.Scheme}…");
     }
 
     /// <summary>A number; <paramref name="usual"/> where there is none.</summary>
     public float Number(string field, float usual = 0)
     {
         if (!_json.TryGetProperty(field, out var value)) return usual;
-        return HandWrittenJson.NumberOf(value) ?? throw Wrong(field, "has to be a number");
+        return HandWrittenJson.NumberOf(value) ?? throw Wrong(field, "must be a number");
     }
 
     /// <summary>Seconds, never less than nought; nought where there are none.</summary>
     public float Seconds(string field)
     {
         var seconds = Number(field);
-        return seconds >= 0 ? seconds : throw Wrong(field, "has to be seconds, nought or more");
+        return seconds >= 0 ? seconds : throw Wrong(field, "must be a time in seconds, 0 or greater");
     }
 
     /// <summary>Seconds that have to be there.</summary>
@@ -66,7 +66,7 @@ public sealed class TimelineObject
     public bool Flag(string field)
     {
         if (!_json.TryGetProperty(field, out var value)) return false;
-        return value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : throw Wrong(field, "has to be true or false");
+        return value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : throw Wrong(field, "must be true or false");
     }
 
     /// <summary>The handle of a key, <c>[-0.4, 0]</c>; null where there is none.</summary>
@@ -75,7 +75,7 @@ public sealed class TimelineObject
         if (!_json.TryGetProperty(field, out var value)) return null;
         if (value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 2 && HandWrittenJson.NumberOf(value[0]) is { } seconds)
             return new TimelineHandle(seconds, value[1].GetRawText());
-        throw Wrong(field, "has to be a list of its seconds and its value from the key, [seconds, value]");
+        throw Wrong(field, "must be a list with the time and the value from the key, [seconds, value]");
     }
 
     /// <summary>Any value that has to be there, as its JSON.</summary>
@@ -85,7 +85,7 @@ public sealed class TimelineObject
     public IEnumerable<TimelineObject> List(string field)
     {
         if (!_json.TryGetProperty(field, out var list)) yield break;
-        if (list.ValueKind != JsonValueKind.Array) throw Wrong(field, "has to be a list");
+        if (list.ValueKind != JsonValueKind.Array) throw Wrong(field, "must be a list");
         var at = 0;
         foreach (var item in list.EnumerateArray()) yield return new TimelineObject(_source, item, $"{Place(field)}/{at++}");
     }
@@ -94,13 +94,13 @@ public sealed class TimelineObject
     public IEnumerable<(string Name, TimelineObject Object)> Named(string field)
     {
         if (!_json.TryGetProperty(field, out var all)) yield break;
-        if (all.ValueKind != JsonValueKind.Object) throw Wrong(field, "has to be an object, with a name for each");
+        if (all.ValueKind != JsonValueKind.Object) throw Wrong(field, "must be an object with a name for each item");
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in all.EnumerateObject())
         {
             var name = NameOf(item, field);
             var place = $"{Place(field)}/{name}";
-            if (!names.Add(name)) throw _source.Wrong(place, "is there twice");
+            if (!names.Add(name)) throw _source.Wrong(place, "is defined twice");
             yield return (name, new TimelineObject(_source, item.Value, place));
         }
     }
@@ -109,7 +109,7 @@ public sealed class TimelineObject
     public IEnumerable<(string Name, string Text)> Texts(string field)
     {
         if (!_json.TryGetProperty(field, out var all)) yield break;
-        if (all.ValueKind != JsonValueKind.Object) throw Wrong(field, "has to be an object of names");
+        if (all.ValueKind != JsonValueKind.Object) throw Wrong(field, "must be an object with names");
         var texts = new TimelineObject(_source, all, Place(field));
         foreach (var item in all.EnumerateObject())
         {

@@ -250,7 +250,7 @@ void UsedCodeReloadsWithItsUser()
     Check(Game.Read<int>(entity.Scripts[0], "Value") == 4, "its script calls the library's code");
     var newer = Game.CompileLibrary(factor: 3);
     Check(scripting.Host.Reload(lib, newer) == ScriptingStatus.LoadFailed
-          && scripting.Host.Diagnostics(lib).Single().Message.Contains("did not build against its newer code"),
+          && scripting.Host.Diagnostics(lib).Single().Message.Contains("could not be built against the new code"),
           "a project another uses is not reloaded without that one built against it");
     var usesPath = Path.GetFullPath("Uses/Uses.csproj");
     scripting.CSharp.Built(new ProjectBuildResult(usesPath, [], Game.CompileUser(newer, extra: true), null));

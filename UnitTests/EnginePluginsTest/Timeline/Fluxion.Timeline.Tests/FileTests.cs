@@ -126,32 +126,32 @@ internal static class FileTests
     {
         void Says(string fault, params string[] words) => Check(words.All(fault.Contains), $"a fault is said with \"{string.Join("\", \"", words)}\": {fault}");
 
-        Says(Fault("{}"), "a.timeline", "is no timeline");
-        Says(Fault("[]"), "is no timeline");
+        Says(Fault("{}"), "a.timeline", "is not a timeline");
+        Says(Fault("[]"), "is not a timeline");
         Says(Fault("""{ "fluxion_timeline": 2 }"""), "newer engine");
-        Says(Fault("""{ "fluxion_timeline": "one" }"""), "is no version");
-        Says(Fault("{\n\n  \"fluxion_timeline\" 1 }"), "a.timeline, line 3", "no JSON");
+        Says(Fault("""{ "fluxion_timeline": "one" }"""), "is not a version number");
+        Says(Fault("{\n\n  \"fluxion_timeline\" 1 }"), "a.timeline, line 3", "not valid JSON");
         Says(Fault("""{ "fluxion_timeline": 1, "at_end": "stop" }"""), "at_end", "keep, put_back, hold");
         Says(Fault("""{ "fluxion_timeline": 1, "rate": 0 }"""), "rate");
-        Says(Fault("""{ "fluxion_timeline": 1, "roles": { "a": { "entity": "here" } } }"""), "roles/a/entity", "is no UUID");
+        Says(Fault("""{ "fluxion_timeline": 1, "roles": { "a": { "entity": "here" } } }"""), "roles/a/entity", "is not a UUID");
         Says(Fault($$"""{ "fluxion_timeline": 1, "roles": { "a": { "entity": "{{Hero}}", "path": "b" } } }"""), "roles/a/path");
         Says(Fault("""{ "fluxion_timeline": 1, "roles": { "a": { "role": "b" } } }"""), "roles/a/role");
         Says(FaultInTrack("{ }"), "a.timeline, line 3: tracks/a/kind is missing");
-        Says(FaultInTrack("4"), "line 3: tracks/a has to be an object");
+        Says(FaultInTrack("4"), "line 3: tracks/a must be an object");
         Says(FaultInTrack("""{ "kind": "property", "keys": [] }"""), "tracks/a/field is missing");
         Says(FaultInTrack("""
             { "kind": "property", "field": "Lamp.on", "keys": [
               { "time": 0, "value": 1 },
               { "time": "soon", "value": 1 } ] }
-            """), "a.timeline, line 5: tracks/a/keys/1/time has to be a number");
-        Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": -1, "value": 1 } ] }"""), "tracks/a/keys/0/time", "nought or more");
+            """), "a.timeline, line 5: tracks/a/keys/1/time must be a number");
+        Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": -1, "value": 1 } ] }"""), "tracks/a/keys/0/time", "0 or greater");
         Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": 1 } ] }"""), "tracks/a/keys/0/value is missing");
         Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": 1, "value": 1, "ease": "wild" } ] }"""), "tracks/a/keys/0/ease", "wild");
         Says(FaultInTrack("""{ "kind": "property", "field": "Lamp.on", "keys": [ { "time": 1, "value": 1, "in": 4 } ] }"""), "tracks/a/keys/0/in", "[seconds, value]");
         Says(FaultInTrack("""{ "kind": "switch", "keys": [ { "time": 1, "value": 1 } ] }"""), "tracks/a/keys", "true or false");
         Says(FaultInTrack("""{ "kind": "clip", "blocks": [ { "at": 0, "library": "res://a.anim", "clip": "b" } ] }"""), "tracks/a/blocks/0/library", "uid://");
         Says(FaultInTrack("""{ "kind": "sprite", "blocks": [ { "at": 0, "animation": "b", "speed": 0 } ] }"""), "tracks/a/blocks/0/speed");
-        Says(Fault("""{ "fluxion_timeline": 1, "tracks": { "a": { "kind": "event" }, "a": { "kind": "event" } } }"""), "tracks/a is there twice");
+        Says(Fault("""{ "fluxion_timeline": 1, "tracks": { "a": { "kind": "event" }, "a": { "kind": "event" } } }"""), "tracks/a is defined twice");
     }
 
     private static void InTheirOrder()

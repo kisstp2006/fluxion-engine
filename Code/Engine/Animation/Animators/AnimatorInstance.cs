@@ -128,7 +128,7 @@ public sealed partial class AnimatorInstance
         for (var state = 0; state < graph.States.Length; state++)
             foreach (var name in graph.States[state].Behaviours)
                 if (StateBehaviours.Make(name) is { } made) (_behaviours[state] ??= []).Add(made);
-                else Core.Diagnostics.Log.Warning($"{graph.Source}: no state behaviour is registered as {name}");
+                else Core.Diagnostics.Log.Warning($"{graph.Source}: State behaviour '{name}' is not registered.");
         if (graph.UsesInertialization) _inertia = new Inertializer();
         MakeIk();
     }

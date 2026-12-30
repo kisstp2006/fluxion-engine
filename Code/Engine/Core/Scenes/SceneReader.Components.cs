@@ -42,7 +42,7 @@ public sealed partial class SceneReader
             json = whole;
             KeepAsText(component, entity, RawText(ref json), isInstance);
             if (ListsProblems) AddProblem(missing.Place!, missing.Reason, SceneProblemKind.UnknownComponent);
-            else if (World.Module<SceneKept>().IsNews(component.Name)) Log.Warning($"{missing.Message}. {component.Name} does nothing here, on this entity and on others, and is kept as it is written");
+            else if (World.Module<SceneKept>().IsNews(component.Name)) Log.Warning($"{missing.Message}. {component.Name} components have no effect and are saved unchanged.");
         }
         finally
         {

@@ -343,7 +343,7 @@ using (var run = WithHeadset())
     var median = record.Read(0).MedianFrameMilliseconds;
     Check(Math.Abs(median - 7) <= XrFrameRecord.BucketMilliseconds, $"the frames' times give their median to a bucket's width: {median}");
     var line = record.Read(0).ToString();
-    Check(line.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"the frame took {median:0.0} ms of the GPU in the median of 5 frames timed")),
+    Check(line.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Median GPU time: {median:0.0} ms over 5 measured frames")),
           $"and the line says so: {line}");
 }
 

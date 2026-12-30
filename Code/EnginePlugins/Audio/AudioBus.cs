@@ -178,7 +178,7 @@ public sealed class AudioBuses : IReadOnlyCollection<AudioBus>
             var next = waiting.FindIndex(bus => bus.Name == Sounds.MasterName || TryGet(bus.Output, out _));
             var definition = waiting[Math.Max(next, 0)];
             waiting.Remove(definition);
-            if (next < 0) Log.Warning($"the bus {definition.Name} is mixed into {definition.Output}, which is none or comes back round to it: it goes into the master");
+            if (next < 0) Log.Warning($"Output '{definition.Output}' of audio bus '{definition.Name}' does not exist or leads back to the same bus. The master bus is used.");
             var bus = definition.Name == Sounds.MasterName ? Master : Add(definition.Name, output: next < 0 ? Master : this[definition.Output]);
             (bus.VolumeDb, bus.Muted) = (definition.VolumeDb, definition.Muted);
         }

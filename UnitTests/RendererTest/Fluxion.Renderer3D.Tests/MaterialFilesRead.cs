@@ -250,7 +250,7 @@ static class MaterialFilesRead
         check(said.Count == 0 && without.Picture.IsNone && without.Surface.IsNone && without.Unlit && !without.SurfaceValues.ContainsKey("rust"), $"what a base has is taken away by none: {string.Join("; ", said)}");
         files.Lay("res://a.mat3d", """{ "base": "res://b.mat3d", "roughness": 0.1 }"""u8.ToArray());
         files.Lay("res://b.mat3d", """{ "base": "res://a.mat3d", "metallic": 0.4 }"""u8.ToArray());
-        check(Read("""{ "base": "res://b.mat3d", "roughness": 0.1 }""", "res://a.mat3d") is { Roughness: 0.1f } && said is [var ring] && ring.Contains("goes round in a circle"), $"a ring of bases is said, and what the file says itself counts: {string.Join("; ", said)}");
+        check(Read("""{ "base": "res://b.mat3d", "roughness": 0.1 }""", "res://a.mat3d") is { Roughness: 0.1f } && said is [var ring] && ring.Contains("refers back to itself"), $"a ring of bases is said, and what the file says itself counts: {string.Join("; ", said)}");
         var alone = Read("""{ "base": "res://gone.mat3d", "roughness": 0.1, "normal_texture": "res://gone.png", "shader": "res://gone.shader3d" }""");
         check(alone.Roughness == 0.1f && alone.NormalPicture.IsNone && alone.Surface.IsNone && said.Count == 3, $"what is not there is said, and costs no other: {string.Join("; ", said)}");
 

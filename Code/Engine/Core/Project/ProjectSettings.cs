@@ -141,7 +141,7 @@ public static class SettingsValues
 
     /// <summary>Says that the file has a value there that the setting cannot be.</summary>
     public static void PassedOver(string section, string key, JsonElement value) =>
-        Log.Warning($"{ProjectFile.FileName}: {section}.{key} cannot be {Shortened(value.GetRawText())}, and is left as it was");
+        Log.Warning($"{ProjectFile.FileName}: Invalid value for '{section}.{key}': {Shortened(value.GetRawText())}. The value is ignored.");
 
     /// <summary>As much of a value as a line of the log has room for.</summary>
     internal static string Shortened(string text)

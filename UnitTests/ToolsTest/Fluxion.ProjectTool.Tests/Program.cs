@@ -175,7 +175,7 @@ void EditInsideInstances()
 async Task JoinsTheEditor(string project)
 {
     string[] run = ["run", "--project", Path.Combine(project, "Game"), "--no-build", "--", "--headless", "--user", Path.Combine(work.FullName, "User joined")];
-    Check(Dotnet(0, [.. run, "--frames", "3"]).Contains("plays alone"), "with no editor it plays alone");
+    Check(Dotnet(0, [.. run, "--frames", "3"]).Contains("runs on its own"), "with no editor it plays alone");
 
     var overlay = work.CreateSubdirectory("unsaved").FullName;
     Directory.CreateDirectory(Path.Combine(overlay, "scenes"));
@@ -194,7 +194,7 @@ async Task JoinsTheEditor(string project)
     while (!lines.Any(line => line.Contains("changed.json")) && watched.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(20);
     Check(lines.Any(line => line.Contains("changed.json")), "what is not saved in the editor is played, and its log is heard there: " + string.Join('\n', lines));
     var end = await played.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
-    Check(end is { Outcome: PlayOutcome.Stopped, ExitCode: 0 } && (await game).Contains("joined the editor"), "and it stops when the editor asks: " + end);
+    Check(end is { Outcome: PlayOutcome.Stopped, ExitCode: 0 } && (await game).Contains("connected to the editor"), "and it stops when the editor asks: " + end);
 }
 
 // A copy of a project as an older engine made it.

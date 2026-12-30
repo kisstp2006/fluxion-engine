@@ -231,7 +231,7 @@ public sealed partial class SceneWriter
         if (script.FromLegacyScene) return false;
         if (script.ScriptType.CanCreate) return true;
         if (_notMade.Add(script.ScriptType))
-            Diagnostics.Log.Warning($"{script.ScriptType.Name} is not saved in the scene: each of its constructors takes arguments, and one with none, private if need be, lets a scene make it");
+            Diagnostics.Log.Warning($"{script.ScriptType.Name} is not saved in the scene because it has no constructor without parameters. Add one; it can be private.");
         return false;
     }
 

@@ -17,15 +17,15 @@ internal sealed unsafe class GraphParts(Graphs graphs)
     {
         if (GraphOf(file, out wrong) is not { } graph) return null;
         if (Array.Find(graph.Messages, message => message.Name == name) is { } message) return new(new Said(graph, message), Described(message));
-        wrong = $"{graph.Path} has no message \"{name}\"";
+        wrong = $"{graph.Path} has no message '{name}'";
         return null;
     }
 
     public PartMethod? FindMethod(AssetId file, string name, out string wrong)
     {
         if (GraphOf(file, out wrong) is not { } graph) return null;
-        if (!graph.Functions.TryGetValue(name, out var function)) wrong = $"{graph.Path} has no function \"{name}\"";
-        else if (!function.IsConnectable) wrong = $"\"{name}\" of {graph.Path} is not offered to others: the graph has to say that it is";
+        if (!graph.Functions.TryGetValue(name, out var function)) wrong = $"{graph.Path} has no function '{name}'";
+        else if (!function.IsConnectable) wrong = $"Function '{name}' of {graph.Path} is not callable from outside. Enable this option in the graph";
         else
         {
             var parameters = function.Parameters.Select(static parameter => new ApiParameter(parameter.Name, NameOf(parameter.Type), DefaultOf(parameter)));
@@ -47,7 +47,7 @@ internal sealed unsafe class GraphParts(Graphs graphs)
         {
             var graph = graphs.Load(file);
             if (graph.HasCode) return graph;
-            wrong = $"{graph.Path} does not compile";
+            wrong = $"{graph.Path} could not be compiled";
         }
         catch (Exception failure) when (failure is InvalidOperationException or IOException or Fluxion.Vfs.VfsException)
         {

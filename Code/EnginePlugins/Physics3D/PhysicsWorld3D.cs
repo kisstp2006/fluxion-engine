@@ -284,7 +284,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
             if (_entities.Has<RigidBody3D>(entities[0]))
             {
                 foreach (var entity in entities)
-                    if (WarnsFirst(entity, out var thing)) Log.Warning($"{thing} has a {name} and a RigidBody3D: it is a rigid body, and the {name} does nothing", thing);
+                    if (WarnsFirst(entity, out var thing)) Log.Warning($"{thing}: {name} has no effect because the entity also has a RigidBody3D.", thing);
                 continue;
             }
             var places = chunk.Column<Transform3D>(0);

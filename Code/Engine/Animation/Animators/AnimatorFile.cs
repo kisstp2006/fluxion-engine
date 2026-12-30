@@ -57,8 +57,8 @@ public static class AnimatorFile
         using var document = JsonDocument.Parse(bytes.ToArray(), HandWrittenJson.Document);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version))
-            throw new InvalidDataException($"{source} is no animator controller: it has no \"{Header}\"");
-        if (!version.TryGetInt32(out var number)) throw new InvalidDataException($"{source}: \"{Header}\" is no version");
+            throw new InvalidDataException($"{source} is not an animator controller: \"{Header}\" is missing");
+        if (!version.TryGetInt32(out var number)) throw new InvalidDataException($"{source}: \"{Header}\" is not a version number");
         if (number > Version) throw new InvalidDataException($"{source} is of a newer version, {number}, than {Version}");
         return new Builder(source).Build(root);
     }
@@ -161,7 +161,7 @@ public static class AnimatorFile
         {
             if (name == null) return -1;
             var found = _parameters.FindIndex(parameter => parameter.Name == name);
-            if (found < 0) Log.Warning($"{source}: {what} names the parameter {name}, which it has not");
+            if (found < 0) Log.Warning($"{source}: Parameter '{name}', used by {what}, does not exist.");
             return found;
         }
 
@@ -173,7 +173,7 @@ public static class AnimatorFile
             var syncedTo = synced == null ? -1 : _layers.FindIndex(layer => layer.Name == synced);
             if (synced != null && (syncedTo < 0 || _layers[syncedTo].SyncedTo >= 0))
             {
-                Log.Warning($"{source}: the layer {name} is synced to {synced}, which is no layer before it with machines of its own");
+                Log.Warning($"{source}: Layer '{name}' is synced to '{synced}', which is not an earlier layer with state machines of its own.");
                 syncedTo = -1;
             }
             var machine = -1;
@@ -209,7 +209,7 @@ public static class AnimatorFile
             }
             if (depth >= DeepestTree)
             {
-                Log.Warning($"{source}: machines nest deeper than {DeepestTree} at {path}; those below are passed over");
+                Log.Warning($"{source}: State machines in '{path}' are nested deeper than {DeepestTree} levels. The deeper ones are ignored.");
                 return node;
             }
             foreach (var machine in Items(given, "machines"))
@@ -231,7 +231,7 @@ public static class AnimatorFile
             if (defaultName != null && Find(node, defaultName, downOnly: true) is { } found) start = found;
             else
             {
-                if (defaultName != null) Log.Warning($"{source}: the machine {LayerNameOf(node.Layer)}/{node.Path} has no {defaultName} to start in");
+                if (defaultName != null) Log.Warning($"{source}: State machine '{LayerNameOf(node.Layer)}/{node.Path}' has no default state '{defaultName}'. The first state is used.");
                 start = node.States.Count > 0 ? new NodeRef(NodeKind.State, node.States[0].Index)
                     : node.Machines.Count > 0 ? new NodeRef(NodeKind.Machine, node.Machines[0].Index) : new NodeRef(NodeKind.State, -1);
             }
@@ -247,7 +247,7 @@ public static class AnimatorFile
             var (machine, given) = _stateNodes[index];
             var held = _states[index];
             var layerName = LayerNameOf(held.Layer);
-            var what = $"the state {layerName}/{held.Path}";
+            var what = $"state '{layerName}/{held.Path}'";
             var motion = given.TryGetProperty("motion", out var motionJson) ? Motion(motionJson, what, 0) : -1;
             var behaviours = new List<string>();
             foreach (var behaviour in Items(given, "behaviours"))
@@ -284,10 +284,10 @@ public static class AnimatorFile
                     var root = _layerRoots[layer.SyncedTo]!;
                     if (Find(root, pair.Name, downOnly: true) is not { Kind: NodeKind.State } state)
                     {
-                        Log.Warning($"{source}: the synced layer {layer.Name} plays a motion for {pair.Name}, which {_layers[layer.SyncedTo].Name} has not");
+                        Log.Warning($"{source}: Synced layer '{layer.Name}' sets a motion for state '{pair.Name}', which layer '{_layers[layer.SyncedTo].Name}' does not have.");
                         continue;
                     }
-                    motions[state.Index] = Motion(pair.Value, $"the synced layer {layer.Name}'s {pair.Name}", 0);
+                    motions[state.Index] = Motion(pair.Value, $"state '{pair.Name}' of synced layer '{layer.Name}'", 0);
                 }
             }
             _layers[index] = layer with { SyncedMotions = motions };
@@ -346,20 +346,20 @@ public static class AnimatorFile
             else if (Text(given, "to") is { } name && Find(context, name, downOnly: false) is { } found) to = found;
             else
             {
-                Log.Warning($"{source}: a transition in {where} goes to {Text(given, "to") ?? "nothing"}, which is no state or machine there");
+                Log.Warning($"{source}: Transition in '{where}' has no valid target ('{Text(given, "to")}'). The transition is ignored.");
                 return null;
             }
             var first = _conditions.Count;
             foreach (var condition in Items(given, "conditions"))
             {
-                var parameter = ParameterNamed(Text(condition, "parameter"), $"a condition in {where}");
+                var parameter = ParameterNamed(Text(condition, "parameter"), $"a condition in '{where}'");
                 if (parameter < 0) continue;
                 var kind = _parameters[parameter].Kind;
                 var flagLike = kind is AnimatorParameterKind.Bool or AnimatorParameterKind.Trigger;
                 var mode = (ConditionMode)Choice(Text(condition, "mode"), ModeNames, flagLike ? (int)ConditionMode.If : (int)ConditionMode.Greater);
                 if (flagLike != mode is ConditionMode.If or ConditionMode.IfNot || (kind == AnimatorParameterKind.Float && mode is ConditionMode.Equals or ConditionMode.NotEqual))
                 {
-                    Log.Warning($"{source}: a condition in {where} asks {ModeNames[(int)mode]} of the {KindNames[(int)kind]} {_parameters[parameter].Name}");
+                    Log.Warning($"{source}: Condition '{ModeNames[(int)mode]}' in '{where}' cannot be used with the {KindNames[(int)kind]} parameter '{_parameters[parameter].Name}'. The condition is ignored.");
                     continue;
                 }
                 _conditions.Add(new ConditionDefinition(parameter, mode, Number(condition, "value") ?? 0));
@@ -368,7 +368,7 @@ public static class AnimatorFile
             var exitTime = Number(given, "exit_time");
             if (!alwaysAllowed && exitTime == null && conditions.Count == 0)
             {
-                Log.Warning($"{source}: a transition in {where} has no condition and no exit time, so is never taken");
+                Log.Warning($"{source}: Transition in '{where}' has no condition and no exit time. The transition is ignored.");
                 return null;
             }
             var definition = new TransitionDefinition(to, conditions, exitTime != null, exitTime ?? 0,
@@ -390,12 +390,12 @@ public static class AnimatorFile
             var kind = (MotionKind)Choice(Text(given, "tree"), TreeNames, 0);
             if (kind is MotionKind.None or MotionKind.Clip)
             {
-                Log.Warning($"{source}: {what} plays a motion that is no clip and no tree it knows");
+                Log.Warning($"{source}: The motion of {what} is neither a clip nor a known blend tree. The motion is ignored.");
                 return -1;
             }
             if (depth >= DeepestTree)
             {
-                Log.Warning($"{source}: {what} nests trees deeper than {DeepestTree}");
+                Log.Warning($"{source}: Blend trees in {what} are nested deeper than {DeepestTree} levels. The deeper ones are ignored.");
                 return -1;
             }
             var parameterX = -1;

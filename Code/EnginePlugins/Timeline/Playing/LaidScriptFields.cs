@@ -56,7 +56,7 @@ internal sealed class LaidScriptFields : WorldModule
         catch (Exception wrong)
         {
             field.IsRefused = true;
-            Log.Warning($"{place.Script}.{place.Field} does not take what a timeline gives it, and is left alone: {wrong.Message}", World.EntityOf(place.Entity));
+            Log.Warning($"{place.Script}.{place.Field} does not accept the value of the timeline and stays unchanged: {wrong.Message}", World.EntityOf(place.Entity));
         }
     }
 }

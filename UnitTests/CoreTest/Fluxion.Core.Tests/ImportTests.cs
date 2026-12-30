@@ -106,22 +106,22 @@ internal static partial class Program
             Check(warned.Count == warnings && (warnings == 0 || warned.Any(line => line.Contains(why))),
                   $"{text} is said: {string.Join("; ", warned)}");
         }
-        Wrong("""{ "tile_size": "large", "scale": 3 }""", level => level is { TileSize: 16, Scale: 3 }, "tile_size cannot be \"large\"");
-        Wrong("""{ "loop": 1, "filter": "soft", "theme": 4, "scale": null, "replacements": [1], "tile_size": 2.5 }""", level => level is { Loop: false, Scale: 1, TileSize: 16 }, "filter cannot be \"soft\"", warnings: 6);
-        Wrong("""{ "tile_size": 4, """, level => level.TileSize == 16, "passed over");
-        Wrong("[]", level => level.TileSize == 16, "no JSON object");
-        Wrong("", level => level.TileSize == 16, "passed over");
+        Wrong("""{ "tile_size": "large", "scale": 3 }""", level => level is { TileSize: 16, Scale: 3 }, "'tile_size': \"large\"");
+        Wrong("""{ "loop": 1, "filter": "soft", "theme": 4, "scale": null, "replacements": [1], "tile_size": 2.5 }""", level => level is { Loop: false, Scale: 1, TileSize: 16 }, "'filter': \"soft\"", warnings: 6);
+        Wrong("""{ "tile_size": 4, """, level => level.TileSize == 16, "is ignored");
+        Wrong("[]", level => level.TileSize == 16, "not a JSON object");
+        Wrong("", level => level.TileSize == 16, "is ignored");
         Wrong("""{ "base": "res://near.preset", "tile_size": 5 }""", level => level is { TileSize: 5, Loop: true }, "", warnings: 0);
-        Wrong("""{ "base": "res://nowhere.preset", "tile_size": 5 }""", level => level is { TileSize: 5, Loop: false }, "is not there");
-        Wrong("""{ "base": 7, "tile_size": 5 }""", level => level is { TileSize: 5, Loop: false }, "is no asset");
-        Wrong($$"""{ "base": "{{AssetId.Parse("uid://0190b8f0-0000-7000-8000-000000000001")}}", "tile_size": 5 }""", level => level.TileSize == 5, "is no asset");
+        Wrong("""{ "base": "res://nowhere.preset", "tile_size": 5 }""", level => level is { TileSize: 5, Loop: false }, "does not exist");
+        Wrong("""{ "base": 7, "tile_size": 5 }""", level => level is { TileSize: 5, Loop: false }, "is not an asset");
+        Wrong($$"""{ "base": "{{AssetId.Parse("uid://0190b8f0-0000-7000-8000-000000000001")}}", "tile_size": 5 }""", level => level.TileSize == 5, "is not an asset");
 
         files.WriteText("res://far.preset", $$"""{ "base": "{{near}}", "loop": true }""");
-        Wrong($$"""{ "base": "{{near}}" }""", level => level is { TileSize: 32, Loop: true }, "in a circle");
+        Wrong($$"""{ "base": "{{near}}" }""", level => level is { TileSize: 32, Loop: true }, "refers back to itself");
         files.WriteText("res://far.preset", $$"""{ "base": "{{far}}", "loop": true }""");
-        Wrong($$"""{ "base": "{{far}}" }""", level => level.Loop, "in a circle");
+        Wrong($$"""{ "base": "{{far}}" }""", level => level.Loop, "refers back to itself");
         files.WriteText("res://far.preset", """{ "for": "picture", "loop": true }""");
-        Wrong($$"""{ "base": "{{far}}", "scale": 4 }""", level => level is { Loop: false, Scale: 4 }, "is for a picture");
+        Wrong($$"""{ "base": "{{far}}", "scale": 4 }""", level => level is { Loop: false, Scale: 4 }, "is a preset for 'picture'");
         files.WriteText("res://far.preset", "broken");
         Wrong($$"""{ "base": "{{far}}", "scale": 4 }""", level => level.Scale == 4, "far.preset");
 
@@ -131,6 +131,6 @@ internal static partial class Program
         for (var depth = 0; depth < deep.Length; depth++)
             files.WriteText($"res://deep{depth}.preset", depth + 1 < deep.Length ? $$"""{ "base": "{{deep[depth + 1]}}", "tile_size": {{100 + depth}} }""" : """{ "loop": true }""");
         Wrong($$"""{ "base": "{{deep[1]}}" }""", level => level is { TileSize: 101, Loop: true }, "", warnings: 0);
-        Wrong($$"""{ "base": "{{deep[0]}}" }""", level => level is { TileSize: 100, Loop: false }, "one more than the 8");
+        Wrong($$"""{ "base": "{{deep[0]}}" }""", level => level is { TileSize: 100, Loop: false }, "exceeds the limit of 8 bases");
     }
 }

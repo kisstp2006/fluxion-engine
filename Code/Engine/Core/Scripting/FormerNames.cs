@@ -20,7 +20,7 @@ internal sealed class FormerNames<TKnown> where TKnown : class
         {
             var before = given + closedWith;
             if (_byFormerName.TryGetValue(before, out var taken) && taken.Name != name && !IsNewer(type, taken.Type))
-                Log.Error($"{name} and {taken.Name} both say they were called \"{before}\": what was saved under it is read as {taken.Name}");
+                Log.Error($"{name} and {taken.Name} both declare the former name '{before}'. Data saved under this name is read as {taken.Name}.");
             else _byFormerName[before] = (name, type, known);
         }
     }

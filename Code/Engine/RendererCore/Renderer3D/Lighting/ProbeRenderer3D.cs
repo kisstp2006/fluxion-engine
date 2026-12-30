@@ -65,7 +65,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     private readonly Dictionary<EntityId, Slot> _slots = [];
     private readonly Stack<int> _free = new();
     private readonly List<Found> _found = [];
-    private readonly NearestFew<Found> _near = new(static places => $"the 3D renderer keeps at most {places} reflection probes: the nearest have their light");
+    private readonly NearestFew<Found> _near = new(static places => $"Reflection probes are limited to {places}. Only the nearest are used.");
     private readonly List<EntityId> _gone = [];
     private readonly List<ProbeRecord> _ready = [];
     private Camera3D _faceLens;

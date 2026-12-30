@@ -123,7 +123,7 @@ internal sealed class CodeTaker(LiveTalk talk, GameApplication application)
         {
             // Some of it is in the newer code by now, and there is no way back.
             wrong = fault.Message;
-            Log.Error($"The newer code was taken in only in part: {fault}");
+            Log.Error($"The new code was only partly loaded: {fault}");
         }
         foreach (var assembly in code.Assemblies) _running[assembly.GetName().Name!] = assembly;
         foreach (var assembly in ready.Older!)
@@ -141,7 +141,7 @@ internal sealed class CodeTaker(LiveTalk talk, GameApplication application)
     {
         GC.Collect();
         _older.RemoveAll(older => !older.IsAlive);
-        if (_older.Count >= LooksAfter) Log.Warning($"{_older.Count} older versions of the game's code are still in memory, as something of the game holds them, such as a thread it began or a handler it gave to .NET.");
+        if (_older.Count >= LooksAfter) Log.Warning($"{_older.Count} older versions of the game's code are still in memory because the game holds references to them, such as a running thread or an event handler registered with .NET.");
     }
 
     private void Tell(Loaded taken, CodeReload? reload, string? wrong) => talk.Send(LiveWire.Took, json =>

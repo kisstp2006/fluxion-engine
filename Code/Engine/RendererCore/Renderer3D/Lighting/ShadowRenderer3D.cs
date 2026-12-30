@@ -367,7 +367,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         if (_grow && _itemCapacity >= ItemLimit && _clusterCapacity >= ClusterLimit && _vertexCapacity >= VertexLimit && _indexCapacity >= IndexLimit)
         {
             _grow = false;
-            if (!_toldOfLists) Log.Warning("shadows have more geometry than the 3D renderer draws into them, and some of them are missing pieces: fewer MostShadowedLights have less");
+            if (!_toldOfLists) Log.Warning("The shadows contain more geometry than the 3D renderer can draw. Some shadows are incomplete. Reduce MostShadowedLights.");
             _toldOfLists = true;
         }
         if (_grow)
@@ -395,7 +395,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         if (_planner.LampsWithout > 0 && !_warnedWithout)
         {
             _warnedWithout = true;
-            Log.Warning($"{_planner.LampsWithout} lamps in view got no shadow and light what is behind walls: MostShadowedLights is {MostShadowedLights}");
+            Log.Warning($"{_planner.LampsWithout} visible lights have no shadow and shine through walls. MostShadowedLights is {MostShadowedLights}.");
         }
         // On its way as soon as a light would cast a shadow, wherever it is, and made at once where one falls in view first.
         if (Active || !lights.ShadowRequests.IsEmpty) _atlas.Ask(_planner.AtlasSide);

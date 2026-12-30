@@ -63,7 +63,7 @@ public static class Live
         catch (Exception fault)
         {
             // One plugin's own: the game and the others go on.
-            Log.Error($"What takes \"{name}\" from the editor failed: {fault}");
+            Log.Error($"The editor message '{name}' could not be processed: {fault}");
         }
         return true;
     }

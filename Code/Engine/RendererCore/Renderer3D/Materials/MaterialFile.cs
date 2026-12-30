@@ -128,7 +128,7 @@ public sealed class MaterialFile
         }
         catch (Exception problem) when (problem is IOException or Fluxion.Image.ImageException or Fluxion.Vfs.VfsException)
         {
-            Log.Warning($"{from}: its {key}, {path}, is left out: {problem.Message}");
+            Log.Warning($"{from}: '{path}' for {key} could not be loaded and is ignored: {problem.Message}");
             _madeOf.Add(asset);
         }
     }

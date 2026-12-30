@@ -39,7 +39,7 @@ public sealed unsafe partial class GraphScript
     {
         if (Known(function) is not { } known) return false;
         if (Call(known, given, null, null, out _) is not { } wrong) return true;
-        Log.Warning($"{_graph}: {wrong}, and is not called");
+        Log.Warning($"{_graph}: {wrong}. The function is not called.");
         return false;
     }
 
@@ -139,7 +139,7 @@ public sealed unsafe partial class GraphScript
     {
         outcome = GraphOutcome.Raised;
         var parameters = function.Parameters;
-        if (given.Length > parameters.Count) return $"{function} is given {given.Length} values";
+        if (given.Length > parameters.Count) return $"{function} accepts {parameters.Count} values, but {given.Length} were given";
         var room = 0;
         foreach (var parameter in parameters) room += GraphValues.Aligned(parameter.Size, ArgumentAlignment);
         var values = stackalloc byte[room + ArgumentAlignment];
@@ -153,7 +153,7 @@ public sealed unsafe partial class GraphScript
                 var parameter = parameters[index];
                 args[index] = values;
                 if (index >= given.Length) parameter.Default(values);
-                else if (GraphValues.Write(parameter.Type, given[index], values, ref texts) is { } takes) return $"{function.Name} takes {takes} as \"{parameter.Name}\"";
+                else if (GraphValues.Write(parameter.Type, given[index], values, ref texts) is { } takes) return $"{function.Name} requires {takes} for '{parameter.Name}'";
                 values += GraphValues.Aligned(parameter.Size, ArgumentAlignment);
             }
             outcome = Run(function, args, result, ended);

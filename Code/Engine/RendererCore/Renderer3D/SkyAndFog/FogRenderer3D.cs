@@ -313,7 +313,7 @@ internal sealed class FogRenderer3D : IDisposable
 
     private readonly record struct NearVolume(FogVolume3D Volume, Transform3D Placed, Vector3 Half);
 
-    private readonly NearestFew<NearVolume> _volumesNear = new(static places => $"the 3D renderer shows at most {places} fog volumes a frame: the nearest are kept");
+    private readonly NearestFew<NearVolume> _volumesNear = new(static places => $"Fog volumes are limited to {places} per frame. Only the nearest are drawn.");
 
     /// <summary>The volumes within the fog's reach of the eye, the nearest <see cref="MostVolumes"/> of them, into the block.</summary>
     private uint GatherVolumes(GameWorld world, Transforms3D transforms, Vector3 eye, float far, float alpha, double seconds)

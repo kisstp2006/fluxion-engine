@@ -309,7 +309,7 @@ public sealed partial class Graphs : IDisposable
         if (loaded && Runtime.Cut(module) is > 0 and var ended)
         {
             CutOff++;
-            Log.Info($"{graph.Path}: {ended} waiting calls ended, as the graph is another now");
+            Log.Info($"{graph.Path}: {ended} waiting calls were cancelled because the graph was reloaded.");
         }
         graph.Pending = null;
     }

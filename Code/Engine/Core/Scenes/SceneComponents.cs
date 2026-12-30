@@ -108,7 +108,7 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
 
     internal override void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json, bool overriding)
     {
-        if (json.TokenType != JsonTokenType.StartObject) reader.Fail(Name, "a component, which is an object of its fields");
+        if (json.TokenType != JsonTokenType.StartObject) reader.Fail(Name, "an object with the fields of the component");
         var world = reader.World.Entities;
         var value = _defaults;
         var held = false;

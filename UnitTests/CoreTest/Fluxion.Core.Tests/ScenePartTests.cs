@@ -149,7 +149,7 @@ internal static partial class Program
         Check(entity.Get<Fluxion.Core.Tests.Scenes.Placed>().Value is { Turn: 7, Position.Y: 9 }, "until it is said to be on");
 
         var wrong = Catch<SceneException>(() => SceneParts.Set(entity, "Placed", """{ "turn": 1, "x": "far" }"""));
-        Check(wrong?.Message.Contains("/Placed/x: expected a number") == true && entity.Get<Fluxion.Core.Tests.Scenes.Placed>().Value.Turn == 7,
+        Check(wrong?.Message.Contains("/Placed/x: Expected a number") == true && entity.Get<Fluxion.Core.Tests.Scenes.Placed>().Value.Turn == 7,
               "a wrong value is said, where, and nothing is changed: " + wrong?.Message);
         Check(Throws<SceneException>(() => SceneParts.Set(entity, "Placed", "{ \"turn\": ")) && Throws<SceneException>(() => SceneParts.Set(entity, "Placed", "{} {}")),
               "text that is no JSON, or more than one object");
@@ -206,7 +206,7 @@ internal static partial class Program
         Log.AddWriter(log);
         var none = Read("\"\"");
         Log.RemoveWriter(log);
-        Check(none == new Forecaster().Open && log.Said is [var said] && said.Contains("one of none, north, east, south"), "and a name none has is said, and the default used: " + string.Join("\n", log.Said));
+        Check(none == new Forecaster().Open && log.Said is [var said] && said.Contains("none, north, east, south"), "and a name none has is said, and the default used: " + string.Join("\n", log.Said));
     }
 
     private static void EveryFieldOfAScript()

@@ -46,7 +46,7 @@ public sealed partial class Scripts
                 }
                 else
                 {
-                    reload.Lose($"{script.GetType().Name} on {script.Entity} is not in the newer code, so it is taken off");
+                    reload.Lose($"Script {script.GetType().Name} on {script.Entity} does not exist in the new code and was removed.");
                     onEntity.RemoveAt(index);
                     Count--;
                     takenOff = true;

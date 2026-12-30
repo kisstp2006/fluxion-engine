@@ -181,7 +181,7 @@ sealed class LiveTalk : IDisposable
                 if (held.Length < LongestLine) Array.Resize(ref held, held.Length * 2);
                 else
                 {
-                    if (!isTooLong) _complain?.Invoke($"a message of more than {LongestLine >> 20} MB is passed over");
+                    if (!isTooLong) _complain?.Invoke($"A message larger than {LongestLine >> 20} MB is ignored");
                     (used, isTooLong) = (0, true);
                 }
             }
@@ -205,7 +205,7 @@ sealed class LiveTalk : IDisposable
         }
         catch (JsonException)
         {
-            _complain?.Invoke("a line that is no message is passed over");
+            _complain?.Invoke("A line that is not a message is ignored");
         }
     }
 

@@ -22,7 +22,7 @@ public sealed class ScenePreload
         catch (Exception failure)
         {
             (Error, Finished) = (failure.Message, true);
-            Log.Error($"{path} is not made ready: {failure.Message}");
+            Log.Error($"{path} could not be preloaded: {failure.Message}");
         }
     }
 

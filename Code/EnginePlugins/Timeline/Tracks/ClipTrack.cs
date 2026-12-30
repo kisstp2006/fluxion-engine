@@ -64,7 +64,7 @@ internal static class BlockFields
     public static T Read<T>(TimelineObject json, T block) where T : TimelineBlock
     {
         (block.Id, block.At, block.Length, block.From, block.Speed) = (json.Text("id"), json.Time("at"), json.Seconds("length"), json.Seconds("from"), json.Number("speed", 1));
-        return block.Speed > 0 ? block : throw json.Wrong("speed", "has to be more than nought");
+        return block.Speed > 0 ? block : throw json.Wrong("speed", "must be greater than 0");
     }
 
     public static void Write(TimelineWriter json, TimelineBlock block)

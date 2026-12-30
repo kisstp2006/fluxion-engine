@@ -128,8 +128,8 @@ public sealed partial class SceneReader
     /// belong to that file when the scene is written.</summary>
     private IEnumerable<float> ReadLayerScene(string path, EntityId layer, List<EntityId> made)
     {
-        var files = _options.Files ?? throw Wrong(Scene.LayerKey, "a layer's scene, which a scene read without its files cannot open");
-        if (_within.Count >= MostNesting || !_within.Add(path)) throw new SceneException($"{_source}: \"{path}\" is a layer of itself, and would never end");
+        var files = _options.Files ?? throw Wrong(Scene.LayerKey, "a file system to read the layer's scene from");
+        if (_within.Count >= MostNesting || !_within.Add(path)) throw new SceneException($"{_source}: Layer '{path}' contains itself");
         var first = _spawned.Count;
         try
         {

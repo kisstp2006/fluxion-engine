@@ -18,10 +18,10 @@ public readonly record struct XrFrameTiming(float RefreshRate, int Ended, int To
         var invariant = CultureInfo.InvariantCulture;
         var rate = RefreshRate > 0 ? string.Create(invariant, $" at {RefreshRate:0.#} Hz") : "";
         var gpu = FramesTimed > 0
-            ? string.Create(invariant, $"the frame took {MedianFrameMilliseconds:0.0} ms of the GPU in the median of {FramesTimed} frames timed")
-            : "the GPU's time over the frame was not read";
+            ? string.Create(invariant, $"Median GPU time: {MedianFrameMilliseconds:0.0} ms over {FramesTimed} measured frames")
+            : "GPU time was not measured";
         return string.Create(invariant,
-            $"The headset ended {Ended} frames{rate}, {ToRender} of them to draw, of which {Late} came a refresh or more late and the longest gap between two was {LongestGapMilliseconds:0.0} ms, and {gpu}.");
+            $"Headset: {Ended} frames{rate}, {ToRender} rendered, {Late} late by a refresh or more. Longest gap between frames: {LongestGapMilliseconds:0.0} ms. {gpu}.");
     }
 }
 

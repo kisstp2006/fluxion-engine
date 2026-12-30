@@ -62,7 +62,7 @@ internal sealed unsafe class ConnectionCall
             foreach (var value in given.RootElement.EnumerateObject())
                 if (!Array.Exists(method.Parameters, parameter => parameter.Name == value.Name))
                 {
-                    wrong = ($"{ConnectionRow.WithKey}/{value.Name}", $"{says.Call} takes no \"{value.Name}\", but {Names(method.Parameters)}");
+                    wrong = ($"{ConnectionRow.WithKey}/{value.Name}", $"'{says.Call}' has no parameter '{value.Name}'. Its parameters: {Names(method.Parameters)}");
                     return null;
                 }
         var constants = new ConnectionConstants(method.Parameters.Length, method.Described, takesPointers: method.Answer is null);
@@ -74,7 +74,7 @@ internal sealed unsafe class ConnectionCall
             JsonElement value = default;
             var isGiven = given is not null && given.RootElement.TryGetProperty(parameter.Name, out value);
             if (isGiven) why = Take(value, parameter, message, constants, index, out arguments[index]);
-            else if (parameter.Default is null) why = $"{says.Call} has to be given \"{parameter.Name}\"";
+            else if (parameter.Default is null) why = $"'{says.Call}' requires a value for '{parameter.Name}'";
             else (why, arguments[index]) = (null, new(Source.Constant, constants.AddDefault(parameter, index)));
             if (why is null) continue;
             wrong = ($"{ConnectionRow.WithKey}/{parameter.Name}", why);
@@ -93,32 +93,32 @@ internal sealed unsafe class ConnectionCall
             foreach (var field in message.Holds?.Fields ?? [])
             {
                 if (field.Name != name) continue;
-                if (field.Type != parameter.Type) return $"{message.Event.Name}'s {name} is {field.Type}, and {parameter.Name} takes {parameter.Type}";
+                if (field.Type != parameter.Type) return $"'{name}' of {message.Event.Name} is of type {field.Type}, but '{parameter.Name}' requires {parameter.Type}";
                 argument = new(Source.MessageField, field.Offset);
                 return null;
             }
-            return $"{message.Event.Name} has no \"{name}\"";
+            return $"{message.Event.Name} has no field '{name}'";
         }
         var isEntity = parameter.Type == ApiTypeNames.Handle;
         if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(SenderKey, out var sender))
         {
-            if (!isEntity || sender.ValueKind != JsonValueKind.True) return $"{parameter.Name} takes {parameter.Type}, and not the sender";
+            if (!isEntity || sender.ValueKind != JsonValueKind.True) return $"'{parameter.Name}' requires {parameter.Type}, not the sender";
             argument = new(Source.Sender);
             return null;
         }
         if (isEntity && value.ValueKind == JsonValueKind.String)
         {
-            if (!Uuid.TryParse(value.GetString(), out var uuid)) return $"{parameter.Name} takes the UUID of an entity";
+            if (!Uuid.TryParse(value.GetString(), out var uuid)) return $"'{parameter.Name}' requires the UUID of an entity";
             argument = new(Source.Entity, Uuid: uuid);
             return null;
         }
         var why = constants.Add(parameter.Type, value, index, out var offset);
         argument = new(Source.Constant, offset);
-        return why is null ? null : $"{parameter.Name} takes {why}";
+        return why is null ? null : $"'{parameter.Name}' requires {why}";
     }
 
     /// <summary>What a method takes, to be said.</summary>
-    private static string Names(ApiParameter[] parameters) => parameters.Length == 0 ? "nothing" : string.Join(", ", parameters.Select(static parameter => parameter.Name));
+    private static string Names(ApiParameter[] parameters) => parameters.Length == 0 ? "none" : string.Join(", ", parameters.Select(static parameter => parameter.Name));
 
     /// <summary>Calls the method: of <paramref name="script"/>, or of what <paramref name="target"/> has.</summary>
     public void Run(ConnectionRow row, GameWorld world, EntityId target, Script? script, byte* message)

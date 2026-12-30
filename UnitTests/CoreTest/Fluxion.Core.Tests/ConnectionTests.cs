@@ -132,7 +132,7 @@ internal static partial class Program
         using (var world = TestWorld())
         {
             var said = Logged(() => Scene.Load(world, Encoding.UTF8.GetBytes(SceneOf(""))));
-            Check(said.Contains("/entities/0/scripts/0/Bell") && said.Contains("has no Timer"), "a part that is not there is said with its place: " + said);
+            Check(said.Contains("/entities/0/scripts/0/Bell") && said.Contains("has no Timer component"), "a part that is not there is said with its place: " + said);
             var door = world.FindByName("Portal").GetScript<Portal>()!;
             Check(!door.Bell.Exists && door.Bell.Entity.Name == "Bell" && Encoding.UTF8.GetString(Scene.Save(world)).Contains($"\"Bell\": \"{Bell}\""), "the link is kept, and written back");
         }
@@ -287,17 +287,17 @@ internal static partial class Program
         // Each does nothing, and is said with the place that is wrong in it.
         (string Row, string Place, string Said)[] wrong =
         [
-            ($$"""{ "on": "No.Such",   "to": "{{PortalUuid}}", "call": "{{Call}}.Open" }""", "on", "has a message \"No.Such\""),
+            ($$"""{ "on": "No.Such",   "to": "{{PortalUuid}}", "call": "{{Call}}.Open" }""", "on", "Message 'No.Such' does not exist"),
             ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.NotMarked" }""", "call", "marked [Connectable]"),
-            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "Old.Thing.Open", "with": {"a":[1 ,2]} }""", "call", "no code here has a part"),
-            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "speed": "fast" } }""", "with/speed", "a number"),
-            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "haste": 1 } }""", "with/haste", "takes no \"haste\", but speed"),
-            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Count" }""", "with/points", "has to be given"),
-            ($$"""{ "on": "Scored", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "speed": { "from": "Points" } } }""", "with/speed", "is int"),
+            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "Old.Thing.Open", "with": {"a":[1 ,2]} }""", "call", "Component or script 'Old.Thing' does not exist"),
+            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "speed": "fast" } }""", "with/speed", "requires a number"),
+            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "haste": 1 } }""", "with/haste", "has no parameter 'haste'. Its parameters: speed"),
+            ($$"""{ "on": "Timer.Timeout", "to": "{{PortalUuid}}", "call": "{{Call}}.Count" }""", "with/points", "requires a value for 'points'"),
+            ($$"""{ "on": "Scored", "to": "{{PortalUuid}}", "call": "{{Call}}.Open", "with": { "speed": { "from": "Points" } } }""", "with/speed", "is of type int"),
             ("""{ "on": "Timer.Timeout", "to": "somewhere", "call": "Timer.Stop" }""", "to", "the UUID"),
-            ("""{ "call": "Timer.Stop" }""", "", "says \"on\""),
-            ("""{ "on": "Timer.Timeout", "call": "Timer.Stop", "newer": 1 }""", "newer", "has no"),
-            ("7", "", "an object"),
+            ("""{ "call": "Timer.Stop" }""", "", "'on' is missing"),
+            ("""{ "on": "Timer.Timeout", "call": "Timer.Stop", "newer": 1 }""", "newer", "Unknown property 'newer'"),
+            ("7", "", "Expected a connection object"),
         ];
         var rows = string.Join(", ", wrong.Select(static each => each.Row));
         GameWorld? world = null;
@@ -328,8 +328,8 @@ internal static partial class Program
             button.Send(new Timer.Timeout());
             button.Send(new Timer.Timeout());
             said = Logged(seeking.Step);
-            Check(said.Split("\n", StringSplitOptions.RemoveEmptyEntries).Length == 3 && said.Contains("connections/0/to: no entity") && said.Contains("connections/1/to: the entity it called was deleted")
-                  && said.Contains("connections/2/call") && said.Contains("has no " + Call), "each missing target once: " + said);
+            Check(said.Split("\n", StringSplitOptions.RemoveEmptyEntries).Length == 3 && said.Contains("connections/0/to: No entity") && said.Contains("connections/1/to: The target entity was deleted")
+                  && said.Contains("connections/2/call") && said.Contains("has no component or script '" + Call), "each missing target once: " + said);
             var late = seeking.Spawn();
             late.Name = "Late";
             late.Uuid = Uuid.Parse(Missing);

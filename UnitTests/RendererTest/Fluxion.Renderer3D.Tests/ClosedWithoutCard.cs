@@ -116,7 +116,7 @@ static unsafe class ClosedWithoutCard
         Stop(application.Graphics!.Device);
         var (thrown, said) = Ended(application);
         check(thrown is null, $"a game whose card stopped ends as any does; thrown was: {thrown}");
-        check(said.Count(static line => line.StartsWith("As the game ended", StringComparison.Ordinal)) == 1 && said.TrueForAll(static line => line.Contains("graphics card", StringComparison.Ordinal)),
+        check(said.Count(static line => line.StartsWith("The game closed without", StringComparison.Ordinal)) == 1 && said.TrueForAll(static line => line.Contains("graphics card", StringComparison.Ordinal)),
               $"and the log says what was left undone: {string.Join(" | ", said)}");
     }
 

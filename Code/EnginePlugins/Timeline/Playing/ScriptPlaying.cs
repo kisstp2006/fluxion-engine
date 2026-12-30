@@ -42,17 +42,17 @@ internal sealed class ScriptPlaying : TrackPlaying
 
     public static TrackPlaying? Of(ScriptTrack track, TrackBinder binder)
     {
-        if (track.Keys.Count == 0) return binder.Refuse("it has no key");
+        if (track.Keys.Count == 0) return binder.Refuse("the track has no keys");
         if (binder.World.EntityOf(binder.Entity).GetScript(track.Script) is not { } script)
-            return KeptPlaying.IsKept(track, binder) ? KeptPlaying.Of(track, binder) : binder.Refuse($"the entity has no script {track.Script}");
+            return KeptPlaying.IsKept(track, binder) ? KeptPlaying.Of(track, binder) : binder.Refuse($"the entity has no script '{track.Script}'");
         var type = script.ScriptType;
-        if (type.Field(track.Field) is not { } field) return binder.Refuse($"{track.Script} has no field {track.Field} that a scene holds");
+        if (type.Field(track.Field) is not { } field) return binder.Refuse($"{track.Script} has no field '{track.Field}' that is saved in scenes");
         if (ScriptValues.KindOf(field.ValueType) is not ValueKind.None and var kind)
         {
             var way = new AnimationTrack("", "");
             return KeyValues.TryRead(track, kind, way, out var wrong) ? new ScriptPlaying(track, binder, type, field, way, []) : binder.Refuse(wrong);
         }
-        if (!type.CanCreate) return binder.Refuse($"{track.Script} is no script that a scene can hold");
+        if (!type.CanCreate) return binder.Refuse($"{track.Script} cannot be created by a scene");
         try
         {
             return new ScriptPlaying(track, binder, type, field, way: null, ReadSteps(track, binder, type, field));

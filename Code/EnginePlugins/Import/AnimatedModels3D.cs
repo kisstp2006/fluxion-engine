@@ -57,7 +57,7 @@ internal static class ModelDrawings
         {
             if (model.GivenMaterials[material] is not { Path: { } path, Read: { } read }) continue;
             given[material] = resources.Load<Material>(path, read);
-            if (resources.ErrorOf(given[material]) is { } problem) Log.Warning($"{prefix}: a material its import gives is drawn plain: {problem}");
+            if (resources.ErrorOf(given[material]) is { } problem) Log.Warning($"{prefix}: A material from the import settings could not be loaded. A default material is used: {problem}");
         }
         model.DrawnMeshes = drawing.Keep(model.Model, resources, prefix, given);
         model.GivenMaterials = [];

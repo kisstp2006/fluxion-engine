@@ -102,7 +102,7 @@ internal sealed class ConnectionRow
         json.Read();
         if (json.TokenType != JsonTokenType.StartObject)
         {
-            Fault = ("", "expected a connection, which is an object", SceneProblemKind.WrongValue);
+            Fault = ("", "Expected a connection object", SceneProblemKind.WrongValue);
             return;
         }
         string? on = null, call = null, with = null;
@@ -134,19 +134,19 @@ internal sealed class ConnectionRow
                 default:
                     Fault ??= (key, key switch
                     {
-                        OnKey => "expected a message by its name",
-                        CallKey => "expected a part and its method, \"Timer.Start\"",
-                        ToKey => "expected the UUID of the entity that is called",
-                        WithKey => "expected what the method is given, an object of its parameters",
-                        OnceKey or LaterKey => "expected true or false",
-                        _ => $"a connection has no \"{key}\"",
+                        OnKey => "Expected the name of a message",
+                        CallKey => "Expected a component or script and its method, for example 'Timer.Start'",
+                        ToKey => "Expected the UUID of the entity to call",
+                        WithKey => "Expected an object with the parameters of the method",
+                        OnceKey or LaterKey => "Expected true or false",
+                        _ => $"Unknown property '{key}' of a connection",
                     }, SceneProblemKind.WrongValue);
                     json.Skip();
                     break;
             }
         }
         if (Fault is null && (on is null || call is null))
-            Fault = ("", $"a connection says \"{(on is null ? OnKey : CallKey)}\"", SceneProblemKind.WrongValue);
+            Fault = ("", $"Property '{(on is null ? OnKey : CallKey)}' is missing", SceneProblemKind.WrongValue);
         if (Fault is null) Says = new(on!, to, call!, once, later) { With = with };
     }
 

@@ -143,7 +143,7 @@ public sealed class BoolCVar : CVar<bool>
                 return true;
             default:
                 value = false;
-                problem = $"{Name} is true or false, not \"{text}\"";
+                problem = $"Invalid value for {Name}: '{text}'. Expected true or false.";
                 return false;
         }
     }
@@ -172,7 +172,7 @@ public sealed class IntCVar : CVar<int>
     {
         problem = "";
         if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value >= Minimum && value <= Maximum) return true;
-        problem = $"{Name} is a whole number from {Minimum} to {Maximum}, not \"{text}\"";
+        problem = $"Invalid value for {Name}: '{text}'. Expected an integer from {Minimum} to {Maximum}.";
         return false;
     }
 }
@@ -202,7 +202,7 @@ public sealed class FloatCVar : CVar<float>
         problem = "";
         if (float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && !float.IsNaN(value) &&
             value >= Minimum && value <= Maximum) return true;
-        problem = $"{Name} is a number from {Format(Minimum)} to {Format(Maximum)}, not \"{text}\"";
+        problem = $"Invalid value for {Name}: '{text}'. Expected a number from {Format(Minimum)} to {Format(Maximum)}.";
         return false;
     }
 }

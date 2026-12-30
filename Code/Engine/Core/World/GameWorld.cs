@@ -85,7 +85,7 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
             if (reload.Remake(module) is WorldModule made) _modules[index] = made;
             else
             {
-                reload.Lose($"the world's {module.GetType().Name} is not in the newer code, so it leaves the world");
+                reload.Lose($"World module {module.GetType().Name} does not exist in the new code and was removed.");
                 _modules.RemoveAt(index--);
             }
         }

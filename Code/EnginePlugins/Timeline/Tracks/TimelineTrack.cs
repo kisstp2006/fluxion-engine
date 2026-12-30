@@ -67,7 +67,7 @@ public sealed class UnknownTrack(string kind) : TimelineTrack
 
     protected internal override bool NeedsRole => false;
 
-    protected internal override TrackPlaying? Bind(TrackBinder binder) => binder.Refuse($"nothing here plays a track of the kind \"{Kind}\"");
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => binder.Refuse($"track type '{Kind}' does not exist");
 }
 
 /// <summary>The kinds of tracks there are, by the names that files give them. A plugin or a game adds one of its own as it starts:
@@ -122,6 +122,6 @@ public static class TimelineTrackKinds
             foreach (var kind in gone) Makers.Remove(kind);
         }
         if (gone.Count > 0 && LoadedCode.IsReplaced(assembly))
-            Log.Warning($"The newer code of {assembly.GetName().Name} did not add its kinds of timeline tracks again ({string.Join(", ", gone)}), and a timeline that is read now passes over them: add them in OnReloaded too, or start the game anew");
+            Log.Warning($"The reloaded code of {assembly.GetName().Name} did not register its timeline track types ({string.Join(", ", gone)}). Timelines loaded from now on ignore these tracks. Register the types in OnReloaded as well, or restart the game.");
     }
 }

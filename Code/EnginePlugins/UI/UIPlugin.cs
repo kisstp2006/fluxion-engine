@@ -225,7 +225,7 @@ public sealed partial class UserInterface : GameService
         {
             _assets = new InterfaceAssets(_application.Files, _application.Resources, primary, name);
             if (_text.FallbackFonts.Length > MostFallbackFonts)
-                Log.Warning($"the interface takes the first {MostFallbackFonts} of the project's {_text.FallbackFonts.Length} fallback fonts");
+                Log.Warning($"The user interface uses only the first {MostFallbackFonts} of the project's {_text.FallbackFonts.Length} fallback fonts.");
             foreach (var fallback in _text.FallbackFonts.AsSpan(0, Math.Min(_text.FallbackFonts.Length, MostFallbackFonts)))
                 if (PathOf(fallback) is { } path) _assets.AddFallback(path);
             if (OperatingSystem.IsWindows() && Fonts2D.SystemFontNamed(WindowsEmojiFont) is var emoji && File.Exists(emoji)) _assets.AddFallback(emoji);
@@ -244,7 +244,7 @@ public sealed partial class UserInterface : GameService
         }
         if (_themePath.Length > 0 && _application.Files.TryReadBytes(_themePath, out var theme) &&
             !SceneThemes.IsSceneTheme(theme) && Ui.ApplyTheme(theme, out var problem) != 0)
-            Log.Warning($"the theme {_themePath} was not taken: {problem}");
+            Log.Warning($"UI theme '{_themePath}' could not be applied: {problem}");
         _application.AddEventListener(_listener);
         Resources.AddReloader(this);
     }
@@ -260,7 +260,7 @@ public sealed partial class UserInterface : GameService
         }
         catch (Exception failed) when (failed is IOException or Fluxion.RendererCore.Fonts.FontException)
         {
-            Log.Warning($"the interface has no font ({failed.Message}): it is laid out and not drawn");
+            Log.Warning($"No font could be loaded for the user interface ({failed.Message}). The user interface is not drawn.");
             return default;
         }
     }
@@ -269,7 +269,7 @@ public sealed partial class UserInterface : GameService
     private string? PathOf(AssetId font)
     {
         if (_application.Files.Assets.PathOf(font) is { } path) return path;
-        Log.Warning($"the interface goes without the project's font {font}: there is none");
+        Log.Warning($"Font '{font}' from the project settings does not exist and is ignored.");
         return null;
     }
 

@@ -136,7 +136,7 @@ internal sealed class DecalList3D : IDisposable
         SortVisible(visible);
         if (visible > most)
         {
-            if (!_warned) Log.Warning($"the 3D renderer draws at most {most} box decals a frame at this size: the nearest are kept");
+            if (!_warned) Log.Warning($"Box decals are limited to {most} per frame at this resolution. Only the nearest are drawn.");
             _warned = true;
             visible = most;
         }

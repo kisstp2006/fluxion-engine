@@ -273,7 +273,7 @@ internal sealed class MaterialXTranslation
             case "specular_roughness": material.Roughness = value; NumberMap(OpenPbrInput.SpecularRoughness, source); break;
             case "specular_ior":
                 material.Ior = value;
-                if (pictured) _notes.Add("an IOR's picture is not read");
+                if (pictured) _notes.Add("Textures are not supported for the IOR.");
                 break;
             case "specular_roughness_anisotropy":
                 open.SpecularRoughnessAnisotropy = value;
@@ -333,7 +333,7 @@ internal sealed class MaterialXTranslation
                 if (pictured) material.OcclusionPicture = Load(source, PictureUse.Data);
                 break;
             default:
-                _notes.Add($"{target} has no place here");
+                _notes.Add($"'{target}' is not supported.");
                 break;
         }
     }
@@ -354,7 +354,7 @@ internal sealed class MaterialXTranslation
     /// <summary>An input the renderer has no picture for: a picture given it is told of.</summary>
     private void Unpictured(PlainValue source, string target)
     {
-        if (source.Picture is not null) _notes.Add($"{target} has no picture here");
+        if (source.Picture is not null) _notes.Add($"Textures are not supported for '{target}'.");
     }
 
     /// <summary>The source's picture as the caller keeps it for <paramref name="use"/>: one not there is told of. The
@@ -363,7 +363,7 @@ internal sealed class MaterialXTranslation
     {
         var path = source.Picture!;
         var picture = _pictures(path, use);
-        if (picture.IsNone) _notes.Add($"the picture {path} is not there");
+        if (picture.IsNone) _notes.Add($"Texture '{path}' does not exist.");
         if (source.Tiling is null && source.Offset is null) return picture;
         var placing = (Tiling: source.Tiling ?? Vector2.One, Offset: source.Offset ?? Vector2.Zero);
         if (_placed is not { } placed)
@@ -371,7 +371,7 @@ internal sealed class MaterialXTranslation
             _placed = placing;
             (Material.PictureScale, Material.PictureOffset) = placing;
         }
-        else if (placed != placing) _notes.Add($"{path} is laid otherwise than the material's first picture, and is laid as that");
+        else if (placed != placing) _notes.Add($"Texture '{path}' has a different UV placement than the material's first texture. The placement of the first texture is used.");
         return picture;
     }
 }

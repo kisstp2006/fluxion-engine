@@ -78,7 +78,7 @@ public sealed class NodeLibrary
         {
             _faults.Add($"{file.Name}:{fault}");
             // A plugin's file that is wrong takes none of the others with it.
-            Log.Error($"the nodes of material graphs: {_faults[^1]}");
+            Log.Error($"Material graph nodes: {_faults[^1]}");
         }
         foreach (var kind in file.Kinds)
         {

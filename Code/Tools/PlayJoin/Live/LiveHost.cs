@@ -52,7 +52,7 @@ internal sealed class LiveHost : IDisposable
     {
         (_application, _awaitsPictures) = (application, isShownThere);
         _pipe = new(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        _talk = new(_pipe, Hear, Left, what => Log.Warning($"From the editor: {what}."));
+        _talk = new(_pipe, Hear, Left, what => Log.Warning($"Connection to the editor: {what}."));
         (_tree, _things, _figures, _code, _files, _pictures) = (new(_talk), new(_talk, application), new(_talk, application), new(_talk, application), new(_talk, application), new(_talk, application));
         (_camera, _frame) = (new(_talk, application), new(application, _things));
         _looks = [_tree.Lists, _things.Fields, _tree.Search];
@@ -78,7 +78,7 @@ internal sealed class LiveHost : IDisposable
         }
         catch (Exception failure) when (failure is IOException or TimeoutException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
         {
-            if (!_isLeft) Log.Warning($"The editor cannot look into the game: {failure.Message}");
+            if (!_isLeft) Log.Warning($"The editor could not connect to the game: {failure.Message}");
             Left();
             return;
         }
@@ -144,7 +144,7 @@ internal sealed class LiveHost : IDisposable
         {
             if (_isJoined) HearAll();
             if (Stopwatch.GetElapsedTime(began) < PicturesTime) continue;
-            Log.Warning("The editor does not show the game's picture: the game has its own window.");
+            Log.Warning("The editor cannot display the game because the game has its own window.");
             break;
         }
         if (!_pictures.IsTaken) _application.ShowItself();
@@ -169,7 +169,7 @@ internal sealed class LiveHost : IDisposable
         }
         catch (Exception fault)
         {
-            Log.Error($"The editor's \"{kind}\" could not be done: {fault}");
+            Log.Error($"The editor command '{kind}' failed: {fault}");
         }
     }
 

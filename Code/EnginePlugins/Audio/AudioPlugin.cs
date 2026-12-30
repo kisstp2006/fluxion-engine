@@ -53,7 +53,7 @@ public readonly record struct AudioBusId(byte Index) : ISceneNamed<AudioBusId>
         var name = reader.Text(ref json, key);
         if (name == Sounds.MasterName) return Master;
         if (WorldSounds.Of(reader, key).Buses.TryGet(name, out var bus)) return bus;
-        Log.Warning($"no bus is called \"{name}\": what a scene has on it is mixed on the master");
+        Log.Warning($"Audio bus '{name}' does not exist. Its sounds are played on the master bus.");
         return Master;
     }
 
@@ -197,7 +197,7 @@ public sealed partial class Sounds : GameService
         }
         catch (AudioException failed)
         {
-            Log.Warning($"no sound ({failed.Message}): the game plays silently");
+            Log.Warning($"Audio is not available ({failed.Message}). The game runs without sound.");
             Device = new Device(Backend.None);
         }
         Silent = Device.Info.Backend == Backend.None;
@@ -240,7 +240,7 @@ public sealed partial class Sounds : GameService
         }
         catch (Exception failed) when (failed is IOException or NotSupportedException or AudioException)
         {
-            Log.Warning($"a scene's sound cannot be had ({failed.Message}): it plays nothing");
+            Log.Warning($"A sound could not be loaded ({failed.Message}). It is not played.");
             return _byPath[name] = Add(default, asset, null);
         }
     }
@@ -349,7 +349,7 @@ internal sealed class WorldSounds(Sounds sounds) : WorldModule
 
     public static Sounds Of(SceneReader reader, string key)
     {
-        if (!reader.World.TryGetModule<WorldSounds>(out var module)) reader.FailWithoutService(key, "this world has no sound, as the Audio plugin is off");
+        if (!reader.World.TryGetModule<WorldSounds>(out var module)) reader.FailWithoutService(key, "The Audio plugin is not enabled");
         return module.Sounds;
     }
 

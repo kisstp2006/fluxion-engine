@@ -197,7 +197,7 @@ public sealed partial class PhysicsWorld3D
         link = new ShapeLink { Entity = entity, Owner = owner, Body = body, MadeFrom = inputs };
         if (!TryShape(ref link, inputs, entity, out var definition))
         {
-            if (WarnsFirst(entity, out var thing)) Log.Warning($"the collider on {thing} makes no shape: it has no size, no mesh to be made from, or a number in it is not finite", thing);
+            if (WarnsFirst(entity, out var thing)) Log.Warning($"{thing}: The collider has no shape. It has neither a size nor a mesh, or one of its values is not finite.", thing);
             return;
         }
         try
@@ -209,7 +209,7 @@ public sealed partial class PhysicsWorld3D
         }
         catch (PhysicsException failed) when (failed.Status == PhysicsStatus.MeshOnMovingBody)
         {
-            if (WarnsFirst(entity, out var thing)) Log.Warning($"the mesh collider on {thing} is on a body that moves: a mesh has no inside, so only what never moves can be one - use convex", thing);
+            if (WarnsFirst(entity, out var thing)) Log.Warning($"{thing}: A mesh collider cannot be used on a moving body. Use a convex collider.", thing);
             Release(ref link);
         }
     }
@@ -313,7 +313,7 @@ public sealed partial class PhysicsWorld3D
         }
         catch (PhysicsException failed) when (failed.Status == PhysicsStatus.FlatHull)
         {
-            Log.Warning($"the mesh of the convex collider on {World.EntityOf(entity)} is flat: no solid round it");
+            Log.Warning($"{World.EntityOf(entity)}: The mesh of the convex collider is flat. A convex collider requires a mesh with volume.");
             return false;
         }
         _hulls[key] = new Made<Hull> { Held = hull, Users = 1 };

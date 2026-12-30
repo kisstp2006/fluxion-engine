@@ -47,8 +47,8 @@ public static class AnimationFile
         using var document = Parse(bytes, source);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version))
-            throw new InvalidDataException($"{source} is no animation library: it has no \"{Header}\"");
-        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number)) throw new InvalidDataException($"{source}: \"{Header}\" is no version");
+            throw new InvalidDataException($"{source} is not an animation library: \"{Header}\" is missing");
+        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number)) throw new InvalidDataException($"{source}: \"{Header}\" is not a version number");
         if (number > Version) throw new InvalidDataException($"{source} is of a newer version, {number}, than {Version}");
         var library = new AnimationLibrary(source);
         foreach (var given in Items(root, "animations")) ReadClip(library, given);
@@ -65,7 +65,7 @@ public static class AnimationFile
         }
         catch (JsonException wrong)
         {
-            throw new InvalidDataException($"{source} is no JSON: {wrong.Message}", wrong);
+            throw new InvalidDataException($"{source} is not valid JSON: {wrong.Message}", wrong);
         }
     }
 
@@ -96,13 +96,13 @@ public static class AnimationFile
             {
                 if (KeyValueOf(Field(keyJson, "value"), kind) is not { } value)
                 {
-                    Log.Warning($"{library.Source}: a key of {name}'s {property} has no value that moves");
+                    Log.Warning($"{library.Source}: A key of '{property}' in animation '{name}' has no valid value. The key is ignored.");
                     continue;
                 }
                 if (kind != ValueKind.None && !isToldOf && !(field?.Takes(value.Kind) ?? value.Kind == kind))
                 {
                     isToldOf = true;
-                    Log.Warning($"{library.Source}: a key of {name}'s {property} is a {value.Kind}, and moves nothing: it has to be a {kind}");
+                    Log.Warning($"{library.Source}: A key of '{property}' in animation '{name}' is of type {value.Kind} instead of {kind} and has no effect.");
                 }
                 track.Keys.Add(new AnimationKey(Number(keyJson, "time") ?? 0, value, Easing.Parse(Text(keyJson, "ease"))));
                 track.SetHandles(track.Keys.Count - 1, new KeyHandles(HandleOf(keyJson, "in", value.Kind, track, library), HandleOf(keyJson, "out", value.Kind, track, library)));
@@ -133,7 +133,7 @@ public static class AnimationFile
             for (var at = 0; at < count; at++) value[at] = given[1 + at].GetSingle();
             return new KeyHandle(given[0].GetSingle(), value);
         }
-        Log.Warning($"{library.Source}: the \"{side}\" of a key of {track.Property} is passed over: " + (parts == 0 ? $"a {kind} has no way between two keys to bend" : $"it has to be a list of the seconds from the key and then {parts} number{(parts == 1 ? "" : "s")}"));
+        Log.Warning($"{library.Source}: Handle '{side}' of a key of '{track.Property}' is ignored: " + (parts == 0 ? $"a value of type {kind} has no curve between keys." : $"expected an array with the time from the key in seconds, then {parts} number{(parts == 1 ? "" : "s")}."));
         return null;
     }
 
@@ -179,7 +179,7 @@ public static class AnimationFile
             space.Points.Add(new BlendPoint(played, at));
         }
         if (space.Points.Count > BlendSpace.MaxPoints)
-            Log.Warning($"{library.Source}: the blend space {name} has {space.Points.Count} points, and the first {BlendSpace.MaxPoints} are played");
+            Log.Warning($"{library.Source}: Blend space '{name}' has {space.Points.Count} points. Only the first {BlendSpace.MaxPoints} are used.");
         library.BlendSpaces.Add(space);
     }
 

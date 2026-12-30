@@ -117,5 +117,5 @@ public sealed class QualityPresets3D
     public static string NameOf(Quality3D quality) => quality switch { Quality3D.Low => "low", Quality3D.Medium => "medium", Quality3D.High => "high", _ => "ultra" };
 
     /// <summary>What to say where there is none of that name.</summary>
-    internal string None(string name) => $"no quality preset is called \"{name}\": there are {string.Join(", ", _names)}";
+    internal string None(string name) => $"Quality preset '{name}' does not exist. Available presets: {string.Join(", ", _names)}.";
 }

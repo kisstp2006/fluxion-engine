@@ -243,7 +243,7 @@ internal static class StepTests
         Check(pose.ValueOf(clock.Id, $"scripts/{name}/Hand") == "[2, 4]" && pose.ValueOf(clock.Id, $"scripts/{name}/Mode") is null, "a vector's too, and none of what is not moved");
         Check(pose.ValueOf(clock.Id, "scripts/Not.Here/Power") == "3" && pose.ValueOf(clock.Id, "Strange/glow") == "2" && pose.ValueOf(clock.Id, "Strange/place") == """{"x": 1, "y": 2, "z": 3}""",
             "also of code that is not here: " + pose.ValueOf(clock.Id, "Strange/place"));
-        Check(pose.Problems.Count == 1 && pose.Problems["t7"].Contains("no script Nor.This"), "and a script that the entity has not is told of: " + string.Join(", ", pose.Problems));
+        Check(pose.Problems.Count == 1 && pose.Problems["t7"].Contains("no script 'Nor.This'"), "and a script that the entity has not is told of: " + string.Join(", ", pose.Problems));
         pose.PutBack();
         Check(pose.ValueOf(clock.Id, $"scripts/{name}/Speed") is null, "nothing is told once it is put back");
     }
@@ -256,7 +256,7 @@ internal static class StepTests
         player.AddScript(new Clock());
         game.Begin(player);
         var said = game.Timelines.ProblemsOf(player.Id).ToDictionary();
-        Check(said["t0"].Contains("no field Nothing") && said["t1"].Contains("not a number") && said["t2"].Contains("expected one of steady") && said["t3"].Contains("no file at uid://1111"), "each track says what is wrong with it: " + string.Join("; ", said));
+        Check(said["t0"].Contains("no field 'Nothing'") && said["t1"].Contains("Expected a number") && said["t2"].Contains("Expected one of steady") && said["t3"].Contains("uid://1111") && said["t3"].Contains("does not exist"), "each track says what is wrong with it: " + string.Join("; ", said));
     }
 
     private static void LeavesAssetsThatStay()

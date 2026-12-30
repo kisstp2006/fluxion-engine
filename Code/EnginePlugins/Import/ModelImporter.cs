@@ -93,7 +93,7 @@ public static class ModelImporter
         var listed = isMixamo ? MixamoBones.Find(model) : settings.HumanoidBones.Nodes;
         if (listed.Count == 0)
         {
-            if (isMixamo) Log.Warning($"{source}: no node of it is named as a Mixamo rig's, and it is no person");
+            if (isMixamo) Log.Warning($"{source}: No node has the name of a Mixamo bone. The model is not imported as a humanoid.");
             return [];
         }
         var nodeByName = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -103,11 +103,11 @@ public static class ModelImporter
         Array.Fill(bones, ImportedModel.None);
         foreach (var (bone, name) in listed)
         {
-            if (!placeOf.TryGetValue(bone, out var place)) Log.Warning($"{source}: a person has no bone {bone}, and it is passed over");
-            else if (!nodeByName.TryGetValue(name, out var node)) Log.Warning($"{source}: it has no node {name} to be a person's {bone}, and it is passed over");
+            if (!placeOf.TryGetValue(bone, out var place)) Log.Warning($"{source}: '{bone}' is not a humanoid bone and is ignored.");
+            else if (!nodeByName.TryGetValue(name, out var node)) Log.Warning($"{source}: Node '{name}', assigned to humanoid bone '{bone}', does not exist. The assignment is ignored.");
             else bones[place] = node;
         }
-        if (bones[placeOf["hips"]] == ImportedModel.None) Log.Warning($"{source}: a person needs hips, and none of its nodes is said to be them");
+        if (bones[placeOf["hips"]] == ImportedModel.None) Log.Warning($"{source}: A humanoid requires hips, but no node is assigned to them.");
         return bones;
     }
 }

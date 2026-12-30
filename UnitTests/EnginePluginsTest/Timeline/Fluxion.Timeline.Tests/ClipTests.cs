@@ -202,7 +202,7 @@ internal static class ClipTests
         game.Write("self.timeline", $$"""{ "fluxion_timeline": 1, "length": 1, "tracks": { "a": { "kind": "timeline", "blocks": [ { "at": 0, "timeline": "{{self}}" } ] } } }""");
         var circle = game.World.Spawn(TimelinePlayer.Of(game.Application.Resources.Load<Timeline>(self), autoplay: true));
         game.Frames(3);
-        Check(game.Timelines.ProblemsOf(circle.Id).Single().Value.Contains("play itself"), "one that would play itself does not, and says so");
+        Check(game.Timelines.ProblemsOf(circle.Id).Single().Value.Contains("contains itself"), "one that would play itself does not, and says so");
     }
 
     private static void ReadsAgainWhatChanged()

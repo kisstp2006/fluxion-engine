@@ -179,7 +179,7 @@ public sealed class PluginManager : IDisposable
             if (!reload.IsPrevious(service.GetType())) continue;
             if (reload.Remake(service) is not GameService made)
             {
-                reload.Lose($"the service {service.GetType().Name} is not in the newer code: it runs on as it was");
+                reload.Lose($"Service {service.GetType().Name} does not exist in the new code. The previous version keeps running.");
                 continue;
             }
             _services[index] = made;
@@ -199,7 +199,7 @@ public sealed class PluginManager : IDisposable
             if (!reload.IsPrevious(type) && !reload.IsPrevious(value.GetType())) continue;
             byType.Remove(type);
             if (reload.Remake(value) is TValue made) byType[reload.Newer(type) ?? made.GetType()] = made;
-            else reload.Lose($"{type.Name} is not in the newer code, so it is let go");
+            else reload.Lose($"{type.Name} does not exist in the new code and was removed.");
         }
     }
 
@@ -245,7 +245,7 @@ public sealed class PluginManager : IDisposable
             {
                 var service = _services[at];
                 if (at < _servicesStarted) Try(name, service, "stopped", service.RunStop);
-                Try(name, service, "let go of", service.Dispose);
+                Try(name, service, "released", service.Dispose);
             }
             Try(name, _plugins[plugin], "stopped", _plugins[plugin].Stop);
         }
@@ -268,11 +268,11 @@ public sealed class PluginManager : IDisposable
         catch (Exception stopped) when (Graphics.StoppedCard.IsWhy(stopped))
         {
             // What ends needs the graphics card no more.
-            Log.Warning($"The plugin {plugin}: {part.GetType().Name} was {step} without the graphics card: {stopped.Message}");
+            Log.Warning($"Plugin '{plugin}': {part.GetType().Name} was {step} without the graphics card: {stopped.Message}");
         }
         catch (Exception failure)
         {
-            Log.Error($"The plugin {plugin}: {part.GetType().Name} could not be {step}: {failure}");
+            Log.Error($"Plugin '{plugin}': {part.GetType().Name} could not be {step}: {failure}");
         }
     }
 }

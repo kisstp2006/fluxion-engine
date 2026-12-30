@@ -89,9 +89,9 @@ internal static partial class Program
         ];
         var listed = problems.Select(problem => $"{problem.Place} {problem.Kind}").ToList();
         Check(listed.SequenceEqual(expected), "each fault with its place, in order:\n" + string.Join("\n", problems));
-        Check(problems.Single(problem => problem.Place == "/entities/0/Placed/x") is { Message: "expected a number" } wrong && wrong.Entity.ToString() == FirstUuid, "what is wrong, and with which entity");
+        Check(problems.Single(problem => problem.Place == "/entities/0/Placed/x") is { Message: "Expected a number" } wrong && wrong.Entity.ToString() == FirstUuid, "what is wrong, and with which entity");
         Check(problems.Single(problem => problem.Kind == SceneProblemKind.FailedScript).Message.Contains("not today"), "what a constructor said");
-        Check(problems.Single(problem => problem.Place == "/entities/6/instance").Message.StartsWith("cannot read the scene \"res://nowhere.json\""), "which file is missing");
+        Check(problems.Single(problem => problem.Place == "/entities/6/instance").Message.StartsWith("The instanced scene 'res://nowhere.json' could not be read"), "which file is missing");
         Check(Log.WarningCount == warnings, "and nothing said twice, in the log too");
 
         var first = world.FindByName("first");
@@ -113,7 +113,7 @@ internal static partial class Program
 
         using var strict = TestWorld();
         var thrown = Catch<SceneException>(() => Scene.Load(strict, Encoding.UTF8.GetBytes(scene), new SceneLoadOptions { Files = files, Resources = resources }, "faulty.json"));
-        Check(thrown?.Message == "faulty.json: /entities/2: expected an entity, which is an object" && strict.Entities.Count == 0, "with no list the first is thrown: " + thrown?.Message);
+        Check(thrown?.Message == "faulty.json: /entities/2: Expected an entity object" && strict.Entities.Count == 0, "with no list the first is thrown: " + thrown?.Message);
         foreach (var none in (string[])["", "[]", "{ \"fluxion_scene\": 2 }", "{ \"fluxion_scene\": 3, \"entities\": [ {", "{ \"fluxion_scene\": 3, \"entities\": 4 }"])
             Check(Throws<SceneException>(() => Scene.Load(strict, Encoding.UTF8.GetBytes(none), new SceneLoadOptions { Problems = problems })), "what is no scene is thrown all the same: " + none);
     }
@@ -144,7 +144,7 @@ internal static partial class Program
             var gate = world.FindByName("gate");
             Check(gate.Scripts.Count == 2 && gate.Scripts[0] is Bearer { Weight: 3, Hinge: { Turn: 2, Rusty: false }, Loads: [1], Enabled: true } && gate.Scripts[1] is Bearer { Weight: 9 } && world.FindByName("last").GetScript<Bearer>() is { Weight: 5 },
                 "what fits is read, and the rest has its default or what the instance's own scene gave it");
-            string[] wanted = ["door.json: /entities/0/scripts/0/Weight: ", "/scripts/0/Hinge/Rusty: ", "/scripts/0/Loads: ", "/scripts/0/enabled: ", "/scripts/0/pause: ", "/scripts/1: the constructor of ", "level.json: /entities/0/scripts/1/Weight: "];
+            string[] wanted = ["door.json: /entities/0/scripts/0/Weight: ", "/scripts/0/Hinge/Rusty: ", "/scripts/0/Loads: ", "/scripts/0/enabled: ", "/scripts/0/pause: ", "/scripts/1: The constructor of ", "level.json: /entities/0/scripts/1/Weight: "];
             Check(said.Count == wanted.Length && wanted.Zip(said).All(pair => pair.Second.Contains(pair.First)) && said[0].Contains("door (") && said[0].Contains("Bearer") && said[5].Contains("not today"), "with the scene, the thing, the script and the field: " + string.Join("\n", said));
             Check(Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions())).Contains("last") && world.Module<SceneKept>().UnknownScriptsOf(gate.Id) is [var kept] && kept.Contains("\"Kept\": 2"), "a script that was not made is kept as its text");
             Scene.Load(world, files.ReadBytes("res://door.json"), new SceneLoadOptions { Files = files, Instance = EntityTree.NewUuid() }, "res://door.json");

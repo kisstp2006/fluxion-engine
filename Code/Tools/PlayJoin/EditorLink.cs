@@ -59,7 +59,7 @@ internal static class EditorLink
             // Asked without an exception and without a wait, as most games are started with no editor open.
             if (!Mutex.TryOpenExisting(name, out var open))
             {
-                Log.Dev("No editor has this project open: the game plays alone.");
+                Log.Dev("No editor has this project open. The game runs on its own.");
                 return;
             }
             open.Dispose();
@@ -67,7 +67,7 @@ internal static class EditorLink
             pipe.Connect(DoorTime);
             if (Ask(pipe) is not { } welcome)
             {
-                Log.Warning("The editor plays another game of this project, or is busy: this one plays alone.");
+                Log.Warning("The editor is busy or already runs a game of this project. This game runs on its own.");
                 return;
             }
             options.MainScene = welcome.Scene ?? options.MainScene;
@@ -75,15 +75,15 @@ internal static class EditorLink
             if (StartPlace.TryParse(welcome.At, out var place)) options.StartPlace = place;
             (options.Supervisor, pipe, _live) = (pipe, null, welcome.Live);
             Core.Diagnostics.Live.IsExpected = _live is not null;
-            Log.Info("The game joined the editor that has this project open.");
+            Log.Info("The game is connected to the editor that has this project open.");
         }
         catch (UnauthorizedAccessException)
         {
-            Log.Warning("The editor that has this project open may not be joined: start the IDE and the editor as the same user, and both or neither as administrator. The game plays alone.");
+            Log.Warning("Access to the editor that has this project open was denied. Start the IDE and the editor as the same user, both with or both without administrator rights. The game runs on its own.");
         }
         catch (Exception failure) when (failure is IOException or TimeoutException or OperationCanceledException or InvalidOperationException)
         {
-            Log.Warning($"The editor that has this project open does not answer: the game plays alone. {failure.Message}");
+            Log.Warning($"The editor that has this project open does not respond. The game runs on its own: {failure.Message}");
         }
         finally
         {

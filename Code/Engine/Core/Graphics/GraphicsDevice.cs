@@ -235,7 +235,7 @@ public sealed class GraphicsDevice : IDisposable
         Device.Open(new DeviceDesc { Backend = backend, Adapter = adapter, AdapterLuid = card, ShaderCache = ShaderCache.Hooks, Debug = IsWatched }, SaysSlowCard);
 
     /// <summary>A graphics card that does not answer for long, or stopped, is said in the log at once: the program itself may hear of it only later, or never.</summary>
-    private static void SaysSlowCard(string said) => Log.Warning($"the graphics card: {said}");
+    private static void SaysSlowCard(string said) => Log.Warning($"Graphics card: {said}");
 
     /// <summary>With <c>FLUXION_WATCH_GPU=1</c> in its surroundings a program's device is watched: the API's own checks are on where they are installed, and
     /// should the card stop, the error says what it was drawing and whose memory it reached for. All drawing is slower for it.</summary>

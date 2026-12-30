@@ -112,7 +112,7 @@ public sealed class SaveSlots<TSave> where TSave : class
             if (version > _version)
             {
                 problem = SaveProblem.Newer;
-                KeepCopy(slot, NewerExtension, bytes, $"it is of version {version}, and this game reads up to {_version}");
+                KeepCopy(slot, NewerExtension, bytes, $"version {version} is newer than the supported version {_version}");
                 return false;
             }
             if (version < _version) _upgrade?.Invoke(version, content);
@@ -132,7 +132,7 @@ public sealed class SaveSlots<TSave> where TSave : class
     {
         var kept = $"{_folder}/{slot}{extension}";
         _files.WriteBytes(kept, bytes);
-        Log.Warning($"{FileOf(slot)} cannot be read ({why}): a copy is kept as {kept}");
+        Log.Warning($"{FileOf(slot)} could not be read ({why}). A copy was saved as {kept}.");
     }
 
     /// <summary>The slots with a save in them, the last written first: those that cannot be read too, with why.</summary>

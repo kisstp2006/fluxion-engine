@@ -452,7 +452,7 @@ internal sealed class GiRenderer3D : IDisposable
         if (met > most && !_toldOfLamps)
         {
             _toldOfLamps = true;
-            Log.Warning($"the light from everywhere bounces the light of the {most} strongest lamps near the eye of {met}: GlobalIllumination3D's bounce_lights has it take up to {MostHitLights}");
+            Log.Warning($"Global illumination uses only the {most} strongest of {met} lights near the camera. To include more, increase bounce_lights of GlobalIllumination3D (maximum {MostHitLights}).");
         }
         for (var at = 0; at < count; at++)
         {

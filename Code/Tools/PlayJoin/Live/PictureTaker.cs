@@ -63,7 +63,7 @@ internal sealed partial class PictureTaker(LiveTalk talk, GameApplication applic
         catch (Exception refused) when (refused is RhiException or PlatformException or IOException or TimeoutException or UnauthorizedAccessException or InvalidOperationException)
         {
             wrong = refused.Message;
-            Log.Warning($"The game cannot be shown by the editor, and has its own window: {wrong}");
+            Log.Warning($"The game cannot be displayed in the editor and uses its own window: {wrong}");
             ShowItself();
         }
         talk.Send(LiveWire.Shown, json =>

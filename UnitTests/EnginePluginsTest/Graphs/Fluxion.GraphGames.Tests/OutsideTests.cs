@@ -328,9 +328,9 @@ internal static class OutsideTests
         Plays(game, cafe, door.Asset, check);
         foreach (var (says, why) in ((SceneConnection, string)[])
                  [
-                     (new($"{door.Asset}.Slammed", null, "Entity.Despawn"), "no message \"Slammed\""), (new(opened, null, $"{door.Asset}.Slam"), "no function \"Slam\""),
-                     (new(opened, null, $"{door.Asset}.Twice"), "not offered"), (new(opened, null, $"{AssetId.Scheme}nothing.Open"), "no file's uid"),
-                     (new(opened, null, $"{door.Asset}.Open") { With = """{"loud": 1}""" }, "takes no \"loud\""), (new(opened, null, $"{door.Asset}.Open") { With = """{"speed": "a"}""" }, "takes a number"),
+                     (new($"{door.Asset}.Slammed", null, "Entity.Despawn"), "no message 'Slammed'"), (new(opened, null, $"{door.Asset}.Slam"), "no function 'Slam'"),
+                     (new(opened, null, $"{door.Asset}.Twice"), "not callable from outside"), (new(opened, null, $"{AssetId.Scheme}nothing.Open"), "not a file ID"),
+                     (new(opened, null, $"{door.Asset}.Open") { With = """{"loud": 1}""" }, "no parameter 'loud'"), (new(opened, null, $"{door.Asset}.Open") { With = """{"speed": "a"}""" }, "requires a number"),
                  ])
         {
             var said = Heard(() => connections.Add(bell, says));
@@ -344,7 +344,7 @@ internal static class OutsideTests
         var newer = Door();
         newer.Function("Open")!.Name = "Fling";
         var lost = Heard(() => game.Graphs.Graphs.Reload(door, newer.Write()));
-        check(lost.Contains("no function \"Open\""), $"a function that went by another name is told of: {lost}");
+        check(lost.Contains("no function 'Open'"), $"a function that went by another name is told of: {lost}");
         game.Graphs.Graphs.Reload(door, Door().Write());
         Plays(game, cafe, door.Asset, check);
     }
@@ -356,7 +356,7 @@ internal static class OutsideTests
         var (broken, timer) = (Named(game, "Broken door"), Named(game, "Timer"));
         var graph = game.Graphs.Graphs.Load(asset);
         var said = Heard(() => game.World.ModuleOrAdd<SceneConnections>().Add(timer, new("Timer.Timeout", broken.Uuid, $"{asset}.Open") { With = """{"speed": 4}""" }));
-        check(!graph.HasCode && said.Contains("does not compile"), $"a connection to a graph with a problem says so: {said}");
+        check(!graph.HasCode && said.Contains("could not be compiled"), $"a connection to a graph with a problem says so: {said}");
         check(game.Graphs.Graphs.Reload(graph, Door().Write()), "it is mended");
         var script = broken.AddGraph(graph);
         game.Frames(1);

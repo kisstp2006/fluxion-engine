@@ -24,7 +24,7 @@ internal sealed class PropertyPlaying : TrackPlaying
 
     public static TrackPlaying? Of(PropertyTrack track, TrackBinder binder)
     {
-        if (track.Keys.Count == 0) return binder.Refuse("it has no key");
+        if (track.Keys.Count == 0) return binder.Refuse("the track has no keys");
         var kind = ValueKind.Number;
         if (track.MovesField)
         {

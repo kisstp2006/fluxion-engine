@@ -152,14 +152,14 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
         if (resources.StateOf(avatar) == ResourceState.Failed)
         {
             _worn = avatar;
-            Log.Warning($"The avatar is not worn: {resources.ErrorOf(avatar)}");
+            Log.Warning($"The avatar could not be loaded: {resources.ErrorOf(avatar)}");
             return;
         }
         if (resources.Get(avatar) is not { } model) return;
         _worn = avatar;
         if (model.Rig.Humanoid is not { } rig || rig.PlaceOf(HumanBone.Hips) is not { } hips)
         {
-            Log.Warning($"{resources.PathOf(avatar)} is no avatar: it does not say which of its bones are a person's.");
+            Log.Warning($"{resources.PathOf(avatar)} cannot be used as an avatar. Its humanoid bones are not assigned.");
             return;
         }
         var root = ModelScenes.Spawn(World, model, "avatar");
@@ -177,7 +177,7 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
             return;
         }
         root.Despawn();
-        Log.Warning($"{resources.PathOf(avatar)} is not worn: its arms, legs, spine and head are not on one skeleton.");
+        Log.Warning($"{resources.PathOf(avatar)} cannot be used as an avatar. Its arms, legs, spine and head must belong to one skeleton.");
     }
 
     private void TakeOff()

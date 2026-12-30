@@ -57,24 +57,24 @@ public static class TimelineFile
         using var document = Parse(bytes, name);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version))
-            throw new InvalidDataException($"{name} is no timeline: it has no \"{Header}\"");
+            throw new InvalidDataException($"{name} is not a timeline: \"{Header}\" is missing");
         var file = new TimelineObject(new TimelineSource(bytes, name), root, "");
-        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number)) throw file.Wrong(Header, "is no version");
-        if (number > Version) throw new InvalidDataException($"{name} was written by a newer engine: it is of version {number}, and this one reads up to {Version}");
+        if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number)) throw file.Wrong(Header, "is not a version number");
+        if (number > Version) throw new InvalidDataException($"{name} was saved by a newer engine version. Its format version is {number}, but this engine supports only up to {Version}");
 
         var timeline = new Timeline { Source = name, Rate = file.Number("rate", Timeline.UsualRate) };
-        if (timeline.Rate <= 0) throw file.Wrong("rate", "has to be more than nought");
+        if (timeline.Rate <= 0) throw file.Wrong("rate", "must be greater than 0");
         if (file.Text("at_end") is { Length: > 0 } end)
         {
             var at = Array.IndexOf(EndNames, end);
-            timeline.AtEnd = at >= 0 ? (TimelineEnd)at : throw file.Wrong("at_end", $"has to be one of {string.Join(", ", EndNames)}");
+            timeline.AtEnd = at >= 0 ? (TimelineEnd)at : throw file.Wrong("at_end", $"must be one of {string.Join(", ", EndNames)}");
         }
         foreach (var (roleName, json) in file.Named("roles")) timeline.Roles.Add(RoleOf(roleName, json));
         foreach (var (id, json) in file.Named(TracksField))
         {
             var track = ReadTrack(id, json);
             if (track is UnknownTrack && !timeline.Tracks.Exists(other => other is UnknownTrack && other.Kind == track.Kind))
-                Log.Warning($"{name}: nothing here plays a track of the kind \"{track.Kind}\", so {id} is kept in the file and passed over");
+                Log.Warning($"{name}: Track type '{track.Kind}' does not exist. Track {id} is kept in the file but not played.");
             timeline.Tracks.Add(track);
         }
         timeline.Length = file.Has("length") ? file.Seconds("length") : timeline.Tracks.Select(track => track.End).DefaultIfEmpty().Max();
@@ -99,15 +99,15 @@ public static class TimelineFile
         }
         catch (JsonException wrong)
         {
-            throw new InvalidDataException($"{name}, line {1 + (wrong.LineNumber ?? 0)}: this is no JSON: {wrong.Message}", wrong);
+            throw new InvalidDataException($"{name}, line {1 + (wrong.LineNumber ?? 0)}: The content is not valid JSON: {wrong.Message}", wrong);
         }
     }
 
     private static TimelineRole RoleOf(string name, TimelineObject json)
     {
         var role = new TimelineRole(name) { KnownAs = json.Text("name"), Under = json.Text(RoleField), Path = json.Has("path") ? json.Text("path") : null };
-        if (json.Text("entity") is { Length: > 0 } entity) role.Entity = Uuid.TryParse(entity, out var uuid) ? uuid : throw json.Wrong("entity", "is no UUID");
-        if (role.Entity != default && role.Path is not null) throw json.Wrong("path", "stands beside an entity: a role is one or the other");
+        if (json.Text("entity") is { Length: > 0 } entity) role.Entity = Uuid.TryParse(entity, out var uuid) ? uuid : throw json.Wrong("entity", "is not a UUID");
+        if (role.Entity != default && role.Path is not null) throw json.Wrong("path", "cannot be combined with 'entity'");
         if (role.Under.Length > 0 && role.Path is null) throw json.Wrong(RoleField, "stands without a path from it");
         return role;
     }

@@ -91,7 +91,7 @@ public sealed partial class SceneReader
     private ScriptType? ScriptTypeOf(Utf8JsonReader item)
     {
         if (item.TokenType != JsonTokenType.StartObject || !Find(ref item, "type"u8) || item.TokenType != JsonTokenType.String)
-            throw Wrong("", $"a script, which is an object that says its \"{Scene.ScriptTypeKey}\"");
+            throw Wrong("", $"a script object with '{Scene.ScriptTypeKey}'");
         if (_file.ScriptTypesAt != ScriptTypes.Changes)
         {
             // The game's code was loaded again while the scene is on its way.

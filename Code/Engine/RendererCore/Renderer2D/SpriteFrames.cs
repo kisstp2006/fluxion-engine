@@ -171,7 +171,7 @@ public sealed partial class SpriteFramesLibrary
         }
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException or FormatException)
         {
-            Log.Warning($"a scene's sprite frames cannot be had ({failed.Message}): they play nothing");
+            Log.Warning($"Sprite frames could not be loaded ({failed.Message}). Their animations are not played.");
             return Share(new SpriteFrames(asset.ToString()), asset);
         }
     }

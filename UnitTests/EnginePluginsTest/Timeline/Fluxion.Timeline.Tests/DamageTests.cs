@@ -299,7 +299,7 @@ internal static class DamageTests
         game.Application.Resources.FinishAll();
         game.Frames(3);
         Log.RemoveWriter(hears);
-        Check(said.Count(line => line.Contains("broken.timeline") && line.Contains("length has to be a number")) == 1, "a player whose file cannot be read says why, once: " + string.Join("; ", said));
+        Check(said.Count(line => line.Contains("broken.timeline") && line.Contains("length must be a number")) == 1, "a player whose file cannot be read says why, once: " + string.Join("; ", said));
         Check(!player.Get<TimelinePlayer>().Value.Playing, "and does not play");
     }
 }

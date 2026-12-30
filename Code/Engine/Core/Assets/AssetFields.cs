@@ -101,9 +101,9 @@ public class AssetFieldsReader
     public AssetFieldsDescriptor? Fields { get; internal set; }
 
     /// <summary>A key has a value there that it cannot be. The rest of the file counts.</summary>
-    public virtual void PassedOver(string path, JsonElement value) => Log.Warning($"{File}: {path} cannot be {SettingsValues.Shortened(value.GetRawText())}, and is left as it was");
+    public virtual void PassedOver(string path, JsonElement value) => Log.Warning($"{File}: Invalid value for '{path}': {SettingsValues.Shortened(value.GetRawText())}. The value is ignored.");
 
-    public virtual void Unknown(string path, JsonElement value) => Log.Warning($"{File}: a {Fields?.Kind} has no \"{path}\", and it is passed over");
+    public virtual void Unknown(string path, JsonElement value) => Log.Warning($"{File}: Unknown property '{path}' of {Fields?.Kind}. The property is ignored.");
 
     /// <summary>Finds the asset a file names, at once or later: a later call for the same path goes before this one.</summary>
     /// <param name="asset">Empty for none.</param>

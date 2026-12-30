@@ -256,7 +256,7 @@ public sealed partial class Textures2D : IDisposable
         }
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException or Fluxion.Image.ImageException)
         {
-            Log.Warning($"a scene's picture cannot be had ({failed.Message}): it is drawn white");
+            Log.Warning($"A texture could not be loaded ({failed.Message}). It is drawn white.");
             var white = FromPixels(WhiteTexelSize, WhiteTexelSize, WhiteTexel, filter, wrap ?? TextureWrap.Clamp);
             ref var entry = ref _entries[white.Index];
             (entry.File, entry.AskedFilter, entry.AskedWrap, entry.UsualFilter, entry.Held.IsOther) = (_files.Assets.PathOf(asset), filter, wrap, DefaultFilter, true);

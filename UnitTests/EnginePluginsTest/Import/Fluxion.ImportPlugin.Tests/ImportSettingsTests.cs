@@ -70,7 +70,7 @@ static class ImportSettingsTests
         using (var none = ModelImporter.Import(rig, new ModelImportSettings { Humanoid = ModelHumanoid.None, HumanoidBones = new(new HumanBoneNode("hips", "mixamorig:Hips")) }))
             check(none.Rig.Humanoid is null, "and none where that is said, whatever is listed");
         var said = WarningsOf(() => ModelImporter.Import(rig, new ModelImportSettings { HumanoidBones = new(new("hip", "Armature"), new("spine", "Nowhere")) }).Dispose());
-        check(said.Count == 3 && said[0].Contains("hip,") && said[1].Contains("Nowhere") && said[2].Contains("hips"), "a bone, a node and hips there are not are said: " + string.Join(" | ", said));
+        check(said.Count == 3 && said[0].Contains("'hip'") && said[1].Contains("Nowhere") && said[2].Contains("hips"), "a bone, a node and hips there are not are said: " + string.Join(" | ", said));
     }
 
     /// <summary>A model with a painted triangle and a plain one, drawn as its <c>.import</c> says.</summary>
@@ -177,7 +177,7 @@ static class ImportSettingsTests
 
         files.Lay(Name, "no model"u8.ToArray());
         said = Bring(null);
-        check(said.Count == 1 && said[0].Contains("stays") && resources.StateOf(handle) == ResourceState.Ready && resources.Get(mesh) is not null, "a file that is no model leaves the one before: " + string.Join(" | ", said));
+        check(said.Count == 1 && said[0].Contains("The previous version is kept") && resources.StateOf(handle) == ResourceState.Ready && resources.Get(mesh) is not null, "a file that is no model leaves the one before: " + string.Join(" | ", said));
         files.Lay(Name, null);
         Bring(null);
         check(Picture().Levels.Select(level => level.Length).SequenceEqual(usualLevels) && Material() is { Toon: null, OpenPbr: null } && resources.Get(mesh)!.Positions[1] == Vector3.UnitX, "with nothing said it is as at first");

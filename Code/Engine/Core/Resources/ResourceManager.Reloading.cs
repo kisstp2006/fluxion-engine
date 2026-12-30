@@ -159,7 +159,7 @@ public sealed partial class ResourceManager
                 }
                 catch (Exception failure)
                 {
-                    Log.Warning($"{file}: how it is brought in cannot be read ({failure.Message}), and it stays as it was");
+                    Log.Warning($"{file}: The import settings could not be read ({failure.Message}). The previous version is kept.");
                 }
             _followers.Enqueue((found, outcome));
         });
@@ -213,7 +213,7 @@ public sealed partial class ResourceManager
         reloading.Work.LetGo();
         if (reloading.File.Problem == reloading.Error) return true;
         reloading.File.Problem = reloading.Error;
-        Log.Warning($"{reloading.File.Path} cannot be read again ({reloading.Error}): what was read of it before stays");
+        Log.Warning($"{reloading.File.Path} could not be reloaded ({reloading.Error}). The previous version is kept.");
         return true;
     }
 

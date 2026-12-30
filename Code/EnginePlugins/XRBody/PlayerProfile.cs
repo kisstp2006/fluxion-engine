@@ -36,7 +36,7 @@ public sealed class PlayerProfile
         }
         catch (Exception unreadable) when (unreadable is JsonException or IOException or InvalidOperationException or FormatException)
         {
-            Log.Warning($"{profile._file} is not read: {unreadable.Message}");
+            Log.Warning($"{profile._file} could not be read: {unreadable.Message}");
         }
         return profile;
     }
@@ -56,7 +56,7 @@ public sealed class PlayerProfile
         }
         catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
         {
-            Log.Warning($"{_file} is not written: {refused.Message}");
+            Log.Warning($"{_file} could not be written: {refused.Message}");
         }
     }
 }

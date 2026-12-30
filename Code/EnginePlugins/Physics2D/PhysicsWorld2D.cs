@@ -624,7 +624,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         link = new ShapeLink { Entity = entity, Body = body, MadeFrom = inputs };
         if (!TryShape(inputs, entity, out var definition))
         {
-            if (WarnsFirst(entity, out var thing)) Log.Warning($"the collider on {thing} makes no shape: it has no size and no sprite to take one from, or a number in it is not finite", thing);
+            if (WarnsFirst(entity, out var thing)) Log.Warning($"{thing}: The collider has no shape. It has neither a size nor a sprite, or one of its values is not finite.", thing);
             return;
         }
         link.Shape = Physics.AddShape(body, definition);

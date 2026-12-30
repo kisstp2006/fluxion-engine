@@ -69,7 +69,7 @@ internal static partial class Program
         Check(AssetFile.Read<TestWeather>(files, Mild) is { Rain: 0.5f, Mood: "grey" }, "and gone on from as one");
         files.WriteText(Mild, $$"""{ "base": "{{box}}#calm", "mood": "grey" }""");
         said = WarningsOf(() => mild = AssetFile.Read<TestWeather>(files, Mild));
-        Check(mild is { Rain: 0.25f, Mood: "grey" } && said is [var none] && none.Contains("sky.box#calm") && none.Contains("is not there"), "a base that is not in its file is said: " + string.Join("; ", said));
+        Check(mild is { Rain: 0.25f, Mood: "grey" } && said is [var none] && none.Contains("sky.box#calm") && none.Contains("does not exist"), "a base that is not in its file is said: " + string.Join("; ", said));
 
         var laid = "";
         files.Laid += file => laid += file;
@@ -80,7 +80,7 @@ internal static partial class Program
         Check(Catch<IOException>(() => files.ReadBytes(Storm)) is { Message: var why } && why.Contains("sky.box cannot be looked into"), "a file that is not what it should be is one that cannot be read");
         files.WriteText(Mild, $$"""{ "base": "{{box}}#storm", "mood": "grey" }""");
         said = WarningsOf(() => mild = AssetFile.Read<TestWeather>(files, Mild));
-        Check(mild.Mood == "grey" && said is [var broken] && broken.Contains("cannot be looked into"), "and costs who goes on from it no more than that: " + string.Join("; ", said));
+        Check(mild.Mood == "grey" && said is [var broken] && broken.Contains("sky.box"), "and costs who goes on from it no more than that: " + string.Join("; ", said));
         files.Lay(Box, null);
 
         // A loader is given what is inside as any file, and it is read again with the file it is in.

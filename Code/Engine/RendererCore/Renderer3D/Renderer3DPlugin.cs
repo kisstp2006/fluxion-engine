@@ -59,7 +59,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
     {
         foreach (var (layer, name) in (ReadOnlySpan<(int, string)>)[(LayerNames.OwnEyesLayer, LayerNames.OwnEyesName), (LayerNames.OthersEyesLayer, LayerNames.OthersEyesName)])
             if (layers[layer] is { Length: > 0 } called)
-                Log.Warning($"{ProjectFile.FileName}: layer_names.render_3d: \"{called}\" is layer {layer + 1}, which the 3D renderer has for what is seen by \"{name}\": another layer is to be the game's");
+                Log.Warning($"{ProjectFile.FileName}: layer_names.render_3d: Layer {layer + 1} ('{called}') is reserved by the 3D renderer for '{name}'. Use a different layer.");
     }
 
     /// <summary>The layer that draws the 3D world; null with no GPU that can. With <see cref="RenderingSettings3D.MadeWhenAsked"/>
@@ -97,7 +97,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         }
         catch (NotSupportedException unsupported)
         {
-            Log.Warning($"3D is not drawn: {unsupported.Message}");
+            Log.Warning($"3D rendering is not available: {unsupported.Message}");
         }
     }
 

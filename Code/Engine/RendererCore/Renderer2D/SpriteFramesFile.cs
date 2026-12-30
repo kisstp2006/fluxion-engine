@@ -44,12 +44,12 @@ public static class SpriteFramesFile
         {
             if (TextOf(given, "name") is not { } name)
             {
-                Log.Warning($"{source}: an animation with no name is left out");
+                Log.Warning($"{source}: An animation has no name and is ignored.");
                 continue;
             }
             if (made.IndexOf(name) >= 0)
             {
-                Log.Warning($"{source}: a second animation called {name} is left out");
+                Log.Warning($"{source}: Animation '{name}' is defined more than once. Only the first one is used.");
                 continue;
             }
             var animation = new SpriteAnimation(name, NumberOf(given, "speed", SpriteAnimation.DefaultSpeed), LoopOf(given, name, source));
@@ -79,7 +79,7 @@ public static class SpriteFramesFile
             var filter = SaidOf<TextureFilter>(given, "filter", source);
             var wrap = SaidOf<TextureWrap>(given, "wrap", source);
             if (textures.IdOf(picture) is { IsNone: false } asset) texture = textures.LoadNamed(asset, filter, wrap);
-            else Log.Warning($"{source}: the picture {picture} has no id, as no .uid file is beside it, and is left out");
+            else Log.Warning($"{source}: Image '{picture}' has no ID because its .uid file is missing. The image is ignored.");
         }
         var duration = NumberOf(given, "duration", 1);
         Vector2? foot = NumbersOf(given, "foot", FootNumbers) is { } point ? new Vector2(point[0].GetSingle(), point[1].GetSingle()) : null;
@@ -107,7 +107,7 @@ public static class SpriteFramesFile
     {
         if (TextOf(owner, key) is not { } text) return null;
         if (Enum.TryParse<T>(text, ignoreCase: true, out var named)) return named;
-        Log.Warning($"{source}: {key} is {text}, which is none of {string.Join(", ", Enum.GetNames<T>()).ToLowerInvariant()}");
+        Log.Warning($"{source}: Invalid value for '{key}': {text}. Valid values: {string.Join(", ", Enum.GetNames<T>()).ToLowerInvariant()}.");
         return null;
     }
 

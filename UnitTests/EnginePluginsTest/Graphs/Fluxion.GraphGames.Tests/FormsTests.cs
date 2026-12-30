@@ -342,7 +342,7 @@ internal static class FormsTests
         check(script.Get<Vector2>("Place") == new Vector2(1, 4) && script.Get<Vector3>("Point") == new Vector3(5, 6, 7) && script.Get<Gait>("Gait") == Gait.Slow && script.Get<float>("Speed") == 8,
               $"what fits is taken and the rest stays: {script.Get<Vector2>("Place")}, {script.Get<Vector3>("Point")}, {script.Get<Gait>("Gait")}, {script.Get<float>("Speed")}");
         string[] mistakes = ["Place", "Point", "Gait", "Shade"];
-        check(mistakes.All(name => said.Contains($"\"{name}\"")), $"and what does not is said: {said}");
+        check(mistakes.All(name => said.Contains($"'{name}'")), $"and what does not is said: {said}");
         thing.Despawn();
         game.Frames(1);
     }

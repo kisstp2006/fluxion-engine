@@ -186,19 +186,19 @@ public partial class GameApplication : IDisposable
     /// <param name="unseen">All that it would show is kept until it is asked to show itself.</param>
     private void ShowWindow(Window window, GraphicsDevice graphics, ApplicationSettings settings, DisplaySettings display, bool unseen)
     {
-        if (unseen) Try("The window cannot be hidden", () => ShowElsewhere(new Elsewhere { Width = graphics.WholeWidth, Height = graphics.WholeHeight, Scale = window.ContentScale.X }));
-        Try("The window is not placed as the project asks", () => GameWindow.Place(Context, window, display));
-        if (settings.Icon.Length > 0) Try("The window has no icon", () => window.SetIcon(GameWindow.IconOf(ReadPicture(settings.Icon))));
-        if (display.MouseCursor.Length > 0) Try("The mouse has no cursor of the game's", () => ShowCursor(ReadPicture(display.MouseCursor), display.MouseCursorHotspot));
-        if (display.KeepScreenOn) Try("The screen may go dark while the game runs", () => Context.KeepAwake = true);
+        if (unseen) Try("The window could not be hidden", () => ShowElsewhere(new Elsewhere { Width = graphics.WholeWidth, Height = graphics.WholeHeight, Scale = window.ContentScale.X }));
+        Try("The window position from the project settings could not be applied", () => GameWindow.Place(Context, window, display));
+        if (settings.Icon.Length > 0) Try("The window icon could not be set", () => window.SetIcon(GameWindow.IconOf(ReadPicture(settings.Icon))));
+        if (display.MouseCursor.Length > 0) Try("The game's mouse cursor could not be set", () => ShowCursor(ReadPicture(display.MouseCursor), display.MouseCursorHotspot));
+        if (display.KeepScreenOn) Try("The screen could not be kept on", () => Context.KeepAwake = true);
         Fluxion.Image.DecodedImage? splash = null;
         if (ShownElsewhere is null)
         {
-            if (settings.SplashImage.Length > 0) Try("The window opens with no picture", () => splash = ReadPicture(settings.SplashImage));
+            if (settings.SplashImage.Length > 0) Try("The splash image could not be loaded", () => splash = ReadPicture(settings.SplashImage));
             graphics.DrawSplash(settings.SplashColor, splash);
         }
         window.Show();
-        Try("The window does not open as the project asks", () => GameWindow.Enter(Context, window, display));
+        Try("The window mode from the project settings could not be applied", () => GameWindow.Enter(Context, window, display));
         var (width, height) = window.FramebufferSize;
         if ((width, height) == (graphics.WholeWidth, graphics.WholeHeight) || window.IsIconified) return;
         graphics.Resize(width, height);
@@ -337,7 +337,7 @@ public partial class GameApplication : IDisposable
             catch (Exception failure) when (card != 0)
             {
                 window?.Destroy();
-                Log.Dev($"The card with the LUID {card:X} cannot be drawn on with {backend}: {failure.Message}");
+                Log.Dev($"The graphics card with LUID {card:X} cannot be used with {backend}: {failure.Message}");
                 card = 0;
             }
             catch (Exception failure)
@@ -345,7 +345,7 @@ public partial class GameApplication : IDisposable
                 window?.Destroy();
                 if (onlyAsked) throw;
                 first ??= failure;
-                Log.SeriousWarning($"The window cannot be drawn into with {backend}: {failure.Message}");
+                Log.SeriousWarning($"{backend} cannot draw to the window: {failure.Message}");
             }
         }
         throw new InvalidOperationException("Nothing this computer has can draw into the game's window: the log says why of each.", first);
@@ -359,7 +359,7 @@ public partial class GameApplication : IDisposable
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
-            Log.Warning($"The log is not written to a file: {failure.Message}");
+            Log.Warning($"The log file could not be created: {failure.Message}");
         }
     }
 
@@ -421,7 +421,7 @@ public partial class GameApplication : IDisposable
             return;
         const int WaitMilliseconds = 100;
         _diagnostics.Fatal = failure;
-        Try("The pointer stays locked", () => window.CursorMode = CursorMode.Normal);
+        Try("The mouse pointer could not be released", () => window.CursorMode = CursorMode.Normal);
         try
         {
             for (var open = true; open;)
@@ -438,7 +438,7 @@ public partial class GameApplication : IDisposable
         }
         catch (Exception drawing)
         {
-            Log.Error($"The error could not be shown in the window: {drawing.Message}");
+            Log.Error($"The error could not be displayed in the window: {drawing.Message}");
         }
     }
 
@@ -547,7 +547,7 @@ public partial class GameApplication : IDisposable
         if (reload.IsPrevious(state.GetType()))
         {
             if (reload.Remake(state) is GameState made) State = made;
-            else reload.Lose($"{state.GetType().Name}, the game state, is not in the newer code: it runs on as it was");
+            else reload.Lose($"Game state {state.GetType().Name} does not exist in the new code. The previous version keeps running.");
         }
         if (world is not null) world.State = State;
         world?.SwapCode(reload);
@@ -621,7 +621,7 @@ public partial class GameApplication : IDisposable
     private void SupervisorGone()
     {
         Hear("game.pause off");
-        Log.Info("The program that joined the game is gone: the game plays on alone.");
+        Log.Info("The connected program has closed. The game continues without it.");
     }
 
     /// <summary>Takes a command of another program's, from a thread of its own, for the next frame, which it wakes the game for.</summary>
@@ -877,7 +877,7 @@ public partial class GameApplication : IDisposable
         if (Window is { } window) SetCursorMode(window, holds ? CursorMode.Disabled : CursorMode.Normal);
     }
 
-    private static void SetCursorMode(Window window, CursorMode mode) => Try("The pointer is not locked", () => window.CursorMode = mode);
+    private static void SetCursorMode(Window window, CursorMode mode) => Try("The mouse pointer mode could not be changed", () => window.CursorMode = mode);
 
     private static float Milliseconds(long from, long to) =>
         (float)System.Diagnostics.Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;
@@ -996,12 +996,12 @@ public partial class GameApplication : IDisposable
             catch (Exception stopped) when (StoppedCard.IsWhy(stopped))
             {
                 // What ends needs the graphics card no more.
-                Log.Warning($"As the game ended: {stopped.Message}");
+                Log.Warning($"The game closed without the graphics card: {stopped.Message}");
             }
             catch (Exception failure)
             {
                 if (failed is null) failed = ExceptionDispatchInfo.Capture(failure);
-                else Log.Error($"As the game ended: {failure}");
+                else Log.Error($"An error occurred while the game was closing: {failure}");
             }
     }
 }

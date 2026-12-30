@@ -175,11 +175,11 @@ public static class MaterialX
         {
             if (give is not Action<Handle<Picture>> picture || asset.Length == 0) return;
             var found = pictures(asset, MaterialFile.UseOf(path, shader?.File));
-            if (found.IsNone) notes.Add($"the picture {asset} is not there");
+            if (found.IsNone) notes.Add($"Texture '{asset}' does not exist.");
             else picture(found);
         }
 
-        public override void PassedOver(string path, JsonElement value) => notes.Add($"{path} cannot be {value.GetRawText()}");
+        public override void PassedOver(string path, JsonElement value) => notes.Add($"Invalid value for '{path}': {value.GetRawText()}.");
     }
 
     /// <summary>Every material of the document on disk at <paramref name="path"/> (what follows a <c>#</c> in it is left

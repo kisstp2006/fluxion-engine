@@ -10,7 +10,7 @@ public static class Needs
     {
         if (script.World.FindScript<TScript>() is { } found) return found;
         script.Enabled = false;
-        Log.Warning($"The {script.GetType().Name} of {script.Entity.Name} rests: there is no {typeof(TScript).Name} in this scene. Play scenes/main.json.", script.Entity);
+        Log.Warning($"{script.Entity.Name}: {script.GetType().Name} is inactive because the scene has no {typeof(TScript).Name}. Play scenes/main.json.", script.Entity);
         return null!;
     }
 }

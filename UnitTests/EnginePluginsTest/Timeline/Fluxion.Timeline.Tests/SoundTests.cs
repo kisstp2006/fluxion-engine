@@ -168,6 +168,6 @@ internal static class SoundTests
         using var silent = new Game();
         var there = silent.Play(Of(1, new SoundBlock { At = 0, Sound = hall.Steps }));
         silent.Frames(2);
-        Check(silent.Timelines.ProblemsOf(there.Id).Single().Value.Contains("Audio plugin is off"), "a game with no sound says so");
+        Check(silent.Timelines.ProblemsOf(there.Id).Single().Value.Contains("Audio plugin is not enabled"), "a game with no sound says so");
     }
 }

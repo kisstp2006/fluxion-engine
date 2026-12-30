@@ -104,9 +104,9 @@ public sealed class TimelineAssets
     /// <summary>Why a resource cannot be had, or that it is on its way.</summary>
     public string WhyNot<T>(string name) where T : class
     {
-        if (name.Length == 0) return "it names no file";
+        if (name.Length == 0) return "no file is set";
         var handle = Of<T>(name);
-        return _resources.ErrorOf(handle) ?? $"{name} is still being read";
+        return _resources.ErrorOf(handle) ?? $"{name} is still loading";
     }
 
     /// <summary>The same for each key whose value names a file.</summary>

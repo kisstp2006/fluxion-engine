@@ -381,7 +381,7 @@ internal sealed class CharacterDecals3D : IDisposable
                 var sheet = SheetFor(entity, material);
                 if (sheet < 0 || _nextNumber[sheet] > MostStampNumber)
                 {
-                    if (!_warnedFull) Log.Warning("the 3D renderer stamps no more decals on a bent mesh whose sheets are full");
+                    if (!_warnedFull) Log.Warning("The decal textures of a skinned mesh are full. No more decals are added to it.");
                     _warnedFull = true;
                     continue;
                 }

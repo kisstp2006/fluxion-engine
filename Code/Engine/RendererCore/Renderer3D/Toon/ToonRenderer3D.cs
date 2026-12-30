@@ -93,8 +93,8 @@ internal sealed class ToonRenderer3D : IDisposable
     private CameraView3D _camera;
     private readonly record struct AskedShadow(int Slot, Vector3 Middle, float Radius, Vector3 Toward, float From);
 
-    private readonly NearestFew<EntityId> _charactersNear = new(static places => $"the 3D renderer shades at most {places} toon characters as characters: the nearest are kept");
-    private readonly NearestFew<AskedShadow> _shadowsNear = new(static places => $"the 3D renderer draws at most {places} toon characters' own shadows: the nearest have theirs");
+    private readonly NearestFew<EntityId> _charactersNear = new(static places => $"Toon character shading is limited to {places} characters. Only the nearest use it.");
+    private readonly NearestFew<AskedShadow> _shadowsNear = new(static places => $"Toon character shadows are limited to {places} characters. Only the nearest have them.");
     /// <summary>The characters nearer ones have the slots of, while there are more than slots.</summary>
     private readonly HashSet<EntityId> _without = [];
 

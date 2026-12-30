@@ -98,7 +98,7 @@ internal sealed partial class InterfaceAssets : IDisposable
         }
         catch (Exception problem) when (problem is IOException or Fluxion.RendererCore.Fonts.FontException)
         {
-            Log.Warning($"UI font {path}: {problem.Message}");
+            Log.Warning($"UI font '{path}' could not be loaded: {problem.Message}");
             slot = 0;
         }
         _fonts.Add(path, slot);
@@ -161,7 +161,7 @@ internal sealed partial class InterfaceAssets : IDisposable
         }
         catch (Exception problem) when (problem is IOException or Fluxion.Image.ImageException)
         {
-            Log.Warning($"UI texture {path}: {problem.Message}");
+            Log.Warning($"UI texture '{path}' could not be loaded: {problem.Message}");
         }
         _pictures.Add(path, picture);
         return picture;

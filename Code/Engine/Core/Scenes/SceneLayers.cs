@@ -436,7 +436,7 @@ public sealed class SceneLayers : WorldModule
         catch (Exception wrong)
         {
             layer.Error = wrong.Message;
-            Log.Error($"{layer.Scope.Source}: the layer {layer.Entity} cannot be made: {wrong.Message}");
+            Log.Error($"{layer.Scope.Source}: Layer '{layer.Entity}' could not be created: {wrong.Message}");
             LetGo(layer, options);
             return true;
         }

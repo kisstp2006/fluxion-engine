@@ -31,7 +31,7 @@ public sealed class ControllerRuntime : IDisposable
             _baseHandle = resources.Load<AnimatorController>(basePath);
             _base = resources.Get(_baseHandle);
             if (_base is { IsOverride: false }) Graph = _base;
-            else Log.Warning($"{asset.Source}: its base {basePath} is no controller with a graph of its own: it plays nothing");
+            else Log.Warning($"{asset.Source}: Base '{basePath}' is not a controller with a graph of its own. The controller plays nothing.");
         }
         Clips = new AnimationClip?[Graph.Clips.Length];
         ClipLibraries = new AnimationLibrary?[Graph.Clips.Length];
@@ -85,21 +85,21 @@ public sealed class ControllerRuntime : IDisposable
             _held.Add(handle);
             _libraries[at] = _resources.Get(handle);
             _revisions[at] = _libraries[at]?.Revision ?? -1;
-            if (_libraries[at] == null) Log.Warning($"{Asset.Source}: its library {paths[at]} is not there: {_resources.ErrorOf(handle)}");
+            if (_libraries[at] == null) Log.Warning($"{Asset.Source}: Animation library '{paths[at]}' could not be loaded: {_resources.ErrorOf(handle)}");
         }
         foreach (var handle in old) _resources.Release(handle);
         for (var at = 0; at < Graph.Clips.Length; at++)
         {
             var reference = Graph.Clips[at];
             (Clips[at], ClipLibraries[at]) = Find(reference, 0, Graph.Libraries.Length);
-            if (Clips[at] == null) Log.Warning($"{Graph.Source}: no library of it has the clip {reference.Name}");
+            if (Clips[at] == null) Log.Warning($"{Graph.Source}: Clip '{reference.Name}' was not found in the controller's libraries.");
         }
         foreach (var (original, with) in Asset.Overrides)
         {
             var (clip, library) = Find(with with { Library = with.Library < 0 ? -1 : ownFirst + with.Library }, ownFirst, _libraries.Length - ownFirst);
             if (clip == null)
             {
-                Log.Warning($"{Asset.Source}: no library of it has the clip {with.Name} to play for {original}");
+                Log.Warning($"{Asset.Source}: Clip '{with.Name}', which replaces '{original}', was not found in the controller's libraries.");
                 continue;
             }
             var replaced = false;
@@ -110,7 +110,7 @@ public sealed class ControllerRuntime : IDisposable
                 ClipLibraries[at] = library;
                 replaced = true;
             }
-            if (!replaced) Log.Warning($"{Asset.Source}: its base plays no clip {original} to play {with.Name} for");
+            if (!replaced) Log.Warning($"{Asset.Source}: Clip '{with.Name}' replaces '{original}', which the base controller does not play.");
         }
         for (var layer = 0; layer < Graph.Layers.Length; layer++) LayerMasks[layer] = MaskNamed(Graph.Layers[layer].Mask);
         Version++;
@@ -138,7 +138,7 @@ public sealed class ControllerRuntime : IDisposable
             if (mask.Name == name) return mask;
         foreach (var library in _libraries)
             if (library?.FindMask(name) is { } mask) return mask;
-        Log.Warning($"{Graph.Source}: it has no mask {name}, nor any of its libraries: the layer moves nothing");
+        Log.Warning($"{Graph.Source}: Mask '{name}' was not found in the controller or its libraries. The layer animates nothing.");
         return new AnimationMask(name);
     }
 

@@ -100,7 +100,7 @@ internal sealed class CutOuts3D(Device device, ShaderLibrary3D shaders, Func<Cut
         if (_next.Problem is { } problem)
         {
             if (!asked.All(standsAlone)) return;
-            Log.Error($"the holes of {string.Join(", ", _next.Shaders.Select(shader => shader.Name + SurfaceShader3D.Extension))} cannot be drawn together, and are their materials' own: {device.Backend}: {problem}");
+            Log.Error($"The cut-outs of {string.Join(", ", _next.Shaders.Select(shader => shader.Name + SurfaceShader3D.Extension))} could not be compiled. The cut-outs of their materials are used instead: {device.Backend}: {problem}");
         }
         else if (!_next.IsMade) return;
         var before = _drawn;

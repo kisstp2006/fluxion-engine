@@ -98,7 +98,7 @@ public sealed class PassShader : FlatShader
         if (_isSaidFlat) return;
         _isSaidFlat = true;
         var read = WorldWords.First(word => File.Has(word.Name)).Name;
-        Log.Error($"{Name}: it reads {read}, which only a 3D world has: it is not drawn over a 2D one");
+        Log.Error($"{Name}: The shader reads {read}, which is only available in 3D. The pass is not drawn in 2D.");
     }
 
     private static bool ReadsWorldIn(ShaderFile file) => Array.Exists(WorldWords, word => file.Has(word.Name));

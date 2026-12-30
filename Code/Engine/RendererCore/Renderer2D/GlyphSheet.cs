@@ -236,7 +236,7 @@ internal sealed class GlyphSheet : IDisposable
         if (_fonts.Pass >= _fullUntil) _fullUntil = _fonts.Pass + RestWhenFull;
         if (_saidFull) return;
         _saidFull = true;
-        Log.Warning($"more letters of one font are seen at once than a sheet of {Side} pixels a side holds: some are not drawn");
+        Log.Warning($"The glyph atlas of a font is full ({Side} x {Side} pixels). Some characters are not drawn.");
     }
 
     private void Changed(int from, int to) => (_changedFrom, _changedTo) = (Math.Min(_changedFrom, from), Math.Max(_changedTo, to));

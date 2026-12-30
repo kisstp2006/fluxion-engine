@@ -22,12 +22,12 @@ internal sealed class SubTimelinePlaying : TrackPlaying
 
     public static TrackPlaying? Of(SubTimelineTrack track, TrackBinder binder)
     {
-        if (track.Blocks.Count == 0) return binder.Refuse("it has no timeline");
+        if (track.Blocks.Count == 0) return binder.Refuse("the track has no timelines");
         foreach (var block in track.Blocks)
         {
             if (binder.Why is not null) break;
             if (binder.Assets.Get<Timeline>(block.Timeline) is not { } timeline) binder.Refuse(binder.Assets.WhyNot<Timeline>(block.Timeline));
-            else if (binder.Timeline.IsInside(timeline)) binder.Refuse($"{block.Timeline} would play itself");
+            else if (binder.Timeline.IsInside(timeline)) binder.Refuse($"{block.Timeline} contains itself");
         }
         return new SubTimelinePlaying(binder.Timeline, track);
     }

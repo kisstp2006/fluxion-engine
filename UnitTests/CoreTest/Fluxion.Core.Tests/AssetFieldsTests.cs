@@ -98,11 +98,11 @@ internal static partial class Program
             Check(still(read), $"{text} still reads");
             Check(warned.Count == why.Length && why.Zip(warned).All(pair => pair.Second.Contains(pair.First)), $"{text} is said: {string.Join("; ", warned)}");
         }
-        Wrong("""{ "rain": "a lot", "mood": "wild" }""", one => one is { Rain: 0.25f, Mood: "wild" }, "res://storm.weather: rain cannot be \"a lot\"");
+        Wrong("""{ "rain": "a lot", "mood": "wild" }""", one => one is { Rain: 0.25f, Mood: "wild" }, "res://storm.weather: Invalid value for 'rain': \"a lot\".");
         Wrong("""{ "clouds": { "height": true, "colour": 1 }, "filter": "soft", "light": [1, 2], "shade": 4, "wind": [1, "2"], "cover": { "side": "clamp" }, "changes": 4, "rain": 1 }""",
               one => one is { Rain: 1, Changes: 0, Clouds.Height: 900 } && one.Light == Vector4.One && one.Wind == default,
-              "clouds/height cannot be true", "a weather has no \"clouds/colour\"", "filter cannot be \"soft\"", "light cannot be [1, 2]", "shade cannot be 4", "wind cannot be", "cover cannot be", "has no \"changes\"");
-        Wrong("""{ "cover": { "test_cloth": "uid://x", "side": "up" }, "gusts": { "slow": "no", "fast": 3 } }""", one => one.Gusts["fast"] == 3 && !one.Gusts.ContainsKey("slow"), "cover/side cannot be \"up\"", "gusts/slow cannot be \"no\"");
+              "'clouds/height': true", "Unknown property 'clouds/colour'", "'filter': \"soft\"", "'light': [1, 2]", "'shade': 4", "'wind': ", "'cover': ", "Unknown property 'changes'");
+        Wrong("""{ "cover": { "test_cloth": "uid://x", "side": "up" }, "gusts": { "slow": "no", "fast": 3 } }""", one => one.Gusts["fast"] == 3 && !one.Gusts.ContainsKey("slow"), "'cover/side': \"up\"", "'gusts/slow': \"no\"");
         files.WriteText("res://storm.weather", """{ "rain": 1, """);
         Check(Catch<InvalidDataException>(() => AssetFile.Read<TestWeather>(files, "res://storm.weather")) is not null && AssetFile.FilesOf(files, "res://storm.weather").SequenceEqual(["res://storm.weather"]),
               "a file that is no JSON is no asset, for what was read of it before to stay");

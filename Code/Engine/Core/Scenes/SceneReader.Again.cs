@@ -204,7 +204,7 @@ public sealed partial class SceneReader
     private EntityId WithoutCircle(EntityId entity, EntityId above)
     {
         if (above.IsNone || above != entity && !World.Tree.IsDescendantOf(above, entity)) return above;
-        AddOrThrow(Scene.ParentKey, "an entity cannot hang from itself or from what hangs from it", SceneProblemKind.WrongValue);
+        AddOrThrow(Scene.ParentKey, "An entity cannot be its own parent or a child of one of its descendants", SceneProblemKind.WrongValue);
         return default;
     }
 

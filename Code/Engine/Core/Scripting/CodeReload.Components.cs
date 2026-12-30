@@ -51,7 +51,7 @@ public sealed partial class CodeReload
     {
         var older = RowsOf(pair.Previous);
         var held = HoldersOf(world, id);
-        if (pair.Next is null) Lose($"{pair.Name} is not in the newer code: {held.Count} things had one");
+        if (pair.Next is null) Lose($"Component {pair.Name} does not exist in the new code. It was removed from {held.Count} entities.");
         var newer = pair.Next is null ? null : RowsOf(pair.Next);
         if (newer is not null) MakeAgain(world, held, (older, pair.Previous), (newer, pair.Next!));
         // From the last row to the first: no table has to fill a hole, so everyone keeps their order.

@@ -440,7 +440,7 @@ internal sealed class TileSetLoader(Textures2D textures, GameFiles files) : Reso
             }
             catch (Exception failed) when (failed is IOException or Fluxion.Image.ImageException or UnauthorizedAccessException)
             {
-                problems.Add($"{path}: the texture {texture} does not read: {failed.Message}");
+                problems.Add($"{path}: Texture '{texture}' could not be loaded: {failed.Message}");
             }
         }
         return new Decoded(set, sheets, problems);

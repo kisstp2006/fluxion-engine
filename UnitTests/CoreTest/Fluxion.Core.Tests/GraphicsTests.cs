@@ -224,7 +224,7 @@ internal static partial class Program
             application.RunFrame();
         }
         var said = File.ReadAllText(log);
-        Check(log.StartsWith(Path.Combine(user, "logs"), StringComparison.Ordinal) && said.Contains("Serious warning: The window cannot be drawn into with WebGl") && said.Contains("Rendering with "),
+        Check(log.StartsWith(Path.Combine(user, "logs"), StringComparison.Ordinal) && said.Contains("Serious warning: WebGl cannot draw to the window") && said.Contains("Rendering with "),
               "and the run's log file says so: " + said);
         CheckDeviceSaidInItsGroup(said);
         var pictured = Asked(Fluxion.Rhi.Backend.None);

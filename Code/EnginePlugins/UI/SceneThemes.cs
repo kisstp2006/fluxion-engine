@@ -117,7 +117,7 @@ internal sealed class SceneThemes(GameFiles files, string projectTheme)
         }
         catch (Exception problem) when (problem is JsonException or IOException)
         {
-            Log.Warning($"UI theme {path}: {problem.Message}");
+            Log.Warning($"UI theme '{path}' could not be loaded: {problem.Message}");
         }
 
         _themes[path] = theme;

@@ -42,7 +42,7 @@ public sealed partial class SceneWriter
         if (instances.Count == 0) return;
         if (_options.Resources is not { } resources)
         {
-            Log.Warning("the changes to the parts of the scene's instances are saved as they were read, without what was changed since: it is written without the resource manager that reads the instances' files");
+            Log.Warning("Changes to the scene's instances are saved as they were loaded, without later edits: no resource manager was given to read the instances' files.");
             return;
         }
         foreach (var (_, path) in instances)
@@ -55,7 +55,7 @@ public sealed partial class SceneWriter
             }
             catch (Exception wrong)
             {
-                Log.Warning($"the changes to the parts of the instances of \"{path}\" are saved as they were read, without what was changed since: {wrong.Message}");
+                Log.Warning($"Changes to instances of '{path}' are saved as they were loaded, without later edits: {wrong.Message}");
                 _templates[path] = default;
             }
         }
@@ -133,13 +133,13 @@ public sealed partial class SceneWriter
             var change = new JsonObject();
             if (!_parts.TryGetValue(uuid, out var part) || !tree.IsDescendantOf(part, instance))
             {
-                if (!part.IsNone) Log.Warning($"{path} hangs outside its instance, where no scene can put it: it is saved as deleted there");
+                if (!part.IsNone) Log.Warning($"{path} was moved out of its instance, which a scene cannot store. The object is saved as deleted from the instance.");
                 change[Scene.DeletedKey] = true;
                 AddChange(uuid, path, change);
                 continue;
             }
             if (!tree.IsSaved(part)) continue;
-            if (tree.ParentOf(part) != partAbove) Log.Warning($"{path} hangs from another part of its instance now, which no scene can say: it is saved where the instance's own file has it");
+            if (tree.ParentOf(part) != partAbove) Log.Warning($"{path} has a different parent inside its instance, which a scene cannot store. The object is saved with its original parent.");
             if (!IsAsIn(child.Id, part) && Differences(part, child.Id) is { Count: > 0 } differences) AddChange(uuid, path, differences);
             // What is in a layer that is away is as it was.
             if (_layers?.IsAway(part) != true) AddChanges(changes, instance, part, child.Id, path);

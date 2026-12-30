@@ -150,7 +150,7 @@ public sealed partial class CodeReload
                     }
                     catch (TargetInvocationException failure)
                     {
-                        Lose($"{type.Name}'s settings could not be read: {failure.InnerException?.Message}");
+                        Lose($"The settings of {type.Name} could not be read: {failure.InnerException?.Message}");
                     }
                 }
             }
@@ -232,7 +232,7 @@ public sealed partial class CodeReload
         if (known) return remembered;
         if (MakingOf(type) is not { } making)
         {
-            Lose($"{type.FullName} is not in the newer code");
+            Lose($"{type.FullName} does not exist in the new code.");
             return null;
         }
         var made = Make(making.Next, making.ByConstructor);
@@ -262,7 +262,7 @@ public sealed partial class CodeReload
             }
             catch (Exception failure)
             {
-                Lose($"{made.GetType().Name}'s OnReloaded threw: {failure.Message}");
+                Lose($"OnReloaded of {made.GetType().Name} threw an exception: {failure.Message}");
             }
         }
         _told.Clear();
@@ -296,7 +296,7 @@ public sealed partial class CodeReload
         }
         catch (TargetInvocationException failure)
         {
-            Lose($"{type.Name}'s constructor threw {failure.InnerException?.GetType().Name}: its fields start empty");
+            Lose($"The constructor of {type.Name} threw {failure.InnerException?.GetType().Name}. Its fields are empty.");
             return RuntimeHelpers.GetUninitializedObject(type);
         }
     }
@@ -397,7 +397,7 @@ public sealed partial class CodeReload
     internal object? Carry(object? value, object? otherwise, Type target, string where, string field)
     {
         if (TryConvert(value, target, out var converted)) return converted;
-        Lose($"{where}.{field}: its value is not a {target.Name} of the newer code, so it starts again");
+        Lose($"{where}.{field}: The value is not of type {target.Name} in the new code and was reset.");
         return otherwise;
     }
 
@@ -428,7 +428,7 @@ public sealed partial class CodeReload
             // Only where another field came may it have been renamed; one that was only deleted is not worth a word.
             if (!isOneNew) continue;
             foreach (var field in left)
-                Lose($"{level.Name}.{NameOf(field)} is not in the newer code, so what it held is let go: [FormerName(\"{NameOf(field)}\")] on the field that took its place would keep it");
+                Lose($"{level.Name}.{NameOf(field)} does not exist in the new code. Its value was discarded. To keep it, add [FormerName(\"{NameOf(field)}\")] to the field that replaces it.");
         }
         return [.. pairs];
     }
@@ -483,7 +483,7 @@ public sealed partial class CodeReload
             var array = Array.CreateInstance(element, items.Length);
             for (var index = 0; index < items.Length; index++)
                 if (TryConvert(items.GetValue(index), element, out var item)) array.SetValue(item, index);
-                else Lose($"an item of a {element.Name}[] fits no {element.Name} of the newer code");
+                else Lose($"An item of {element.Name}[] does not fit {element.Name} in the new code and was discarded.");
             converted = array;
         }
         else if (value is IDictionary dictionary && MadeEmpty(value, newer) is IDictionary madeDictionary)
@@ -492,7 +492,7 @@ public sealed partial class CodeReload
             foreach (DictionaryEntry pair in dictionary)
                 if (TryConvert(pair.Key, key, out var madeKey) && madeKey is not null && TryConvert(pair.Value, entry, out var madeValue))
                     madeDictionary[madeKey] = madeValue;
-                else Lose($"an entry of a {newer.Name} fits none of the newer code");
+                else Lose($"An entry of {newer.Name} does not fit the new code and was discarded.");
             converted = madeDictionary;
         }
         else if (value is IList list && MadeEmpty(value, newer) is IList madeList)
@@ -500,7 +500,7 @@ public sealed partial class CodeReload
             var (element, _) = ItemTypes(newer, 1);
             foreach (var item in list)
                 if (TryConvert(item, element, out var madeItem)) madeList.Add(madeItem);
-                else Lose($"an item of a {newer.Name} fits no {element.Name} of the newer code");
+                else Lose($"An item of {newer.Name} does not fit {element.Name} in the new code and was discarded.");
             converted = madeList;
         }
         // Another object of a type the engine or .NET made of the older code's types holds what only its own code knows how
@@ -553,7 +553,7 @@ public sealed partial class CodeReload
         else
             for (var index = 0; index < items.Length; index++)
                 if (TryConvert(items.GetValue(index), typeof(TItem), out var item)) into[index] = (TItem)item!;
-                else Lose($"an item of a {typeof(TInLine).Name} fits no {typeof(TItem).Name} of the newer code");
+                else Lose($"An item of {typeof(TInLine).Name} does not fit {typeof(TItem).Name} in the new code and was discarded.");
     }
 
     /// <summary>An empty collection of the newer type, with the older one's comparer when it has one of its own.</summary>
@@ -566,7 +566,7 @@ public sealed partial class CodeReload
             }
             catch (MissingMethodException)
             {
-                Lose($"a {newer.Name} cannot be given its comparer, a {comparer.GetType().Name}");
+                Lose($"{newer.Name} could not keep its comparer {comparer.GetType().Name}.");
             }
         return Make(newer, MadeByConstructor(newer));
     }
@@ -582,7 +582,7 @@ public sealed partial class CodeReload
         var converted = new List<object?>();
         foreach (var item in previous)
             if (TryConvert(item, element, out var made)) converted.Add(made);
-            else Lose($"an item of a {newer.Name} fits no {element.Name} of the newer code");
+            else Lose($"An item of {newer.Name} does not fit {element.Name} in the new code and was discarded.");
         var items = Array.CreateInstance(element, converted.Count);
         for (var index = 0; index < items.Length; index++) items.SetValue(converted[index], index);
         // A stack gives its items from the top and is made from them bottom first.
@@ -672,7 +672,7 @@ public sealed partial class CodeReload
     {
         if (delegateType is null)
         {
-            Lose($"a {handler.GetType().Name}: its type is not in the newer code");
+            Lose($"The type of handler {handler.GetType().Name} does not exist in the new code.");
             return null;
         }
         Delegate? made = null;
@@ -687,7 +687,7 @@ public sealed partial class CodeReload
                 ? null
                 : declaring.GetMethod(method.Name, AnyMethod, parameters!);
             var remade = found is null ? null : Delegate.CreateDelegate(delegateType, method.IsStatic ? null : receiver, found, throwOnBindFailure: false);
-            if (remade is null) Lose($"a handler, {method.DeclaringType?.Name}.{method.Name}, is not in the newer code");
+            if (remade is null) Lose($"Handler {method.DeclaringType?.Name}.{method.Name} does not exist in the new code.");
             else made = Delegate.Combine(made, remade);
         }
         return made;

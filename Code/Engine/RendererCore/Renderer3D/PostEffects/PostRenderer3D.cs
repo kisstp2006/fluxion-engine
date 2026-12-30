@@ -534,7 +534,7 @@ internal sealed class PostRenderer3D : IDisposable
                     Usage = Usage.Storage | Usage.Sampled,
                 }, label: "3D colour lookup");
             else
-                Log.Warning($"the picture {picture.Name} is no colour lookup, {picture.Width} by {picture.Height} texels: one is a strip of squares, from {LeastColorLookupSide} to {MostColorLookupSide} texels high and as many times that wide, and colours are left as they are");
+                Log.Warning($"{picture.Name} ({picture.Width} x {picture.Height} pixels) is not a colour lookup texture and is ignored. Expected a strip of squares, {LeastColorLookupSide} to {MostColorLookupSide} pixels high, with as many squares as its height.");
         }
         _colorLookupStale = !_colorLookup.IsNone;
         _graph!.Replace(_gColorLookup, _colorLookup);

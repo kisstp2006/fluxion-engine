@@ -324,7 +324,7 @@ public sealed unsafe partial class EngineApi : IDisposable
         }
         catch (Exception failure) when (failure is ScriptingException or ReflectException or InvalidOperationException)
         {
-            Log.Warning($"{part.Assembly}'s {name} is not in the scripting API: {failure.Message}");
+            Log.Warning($"{name} of {part.Assembly} is not available in the scripting API: {failure.Message}");
             return false;
         }
     }

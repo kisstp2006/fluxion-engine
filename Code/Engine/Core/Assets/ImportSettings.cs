@@ -111,6 +111,6 @@ public static class ImportSettingsCatalog
     /// <summary>Says that <paramref name="file"/> has a value there that the setting cannot be: for the generated code.</summary>
     public static void PassedOver(string file, string key, JsonElement value)
     {
-        if (file.Length > 0) Log.Warning($"{file}: {key} cannot be {SettingsValues.Shortened(value.GetRawText())}, and is left as it was");
+        if (file.Length > 0) Log.Warning($"{file}: Invalid value for '{key}': {SettingsValues.Shortened(value.GetRawText())}. The value is ignored.");
     }
 }

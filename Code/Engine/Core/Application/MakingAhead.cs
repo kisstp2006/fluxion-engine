@@ -23,7 +23,7 @@ internal static class MakingAhead
         var scenes = ScenesOf(application);
         for (var at = 0; at < scenes.Count; at++)
         {
-            Log.Info($"Making ahead {at + 1} of {scenes.Count}: {scenes[at]}");
+            Log.Info($"Preparing scene {at + 1} of {scenes.Count}: {scenes[at]}");
             Draw(application, scenes[at]);
         }
         // What code brings into a scene as it is played, which no scene names.
@@ -51,7 +51,7 @@ internal static class MakingAhead
         }
         catch (Exception problem) when (problem is SceneException or IOException or FormatException)
         {
-            Log.Warning($"{scene} is not drawn, and what only it needs is made as the game runs: {problem.Message}");
+            Log.Warning($"{scene} could not be drawn in advance. What only this scene needs is prepared while the game runs: {problem.Message}");
         }
         files.LetGo();
     }

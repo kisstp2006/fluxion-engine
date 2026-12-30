@@ -104,7 +104,7 @@ public sealed class MessageBus
             bus.Drop(this, Index);
             if (reload.Newer(typeof(TMessage)) is not { } newer)
             {
-                if (Handlers.Length + Connections.Count > 0) reload.Lose($"{typeof(TMessage).Name} is not in the newer code: its handlers let go");
+                if (Handlers.Length + Connections.Count > 0) reload.Lose($"Message {typeof(TMessage).Name} does not exist in the new code. Its handlers were removed.");
                 return;
             }
             var handlerType = typeof(MessageHandler<>).MakeGenericType(newer);

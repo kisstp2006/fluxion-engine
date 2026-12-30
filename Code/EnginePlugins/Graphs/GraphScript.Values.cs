@@ -124,7 +124,7 @@ public sealed unsafe partial class GraphScript
         var graph = _graph!;
         if (Found(name) is not { } variable)
         {
-            Log.Warning($"{graph.Path} has no variable \"{name}\", and the value a scene gave it is passed over");
+            Log.Warning($"{graph.Path}: Variable '{name}' does not exist. The value from the scene is ignored.");
             return;
         }
         if (given.Before is { } before) Take(name, before);
@@ -136,7 +136,7 @@ public sealed unsafe partial class GraphScript
             : variable.Type == graph.Graphs.HandleType ? DescribedValues.Read(ApiTypeNames.Handle, value, new(at, variable.Size), given)
             : IsAsDescribed(variable) ? DescribedValues.Read(variable.Type, value, new(at, variable.Size), given)
             : $"a {variable.Type} as it was when its code was made";
-        if (wrong is not null) Log.Warning($"{graph.Path}: \"{name}\" takes {wrong}, and a scene gives it {given.Json}");
+        if (wrong is not null) Log.Warning($"{graph.Path}: Variable '{name}' requires {wrong}, but the scene sets {given.Json}. The value is ignored.");
         // Also where it is what the graph has: a newer version of the graph with another start value leaves it.
         else _instance.Keep(name);
     }

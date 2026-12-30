@@ -122,14 +122,14 @@ internal abstract class FlatMaterialLoader<T, TShader>(GameFiles files, Resource
             }
             catch (Exception failed) when (failed is IOException or Fluxion.Image.ImageException or UnauthorizedAccessException or Fluxion.Vfs.VfsException)
             {
-                Log.Warning($"{path}: its {FlatMaterial.ShaderValuesKey}/{name}, {asset}, is left out: {failed.Message}");
+                Log.Warning($"{path}: '{asset}' for {FlatMaterial.ShaderValuesKey}/{name} could not be loaded and is ignored: {failed.Message}");
                 madeOf.Add(asset);
             }
         }
         var shader = named.Shader.Length == 0 ? null : files.Assets.PathOf(named.Shader) ?? named.Shader;
         if (shader is not null && !files.Exists(AssetDatabase.FileOf(shader)))
         {
-            Log.Warning($"{path}: its {ShaderKey}, {shader}, is left out: it is not there");
+            Log.Warning($"{path}: Shader '{shader}' for {ShaderKey} does not exist and is ignored.");
             madeOf.Add(named.Shader);
             shader = null;
         }

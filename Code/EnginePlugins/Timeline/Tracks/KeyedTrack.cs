@@ -37,7 +37,7 @@ public abstract class KeyedTrack : TimelineTrack
         {
             "" or WayWord => false,
             StepsWord => true,
-            _ => throw json.Wrong(UpdateField, $"has to be \"{WayWord}\" or \"{StepsWord}\""),
+            _ => throw json.Wrong(UpdateField, $"must be '{WayWord}' or '{StepsWord}'"),
         };
         foreach (var key in json.List("keys"))
             Keys.Add(new TimelineKey(key.Time("time"), key.Json("value")) { Ease = EaseOf(key), In = key.Handle("in"), Out = key.Handle("out") });
@@ -61,7 +61,7 @@ public abstract class KeyedTrack : TimelineTrack
     {
         var name = key.Text("ease");
         var ease = Easing.Parse(name);
-        return name.Length == 0 || Easing.NameOf(ease) == name ? ease : throw key.Wrong("ease", $"is \"{name}\", a way there is not");
+        return name.Length == 0 || Easing.NameOf(ease) == name ? ease : throw key.Wrong("ease", $"is '{name}', which does not exist");
     }
 }
 
@@ -156,6 +156,6 @@ public sealed class SwitchTrack : KeyedTrack
     {
         base.Read(json);
         for (var at = 0; at < Keys.Count; at++)
-            if (Keys[at].Value is not (On or Off)) throw json.Wrong("keys", $"hold {Keys[at].Value} at {TimelineText.Of(Keys[at].Time)} s, and a switch is {On} or {Off}");
+            if (Keys[at].Value is not (On or Off)) throw json.Wrong("keys", $"contain {Keys[at].Value} at {TimelineText.Of(Keys[at].Time)} s, but a switch must be {On} or {Off}");
     }
 }

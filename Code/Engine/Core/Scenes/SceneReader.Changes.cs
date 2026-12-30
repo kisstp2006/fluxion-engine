@@ -108,7 +108,7 @@ public sealed partial class SceneReader
 
     private void ReadChange(ref Utf8JsonReader json, EntityId root)
     {
-        if (json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a change, which is an object");
+        if (json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a change object");
         var (uuid, path, isDeleted) = (default(Uuid), "", false);
         var ahead = json;
         while (NextField(ref ahead))
@@ -131,9 +131,9 @@ public sealed partial class SceneReader
             if (World.TryGetModule<SceneLayers>(out var layers) && layers.TakeChange(root, uuid, text, _scope)) return;
             // A part that is gone and was to be deleted leaves nothing to say.
             if (isDeleted) return;
-            var gone = $"the instance has no part {(path.Length > 0 ? path : uuid.ToString())}, and what the scene changes in it is kept and does nothing";
+            var gone = $"The instance has no object '{(path.Length > 0 ? path : uuid.ToString())}'. The scene's changes to this object are kept but have no effect";
             if (ListsProblems) AddProblem(PlaceOf(""), gone, SceneProblemKind.MissingEntity);
-            else Log.Warning($"{Where("")}: {gone} ({uuid})");
+            else Log.Warning($"{Where("")}: {gone} ({uuid}).");
         }
         else if (isDeleted)
         {

@@ -142,7 +142,7 @@ internal static partial class PictureTests
                 if (alone.Joins())
                 {
                     alone.Until(alone.HasWindowOnScreen, "a game that is given no pictures has its own window");
-                    Check(alone.Has("The editor does not show the game's picture"), "and says why");
+                    Check(alone.Has("The editor cannot display the game"), "and says why");
                     Check(alone.Live.ShowInAsync(new(1, 64, 64, 1, false, [0x4, 0x8], 0xC, "fluxion-picture-none")).WaitAsync(Patience).GetAwaiter().GetResult() is { Length: > 0 }, "pictures that are none are refused");
                     Check(alone.HasWindowOnScreen(), "and it stays in its window");
                 }

@@ -95,7 +95,7 @@ internal sealed class XrControllers : IDisposable
         }
         catch (Exception error) when (error is XrException or InvalidOperationException && !XrControllerProfile.Own.Contains(profile))
         {
-            Log.Warning($"The headset's runtime does not take the controllers {profile.Path} as xr.controllers has them: {error.Message}");
+            Log.Warning($"The headset runtime rejected the bindings of controller '{profile.Path}' from xr.controllers: {error.Message}");
         }
     }
 

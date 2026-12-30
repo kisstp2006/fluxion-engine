@@ -91,7 +91,7 @@ public sealed class MaskCache
         _entities.Clear();
         if ((uint)mask >= (uint)library.Masks.Count)
         {
-            Fluxion.Core.Diagnostics.Log.Warning($"{library.Source} has no mask {mask}: the layer moves nothing");
+            Fluxion.Core.Diagnostics.Log.Warning($"{library.Source}: Mask '{mask}' does not exist. The layer animates nothing.");
             _below = false;
             return;
         }

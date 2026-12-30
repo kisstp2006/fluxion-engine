@@ -41,8 +41,8 @@ internal sealed class SoundPlaying : TrackPlaying
 
     public static TrackPlaying? Of(SoundTrack track, TrackBinder binder)
     {
-        if (track.Blocks.Count == 0) return binder.Refuse("it has no sound");
-        if (!binder.Application.Plugins.TryGetService<Sounds>(out var sounds)) return binder.Refuse("the game has no sound, as the Audio plugin is off");
+        if (track.Blocks.Count == 0) return binder.Refuse("the track has no sounds");
+        if (!binder.Application.Plugins.TryGetService<Sounds>(out var sounds)) return binder.Refuse("the Audio plugin is not enabled");
         var made = new SoundPlaying(binder.World, sounds, binder.Entity);
         foreach (var given in track.Blocks)
         {
@@ -59,7 +59,7 @@ internal sealed class SoundPlaying : TrackPlaying
         try
         {
             if (name.Length > 0) return sounds.Load(name);
-            why = "it names no file";
+            why = "no sound file is set";
         }
         catch (Exception failed) when (failed is IOException or NotSupportedException or UnauthorizedAccessException or AudioException)
         {

@@ -37,7 +37,7 @@ public sealed class XrHeadset : IDisposable
     /// <summary>The only depth format handed to the runtime.</summary>
     internal const Format DepthFormat = Format.Depth32Float;
 
-    private const string NoBinding = "the eyes need Direct3D 11, Direct3D 12 or Vulkan";
+    private const string NoBinding = "headsets require Direct3D 11, Direct3D 12 or Vulkan";
     private const string VulkanRefused = "Vulkan in a headset needs a device made through the runtime; run with --backend d3d12";
     private const string InstanceGoing = "the runtime is going away (instance loss pending)";
     private const string InstanceLost = "the runtime lost the instance";
@@ -428,7 +428,7 @@ public sealed class XrHeadset : IDisposable
         }
         catch (XrException refused)
         {
-            Log.Warning($"The play space stays where it was: {refused.Message}");
+            Log.Warning($"The play space could not be moved: {refused.Message}");
         }
     }
 
@@ -543,7 +543,7 @@ public sealed class XrHeadset : IDisposable
         }
         catch (XrException refused)
         {
-            Log.Warning($"The headset keeps the runtime's refresh rate: {refused.Message}");
+            Log.Warning($"The refresh rate could not be changed. The headset keeps the rate of its runtime: {refused.Message}");
             return false;
         }
     }

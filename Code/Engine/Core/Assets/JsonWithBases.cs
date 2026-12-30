@@ -52,12 +52,12 @@ public sealed class JsonWithBases : IDisposable
             if (Parse(bytes, out var wrong) is not { } json)
             {
                 if (kind.IsNeeded && read._files.Count == 0) throw new InvalidDataException(wrong);
-                if (!quiet) Log.Warning($"{path}: {wrong} It is passed over");
+                if (!quiet) Log.Warning($"{path}: {wrong} The file is ignored.");
                 break;
             }
             if (read._files.Count > 0 && kind.Misfit(json.RootElement) is { } misfit)
             {
-                if (!quiet) Log.Warning($"{read._files[^1].Path}: its base {path} {misfit}, and is passed over");
+                if (!quiet) Log.Warning($"{read._files[^1].Path}: Base '{path}' {misfit}. The base is ignored.");
                 json.Dispose();
                 break;
             }
@@ -74,13 +74,13 @@ public sealed class JsonWithBases : IDisposable
                 read.Further = from;
                 break;
             }
-            var problem = from is null ? "is no asset of the project"
-                : read._files.Any(file => file.Path == from) ? $"goes round in a circle, {read.WayTo(from)}"
-                : read._files.Count > MostBases ? $"is one more than the {MostBases} a file may go on from"
+            var problem = from is null ? "is not an asset of the project"
+                : read._files.Any(file => file.Path == from) ? $"refers back to itself ({read.WayTo(from)})"
+                : read._files.Count > MostBases ? $"exceeds the limit of {MostBases} bases per file"
                 : Fetch(files, at!, out bytes);
             if (problem is not null)
             {
-                if (!quiet) Log.Warning($"{path}: its base {from ?? given.GetRawText()} {problem}, and is passed over");
+                if (!quiet) Log.Warning($"{path}: Base '{from ?? given.GetRawText()}' {problem}. The base is ignored.");
                 break;
             }
             path = from!;
@@ -93,12 +93,12 @@ public sealed class JsonWithBases : IDisposable
     {
         try
         {
-            return files.TryReadBytes(path, out bytes) ? null : "is not there";
+            return files.TryReadBytes(path, out bytes) ? null : "does not exist";
         }
         catch (IOException problem)
         {
             bytes = [];
-            return $"cannot be read ({problem.Message})";
+            return $"could not be read ({problem.Message})";
         }
     }
 
@@ -106,7 +106,7 @@ public sealed class JsonWithBases : IDisposable
     internal static JsonDocument? Open(byte[] bytes, string path, bool quiet)
     {
         var json = Parse(bytes, out var wrong);
-        if (json is null && !quiet) Log.Warning($"{path}: {wrong} It is passed over");
+        if (json is null && !quiet) Log.Warning($"{path}: {wrong} The file is ignored.");
         return json;
     }
 
@@ -121,7 +121,7 @@ public sealed class JsonWithBases : IDisposable
             var json = JsonDocument.Parse(text, HandWrittenJson.Document);
             if (json.RootElement.ValueKind == JsonValueKind.Object) return json;
             json.Dispose();
-            wrong = "It is no JSON object.";
+            wrong = "The content is not a JSON object.";
         }
         catch (JsonException mistake)
         {

@@ -334,7 +334,7 @@ internal static partial class Program
         }
         catch (SceneException mistake)
         {
-            Check(mistake.Message == "wrong.json: /entities/0/Placed/x: expected a number", "where it is wrong, and why: " + mistake.Message);
+            Check(mistake.Message == "wrong.json: /entities/0/Placed/x: Expected a number", "where it is wrong, and why: " + mistake.Message);
         }
         Check(world.Entities.Count == count, "and the world is left as it was");
         Check(Throws<SceneException>(() => Scene.Load(world, "{ \"fluxion_scene\": 2 }"u8)), "a scene of another version is refused");
@@ -344,7 +344,7 @@ internal static partial class Program
               { "uuid": "22222222-2222-4222-8222-222222222222", "parent": "11111111-1111-4111-8111-111111111111" } ] }
             """;
         var round = Catch<SceneException>(() => Scene.Load(world, Encoding.UTF8.GetBytes(circle), new SceneLoadOptions { Files = files, Resources = resources }, "round.json"));
-        Check(round?.Message == "round.json: /entities/1/parent: an entity cannot hang from itself or from what hangs from it" && world.Entities.Count == count, "parents that go round in a circle are refused, and where: " + round?.Message);
+        Check(round?.Message == "round.json: /entities/1/parent: An entity cannot be its own parent or a child of one of its descendants" && world.Entities.Count == count, "parents that go round in a circle are refused, and where: " + round?.Message);
         var (upper, lower) = (world.Spawn(), world.Spawn());
         lower.SetParent(upper);
         Check(Throws<InvalidOperationException>(() => upper.SetParent(lower)) && Throws<InvalidOperationException>(() => upper.SetParent(upper)) && upper.Parent.IsNone && lower.Parent == upper, "and so are those of a running game");

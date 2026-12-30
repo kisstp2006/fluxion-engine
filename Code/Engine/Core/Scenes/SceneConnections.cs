@@ -103,7 +103,7 @@ public sealed unsafe class SceneConnections : WorldModule
         if (!entity.IsAlive) throw new InvalidOperationException($"{entity} is not alive to send anything");
         var row = new ConnectionRow(entity.Id, connection, $"{entity}'s connections");
         Add(row);
-        if (row.Fault is { } fault) Log.Warning($"{row.Place}/{fault.Key}: {fault.Message}");
+        if (row.Fault is { } fault) Log.Warning($"{row.Place}/{fault.Key}: {fault.Message}.");
     }
 
     /// <summary>Takes away the first connection of the entity that says the same; false when none does.</summary>
@@ -157,7 +157,7 @@ public sealed unsafe class SceneConnections : WorldModule
             return;
         }
         row.Connected = call.Message.Event.ConnectLast(World.EntityOf(row.Sender), message => Hear(row, message));
-        if (row.Connected is null) row.Fault = (ConnectionRow.OnKey, $"{says.On} holds what only code can take, and nothing here hears it", SceneProblemKind.UnknownCall);
+        if (row.Connected is null) row.Fault = (ConnectionRow.OnKey, $"'{says.On}' passes values that only code can receive", SceneProblemKind.UnknownCall);
         else row.Call = call;
     }
 
@@ -179,7 +179,7 @@ public sealed unsafe class SceneConnections : WorldModule
         foreach (var row in rows)
         {
             Bind(row);
-            if (row is { Says: not null, Fault: { } fault }) Log.Warning($"{row.Place}/{fault.Key}: {fault.Message}");
+            if (row is { Says: not null, Fault: { } fault }) Log.Warning($"{row.Place}/{fault.Key}: {fault.Message}.");
         }
     }
 
@@ -242,7 +242,7 @@ public sealed unsafe class SceneConnections : WorldModule
         var method = call.Method;
         if (target.IsNone)
         {
-            SayOnce(row, ConnectionRow.ToKey, row.Says!.To is { IsNil: false } to ? $"no entity here has the UUID {to}" : "the entity it called was deleted");
+            SayOnce(row, ConnectionRow.ToKey, row.Says!.To is { IsNil: false } to ? $"No entity has the UUID {to}" : "The target entity was deleted");
             return false;
         }
         if (method.Script is not null || method.InFile is not null)
@@ -252,7 +252,7 @@ public sealed unsafe class SceneConnections : WorldModule
             if (script is not null) return true;
         }
         else if (method.Component is not { } component || component.Find(target.Value) != 0) return true;
-        SayOnce(row, ConnectionRow.CallKey, $"{World.EntityOf(target)} has no {method.Part}");
+        SayOnce(row, ConnectionRow.CallKey, $"{World.EntityOf(target)} has no component or script '{method.Part}'");
         return false;
     }
 
@@ -260,7 +260,7 @@ public sealed unsafe class SceneConnections : WorldModule
     {
         if (row.IsSaid) return;
         row.IsSaid = true;
-        Log.Warning($"{row.Place}/{key}: {what}, and {row.Says!.Call} is not called");
+        Log.Warning($"{row.Place}/{key}: {what}. '{row.Says!.Call}' is not called.");
     }
 
     private void Run(ConnectionRow row, ConnectionCall call, EntityId target, Script? script, byte* message)
@@ -272,7 +272,7 @@ public sealed unsafe class SceneConnections : WorldModule
         catch (Exception failure)
         {
             if (script is not null) script.Owner!.Fail(script, call.Method.Name, failure);
-            else Log.Error($"{row.Place}: {row.Says!.Call} on {World.EntityOf(target)} threw {failure.GetType().Name}: {failure.Message}");
+            else Log.Error($"{row.Place}: '{row.Says!.Call}' on {World.EntityOf(target)} threw {failure.GetType().Name}: {failure.Message}");
         }
     }
 
@@ -291,7 +291,7 @@ public sealed unsafe class SceneConnections : WorldModule
         foreach (var rows in _byEntity.Values)
             foreach (var row in rows) Unbind(row);
         _names.Forget();
-        if (_later.Count + _waiting.Count > 0) reload.Lose($"{_later.Count + _waiting.Count} calls of a scene's connections that waited are let go");
+        if (_later.Count + _waiting.Count > 0) reload.Lose($"{_later.Count + _waiting.Count} waiting calls of scene connections were cancelled.");
         _later.Clear();
         _waiting.Clear();
     }

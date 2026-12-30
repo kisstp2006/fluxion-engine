@@ -56,7 +56,7 @@ public sealed class ControlShaderValues : WorldModule
                 var isPicture = given.Picture is not null;
                 var index = isPicture ? shader.File.IndexOfPicture(given.Name) : shader.IndexOf(given.Name);
                 if (index >= 0 && !isPicture) FlatShader.Put(block, shader.Values[index], given.Value, given.Count);
-                if (index < 0 && _checked != shader) Log.Warning($"{shader.Name} has no {(isPicture ? "picture" : "value")} `{given.Name}`");
+                if (index < 0 && _checked != shader) Log.Warning($"{shader.Name}: {(isPicture ? "Texture" : "Value")} '{given.Name}' does not exist.");
             }
             _checked = shader;
         }

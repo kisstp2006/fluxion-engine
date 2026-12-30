@@ -59,9 +59,9 @@ public sealed partial class SceneRenderer3D
             if (!_toldOfLists && (items > MostItems || clusters > most.Clusters || Path == GeometryPath3D.Compute && (vertices > most.Vertices || indices > most.Indices)))
             {
                 _toldOfLists = true;
-                static string Past(uint count, uint most, string what) => count > most ? $"{count} {what} of which it draws {most}, " : "";
-                Log.Warning("a frame has more geometry than the 3D renderer draws, and some of it is missing: "
-                    + Past(items, MostItems, "runs of meshlets") + Past(clusters, most.Clusters, "meshlets") + Past(vertices, most.Vertices, "vertices") + Past(indices, most.Indices, "indices") + "and a larger LodErrorPixels has fewer");
+                static string Past(uint count, uint most, string what) => count > most ? $" {count} {what} (limit {most})." : "";
+                Log.Warning("The frame contains more geometry than the 3D renderer can draw. Some objects are incomplete. Increase LodErrorPixels to reduce the geometry."
+                    + Past(items, MostItems, "runs of meshlets") + Past(clusters, most.Clusters, "meshlets") + Past(vertices, most.Vertices, "vertices") + Past(indices, most.Indices, "indices"));
             }
         }
         if (_frame - _listsAskedAt < ListsReadEvery) return;

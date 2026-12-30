@@ -299,7 +299,7 @@ public sealed partial class SceneReader
                     if (!place.IsInEntities)
                     {
                         json.Read();
-                        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the entities, which are a list");
+                        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "a list of entities");
                     }
                     place.IsInEntities = FindEntities(ref json, ref place);
                     if (!place.IsInEntities) continue;
@@ -331,12 +331,12 @@ public sealed partial class SceneReader
 
     private void CheckHeader(ref Utf8JsonReader json)
     {
-        if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a scene, which is an object");
+        if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a scene object");
         var header = json;
         if (!Find(ref header, "fluxion_scene"u8) || header.TokenType != JsonTokenType.Number)
-            throw Wrong("", $"a scene, which says \"{Scene.Header}\": {Scene.Version}");
+            throw Wrong("", $"a scene with \"{Scene.Header}\": {Scene.Version}");
         if (!header.TryGetInt32(out var given) || given != Scene.Version)
-            throw new SceneException($"{_source} is a scene of version {Encoding.UTF8.GetString(header.ValueSpan)}, and this reads version {Scene.Version}");
+            throw new SceneException($"{_source}: Scene version {Encoding.UTF8.GetString(header.ValueSpan)} is not supported. Expected version {Scene.Version}");
     }
 
     /// <summary>The second reading: every entity is made, with the UUID the file gives it, and then each is read. An instance's
@@ -478,7 +478,7 @@ public sealed partial class SceneReader
             if (!entity.Uuid.IsNil && !inFile.Add(entity.Uuid) && ListsProblems)
             {
                 (_entityIndex, _entity) = (entity.Index, entity.Uuid);
-                AddProblem(PlaceOf(Scene.UuidKey), "another entity of the scene has this UUID, and it is given a new one", SceneProblemKind.WrongValue);
+                AddProblem(PlaceOf(Scene.UuidKey), "Another entity in the scene has the same UUID. This entity receives a new one", SceneProblemKind.WrongValue);
             }
         return inFile;
     }
@@ -489,7 +489,7 @@ public sealed partial class SceneReader
         // One that hangs from what is no longer there, where no other is the root.
         if (roots.Count == 0) roots = [.. Enumerable.Range(0, _found.Count).Where(index => !inFile.Contains(_found[index].Parent))];
         return roots.Count == 1 ? roots[0]
-            : throw new SceneException($"{_source}: a scene made as an instance has one root, which the rest of it hangs from, and this has {roots.Count}");
+            : throw new SceneException($"{_source}: A scene used as an instance must have exactly one root entity, but this scene has {roots.Count}");
     }
 
     /// <summary>The first reading of some of the entities: each one's start, UUID, parent and source, the rest passed over; false at the
@@ -508,7 +508,7 @@ public sealed partial class SceneReader
             _entity = default;
             if (json.TokenType != JsonTokenType.StartObject)
             {
-                var wrong = Wrong("", "an entity, which is an object");
+                var wrong = Wrong("", "an entity object");
                 if (!ListsProblems) throw wrong;
                 AddProblem("", wrong);
                 json.Skip();
@@ -658,7 +658,7 @@ public sealed partial class SceneReader
             yield break;
         }
         if (_within.Count >= MostNesting || !_within.Add(path))
-            throw new SceneException($"{_source}: \"{path}\" is an instance of itself, and would never end");
+            throw new SceneException($"{_source}: '{path}' contains an instance of itself");
         try
         {
             var inner = Inner(path, file, uuid, made.Root);
@@ -680,7 +680,7 @@ public sealed partial class SceneReader
         }
         catch (Exception missing) when (missing is IOException or Fluxion.Vfs.VfsException or KeyNotFoundException)
         {
-            throw new SceneException($"{_source}: cannot read the scene \"{path}\" an entity is an instance of: {missing.Message}");
+            throw new SceneException($"{_source}: The instanced scene '{path}' could not be read: {missing.Message}");
         }
     }
 
@@ -728,7 +728,7 @@ public sealed partial class SceneReader
         }
         catch (Exception wrong) when (wrong is IOException or FormatException or InvalidOperationException)
         {
-            throw new SceneException($"{_source}: cannot make the instance of \"{path}\": {wrong.Message}");
+            throw new SceneException($"{_source}: The instance of '{path}' could not be created: {wrong.Message}");
         }
     }
 
@@ -751,10 +751,10 @@ public sealed partial class SceneReader
         {
             _entity = tree.UuidOrNew(entity);
             if (above.IsNone && !found.Parent.IsNil)
-                AddProblem(PlaceOf(Scene.ParentKey), $"no entity here has the UUID {found.Parent}", SceneProblemKind.MissingEntity);
+                AddProblem(PlaceOf(Scene.ParentKey), $"No entity has the UUID {found.Parent}", SceneProblemKind.MissingEntity);
         }
         else if (_instance is not null && above.IsNone && !found.Parent.IsNil)
-            Log.Warning($"{Where(Scene.ParentKey)}: no entity here has the UUID {found.Parent}, and what hung from it hangs from the root");
+            Log.Warning($"{Where(Scene.ParentKey)}: No entity has the UUID {found.Parent}. The root is used as the parent.");
         above = WithoutCircle(entity, above);
         if (_instance is null && !found.Parent.IsNil && EntityOf(found.Parent).IsNone) World.ModuleOrAdd<SceneKept>().KeepParent(entity, found.Parent);
         if (!above.IsNone) tree.SetParent(entity, above);
@@ -852,7 +852,7 @@ public sealed partial class SceneReader
         {
             var key = name.ToString();
             if (ListsProblems && !_options.WithoutCode)
-                AddProblem(PlaceOf(key), $"no code here has a component \"{key}\", and it is kept as it is written", SceneProblemKind.UnknownComponent);
+                AddProblem(PlaceOf(key), $"Component '{key}' does not exist. It is kept unchanged but has no effect", SceneProblemKind.UnknownComponent);
             World.ModuleOrAdd<SceneKept>().Keep(entity, key, RawText(ref json), over: _options.WithoutCode && instance);
         }
     }
@@ -883,7 +883,7 @@ public sealed partial class SceneReader
     internal void PassOverUnknown(ref Utf8JsonReader json, string owner)
     {
         var name = Encoding.UTF8.GetString(json.ValueSpan);
-        AddProblem(PlaceOf(name), $"{owner} has no field \"{name}\", and the value given it is passed over", SceneProblemKind.UnknownField);
+        AddProblem(PlaceOf(name), $"{owner} has no field '{name}'. The value is ignored", SceneProblemKind.UnknownField);
         json.Skip();
     }
 

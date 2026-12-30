@@ -41,14 +41,14 @@ internal sealed class SpritePlaying : TrackPlaying
 
     public static TrackPlaying? Of(SpriteTrack track, TrackBinder binder)
     {
-        if (track.Blocks.Count == 0) return binder.Refuse("it has no animation");
-        if (!binder.Application.Plugins.TryGetService<Graphics2D>(out var graphics)) return binder.Refuse("the game shows no sprites, as the Renderer2D plugin is off");
+        if (track.Blocks.Count == 0) return binder.Refuse("the track has no animations");
+        if (!binder.Application.Plugins.TryGetService<Graphics2D>(out var graphics)) return binder.Refuse("the Renderer2D plugin is not enabled");
         ref var sprite = ref binder.World.Entities.FindEvenDisabled<AnimatedSprite2D>(binder.Entity);
-        if (Unsafe.IsNullRef(ref sprite)) return binder.Refuse("the entity has no AnimatedSprite2D");
-        if (graphics.SpriteFrames.Get(sprite.SpriteFrames) is not { } frames) return binder.Refuse("the sprite has no frames");
+        if (Unsafe.IsNullRef(ref sprite)) return binder.Refuse("the entity has no AnimatedSprite2D component");
+        if (graphics.SpriteFrames.Get(sprite.SpriteFrames) is not { } frames) return binder.Refuse("the sprite has no loaded frames");
         var made = new SpritePlaying(binder, track, graphics, sprite.SpriteFrames, frames);
         var missing = Array.IndexOf(made._animations, AnimatedSprite2D.NoAnimation);
-        if (missing >= 0) binder.Refuse($"the sprite has no animation called {track.Blocks[missing].Animation}");
+        if (missing >= 0) binder.Refuse($"the sprite has no animation '{track.Blocks[missing].Animation}'");
         return made;
     }
 

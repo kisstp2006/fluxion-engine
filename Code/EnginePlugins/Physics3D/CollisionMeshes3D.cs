@@ -73,7 +73,7 @@ public sealed class CollisionMeshes3D : WorldModule
         if (asset.IsNone || _shapes.Find is null || !_notThere.Add(asset)) return false;
         if (_shapes.Find(asset) is not { } shape)
         {
-            Log.Warning($"no mesh {asset} for a collider");
+            Log.Warning($"Mesh '{asset}' of a collider does not exist.");
             return false;
         }
         _meshes[asset] = mesh = new Held(shape.Vertices, shape.Indices, ++_lastStamp);

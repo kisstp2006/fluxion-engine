@@ -54,7 +54,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         if (!drawn) return model;
         if (materials is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, materials, path);
         if (settings.Shading == ModelShading.Toon && model.Model.Materials.Count(IsMoreThanToonShows) is > 0 and var count)
-            Log.Warning($"{path}: drawn as toon, the metal, the coat and what goes through {count} of its materials do not show");
+            Log.Warning($"{path}: The model uses toon shading. Metallic, clear coat and transmission of {count} materials are not displayed.");
         model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept, meshletsInMemory, settings.DistanceFieldDetail);
         renderer?.Ready(model.Drawing);
         model.Renderer = renderer;
@@ -71,7 +71,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
     {
         if (settings.Animations.Length == 0) return null;
         if (files.TryReadText(settings.Animations, out var text)) return text;
-        Log.Warning($"{path}: the animations {settings.Animations} its import gives it are not there, and it plays its own");
+        Log.Warning($"{path}: Animation library '{settings.Animations}' from the import settings does not exist. The model's own animations are used.");
         return null;
     }
 
@@ -91,7 +91,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
             }
             catch (Exception problem) when (problem is IOException or Fluxion.Image.ImageException or Fluxion.Vfs.VfsException)
             {
-                Log.Warning($"{path}: the picture {file} its import gives it is left out, and its own is drawn: {problem.Message}");
+                Log.Warning($"{path}: Texture '{file}' from the import settings could not be loaded. The model's own texture is used: {problem.Message}");
             }
         });
         return given;
@@ -111,7 +111,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
             }
             catch (Exception problem) when (problem is IOException or InvalidDataException or Fluxion.Vfs.VfsException)
             {
-                Log.Warning($"{path}: the material {files.Assets.PathOf(named) ?? named} its import gives {model.Materials[material].Name} is left out, and its own is drawn: {problem.Message}");
+                Log.Warning($"{path}: Material '{files.Assets.PathOf(named) ?? named}', assigned to '{model.Materials[material].Name}' in the import settings, could not be loaded. The model's own material is used: {problem.Message}");
             }
         }
         return given;

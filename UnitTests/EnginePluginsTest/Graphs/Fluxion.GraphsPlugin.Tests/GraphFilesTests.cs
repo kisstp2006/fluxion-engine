@@ -162,7 +162,7 @@ internal static unsafe class GraphFilesTests
         {
             Log.RemoveWriter(said);
         }
-        check(said.Said.Contains($"res://{Waiter}: 3 waiting calls ended, as the graph is another now"), "and it is said how many waits that ended: " + string.Join('\n', said.Said));
+        check(said.Said.Contains($"res://{Waiter}: 3 waiting calls were cancelled because the graph was reloaded."), "and it is said how many waits that ended: " + string.Join('\n', said.Said));
     }
 
     /// <summary>What goes wrong in the code that runs is told where it stands in the text of that code, while the file has a mistake and stands otherwise.</summary>

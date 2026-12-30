@@ -370,7 +370,7 @@ static class Materials2D
             """);
         stage.LayBytes("nameless.png", Fluxion.Image.Image.EncodePng([255, 0, 0, 255], 1, 1));
         stage.Load("bare.graph2d");
-        check(said.Has("nameless.png, is left out: it has no id yet") && said.Has("gone.png, is left out: no file is at"), $"a picture that cannot be had is told with its reason: {string.Join(" | ", said.All)}");
+        check(said.Has("could not be loaded and is ignored: it has no id yet") && said.Has("could not be loaded and is ignored: no file is at"), $"a picture that cannot be had is told with its reason: {string.Join(" | ", said.All)}");
         foreach (var laid in (string[])["made.graph2d", "bare.graph2d", "nameless.png"]) stage.LayBytes(laid, null);
     }
 

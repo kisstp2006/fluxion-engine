@@ -45,7 +45,7 @@ internal sealed class LightList : IDisposable
     private Vector4[] _sortedSpheres = new Vector4[FirstCapacity];
     private float[] _depths = new float[FirstCapacity];
     private int[] _order = new int[FirstCapacity];
-    private readonly NearestFew<int> _near = new(static places => $"the 3D renderer lights a frame with at most {places} point, spot and area lights and reflection probes: the nearest are kept");
+    private readonly NearestFew<int> _near = new(static places => $"Point, spot and area lights and reflection probes are limited to {places} per frame. Only the nearest are used.");
     private ShadowRequest[] _requests = new ShadowRequest[16];
     private int _rows, _lightRows = 1, _decalRows, _sphereCapacity = FirstCapacity, _requestCount;
 
@@ -499,7 +499,7 @@ internal sealed class ProfileAtlas(LightingTables tables)
         {
             if (_profiles.Count >= LightingTables.ProfileBands)
             {
-                if (!_warned) Log.Warning($"the 3D renderer holds at most {LightingTables.ProfileBands} IES profiles: lights with later ones are drawn without them");
+                if (!_warned) Log.Warning($"IES profiles are limited to {LightingTables.ProfileBands}. Lights with further profiles are drawn without them.");
                 _warned = true;
                 return -1;
             }

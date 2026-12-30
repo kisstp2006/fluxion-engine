@@ -236,7 +236,7 @@ public sealed partial class AnimationPlayers : WorldModule
         if (playing.IsNone)
         {
             var thing = World.EntityOf(entity);
-            Log.Warning($"{thing} has no animation {animation} in {library.Source} to play", thing);
+            Log.Warning($"{thing}: Animation '{animation}' does not exist in {library.Source}.", thing);
             player.Playing = false;
             return;
         }

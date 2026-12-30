@@ -72,7 +72,7 @@ internal static class PlayTests
         game.Frames(2);
         Check(entity.Get<Lamp>().Value.IsLit, "and has it");
         var problems = game.Timelines.ProblemsOf(entity.Id).ToDictionary();
-        Check(problems.Count == 2 && problems["f"].Contains("no field") && problems["h"].Contains("not a number"), "a track that moves nothing says why");
+        Check(problems.Count == 2 && problems["f"].Contains("field does not exist") && problems["h"].Contains("Expected a number"), "a track that moves nothing says why");
     }
 
     private static void GoesRound()
@@ -245,13 +245,13 @@ internal static class PlayTests
         Check(lamp.Enabled, "sought back before the first, it is as it was");
         game.Frames(8);
         Check(lamp.Enabled && lamp.Get<Lamp>().Value.Strength == 0, "and put back at the end");
-        Check(game.Timelines.ProblemsOf(player.Id).ToDictionary()["self"].Contains("would switch off"), "it does not switch off itself");
+        Check(game.Timelines.ProblemsOf(player.Id).ToDictionary()["self"].Contains("would disable the entity"), "it does not switch off itself");
         var above = game.World.Spawn();
         player.SetParent(above);
         game.Timelines.Put(player.Id, "lamp", above.Id);
         PlayerOf(player).Play();
         game.Frames(3);
-        Check(above.Enabled && game.Timelines.ProblemsOf(player.Id).ToDictionary()["a"].Contains("hangs from"), "nor what it hangs from");
+        Check(above.Enabled && game.Timelines.ProblemsOf(player.Id).ToDictionary()["a"].Contains("would disable a parent"), "nor what it hangs from");
     }
 
     private static void FindsRoles()
@@ -277,7 +277,7 @@ internal static class PlayTests
         game.Frames(1);
         Check(XOf(hero) == 1 && XOf(hand) == 1 && XOf(player) == 1, "found by its id, by its path under another role, and the player's own");
         var why = game.Timelines.ProblemsOf(player.Id).ToDictionary();
-        Check(why.Count == 4 && why["guest"].Contains("nobody is given") && why["lost"].Contains("Somebody") && why["nobody"].Contains("no role called") && why.ContainsKey("one"),
+        Check(why.Count == 4 && why["guest"].Contains("no entity is assigned") && why["lost"].Contains("Somebody") && why["nobody"].Contains("'nobody' does not exist") && why.ContainsKey("one"),
             "who is not found is told of: " + string.Join("; ", why));
         PlayerOf(player).Roles[0] = new RoleGiven { Role = "hero", Entity = other.Id };
         game.Timelines.Put(player.Id, "guest", third.Id);

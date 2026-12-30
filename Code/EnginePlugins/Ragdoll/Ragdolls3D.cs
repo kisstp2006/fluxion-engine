@@ -99,7 +99,7 @@ public sealed class Ragdolls3D : WorldModule
         if (shape.Parts.Count == 0)
         {
             ragdoll.Active = false;
-            Log.Warning($"{entity} cannot go limp: its skeleton has no bone long enough for a body", entity);
+            Log.Warning($"{entity}: The ragdoll could not be created. The skeleton has no bone long enough for a body.", entity);
             return;
         }
         TakeOldBodies(character);

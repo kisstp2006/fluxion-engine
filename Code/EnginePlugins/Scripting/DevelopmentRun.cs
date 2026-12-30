@@ -293,7 +293,7 @@ public sealed class DevelopmentRun : IDisposable
         catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
         {
             // Files still come and go: whoever moves them is not done, and the next change looks again.
-            Log.Warning($"the assets could not be followed: {gone.Message}");
+            Log.Warning($"Asset changes could not be read: {gone.Message}");
         }
     }
 
@@ -308,8 +308,8 @@ public sealed class DevelopmentRun : IDisposable
         var began = Stopwatch.GetTimestamp();
         var compiler = restore || moved ? null : _compilers.GetValueOrDefault(project);
         var result = compiler?.Compile() ?? ProjectBuild.Run(project, restore);
-        Log.Info($"{Path.GetFileName(project)} {(result.Succeeded ? "built" : "did not build")} in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:F0} ms"
-                 + (compiler is null ? " by MSBuild" : ""));
+        Log.Info($"{Path.GetFileName(project)} {(result.Succeeded ? "built" : "could not be built")} in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:F0} ms"
+                 + (compiler is null ? " (MSBuild)" : ""));
         Scripting.CSharp.Built(result);
         if (load) lock (_guard) _ready.Add(module);
         if (compiler is null && result.Succeeded) Prepare(project);
@@ -361,9 +361,9 @@ public sealed class DevelopmentRun : IDisposable
             var (began, files) = _reading[index];
             if (!files.Outcome.IsDone) continue;
             _reading.RemoveAt(index--);
-            if (files.Outcome.Read is { Count: > 0 } read) Log.Info($"{read[0]}{(read.Count == 1 ? "" : $" and {read.Count - 1} more")} read again in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:F0} ms");
-            foreach (var kept in files.Outcome.Kept) Log.Info($"{kept} is read only once: start the game again to have it as it is now");
-            foreach (var scene in files.Loaded) Log.Info($"{scene} was changed: the running game keeps its own");
+            if (files.Outcome.Read is { Count: > 0 } read) Log.Info($"{read[0]}{(read.Count == 1 ? "" : $" and {read.Count - 1} more")} reloaded in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:F0} ms");
+            foreach (var kept in files.Outcome.Kept) Log.Info($"{kept} is only read when the game starts. Restart the game to apply the change.");
+            foreach (var scene in files.Loaded) Log.Info($"{scene} was changed. The running game keeps the version it started with.");
         }
     }
 
@@ -377,15 +377,15 @@ public sealed class DevelopmentRun : IDisposable
             else Log.Warning($"{where}: {said.Message}");
         }
         if (Scripting.Host.Version(module) <= 1 && loaded) return;
-        if (loaded) Log.Info($"{name} reloaded: {WentOn(Scripting.CSharp.CodeOf(module))} went on in the newer code");
-        else Log.Error($"{name} did not load, so the code before runs on");
+        if (loaded) Log.Info($"{name} reloaded. Objects moved to the new code: {WentOn(Scripting.CSharp.CodeOf(module))}.");
+        else Log.Error($"{name} could not be loaded. The previous code keeps running.");
     }
 
     private static string WentOn(ProjectCode? code) => code switch
     {
-        null => "nothing",
-        { RemadeComponents: 0 } => $"{code.Remade} objects",
-        _ => $"{code.Remade} objects and {code.RemadeComponents} components whose fields changed",
+        null => "none",
+        { RemadeComponents: 0 } => $"{code.Remade}",
+        _ => $"{code.Remade}, and {code.RemadeComponents} components with changed fields",
     };
 
     public void Dispose()

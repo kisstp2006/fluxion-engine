@@ -191,7 +191,7 @@ static class ControlShaderTests
         painted.SetShaderValue("strenght", 1f);
         application.RunFrame();
         application.RunFrame();
-        Check.That(warnings.Said.FindAll(static said => said.Contains("`strenght`", StringComparison.Ordinal)).Count == 1, "a value the shader does not have is said once");
+        Check.That(warnings.Said.FindAll(static said => said.Contains("'strenght'", StringComparison.Ordinal)).Count == 1, "a value the shader does not have is said once");
 
         const int SettleFrames = 300, SteadyFrames = 300;
         var allocated = 0L;

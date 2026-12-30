@@ -55,14 +55,14 @@ internal sealed class ClipPlaying : TrackPlaying
 
     public static TrackPlaying? Of(ClipTrack track, TrackBinder binder)
     {
-        if (track.Blocks.Count == 0) return binder.Refuse("it has no clip");
+        if (track.Blocks.Count == 0) return binder.Refuse("the track has no clips");
         Block[] blocks = [.. track.Blocks.Select(static given => new Block(given))];
         foreach (var block in blocks)
         {
             if (Find(block, binder) is not { } why)
             {
                 if (block.Binding!.Count > 0) continue;
-                why = $"the clip {block.Given.Clip} moves nothing here: {(block.Binding.Problems.Count > 0 ? block.Binding.Problems[0].Problem.Reason() : "it has no track")}";
+                why = $"clip '{block.Given.Clip}' cannot animate the object: {(block.Binding.Problems.Count > 0 ? block.Binding.Problems[0].Problem.Reason() : "the clip has no tracks")}";
             }
             if (binder.Why is null) binder.Refuse(why);
         }

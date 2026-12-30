@@ -25,10 +25,10 @@ internal sealed class SwitchPlaying : TrackPlaying
     public static TrackPlaying? Of(SwitchTrack track, TrackBinder binder)
     {
         var tree = binder.World.Tree;
-        if (track.Keys.Count == 0) return binder.Refuse("it has no key");
-        if (binder.Entity == binder.Player) return binder.Refuse("it would switch off the entity that plays the timeline, and the timeline with it");
+        if (track.Keys.Count == 0) return binder.Refuse("the track has no keys");
+        if (binder.Entity == binder.Player) return binder.Refuse("it would disable the entity that plays the timeline");
         if (!binder.Player.IsNone && tree.IsDescendantOf(binder.Player, binder.Entity))
-            return binder.Refuse("it would switch off what the entity that plays the timeline hangs from, and the timeline with it");
+            return binder.Refuse("it would disable a parent of the entity that plays the timeline");
         return new SwitchPlaying(binder.World.ModuleOrAdd<SwitchedEntities>(), binder.Entity, track);
     }
 

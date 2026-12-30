@@ -51,13 +51,13 @@ internal sealed class ConnectionNames(Func<IPartByAsset?> files)
                 if (message.Name != name && Array.IndexOf(message.Former, name) < 0) continue;
                 if (found is { } other)
                 {
-                    wrong = $"{other.Part.Assembly} and {part.Assembly} both have a message \"{name}\", and which is meant is not known: one needs another name";
+                    wrong = $"Message '{name}' exists in both {other.Part.Assembly} and {part.Assembly}. Rename one of them";
                     return null;
                 }
                 found = (message, part);
             }
         if (found is { } only) return _messages[name] = new(only.Event, only.Event.Payload is { } payload ? FindType(payload, only.Part) : null);
-        wrong = $"no code here has a message \"{name}\"";
+        wrong = $"Message '{name}' does not exist";
         return null;
     }
 
@@ -71,11 +71,11 @@ internal sealed class ConnectionNames(Func<IPartByAsset?> files)
         (file, inFile) = (default, name[(dot + 1)..]);
         if (dot < 0 || !AssetId.TryParse(name.AsSpan(0, dot), out file))
         {
-            wrong = $"\"{name}\" is no file's uid:// and a name in it, as \"{AssetId.Scheme}….Opened\"";
+            wrong = $"'{name}' is not a file ID followed by a name, for example '{AssetId.Scheme}….Opened'";
             return null;
         }
         var parts = files();
-        wrong = parts is null ? "nothing here runs what is in files, as graphs: a plugin does" : "";
+        wrong = parts is null ? "No enabled plugin can call functions of asset files, such as visual scripts" : "";
         return parts;
     }
 
@@ -94,7 +94,7 @@ internal sealed class ConnectionNames(Func<IPartByAsset?> files)
         var dot = call.LastIndexOf('.');
         if (dot <= 0)
         {
-            wrong = $"\"{call}\" is no part and its method, as \"Timer.Start\"";
+            wrong = $"'{call}' is not a component or script followed by its method, for example 'Timer.Start'";
             return null;
         }
         var found = FindMethod(call[..dot], call[(dot + 1)..], out wrong);
@@ -108,13 +108,13 @@ internal sealed class ConnectionNames(Func<IPartByAsset?> files)
         if (ScriptTypes.Find(part) is { } script)
         {
             if (script.Answer(name) is { } answer) return new(part, name, answer.Parameters, PartOf(script.Type)) { Script = script, Answer = answer };
-            wrong = $"{part} has no method \"{name}\" marked [Connectable]";
+            wrong = $"{part} has no method '{name}' marked [Connectable]";
             return null;
         }
         var component = SceneComponents.Find(part);
         if (component is null && part != EntityClass)
         {
-            wrong = $"no code here has a part \"{part}\"";
+            wrong = $"Component or script '{part}' does not exist";
             return null;
         }
         var described = PartOf(component?.Type ?? typeof(World.Entity));
@@ -122,7 +122,7 @@ internal sealed class ConnectionNames(Func<IPartByAsset?> files)
         var className = component is null ? EntityClass : held?.Name;
         var methods = Array.Find(described?.Classes ?? [], each => each.Name == className)?.Methods ?? [];
         if ((Array.Find(methods, method => method.Name == name) ?? Array.Find(methods, method => Array.IndexOf(method.Former, name) >= 0)) is { } function) return new(part, name, function.Parameters, described) { Component = held, Function = function };
-        wrong = $"{part} has no method \"{name}\" in the scripting API";
+        wrong = $"{part} has no method '{name}' in the scripting API";
         return null;
     }
 

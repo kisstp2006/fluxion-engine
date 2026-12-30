@@ -106,7 +106,7 @@ public sealed class Schedule
                 if (!reload.IsPrevious(system.GetType())) continue;
                 systems.RemoveAt(index);
                 if (reload.Remake(system) is GameSystem made) moved.Add(made);
-                else reload.Lose($"{system.GetType().Name} is not in the newer code, so it leaves the world");
+                else reload.Lose($"System {system.GetType().Name} does not exist in the new code and was removed.");
             }
             _stale[phase] = true;
         }

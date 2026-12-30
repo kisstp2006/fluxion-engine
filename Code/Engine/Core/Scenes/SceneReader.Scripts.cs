@@ -41,7 +41,7 @@ public sealed partial class SceneReader
     private void ReadScripts(EntityId entity, ref Utf8JsonReader json, bool instance)
     {
         _component = Scene.ScriptsKey;
-        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the scripts on an entity, which are a list");
+        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "a list of scripts");
         var scripts = _scripts ??= World.ModuleOrAdd<Scripts>();
         var on = new GameEntity(World, entity);
         _listed.Clear();
@@ -90,7 +90,7 @@ public sealed partial class SceneReader
         }
         catch (SceneException wrong) when (!ListsProblems)
         {
-            SayOnce(on, wrong.Message, "and its text is kept");
+            SayOnce(on, wrong.Message, "The script is kept unchanged but does not run.");
             World.ModuleOrAdd<SceneKept>().KeepScript(on.Id, RawText(ref json), given);
             return;
         }
@@ -146,13 +146,13 @@ public sealed partial class SceneReader
         {
             (_problems, _nested) = (null, "");
         }
-        foreach (var problem in problems) SayOnce(on, $"{(_isInside ? "" : _source + ": ")}{problem.Place}: {problem.Message}", $"and {type.Name} has there what it has without it");
+        foreach (var problem in problems) SayOnce(on, $"{(_isInside ? "" : _source + ": ")}{problem.Place}: {problem.Message}", $"The default value of {type.Name} is used.");
     }
 
     /// <summary>Says a fault the scene is opened with all the same, once in a world however often the scene is made in it.</summary>
     private void SayOnce(GameEntity on, string wrong, string outcome)
     {
-        if (World.ModuleOrAdd<SceneKept>().IsNews(wrong)) Log.Error($"{wrong}, on {on}, {outcome}");
+        if (World.ModuleOrAdd<SceneKept>().IsNews(wrong)) Log.Error($"{wrong} ({on}). {outcome}");
     }
 
     private void ReadField(ref Utf8JsonReader json, ScriptType type, Script script)
@@ -181,7 +181,7 @@ public sealed partial class SceneReader
         catch (Exception thrown)
         {
             var cause = thrown.GetBaseException();
-            var reason = $"the constructor of {type.Name} threw {cause.GetType().Name}: {cause.Message}";
+            var reason = $"The constructor of {type.Name} threw {cause.GetType().Name}: {cause.Message}";
             throw new SceneException($"{Where("")}: {reason}") { Place = PlaceOf(""), Reason = reason, Kind = SceneProblemKind.FailedScript };
         }
     }
@@ -192,8 +192,8 @@ public sealed partial class SceneReader
     {
         Find(ref item, "type"u8);
         var name = item.GetString()!;
-        if (ListsProblems) AddProblem(PlaceOf(""), $"no code here has a script \"{name}\", and it is kept as it is written", SceneProblemKind.UnknownScript);
-        else if (_file.UnknownScripts.Add(name)) Log.Warning($"{Where("")}: no code here has a script \"{name}\" to put on an entity, and it does nothing");
+        if (ListsProblems) AddProblem(PlaceOf(""), $"Script '{name}' does not exist. The script is kept unchanged but does not run", SceneProblemKind.UnknownScript);
+        else if (_file.UnknownScripts.Add(name)) Log.Warning($"{Where("")}: Script '{name}' does not exist. The script is kept unchanged but does not run.");
     }
 
     /// <summary>The script of <paramref name="type"/> an instance's own scene put on its root that the script being
@@ -220,9 +220,9 @@ public sealed partial class SceneReader
         {
             var own = script as IScriptVariables;
             if (own?.ReadVariable(this, name, ref json) == true) return;
-            var wrong = $"{type.Name} has no field {(own is null ? "" : "or variable ")}\"{name}\", and the value given it is passed over";
+            var wrong = $"{type.Name} has no field {(own is null ? "" : "or variable ")}'{name}'. The value is ignored";
             if (ListsProblems) AddProblem(PlaceOf(name), wrong, SceneProblemKind.UnknownField);
-            else Log.Warning($"{Where(name)}: {wrong}");
+            else Log.Warning($"{Where(name)}: {wrong}.");
         }
         json.Skip();
     }

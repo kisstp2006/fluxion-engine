@@ -10,7 +10,7 @@ namespace Fluxion.Core.Application;
 /// <code>
 /// var again = new FilesReadAgain(application, ["res://art/hero.png", "res://levels/one.json"]);
 /// // some frames later, on the game's thread:
-/// if (again.Outcome.IsDone) Log.Info($"{again.Outcome.Read.Count} read again, {again.Loaded.Count} loaded already");
+/// if (again.Outcome.IsDone) Log.Info($"{again.Outcome.Read.Count} files reloaded, {again.Loaded.Count} already loaded.");
 /// </code></summary>
 public sealed class FilesReadAgain
 {

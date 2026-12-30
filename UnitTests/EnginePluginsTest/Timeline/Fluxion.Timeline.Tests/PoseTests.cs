@@ -104,7 +104,7 @@ internal static class PoseTests
                 pose.PutBack();
                 Same(before, StateOf(game.World), $"and all is as it was, to the byte, after {time}");
             }
-            Check(pose.Problems.Count == 1 && pose.Problems["x"].Contains("no field"), "what moves nothing says why");
+            Check(pose.Problems.Count == 1 && pose.Problems["x"].Contains("the field does not exist"), "what moves nothing says why");
             pose.Show(timeline, door.Id, 5);
             Check(pose.Time == 2 && pose.IsShown && door.Get<Transform3D>().Value.Position == new Vector3(1, 5, 3), "no further than its end");
         }
@@ -193,7 +193,7 @@ internal static class PoseTests
         pose.Show(other, door.Id, 2);
         Check(second.Get<Lamp>().Value.Tint.R == 1, "with the roles that the player gives");
         pose.Show(other, default, 2);
-        Check(second.Get<Lamp>().Value.Tint.R == 1 && pose.Problems.Count == other.Tracks.Count - 1 && pose.Problems["a"].Contains("names no role"), "one that nobody plays says so of the tracks that want its player");
+        Check(second.Get<Lamp>().Value.Tint.R == 1 && pose.Problems.Count == other.Tracks.Count - 1 && pose.Problems["a"].Contains("no role is set"), "one that nobody plays says so of the tracks that want its player");
     }
 
     private static void PosesClips()
@@ -210,7 +210,7 @@ internal static class PoseTests
         using var pose = new TimelinePose(game.Application, game.World);
         pose.Show(clip, door.Id, 0.5f);
         Check(door.Get<Transform3D>().Value.Position.X == 4 && lamp.Get<Lamp>().Value.Strength == 2, "a clip is shown under its root, with no player");
-        Check(pose.Problems.Count == 1 && pose.Problems["2"].Contains("no such entity"), "and says which of its tracks move nothing");
+        Check(pose.Problems.Count == 1 && pose.Problems["2"].Contains("the entity does not exist"), "and says which of its tracks move nothing");
         Check(pose.ValueOf(lamp.Id, "Lamp/strength") == "2" && pose.ValueOf(lamp.Id, "Lamp/tint") is null, "a field is told as it is shown");
         pose.Show(clip, door.Id, 1);
         Check(door.Get<Transform3D>().Value.Position.X == 8, "at its end it is at its end, though it goes round");
@@ -250,7 +250,7 @@ internal static class PoseTests
         Check(pose3D.Locals[1].Translation == new Vector3(0.5f), $"a bone is moved: {pose3D.Locals[1].Translation} {string.Join(", ", pose.Problems)}");
         Check(root.Get<Expressions3D>().Value.Blink == 0.5f && face.Get<MorphWeights3D>().Value.Weights is var weights && weights[0] == 0.5f && weights[1] == 1,
             "and an expression, drawn into the morphs that make it, beside a morph of its own track");
-        Check(pose.Problems.Count == 1 && pose.Problems["e"].Contains("no bone"), "a bone that is not there is told of");
+        Check(pose.Problems.Count == 1 && pose.Problems["e"].Contains("the bone does not exist"), "a bone that is not there is told of");
         Check(pose.ValueOf(root.Id, "Expressions3D/blink") == "0.5" && pose.ValueOf(root.Id, "Expressions3D/happy") is null, "an expression's weight is told, and no other");
         pose.PutBack();
         Check(StateOf(world) == before && pose3D.Locals[1] == bone && pose3D.Locals[0] == BoneTransform.Identity, "all of a figure is put back to the byte");

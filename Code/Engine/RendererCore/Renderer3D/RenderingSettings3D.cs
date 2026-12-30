@@ -237,7 +237,7 @@ public sealed record QualityPresetSettings3D(string Name, string From, Rendering
         var from = QualityPreset3D.Default;
         if (From.Length > 0 && !presets.TryGet(From, out from))
         {
-            Log.Warning($"{ProjectFile.FileName}: rendering_3d.presets: {Name} begins with another, and {presets.None(From)}");
+            Log.Warning($"{ProjectFile.FileName}: rendering_3d.presets: The base of preset '{Name}' is invalid. {presets.None(From)}");
             return;
         }
         presets.Add(Name, Changes.Over(from));

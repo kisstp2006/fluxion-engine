@@ -62,10 +62,10 @@ public sealed class TrackBinder
     internal T[] ValuesOf<T>(IReadOnlyList<TimelineKey> keys, Func<TimelineKey, SceneLoadOptions, HeldResources, T> read)
     {
         foreach (var key in keys)
-            if (TimelineAssets.FileIn(key) is { } file && file.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && Application.Files.Assets.PathOf(file) is null) Refuse($"no file at {file}");
+            if (TimelineAssets.FileIn(key) is { } file && file.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && Application.Files.Assets.PathOf(file) is null) Refuse($"{file} does not exist");
         var options = new SceneLoadOptions { Files = Application.Files, Resources = Application.Resources, Near = Player, Missing = Missing };
         var values = Timeline.Stage.Unnoticed<T[]>(() => [.. keys.Select(Read)]);
-        if (Missing.Count > 0) Refuse($"the entity {Missing[0]}, which a key names, is not here");
+        if (Missing.Count > 0) Refuse($"entity {Missing[0]} of a key does not exist");
         return values;
 
         T Read(TimelineKey key)

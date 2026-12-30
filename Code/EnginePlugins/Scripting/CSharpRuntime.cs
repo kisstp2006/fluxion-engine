@@ -143,7 +143,7 @@ public sealed class CSharpRuntime : IScriptRuntime
         {
             if (BuildOf(host, user.Module, user.Project, buildNow: source.IsEmpty) is not { } userBuilt)
             {
-                host.Report(module, Severity.Error, $"{NameOf(user)} uses {NameOf(previous)} and did not build against its newer code, so the code before runs on", path);
+                host.Report(module, Severity.Error, $"{NameOf(user)} could not be built against the new code of {NameOf(previous)}. The previous code keeps running.", path);
                 return null;
             }
             batch.Add((userBuilt, user));

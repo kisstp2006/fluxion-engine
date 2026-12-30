@@ -225,7 +225,7 @@ public sealed partial class PhysicsWorld3D
         ref var held = ref _entities.Find<Area3D>(area, _areaId);
         if (System.Runtime.CompilerServices.Unsafe.IsNullRef(ref held)) return false;
         if (held.Monitoring) return true;
-        if (WarnsFirst(area, out var thing)) Log.Warning($"{thing} is asked what is in it while its Area3D is not monitoring: nothing is", thing);
+        if (WarnsFirst(area, out var thing)) Log.Warning($"{thing}: The overlaps of an Area3D were requested while its monitoring is disabled. The result is empty.", thing);
         return false;
     }
 }

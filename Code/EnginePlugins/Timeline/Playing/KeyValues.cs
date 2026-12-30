@@ -71,11 +71,11 @@ internal static class KeyValues
         // A colour's of three numbers leaves how solid it is alone.
         if (AnimationFile.ValueOf(document.RootElement, held) is { } value && (value.Kind == held || (held == ValueKind.Color && value.Kind == ValueKind.Vector3)))
             return new KeyHandle(given.Time, value.Data);
-        wrong ??= $"the handle [{TimelineText.Of(given.Time)}, {given.Value}] of the key at {TimelineText.Of(key.Time)} s is not {(kind == ValueKind.Rotation ? "a share of the way, one number" : NameOf(kind))} beside its seconds";
+        wrong ??= $"the handle [{TimelineText.Of(given.Time)}, {given.Value}] of the key at {TimelineText.Of(key.Time)} s is invalid. Expected its time in seconds and {(kind == ValueKind.Rotation ? "one number from 0 to 1" : NameOf(kind))}";
         return null;
     }
 
-    public static string WhyNot(in TimelineKey key, ValueKind kind) => $"the key at {TimelineText.Of(key.Time)} s holds {key.Value}, which is not {NameOf(kind)}";
+    public static string WhyNot(in TimelineKey key, ValueKind kind) => $"the key at {TimelineText.Of(key.Time)} s contains {key.Value}. Expected {NameOf(kind)}";
 
     /// <summary>A value in a scene's JSON as one of a kind; null where it is none.</summary>
     public static TrackValue? ValueOf(string json, ValueKind kind)
@@ -132,10 +132,10 @@ internal static class KeyValues
         ValueKind.Number => "a number",
         ValueKind.Vector2 => "two numbers",
         ValueKind.Vector3 => "three numbers",
-        ValueKind.Rotation => "a rotation, four numbers",
+        ValueKind.Rotation => "a rotation of four numbers",
         ValueKind.Vector4 => "four numbers",
         ValueKind.Color => "a colour",
         ValueKind.Flag => "true or false",
-        _ => "what the field holds",
+        _ => "a value of the field's type",
     };
 }

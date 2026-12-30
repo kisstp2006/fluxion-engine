@@ -46,7 +46,7 @@ public sealed partial class AnimationPlayers
                 player.Playing = false;
                 gone.Add(played);
             }
-        if (gone.Count > 0) Log.Warning($"{now.Source} has no {string.Join(", ", gone)} any more: what played it stands still");
+        if (gone.Count > 0) Log.Warning($"{now.Source}: Animations no longer in the file: {string.Join(", ", gone)}. Their playback has stopped.");
     }
 
     private static short PlaceIn(AnimationLibrary now, AnimationLibrary before, short place)

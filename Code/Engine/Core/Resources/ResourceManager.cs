@@ -625,7 +625,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
             {
                 if (reload.Newer(typeof(T)) is not { } newer)
                 {
-                    reload.Lose($"{typeof(T).Name}, a type of resource, is not in the newer code, so its resources are let go");
+                    reload.Lose($"Resource type {typeof(T).Name} does not exist in the new code. Its resources were released.");
                     return null;
                 }
                 var move = typeof(Store<T>).GetMethod(nameof(MoveTo), BindingFlags.Instance | BindingFlags.NonPublic)!.MakeGenericMethod(newer);
@@ -645,7 +645,7 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
         {
             if (reload.Remake(Loader) is not ResourceLoader<TNewer> loader)
             {
-                reload.Lose($"the loader of {typeof(T).Name} is not in the newer code, so its resources are let go");
+                reload.Lose($"The loader of {typeof(T).Name} does not exist in the new code. Its resources were released.");
                 return null;
             }
             var made = new Store<TNewer>(loader);

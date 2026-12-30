@@ -124,7 +124,7 @@ public sealed class FrameStats(string path, int expectedFrames)
         var allocatedBytes = SpreadOf(kept, numbers, static frame => frame.AllocatedBytes);
         var collections = 0;
         foreach (ref readonly var frame in kept) collections += frame.Collections;
-        Log.Info($"{kept.Length} frames: {frameMs.Mean:F2} ms a frame ({frameMs.P95:F2} at the 95th, {frameMs.Max:F2} at most), {workMs.Mean:F2} ms of work, {drawMs.Mean:F2} drawing; {allocatedBytes.Mean:F0} bytes taken a frame, {collections} garbage collections");
+        Log.Info($"{kept.Length} frames: {frameMs.Mean:F2} ms per frame (95th percentile {frameMs.P95:F2} ms, maximum {frameMs.Max:F2} ms), work {workMs.Mean:F2} ms, drawing {drawMs.Mean:F2} ms, {allocatedBytes.Mean:F0} bytes allocated per frame, {collections} garbage collections.");
         try
         {
             using var file = File.Create(Path);
@@ -150,7 +150,7 @@ public sealed class FrameStats(string path, int expectedFrames)
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
-            Log.Warning($"the frame stats were not written to {Path}: {failure.Message}");
+            Log.Warning($"Frame statistics could not be written to {Path}: {failure.Message}");
         }
     }
 
