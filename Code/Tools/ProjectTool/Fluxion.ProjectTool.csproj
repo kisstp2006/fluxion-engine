@@ -10,6 +10,7 @@
     <AssemblyName>fluxion</AssemblyName>
     <RootNamespace>Fluxion.ProjectTool</RootNamespace>
     <Description>Fluxion CLI for creating, running and inspecting C# games.</Description>
+    <AheadTogether>true</AheadTogether>
   </PropertyGroup>
   <ItemGroup>
     <!-- A game created from this working directory has its own projects. -->
@@ -30,4 +31,6 @@
     <WriteLinesToFile File="$(MSBuildThisFileDirectory)../../../Fluxion.local.props" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="&lt;Project&gt;;  &lt;PropertyGroup&gt;;    &lt;FluxionDeps Condition=&quot;'%24(FluxionDeps)' == '' And Exists('$(_Libraries)fluxion-ecs')&quot;&gt;$(_Libraries)&lt;/FluxionDeps&gt;;  &lt;/PropertyGroup&gt;;&lt;/Project&gt;" />
   </Target>
+  <!-- It starts with every build and beside every editor, and holds the C# compiler. -->
+  <Import Project="../CompileAhead/CompileAhead.targets" />
 </Project>

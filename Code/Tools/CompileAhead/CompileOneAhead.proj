@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- One DLL for CompileAhead.targets, as a build of its own, so that several are compiled at the same time. One that cannot be
+       compiled is told and left out. -->
+  <PropertyGroup>
+    <!-- Milliseconds. The largest takes ten seconds. -->
+    <Longest>300000</Longest>
+  </PropertyGroup>
+  <Target Name="Compile">
+    <Exec Command="&quot;$(Compiler)&quot; &quot;$(Plain)&quot; &quot;-o:$(Compiled)&quot; &quot;@$(Arguments)&quot;" Timeout="$(Longest)" StandardOutputImportance="low" StandardErrorImportance="normal" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="Ended" />
+    </Exec>
+    <Message Importance="high" Condition="'$(Ended)' != '0'" Text="$(Plain) could not be compiled ahead" />
+    <Delete Condition="'$(Ended)' != '0'" Files="$(Compiled)" />
+  </Target>
+</Project>
