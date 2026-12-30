@@ -17,7 +17,7 @@
 // light is near what it was, and a probe that its rays push about among small things, a different few of them each
 // frame, would otherwise keep one frame's rays alone. The probes are those gi-probe-wake listed. One that missed turns
 // keeps as much as it would have kept had it seen the same at each of them, and no more than a stirred one: its light
-// may have changed meanwhile, unless nothing did anywhere. And one lit but a few times keeps no more than those few turns' share, so that its light is
+// may have changed meanwhile, unless nothing did anywhere, or it only rested: then its rays sent again tell. And one lit but a few times keeps no more than those few turns' share, so that its light is
 // their mean, and not its first turn's few rays with a little of the rest.
 #include "numbers.fxs"
 #include "gi-block.fxs"
@@ -66,10 +66,8 @@ const float change_kept = 0.95;
 // How much of the light must have changed at once for what a probe kept to be of another light than this, and for all of it to be.
 const float sudden_least = 0.3;
 const float sudden_whole = 0.7;
-// How much of the light of the last few turns each turn keeps, and how much less than one turn's what they make together strays,
-// squared: of an exponential mean, (1 - kept) / (1 + kept).
+// How much of the light of the last few turns each turn keeps.
 const float few_kept = 0.9;
-const float few_stray = 0.0526;
 // How many times as far as it strays, and how much of the light besides, the mean of the last few turns must be from what the probe
 // kept for the light to have changed; and how many times that for it surely to have.
 const float stray_times = 3.0;
@@ -129,7 +127,7 @@ compute(256) {
     vec2 stirred_keep = probe_stirred_keep(probe_stands_at(cascade, place) + was_offset.xyz);
     float changed = 0.0;
     float sudden = 0.0;
-    if (stirred_keep.y < gi_settings.w) {
+    if (probe_listens(probe_stands_at(cascade, place) + was_offset.xyz, was_offset, turns_since)) {
         float apart = 0.0;
         float brightest = 0.0;
         for (uint repeated = 0u; repeated < gi_repeated_rays; repeated = repeated + 1u) {
@@ -174,6 +172,7 @@ compute(256) {
     group_barrier();
     bool inside = float(rays_met_back) > back_share * float(gi_probe_rays);
     float turns_kept = kept ? max(was_offset.w, 0.0) * (1.0 - sudden) : 0.0;
+    bool rested = kept && probe_rested(was_offset, turns_since);
     // The light from each side of the world: this turn's, that of the last few turns and that of all the probe kept.
     float few_before = 0.0;
     float few_apart = 0.0;
@@ -191,8 +190,11 @@ compute(256) {
         }
         now = now / weights;
         long_ago = long_ago / weights;
-        // Of a probe lit but a few times, the mean of those.
-        float share = min(few_kept, turns_kept / (turns_kept + 1.0));
+        // The turns it rested went by too. Of a probe lit but a few times, the mean of those.
+        float few = rested ? pow(few_kept, float(turns_since)) : few_kept;
+        float share = min(few, turns_kept / (turns_kept + 1.0));
+        // How much less than one turn's what the few make together strays, squared: so it is of an exponential mean.
+        float few_stray = (1.0 - few) / (1.0 + few);
         few_before = probe_echoes[echo + probe_echo_sides + local_index];
         few_apart = mix((now - few_before) * (now - few_before), probe_echoes[echo + probe_echo_sides + probe_sides + local_index], share);
         few_before = mix(now, few_before, share);
@@ -202,9 +204,9 @@ compute(256) {
     group_barrier();
     float left = max(max(max(side_left[0], side_left[1]), max(side_left[2], side_left[3])), max(side_left[4], side_left[5]));
     float settled_keep = mix(stirred_keep.x, min(stirred_keep.x, gi_settings.w), left);
-    float keep = min(mix(settled_keep, stirred_keep.y, changed), turns_kept / (turns_kept + 1.0));
+    float keep = min(mix(settled_keep, min(stirred_keep.y, gi_settings.w), changed), turns_kept / (turns_kept + 1.0));
     uint missed = turns_since < most_turns_since ? turns_since : most_turns_since;
-    bool slept_through = turns_since > probe_turns_in(cascade, uint(gi_stir.w));
+    bool slept_through = !rested && turns_since > probe_turns_in(cascade, uint(gi_stir.w));
     keep = kept && missed > 1u && slept_through ? min(pow(keep, float(missed)), gi_stir.y) : keep;
     if (local_index < probe_sides && !inside) {
         probe_echoes[echo + probe_echo_sides + local_index] = few_before;

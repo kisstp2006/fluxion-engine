@@ -4,8 +4,8 @@
 // near its plane as it is, and facing as it does. A reflection is evened over a few texels of a disc turned anew each frame, as
 // wide as its lobe has spread where it met something, so that one near what it mirrors keeps its shape and a rough one far
 // off loses its grain. Then each is laid over the frame before's, read where the texel's surface was
-// then, moved with it, from the texels there that held the same surface. A reflection's history is drawn into what its neighbours found now, so
-// that what moved does not trail. Where no texel held it the frame before, the frame's own is all there is.
+// then, moved with it, from the texels there that held the same surface. What was kept is drawn into what its neighbours found now, so
+// that what moved does not trail, nor the dark that it leaves on the ground. Where no texel held it the frame before, the frame's own is all there is.
 #include "view.fxs"
 #include "lighting.fxs"
 #include "gi-block.fxs"
@@ -33,6 +33,11 @@ const float lobe_evened = 0.02;
 const int disc_texels = 8;
 const float disc_widest = 4.0;
 const float disc_of_lobe = 0.25;
+// How far from the mean of what its neighbours found now, in how much they stray from it, a texel's light from nearby may have been kept, and
+// how far whatever they found; and how many neighbours, by their weight, it takes to tell.
+const float light_strays = 1.25;
+const float light_strays_least = 0.01;
+const float light_told_by = 1.5;
 // How far two normals may lean apart for their reflections to be of one lobe, against its alpha.
 const float lobe_lean = 0.35;
 // How far apart the roughness of two texels may be for the same.
@@ -67,6 +72,7 @@ compute(8, 8) {
             vec3 p = screen_place(screen_uv(vec2(at)), here_texel.a);
             float texel_metres = length(screen_across_ray) * here_texel.a / gi_screen_size.z;
             vec4 light_sum = vec4(0.0);
+            vec4 light_squares = vec4(0.0);
             float weights = 0.0;
             float went = beyond_all;
             // Only what is as smooth as this found a reflection (gi-screen-reflect.fxs).
@@ -82,7 +88,9 @@ compute(8, 8) {
                     float facing = clamp(dot(n, normal_of_flat(there_texel.xy)), 0.0, 1.0);
                     facing = facing * facing;
                     float weight = neighbour == 4 ? 1.0 : on_plane(delta, n, texel_metres) * facing * facing * 0.5;
-                    light_sum = light_sum + texel_fetch(raw_light, there, 0) * weight;
+                    vec4 there_light = texel_fetch(raw_light, there, 0);
+                    light_sum = light_sum + there_light * weight;
+                    light_squares = light_squares + there_light * there_light * weight;
                     weights = weights + weight;
                     if (reflects && weight > 0.25) {
                         vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
@@ -155,7 +163,9 @@ compute(8, 8) {
                 }
                 if (held > 0.05) {
                     float kept = min(held * 1.5, 1.0);
-                    light_then = light_then / held;
+                    vec4 light_spread = sqrt(max(light_squares / weights - light * light, vec4(0.0))) * light_strays + vec4(light_strays_least);
+                    vec4 light_within = clamp(light_then / held, light - light_spread, light + light_spread);
+                    light_then = mix(light_then / held, light_within, clamp((weights - 1.0) / light_told_by, 0.0, 1.0));
                     float settled = spread * clamp(rest.x / still_frames, 0.0, 1.0);
                     reflection_then = reflection_then / held;
                     vec4 kept_within = clamp(reflection_then, least - vec4(0.02), most + vec4(0.02));

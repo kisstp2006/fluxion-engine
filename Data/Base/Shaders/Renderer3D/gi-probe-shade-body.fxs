@@ -46,7 +46,7 @@ compute(72) {
     vec3 facing = -dir;
     vec3 probes_share = vec3(0.0);
     float voxel = gi_read_in_the_open;
-    if (local_index >= gi_probe_rays && !probe_listens(origin)) {
+    if (local_index >= gi_probe_rays && !probe_listens(origin, probe_states[probe].offset, probe_turn(cascade) + 1u - uint(probe_states[probe].place.w))) {
         voxel = 0.0;
     } else if (ray.w < 0.5) {
         radiance = ambient.rgb;

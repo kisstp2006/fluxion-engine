@@ -42,8 +42,59 @@ static partial class GiScenarios
             var name = still ? "a hall where nothing moves" : "a hall where a crate slides along a wall";
             if (!Skipped(name)) InRounds($"{what}, {name}", still ? "hall-still" : "hall-crate", () => HallWithCrate(graphics, files, path, still), folder, check, MostLiftNoise, MostLungeLag);
         }
+        if (!Skipped("trail")) Trail(graphics, files, path, what, folder, check);
         if (!Skipped("lunge"))
             InRounds($"{what}, what lunges at a shaking flashlight", "lunge", () => Lunge(graphics, files, path), folder, check, MostLungeNoise, MostLungeLag);
+    }
+
+    /// <summary>What runs through the shade darkens the ground under it, and leaves no dark behind it: the ground it ran over is as bright as once
+    /// everything stands still.</summary>
+    private static void Trail(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string what, string folder, Action<bool, string> check)
+    {
+        const float Ev100 = 9, SkyNits = 400, Runs = 5.8f, FramesASecond = 60, From = -2.5f, MostDark = 0.02f;
+        const int RunFrames = 48;
+        using var stage = Lighting.Lit(graphics, files, path, out var environment, 1 / FramesASecond);
+        environment.Get<Environment3D>().Value.AmbientIntensity = SkyNits;
+        stage.World.Spawn(new GlobalIllumination3D());
+        stage.Place(stage.Mesh("ground", Mesh3D.Box(new Vector3(20, 0.2f, 20), Lighting.Matte(stage, "ground", new Vector4(0.4f, 0.4f, 0.4f, 1)))), new Vector3(0, -0.1f, 0));
+        var runner = stage.Place(stage.Mesh("runner", Mesh3D.Box(new Vector3(0.5f, 1, 0.5f), Lighting.Matte(stage, "runner", new Vector4(0.6f, 0.6f, 0.6f, 1)))), new Vector3(From, 0.52f, 0));
+        runner.Get<MeshInstance3D>().Value.GiMode = GiMode3D.Off;
+        stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
+        stage.Renderer.Output = Output3D.ScRgb;
+        Look(stage, new Vector3(0, 2.2f, 5), new Vector3(0, 0.3f, 0));
+        GlobalIllumination.AwaitFields(stage);
+        using var target = new Target(stage);
+        target.Draw(Settling);
+        for (var frame = 1; frame < RunFrames; frame++)
+        {
+            runner.Get<Transform3D>().Value.Position.X = From + Runs * frame / FramesASecond;
+            target.Draw(1);
+        }
+        var running = Seen(target.Draw(1));
+        var settled = Seen(target.Draw(Settling));
+        // The ground it ran over, a quarter to a metre and a half behind it.
+        var at = runner.Get<Transform3D>().Value.Position.X;
+        var (dark, looked) = (0f, 0);
+        for (var behind = 0.6f; behind < 1.6f; behind += 0.05f)
+            for (var beside = -0.2f; beside <= 0.2f; beside += 0.05f)
+            {
+                var (x, y) = PixelOf(stage, new Vector3(at - behind, 0, beside));
+                var pixel = (y * (int)stage.Graphics.Width + x) * 4;
+                dark += GlobalIllumination.Luminance(settled, pixel) - GlobalIllumination.Luminance(running, pixel);
+                looked++;
+            }
+        GlobalIllumination.Save(Unseen(running), stage.Graphics.Width, stage.Graphics.Height, Path.Combine(folder, "gi", "trail.png"), white: 1);
+        check(Limit.AtMost(dark / looked, MostDark), $"{what}: the ground behind what runs through the shade is {dark / looked:P1} of a screen's white darker than once it stands still");
+    }
+
+    /// <summary>The pixel a place of the world is seen at.</summary>
+    private static (int X, int Y) PixelOf(Stage stage, Vector3 place)
+    {
+        var camera = stage.Camera.Get<Transform3D>().Value;
+        var seen = Vector3.Transform(place - camera.Position, Quaternion.Conjugate(camera.Rotation));
+        var high = MathF.Tan(stage.Camera.Get<Camera3D>().Value.FieldOfView / 2) * -seen.Z;
+        var (width, height) = ((int)stage.Graphics.Width, (int)stage.Graphics.Height);
+        return (Math.Clamp((int)((seen.X / high * height / width + 1) / 2 * width), 0, width - 1), Math.Clamp((int)((1 - seen.Y / high) / 2 * height), 0, height - 1));
     }
 
     /// <summary>A place and what puts everything in it where it is at a frame of the round.</summary>

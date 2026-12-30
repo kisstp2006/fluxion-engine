@@ -377,11 +377,12 @@ internal sealed class GiRenderer3D : IDisposable
         remade |= Fields.Update(scene, pool, materials, eye, spacing / FieldVoxelsPerSpacing);
         _ride.Update(world, eye);
         var normalBias = Math.Clamp(settings.ProbeNormalBias, 0, MostNormalBias);
-        Probes.Update(eye, _ride.Gone, spacing, Fields.LeftOut, normalBias);
+        // A picture made to be the same each time, or a lightmap's, takes every turn.
+        Probes.Update(eye, _ride.Gone, spacing, Fields.LeftOut, normalBias, now || Baker.Baking ? 0 : world.Time.UnscaledDelta);
         BeginBlock();
         var hysteresis = Math.Clamp(settings.Hysteresis, 0, MostHysteresis);
         _block.Settings = new Vector4(MathF.Max(settings.Intensity, 0), AtlasUnit, MostRayNits / AtlasUnit, hysteresis);
-        _stir.Update(world, Fields, Probes.FramesATurn, HashCode.Combine(materials.WrittenRevision, pool.Revision));
+        _stir.Update(world, Fields, Probes.FramesATurn, HashCode.Combine(materials.WrittenRevision, pool.Revision), Probes.TakesTurn);
         _stir.Fill(ref _block, hysteresis);
         Probes.Fill(ref _block, 0, normalBias, Math.Clamp(settings.ProbeViewBias, 0, MostViewBias), VisibilityReach, EdgeProbes);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) _block.FieldCascades[cascade] = Fields.CascadeCorner(cascade);

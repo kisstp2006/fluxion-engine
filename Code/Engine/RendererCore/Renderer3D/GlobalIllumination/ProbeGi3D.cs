@@ -180,6 +180,16 @@ internal sealed class ProbeGi3D : IDisposable
     /// <summary>In how many frames every probe is lit once: those near the camera sooner, as the cascades after the first take turns.</summary>
     public int FramesATurn => Spread * (Cascades - 1);
 
+    /// <summary>The most times a second the frame's cascades are lit: where more frames are drawn the probes keep their light over some of them, and
+    /// follow a change in as many seconds as at this many frames.</summary>
+    public const float MostTurnsASecond = 60;
+    /// <summary>How little may be missing of a turn for it to be taken, for frames that come just that often.</summary>
+    private const float NearlyDue = 0.05f;
+    /// <summary>What has gathered of the next turn.</summary>
+    private float _due;
+    /// <summary>Whether the frame's cascades are lit in it.</summary>
+    public bool TakesTurn { get; private set; }
+
     /// <summary>How many probes are lit this frame.</summary>
     private uint LitNow => (uint)(Updated / Spread);
 
@@ -191,9 +201,12 @@ internal sealed class ProbeGi3D : IDisposable
     /// <paramref name="eye"/> with the nearest probes <paramref name="spacing"/> apart; and the probes held awake by
     /// <paramref name="leftOut"/>, the spheres of what the field leaves out, whose surfaces read the probes too, lifted
     /// off them by <paramref name="normalBias"/> spacings. The probes' places are counted from <paramref name="anchor"/>,
-    /// and go with it as it goes.</summary>
-    public void Update(Vector3 eye, Vector3 anchor, float spacing, ReadOnlySpan<Vector4> leftOut, float normalBias)
+    /// and go with it as it goes. <paramref name="seconds"/> is how long the frame before took: where that is not known every frame is a turn.</summary>
+    public void Update(Vector3 eye, Vector3 anchor, float spacing, ReadOnlySpan<Vector4> leftOut, float normalBias, float seconds)
     {
+        _due = seconds > 0 ? MathF.Min(_due + seconds * MostTurnsASecond, 2) : 1;
+        // Those new to their place are lit in the frame they come in.
+        TakesTurn = _due >= 1 - NearlyDue || anchor != _anchor;
         _anchor = anchor;
         eye -= anchor;
         for (var cascade = 0; cascade < Cascades; cascade++)
@@ -201,14 +214,18 @@ internal sealed class ProbeGi3D : IDisposable
             var apart = spacing * (1 << cascade);
             // One more layer above the eye than below: a floor is nearer the eye than a ceiling.
             var first = new Vector3(MathF.Floor(eye.X / apart) - Across / 2, MathF.Floor(eye.Y / apart) - (Up / 2 - 1), MathF.Floor(eye.Z / apart) - Deep / 2);
-            _cascades[cascade] = new Vector4(anchor + first * apart, apart);
+            var cascadeNow = new Vector4(anchor + first * apart, apart);
+            TakesTurn |= cascadeNow != _cascades[cascade];
+            _cascades[cascade] = cascadeNow;
         }
+        Hold(leftOut, normalBias);
+        if (!TakesTurn) return;
+        _due = MathF.Max(_due - 1, 0);
         (_first, _second) = (0, 1 + (int)(_frames % (Cascades - 1)));
         _frames++;
         TurnRays(_first, _turned.AsSpan(0, AllRays));
         TurnRays(_second, _turned.AsSpan(AllRays));
         _device.UpdateBuffer<Vector4>(_rayWays, 0, _turned);
-        Hold(leftOut, normalBias);
     }
 
     /// <summary>Holds awake every probe a point of a sphere may read: one within a spacing of the probe along each axis
@@ -293,13 +310,14 @@ internal sealed class ProbeGi3D : IDisposable
 
     public void Enable(RenderGraph graph, bool on)
     {
+        GlowsLit = on && !TraceOnly && Fields!.Glows.Parts.Count > 0;
+        on &= TakesTurn;
         graph.SetEnabled(_resetPass, on);
         graph.SetEnabled(_wakePass, on);
         graph.SetEnabled(_tracePass, on);
         graph.SetEnabled(_shadePass, on && !TraceOnly);
-        GlowsLit = on && !TraceOnly && Fields!.Glows.Parts.Count > 0;
-        graph.SetEnabled(_lightGlowsPass, GlowsLit);
-        graph.SetEnabled(_askGlowsPass, GlowsLit);
+        graph.SetEnabled(_lightGlowsPass, on && GlowsLit);
+        graph.SetEnabled(_askGlowsPass, on && GlowsLit);
         graph.SetEnabled(_blendPass, on && !TraceOnly);
         graph.SetEnabled(_publishPass, on && !TraceOnly);
     }

@@ -51,8 +51,8 @@ static class GlobalIllumination
     /// cascade's probes over the floor are lit at every turn (557 when this was set).</summary>
     private const int RefreshTurns = 8, TurnsWatched = 3 * RefreshTurns, MostAwake = 600;
     /// <summary>The least share of the probes far from every surface that nothing wakes: a ray that skims the floor's edge until
-    /// it is out of steps ends in the open, and reads the eight probes there.</summary>
-    private const float LeastIdle = 0.99f;
+    /// it is out of steps ends in the open, and reads the eight probes there, which are lit for a few turns more.</summary>
+    private const float LeastIdle = 0.98f;
     /// <summary>Where the eye is over the floor; where a box rests on it; where one left out of the GI hangs in the air,
     /// and where one is set down in the air later.</summary>
     private static readonly Vector3 IdleEye = new(0.5f, 1.5f, 0.5f), RestingAt = new(-3, IdleBox / 2, 3), HeldAt = new(-2.5f, 3.5f, -2.5f),
@@ -68,6 +68,49 @@ static class GlobalIllumination
         ManyLamps(graphics, files, path, folder, check);
         SunlitMirrors(graphics, files, path, folder, check);
         IdleProbes(graphics, files, path, check);
+        Paces(graphics, files, path, check);
+    }
+
+    /// <summary>However many frames are drawn a second, the probes are lit no more than sixty times in it, and a room follows its lamp as fast: half a
+    /// second after it was switched on the ceiling is as bright at 240 frames a second as at 60.</summary>
+    private static void Paces(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Usual = 60, Fast = 240;
+        const float Watched = 0.5f, Tolerance = 0.03f;
+        (float Light, int Turns) After(int framesASecond)
+        {
+            using var stage = Room(graphics, files, path, true, 0, WallThickness, frameSeconds: 1f / framesASecond);
+            var ceiling = new Vector3(0, RoomHeight, -1);
+            stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
+            Look(stage, new Vector3(0, 1.2f, 4), ceiling);
+            AwaitFields(stage);
+            var target = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled },
+                label: "a room that follows its lamp");
+            // What tests hold to the last bit takes every turn; a game's frames do not.
+            var wasRepeatable = SceneRenderer3D.Repeatable;
+            SceneRenderer3D.Repeatable = false;
+            try
+            {
+                stage.World.Spawn(Transform3D.At(0, RoomHeight - 0.1f, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+                    new SpotLight3D { Intensity = SpotLumens, Angle = SpotAngle, Blend = SpotBlend, Range = 20, Radius = 0.05f });
+                var turns = 0;
+                for (var frame = 0; frame < framesASecond * Watched; frame++)
+                {
+                    stage.DrawInto(target);
+                    turns += stage.Renderer.Gi!.Probes.TakesTurn ? 1 : 0;
+                }
+                return (NitsAt(stage, ceiling, stage.DrawInto(target)), turns);
+            }
+            finally
+            {
+                SceneRenderer3D.Repeatable = wasRepeatable;
+                graphics.Device.Destroy(target);
+            }
+        }
+        var (usual, fast) = (After(Usual), After(Fast));
+        var what = $"{graphics.Device.Backend} {path}, a lamp switched on {Watched} s ago";
+        check(Math.Abs(usual.Turns - Usual * Watched) <= 1 && Math.Abs(fast.Turns - Usual * Watched) <= 1, $"{what}: the probes are lit {fast.Turns} times at {Fast} frames a second, {usual.Turns} at {Usual}");
+        check(usual.Light > 0 && Limit.Below(MathF.Abs(fast.Light / usual.Light - 1), Tolerance), $"{what}: the ceiling is at {fast.Light:0.000} nits at {Fast} frames a second, {usual.Light:0.000} at {Usual}");
     }
 
     /// <summary>The lamp of the closed room as twenty-four lamps that share its light: the ceiling, lit by what the room passes on alone, takes
@@ -587,11 +630,11 @@ static class GlobalIllumination
     /// <summary>The room, its inside as wide, high and deep as the constants say: from six slabs as thick as
     /// <paramref name="thickness"/>, or from a box's faces with none.</summary>
     private static Stage Room(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, bool on, float ambient, float thickness, bool lightmapped = false,
-        Func<Stage, Handle<Material>>? floorLook = null)
+        Func<Stage, Handle<Material>>? floorLook = null, float? frameSeconds = null)
     {
         Mesh3D Box(Vector3 size, Handle<Material> material) =>
             lightmapped ? Mesh3D.Box(size, material).Unwrapped(LightmapTexels) : Mesh3D.Box(size, material);
-        var stage = Lighting.Lit(graphics, files, path, out var environment);
+        var stage = Lighting.Lit(graphics, files, path, out var environment, frameSeconds);
         environment.Get<Environment3D>().Value.AmbientIntensity = ambient;
         var screen = Environment.GetEnvironmentVariable("FLUXION_GI_SCREEN");
         var strength = Environment.GetEnvironmentVariable("FLUXION_GI_STRENGTH") is { } given ? float.Parse(given, System.Globalization.CultureInfo.InvariantCulture) : 1;
@@ -671,18 +714,25 @@ static class GlobalIllumination
                         Explain(stage, cascade, new Vector3(numbers[0], numbers[1], numbers[2]), new Vector3(numbers[3], numbers[4], numbers[5]), new Vector3(numbers[6], numbers[7], numbers[8]));
                 }
             }
-            var (x, y) = stage.PixelOf(point);
-            var (sum, count) = (0f, 0);
-            for (var near = Math.Max(y - 4, 0); near <= Math.Min(y + 4, (int)graphics.Height - 1); near++)
-                for (var across = Math.Max(x - 4, 0); across <= Math.Min(x + 4, (int)graphics.Width - 1); across++)
-                    (sum, count) = (sum + Luminance(picture, (near * (int)graphics.Width + across) * 4), count + 1);
             Save(picture, graphics.Width, graphics.Height, Path.Combine(folder, "gi", name + ".png"));
-            return Nits(stage, sum / Math.Max(count, 1));
+            return NitsAt(stage, point, picture);
         }
         finally
         {
             graphics.Device.Destroy(target);
         }
+    }
+
+    /// <summary>The nits around where <paramref name="point"/> lands on a picture.</summary>
+    private static float NitsAt(Stage stage, Vector3 point, float[] picture)
+    {
+        var (width, height) = ((int)stage.Graphics.Width, (int)stage.Graphics.Height);
+        var (x, y) = stage.PixelOf(point);
+        var (sum, count) = (0f, 0);
+        for (var near = Math.Max(y - 4, 0); near <= Math.Min(y + 4, height - 1); near++)
+            for (var across = Math.Max(x - 4, 0); across <= Math.Min(x + 4, width - 1); across++)
+                (sum, count) = (sum + Luminance(picture, (near * width + across) * 4), count + 1);
+        return Nits(stage, sum / Math.Max(count, 1));
     }
 
     /// <summary>The nearest cascade's probes over two frames, said: how many stand in something, how many moved between

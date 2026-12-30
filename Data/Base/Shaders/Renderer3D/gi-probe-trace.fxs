@@ -30,7 +30,7 @@ compute(72) {
     vec3 dir = probe_ray(update, local_index);
     float most = out_of_the_field;
     uint index = update * gi_all_probe_rays + local_index;
-    if (local_index >= gi_probe_rays && !probe_listens(origin)) {
+    if (local_index >= gi_probe_rays && !probe_listens(origin, probe_states[probe].offset, probe_turn(cascade) + 1u - uint(probe_states[probe].place.w))) {
         // Nothing to look for: the ray is not sent again.
         probe_rays[index] = vec4(0.0);
     } else    // A probe standing in something has each ray say how far it is out that way, as a back face: the nearest is

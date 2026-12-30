@@ -20,8 +20,9 @@
 // coarser field met, reads the probes there (gi-probes-read.fxs): those read since their last turn are lit. While a
 // lightmap bakes, every probe is.
 //
-// Where nothing that gives light or stands in its way has changed for a while (gi_stir.w), one whose light is the mean of
-// many turns has nothing left to learn: it rests, and is lit one turn in rest_turns, until something changes anywhere.
+// One whose light is the mean of many turns has little left to learn: it rests, and is lit one turn in rest_turns, but where
+// something changed just now. What goes on moving elsewhere, or stirs its box without its light, does not wake it: the rays it
+// sends again on its next turn tell whether the light changed, and then it rests no more (gi-probe-blend).
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 
@@ -45,11 +46,6 @@ const float field_error_voxels = 2.0;
 const float field_kept_in = 2.5;
 // One turn in this many a probe is lit whatever reads it.
 const uint refresh_turns = 8u;
-// For how many frames nothing may have changed, and of how many turns a probe's light must be the mean, for it to rest; and one
-// turn in how many a resting one is lit.
-const float rests_after = 120.0;
-const float rests_once_mean_of = 200.0;
-const uint rest_turns = 4u;
 
 bool probe_near_surface(int cascade, ivec3 place) {
     float spacing = gi_probe_cascades[cascade].w;
@@ -78,9 +74,10 @@ compute(64) {
         uint read = probes_read[probe];
         bool must = (gi_flags & gi_lights_every_probe) != 0u || !probe_state_is(probe_states[probe].place, place)
             || (turn + probe) % refresh_turns == 0u;
-        bool still = gi_stir.w >= rests_after;
-        bool rests = still && probe_states[probe].offset.w >= rests_once_mean_of && (turn + probe) % rest_turns != 0u;
-        bool lit = must || (probes_held[probe / 32u] & (1u << (probe % 32u))) != 0u || (read != 0u && turn + 1u - read <= (still ? rest_turns : 1u));
+        vec4 offset = probe_states[probe].offset;
+        bool rests = offset.w >= rests_once_mean_of && (turn + probe) % rest_turns != 0u
+            && probe_stirred_keep(probe_stands_at(cascade, place) + offset.xyz).x >= gi_stir.z;
+        bool lit = must || (probes_held[probe / 32u] & (1u << (probe % 32u))) != 0u || (read != 0u && turn + 1u - read <= rest_turns);
         if (must || (!rests && (lit || probe_near_surface(cascade, place)))) {
             uint at = atomic_add(probe_arguments[0], 1u);
             probe_list[at] = update;

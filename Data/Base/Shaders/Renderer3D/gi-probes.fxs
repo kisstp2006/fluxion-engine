@@ -87,9 +87,20 @@ vec2 probe_stirred_keep(vec3 stands) {
     return keep;
 }
 
-// Whether its rays are to tell how much the light changed: the ones to be sent again are.
-bool probe_listens(vec3 stands) {
-    return probe_stirred_keep(stands).y < gi_settings.w;
+// Of how many turns a probe's light must be the mean for it to rest, and one turn in how many a resting one is lit. One that was read
+// is lit for as many turns more: what read it may rest itself, or be a ray that ends elsewhere every frame.
+const float rests_once_mean_of = 200.0;
+const uint rest_turns = 4u;
+
+// Whether a probe of this state, lit last so many turns ago, only rested meanwhile.
+bool probe_rested(vec4 offset, uint turns_since) {
+    return offset.w >= rests_once_mean_of && turns_since > 1u && turns_since <= rest_turns;
+}
+
+// Whether its rays are to tell how much the light changed: the ones to be sent again are. Of one that rested they are, unless
+// nothing changed anywhere.
+bool probe_listens(vec3 stands, vec4 offset, uint turns_since) {
+    return probe_stirred_keep(stands).y < gi_settings.w || (gi_stir.w < 1.0 && probe_rested(offset, turns_since));
 }
 
 // Whether a probe's state, kept for the whole place `kept`, is the one at `place`.

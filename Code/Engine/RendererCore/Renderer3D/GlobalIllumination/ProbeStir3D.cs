@@ -120,13 +120,17 @@ internal sealed class ProbeStir3D
 
     /// <param name="framesATurn">In how many frames every probe is lit once.</param>
     /// <param name="surfaces">Another number once a material or a mesh is another: what the probes' rays meet looks otherwise, wherever it is.</param>
-    public void Update(GameWorld world, DistanceFields3D fields, int framesATurn, int surfaces)
+    /// <param name="isTurn">Whether probes are lit this frame: how long ago something changed is counted in such frames.</param>
+    public void Update(GameWorld world, DistanceFields3D fields, int framesATurn, int surfaces, bool isTurn)
     {
         _frame++;
-        _field.Pass();
-        _glow.Pass();
-        _sky.Pass();
-        foreach (var light in _lights.Values) light.Change.Pass();
+        if (isTurn)
+        {
+            _field.Pass();
+            _glow.Pass();
+            _sky.Pass();
+            foreach (var light in _lights.Values) light.Change.Pass();
+        }
         var moved = new Box(fields.MovedLow, fields.MovedHigh);
         if (!moved.IsNone)
         {
@@ -137,7 +141,7 @@ internal sealed class ProbeStir3D
         var relit = new Box(fields.Glows.RelitLow, fields.Glows.RelitHigh);
         if (!relit.IsNone) _glow.Happens(new Box(relit.Low - new Vector3(GlowReach), relit.High + new Vector3(GlowReach)));
         LookAtLights(world);
-        LookAtDay(world, framesATurn);
+        if (isTurn) LookAtDay(world, framesATurn);
         var sky = new HashCode();
         Tell<Environment3D>(ref sky, world);
         Tell<Sky3D>(ref sky, world);
@@ -147,7 +151,7 @@ internal sealed class ProbeStir3D
         _skyPrint = skyPrint;
         var isQuiet = surfaces == _surfaces && _darkFor > DarkenedTurns + DarkenedEasing && _field.IsOver && _glow.IsOver && _sky.IsOver;
         foreach (var light in _lights.Values) isQuiet &= light.Change.IsOver;
-        (_surfaces, _quietFrames) = (surfaces, isQuiet ? _quietFrames + 1 : 0);
+        (_surfaces, _quietFrames) = (surfaces, isQuiet ? _quietFrames + (isTurn ? 1 : 0) : 0);
     }
 
     /// <summary>Whether the suns, as high as they stand, and the sky went dark of late.</summary>
