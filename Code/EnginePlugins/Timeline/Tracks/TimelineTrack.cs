@@ -14,6 +14,8 @@ public abstract class TimelineTrack
     public string Id { get; set; } = "";
     /// <summary>Who it is of, by the role's name; empty for the player's own entity.</summary>
     public string Role { get; set; } = "";
+    /// <summary>The <see cref="TimelineGroup"/> that a tool shows it in, by its id; empty for none.</summary>
+    public string Group { get; set; } = "";
     /// <summary>Whether it is left out, as if it was not there.</summary>
     public bool IsOff { get; set; }
 
@@ -82,6 +84,7 @@ public static class TimelineTrackKinds
         [PropertyTrack.KindName] = static () => new PropertyTrack(),
         [ScriptTrack.KindName] = static () => new ScriptTrack(),
         [SwitchTrack.KindName] = static () => new SwitchTrack(),
+        [CurveTrack.KindName] = static () => new CurveTrack(),
         [ClipTrack.KindName] = static () => new ClipTrack(),
         [SpriteTrack.KindName] = static () => new SpriteTrack(),
         [SoundTrack.KindName] = static () => new SoundTrack(),

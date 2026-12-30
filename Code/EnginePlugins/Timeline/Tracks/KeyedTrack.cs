@@ -10,13 +10,31 @@ public abstract class KeyedTrack : TimelineTrack
 {
     private const string UpdateField = "update", StepsWord = "discrete", WayWord = "continuous";
 
+    private protected const string FollowsField = "follows";
+    private const string KeysField = "keys";
+
     /// <summary>In the order of their times.</summary>
-    public List<TimelineKey> Keys { get; } = [];
+    public List<TimelineKey> Keys { get; private set; } = [];
+
+    /// <summary>The track whose keys it plays, by its id, in place of keys of its own: one curve then moves many things. Empty for none.</summary>
+    public string Follows { get; set; } = "";
 
     /// <summary>Whether each value is held until the next key, as an asset always is, rather than gone away from smoothly.</summary>
     public bool Steps { get; set; }
 
     public override float End => Keys.Count == 0 ? 0 : Keys[^1].Time;
+
+    /// <summary>This track as it is played, with the keys at the end of what it follows.</summary>
+    /// <param name="followed">The one that it follows, the one that this follows, and so on.</param>
+    internal KeyedTrack WithKeysOf(IEnumerable<KeyedTrack> followed)
+    {
+        var played = (KeyedTrack)MemberwiseClone();
+        foreach (var track in followed) played.TakeFrom(track);
+        return played;
+    }
+
+    /// <summary>Has the keys of a track in place of its own, and what else of it this one has not.</summary>
+    private protected virtual void TakeFrom(KeyedTrack followed) => (Keys, Steps) = (followed.Keys, followed.Steps);
 
     /// <summary>The key whose value a track that steps has at a time: the last that has come, and the first before any has.</summary>
     internal int IndexAt(float time)
@@ -39,15 +57,19 @@ public abstract class KeyedTrack : TimelineTrack
             StepsWord => true,
             _ => throw json.Wrong(UpdateField, $"must be '{WayWord}' or '{StepsWord}'"),
         };
-        foreach (var key in json.List("keys"))
+        foreach (var key in json.List(KeysField))
             Keys.Add(new TimelineKey(key.Time("time"), key.Json("value")) { Ease = EaseOf(key), In = key.Handle("in"), Out = key.Handle("out") });
         Sort(Keys, static key => key.Time);
+        Follows = json.Text(FollowsField);
+        if (Follows.Length > 0 && Keys.Count > 0) throw json.Wrong(KeysField, $"cannot be combined with '{FollowsField}'");
     }
 
     protected internal override void Write(TimelineWriter json)
     {
         if (Steps) json.Text(UpdateField, StepsWord);
-        json.List("keys", Keys, static (json, key) =>
+        json.Text(FollowsField, Follows);
+        if (Follows.Length > 0) return;
+        json.List(KeysField, Keys, static (json, key) =>
         {
             json.Json("time", TimelineText.Of(key.Time));
             json.Json("value", key.Value);
@@ -70,7 +92,7 @@ public abstract class KeyedTrack : TimelineTrack
 /// from one to the next at its key. Naming one of these, it moves in place of a component's field a bone of the role's skeleton (its
 /// <c>position</c>, <c>rotation</c> or <c>scale</c>), a morph of its mesh, one of a person's bones by VRM's name, or an avatar's expression (their
 /// <c>weight</c>).</summary>
-public sealed class PropertyTrack(string field = "") : KeyedTrack
+public sealed class PropertyTrack(string field = "") : ValueTrack
 {
     internal const string KindName = "property";
 
@@ -108,11 +130,11 @@ public sealed class PropertyTrack(string field = "") : KeyedTrack
         if (MovesField) assets.ReadFor(PropertyField.ResolveWhole(Field)?.Component.Name ?? "", Keys);
     }
 
-    protected internal override TrackPlaying? Bind(TrackBinder binder) => PropertyPlaying.Of(this, binder);
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => binder.WithKeys(this) is { } track ? PropertyPlaying.Of(track, binder) : null;
 }
 
 /// <summary>Moves a field of a C# script of the role: <c>Door</c>'s <c>speed</c>.</summary>
-public sealed class ScriptTrack(string script = "", string field = "") : KeyedTrack
+public sealed class ScriptTrack(string script = "", string field = "") : ValueTrack
 {
     internal const string KindName = "script";
 
@@ -138,7 +160,7 @@ public sealed class ScriptTrack(string script = "", string field = "") : KeyedTr
 
     protected internal override void ReadAhead(TimelineAssets assets) => assets.ReadFor(Script, Keys);
 
-    protected internal override TrackPlaying? Bind(TrackBinder binder) => ScriptPlaying.Of(this, binder);
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => binder.WithKeys(this) is { } track ? ScriptPlaying.Of(track, binder) : null;
 }
 
 /// <summary>Switches the role on and off, with all that is under it: keys of <c>true</c> and <c>false</c>. What it was before the first of them it is
@@ -150,7 +172,7 @@ public sealed class SwitchTrack : KeyedTrack
 
     public override string Kind => KindName;
 
-    protected internal override TrackPlaying? Bind(TrackBinder binder) => SwitchPlaying.Of(this, binder);
+    protected internal override TrackPlaying? Bind(TrackBinder binder) => binder.WithKeys(this) is { } track ? SwitchPlaying.Of(track, binder) : null;
 
     protected internal override void Read(TimelineObject json)
     {

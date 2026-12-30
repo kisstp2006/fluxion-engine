@@ -18,6 +18,14 @@ internal static class FileTests
           "length": 12.5,
           "rate": 24,
           "at_end": "put_back",
+          "groups": {
+            "g1": { "name": "Lámpák", "color": "#ffcc66" },
+            "g2": {}
+          },
+          "markers": {
+            "m1": { "at": 2, "name": "the door opens", "length": 1.5, "color": "#80ff00" },
+            "m2": { "at": 4 }
+          },
           "roles": {
             "hero": { "entity": "{{Hero}}", "name": "Player" },
             "lamp": { "role": "hero", "path": "Hand/Lamp" },
@@ -56,6 +64,15 @@ internal static class FileTests
             "z1hh": { "kind": "timeline", "blocks": [
               { "id": "b1", "at": 6, "timeline": "{{Library}}", "roles": { "actor": "hero" } }
             ] },
+            "c1rv": { "kind": "curve", "name": "flicker", "keys": [
+              { "time": 0, "value": 1 },
+              { "time": 0.4, "value": 0.2, "ease": "hold" }
+            ] },
+            "l2mp": { "kind": "property", "role": "lamp", "group": "g1", "field": "SpotLight3D.intensity", "times": 3, "plus": [1, 2], "follows": "c1rv" },
+            "n7sh": { "kind": "script", "script": "Door", "field": "way", "over": "times", "noise": { "strength": [1, 0, 0.5], "speed": 2, "roughness": 0.25, "seed": 7 }, "keys": [] },
+            "a7gl": { "kind": "property", "field": "Transform3D.rotation", "angles": true, "over": "add", "noise": { "strength": 5 }, "keys": [
+              { "time": 0, "value": [0, 540, 0] }
+            ] },
             "own1": { "kind": "smoke", "role": "hero", "thick":   [1,2 ] }
           }
         }
@@ -81,7 +98,7 @@ internal static class FileTests
         Check(read.Roles is [{ Name: "hero", KnownAs: "Player", Path: null }, { Name: "lamp", Under: "hero", Path: "Hand/Lamp" }, { Name: "door", Path: "", Under: "" }, { Name: "guest", Path: null }],
             "its roles, in the file's order");
         Check(read.RoleOf("hero")!.Entity.ToString() == Hero, "a role's entity");
-        Check(read.Tracks.Count == 11 && read.Tracks[0].Id == "t3k9" && read.Tracks[^1].Id == "own1", "its tracks, in the file's order");
+        Check(read.Tracks.Count == 15 && read.Tracks[0].Id == "t3k9" && read.Tracks[^1].Id == "own1", "its tracks, in the file's order");
         Check(read.TrackOf("t3k9") is PropertyTrack { Role: "lamp", Field: "SpotLight3D.intensity", IsOff: false, Steps: false, MovesField: true, Keys: [{ Time: 0, Value: "0" }, _, _] }, "a property track");
         var keys = ((PropertyTrack)read.TrackOf("t3k9")!).Keys;
         Check(keys[1] is { Time: 1.5f, Value: "4", Out: null } && keys[1].In == TimelineHandle.Of(-0.4f, 0) && keys[1].Ease == Ease.Linear, "a key with a handle");
@@ -95,6 +112,12 @@ internal static class FileTests
         Check(read.TrackOf("m5rt") is EventTrack { Role: "", Marks: [{ At: 4, Name: "door_opens", Number: 2, Text: "now", Always: true }] }, "marks");
         Check(read.TrackOf("z1hh") is SubTimelineTrack { Blocks: [{ Timeline: Library, At: 6 }] } sub && sub.Blocks[0].Roles["actor"] == "hero", "timelines inside it");
         Check(read.TrackOf("own1") is UnknownTrack { Kind: "smoke", Role: "hero" }, "a track that nobody knows is kept");
+        Check(read.Groups is [{ Id: "g1", Name: "Lámpák", Color: "#ffcc66" }, { Id: "g2", Name: "" }] && read.TrackOf("l2mp")!.Group == "g1", "groups, and who is in one");
+        Check(read.MarkerOf("the door opens") is { Id: "m1", At: 2, Length: 1.5f } && read.Markers.Count == 2 && read.MarkerOf("nobody") is null, "a marker is found by its name");
+        Check(read.TrackOf("c1rv") is CurveTrack { Name: "flicker", Keys: [_, { Ease: Ease.Hold }] }, "a curve that others follow");
+        Check(read.TrackOf("l2mp") is PropertyTrack { Follows: "c1rv", Change: { Times: "3", Plus: "[1, 2]" }, Keys: [] }, "one that follows it");
+        Check(read.TrackOf("n7sh") is ScriptTrack { Over: TrackOver.Times, Noise: { Strength: "[1, 0, 0.5]", Speed: 2, Roughness: 0.25f, Seed: 7 } }, "a shake");
+        Check(read.TrackOf("a7gl") is PropertyTrack { Angles: true, Over: TrackOver.Add, Noise: { Speed: TrackNoise.UsualSpeed, Seed: 0 } }, "and one of a rotation, in degrees");
 
         Check(Read("""{ "fluxion_timeline": 1, /* a word */ "tracks": { "a": { "kind": "event", "marks": [ { "at": 3, "name": "x" } ] }, }, }""") is { Length: 3, Rate: 30, AtEnd: TimelineEnd.Keep },
             "without a length it is as long as what is in it, and it is read as people write");
@@ -137,6 +160,14 @@ internal static class FileTests
         Says(Fault($$"""{ "fluxion_timeline": 1, "roles": { "a": { "entity": "{{Hero}}", "path": "b" } } }"""), "roles/a/path");
         Says(Fault("""{ "fluxion_timeline": 1, "roles": { "a": { "role": "b" } } }"""), "roles/a/role");
         Says(FaultInTrack("{ }"), "a.timeline, line 3: tracks/a/kind is missing");
+        Says(FaultInTrack("""{ "kind": "curve", "follows": "b", "keys": [ { "time": 0, "value": 1 } ] }"""), "tracks/a/keys cannot be combined with 'follows'");
+        Says(FaultInTrack("""{ "kind": "curve", "times": 2 }"""), "tracks/a/times needs 'follows'");
+        Says(FaultInTrack("""{ "kind": "curve", "over": "under" }"""), "tracks/a/over must be one of set, add, times");
+        Says(FaultInTrack("""{ "kind": "curve", "over": "set", "noise": { "strength": 1 } }"""), "tracks/a/over must be 'add' or 'times'");
+        Says(FaultInTrack("""{ "kind": "curve", "noise": { } }"""), "tracks/a/noise/strength is missing");
+        Says(FaultInTrack("""{ "kind": "curve", "noise": { "strength": 1, "roughness": 2 } }"""), "tracks/a/noise/roughness", "from 0 to 1");
+        Says(Fault("""{ "fluxion_timeline": 1, "groups": { "a": { "color": "reddish" } } }"""), "groups/a/color must be a color");
+        Says(Fault("""{ "fluxion_timeline": 1, "markers": { "a": { "name": "b" } } }"""), "markers/a/at is missing");
         Says(FaultInTrack("4"), "line 3: tracks/a must be an object");
         Says(FaultInTrack("""{ "kind": "property", "keys": [] }"""), "tracks/a/field is missing");
         Says(FaultInTrack("""

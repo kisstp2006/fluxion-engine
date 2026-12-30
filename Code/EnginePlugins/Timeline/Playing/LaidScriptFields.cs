@@ -91,6 +91,15 @@ internal sealed class LaidField(int size)
     /// <summary>Wants the script's field to have a value: the last to ask gets it.</summary>
     public void Ask(Script script, ScriptField field, ScriptValue value) => (_script, _field, _wanted) = (script, field, value);
 
+    /// <summary>What the field would have without the next that asks for a value: what was asked for it before, or else the script's own. False where it cannot be read.</summary>
+    public bool TryReadUnder(Script script, ScriptField field, Span<byte> into)
+    {
+        if (_script is not null) return _wanted!.Bytes.AsSpan().TryCopyTo(into);
+        if (!field.TryRead(script, _now)) return false;
+        (_isLaid && _now.AsSpan().SequenceEqual(_laid) ? _own : _now).CopyTo(into);
+        return true;
+    }
+
     public void Settle()
     {
         if (_script is not { } script) return;

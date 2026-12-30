@@ -13,50 +13,49 @@ internal static class KeyValues
 {
     private const int MostNumbers = 4;
 
-    /// <summary>The track's keys to be sampled; null where one is no value of the kind, said in <paramref name="wrong"/>.</summary>
-    public static AnimationTrack? Of(PropertyTrack track, ValueKind kind, out string wrong)
-    {
-        var made = new AnimationTrack("", track.Field) { Bone = track.Bone, Morph = track.Morph, Humanoid = track.Humanoid, Expression = track.Expression };
-        return TryRead(track, kind, made, out wrong) ? made : null;
-    }
+    /// <summary>The JSON of a value that nothing is known of.</summary>
+    public const string None = "null";
 
-    /// <summary>Puts a track's keys in <paramref name="into"/>: false where one is no value of the kind.</summary>
-    public static bool TryRead(KeyedTrack track, ValueKind kind, AnimationTrack into, out string wrong)
+    /// <summary>Whether a value of the kind is numbers that can be multiplied and added to.</summary>
+    public static bool HasNumbers(ValueKind kind) => kind is ValueKind.Number or ValueKind.Vector2 or ValueKind.Vector3 or ValueKind.Vector4 or ValueKind.Color;
+
+    /// <summary>Puts the keys that a track plays in <paramref name="into"/>: false where one is no value of the kind that its field holds.</summary>
+    public static bool TryRead(ValueTrack track, ValueKind kind, AnimationTrack into, out string wrong)
     {
+        into.Angles = kind == ValueKind.Rotation && track.Angles;
+        if (into.Angles) kind = ValueKind.Vector3;
+        var shape = KeyShape.Of(track, kind, out wrong);
+        if (wrong.Length > 0) return false;
+        var held = shape?.KindOfKeys(kind) ?? kind;
         var values = new TrackValue[track.Keys.Count];
         for (var at = 0; at < values.Length; at++)
         {
-            if (ValueOf(track.Keys[at].Value, kind) is not { } value)
+            if (ValueOf(track.Keys[at].Value, held) is not { } value)
             {
-                wrong = WhyNot(track.Keys[at], kind);
+                wrong = WhyNot(track.Keys[at], held);
                 return false;
             }
             values[at] = value;
         }
-        wrong = Fill(into, track, values) ?? "";
+        wrong = Fill(into, track, values, shape, kind) ?? "";
         return wrong.Length == 0;
     }
 
-    /// <summary>The way from each of a track's keys to the next, of values that were read already. A handle that is none is left out.</summary>
-    public static AnimationTrack WayOf(KeyedTrack track, Func<int, TrackValue> valueAt)
-    {
-        var made = new AnimationTrack("", "");
-        Fill(made, track, [.. Enumerable.Range(0, track.Keys.Count).Select(valueAt)]);
-        return made;
-    }
-
     /// <summary>Gives a track its keys and their handles; what is wrong with the first handle that is none.</summary>
-    private static string? Fill(AnimationTrack into, KeyedTrack track, TrackValue[] values)
+    /// <param name="shape">What becomes of them on the way; null for nothing.</param>
+    /// <param name="kind">The kind that they are of then.</param>
+    private static string? Fill(AnimationTrack into, KeyedTrack track, TrackValue[] values, KeyShape? shape = null, ValueKind kind = default)
     {
         into.Update = track.Steps ? TrackUpdate.Discrete : TrackUpdate.Continuous;
         into.Keys.Capacity = values.Length;
-        for (var at = 0; at < values.Length; at++) into.Keys.Add(new AnimationKey(track.Keys[at].Time, values[at], track.Keys[at].Ease));
+        for (var at = 0; at < values.Length; at++) into.Keys.Add(new AnimationKey(track.Keys[at].Time, shape?.Of(values[at], kind) ?? values[at], track.Keys[at].Ease));
         string? wrong = null;
         for (var at = 0; at < values.Length; at++)
         {
             var key = track.Keys[at];
             if (key.In is null && key.Out is null) continue;
-            into.SetHandles(at, new KeyHandles(HandleOf(key, key.In, values[at].Kind, ref wrong), HandleOf(key, key.Out, values[at].Kind, ref wrong)));
+            var (comes, leaves) = (HandleOf(key, key.In, values[at].Kind, ref wrong), HandleOf(key, key.Out, values[at].Kind, ref wrong));
+            into.SetHandles(at, shape is { } its ? new KeyHandles(its.Of(comes), its.Of(leaves)) : new KeyHandles(comes, leaves));
         }
         return wrong;
     }
@@ -100,23 +99,26 @@ internal static class KeyValues
         return AnimationFile.ValueOf(given, kind)?.Kind ?? ValueKind.None;
     }
 
-    /// <summary>What a track has at a time as the text that a scene would have, written as its keys are.</summary>
-    /// <param name="way">Its keys on their way to each other; null where each is held until the next.</param>
+    /// <summary>A value as the text that a scene would have.</summary>
+    /// <param name="like">A key's JSON, for one that is written as that is: with names for its parts, or as a list.</param>
     /// <param name="isWhole">Whether the field holds whole numbers only.</param>
-    public static string TextAt(KeyedTrack track, AnimationTrack? way, float time, bool isWhole = false)
+    public static string TextOf(in TrackValue value, string like, bool isWhole = false)
     {
-        var key = track.Keys[track.IndexAt(time)].Value;
-        if (way is null || track.Steps) return key;
-        var value = way.Sample(time);
         if (value.Kind == ValueKind.Number) return TimelineText.Of(isWhole ? MathF.Round(value.Number) : value.Number);
-        using var document = Parse(key);
+        var (numbers, count) = (value.Data, PartsOf(value.Kind));
+        using var document = Parse(like);
         var given = document.RootElement;
-        if (given.ValueKind == JsonValueKind.Object)
-            return $"{{{string.Join(", ", given.EnumerateObject().Select(part => $"\"{part.Name}\": {TimelineText.Of(value.Data[PlaceOf(part.Name)])}"))}}}";
-        // A colour's letters say nothing of how many numbers there are to be.
-        var count = given.ValueKind == JsonValueKind.Array ? given.GetArrayLength() : MostNumbers;
-        return $"[{string.Join(", ", Enumerable.Range(0, count).Select(at => TimelineText.Of(value.Data[at])))}]";
+        if (given.ValueKind == JsonValueKind.Object && given.EnumerateObject().Count() == count)
+            return $"{{{string.Join(", ", given.EnumerateObject().Select(part => $"\"{part.Name}\": {TimelineText.Of(numbers[PlaceOf(part.Name)])}"))}}}";
+        // A colour that was given without how solid it is stays so.
+        if (value.Kind == ValueKind.Color && given.ValueKind == JsonValueKind.Array) count = given.GetArrayLength();
+        return $"[{string.Join(", ", Enumerable.Range(0, count).Select(at => TimelineText.Of(numbers[at])))}]";
     }
+
+    /// <summary>Whether a track has just what its keys say at each time.</summary>
+    public static bool IsAsKeyed(ValueTrack track) => track.Steps && track is { Changes: null, Angles: false, Over: TrackOver.Set };
+
+    private static int PartsOf(ValueKind kind) => kind switch { ValueKind.Vector2 => 2, ValueKind.Vector3 => 3, _ => MostNumbers };
 
     /// <summary>Which of a value's numbers a scene calls by the name of a vector's part or a colour's.</summary>
     private static int PlaceOf(string part) => Math.Max("xyzw".IndexOf(part, StringComparison.OrdinalIgnoreCase), "rgba".IndexOf(part, StringComparison.OrdinalIgnoreCase));
@@ -127,7 +129,7 @@ internal static class KeyValues
     /// <summary>Reads what stands in a file as a person wrote it, with the comments that it has.</summary>
     private static JsonDocument Parse(string json) => JsonDocument.Parse(json, HandWrittenJson.Document);
 
-    private static string NameOf(ValueKind kind) => kind switch
+    public static string NameOf(ValueKind kind) => kind switch
     {
         ValueKind.Number => "a number",
         ValueKind.Vector2 => "two numbers",

@@ -71,6 +71,15 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
         if (_runs.TryGetValue(player, out var run)) run.HasRoles = false;
     }
 
+    /// <summary>Goes to a marker of a player's timeline, as <see cref="TimelinePlayer.Seek"/> goes to a time: to a place that has a name in the file, wherever somebody moves it to.</summary>
+    /// <returns>Whether there is such a player whose timeline is loaded and has that marker.</returns>
+    public bool SeekTo(EntityId player, string marker)
+    {
+        if (Of(player)?.MarkerOf(marker) is not { } found) return false;
+        World.Entities.FindEvenDisabled<TimelinePlayer>(player).Seek(found.At);
+        return true;
+    }
+
     /// <summary>The tracks of a player's timeline that move nothing, by their ids, each with why; none before it has begun.</summary>
     public IEnumerable<KeyValuePair<string, string>> ProblemsOf(EntityId player) => _runs.GetValueOrDefault(player)?.Binding?.Problems() ?? [];
 

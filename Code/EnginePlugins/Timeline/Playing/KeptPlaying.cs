@@ -16,7 +16,7 @@ internal sealed class KeptPlaying : TrackPlaying
 {
     private const string TypeKey = "type";
 
-    private readonly KeyedTrack _track;
+    private readonly ValueTrack _track;
     private readonly EntityId _entity;
     /// <summary>The keys on their way to each other; null where each is held until the next.</summary>
     private readonly AnimationTrack? _way;
@@ -24,11 +24,7 @@ internal sealed class KeptPlaying : TrackPlaying
     private float _time;
     private bool _isLaid;
 
-    private KeptPlaying(KeyedTrack track, EntityId entity, ValueKind kind, bool isWhole)
-    {
-        (_track, _entity, _isWhole) = (track, entity, isWhole);
-        if (!track.Steps && kind != ValueKind.None) _way = KeyValues.WayOf(track, at => KeyValues.ValueOf(track.Keys[at].Value, kind) ?? default);
-    }
+    private KeptPlaying(ValueTrack track, EntityId entity, AnimationTrack? way, bool isWhole) => (_track, _entity, _way, _isWhole) = (track, entity, way, isWhole);
 
     /// <summary>Whether the entity's script of the track is there as a text alone.</summary>
     public static bool IsKept(ScriptTrack track, TrackBinder binder) =>
@@ -48,13 +44,16 @@ internal sealed class KeptPlaying : TrackPlaying
 
     /// <param name="isWhole">Whether the field holds whole numbers only.</param>
     /// <param name="kind">What the field holds; null where the code that has it is not here, and the keys themselves have to tell.</param>
-    private static TrackPlaying? Of(KeyedTrack track, TrackBinder binder, ValueKind? kind, bool isWhole = false)
+    private static TrackPlaying? Of(ValueTrack track, TrackBinder binder, ValueKind? kind, bool isWhole = false)
     {
         var known = kind ?? KeyValues.KindOf(track);
         if (known is ValueKind.Flag or ValueKind.Name) known = ValueKind.None;
-        if (known != ValueKind.None && track.Keys.FirstOrDefault(key => KeyValues.ValueOf(key.Value, known) is null) is { Value: not null } wrong)
-            return binder.Refuse(KeyValues.WhyNot(wrong, known));
-        return new KeptPlaying(track, binder.Entity, known, isWhole);
+        if (kind is null && track.Over != TrackOver.Set) return new KeptPlaying(track, binder.Entity, null, isWhole);
+        if (known == ValueKind.None) return TrackSource.WhyNoSteps(track) is { } none ? binder.Refuse(none) : new KeptPlaying(track, binder.Entity, null, isWhole);
+        // What is put over another has none here to be put over: only that it could be is told.
+        if (TrackSource.Of(track, known, out var wrong) is null) return binder.Refuse(wrong);
+        var way = new AnimationTrack("", "");
+        return track.Over != TrackOver.Set || KeyValues.TryRead(track, known, way, out _) ? new KeptPlaying(track, binder.Entity, way, isWhole) : null;
     }
 
     private static string? TypeOf(string script)
@@ -80,6 +79,8 @@ internal sealed class KeptPlaying : TrackPlaying
             PropertyTrack property => property.Field.Length == part.Length + 1 + field.Length && LaidSlot.IsPartOf(property.Field, part, field),
             _ => false,
         };
-        return isIt ? KeyValues.TextAt(_track, _way, _time, _isWhole) : null;
+        if (!isIt || _track.Over != TrackOver.Set) return null;
+        var key = _track.Keys[_track.IndexAt(_time)].Value;
+        return _way is null || KeyValues.IsAsKeyed(_track) ? key : KeyValues.TextOf(_way.Sample(_time), key, _isWhole);
     }
 }

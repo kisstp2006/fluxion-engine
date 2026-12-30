@@ -42,6 +42,10 @@ public sealed class Timeline
     public TimelineEnd AtEnd { get; set; }
     /// <summary>Who takes part, in the file's order.</summary>
     public List<TimelineRole> Roles { get; } = [];
+    /// <summary>What a tool shows tracks together under, in the file's order.</summary>
+    public List<TimelineGroup> Groups { get; } = [];
+    /// <summary>Named times and stretches, in the file's order.</summary>
+    public List<TimelineMarker> Markers { get; } = [];
     /// <summary>In the file's order: of two that move one thing, the later has the last word.</summary>
     public List<TimelineTrack> Tracks { get; } = [];
 
@@ -53,6 +57,36 @@ public sealed class Timeline
 
     /// <summary>The track of that id, or null.</summary>
     public TimelineTrack? TrackOf(string id) => Tracks.Find(track => track.Id == id);
+
+    /// <summary>The first marker of that name, or null: a script finds a time by it that a person may move.</summary>
+    public TimelineMarker? MarkerOf(string name) => Markers.Find(marker => marker.Name == name);
+
+    /// <summary>A track as it is played: with the keys at the end of what it follows, and as it is where it follows none.</summary>
+    /// <param name="followed">The tracks that it follows, beginning with the nearest: the last of them has the keys.</param>
+    /// <param name="wrong">Why there are no keys to be had; empty where there are.</param>
+    internal TimelineTrack AsPlayed(TimelineTrack track, out IReadOnlyList<KeyedTrack> followed, out string wrong)
+    {
+        (followed, wrong) = ([], "");
+        if (track is not KeyedTrack { Follows.Length: > 0 } keyed) return track;
+        followed = FollowedBy(keyed, out wrong);
+        return wrong.Length > 0 ? track : keyed.WithKeysOf(followed);
+    }
+
+    private List<KeyedTrack> FollowedBy(KeyedTrack track, out string wrong)
+    {
+        var followed = new List<KeyedTrack>();
+        wrong = "";
+        for (var at = track; at.Follows.Length > 0; at = followed[^1])
+        {
+            var next = TrackOf(at.Follows);
+            if (next is null) wrong = $"track '{at.Follows}', which it follows, does not exist";
+            else if (next is not KeyedTrack) wrong = $"track '{at.Follows}', which it follows, has no keys";
+            else if (next == track || followed.Contains(next)) wrong = $"it follows track '{at.Follows}', which follows it in turn";
+            if (wrong.Length > 0) return followed;
+            followed.Add((KeyedTrack)next!);
+        }
+        return followed;
+    }
 
     /// <summary>The timeline in a file's bytes.</summary>
     /// <param name="source">The file, for what is said of it.</param>
@@ -76,6 +110,29 @@ public sealed class TimelineRole(string name)
     public string Under { get; set; } = "";
     /// <summary>The names on the way down, <c>Hand/Lamp</c>; null for a role that has none.</summary>
     public string? Path { get; set; }
+}
+
+/// <summary>Tracks that a tool shows together and folds as one: those whose <see cref="TimelineTrack.Group"/> names it.</summary>
+/// <param name="Id">Its key in the file: any short word that no other group there has.</param>
+public sealed record TimelineGroup(string Id)
+{
+    /// <summary>What people call it: <c>Lamps</c>.</summary>
+    public string Name { get; init; } = "";
+    /// <summary>As <c>#ffcc66</c>; empty for none.</summary>
+    public string Color { get; init; } = "";
+}
+
+/// <summary>A time that has a name, or a stretch: for people, for keys that are put just there, and for a script that looks for it. It says nothing to the game as it is passed; an
+/// <see cref="EventTrack"/>'s mark does.</summary>
+/// <param name="Id">Its key in the file: any short word that no other marker there has.</param>
+/// <param name="At">Seconds.</param>
+public sealed record TimelineMarker(string Id, float At)
+{
+    public string Name { get; init; } = "";
+    /// <summary>Seconds; nought for a time alone.</summary>
+    public float Length { get; init; }
+    /// <summary>As <c>#ffcc66</c>; empty for the usual one.</summary>
+    public string Color { get; init; } = "";
 }
 
 /// <summary>A value of a track at a time, and how it is got to and left.</summary>

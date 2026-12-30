@@ -18,48 +18,44 @@ internal sealed class ScriptPlaying : TrackPlaying
     private readonly EntityId _entity;
     private readonly ScriptTrack _track;
     private readonly LaidScriptFields _all;
-    /// <summary>The keys on their way to each other; null for a field that goes from one to the next at once.</summary>
-    private readonly AnimationTrack? _way;
+    /// <summary>What the track says; null for a field that goes from one value to the next at once.</summary>
+    private readonly TrackSource? _source;
     /// <summary>Each key's value for such a field.</summary>
     private readonly Step[] _steps;
     /// <summary>Where such a field is on its way.</summary>
     private readonly ScriptValue _value;
-    private readonly bool _isWhole;
+    private readonly ValueKind _kind;
     /// <summary>What it found last, let go of with what it laid: the game's code may be loaded anew.</summary>
     private ScriptType? _type;
     private ScriptField? _field;
     private LaidField? _laid;
-    private int _cursor;
     private float _time;
 
-    private ScriptPlaying(ScriptTrack track, TrackBinder binder, ScriptType type, ScriptField field, AnimationTrack? way, Step[] steps)
+    private ScriptPlaying(ScriptTrack track, TrackBinder binder, ScriptType type, ScriptField field, TrackSource? source, Step[] steps)
     {
-        (_stage, _entity, _track, _type, _field, _way, _steps) = (binder.Timeline.Stage, binder.Entity, track, type, field, way, steps);
+        (_stage, _entity, _track, _type, _field, _source, _steps) = (binder.Timeline.Stage, binder.Entity, track, type, field, source, steps);
         _all = binder.World.ModuleOrAdd<LaidScriptFields>();
         _value = new ScriptValue(new byte[field.Size], null);
-        _isWhole = ScriptValues.IsWhole(field.ValueType);
+        _kind = ScriptValues.KindOf(field.ValueType);
     }
 
     public static TrackPlaying? Of(ScriptTrack track, TrackBinder binder)
     {
-        if (track.Keys.Count == 0) return binder.Refuse("the track has no keys");
         if (binder.World.EntityOf(binder.Entity).GetScript(track.Script) is not { } script)
             return KeptPlaying.IsKept(track, binder) ? KeptPlaying.Of(track, binder) : binder.Refuse($"the entity has no script '{track.Script}'");
         var type = script.ScriptType;
         if (type.Field(track.Field) is not { } field) return binder.Refuse($"{track.Script} has no field '{track.Field}' that is saved in scenes");
         if (ScriptValues.KindOf(field.ValueType) is not ValueKind.None and var kind)
-        {
-            var way = new AnimationTrack("", "");
-            return KeyValues.TryRead(track, kind, way, out var wrong) ? new ScriptPlaying(track, binder, type, field, way, []) : binder.Refuse(wrong);
-        }
+            return TrackSource.Of(track, kind, out var wrong) is { } source ? new ScriptPlaying(track, binder, type, field, source, []) : binder.Refuse(wrong);
+        if (TrackSource.WhyNoSteps(track) is { } none) return binder.Refuse(none);
         if (!type.CanCreate) return binder.Refuse($"{track.Script} cannot be created by a scene");
         try
         {
-            return new ScriptPlaying(track, binder, type, field, way: null, ReadSteps(track, binder, type, field));
+            return new ScriptPlaying(track, binder, type, field, source: null, ReadSteps(track, binder, type, field));
         }
-        catch (SceneException wrong)
+        catch (SceneException fault)
         {
-            return binder.Refuse($"{track.Script}: {wrong.Message}");
+            return binder.Refuse($"{track.Script}: {fault.Message}");
         }
     }
 
@@ -88,9 +84,15 @@ internal sealed class ScriptPlaying : TrackPlaying
         if (_field is not { } field || Script is not { } script) return;
         _laid ??= _all.Take(_entity, _track.Script, field);
         _time = moment.Time;
-        if (_way is { } way)
+        if (_source is { } source)
         {
-            ScriptValues.Write(field.ValueType, way.Sample(moment.Time, ref _cursor), _value.Bytes);
+            var value = source.At(moment.Time);
+            if (_track.Over != TrackOver.Set)
+            {
+                if (!_laid.TryReadUnder(script, field, _value.Bytes)) return;
+                value = ValueOver.Of(ScriptValues.Read(field.ValueType, _kind, _value.Bytes), value, _track.Over);
+            }
+            ScriptValues.Write(field.ValueType, value, _value.Bytes);
             _laid.Ask(script, field, _value);
         }
         else _laid.Ask(script, field, _steps[_track.IndexAt(moment.Time)].Value);
@@ -104,7 +106,7 @@ internal sealed class ScriptPlaying : TrackPlaying
     public override void Leave()
     {
         if (_laid is null) return;
-        if (_way is not null)
+        if (_source is not null)
         {
             LetGo(_value);
             return;
@@ -121,6 +123,10 @@ internal sealed class ScriptPlaying : TrackPlaying
         (_laid, _type, _field) = (null, null, null);
     }
 
-    public override string? ValueOf(EntityId entity, string part, string field) =>
-        _laid is not null && entity == _entity && KeptPlaying.IsOf(_track, part, field) ? KeyValues.TextAt(_track, _way, _time, _isWhole) : null;
+    public override string? ValueOf(EntityId entity, string part, string field)
+    {
+        if (_laid is null || entity != _entity || !KeptPlaying.IsOf(_track, part, field)) return null;
+        var key = _track.Keys.Count > 0 ? _track.Keys[_track.IndexAt(_time)].Value : KeyValues.None;
+        return _source is null || KeyValues.IsAsKeyed(_track) ? key : KeyValues.TextOf(ScriptValues.Read(_field!.ValueType, _kind, _value.Bytes), key);
+    }
 }

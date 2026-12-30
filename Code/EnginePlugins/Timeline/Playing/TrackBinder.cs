@@ -7,6 +7,7 @@ using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Id;
+using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
 
@@ -26,10 +27,13 @@ public sealed class TrackBinder
     /// <summary>The entities that keys name and that are not here.</summary>
     internal List<Uuid> Missing { get; } = [];
 
+    /// <summary>The tracks that the one that is bound follows.</summary>
+    internal IReadOnlyList<KeyedTrack> Followed { get; private set; } = [];
+
     /// <summary>Makes ready for the next track.</summary>
     internal void Begin(EntityId entity)
     {
-        (Entity, Why) = (entity, null);
+        (Entity, Why, Followed) = (entity, null, []);
         Held.Clear();
         Missing.Clear();
     }
@@ -74,6 +78,16 @@ public sealed class TrackBinder
             Held.Add(held);
             return read(key, options, held);
         }
+    }
+
+    /// <summary>A track as it is played: with the keys of the one that it follows, if any. Null where there are none to be had, which is told of.</summary>
+    internal T? WithKeys<T>(T track) where T : KeyedTrack
+    {
+        var played = (T)Timeline.Timeline.AsPlayed(track, out var followed, out var wrong);
+        Followed = followed;
+        if (wrong.Length == 0) return played;
+        Refuse(wrong);
+        return null;
     }
 
     /// <summary>Says why the track moves nothing. It is tried again once the scene has changed.</summary>

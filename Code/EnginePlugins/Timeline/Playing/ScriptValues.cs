@@ -22,6 +22,30 @@ internal static class ScriptValues
     /// <summary>Whether a field of the type holds whole numbers only.</summary>
     public static bool IsWhole(Type type) => KindOf(type) == ValueKind.Number && Type.GetTypeCode(type) < TypeCode.Single;
 
+    /// <summary>The value in the bytes of a field of the type, which holds one of that kind.</summary>
+    public static TrackValue Read(Type type, ValueKind kind, ReadOnlySpan<byte> bytes)
+    {
+        if (kind != ValueKind.Number)
+        {
+            var numbers = Vector4.Zero;
+            bytes.CopyTo(MemoryMarshal.AsBytes(new Span<Vector4>(ref numbers)));
+            return TrackValue.Raw(kind, numbers);
+        }
+        return TrackValue.Of(Type.GetTypeCode(type) switch
+        {
+            TypeCode.Double => (float)MemoryMarshal.Read<double>(bytes),
+            TypeCode.Single => MemoryMarshal.Read<float>(bytes),
+            TypeCode.SByte => (sbyte)bytes[0],
+            TypeCode.Byte => bytes[0],
+            TypeCode.Int16 => MemoryMarshal.Read<short>(bytes),
+            TypeCode.UInt16 => MemoryMarshal.Read<ushort>(bytes),
+            TypeCode.Int32 => MemoryMarshal.Read<int>(bytes),
+            TypeCode.UInt32 => MemoryMarshal.Read<uint>(bytes),
+            TypeCode.Int64 => MemoryMarshal.Read<long>(bytes),
+            _ => MemoryMarshal.Read<ulong>(bytes),
+        });
+    }
+
     /// <summary>Writes a value into the bytes of a field of the type: to one of whole numbers the nearest that it can hold.</summary>
     public static void Write(Type type, in TrackValue value, Span<byte> bytes)
     {

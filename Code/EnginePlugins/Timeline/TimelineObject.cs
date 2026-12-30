@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text;
 using System.Text.Json;
+using Fluxion.Animation.Clips;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
+using Fluxion.Plugins.Timeline.Playing;
 
 namespace Fluxion.Plugins.Timeline;
 
@@ -68,6 +70,16 @@ public sealed class TimelineObject
         if (!_json.TryGetProperty(field, out var value)) return false;
         return value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : throw Wrong(field, "must be true or false");
     }
+
+    /// <summary>A colour as <c>#ffcc66</c>; empty where there is none.</summary>
+    public string Color(string field)
+    {
+        var color = Text(field);
+        return color.Length == 0 || KeyValues.ValueOf(TimelineText.Quoted(color), ValueKind.Color) is not null ? color : throw Wrong(field, "must be a color such as #ffcc66");
+    }
+
+    /// <summary>An object that has to be there.</summary>
+    public TimelineObject Object(string field) => _json.TryGetProperty(field, out var value) ? new(_source, value, Place(field)) : throw Wrong(field, "is missing");
 
     /// <summary>The handle of a key, <c>[-0.4, 0]</c>; null where there is none.</summary>
     public TimelineHandle? Handle(string field)

@@ -163,7 +163,7 @@ public sealed class TimelineAssets
     {
         if (!_taken.Add(timeline)) return;
         foreach (var track in timeline.Tracks)
-            if (!track.IsOff) track.ReadAhead(this);
+            if (!track.IsOff) timeline.AsPlayed(track, out _, out _).ReadAhead(this);
     }
 
     /// <summary>A frame's part of the reading: whether all is there.</summary>

@@ -16,6 +16,7 @@ using Fluxion.Timelines.Tests;
     ("handle", HandleTests.Run),
     ("live", LiveTests.Run),
     ("shared", SharedTests.Run),
+    ("together", TogetherTests.Run),
     ("damage", DamageTests.Run),
 ];
 if (args.Contains("every")) DamageTests.Step = 1;

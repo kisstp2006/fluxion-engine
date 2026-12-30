@@ -24,6 +24,8 @@ internal sealed class TimelineBinding
         public HeldResources[] Held = [];
         /// <summary>The entities that its keys name and that are not here.</summary>
         public Uuid[] Missing = [];
+        /// <summary>The tracks whose keys it was bound with.</summary>
+        public IReadOnlyList<KeyedTrack> Followed = [];
     }
 
     private readonly TimelineBinding? _outer;
@@ -123,7 +125,7 @@ internal sealed class TimelineBinding
         var before = _places;
         var kept = PlacesOf(timeline);
         for (var at = 0; at < kept.Length; at++)
-            if (Array.Find(before, place => place.Track == kept[at].Track) is { } same) kept[at] = same;
+            if (Array.Find(before, place => place.Track == kept[at].Track && place.Followed.All(track => timeline.TrackOf(track.Id) == track)) is { } same) kept[at] = same;
         for (var at = before.Length - 1; at >= 0; at--)
             if (Array.IndexOf(kept, before[at]) < 0)
             {
@@ -180,7 +182,7 @@ internal sealed class TimelineBinding
         }
         // What the keys held before goes only now: a file that they still name is not read again.
         var before = place.Held;
-        (place.Held, place.Missing) = ([.. _binder.Held], [.. _binder.Missing]);
+        (place.Held, place.Missing, place.Followed) = ([.. _binder.Held], [.. _binder.Missing], _binder.Followed);
         Stage.Assets.LetGo(before);
         var why = _binder.Why;
         if (why is not null && why != place.Why && track is not UnknownTrack) Stage.Say($"Track {track.Id} has no effect: {why}", Timeline);

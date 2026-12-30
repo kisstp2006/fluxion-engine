@@ -31,15 +31,16 @@ internal sealed class StepsPlaying : TrackPlaying
 
     public static TrackPlaying? Of(PropertyTrack track, TrackBinder binder)
     {
+        if (TrackSource.WhyNoSteps(track) is { } wrong) return binder.Refuse(wrong);
         if (PropertyField.ResolveWhole(track.Field, out var problem) is not { } field) return binder.Refuse($"{track.Field}: {problem.Reason()}");
         if (!field.KeepBytes(binder.World.Entities, binder.Entity, new byte[field.Size])) return binder.Refuse($"{track.Field}: {TrackProblem.NoComponent.Reason()}");
         try
         {
             return new StepsPlaying(track, binder, field, binder.ValuesOf(track.Keys, (key, options, held) => new Step(field.BytesOf(binder.World, key.Value, options, held), held)));
         }
-        catch (Exception wrong) when (wrong is SceneException or ArgumentException)
+        catch (Exception fault) when (fault is SceneException or ArgumentException)
         {
-            return binder.Refuse($"{track.Field}: {wrong.Message}");
+            return binder.Refuse($"{track.Field}: {fault.Message}");
         }
     }
 

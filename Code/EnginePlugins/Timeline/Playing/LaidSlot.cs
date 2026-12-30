@@ -4,6 +4,7 @@ using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Plugins.Timeline.Tracks;
 
 namespace Fluxion.Plugins.Timeline.Playing;
 
@@ -20,13 +21,15 @@ public sealed class LaidSlot
     private readonly string _name;
     /// <summary>For a component's field, whose bytes may say more than a track's value does; null for the rest.</summary>
     private readonly LaidBytes? _bytes;
+    /// <summary>Whether what is added to a person's bone turns it in the person's space.</summary>
+    private readonly bool _turnsFirst;
     /// <summary>What was there and what was laid, for all but a component's field.</summary>
     private TrackValue _under, _laid;
     private bool _isLaid;
 
     internal LaidSlot(GameWorld world, AnimationRig rig, AnimationTrack track, in BoundTrack bound)
     {
-        (_rig, _slot, _place) = (rig, bound.Slot, LaidPlace.Of(world, rig, bound.Slot));
+        (_rig, _slot, _place, _turnsFirst) = (rig, bound.Slot, LaidPlace.Of(world, rig, bound.Slot), bound.Fitted);
         ref readonly var target = ref rig.SlotAt(bound.Slot);
         if (target is { Kind: SlotKind.Property, Field: { } field }) _bytes = new LaidBytes(world, target.Entity, field);
         _name = target.Kind switch
@@ -79,24 +82,32 @@ public sealed class LaidSlot
 
     /// <summary>Lays <paramref name="value"/> over what is there, part of the way to it with a <paramref name="weight"/> under one. Once between two
     /// lifts.</summary>
-    public void Lay(in TrackValue value, float weight = 1)
+    /// <param name="over">Whether it stands in the place of what is there, or is added to it or multiplies it.</param>
+    public void Lay(in TrackValue value, float weight = 1, TrackOver over = TrackOver.Set)
     {
         if (value.IsNone) return;
         if (_bytes is null)
         {
             if (!_rig.TryRead(_slot, out _under)) return;
-            _rig.Put(_slot, weight >= 1 ? value : TrackValue.Lerp(_under, value, weight));
+            _rig.Put(_slot, Between(_under, value, weight, over));
             _isLaid = _rig.TryRead(_slot, out _laid);
         }
         else
         {
-            // Its bytes say what was there: as a value it is asked for only to go part of the way from it.
+            // Its bytes say what was there: as a value it is asked for only where the new one is made of it.
             var under = value;
-            if ((weight < 1 && !_rig.TryRead(_slot, out under)) || !_bytes.Keep()) return;
-            _rig.Put(_slot, weight >= 1 ? value : TrackValue.Lerp(under, value, weight));
+            var isAsked = weight < 1 || over != TrackOver.Set;
+            if ((isAsked && !_rig.TryRead(_slot, out under)) || !_bytes.Keep()) return;
+            _rig.Put(_slot, isAsked ? Between(under, value, weight, over) : value);
             _isLaid = _bytes.Settle();
         }
         _place?.IsMoved();
+    }
+
+    private TrackValue Between(in TrackValue under, in TrackValue value, float weight, TrackOver over)
+    {
+        var whole = ValueOver.Of(under, value, over, _turnsFirst);
+        return weight >= 1 ? whole : TrackValue.Lerp(under, whole, weight);
     }
 
     /// <summary>Takes it off again, unless another has written there since.</summary>
