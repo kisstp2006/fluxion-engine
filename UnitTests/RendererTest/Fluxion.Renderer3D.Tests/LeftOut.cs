@@ -5,6 +5,7 @@ using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Renderer3D;
+using Fluxion.Rhi;
 
 /// <summary>What a frame leaves out because no one would see it, and what a game leaves out because it says so: things behind a wall, levels
 /// of detail finer than asked, things too far off, lamps that reach no surface of a tile and the code a plain surface needs none of. What
@@ -21,6 +22,7 @@ static class LeftOut
         FarOff(graphics, files, path, check);
         SamePicture(graphics, files, path, check);
         SamePictureThrough(graphics, files, path, check);
+        SameWithJustWhatIsThere(graphics, files, path, check);
         Dispersed(graphics, files, path, check);
     }
 
@@ -110,6 +112,43 @@ static class LeftOut
         Same("the lamps' tiles", (renderer, on) => renderer.LightTiles = on);
         Same("a shader for each kind of surface", (renderer, on) => renderer.ShadersByKind = on);
         Same("looking for what is hidden", (renderer, on) => renderer.OcclusionCulling = on);
+    }
+
+    /// <summary>Surfaces of each kind where a frame has some of the rare things: drawn with the code for just those, and with the code for all.</summary>
+    private static void SameWithJustWhatIsThere(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = new Stage(graphics, files, path);
+        stage.Scene.DebugView = DebugView3D.None;
+        Material[] materials =
+        [
+            new() { Color = new Vector4(0.7f, 0.2f, 0.2f, 1), Roughness = 0.4f },
+            new() { Color = new Vector4(0.2f, 0.7f, 0.2f, 1), Roughness = 0.6f, Clearcoat = 1, ClearcoatRoughness = 0.1f },
+            new() { Color = new Vector4(0.2f, 0.2f, 0.7f, 1), Roughness = 0.3f, OpenPbr = new() },
+            new() { Color = new Vector4(0.9f, 0.8f, 0.3f, 0.5f), Roughness = 0.3f, AlphaMode = AlphaMode3D.Blend },
+        ];
+        for (var at = 0; at < materials.Length; at++)
+            stage.Place(stage.Mesh($"ball {at}", Mesh3D.Sphere(0.6f, 48, 24, stage.Resources.Add($"look {at}", materials[at]))), new Vector3((at - 1.5f) * 1.3f, 0, 0));
+        stage.World.Spawn(Transform3D.At(0, 2, 3), new PointLight3D { Intensity = 300, Range = 12 });
+        var exact = stage.Renderer.ExactShadings;
+        exact.Waits = true;
+
+        void Same(string what)
+        {
+            var before = exact.Count;
+            var picture = stage.Draw(Settled);
+            var made = exact.Count - before;
+            check(graphics.Device.Backend == Backend.D3D11 ? made == 0 : made == materials.Length, $"{path}: with {what} each kind of surface has a shader for just that ({made})");
+            stage.Renderer.ShadersByKind = false;
+            var differing = Pictures.Differing(picture, stage.Draw(Settled));
+            stage.Renderer.ShadersByKind = true;
+            check(picture.Any(channel => channel > 60) && differing == 0, $"{path}: with {what} the picture is the one of the code for all ({differing} pixels differ)");
+        }
+        var decal = stage.World.Spawn(Transform3D.At(-1, 0.2f, 0.5f), new Decal3D { Tint = new Color(0.9f, 0.9f, 0.1f), Size = new Vector3(1.5f, 0.4f, 2) });
+        Same("a decal");
+        stage.World.Spawn(Transform3D.At(0, 2.5f, 1.5f) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2) }, new AreaLight3D { Width = 1.5f, Height = 0.5f, Intensity = 400 });
+        Same("a decal and an area light");
+        decal.Despawn();
+        Same("an area light");
     }
 
     /// <summary>Panes of many kinds one behind another, each shaded by code of its own kind and then all by the same.</summary>

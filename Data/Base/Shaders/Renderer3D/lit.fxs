@@ -66,10 +66,10 @@ bool compiled(uint feature) {
     return (material_features & feature) != 0u;
 }
 
-// Whether the frame has a thing few frames have (lights.fxs's and decals.fxs's flags). A frame with none of them is
-// drawn by a pass without frame_extras, which leaves all of their code out.
+// Whether the frame has a kind of light few frames have (lights.fxs's flags). A frame without it is drawn by a pass that
+// leaves its code out.
 bool frame_has(uint flag) {
-    return compiled(frame_extras) && (light_flags & flag) != 0u;
+    return compiled(flag * frame_extra) && (light_flags & flag) != 0u;
 }
 
 // A picture's numbers, or otherwise where the material has none.
@@ -506,7 +506,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     translucency = vec4(0.0);
     around_cleared();
     decals_cleared();
-    if (compiled(frame_extras) && (flags & material_unlit) == 0u) {
+    if (compiled(frame_decals) && (flags & material_unlit) == 0u) {
         // The decals laid on it, each channel's layer kept for where the model reads that channel (decals.fxs).
         vec3 decal_n = normalize(smooth_normal);
         lay_decals(here, back_face ? -decal_n : decal_n, place_x, place_y, pixel, material, picture_place);

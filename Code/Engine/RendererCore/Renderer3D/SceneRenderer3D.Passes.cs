@@ -500,18 +500,19 @@ public sealed partial class SceneRenderer3D
         else if (_debugView != DebugView3D.None) DrawSurfaces(list, _viewed, GpuConstants.ShadesAll);
         else
         {
-            var plain = _lit.Plain.For(_frameHasExtras);
-            var onlyPlain = (_lit.Features & ~MaterialFeatures.Custom) == MaterialFeatures.None;
+            var all = _lit.Features & ~MaterialFeatures.Custom;
+            var plain = ShadingOf(_lit.Plain, MaterialFeatures.None);
+            var onlyPlain = all == MaterialFeatures.None;
             // The rest's shader has the code of all the kinds.
             var asOne = !ShadersByKind && !_lit.Extended.IsNone;
-            DrawSurfaces(list, asOne ? _lit.Extended.For(_frameHasExtras) : plain, onlyPlain || asOne ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
+            DrawSurfaces(list, asOne ? ShadingOf(_lit.Extended, all) : plain, onlyPlain || asOne ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
             if (!onlyPlain && !asOne)
             {
                 // A kind new to the materials is drawn plain until its shading is made.
                 if (AsksFor(GpuConstants.ShadesOpenBase))
-                    DrawSurfaces(list, _lit.OpenBase.IsNone ? plain : _lit.OpenBase.For(_frameHasExtras), GpuConstants.ShadesOpenBase);
+                    DrawSurfaces(list, _lit.OpenBase.IsNone ? plain : ShadingOf(_lit.OpenBase, (MaterialFeatures)OpenBase), GpuConstants.ShadesOpenBase);
                 if (AsksFor(GpuConstants.ShadesExtended))
-                    DrawSurfaces(list, _lit.Extended.IsNone ? plain : _lit.Extended.For(_frameHasExtras), GpuConstants.ShadesExtended);
+                    DrawSurfaces(list, _lit.Extended.IsNone ? plain : ShadingOf(_lit.Extended, all), GpuConstants.ShadesExtended);
             }
         }
         list.EndPass();
@@ -525,7 +526,7 @@ public sealed partial class SceneRenderer3D
         pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gLight), Load = LoadOp.Keep };
         list.BeginPass(pass);
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(_frameHasExtras ? _aroundLightWithExtras : _aroundLight);
+        list.SetPipeline((_frameExtras & MaterialFeatures.FrameProbes) != 0 ? _aroundLightWithProbes : _aroundLight);
         BindView(list);
         BindLighting(list);
         list.SetTexture(SlotLights, _lights.Texture, _point);

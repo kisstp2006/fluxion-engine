@@ -109,9 +109,34 @@ public sealed partial class SceneRenderer3D
     /// <summary>What draws a material of <paramref name="kind"/> after the opaque surfaces: the shading of its own, or what has the code of all where it has none.</summary>
     private Pipeline AfterPipeline(MaterialFeatures kind)
     {
-        var own = ShadersByKind ? _lit.AfterOf(kind, _frameHasExtras) : default;
-        return !own.IsNone ? own : (kind & MaterialFeatures.WeightedBlend) != 0 ? _lit.Accumulate : _lit.Transparent;
+        var own = ShadersByKind ? _lit.AfterOf(kind, _frameExtras != 0) : default;
+        return !own.IsNone ? Exact(TransparentName, kind) is { IsNone: false } exact ? exact : own : (kind & MaterialFeatures.WeightedBlend) != 0 ? _lit.Accumulate : _lit.Transparent;
     }
+
+    /// <summary>What draws the opaque surfaces that <paramref name="features"/> name in this frame: with the code for no more of the rare things than it has,
+    /// or for all of them, <paramref name="shading"/>'s, until that is made.</summary>
+    private Pipeline ShadingOf(in LitPipelines3D.Shading shading, MaterialFeatures features) =>
+        Exact(ShadeName, features) is { IsNone: false } exact ? exact : shading.For(_frameExtras != 0);
+
+    /// <summary>The shading with the code for just this frame's rare things; none while there is none, and where all or nothing of them is asked for. Direct3D 11's
+    /// compiler takes minutes for each, and what is to be the same in each run does not change its shaders on the way.</summary>
+    private Pipeline Exact(string shader, MaterialFeatures features)
+    {
+        if (!ShadersByKind || _frameExtras is MaterialFeatures.None or MaterialFeatures.FrameExtras || _device.Backend == Backend.D3D11) return default;
+        var exact = ExactShadings;
+        return Repeatable && !exact.Waits ? default : exact.Of(new(shader, features | _frameExtras));
+    }
+
+    /// <summary>Both eyes draw with the same.</summary>
+    internal ExactShadings3D ExactShadings => _owner?.ExactShadings ?? (_exact ??= new(_device, _shaders, ExactSetup));
+
+    private PipelineSetup ExactSetup(ExactShadings3D.Asked asked) => asked.Shader == ShadeName
+        ? ShadeSetup(Shading, default, asked.Variant.Features, HlslOptimization.Full)
+        : AfterSetup(asked.Features, asked.Variant.Features, HlslOptimization.Full);
+
+    /// <summary>What draws a kind of material after the opaque surfaces, by the shader with the code <paramref name="compiled"/> names.</summary>
+    private PipelineSetup AfterSetup(MaterialFeatures kind, uint compiled, HlslOptimization optimization) => RasterSetup(TransparentName, LightFormat, InFront,
+        (kind & MaterialFeatures.WeightedBlend) != 0 ? Summed : Over, PoolAttributes, compiled, optimization: optimization, stride: PoolVertexStride);
 
     private ShaderLibrary3D.Variant AfterKindShader(MaterialFeatures kind, bool extras) =>
         new(TransparentName, (uint)(kind & MaterialFeatures.Compiled | (extras ? MaterialFeatures.FrameExtras : 0)));
@@ -236,8 +261,7 @@ public sealed partial class SceneRenderer3D
         lit.Begin(After(LightFormat, Over), made => lit.Transparent = made);
         lit.Begin(After(LightFormat, Summed), made => lit.Accumulate = made);
         lit.Begin(After(RevealFormat, Revealing), made => lit.Reveal = made);
-        lit.BeginAfterKinds((kind, withExtras) => RasterSetup(TransparentName, LightFormat, InFront, (kind & MaterialFeatures.WeightedBlend) != 0 ? Summed : Over, PoolAttributes,
-            AfterKindShader(kind, withExtras).Features, optimization: lit.Optimization, stride: PoolVertexStride));
+        lit.BeginAfterKinds((kind, withExtras) => AfterSetup(kind, AfterKindShader(kind, withExtras).Features, lit.Optimization));
     }
 
     /// <summary>The surfaces counted over each other, with the material extensions the lit passes have.</summary>
@@ -278,7 +302,7 @@ public sealed partial class SceneRenderer3D
         string[] others = [ShadeNameOf(path, bindless), AroundName, CustomNameOf(path, bindless), MovingNameOf(bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, bindless).Select(shader => shader.Name),
             .. LightmapBaker3D.Shaders(bindless), .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
         return [.. ShaderLibrary3D.Whole(bindless, path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name)),
-            new(AroundName, NoExtensions), new(AroundName, (uint)MaterialFeatures.FrameExtras)];
+            new(AroundName, NoExtensions), new(AroundName, (uint)MaterialFeatures.FrameProbes)];
     }
 
     /// <summary>The shaders <see cref="BeginPipelines"/> and <see cref="MakeOverdraw"/> ask for, to compile ahead together.</summary>

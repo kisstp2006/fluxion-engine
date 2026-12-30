@@ -3,4 +3,4 @@
 // ShaderLibrary3D puts in its place a line naming only those the frame's materials have, so that what no material
 // uses is not compiled in (each bit as look.fxs's material flags name it).
 
-const uint material_features = 16777215u;
+const uint material_features = 4294967295u;

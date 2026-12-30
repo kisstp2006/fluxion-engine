@@ -27,6 +27,8 @@ internal sealed class LightList : IDisposable
     public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4, HasShadows = 16, HasProbes = 64;
     /// <summary>Those few frames have, which the shading has a pass without.</summary>
     public const uint Extras = HasAreas | HasProfiles | HasCookies | HasProbes;
+    /// <summary>What a flag of <see cref="Extras"/> is multiplied by among <see cref="MaterialFeatures"/>.</summary>
+    public const uint ExtraOfFlag = 1 << 24;
     private const uint KindProbe = 6;
 
     private readonly Device _device;

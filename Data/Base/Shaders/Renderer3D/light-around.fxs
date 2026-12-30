@@ -13,7 +13,7 @@
 
 // Whether the frame has a thing few frames have: a frame with none of them is drawn without its code.
 bool frame_has(uint flag) {
-    return (material_features & frame_extras) != 0u && (light_flags & flag) != 0u;
+    return (material_features & (flag * frame_extra)) != 0u && (light_flags & flag) != 0u;
 }
 
 // As solid surfaces take their lights (shade-pixel.fxs).

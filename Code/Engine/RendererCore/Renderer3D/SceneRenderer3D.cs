@@ -181,8 +181,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private Pipeline _overdraw, _viewed;
     private LitPipelines3D? _overdrawOf, _viewedOf;
 
-    private bool _frameHasExtras;
-    private readonly Pipeline _subsurfaceReset, _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite, _aroundLight, _aroundLightWithExtras;
+    private MaterialFeatures _frameExtras;
+    private ExactShadings3D? _exact;
+    private readonly Pipeline _subsurfaceReset, _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite, _aroundLight, _aroundLightWithProbes;
     private readonly TransparentDraws3D _after;
     private readonly ParticleRenderer3D _particles;
     private readonly BillboardRenderer3D _billboards;
@@ -512,7 +513,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
         _aroundLight = Raster(AroundName, LightFormat, Everything, Added, [], NoExtensions, depthTarget: false);
-        _aroundLightWithExtras = Raster(AroundName, LightFormat, Everything, Added, [], (uint)MaterialFeatures.FrameExtras, depthTarget: false);
+        _aroundLightWithProbes = Raster(AroundName, LightFormat, Everything, Added, [], (uint)MaterialFeatures.FrameProbes, depthTarget: false);
         _post = new PostRenderer3D(_device, _shaders, resources, _point, _linear, _nothing)
         {
             BindFrame = list => { BindView(list); BindLighting(list); },
@@ -666,13 +667,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             _cullMeshlets, _emit, _prepass, _prepassMasked, _overdraw, _viewed, _meshPrepass, _meshPrepassMasked,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _readTexels, _readVolume, _subsurfaceReset, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
-            _colourPyramidFirst, _giColourFirst, _composite, _aroundLight, _aroundLightWithExtras, _overlayDepthCopy, _pictureLayer, _mirror,
+            _colourPyramidFirst, _giColourFirst, _composite, _aroundLight, _aroundLightWithProbes, _overlayDepthCopy, _pictureLayer, _mirror,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
         if (!_litByOwner)
         {
             _litNext?.Dispose();
+            _exact?.Dispose();
             _lit?.Dispose();
         }
         ReadOnlySpan<GpuBuffer> buffers =

@@ -38,14 +38,18 @@ internal enum MaterialFeatures : uint
     Custom = 524288,
     /// <summary>Drawn by MToon and the toon extras.</summary>
     Toon = 1048576,
-    /// <summary>Not a material's: a pass with the code for what few frames have, area lights, light profiles, light
-    /// pictures, reflection probes and decals.</summary>
-    FrameExtras = 2097152,
     /// <summary>OpenPBR's with more than a base that scatters and mirrors: a coat, fuzz, a thin film, a grain, or light
     /// let through or scattered under it.</summary>
     OpenPbrLayers = 4194304,
     /// <summary>Not a material's: a lit pass with the code of the debug views.</summary>
     DebugViews = 8388608,
+    /// <summary>Not a material's: a pass with the code for a kind of light few frames have, <see cref="LightList"/>'s flag of it times
+    /// <see cref="LightList.ExtraOfFlag"/>: area lights, light profiles, light pictures and reflection probes; and for decals.</summary>
+    FrameAreas = LightList.HasAreas * LightList.ExtraOfFlag, FrameProfiles = LightList.HasProfiles * LightList.ExtraOfFlag,
+    FrameCookies = LightList.HasCookies * LightList.ExtraOfFlag, FrameProbes = LightList.HasProbes * LightList.ExtraOfFlag,
+    FrameDecals = 134217728,
+    /// <summary>All of that.</summary>
+    FrameExtras = FrameAreas | FrameProfiles | FrameCookies | FrameProbes | FrameDecals,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
     Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon | Dispersion,
 }

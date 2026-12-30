@@ -605,7 +605,8 @@ public sealed partial class SceneRenderer3D
         var flags = _lights.Flags | (_exposesLocally ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0)
             | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0) | (LightTiles ? 0 : EveryLightFlag);
-        _frameHasExtras = (flags & (LightList.Extras | MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0;
+        _frameExtras = (MaterialFeatures)((flags & LightList.Extras) * LightList.ExtraOfFlag)
+            | ((flags & (MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0 ? MaterialFeatures.FrameDecals : MaterialFeatures.None);
         var block = new LightingBlock
         {
             InverseViewProjection = inverse,
