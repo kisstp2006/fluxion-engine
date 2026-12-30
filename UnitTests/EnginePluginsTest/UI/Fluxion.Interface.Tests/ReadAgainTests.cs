@@ -53,15 +53,28 @@ static class ReadAgainTests
             application.RunFrame();
             var now = application.Graphics!.ReadPixels();
             File.WriteAllBytes(Path.Combine(pictures, "interface-again.png"), Fluxion.Image.Image.EncodePng(now, (int)Width, (int)Height));
-            Check.That(now.AsSpan().SequenceEqual(wanted), "an interface whose files change is drawn as one that began with them");
+            var (most, count) = Apart(now, wanted);
+            Check.That(most <= Rounding, $"an interface whose files change is drawn as one that began with them; {count} colours are off, by {most} at most");
 
             // Mistakes leave what was there.
             foreach (var file in Files) File.WriteAllText(Path.Combine(folder, file), "{ nothing of the kind");
             outcome = application.Resources.Reload([.. Files.Select(file => "res://" + file)]);
             application.Resources.FinishAll();
             application.RunFrame();
-            Check.That(outcome.Wrong.Count == Files.Length && application.Graphics.ReadPixels().AsSpan().SequenceEqual(wanted), "and files that are broken leave it as it was");
+            Check.That(outcome.Wrong.Count == Files.Length && application.Graphics.ReadPixels().AsSpan().SequenceEqual(now), "and files that are broken leave it as it was");
         }
+    }
+
+    /// <summary>A letter that lies elsewhere in the atlas is read there with another rounding.</summary>
+    private const int Rounding = 1;
+
+    /// <summary>How much two pictures differ: by how much where they do most, and in how many colours of their pixels.</summary>
+    private static (int Most, int Count) Apart(byte[] one, byte[] other)
+    {
+        var (most, count) = (0, 0);
+        for (var index = 0; index < one.Length; index++)
+            if (one[index] != other[index]) (most, count) = (Math.Max(most, Math.Abs(one[index] - other[index])), count + 1);
+        return (most, count);
     }
 
     private static void WriteOne(this Look look, string folder, string file)
