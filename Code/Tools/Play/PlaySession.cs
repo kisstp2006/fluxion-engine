@@ -21,10 +21,6 @@ namespace Fluxion.Play;
 /// the game or the other events: <see cref="Completion"/> throws the first such fault once the game has ended.</summary>
 public sealed class PlaySession : IPlayedGame
 {
-    /// <summary>MSBuild builds one project after the other in one program: it else starts one for each processor, which on a busy
-    /// computer takes many times longer than to find that the engine's few projects are built already.</summary>
-    private const string OneAfterTheOther = "-m:1";
-
     /// <summary>How .NET begins what it says of an exception nothing caught.</summary>
     private const string Uncaught = "Unhandled exception.";
 
@@ -161,7 +157,7 @@ public sealed class PlaySession : IPlayedGame
         }
         // Where the program is, is asked of the same build: "-getProperty" alone would not build.
         var start = Program("dotnet", _options.Build ? ["build", project] : ["msbuild", project]);
-        foreach (var argument in (string[])["-nologo", "-v:q", "-tl:off", "-clp:NoSummary", OneAfterTheOther, $"-p:Configuration={_options.Configuration}", "-p:GenerateFullPaths=true"])
+        foreach (var argument in (string[])["-nologo", "-v:q", "-tl:off", "-clp:NoSummary", SharedBuild.SeveralPrograms, $"-p:Configuration={_options.Configuration}", "-p:GenerateFullPaths=true"])
             start.ArgumentList.Add(argument);
         if (_options.Build)
         {

@@ -91,9 +91,6 @@ public static class ProjectTemplate
             plugins.Add((JsonNode?)JsonValue.Create(module.Id));
         }
 
-        // Resolve paths from Directory.Build.props, independently of the build's working directory.
-        var engine = Path.GetRelativePath(folder, catalog.EngineFolder).Replace('\\', '/');
-        if (!Path.IsPathRooted(engine)) engine = "$(MSBuildThisFileDirectory)" + engine;
         var projects = catalog.SolutionProjects(enabled).Select(path => IdeFiles.LineOf(folder, path));
         var guide = Path.Combine(starter.Folder, ProjectCatalog.GuideFile);
         var tokens = new Dictionary<string, string>
@@ -102,7 +99,7 @@ public static class ProjectTemplate
             ["Guide"] = File.Exists(guide) ? "\n\n" + File.ReadAllText(guide).Trim() : "",
             ["Namespace"] = name,
             ["OutputType"] = starter.Application ? "WinExe" : "Exe",
-            ["Engine"] = SecurityElement.Escape(engine)!,
+            ["Engine"] = SecurityElement.Escape(EngineFolders.NameFor(folder, catalog.EngineFolder))!,
             ["ModuleReferences"] = references.ToString().ReplaceLineEndings("\n  "),
             ["EngineProjects"] = string.Join("\n    ", projects),
             ["SceneHeader"] = Scene.Header,

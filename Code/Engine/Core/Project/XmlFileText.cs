@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Security;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -18,10 +19,11 @@ internal sealed class XmlFileText
     public XElement Root { get; }
     public string NewLine => _text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
 
+    /// <param name="bytes">What is to be in it, where it was changed and not written yet.</param>
     /// <exception cref="InvalidDataException">It is no XML.</exception>
-    public XmlFileText(string path)
+    public XmlFileText(string path, byte[]? bytes = null)
     {
-        (Path, Bytes) = (path, File.ReadAllBytes(path));
+        (Path, Bytes) = (path, bytes ?? File.ReadAllBytes(path));
         _start = Bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
         try
         {
@@ -54,6 +56,25 @@ internal sealed class XmlFileText
         var groups = Root.Elements("ItemGroup").Where(group => group.Attribute("Condition") is null).ToArray();
         var group = groups.FirstOrDefault(group => group.Elements(kind).Any()) ?? groups.FirstOrDefault(group => !group.HasElements);
         return group is not null ? With(group, lines) : With(Root, ["<ItemGroup>", .. lines.Select(line => Indent + line), "</ItemGroup>"]);
+    }
+
+    /// <summary>The file with other values of attributes, or of elements that hold nothing but one.</summary>
+    public byte[] WithValues(IEnumerable<(XObject Of, string Value)> values)
+    {
+        var changed = _text;
+        foreach (var (of, value) in values.OrderByDescending(each => OffsetOf(each.Of)))
+        {
+            var (start, end) = PlaceOfValue(of);
+            changed = changed.Remove(start, end - start).Insert(start, SecurityElement.Escape(value));
+        }
+        return [.. Bytes.AsSpan(0, _start), .. Encoding.UTF8.GetBytes(changed)];
+    }
+
+    private (int Start, int End) PlaceOfValue(XObject of)
+    {
+        if (of is XElement element) return (EndOfTag(element) + 1, _text.IndexOf("</", EndOfTag(element), StringComparison.Ordinal));
+        var quote = _text.IndexOfAny(['"', '\''], OffsetOf(of));
+        return (quote + 1, _text.IndexOf(_text[quote], quote + 1));
     }
 
     /// <summary>The file without elements of it, each with its line where it has that to itself.</summary>

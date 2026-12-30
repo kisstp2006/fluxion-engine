@@ -13,6 +13,10 @@ internal static class SharedBuild
 {
     private const string TurnName = "Fluxion.ProjectBuild.", LibraryFolders = "fluxion-*";
 
+    /// <summary>How MSBuild is told to build a project with several programs, each of which takes one of the engine's projects at a time. They leave half of the
+    /// processors to the editor and to what else is open.</summary>
+    public static string SeveralPrograms { get; } = $"-m:{Math.Max(2, Environment.ProcessorCount / 2)}";
+
     /// <summary>The mutexes that are held while a project is built, always taken in this order: two builds at once, as of two editors opened together, would give each other
     /// files written by half. There is one for the engine that the project is built with, and one for each folder with libraries of it.</summary>
     public static IReadOnlyList<string> TurnsOf(string project)

@@ -28,7 +28,7 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
     private const int MostTries = 5;
     private static readonly TimeSpan TryAgain = TimeSpan.FromSeconds(1);
 
-    private const string Unsaid = "MSBuild did not say how it is compiled: does its Directory.Build.props import the engine's Fluxion.props?";
+    private const string Unsaid = "MSBuild did not say how it is compiled: does its Directory.Build.props import the Fluxion.props of this engine, and not of an older one?";
 
     internal static readonly HashSet<string> SourceEnding = new(StringComparer.OrdinalIgnoreCase) { ".cs" };
     private const string SharedProjectFiles = "Directory.*";

@@ -46,10 +46,6 @@ public static partial class ProjectBuild
     [GeneratedRegex(@"^\s*(?<where>.*?) ?: (?<severity>error|warning)(?: (?<code>[A-Za-z]*(?<number>\d+))| ): (?<message>.*?)(?: \[[^\]]+\])?$")]
     private static partial Regex OtherDiagnostic();
 
-    /// <summary>One project after the other in one program: MSBuild else starts one for each processor, which on a busy
-    /// computer takes many times longer than to find that the engine's few projects are built already.</summary>
-    private const string OneAfterTheOther = "-m:1";
-
     /// <summary>What a compiler and MSBuild say of a file that they cannot write, as another program has it open for a moment: an IDE that builds the same libraries, or a
     /// virus scanner. They do not try again themselves, as MSBuild does with a file that it copies.</summary>
     private static readonly string[] CannotWrite = ["CS0016", "CS2012", "MSB3491"];
@@ -105,7 +101,7 @@ public static partial class ProjectBuild
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(project)!,
         };
-        foreach (var argument in (string[])["build", project, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-p:GenerateFullPaths=true", OneAfterTheOther])
+        foreach (var argument in (string[])["build", project, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-p:GenerateFullPaths=true", SharedBuild.SeveralPrograms])
             start.ArgumentList.Add(argument);
         if (!restore) start.ArgumentList.Add("--no-restore");
         foreach (var option in options) start.ArgumentList.Add(option);
