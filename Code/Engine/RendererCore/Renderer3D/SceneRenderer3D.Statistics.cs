@@ -85,17 +85,41 @@ public sealed partial class SceneRenderer3D
     /// <summary>For how many frames the same passes are timed for a report.</summary>
     private const int FramesOfPasses = 24;
     private int _framesTimed;
+    /// <summary>The renderer whose passes are timed for the report now: the main picture's, then each live camera's and each mirror's, as a frame has marks
+    /// for one of them.</summary>
+    private SceneRenderer3D? _timed;
 
     /// <summary>Adds what the passes took on the card to the report that is kept (<see cref="FrameParts"/>). A frame times some of them; the rest come later.</summary>
     private void KeepCardTimes()
     {
+        SceneRenderer3D[] all = [this, .. _views?.Renderers ?? [], .. _mirrorViews?.Renderers ?? []];
+        // A camera or a mirror may have gone since the last frame.
+        var timed = _timed is { } kept && all.Contains(kept) ? kept : TimeFromNowOn(this);
+        if (!timed.KeepOwnCardTimes()) return;
+        var next = all[(Array.IndexOf(all, timed) + 1) % all.Length];
+        if (next == timed) return;
+        timed.ProfilePasses = false;
+        TimeFromNowOn(next);
+    }
+
+    /// <summary>The next frames' marks are those of <paramref name="renderer"/>'s passes, and none written before.</summary>
+    private SceneRenderer3D TimeFromNowOn(SceneRenderer3D renderer)
+    {
+        renderer._graph.ForgetMarks();
+        return _timed = renderer;
+    }
+
+    /// <summary>The same for the passes of this one's picture; true once all of them had their turn.</summary>
+    private bool KeepOwnCardTimes()
+    {
         if (!_profiling) ProfilePasses = true;
-        if (!TakeTimings(out _timings)) return;
+        if (!TakeTimings(out _timings)) return false;
         var timings = ReadPassTimings();
         foreach (var (pass, milliseconds) in timings) FrameParts.AddCard(pass, milliseconds);
-        if (++_framesTimed < FramesOfPasses) return;
+        if (++_framesTimed < FramesOfPasses) return false;
         _framesTimed = 0;
-        ProfiledPast = timings.Count == MostProfiledPasses ? ProfiledPast + timings.Count : 0;
+        ProfiledPast = _graph.RanOutOfMarks ? ProfiledPast + MostProfiledPasses : 0;
+        return ProfiledPast == 0;
     }
 
     /// <summary>The renderers of the render views, for the tests.</summary>

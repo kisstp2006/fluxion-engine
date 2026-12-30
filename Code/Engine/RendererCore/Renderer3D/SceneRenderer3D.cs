@@ -532,7 +532,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _lensEffects = new LensRenderer3D(_device);
         WorkInTurns.MayPause();
         // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.
-        _graph = new RenderGraph(_device) { RestsImports = true };
+        _graph = new RenderGraph(_device) { RestsImports = true, PartsOf = mirrors ? "mirror" : "" };
         WorkInTurns.MayPause();
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
@@ -634,11 +634,27 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     public void CaptureProbesAgain() => _probes?.CaptureAgain();
 
     /// <summary>How a capturing renderer draws a probe's face, in place of the world's camera: set by the probes' renderer.</summary>
-    internal ProbeCapture3D? Capture { get; set; }
+    internal ProbeCapture3D? Capture
+    {
+        get;
+        set
+        {
+            field = value;
+            _graph.PartsOf = "reflection probe";
+        }
+    }
 
     /// <summary>The camera a renderer that draws a render view sees through, in place of the world's: set by its owner,
     /// whose gathered and uploaded scene it draws after the owner's frame.</summary>
-    internal EntityId ViewOf { get; set; }
+    internal EntityId ViewOf
+    {
+        get;
+        set
+        {
+            field = value;
+            _graph.PartsOf = "camera picture";
+        }
+    }
 
     /// <summary>While true the layer draws no world into its window but mirrors the left eye: the eyes are drawn by
     /// <see cref="RenderEyes"/>, so that the world is drawn once a frame for the left eye, whose frames it gathers, and

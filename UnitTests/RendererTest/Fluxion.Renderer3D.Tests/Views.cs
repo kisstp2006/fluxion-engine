@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Spatial;
@@ -21,7 +22,7 @@ static class Views
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [ToolLooks, CameraOnSprite, CamerasThatComeLater, CameraThatSmears, CamerasThatTakeTurns, WorldOnMesh];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [ToolLooks, CameraOnSprite, CamerasThatComeLater, CameraThatSmears, CamerasThatTakeTurns, PassesNamedByPicture, WorldOnMesh];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -224,6 +225,31 @@ static class Views
             check(view.Texture != shown[0], $"{path}: one with no rate of its own draws every frame");
             shown[0] = view.Texture;
         }
+    }
+
+    /// <summary>A report of what the passes take on the card tells the main picture's and a camera's apart, and goes on once the camera is gone.</summary>
+    private static void PassesNamedByPicture(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const string ofMain = "shade", ofCamera = "camera picture: shade";
+        const int mostFrames = 600, framesAfter = 4;
+        using var stage = Dark(graphics, files, path, out _);
+        var camera = stage.World.Spawn(Transform3D.At(0, 0, 60), new Camera3D(), RenderView3D.Of(Side, Side));
+        FrameParts.Begin();
+        try
+        {
+            var frame = 0;
+            for (; frame < mostFrames && !(Told(ofMain) && Told(ofCamera)); frame++) Draw(stage, 1);
+            check(frame < mostFrames, $"{path}: the main picture's passes are told by their names and a camera's by the camera's");
+            camera.Despawn();
+            Draw(stage, framesAfter);
+        }
+        finally
+        {
+            FrameParts.End();
+            FrameParts.OfFrame.Clear();
+        }
+
+        static bool Told(string pass) => FrameParts.OfCard.Any(told => told.Pass == pass);
     }
 
     /// <summary>A 2D world's picture, green on its left and blue on its right, on a quad beside it: green on the quad's

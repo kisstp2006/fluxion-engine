@@ -53,6 +53,8 @@ public sealed class RenderGraph
     private sealed class Pass
     {
         public required string Name;
+        /// <summary>Its name in the report of a frame's parts (<see cref="PartsOf"/>).</summary>
+        public required string Part;
         public required GraphQueue Queue;
         public required Action<CommandList> Record;
         /// <summary>The work of its own it hands to the GPU in place of commands it records (<see cref="AddWorkBetween"/>).</summary>
@@ -108,6 +110,20 @@ public sealed class RenderGraph
     /// added or a target resized, until <see cref="Compile"/>.</summary>
     public bool Compiled => _compiled;
 
+    /// <summary>The picture whose passes these are, where it is not the main one: the report of a frame's parts names it before each, as every picture has
+    /// passes of the same names.</summary>
+    public string PartsOf
+    {
+        get;
+        set
+        {
+            field = value;
+            foreach (var pass in _passes) pass.Part = PartOf(pass.Name);
+        }
+    } = "";
+
+    private string PartOf(string pass) => PartsOf.Length == 0 ? pass : $"{PartsOf}: {pass}";
+
     /// <summary>A timestamp after each pass on the drawing queue, from mark <paramref name="firstMark"/> on, for
     /// <see cref="PassTimings"/>; none for -1. A frame has marks for so many passes: <paramref name="skipped"/> leaves out
     /// the first of the drawing queue's, so that the later ones are timed in other frames.</summary>
@@ -116,12 +132,18 @@ public sealed class RenderGraph
     /// <summary>How many passes a frame times at most.</summary>
     public int MostProfiled => _profiled.Length - _profiledFrom - 1;
 
+    /// <summary>Whether the frame had as many passes as it has marks for, so that there may be more.</summary>
+    public bool RanOutOfMarks => _profiledTo == _profiled.Length;
+
     /// <summary>The marks written since the last time are now asked for (<see cref="Device.TryGetTimings"/>), and those of the next frame are others.</summary>
     public void MarksAskedFor()
     {
         if (_isMarked) _framesAskedAbout++;
         _isMarked = false;
     }
+
+    /// <summary>The frames asked about before are no longer this graph's: another's passes were timed meanwhile.</summary>
+    public void ForgetMarks() => (_framesAskedAbout, _isMarked) = (0, false);
 
     /// <summary>The GPU's time over each pass <paramref name="marks"/> holds, from the mark before it: the first from
     /// the mark written just before it, in its own list. To be asked before the next frame is recorded.</summary>
@@ -135,7 +157,7 @@ public sealed class RenderGraph
         for (var mark = _profiledFrom + 1; mark < names.Length; mark++)
         {
             if ((marks.Kept & (1u << mark)) == 0) continue;
-            timings.Add((names[mark], (marks.Marks[mark] - before) / NanosecondsPerMillisecond));
+            if (names[mark].Length > 0) timings.Add((names[mark], (marks.Marks[mark] - before) / NanosecondsPerMillisecond));
             before = marks.Marks[mark];
         }
         return timings;
@@ -196,7 +218,7 @@ public sealed class RenderGraph
     public PassBuilder AddPass(string name, Action<CommandList> record, GraphQueue queue = GraphQueue.Graphics)
     {
         WorkInTurns.MayPause();
-        _passes.Add(new Pass { Name = name, Queue = queue, Record = record });
+        _passes.Add(new Pass { Name = name, Part = PartOf(name), Queue = queue, Record = record });
         _compiled = false;
         return new PassBuilder(this, _passes.Count - 1);
     }
@@ -428,14 +450,20 @@ public sealed class RenderGraph
                 Rest(list);
                 SubmitRecorded(anyCompute);
                 anyCompute = false;
-                using (FrameParts.Of(pass.Name)) work();
+                using (FrameParts.Of(pass.Part)) work();
+                // What it took is told by the other renderer's own passes, not by the next one here.
+                if (profiled && _profiledTo < _profiled.Length)
+                {
+                    _profiled[_profiledTo] = string.Empty;
+                    list.Timestamp((uint)_profiledTo++);
+                }
                 continue;
             }
-            using (FrameParts.Of(pass.Name)) pass.Record(list);
+            using (FrameParts.Of(pass.Part)) pass.Record(list);
             if (pass.OnComputeQueue) HandOver(list, pass);
             else if (profiled && _profiledTo < _profiled.Length)
             {
-                _profiled[_profiledTo] = pass.Name;
+                _profiled[_profiledTo] = pass.Part;
                 list.Timestamp((uint)_profiledTo++);
             }
         }
