@@ -37,8 +37,9 @@ public sealed unsafe class PropertyField
     private readonly string _path;
     private readonly Part[] _parts;
 
-    private PropertyField(SceneComponent component, string path, Part[] parts, ValueKind kind)
+    private PropertyField(SceneComponent component, string path, Part[] parts, ValueKind kind, string? unit = null)
     {
+        Unit = unit;
         _component = component;
         _path = path;
         _parts = parts;
@@ -52,6 +53,9 @@ public sealed unsafe class PropertyField
 
     /// <summary>How many bytes all its parts are: what <see cref="KeepBytes"/> needs room for.</summary>
     public int Size { get; }
+
+    /// <summary>What the code says that it is measured in, as <see cref="UnitAttribute"/> has it: "m" or "°"; null where it does not.</summary>
+    public string? Unit { get; }
 
     /// <summary>The component it is a part of.</summary>
     public SceneComponent Component => _component;
@@ -88,13 +92,15 @@ public sealed unsafe class PropertyField
             problem = TrackProblem.None;
             if (known.TryGetValue(path, out var held)) return held;
             var parts = new List<Part>();
+            string? unit = null;
             foreach (var one in PathsIn(path))
             {
                 if (PartOf(component, one, out problem) is not { } part) return null;
+                unit ??= UnitOf(component, one);
                 parts.Add(part);
             }
             var kind = KindOf(component, path, parts);
-            if (kind != ValueKind.None) return known[path] = new PropertyField(component, path, [.. parts], kind);
+            if (kind != ValueKind.None) return known[path] = new PropertyField(component, path, [.. parts], kind, unit);
             problem = TrackProblem.CannotMove;
             return null;
         }
@@ -134,6 +140,13 @@ public sealed unsafe class PropertyField
         MostNumbers => ValueKind.Vector4,
         _ => ValueKind.None,
     };
+
+    /// <summary>The unit that the code says of what a path leads to, or of the field that this is a part of.</summary>
+    private static string? UnitOf(SceneComponent component, string path)
+    {
+        var own = component.Fields.FirstOrDefault(field => path.AsSpan().StartsWith(field.Name) && (path.Length == field.Name.Length || path[field.Name.Length] is '.' or '['));
+        return (PlaceOf(component, path, out _)?.Said?.Hints.Get<UnitAttribute>() ?? own?.Hints.Get<UnitAttribute>())?.Unit;
+    }
 
     /// <summary>The part of the component a path leads to, when it is one that moves.</summary>
     private static Part? PartOf(SceneComponent component, string path, out TrackProblem problem)

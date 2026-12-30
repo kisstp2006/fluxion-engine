@@ -15,6 +15,8 @@ public enum Ease : byte
     BackIn, BackOut, BackInOut,
     ElasticIn, ElasticOut, ElasticInOut,
     BounceIn, BounceOut, BounceInOut,
+    /// <summary>Not at all: the value of the key before stays until the time of this one.</summary>
+    Hold,
 }
 
 /// <summary>The curves of <see cref="Ease"/>, each taking a part of the way held between nought and one, as the math
@@ -43,6 +45,7 @@ public static class Easing
         "back_in", "back_out", "back_in_out",
         "elastic_in", "elastic_out", "elastic_in_out",
         "bounce_in", "bounce_out", "bounce_in_out",
+        "hold",
     ];
 
     /// <summary>Its name in a file.</summary>
@@ -109,6 +112,7 @@ public static class Easing
             case Ease.BounceIn: return 1 - BounceOut(1 - x);
             case Ease.BounceOut: return BounceOut(x);
             case Ease.BounceInOut: return x < 0.5f ? (1 - BounceOut(1 - 2 * x)) / 2 : (1 + BounceOut(2 * x - 1)) / 2;
+            case Ease.Hold: return x < 1 ? 0 : 1;
             default: return x;
         }
     }

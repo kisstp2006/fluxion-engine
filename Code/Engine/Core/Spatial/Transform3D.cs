@@ -17,8 +17,6 @@ namespace Fluxion.Core.Spatial;
 public struct Transform3D
 {
     private const float LeastScale = 1e-12f;
-    /// <summary>How near a right angle the pitch is where the yaw and the roll stop being told apart.</summary>
-    private const float GimbalSine = 0.99999f;
     private const float LeastLookDistance = 1e-12f;
     /// <summary>How near to straight up, as a cosine, a way is before up no longer gives it a side.</summary>
     private const float NearlyUp = 0.9f;
@@ -93,25 +91,8 @@ public struct Transform3D
     /// types.</summary>
     public Vector3 RotationDegrees
     {
-        readonly get
-        {
-            var (x, y, z, w) = (Rotation.X, Rotation.Y, Rotation.Z, Rotation.W);
-            var sinePitch = Math.Clamp(-2 * (y * z - w * x), -1, 1);
-            var pitch = MathF.Asin(sinePitch);
-            float yaw, roll;
-            if (MathF.Abs(sinePitch) > GimbalSine)
-            {
-                yaw = MathF.Atan2(-2 * (x * z - w * y), 1 - 2 * (y * y + z * z));
-                roll = 0;
-            }
-            else
-            {
-                yaw = MathF.Atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y));
-                roll = MathF.Atan2(2 * (x * y + w * z), 1 - 2 * (x * x + z * z));
-            }
-            return new Vector3(float.RadiansToDegrees(pitch), float.RadiansToDegrees(yaw), float.RadiansToDegrees(roll));
-        }
-        set => Rotation = Quaternion.CreateFromYawPitchRoll(float.DegreesToRadians(value.Y), float.DegreesToRadians(value.X), float.DegreesToRadians(value.Z));
+        readonly get => RotationAngles.ToDegrees(Rotation);
+        set => Rotation = RotationAngles.ToRotation(value);
     }
 
     /// <summary>The matrix that takes its own space into its parent's, for row vectors as System.Numerics has them.</summary>

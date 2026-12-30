@@ -35,6 +35,12 @@ public readonly record struct HumanoidFit(HumanChannel Channel, Quaternion Rest,
     /// <summary>The hips' place from what they hang from, for <paramref name="place"/> in the person's space.</summary>
     public Vector3 Onto(Vector3 place) => HipsParent.ApplyInverse(Vector3.Transform(place * HeightOf(HipsRest), Facing));
 
+    /// <summary>What turns the bone further, after its own turn, for a person's bone that is turned further by <paramref name="turn"/> in the person's space.</summary>
+    public Quaternion OntoFurther(Quaternion turn) => Quaternion.Normalize(Onto(turn) * Quaternion.Conjugate(Rest) * ParentRest);
+
+    /// <summary>How far the hips go on from what they hang from, for a way of <paramref name="by"/> in the person's space.</summary>
+    public Vector3 OntoFurther(Vector3 by) => Onto(by) - Onto(Vector3.Zero);
+
     /// <summary>Where it is at rest in the person's space: nothing turned, or the hips at rest over their height.</summary>
     public Vector3 RestPlace => Vector3.Transform(HipsRest, Quaternion.Conjugate(Facing)) / HeightOf(HipsRest);
 

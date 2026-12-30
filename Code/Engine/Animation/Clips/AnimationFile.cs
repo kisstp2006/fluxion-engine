@@ -24,6 +24,8 @@ namespace Fluxion.Animation.Clips;
 /// over and said in the log; what holds its default is not written.
 /// A key may have free handles, <c>"in": [-0.1, -0.5]</c> and <c>"out": [0.1, 0.5]</c>: how many seconds from the key, then how much more than its value, a
 /// number for each of its parts (a colour's four), and for a rotation one, how much more of the way between the two keys. Between two keys with either, the later one's <c>"ease"</c> does not count.
+/// With <c>"ease": "hold"</c> the value of the key before stays until the key. A rotation's track with <c>"angles": true</c> has as values pitch, yaw and roll in degrees, <c>[0, 540, 0]</c>, each with a curve
+/// of its own.
 /// </summary>
 public static class AnimationFile
 {
@@ -89,8 +91,15 @@ public static class AnimationFile
                 Humanoid = Text(trackJson, "humanoid") ?? "",
                 Expression = Text(trackJson, "expression") ?? "",
                 Update = (TrackUpdate)Math.Max(Array.IndexOf(UpdateNames, Text(trackJson, "update") ?? ""), 0),
+                Angles = Field(trackJson, "angles").ValueKind == JsonValueKind.True,
             };
             var kind = KindOf(track, out var field);
+            if (track.Angles && kind is not (ValueKind.Rotation or ValueKind.None))
+            {
+                track.Angles = false;
+                Log.Warning($"{library.Source}: '{property}' in animation '{name}' is not a rotation. \"angles\" is ignored.");
+            }
+            if (track.Angles) (kind, field) = (ValueKind.Vector3, null);
             var isToldOf = false;
             foreach (var keyJson in Items(trackJson, "keys"))
             {
@@ -332,6 +341,7 @@ public static class AnimationFile
             if (track.Expression.Length > 0) json.WriteString("expression", track.Expression);
             json.WriteString("property", track.Property);
             if (track.Update != TrackUpdate.Continuous) json.WriteString("update", UpdateNames[(int)track.Update]);
+            if (track.Angles) json.WriteBoolean("angles", true);
             json.WriteStartArray("keys");
             foreach (var key in track.Keys)
             {

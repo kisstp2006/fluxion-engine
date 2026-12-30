@@ -363,10 +363,18 @@ public sealed class AnimationRig
         (uint)bound.Track < (uint)clip.Tracks.Count ? SampleTrack(clip.Tracks[bound.Track], bound, time, ref cursor) : default;
 
     /// <summary>What a track bound by itself says <paramref name="time"/> seconds in: see the other.</summary>
-    public static TrackValue SampleTrack(AnimationTrack track, in BoundTrack bound, float time, ref int cursor)
+    public static TrackValue SampleTrack(AnimationTrack track, in BoundTrack bound, float time, ref int cursor) => Fit(bound, track.Sample(time, ref cursor));
+
+    /// <summary>A bound track's value as a pose takes it: a person's in the space of the bone that it moves. None for nothing it can say.</summary>
+    public static TrackValue Fit(in BoundTrack bound, TrackValue value) => value.IsNone || (bound.Fitted && !TryFit(bound, ref value)) ? default : value;
+
+    /// <summary>The same for what is added to the slot's value: a person's turn is to be set before the turn that the bone has.</summary>
+    public static TrackValue FitAdded(in BoundTrack bound, in TrackValue value)
     {
-        var value = track.Sample(time, ref cursor);
-        return value.IsNone || (bound.Fitted && !TryFit(bound, ref value)) ? default : value;
+        if (!bound.Fitted) return value;
+        if (bound.Fit.Channel == HumanChannel.Rotation)
+            return value.Kind == ValueKind.Rotation ? TrackValue.Of(bound.Fit.OntoFurther(bound.Mirrored ? HumanBones.Mirrored(value.Rotation) : value.Rotation)) : default;
+        return value.Kind == ValueKind.Vector3 ? TrackValue.Of(bound.Fit.OntoFurther(bound.Mirrored ? HumanBones.Mirrored(value.Vector3) : value.Vector3)) : default;
     }
 
     /// <summary>A person's value in the bone's space: seen in a mirror first for a track played on the other side.

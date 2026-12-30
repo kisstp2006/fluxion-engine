@@ -18,7 +18,7 @@ public struct Transform2D
 {
     private const float LeastScale = 1e-12f;
 
-    public float X, Y;
+    [Unit("px")] public float X, Y;
     [Unit("°")] public float Rotation;
     public float ScaleX = 1, ScaleY = 1;
     /// <summary>Turned with its parent, or as its own rotation says whatever the parent's.</summary>

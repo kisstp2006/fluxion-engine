@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Curves;
+using Fluxion.Core.Spatial;
 
 namespace Fluxion.Animation.Clips;
 
@@ -42,6 +43,9 @@ public sealed class AnimationTrack(string target, string property)
     /// one of its own; empty for none.</summary>
     public string Expression { get; set; } = "";
     public TrackUpdate Update { get; set; }
+    /// <summary>Of a track of rotations, whether its keys are angles in degrees, pitch, yaw and roll as <see cref="Transform3D.RotationDegrees"/> has them, each with a curve of its own: so it nods
+    /// while it turns, and goes round more than once from one key to the next.</summary>
+    public bool Angles { get; set; }
     /// <summary>In the order of their times.</summary>
     public List<AnimationKey> Keys { get; } = [];
 
@@ -64,6 +68,14 @@ public sealed class AnimationTrack(string target, string property)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TrackValue Sample(float time, ref int cursor)
     {
+        var value = SampleKeys(time, ref cursor);
+        return Angles ? Turned(value) : value;
+    }
+
+    /// <summary>What the keys themselves say at a time: of a track of <see cref="Angles"/> three angles in degrees, and of any other what <see cref="Sample(float)"/> does.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TrackValue SampleKeys(float time, ref int cursor)
+    {
         var keys = CollectionsMarshal.AsSpan(Keys);
         if (keys.Length == 0) return default;
         if (time <= keys[0].Time) return keys[0].Value;
@@ -72,12 +84,16 @@ public sealed class AnimationTrack(string target, string property)
         if (after >= keys.Length) return keys[^1].Value;
         ref readonly var before = ref keys[after - 1];
         ref readonly var key = ref keys[after];
-        if (Update == TrackUpdate.Discrete) return before.Value;
+        if (Update == TrackUpdate.Discrete || key.Ease == Ease.Hold) return before.Value;
         var span = key.Time - before.Time;
         var amount = span > 0 ? (time - before.Time) / span : 1;
         if ((before.Handles | key.Handles) != 0) return SampleByHandles(before, key, span, amount);
         return TrackValue.Lerp(before.Value, key.Value, Easing.Apply(key.Ease, amount));
     }
+
+    /// <summary>The rotation that three angles are; what is no three numbers stays what it is.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static TrackValue Turned(in TrackValue degrees) => degrees.Kind == ValueKind.Vector3 ? TrackValue.Of(RotationAngles.ToRotation(degrees.Vector3)) : degrees;
 
     /// <summary>What it says part <paramref name="amount"/> of the <paramref name="span"/> of seconds between two keys, of which one has handles. A flag or a name has no way
     /// between two for them to bend.</summary>
@@ -247,10 +263,13 @@ public sealed class AnimationTrack(string target, string property)
         }
     }
 
+    /// <summary>Another track that moves the same, with no keys yet.</summary>
+    public AnimationTrack CopyWithoutKeys() => new(Target, Property) { Bone = Bone, Morph = Morph, Humanoid = Humanoid, Expression = Expression, Update = Update, Angles = Angles };
+
     /// <summary>A copy, its keys its own.</summary>
     public AnimationTrack Copy()
     {
-        var copy = new AnimationTrack(Target, Property) { Bone = Bone, Morph = Morph, Humanoid = Humanoid, Expression = Expression, Update = Update };
+        var copy = CopyWithoutKeys();
         copy.Keys.AddRange(Keys);
         if (_handles is { } handles) copy._handles = [.. handles];
         return copy;
