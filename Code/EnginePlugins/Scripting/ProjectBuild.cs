@@ -50,6 +50,14 @@ public static partial class ProjectBuild
     /// computer takes many times longer than to find that the engine's few projects are built already.</summary>
     private const string OneAfterTheOther = "-m:1";
 
+    /// <summary>What a compiler and MSBuild say of a file that they cannot write, as another program has it open for a moment: an IDE that builds the same libraries, or a
+    /// virus scanner. They do not try again themselves, as MSBuild does with a file that it copies.</summary>
+    private static readonly string[] CannotWrite = ["CS0016", "CS2012", "MSB3491"];
+
+    /// <summary>How often a build is begun again that failed for such files alone, and how long after.</summary>
+    private const int TimesAgain = 3;
+    private static readonly TimeSpan BeforeAgain = TimeSpan.FromSeconds(2);
+
     /// <summary>The mutexes that are held while MSBuild builds a project, by whichever program of this person started it, in the order they are taken.</summary>
     public static IReadOnlyList<string> TurnsOf(string project) => SharedBuild.TurnsOf(project);
 
@@ -103,8 +111,23 @@ public static partial class ProjectBuild
         foreach (var option in options) start.ArgumentList.Add(option);
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_NOLOGO"] = "1";
-        return SharedBuild.Run(project, intermediate, () => Run(start, endsWithUs, cancel), cancel);
+        return SharedBuild.Run(project, intermediate, () => RunPastHeldFiles(project, start, endsWithUs, cancel), cancel);
     }
+
+    private static (string Output, bool Succeeded) RunPastHeldFiles(string project, ProcessStartInfo start, bool endsWithUs, CancellationToken cancel)
+    {
+        var built = Run(start, endsWithUs, cancel);
+        for (var again = 0; again < TimesAgain && !built.Succeeded && FailedForHeldFiles(project, built.Output); again++)
+        {
+            if (cancel.WaitHandle.WaitOne(BeforeAgain)) break;
+            built = Run(start, endsWithUs, cancel);
+        }
+        return built;
+    }
+
+    private static bool FailedForHeldFiles(string project, string output) =>
+        Read(project, output, succeeded: false).Diagnostics.Where(said => said.Severity == Severity.Error)
+            .All(error => CannotWrite.Any(code => error.Message.StartsWith(code + ":", StringComparison.Ordinal)));
 
     private static (string Output, bool Succeeded) Run(ProcessStartInfo start, bool endsWithUs, CancellationToken cancel)
     {

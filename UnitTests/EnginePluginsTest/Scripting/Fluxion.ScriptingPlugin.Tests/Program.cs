@@ -53,6 +53,13 @@ if (args is ["taken"])
     Console.WriteLine($"{checks} checks of newer code in a running game passed");
     return;
 }
+if (args is ["builds"])
+{
+    BuildsRead();
+    BuildsWaitForHeldFiles();
+    Console.WriteLine($"{checks} checks of what a build says passed");
+    return;
+}
 if (args is ["assets"])
 {
     AssetRun.Run(Check);
@@ -80,6 +87,7 @@ if (args is ["bench"])
 }
 Reloads();
 BuildsRead();
+BuildsWaitForHeldFiles();
 UsedCodeReloadsWithItsUser();
 ClosedElsewhere();
 ApiDescribed();
@@ -189,6 +197,40 @@ void BuildsRead()
     Check(ProjectBuild.Read(@"C:\Meadow\Plugins\Plugins.csproj", Both, succeeded: true).AssemblyPath == @"C:\Meadow\Plugins\bin\Debug\net10.0\Meadow.Plugins.dll",
           "and the one it used, for its own project");
     Check(!ProjectBuild.Read(@"C:\Meadow\Other\Other.csproj", Both, succeeded: true).Succeeded, "none for a project the build says nothing of");
+}
+
+// A compiler that finds the file it writes held by another program, as an IDE that builds the same libraries does for a moment: the build is begun again. One that fails
+// for the code itself is not.
+void BuildsWaitForHeldFiles()
+{
+    var folder = Directory.CreateTempSubdirectory("Fluxion held ").FullName;
+    try
+    {
+        var held = Built("Held", "CS2012", "Cannot open 'C:\\Libraries\\obj\\Release\\Fluxion.Xr.pdb' for writing -- The requested operation cannot be performed on a file with a user-mapped section open.");
+        Check(held is { Result.Succeeded: true, Result.Diagnostics.Count: 0, Times: 2 }, $"a build that could not write a file is begun again, and says nothing of it: {held.Times} times, {string.Join("; ", held.Result.Diagnostics)}");
+        var wrong = Built("Wrong", "CS0103", "The name 'Helth' does not exist in the current context");
+        Check(wrong is { Result.Succeeded: false, Result.Diagnostics: [{ Code: 103 }], Times: 1 }, $"one of code that is wrong fails at once: {wrong.Times} times, {string.Join("; ", wrong.Result.Diagnostics)}");
+    }
+    finally { Directory.Delete(folder, recursive: true); }
+
+    // A project that fails the first time it is built, and never after.
+    (ProjectBuildResult Result, int Times) Built(string name, string code, string said)
+    {
+        var project = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, name)).FullName, name + ".csproj");
+        File.WriteAllText(project, $"""
+            <Project DefaultTargets="Build">
+              <Target Name="Restore"/>
+              <Target Name="Build">
+                <PropertyGroup><WasBegun Condition="Exists('begun.txt')">true</WasBegun></PropertyGroup>
+                <WriteLinesToFile File="begun.txt" Lines="begun"/>
+                <Error Condition="'$(WasBegun)' != 'true'" Code="{code}" Text="{said}"/>
+                <Message Importance="high" Text="{name} -&gt; {folder}\{name}.dll"/>
+              </Target>
+            </Project>
+            """);
+        var result = ProjectBuild.Run(project);
+        return (result, File.ReadAllLines(Path.Combine(folder, name, "begun.txt")).Length);
+    }
 }
 
 // A project another uses, reloaded: the one using it is built again against it, and both are swapped in one reload.
