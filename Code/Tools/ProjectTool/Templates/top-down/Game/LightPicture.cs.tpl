@@ -1,3 +1,5 @@
+using Fluxion.Renderer2D;
+
 namespace {{Namespace}};
 
 /// <summary>How bright it is everywhere in the garden, as a small picture with a few dots for each tile. Light ends at walls: before it is laid on the picture it is
@@ -12,23 +14,31 @@ public sealed class LightPicture
     /// <summary>How soft the edge of a shadow is, and how far light gets onto a wall, in tiles.</summary>
     private const float Softness = 0.25f, OntoWalls = 0.9f, RayStep = 0.125f;
 
-    private readonly Arena _arena;
+    private readonly TileRectangle _cells;
+    private readonly bool[] _walls;
     private readonly Vector2 _corner;
     private readonly float _dotSize;
+    /// <summary>The ways it is looked round, and how far one can see each way from the light that is laid on now.</summary>
+    private readonly Vector2[] _ways = new Vector2[Rays];
     private readonly float[] _reaches = new float[Rays + 1];
     private readonly byte[] _bytes;
 
     public LightPicture(Arena arena, int dotsATile)
     {
-        (_arena, _dotSize) = (arena, 1f / dotsATile);
-        (Width, Height) = (arena.Cells.Width * dotsATile, arena.Cells.Height * dotsATile);
-        _corner = new(arena.Cells.X, arena.Cells.Y);
-        (Dots, _bytes) = (new Vector3[Width * Height], new byte[Width * Height * 4]);
+        (_cells, _dotSize) = (arena.Cells, 1f / dotsATile);
+        // No wall comes or goes while the game runs, and they are asked for thousands of times a frame.
+        _walls = new bool[_cells.Width * _cells.Height];
+        for (var cell = 0; cell < _walls.Length; cell++) _walls[cell] = arena.IsWall(_cells.X + cell % _cells.Width, _cells.Y + cell / _cells.Width);
+        for (var ray = 0; ray < Rays; ray++) (_ways[ray].Y, _ways[ray].X) = MathF.SinCos(ray * MathF.Tau / Rays);
+        (Width, Height) = (_cells.Width * dotsATile, _cells.Height * dotsATile);
+        _corner = new(_cells.X, _cells.Y);
+        (Dots, _bytes) = (new Vector4[Width * Height], new byte[Width * Height * 4]);
     }
 
     public int Width { get; }
     public int Height { get; }
-    public Vector3[] Dots { get; }
+    /// <summary>The red, green and blue of each dot. The fourth number means nothing: with it the processor reckons with a dot in one go.</summary>
+    public Vector4[] Dots { get; }
 
     /// <summary>The middle of a dot, in tiles.</summary>
     public Vector2 PlaceOf(int column, int row) => _corner + new Vector2(column + 0.5f, row + 0.5f) * _dotSize;
@@ -40,13 +50,14 @@ public sealed class LightPicture
     {
         var endsAtWalls = reach > Short;
         if (endsAtWalls) LookRound(from, reach);
+        var color = new Vector4(light, 0);
         var (first, last) = ((from - _corner - new Vector2(reach)) / _dotSize, (from - _corner + new Vector2(reach)) / _dotSize);
         for (var row = Math.Max((int)first.Y, 0); row <= Math.Min((int)last.Y, Height - 1); row++)
             for (var column = Math.Max((int)first.X, 0); column <= Math.Min((int)last.X, Width - 1); column++)
             {
                 var to = PlaceOf(column, row) - from;
+                if (to.LengthSquared() >= reach * reach) continue;
                 var far = to.Length();
-                if (far >= reach) continue;
                 var share = 1 - far * far / (reach * reach);
                 share *= share;
                 if (endsAtWalls || forwards > 0)
@@ -55,7 +66,7 @@ public sealed class LightPicture
                     if (endsAtWalls) share *= Math.Clamp((ReachAt(angle) - far) / Softness + 0.5f, 0, 1);
                     if (forwards > 0) share *= 1 - forwards + forwards * MathF.Pow(MathF.Max(MathF.Cos(angle - turned), 0), 5);
                 }
-                Dots[row * Width + column] += light * share;
+                Dots[row * Width + column] += color * share;
             }
     }
 
@@ -64,7 +75,7 @@ public sealed class LightPicture
     {
         for (var dot = 0; dot < Dots.Length; dot++)
         {
-            var share = Vector3.Clamp(Dots[dot] / Brightest, Vector3.Zero, Vector3.One) * byte.MaxValue;
+            var share = Vector4.Clamp(Dots[dot] / Brightest, Vector4.Zero, Vector4.One) * byte.MaxValue;
             (_bytes[dot * 4], _bytes[dot * 4 + 1], _bytes[dot * 4 + 2], _bytes[dot * 4 + 3]) = ((byte)share.X, (byte)share.Y, (byte)share.Z, byte.MaxValue);
         }
         return _bytes;
@@ -75,9 +86,8 @@ public sealed class LightPicture
     {
         for (var ray = 0; ray < Rays; ray++)
         {
-            var (sine, cosine) = MathF.SinCos(ray * MathF.Tau / Rays);
             var far = 0f;
-            while (far < reach && !IsWallAt(from + new Vector2(cosine, sine) * far)) far += RayStep;
+            while (far < reach && !IsWallAt(from + _ways[ray] * far)) far += RayStep;
             _reaches[ray] = far + OntoWalls;
         }
         _reaches[Rays] = _reaches[0];
@@ -90,5 +100,10 @@ public sealed class LightPicture
         return float.Lerp(_reaches[before], _reaches[before + 1], ray - before);
     }
 
-    public bool IsWallAt(Vector2 place) => _arena.IsWall((int)MathF.Floor(place.X), (int)MathF.Floor(place.Y));
+    /// <summary>Whether a wall is there, or nothing at all.</summary>
+    public bool IsWallAt(Vector2 place)
+    {
+        var (column, row) = ((int)MathF.Floor(place.X) - _cells.X, (int)MathF.Floor(place.Y) - _cells.Y);
+        return column < 0 || row < 0 || column >= _cells.Width || row >= _cells.Height || _walls[row * _cells.Width + column];
+    }
 }

@@ -34,7 +34,7 @@ public sealed class Dusk : Script
     private LightPicture _picture = null!;
     /// <summary>What stays the same for each dot: how much of the sky and of the sun it sees, and the light of the lamps.</summary>
     private float[] _sky = [], _sun = [];
-    private Vector3[] _lamps = [];
+    private Vector4[] _lamps = [];
     private TextureId _texture;
 
     /// <summary>How far it is with the evening: from 0 at the beginning of the round to 1 at night.</summary>
@@ -67,7 +67,7 @@ public sealed class Dusk : Script
                 material.ShaderPictures[PictureInShader] = _texture;
                 material.ShaderValues[SizeInShader] = new(_arena.Cells.Width * _arena.TileSize, _arena.Cells.Height * _arena.TileSize, 0, 0);
             }
-        var (sky, sun) = (Vector3.Lerp(LightOf(Sky), LightOf(NightSky), Night), LightOf(Sun) * (1 - Night));
+        var (sky, sun) = (new Vector4(Vector3.Lerp(LightOf(Sky), LightOf(NightSky), Night), 0), new Vector4(LightOf(Sun) * (1 - Night), 0));
         for (var dot = 0; dot < _lamps.Length; dot++) _picture.Dots[dot] = _lamps[dot] + sky * _sky[dot] + sun * _sun[dot];
         foreach (var glow in World.AllScripts<Glow>())
             if (!glow.StandsStill && glow.Entity.IsActive) Add(glow);
