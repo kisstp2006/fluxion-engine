@@ -15,6 +15,7 @@ using Fluxion.Timelines.Tests;
     ("story", StoryTests.Run),
     ("handle", HandleTests.Run),
     ("live", LiveTests.Run),
+    ("movement", MovementTests.Run),
     ("shared", SharedTests.Run),
     ("together", TogetherTests.Run),
     ("camera", CameraTests.Run),
