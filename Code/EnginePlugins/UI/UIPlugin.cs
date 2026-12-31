@@ -228,7 +228,7 @@ public sealed partial class UserInterface : GameService
                 Log.Warning($"The user interface uses only the first {MostFallbackFonts} of the project's {_text.FallbackFonts.Length} fallback fonts.");
             foreach (var fallback in _text.FallbackFonts.AsSpan(0, Math.Min(_text.FallbackFonts.Length, MostFallbackFonts)))
                 if (PathOf(fallback) is { } path) _assets.AddFallback(path);
-            if (OperatingSystem.IsWindows() && Fonts2D.SystemFontNamed(WindowsEmojiFont) is var emoji && File.Exists(emoji)) _assets.AddFallback(emoji);
+            if (OperatingSystem.IsWindows() && MapSystemFont(Fonts2D.SystemFontNamed(WindowsEmojiFont)) is { } emoji) _assets.AddFallback(emoji);
             _assets.AddFallback(new FontFace(Icons.Font));
             Ui.SetMeasurer(&Measure, &LineHeight, (void*)_assets.Context);
             if (_application.Graphics is { } graphics)
@@ -256,12 +256,27 @@ public sealed partial class UserInterface : GameService
         {
             var path = _settings.Font.Length > 0 ? _settings.Font : _text.Font.IsNone ? null : PathOf(_text.Font);
             if (path is not null) return (new FontFace(_application.Files.ReadBytes(path)), path);
-            return (File.Exists(Fonts2D.SystemFontPath) ? new FontFace(File.ReadAllBytes(Fonts2D.SystemFontPath)) : null, null);
+            return (MapSystemFont(Fonts2D.SystemFontPath), null);
         }
         catch (Exception failed) when (failed is IOException or Fluxion.RendererCore.Fonts.FontException)
         {
             Log.Warning($"No font could be loaded for the user interface ({failed.Message}). The user interface is not drawn.");
             return default;
+        }
+    }
+
+    /// <summary>A font of the system, kept in its file: the one of emoji alone is 13 MB, of which a game needs a few glyphs. Null where there is none.</summary>
+    private static FontFace? MapSystemFont(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return FontFace.Map(path);
+        }
+        catch (Exception failed) when (failed is IOException or UnauthorizedAccessException or Fluxion.RendererCore.Fonts.FontException)
+        {
+            Log.Warning($"The system font '{path}' could not be loaded ({failed.Message}).");
+            return null;
         }
     }
 

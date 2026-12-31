@@ -203,9 +203,11 @@ public sealed partial class Fonts2D : IDisposable
     private int _gatherings;
 
     /// <summary>A font file's bytes: TrueType or OpenType.</summary>
-    public FontId FromBytes(byte[] bytes)
+    public FontId FromBytes(byte[] bytes) => Add(new FontFile(bytes));
+
+    private FontId Add(FontFile font)
     {
-        var made = Add(new FontFace(this, new FontFile(bytes), _device), AssetId.None);
+        var made = Add(new FontFace(this, font, _device), AssetId.None);
         if (_default == 0) _default = made.Index;
         return made;
     }
@@ -255,7 +257,7 @@ public sealed partial class Fonts2D : IDisposable
     public FontId LoadSystemFont()
     {
         if (SystemFontIndex() is { } held) return new(held);
-        var made = FromBytes(File.ReadAllBytes(SystemFontPath));
+        var made = Add(FontFile.Map(SystemFontPath));
         _systemFont = made.Index;
         return made;
     }
