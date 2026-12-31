@@ -219,7 +219,7 @@ public sealed class PlaySession : IPlayedGame
             game = _game = Process.Start(start) ?? throw new InvalidOperationException($"{program} did not start");
             ProcessId = game.Id;
             // However this program ends, no game is left behind that nobody can stop.
-            EndsWithUs.Take(game);
+            EndsWithUs.Always.Take(game);
         }
         try
         {

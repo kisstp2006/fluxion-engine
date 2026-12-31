@@ -68,8 +68,17 @@ try
     }
     if (args is [ProgramAlone])
     {
-        using (var alone = CodeWorker.Start(NewGame("Játék, most", WithGraphs), new CodeWorkerOptions()))
+        var told = new List<BuildProgress>();
+        var folder = NewGame("Játék, most", WithGraphs);
+        File.WriteAllText(Path.Combine(folder, "Game", "Warns.cs"), "#warning seen at once\n");
+        using (var alone = CodeWorker.Start(folder, new CodeWorkerOptions { Progressed = progress => { lock (told) told.Add(progress); } }))
         {
+            Settle(alone);
+            Check(alone.Problems is [{ IsError: false, Line: 1 } warning] && warning.Message.Contains("seen at once"), "the first build's warnings are told: " + string.Join("\n", alone.Problems));
+            Followed(told);
+            File.AppendAllText(Path.Combine(work.FullName, "Játék, most", "Game", "Game.cs"), "\n// Saved once more.");
+            Settle(alone);
+            FollowedInMemory(told);
             Played(alone, "Játék, most");
             GoneOnIn(alone, "Játék, most");
         }
@@ -138,6 +147,37 @@ try
         Check(Part(worker, "Meadow.Leaves").Fault == "ended the program", "one that ends the program: " + Part(worker, "Meadow.Leaves").Fault);
         Check(Part(worker, "Meadow.Refuses").Fault == "its constructor threw InvalidOperationException: no luck", "one that throws: " + Part(worker, "Meadow.Refuses").Fault);
         Said("described, four bad constructors named");
+    }
+
+    // MSBuild's first build: what each project was, how many there are, and how far it is.
+    void Followed(List<BuildProgress> told)
+    {
+        BuildProgress[] all;
+        lock (told)
+        {
+            all = [.. told.TakeWhile(progress => progress.Step != BuildStep.Done)];
+            Check(told.Skip(all.Length).All(progress => progress.Step == BuildStep.Done), "what MSBuild compiled is not compiled once more before it is told");
+            told.Clear();
+        }
+        Check(all[0].Step == BuildStep.Reading, "a build begins with reading the projects");
+        var compiled = all.Where(progress => progress.Step == BuildStep.Compiling).ToArray();
+        Check(compiled.Any(progress => progress is { Name: "Game", Files: > 0, Took: > 0 }), $"the game's own project is said, with its files and its time, among these: {string.Join('\n', all)}");
+        Check(compiled.All(progress => progress.Count > 10 && progress.Done <= progress.Count) && compiled[^1].Done == compiled[^1].Count, $"all projects are counted, the engine's too: {compiled[^1]}");
+        var parts = all.Where(progress => progress.Part >= 0).Select(progress => progress.Part).ToArray();
+        Check(parts.Zip(parts.Skip(1)).All(pair => pair.Second >= pair.First) && parts[^1] is > 0.5f and <= 1, "and how far it is never goes back");
+        Said("followed");
+    }
+
+    // A save is compiled by the worker itself.
+    void FollowedInMemory(List<BuildProgress> told)
+    {
+        lock (told)
+        {
+            Check(told.Any(progress => progress is { Step: BuildStep.Compiling, Name: "Game", Took: > 0, Part: 1 }) && told[^1].Step == BuildStep.Done, "a save's compile is followed as well");
+            Check(told.TrueForAll(progress => progress.Count <= 2), "with the game's own projects alone");
+            told.Clear();
+        }
+        Said("followed in memory");
     }
 
     void Mended(CodeWorker worker)

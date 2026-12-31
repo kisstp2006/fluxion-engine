@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using Fluxion.Scripting;
 
@@ -79,44 +80,51 @@ public static partial class ProjectBuild
     /// <summary>Has MSBuild build a game's program and write what the compilers of its project and of the project it references
     /// are given, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
     /// or writes. The engine's projects are built as in any build, in the configuration the game is
-    /// played in: an engine that is built already is not built once more. It ends with this program, and its compiler serves
-    /// no other build, which would lose it then. It has the priority of any program: with a lower
+    /// played in: an engine that is built already is not built once more. It ends with this program, and has a compiler of its own, which compiles
+    /// all its projects and ends with it: another build would lose the one they shared. It has the priority of any program: with a lower
     /// one a busy computer never comes to it. Gives what it said.</summary>
     /// <param name="inputsAlone">Writes only what the compilers are given and runs none, for code that does not compile.</param>
-    internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) BuildInto(string codeFolder, string project, bool inputsAlone)
+    /// <param name="tell">Is told how far it is, on this thread.</param>
+    internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) BuildInto(string codeFolder, string project, bool inputsAlone, Action<BuildProgress>? tell = null)
     {
         var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
-        var (output, succeeded) = Build(project, restore: true, default, Path.Combine(codeFolder, Path.GetFileNameWithoutExtension(project), "obj"), inputsAlone ? "-t:Compile" : "-t:Build", inputsAlone ? "-p:FluxionInputsAlone=true" : "-p:CopyRetryCount=2", "-p:Configuration=Release", "-nodeReuse:false", "-p:UseSharedCompilation=false", "-p:FluxionCodeFolder=" + folder);
+        var (output, succeeded) = Build(project, restore: true, default, Path.Combine(codeFolder, Path.GetFileNameWithoutExtension(project), "obj"), tell, inputsAlone ? "-t:Compile" : "-t:Build",
+            inputsAlone ? "-p:FluxionInputsAlone=true" : "-p:CopyRetryCount=2", "-p:Configuration=Release", "-nodeReuse:false", $"-p:SharedCompilationId=fluxion-{Guid.NewGuid():N}", "-p:FluxionCodeFolder=" + folder);
         return (Read(project, output, succeeded).Diagnostics, succeeded);
     }
 
     /// <summary>What <c>dotnet build</c> says of a project, and whether it built.</summary>
     /// <param name="intermediate">The folder of its own for intermediate files, where it is built beside others and ends with this program.</param>
-    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, string? intermediate = null, params ReadOnlySpan<string> options)
+    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, string? intermediate = null, Action<BuildProgress>? tell = null, params ReadOnlySpan<string> options)
     {
         var endsWithUs = intermediate is not null;
         project = Path.GetFullPath(project);
+        var follower = tell is null ? null : new BuildFollower(SharedBuild.ProjectsOf(project, intermediate), tell);
         var start = new ProcessStartInfo("dotnet")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(project)!,
+            // With a language it is told, dotnet writes so whatever the console's letters are.
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
         foreach (var argument in (string[])["build", project, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-p:GenerateFullPaths=true", SharedBuild.SeveralPrograms])
             start.ArgumentList.Add(argument);
         if (!restore) start.ArgumentList.Add("--no-restore");
         foreach (var option in options) start.ArgumentList.Add(option);
+        if (follower is not null)
+            foreach (var option in BuildFollower.OptionsOf(SharedBuild.EngineOf(project))) start.ArgumentList.Add(option);
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_NOLOGO"] = "1";
-        return SharedBuild.Run(project, intermediate, () => RunPastHeldFiles(project, start, endsWithUs, cancel), cancel);
+        return SharedBuild.Run(project, intermediate, () => RunPastHeldFiles(project, start, endsWithUs, follower, cancel), cancel);
     }
 
-    private static (string Output, bool Succeeded) RunPastHeldFiles(string project, ProcessStartInfo start, bool endsWithUs, CancellationToken cancel)
+    private static (string Output, bool Succeeded) RunPastHeldFiles(string project, ProcessStartInfo start, bool endsWithUs, BuildFollower? follower, CancellationToken cancel)
     {
-        var built = Run(start, endsWithUs, cancel);
+        var built = Run(start, endsWithUs, follower, cancel);
         for (var again = 0; again < TimesAgain && !built.Succeeded && FailedForHeldFiles(project, built.Output); again++)
         {
             if (cancel.WaitHandle.WaitOne(BeforeAgain)) break;
-            built = Run(start, endsWithUs, cancel);
+            built = Run(start, endsWithUs, follower, cancel);
         }
         return built;
     }
@@ -125,15 +133,21 @@ public static partial class ProjectBuild
         Read(project, output, succeeded: false).Diagnostics.Where(said => said.Severity == Severity.Error)
             .All(error => CannotWrite.Any(code => error.Message.StartsWith(code + ":", StringComparison.Ordinal)));
 
-    private static (string Output, bool Succeeded) Run(ProcessStartInfo start, bool endsWithUs, CancellationToken cancel)
+    private static (string Output, bool Succeeded) Run(ProcessStartInfo start, bool endsWithUs, BuildFollower? follower, CancellationToken cancel)
     {
+        follower?.Begin();
+        // Its compiler goes on waiting for work after it, with all that it read in memory.
+        using var together = endsWithUs ? new EndsWithUs() : null;
         using var build = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
-        if (endsWithUs) EndsWithUs.Take(build);
+        together?.Take(build);
         build.StandardInput.Close();
         var errors = build.StandardError.ReadToEndAsync(cancel);
-        var output = build.StandardOutput.ReadToEnd();
+        var output = new StringBuilder();
+        while (build.StandardOutput.ReadLine() is { } line)
+            if (follower?.Read(line) != true) output.Append(line).Append('\n');
         build.WaitForExit();
-        return (output + "\n" + errors.GetAwaiter().GetResult(), build.ExitCode == 0);
+        follower?.End();
+        return (output.Append(errors.GetAwaiter().GetResult()).ToString(), build.ExitCode == 0);
     }
 
     /// <summary>What MSBuild's output says of <paramref name="project"/>'s build: each diagnostic once, and the

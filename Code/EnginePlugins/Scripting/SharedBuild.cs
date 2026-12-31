@@ -21,13 +21,7 @@ internal static class SharedBuild
     /// files written by half. There is one for the engine that the project is built with, and one for each folder with libraries of it.</summary>
     public static IReadOnlyList<string> TurnsOf(string project)
     {
-        var game = Path.GetDirectoryName(Path.GetFullPath(project))!;
-        for (var above = new DirectoryInfo(game); above is not null; above = above.Parent)
-            if (File.Exists(Path.Combine(above.FullName, EngineFolders.BuildProps)))
-            {
-                game = above.FullName;
-                break;
-            }
+        var game = GameOf(project);
         string[] folders;
         try
         {
@@ -38,6 +32,22 @@ internal static class SharedBuild
         // It has no engine, and its build will say so.
         catch (Exception unknown) when (unknown is IOException or UnauthorizedAccessException or InvalidDataException) { folders = [Real(game)]; }
         return [.. folders.Distinct(StringComparer.OrdinalIgnoreCase).Select(NameOf).Order(StringComparer.Ordinal)];
+    }
+
+    /// <summary>The folder of the engine that a project is built with; null where the game's folder says none.</summary>
+    public static string? EngineOf(string project)
+    {
+        try { return EngineFolders.EngineOf(GameOf(project)); }
+        catch (Exception unknown) when (unknown is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+    }
+
+    /// <summary>The nearest folder above a project that says what it is built with, or else the project's own.</summary>
+    private static string GameOf(string project)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(project))!;
+        for (var above = new DirectoryInfo(folder); above is not null; above = above.Parent)
+            if (File.Exists(Path.Combine(above.FullName, EngineFolders.BuildProps))) return above.FullName;
+        return folder;
     }
 
     private static string NameOf(string folder) => TurnName + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())));
@@ -51,7 +61,7 @@ internal static class SharedBuild
     }
 
     /// <summary>The file in a project's folder for intermediate files by which a restore says all projects that are built with it.</summary>
-    private static string ProjectsOf(string project, string? intermediate) =>
+    internal static string ProjectsOf(string project, string? intermediate) =>
         Path.Combine(intermediate ?? Path.Combine(Path.GetDirectoryName(project)!, "obj"), Path.GetFileName(project) + ".nuget.dgspec.json");
 
     /// <summary>Runs a build once it is its turn, on this thread.</summary>

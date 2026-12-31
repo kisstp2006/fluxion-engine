@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text.RegularExpressions;
+using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
 
@@ -17,6 +18,8 @@ internal sealed partial class GameCode
 
     /// <summary>When MSBuild began with the program that is there, until that is known to be whole.</summary>
     private DateTime? _programBegun;
+    /// <summary>What MSBuild said of it then, the warnings of all that it compiled, until the compile it was asked for is over.</summary>
+    private IReadOnlyList<Diagnostic>? _programSaid;
     private bool _isProgramWanted;
 
     /// <summary>The program of the files as last looked at and compiled, to be started as it is; null where only a build of the
@@ -42,9 +45,10 @@ internal sealed partial class GameCode
         {
             if (!didEnd) TakeOutProgram();
             var begun = DateTime.UtcNow;
-            if (ProjectBuild.BuildInto(codeFolder, _projects[^1].Path, inputsAlone: false).Succeeded)
+            var (said, succeeded) = ProjectBuild.BuildInto(codeFolder, _projects[^1].Path, inputsAlone: false, tell);
+            if (succeeded)
             {
-                _programBegun = begun;
+                (_programBegun, _programSaid) = (begun, said);
                 return null;
             }
         }

@@ -85,7 +85,7 @@ public static partial class CodeWorkerProgram
             _root = Path.GetFullPath(folder);
             _output = output;
             _file = CodeWorker.DescriptionFile(_root);
-            _code = new GameCode(_root, Path.GetDirectoryName(_file)!);
+            _code = new GameCode(_root, Path.GetDirectoryName(_file)!, progress => Say(new(WorkerSays.Progress) { Progress = progress }));
             AssemblyLoadContext.Default.Resolving += ResolveAssembly;
             AssemblyLoadContext.Default.ResolvingUnmanagedDll += ResolveNative;
         }
@@ -401,7 +401,7 @@ public static partial class CodeWorkerProgram
 
 /// <summary>What the worker's program says it does.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<WorkerSays>))]
-internal enum WorkerSays { Compiling, Loading, Making, Ready, Failed, Settled, Program, Assemblies }
+internal enum WorkerSays { Compiling, Loading, Making, Ready, Failed, Settled, Program, Assemblies, Progress }
 
 /// <summary>A line of the worker's program.</summary>
 /// <param name="Says">What it does from now on.</param>
@@ -416,6 +416,9 @@ internal sealed record WorkerLine(WorkerSays Says)
 
     /// <summary>What a game that runs goes on in; null where there is nothing for it.</summary>
     public GameAssemblies? Assemblies { get; init; }
+
+    /// <summary>How far the compiling is.</summary>
+    public BuildProgress? Progress { get; init; }
 
     /// <summary>The number it was asked with.</summary>
     public int Settle { get; init; }

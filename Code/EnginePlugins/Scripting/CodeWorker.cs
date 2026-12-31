@@ -28,6 +28,10 @@ public sealed record CodeWorkerOptions
 
     /// <summary>How long a script's constructor may take before it is given up.</summary>
     public TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Is told how far a compile is, each time it comes to another project or is done with one, on a thread of the worker's own.
+    /// A compile that began ends with <see cref="BuildStep.Done"/>, unless the worker is disposed before.</summary>
+    public Action<BuildProgress>? Progressed { get; init; }
 }
 
 /// <summary>
@@ -85,6 +89,7 @@ public sealed class CodeWorker : IDisposable
 
     /// <summary>Raised when any of these is another, on a thread of the worker's own.</summary>
     public event Action? Changed;
+
 
     /// <summary>Follows the game in the folder <paramref name="project"/>, made by <c>fluxion new</c>.</summary>
     public static CodeWorker Start(string project, CodeWorkerOptions options)
@@ -235,6 +240,9 @@ public sealed class CodeWorker : IDisposable
                     _settled = said.Settle;
                     if (!_isTrying) Answer(_settled);
                 }
+                break;
+            case WorkerSays.Progress:
+                _options.Progressed?.Invoke(said.Progress!);
                 break;
             case WorkerSays.Program:
                 Give(_players, said.Settle, said.Name);

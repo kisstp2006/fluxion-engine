@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -22,7 +23,8 @@ internal sealed record CompiledFiles(string Id, IReadOnlyList<CodeProblem> Probl
 /// build of theirs, everything written inside <paramref name="codeFolder"/>. MSBuild says what the compilers are given,
 /// asked again only when a project file changes; the compiling is done in this process. What it writes is the game's
 /// whole program, which can be played (<see cref="Program"/>).</summary>
-internal sealed partial class GameCode(string root, string codeFolder) : IDisposable
+/// <param name="tell">Is told how far a compile is, on the thread that it was asked on; null where nobody wants to know.</param>
+internal sealed partial class GameCode(string root, string codeFolder, Action<BuildProgress>? tell = null) : IDisposable
 {
     /// <summary>What another build holds a file open for is tried again: this often, this long after.</summary>
     private const int MostTries = 5;
@@ -113,17 +115,65 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
         // What stays of an older compile is not to be taken for this one's.
         File.Delete(CompiledFile);
         ClearAside();
-        var built = new List<ProjectBuildResult>();
-        foreach (var project in _projects)
-        {
-            var code = Compile(project, built);
-            built.Add(code);
-            if (!code.Succeeded) return CompiledGame.Of(built);
-        }
-        var game = CompiledGame.Of(built);
+        var game = BuiltJustNow() ?? CompileHere();
+        if (!game.Succeeded) return game;
         File.WriteAllText(CompiledFile, JsonSerializer.Serialize(new CompiledFiles(CompiledId, game.Problems), WorkerJson.Default.CompiledFiles));
         KeepProgram();
         return game;
+    }
+
+    private CompiledGame CompileHere()
+    {
+        var built = new List<ProjectBuildResult>();
+        foreach (var project in _projects)
+        {
+            built.Add(CompileAndTell(project, built));
+            if (!built[^1].Succeeded) break;
+        }
+        tell?.Invoke(new(BuildStep.Done));
+        return CompiledGame.Of(built);
+    }
+
+    /// <summary>The code as MSBuild compiled it a moment ago, so that nobody waits for the same once more; null where it left a project as it was, and so did
+    /// not say its warnings, or where a file was written meanwhile. The next compile is still a cold one (<see cref="IsCold"/>).</summary>
+    private CompiledGame? BuiltJustNow()
+    {
+        var said = _programSaid;
+        _programSaid = null;
+        if (said is null || !HaveOutput() || _projects.Any(project => File.GetLastWriteTimeUtc(project.Compiler!.OutputPath) < _programBegun) || !IsAsSeen()) return null;
+        tell?.Invoke(new(BuildStep.Done));
+        // The engine may have been built with it, whose warnings are not the game's.
+        var folders = _projects.Select(project => project.Folder + Path.DirectorySeparatorChar).ToList();
+        return Written([.. said.Where(each => folders.Exists(folder => each.File.StartsWith(folder, StringComparison.OrdinalIgnoreCase))).Select(CodeProblem.Of)]);
+    }
+
+    /// <summary>Whether every project's compiler is known and its assembly is there.</summary>
+    private bool HaveOutput()
+    {
+        foreach (var project in _projects)
+        {
+            if ((project.Compiler ??= CompilerOf(project)) is not { } compiler || !File.Exists(compiler.OutputPath)) return false;
+            // MSBuild may have been asked before a file came or went; what is declared where is read from them.
+            TakeFiles(project, compiler);
+            KeepTimes(compiler);
+        }
+        return true;
+    }
+
+    /// <summary>The code as its files are, whoever wrote them.</summary>
+    private CompiledGame Written(IReadOnlyList<CodeProblem> problems) =>
+        new([.. _projects.Select(project => new ProjectBuildResult(project.Path, [], File.ReadAllBytes(project.Compiler!.OutputPath), symbols: null))], problems);
+
+    private ProjectBuildResult CompileAndTell(Project project, List<ProjectBuildResult> before)
+    {
+        var (last, begun) = (project.Built, Stopwatch.GetTimestamp());
+        var progress = new BuildProgress(BuildStep.Compiling, Path.GetFileNameWithoutExtension(project.Path), project.Sources.Count, before.Count, _projects.Count, (float)before.Count / _projects.Count);
+        tell?.Invoke(progress);
+        var code = Compile(project, before);
+        // Nothing is said of one whose files are the same.
+        if (code.Succeeded && code != last)
+            tell?.Invoke(progress with { Done = before.Count + 1, Part = (before.Count + 1f) / _projects.Count, Took = Stopwatch.GetElapsedTime(begun).TotalSeconds });
+        return code;
     }
 
     /// <summary>Compiles what another process had compiled already, for nobody, so that the next save takes a fraction of the time. The
@@ -142,16 +192,8 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
     /// none did.</summary>
     public CompiledGame? Left()
     {
-        if (!File.Exists(CompiledFile) || !IsPrepared(out _)) return null;
-        foreach (var project in _projects)
-        {
-            if ((project.Compiler ??= CompilerOf(project)) is not { } compiler || !File.Exists(compiler.OutputPath)) return null;
-            // MSBuild may have been asked before a file came or went; what is declared where is read from them.
-            TakeFiles(project, compiler);
-            KeepTimes(compiler);
-        }
-        if (Kept() is not { } files || files.Id != CompiledId) return null;
-        return new([.. _projects.Select(project => new ProjectBuildResult(project.Path, [], File.ReadAllBytes(project.Compiler!.OutputPath), symbols: null))], files.Problems);
+        if (!File.Exists(CompiledFile) || !IsPrepared(out _) || !HaveOutput()) return null;
+        return Kept() is { } files && files.Id == CompiledId ? Written(files.Problems) : null;
     }
 
     private CompiledFiles? Kept()
@@ -211,7 +253,7 @@ internal sealed partial class GameCode(string root, string codeFolder) : IDispos
         var game = _projects[^1].Path;
         for (var attempt = 1; ; attempt++)
         {
-            var (said, succeeded) = ProjectBuild.BuildInto(codeFolder, game, inputsAlone: true);
+            var (said, succeeded) = ProjectBuild.BuildInto(codeFolder, game, inputsAlone: true, tell);
             if (succeeded) return null;
             if (attempt == MostTries || !said.Any(IsHeldOpen)) return new ProjectBuildResult(game, null, said);
             Thread.Sleep(TryAgain);

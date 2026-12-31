@@ -4,20 +4,33 @@ using System.Runtime.InteropServices;
 
 namespace Fluxion.Plugins.Scripting;
 
-/// <summary>Has a program that this one started end with it, with all that program started in its turn, however this one ends:
-/// Windows ends a job's programs when its last handle is closed, and this program holds the only one.</summary>
-internal static partial class EndsWithUs
+/// <summary>Has programs that this one started end with it, with all that they started in their turn, however this one ends:
+/// Windows ends a job's programs when its last handle is closed, and this program holds the only one. Disposed, it ends them at once.
+/// <code>
+/// using var together = new EndsWithUs();
+/// together.Take(build);
+/// </code></summary>
+internal sealed partial class EndsWithUs : IDisposable
 {
     /// <summary>Windows' JOBOBJECT_EXTENDED_LIMIT_INFORMATION: its number, its size in words of eight bytes, and the one with the flags.</summary>
     private const int Limits = 9, LimitWords = 18, FlagsWord = 2;
     private const ulong EndWhenClosed = 0x2000;
 
-    private static readonly nint Job = OperatingSystem.IsWindows() ? NewJob() : 0;
+    /// <summary>For those that last as long as this program.</summary>
+    public static EndsWithUs Always { get; } = new();
 
-    public static void Take(Process program)
+    private nint _job = OperatingSystem.IsWindows() ? NewJob() : 0;
+
+    public void Take(Process program)
     {
         // One that has ended already, or a job Windows refuses, changes nothing: the program ends by itself, only later.
-        if (OperatingSystem.IsWindows() && Job != 0 && !program.HasExited) AssignProcessToJobObject(Job, program.Handle);
+        if (OperatingSystem.IsWindows() && _job != 0 && !program.HasExited) AssignProcessToJobObject(_job, program.Handle);
+    }
+
+    public void Dispose()
+    {
+        if (OperatingSystem.IsWindows() && _job != 0) CloseHandle(_job);
+        _job = 0;
     }
 
     private static unsafe nint NewJob()
@@ -38,4 +51,8 @@ internal static partial class EndsWithUs
     [LibraryImport("kernel32")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool AssignProcessToJobObject(nint job, nint program);
+
+    [LibraryImport("kernel32")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseHandle(nint handle);
 }

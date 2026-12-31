@@ -40,7 +40,7 @@ internal sealed class WorkerProcess : IDisposable
         foreach (var argument in (string[])[tool, CodeWorkerProgram.Command, root]) start.ArgumentList.Add(argument);
         _program = Process.Start(start) ?? throw new IOException("dotnet did not start");
         // It ends as its input does too, but in the middle of a build a busy computer takes long to let it know.
-        EndsWithUs.Take(_program);
+        EndsWithUs.Always.Take(_program);
         _errors = OnItsOwn("What the code worker says is wrong", _program.StandardError, HearError);
         OnItsOwn("What the code worker says", _program.StandardOutput, _lines.Add);
     }
@@ -115,7 +115,7 @@ internal sealed class WorkerProcess : IDisposable
             }
             if (line is null) break;
             if (Read(line) is not { } said) continue;
-            if (said.Says is not (WorkerSays.Settled or WorkerSays.Program)) last = said;
+            if (said.Says is not (WorkerSays.Settled or WorkerSays.Program or WorkerSays.Assemblies or WorkerSays.Progress)) last = said;
             heard(said);
         }
         WaitForEnd();

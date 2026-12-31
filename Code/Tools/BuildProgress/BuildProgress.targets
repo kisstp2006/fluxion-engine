@@ -1,0 +1,23 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- Has each project of a build say when the C# compiler begins with it, with how many files, and when it is done, for whoever shows how far
+       the build is: BuildFollower.cs reads the lines. It takes part in a build that is told
+       -p:CustomAfterMicrosoftCommonTargets=<this file> -p:FluxionTellsProgress=true, and changes nothing of what is built. -->
+  <Target Name="FluxionTellsCompiling" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_FluxionAssembly>@(IntermediateAssembly->'%(FullPath)')</_FluxionAssembly>
+      <_FluxionWrittenBefore>$([System.IO.File]::GetLastWriteTimeUtc('$(_FluxionAssembly)').Ticks)</_FluxionWrittenBefore>
+    </PropertyGroup>
+    <Message Importance="high" Text="@fluxion|compiles|$(MSBuildProjectName)|@(Compile->Count())" />
+  </Target>
+
+  <!-- 1 where it was compiled, 0 where it was up to date. -->
+  <Target Name="FluxionTellsCompiled" AfterTargets="CoreCompile">
+    <PropertyGroup>
+      <_FluxionWrittenNow>$([System.IO.File]::GetLastWriteTimeUtc('$(_FluxionAssembly)').Ticks)</_FluxionWrittenNow>
+      <_FluxionWasCompiled>0</_FluxionWasCompiled>
+      <_FluxionWasCompiled Condition="'$(_FluxionWrittenNow)' != '$(_FluxionWrittenBefore)'">1</_FluxionWasCompiled>
+    </PropertyGroup>
+    <Message Importance="high" Text="@fluxion|compiled|$(MSBuildProjectName)|$(_FluxionWasCompiled)" />
+  </Target>
+</Project>
