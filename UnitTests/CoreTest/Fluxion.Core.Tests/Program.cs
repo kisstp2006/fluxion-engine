@@ -421,6 +421,7 @@ internal static partial class Program
         PluginsRegistered,
         PluginsStarted,
         PluginsStopAllTheSame,
+        PreparedParts,
         TransformChanges,
         FollowedComponents,
         ScenesWrittenAndRead,

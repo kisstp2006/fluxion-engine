@@ -69,6 +69,10 @@ public partial class GameApplication : IDisposable
             FramePacer.MaxFramesPerSecond.SetDefault(settings.MaxFps);
             GraphicsDevice.VerticalSync.SetDefault(display.VsyncMode != VsyncMode.Disabled);
         }
+        var rendering = project.Settings<RenderingSettings>();
+        var backend = options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? rendering.Backend : options.GraphicsBackend;
+        if (backend == Fluxion.Rhi.Backend.Auto) backend = PluginManager.GraphicsFor([.. project.EnabledPlugins, .. options.Plugins]);
+        var card = rendering.Adapter == Fluxion.Rhi.Adapter.HighPerformance ? options.Card : 0;
         Files = new GameFiles(root, options.UserRoot ?? GameFiles.DefaultUserRoot(settings.UserFolder.Length > 0 ? settings.UserFolder : title), options.ProgramRoot, overlayRoot: options.OverlayRoot);
         Resources = new ResourceManager(Files) { FinishBudget = loading.ResourceTime };
         _capturePath = options.CapturePath;
@@ -81,6 +85,7 @@ public partial class GameApplication : IDisposable
         // The plugins start last, so their services find the window and the GPU.
         try
         {
+            if (options.Backend != Backend.None && !IsGuest) Prepared = Prepare(project, options, backend, rendering.Adapter, card);
             WorkInTurns.MayPause();
             if (options.Supervised) Supervise();
             if (options.Supervisor is { } supervisor) Log.AddWriter(_supervisor = new SupervisorLink(supervisor, Hear, SupervisorGone));
@@ -99,9 +104,6 @@ public partial class GameApplication : IDisposable
                 using (Log.Group("Settings"))
                     foreach (var problem in SettingsProblems) Log.Warning(problem);
             Context = Context.Create(IsGuest ? Backend.None : options.Backend);
-            var rendering = project.Settings<RenderingSettings>();
-            var backend = options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? rendering.Backend : options.GraphicsBackend;
-            if (backend == Fluxion.Rhi.Backend.Auto) backend = PluginManager.GraphicsFor([.. project.EnabledPlugins, .. options.Plugins]);
             var (width, height) = (options.Width ?? display.WindowSize.Width, options.Height ?? display.WindowSize.Height);
             var hasWindow = Context.Backend != Backend.None;
             // With no window, the null interface runs every layer and draws nothing.
@@ -114,7 +116,7 @@ public partial class GameApplication : IDisposable
                         Title = Player > 1 ? $"{title} ({Player})" : title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
                         Decorated = !display.Borderless, Maximized = display.Mode == WindowMode.Maximized, Visible = false,
                     };
-                    if (hasWindow) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, rendering.Adapter == Fluxion.Rhi.Adapter.HighPerformance ? options.Card : 0, options.CapturePath is not null);
+                    if (hasWindow) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, card, options.CapturePath is not null);
                     else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
                     else Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture && !IsFilmed, backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
                     Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");
@@ -137,9 +139,11 @@ public partial class GameApplication : IDisposable
                 Plugins.Start(project, this, EngineVersion, options.Plugins, options.PluginProblems);
                 foreach (var plugin in Plugins.Enabled) Log.Dev($"{plugin.Name} {plugin.Version}");
             }
+            Prepared.Dispose();
         }
         catch (Exception failure)
         {
+            Prepared.Dispose();
             var failed = ExceptionDispatchInfo.Capture(failure);
             // One given up while it opened did not stop at a fault that somebody would have to be told of.
             if (failure is not WorkGivenUpException) DoAll(ref failed, () => Stopped(failure));
@@ -147,6 +151,18 @@ public partial class GameApplication : IDisposable
             throw;
         }
         Opened?.Invoke(this);
+    }
+
+    /// <summary>What was begun while the window and the graphics device opened, for the plugins' services to take as they are made.</summary>
+    public PreparedParts Prepared { get; } = new();
+
+    /// <summary>Begins to open the graphics device, which takes most of a second, and what the plugins have to prepare, beside all that comes before it.</summary>
+    private PreparedParts Prepare(ProjectFile project, GameApplicationOptions options, Fluxion.Rhi.Backend backend, Fluxion.Rhi.Adapter adapter, ulong card)
+    {
+        var parts = new PreparedParts { PlaysSound = options.FixedFrameSeconds is null && !options.IsFilmed };
+        if (backend != Fluxion.Rhi.Backend.None && !GlContext.IsGlBackend(backend)) parts.Begin(() => GraphicsDevice.OpenDevice(backend, adapter, card));
+        Plugins.Prepare([.. project.EnabledPlugins, .. options.Plugins], parts);
+        return parts;
     }
 
     /// <summary>A world of the game's to be looked at and not played, as an editor shows a scene: the plugins that are on
@@ -332,7 +348,8 @@ public partial class GameApplication : IDisposable
                 var (width, height) = made.FramebufferSize;
                 return (made, drawsThroughGl
                     ? GraphicsDevice.ForGlWindow(made, width, height, backend, capture)
-                    : GraphicsDevice.ForWindow((nint)made.NativeHandle, width, height, backend, capture, adapter, card));
+                    // The one that opens already is of the first that is tried.
+                    : GraphicsDevice.ForWindow(Prepared.Take<Fluxion.Rhi.Device>() ?? GraphicsDevice.OpenDevice(backend, adapter, card), (nint)made.NativeHandle, width, height, capture));
             }
             catch (Exception failure) when (card != 0)
             {

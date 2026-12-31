@@ -20,6 +20,11 @@ namespace Fluxion.Core.Plugins;
 /// </code></summary>
 public abstract class GamePlugin
 {
+    /// <summary>What it needs takes a while to make, and needs no window, no graphics device and no other plugin: begun here, it is made
+    /// on other threads while those open, and its services take it from <see cref="GameApplication.Prepared"/>. It is asked only
+    /// in a game that opens a window of its own, so what finds nothing there makes it itself.</summary>
+    public virtual void Prepare(PreparedParts parts) { }
+
     /// <summary>The plugin's services are made, and started after this.</summary>
     public virtual void Start(PluginContext context) { }
 

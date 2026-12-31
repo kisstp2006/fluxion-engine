@@ -32,6 +32,19 @@ public sealed class PluginManager : IDisposable
     private readonly Dictionary<Type, object> _settingsByType = [];
     private GameService[] _updated = [];
     private bool _running;
+    /// <summary>Those made before the others were started, to prepare themselves.</summary>
+    private readonly Dictionary<PluginDescriptor, GamePlugin> _prepared = [];
+
+    /// <summary>Has the plugins of these ids begin with what they need no window and no graphics device for. One that cannot be on begins with
+    /// it too: whether it can is asked as it starts.</summary>
+    internal void Prepare(IEnumerable<string> enabled, PreparedParts parts)
+    {
+        foreach (var id in enabled)
+        {
+            if (PluginCatalog.Find(id) is not { } descriptor || _prepared.ContainsKey(descriptor)) continue;
+            (_prepared[descriptor] = descriptor.Create()).Prepare(parts);
+        }
+    }
 
     /// <summary>The plugins that are on, in the order they started.</summary>
     public IReadOnlyList<PluginDescriptor> Enabled => _started;
@@ -52,7 +65,7 @@ public sealed class PluginManager : IDisposable
         var context = new PluginContext(this, application);
         foreach (var descriptor in order)
         {
-            var plugin = descriptor.Create();
+            if (!_prepared.Remove(descriptor, out var plugin)) plugin = descriptor.Create();
             _started.Add(descriptor);
             _plugins.Add(plugin);
             _firstService.Add(_services.Count);
@@ -68,6 +81,7 @@ public sealed class PluginManager : IDisposable
             WorkInTurns.MayPause();
         }
         _updated = [.. _services];
+        _prepared.Clear();
     }
 
     /// <summary>The graphics interface that the plugins turned on draw best with, the first's that says so (<see cref="PluginAttribute.Graphics"/>),

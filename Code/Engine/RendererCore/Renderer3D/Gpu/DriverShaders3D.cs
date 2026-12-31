@@ -38,6 +38,8 @@ internal sealed class DriverShaders3D
                 Backend = device.Backend, AdapterLuid = native.AdapterLuid,
                 // For the bytecode of Direct3D 11's shaders. The others keep their pipelines there, which these would write over.
                 ShaderCache = device.Backend == Backend.D3D11 ? device.ShaderCache : 0,
+                // Direct3D 11 compiles as it draws.
+                CompilesOnly = device.Backend != Backend.D3D11,
             })
             : null;
 

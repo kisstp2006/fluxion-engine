@@ -22,7 +22,13 @@ namespace Fluxion.Plugins.Audio;
 /// the clips and holds the buses, an <see cref="AudioPlayer"/> plays one.</summary>
 [Plugin("Audio", Version = "1.0.0", MinimumEngine = "0.5",
         Description = "Playback of .wav, .ogg and .mp3 files with 2D and 3D spatial audio and mixer buses.")]
-public sealed class AudioPlugin : GamePlugin;
+public sealed class AudioPlugin : GamePlugin
+{
+    public override void Prepare(PreparedParts parts)
+    {
+        if (parts.PlaysSound && OperatingSystem.IsWindows()) parts.Begin(() => new Device(Backend.Wasapi));
+    }
+}
 
 /// <summary>A clip <see cref="Sounds"/> loaded. Default: none. A scene names it by its file's <c>uid://</c>, in a
 /// component's or a script's field.</summary>
@@ -195,7 +201,7 @@ public sealed partial class Sounds : GameService, IFilmed
         application.Resources.AddEndings(typeof(AudioClipId), FileFormats.EndingsOf<SoundFormat>());
         try
         {
-            Device = new Device(backend);
+            Device = (backend == Backend.Wasapi ? application.Prepared.Take<Device>() : null) ?? new Device(backend);
         }
         catch (AudioException failed)
         {

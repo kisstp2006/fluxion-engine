@@ -17,7 +17,10 @@ namespace Fluxion.Renderer3D;
 /// keeps its own size, where Direct3D 11 has them all in one array of one size.</summary>
 [Plugin("3D renderer", Version = "1.0.0", MinimumEngine = "0.5", Graphics = Rhi.Backend.D3D12,
         Description = "Physically based 3D rendering with lights, shadows, global illumination, post-processing and GPU-driven culling.")]
-public sealed class Renderer3DPlugin : GamePlugin;
+public sealed class Renderer3DPlugin : GamePlugin
+{
+    public override void Prepare(PreparedParts parts) => parts.Begin(LightingTables.MakeAhead);
+}
 
 /// <summary>What the 3D world is drawn with while the game runs, and the layer that draws the running state's world.
 /// With no GPU, or one without compute shaders, nothing is drawn and the meshes are kept all the same.</summary>
