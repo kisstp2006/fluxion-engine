@@ -204,21 +204,24 @@ public sealed class ApiGenerator : IIncrementalGenerator
                     if (isPublic) LeaveOut($"{FullName(type)}.{name}", why);
                     continue;
                 }
+                // An accessor is made as the program runs, which takes much longer than naming the field.
+                var isNamed = field is { AssociatedSymbol: null, IsReadOnly: false, DeclaredAccessibility: Accessibility.Public };
                 var accessor = $"{Placeholder}_{count}";
                 fields.Append(count == 0 ? "" : ", ").Append("new(").Append(Literal(name)).Append(", ").Append(Literal(fieldType))
-                      .Append($", {Call}OffsetOf(ref value, ref {accessor}(ref value)))").Append(SaidOfField(type, field, name));
-                accessors.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = ")
-                         .Append(Literal(field.Name)).Append(")] private static extern ref ").Append(TypeOf(field.Type)).Append(' ').Append(accessor)
-                         .Append("(ref ").Append(target).AppendLine(" value);");
+                      .Append($", {Call}OffsetOf(ref value, ref {(isNamed ? $"value.@{field.Name}" : $"{accessor}(ref value)")}))").Append(SaidOfField(type, field, name));
+                if (!isNamed)
+                    accessors.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = ")
+                             .Append(Literal(field.Name)).Append(")] private static extern ref ").Append(TypeOf(field.Type)).Append(' ').Append(accessor)
+                             .Append("(ref ").Append(target).AppendLine(" value);");
                 stamp.Append(name).Append(':').Append(fieldType).Append(',');
                 count++;
             }
             why = "";
             _fieldCounts[FullName(type)] = count;
-            Add(TypeEntry, "", FullName(type), $"{Placeholder}()",
-                $"    private static {Scripting}ApiType {Placeholder}()\n    {{\n{(count == 0 ? "" : $"        var value = default({target});\n")}"
-                + $"        return new({Literal(FullName(type))}, {Scripting}ApiTypeKind.Record, {Unsafe}.SizeOf<{target}>(), {Call}AlignmentOf<{target}>()) {{ Fields = [{fields}] }};\n    }}\n"
-                + accessors, stamp.ToString());
+            var made = $"new({Literal(FullName(type))}, {Scripting}ApiTypeKind.Record, {Unsafe}.SizeOf<{target}>(), {Call}AlignmentOf<{target}>()";
+            Add(TypeEntry, "", FullName(type), count == 0 ? $"{made})" : $"{made}, {Placeholder})",
+                count == 0 ? "" : $"    private static {Scripting}ApiField[] {Placeholder}()\n    {{\n        var value = default({target});\n        return [{fields}];\n    }}\n{accessors}",
+                stamp.ToString());
             return FullName(type);
         }
 
@@ -635,7 +638,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         return against.ToString();
     }
 
-    private static void Emit(SourceProductionContext output, Given?[] all, string assemblyName, string builtAgainst)
+    private static void Emit(SourceProductionContext output, Given?[] everything, string assemblyName, string builtAgainst)
     {
         var lists = new Dictionary<char, StringBuilder> { [TypeEntry] = new(), [FunctionEntry] = new(), [ComponentEntry] = new(), [EventEntry] = new(), [HookEntry] = new() };
         var classes = new List<(string Name, string Header, string Said, StringBuilder Methods)>();
@@ -643,7 +646,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         var extra = new StringBuilder();
         var stamped = new StringBuilder();
         var number = 0;
-        foreach (var given in all)
+        foreach (var given in everything)
         {
             if (given == null) continue;
             foreach (var problem in given.Problems.Split([EntryEnd], StringSplitOptions.RemoveEmptyEntries))
@@ -702,23 +705,21 @@ public sealed class ApiGenerator : IIncrementalGenerator
         source.AppendLine("file static class ScriptApiRegistration");
         source.AppendLine("{");
         source.AppendLine("    [global::System.Runtime.CompilerServices.ModuleInitializer]");
-        var named = $"{Literal(assemblyName)}, {stamp}UL";
-        source.Append("    internal static void Register() => ").Append(Scripting).Append("ScriptApiParts.Add(new(").Append(named).AppendLine(", Described));");
-        source.AppendLine();
-        source.Append("    private static ").Append(Scripting).Append("ScriptApiPart Described() => new(").Append(named).AppendLine(")");
-        source.AppendLine("    {");
-        void List(string title, StringBuilder items) => source.Append("        ").Append(title).Append(" =\n        [\n").Append(items).AppendLine("        ],");
-        List("Types", lists[TypeEntry]);
-        List("Functions", lists[FunctionEntry]);
         var classList = new StringBuilder();
         foreach (var (name, header, said, methods) in classes)
             classList.Append("            new(").Append(Literal(name)).Append(", ").Append(header).Append(",\n            [\n                ").Append(methods)
                      .Append("\n            ])").Append(said).AppendLine(",");
-        List("Classes", classList);
-        List("Components", lists[ComponentEntry]);
-        List("Events", lists[EventEntry]);
-        List("Hooks", lists[HookEntry]);
-        source.AppendLine("    };");
+        (string Name, string Type, StringBuilder Items)[] all =
+        [
+            ("Types", "ApiType", lists[TypeEntry]), ("Functions", "ApiFunction", lists[FunctionEntry]), ("Classes", "ApiClass", classList),
+            ("Components", "ApiComponent", lists[ComponentEntry]), ("Events", "ApiEvent", lists[EventEntry]), ("Hooks", "ApiHook", lists[HookEntry]),
+        ];
+        source.Append("    internal static void Register() => ").Append(Scripting).Append("ScriptApiParts.Add(new(").Append(Literal(assemblyName)).Append(", ").Append(stamp).Append("UL");
+        foreach (var (name, _, items) in all) source.Append(", ").Append(items.Length == 0 ? "null" : name);
+        source.AppendLine("));");
+        foreach (var (name, type, items) in all)
+            if (items.Length > 0) source.Append("\n    private static ").Append(Scripting).Append(type).Append("[] ").Append(name).Append("() =>\n        [\n").Append(items).AppendLine("        ];");
+        source.AppendLine();
         source.Append(extra);
         source.AppendLine("}");
         output.AddSource("ScriptApi.g.cs", source.ToString());

@@ -121,15 +121,18 @@ public enum ApiTypeKind
 
 /// <summary>A type of the scripting API an assembly describes: an enum by its members, or a struct read and written in
 /// place as a record of its fields.</summary>
-public sealed class ApiType(string name, ApiTypeKind kind, int size, int alignment)
+/// <param name="fields">Gives <see cref="Fields"/> once somebody looks at them: where each is takes a call of its own to find.</param>
+public sealed class ApiType(string name, ApiTypeKind kind, int size, int alignment, Func<ApiField[]>? fields = null)
 {
+    private readonly Lazy<ApiField[]>? _fields = fields is null ? null : new(fields);
+
     public string Name { get; } = name;
     public ApiTypeKind Kind { get; } = kind;
     public int Size { get; } = size;
     public int Alignment { get; } = alignment;
 
     /// <summary>A record's fields, at their offsets.</summary>
-    public ApiField[] Fields { get; init; } = [];
+    public ApiField[] Fields { get => _fields?.Value ?? field; init; } = [];
 
     /// <summary>An enum's members.</summary>
     public ApiMember[] Members { get; init; } = [];
@@ -380,20 +383,28 @@ public sealed class ApiHook(string name, string? doc, ApiParameter[] parameters,
 /// <param name="assembly">The assembly's name.</param>
 /// <param name="stamp">A hash of the description, which a module built against the assembly carries and is checked
 /// by when it loads.</param>
-/// <param name="described">Gives the same part with all that is in it, once somebody looks into it: that has .NET make each of
-/// its hundreds of calls ready to be called by machine code, which a program without another language's scripts needs none of.</param>
-public sealed class ScriptApiPart(string assembly, ulong stamp, Func<ScriptApiPart>? described = null)
+/// <param name="types">Gives <see cref="Types"/> once somebody looks into them, as the others give theirs: .NET makes each of the
+/// hundreds of calls they hold ready to be called by machine code, which a program without another language's scripts needs few of.</param>
+public sealed class ScriptApiPart(string assembly, ulong stamp, Func<ApiType[]>? types = null, Func<ApiFunction[]>? functions = null, Func<ApiClass[]>? classes = null,
+                                  Func<ApiComponent[]>? components = null, Func<ApiEvent[]>? events = null, Func<ApiHook[]>? hooks = null)
 {
-    private readonly Lazy<ScriptApiPart>? _described = described is null ? null : new(described);
+    private readonly Lazy<ApiType[]>? _types = Later(types);
+    private readonly Lazy<ApiFunction[]>? _functions = Later(functions);
+    private readonly Lazy<ApiClass[]>? _classes = Later(classes);
+    private readonly Lazy<ApiComponent[]>? _components = Later(components);
+    private readonly Lazy<ApiEvent[]>? _events = Later(events);
+    private readonly Lazy<ApiHook[]>? _hooks = Later(hooks);
 
     public string Assembly { get; } = assembly;
     public ulong Stamp { get; } = stamp;
-    public ApiType[] Types { get => _described?.Value.Types ?? field; init; } = [];
-    public ApiFunction[] Functions { get => _described?.Value.Functions ?? field; init; } = [];
-    public ApiClass[] Classes { get => _described?.Value.Classes ?? field; init; } = [];
-    public ApiComponent[] Components { get => _described?.Value.Components ?? field; init; } = [];
-    public ApiEvent[] Events { get => _described?.Value.Events ?? field; init; } = [];
-    public ApiHook[] Hooks { get => _described?.Value.Hooks ?? field; init; } = [];
+    public ApiType[] Types { get => _types?.Value ?? field; init; } = [];
+    public ApiFunction[] Functions { get => _functions?.Value ?? field; init; } = [];
+    public ApiClass[] Classes { get => _classes?.Value ?? field; init; } = [];
+    public ApiComponent[] Components { get => _components?.Value ?? field; init; } = [];
+    public ApiEvent[] Events { get => _events?.Value ?? field; init; } = [];
+    public ApiHook[] Hooks { get => _hooks?.Value ?? field; init; } = [];
+
+    private static Lazy<TItem[]>? Later<TItem>(Func<TItem[]>? given) => given is null ? null : new(given);
 }
 
 /// <summary>
