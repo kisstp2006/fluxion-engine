@@ -25,7 +25,6 @@ public sealed class PrimitiveMeshes3D : WorldModule
     {
         public EntityId Owner;
         public Numbers Shape;
-        public Handle<Mesh3D> Mesh;
     }
 
     private static int _worlds;
@@ -33,6 +32,8 @@ public sealed class PrimitiveMeshes3D : WorldModule
     private readonly ComponentChanges<PrimitiveMesh3D> _changes = new();
     private readonly Dictionary<Numbers, Made> _made = [];
     private Held[] _held = [];
+    /// <summary>The mesh each was given, by the same index: looked at every frame, so beside nothing else.</summary>
+    private Handle<Mesh3D>[] _meshes = [];
     private int _madeCount;
 
     internal ResourceManager? Resources { get; set; }
@@ -60,7 +61,7 @@ public sealed class PrimitiveMeshes3D : WorldModule
             var entities = chunk.Entities;
             for (var row = 0; row < entities.Length; row++)
             {
-                var mesh = _held[entities[row].Index].Mesh;
+                var mesh = _meshes[entities[row].Index];
                 if (instances[row].Mesh != mesh) instances[row].Mesh = mesh;
             }
             WorkInTurns.MayPause();
@@ -71,7 +72,12 @@ public sealed class PrimitiveMeshes3D : WorldModule
     {
         var primitive = World.Entities.Get<PrimitiveMesh3D>(entity);
         var shape = primitive.Key;
-        if (entity.Index >= (uint)_held.Length) Array.Resize(ref _held, (int)Math.Max(entity.Index + 1, _held.Length * 2));
+        if (entity.Index >= (uint)_held.Length)
+        {
+            var room = (int)Math.Max(entity.Index + 1, _held.Length * 2);
+            Array.Resize(ref _held, room);
+            Array.Resize(ref _meshes, room);
+        }
         var before = _held[entity.Index].Owner;
         if (before == entity && _held[entity.Index].Shape == shape) return;
         ref var made = ref CollectionsMarshal.GetValueRefOrAddDefault(_made, shape, out _);
@@ -80,16 +86,16 @@ public sealed class PrimitiveMeshes3D : WorldModule
         var mesh = made.Mesh;
         // After the new one is held, so that a mesh both have stays.
         LetGo(resources, before);
-        _held[entity.Index] = new Held { Owner = entity, Shape = shape, Mesh = mesh };
+        (_held[entity.Index], _meshes[entity.Index]) = (new Held { Owner = entity, Shape = shape }, mesh);
     }
 
     private void LetGo(ResourceManager resources, EntityId entity)
     {
         if (entity.IsNone || entity.Index >= (uint)_held.Length || _held[entity.Index].Owner != entity) return;
-        var held = _held[entity.Index];
-        _held[entity.Index] = default;
-        if (!_made.TryGetValue(held.Shape, out var made) || --made.Users > 0) return;
-        _made.Remove(held.Shape);
+        var shape = _held[entity.Index].Shape;
+        (_held[entity.Index], _meshes[entity.Index]) = (default, default);
+        if (!_made.TryGetValue(shape, out var made) || --made.Users > 0) return;
+        _made.Remove(shape);
         resources.Release(made.Mesh);
     }
 
