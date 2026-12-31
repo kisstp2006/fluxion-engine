@@ -26,6 +26,20 @@ public sealed class MaskCache
     private int _revision = -1;
     private int _mask = -1;
     private AnimationRig? _rig;
+    /// <summary>Whom the mask's paths begin at.</summary>
+    private EntityId _root;
+
+    /// <summary>The first that the mask names and that is not there; null where all of it is.</summary>
+    public string? Missing { get; private set; }
+
+    /// <summary>A mask as it is found from an entity now, for something that finds it anew by itself once the rig or anything there is another.</summary>
+    public static MaskCache Of(AnimationMask mask, AnimationRig rig, EntityId root)
+    {
+        var made = new MaskCache { _given = mask, _rig = rig };
+        made.Find(mask, rig, root);
+        made.LookAtNewSlots(rig);
+        return made;
+    }
 
     /// <summary>Whether the mask has what the slot moves.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -63,7 +77,7 @@ public sealed class MaskCache
             _slotsSeen = 0;
             _bones.Clear();
             _entities.Clear();
-            Find(mask, rig);
+            Find(mask, rig, rig.Root);
         }
         LookAtNewSlots(rig);
     }
@@ -95,39 +109,38 @@ public sealed class MaskCache
             _below = false;
             return;
         }
-        Find(library.Masks[mask], rig);
+        Find(library.Masks[mask], rig, rig.Root);
     }
 
-    private void Find(AnimationMask found, AnimationRig rig)
+    private void Find(AnimationMask found, AnimationRig rig, EntityId root)
     {
-        _below = found.Below;
+        (_below, _root, Missing) = (found.Below, root, null);
         var world = rig.World;
-        ref var avatar = ref world.Entities.Find<Avatar3D>(rig.Root);
+        ref var avatar = ref world.Entities.Find<Avatar3D>(root);
         var humanoid = Unsafe.IsNullRef(ref avatar) ? null : rig.Resources?.Get(avatar.Rig);
         foreach (var name in found.Humanoid)
         {
-            if (humanoid == null || !HumanBones.TryParse(name, out var bone) || humanoid.PlaceOf(bone) is not { } place) continue;
-            var entity = world.Tree.FindPath(rig.Root, place.Path);
-            if (entity.IsNone) continue;
-            if (place.Bone.Length == 0)
-            {
-                _entities.Add(entity);
-                continue;
-            }
-            var index = rig.PoseOf(entity)?.Skeleton.Find(place.Bone) ?? -1;
-            if (index >= 0) _bones.Add((entity, index));
+            var place = humanoid != null && HumanBones.TryParse(name, out var bone) ? humanoid.PlaceOf(bone) : null;
+            if (place is not { } its || !Add(rig, world.Tree.FindPath(root, its.Path), its.Bone)) Missing ??= name;
         }
         foreach (var bone in found.Bones)
-        {
-            var entity = rig.TargetOf(bone.Target);
-            var index = entity.IsNone ? -1 : rig.PoseOf(entity)?.Skeleton.Find(bone.Bone) ?? -1;
-            if (index >= 0) _bones.Add((entity, index));
-        }
+            if (!Add(rig, rig.TargetOf(root, bone.Target), bone.Bone)) Missing ??= bone.Bone;
         foreach (var target in found.Targets)
+            if (!Add(rig, rig.TargetOf(root, target), "")) Missing ??= target;
+    }
+
+    /// <summary>Adds an entity, or a bone of its skeleton; false where that is not there.</summary>
+    private bool Add(AnimationRig rig, EntityId entity, string bone)
+    {
+        if (entity.IsNone) return false;
+        if (bone.Length == 0)
         {
-            var entity = rig.TargetOf(target);
-            if (!entity.IsNone) _entities.Add(entity);
+            _entities.Add(entity);
+            return true;
         }
+        var index = rig.PoseOf(entity)?.Skeleton.Find(bone) ?? -1;
+        if (index >= 0) _bones.Add((entity, index));
+        return index >= 0;
     }
 
     /// <summary>Whether what the slot moves is in it: its bone, or a bone it hangs from where all below one is; or its
@@ -153,7 +166,7 @@ public sealed class MaskCache
         for (var steps = 0; steps < DeepestTree && !entity.IsNone; steps++)
         {
             if (_entities.Contains(entity)) return true;
-            if (!_below || entity == rig.Root) return false;
+            if (!_below || entity == _root) return false;
             entity = rig.World.Tree.ParentOf(entity);
         }
         return false;

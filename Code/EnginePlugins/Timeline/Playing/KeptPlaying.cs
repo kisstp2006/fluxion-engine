@@ -66,7 +66,7 @@ internal sealed class KeptPlaying : TrackPlaying
     public static bool IsOf(ScriptTrack track, string part, string field) =>
         part.StartsWith(TimelinePose.Scripts, StringComparison.Ordinal) && part.AsSpan(TimelinePose.Scripts.Length).SequenceEqual(track.Script) && field == track.Field;
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+    public override bool CanMove(MovedThings things) => false;
 
     public override void Lay(in TimelineMoment moment) => (_time, _isLaid) = (moment.Time, true);
 

@@ -56,10 +56,10 @@ public sealed class LaidSlot
     }
 
     /// <summary>Whether it lies over the place of one of some things: see <see cref="TrackPlaying.CanMove"/>.</summary>
-    public bool IsPlaceOf(IReadOnlySet<EntityId> things, bool hasBones)
+    public bool IsPlaceOf(MovedThings things)
     {
         ref readonly var target = ref _rig.SlotAt(_slot);
-        return things.Contains(target.Entity) && (_place is not null || hasBones && target.Kind == SlotKind.Bone);
+        return things.Contains(target.Entity) && (_place is not null || things.HasBones && target.Kind == SlotKind.Bone);
     }
 
     /// <summary>The value that is there; none where nothing can hold it now.</summary>

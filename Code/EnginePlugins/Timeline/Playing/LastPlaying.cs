@@ -15,6 +15,9 @@ internal abstract class LastPlaying(GameWorld world) : TrackPlaying
 
     public sealed override void Leave() => _last.Keep(this);
 
+    /// <summary>Whether it bends a limb: these come before the others, which may look at a hand.</summary>
+    public virtual bool IsLimb => false;
+
     /// <summary>The same as <see cref="Lay"/>, with all others laid.</summary>
     public abstract void LayLast(in TimelineMoment moment);
 
@@ -54,14 +57,22 @@ internal sealed class LaidLast : WorldModule
     public void Settle()
     {
         if (_asked.Count == 0) return;
+        Settle(isLimb: true);
+        Settle(isLimb: false);
+        _asked.RemoveAll(static asked => asked.IsKept);
+    }
+
+    private void Settle(bool isLimb)
+    {
+        if (!_asked.Exists(asked => asked.Track.IsLimb == isLimb)) return;
         // What hangs from a bone is there only now.
         if (World.TryGetModule<SkeletonPoses>(out var poses)) poses.Update();
         foreach (var (track, moment, isKept) in _asked)
         {
+            if (track.IsLimb != isLimb) continue;
             track.LayLast(moment);
             if (isKept) track.LeaveLast();
         }
-        _asked.RemoveAll(static asked => asked.IsKept);
     }
 
     /// <summary>Called before any of the others is taken off.</summary>

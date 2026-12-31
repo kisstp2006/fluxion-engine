@@ -92,20 +92,7 @@ internal struct IkGoal
 /// </summary>
 internal sealed class AnimatorIk
 {
-    /// <summary>A limb two bones bend that reach no farther than this short of all the way, so it never locks.</summary>
-    private const float Reach = 0.999f;
     private const float Nearness = 1e-6f;
-
-    /// <summary>The limbs from this one on are arms.</summary>
-    private const int ArmsFrom = 2;
-
-    private static readonly (HumanBone Upper, HumanBone Lower, HumanBone End)[] LimbBones =
-    [
-        (HumanBone.LeftUpperLeg, HumanBone.LeftLowerLeg, HumanBone.LeftFoot),
-        (HumanBone.RightUpperLeg, HumanBone.RightLowerLeg, HumanBone.RightFoot),
-        (HumanBone.LeftUpperArm, HumanBone.LeftLowerArm, HumanBone.LeftHand),
-        (HumanBone.RightUpperArm, HumanBone.RightLowerArm, HumanBone.RightHand),
-    ];
 
     private struct Limb
     {
@@ -122,7 +109,7 @@ internal sealed class AnimatorIk
         public IkGoal Goal;
     }
 
-    private readonly Limb[] _limbs = new Limb[LimbBones.Length];
+    private readonly Limb[] _limbs = new Limb[HumanLimbs.All.Length];
     private SkeletonPose? _headPose;
     private EntityId _headEntity;
     private int _head = -1;
@@ -133,7 +120,7 @@ internal sealed class AnimatorIk
     private Vector3 _lookAt;
     private float _lookWeight;
 
-    public readonly IkGoal[] Goals = new IkGoal[LimbBones.Length];
+    public readonly IkGoal[] Goals = new IkGoal[HumanLimbs.All.Length];
     public Vector3 LookAt;
     public float LookWeight;
     /// <summary>How far the head turns at most toward where it looks, in radians.</summary>
@@ -142,20 +129,19 @@ internal sealed class AnimatorIk
     /// <summary>The limbs' and the head's bones found from <paramref name="root"/>'s avatar.</summary>
     public void Bind(AvatarBones bones, EntityId root, AnimationRig rig)
     {
-        var forward = bones.RigOf(root) is { } person ? Vector3.Transform(Vector3.UnitZ, person.Facing) : Vector3.UnitZ;
+        var forward = bones.RigOf(root) is { } rigged ? Vector3.Transform(Vector3.UnitZ, rigged.Facing) : Vector3.UnitZ;
         for (var at = 0; at < _limbs.Length; at++)
         {
-            var (upper, lower, end) = LimbBones[at];
+            var person = HumanLimbs.All[at];
             _limbs[at] = default;
-            if (bones.HumanBoneOf(root, upper) is not { IsBone: true } upperAt || bones.HumanBoneOf(root, lower) is not { IsBone: true } lowerAt ||
-                bones.HumanBoneOf(root, end) is not { IsBone: true } endAt) continue;
+            if (bones.HumanBoneOf(root, person.Upper) is not { IsBone: true } upperAt || bones.HumanBoneOf(root, person.Lower) is not { IsBone: true } lowerAt ||
+                bones.HumanBoneOf(root, person.End) is not { IsBone: true } endAt) continue;
             if (upperAt.Entity != lowerAt.Entity || lowerAt.Entity != endAt.Entity) continue;
             var inSkeleton = Vector3.Transform(forward, Quaternion.Conjugate(bones.RestInRoot(root, new BoneAt(upperAt.Entity)).Rotation));
-            var arm = at >= ArmsFrom;
             _limbs[at] = new Limb
             {
                 Pose = bones.PoseOf(upperAt.Entity), Entity = upperAt.Entity, Upper = upperAt.Bone, Lower = lowerAt.Bone, End = endAt.Bone,
-                Pole = arm ? -inSkeleton : inSkeleton,
+                Pole = person.BendsTo(inSkeleton),
                 UpperSlot = rig.FindBoneSlot(upperAt.Entity, upperAt.Bone, BoneChannel.Rotation),
                 LowerSlot = rig.FindBoneSlot(upperAt.Entity, lowerAt.Bone, BoneChannel.Rotation),
                 EndSlot = rig.FindBoneSlot(upperAt.Entity, endAt.Bone, BoneChannel.Rotation),
@@ -232,37 +218,14 @@ internal sealed class AnimatorIk
     }
 
     /// <summary>A limb bent, by turning its upper bone and its lower, so its end comes toward <paramref name="goal"/>
-    /// as far as <paramref name="weight"/>: within the plane they bend in, then that plane turned toward the goal.</summary>
+    /// as far as <paramref name="weight"/>.</summary>
     private static void TwoBones(SkeletonPose pose, int upper, int lower, int end, Vector3 pole, Vector3 goal, float weight)
     {
         var locals = pose.Locals;
-        var upperPlaced = pose.PlaceOf(upper);
-        var lowerPlaced = pose.PlaceOf(lower);
-        var endPlaced = pose.PlaceOf(end);
-        var top = upperPlaced.Translation;
-        var middle = lowerPlaced.Translation;
-        var bottom = endPlaced.Translation;
-        var target = Vector3.Lerp(bottom, goal, weight);
-        var upperLength = Vector3.Distance(top, middle);
-        var lowerLength = Vector3.Distance(middle, bottom);
-        if (upperLength < Nearness || lowerLength < Nearness) return;
-        var reach = Math.Clamp(Vector3.Distance(top, target), Nearness, (upperLength + lowerLength) * Reach);
-        var bend = Vector3.Cross(bottom - top, middle - top);
-        if (bend.LengthSquared() < Nearness) bend = Vector3.Cross(bottom - top, pole);
-        if (bend.LengthSquared() < Nearness) return;
-        var bendAxis = Vector3.Normalize(bend);
-        var upperAngleWas = Angle(bottom - top, middle - top);
-        var middleAngleWas = Angle(top - middle, bottom - middle);
-        var upperAngle = MathF.Acos(Math.Clamp((lowerLength * lowerLength - upperLength * upperLength - reach * reach) / (-2 * upperLength * reach), -1, 1));
-        var middleAngle = MathF.Acos(Math.Clamp((reach * reach - upperLength * upperLength - lowerLength * lowerLength) / (-2 * upperLength * lowerLength), -1, 1));
-        var swing = Vector3.Cross(bottom - top, target - top);
-        var swingAngle = Angle(bottom - top, target - top);
-        var upperInverse = Quaternion.Conjugate(upperPlaced.Rotation);
-        var lowerInverse = Quaternion.Conjugate(lowerPlaced.Rotation);
-        var upperTurn = locals[upper].Rotation * AxisAngle(Vector3.Transform(bendAxis, upperInverse), upperAngle - upperAngleWas);
-        if (swing.LengthSquared() > Nearness) upperTurn *= AxisAngle(Vector3.Transform(Vector3.Normalize(swing), upperInverse), swingAngle);
-        locals[upper].Rotation = Quaternion.Normalize(upperTurn);
-        locals[lower].Rotation = Quaternion.Normalize(locals[lower].Rotation * AxisAngle(Vector3.Transform(bendAxis, lowerInverse), middleAngle - middleAngleWas));
+        var (upperPlaced, lowerPlaced, endAt) = (pose.PlaceOf(upper), pose.PlaceOf(lower), pose.PlaceOf(end).Translation);
+        var turns = LimbSolver.Bend(upperPlaced.Translation, lowerPlaced.Translation, endAt, Vector3.Lerp(endAt, goal, weight), pole);
+        locals[upper].Rotation = LimbTurns.Turned(locals[upper].Rotation, upperPlaced.Rotation, turns.Whole);
+        locals[lower].Rotation = LimbTurns.Turned(locals[lower].Rotation, lowerPlaced.Rotation, turns.Middle);
     }
 
     /// <summary>A hand or a foot turned toward <paramref name="goal"/> in its skeleton's space, as far as
@@ -289,13 +252,4 @@ internal sealed class AnimatorIk
         var parent = pose.PlaceOf(pose.Skeleton.Bones[head].Parent).Rotation;
         pose.Locals[head].Rotation = Quaternion.Normalize(Quaternion.Conjugate(parent) * turn * placed.Rotation);
     }
-
-    private static float Angle(Vector3 first, Vector3 second)
-    {
-        var lengths = first.Length() * second.Length();
-        return lengths < Nearness ? 0 : MathF.Acos(Math.Clamp(Vector3.Dot(first, second) / lengths, -1, 1));
-    }
-
-    private static Quaternion AxisAngle(Vector3 axis, float angle) =>
-        axis.LengthSquared() < Nearness ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis), angle);
 }

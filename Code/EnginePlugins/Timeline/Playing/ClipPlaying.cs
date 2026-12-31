@@ -59,19 +59,26 @@ internal sealed class ClipPlaying : TrackPlaying
         Block[] blocks = [.. track.Blocks.Select(static given => new Block(given))];
         foreach (var block in blocks)
         {
-            if (Find(block, binder) is not { } why)
+            if (Find(block, binder, track.Mask) is not { } why)
             {
-                if (block.Binding!.Count > 0) continue;
-                why = $"clip '{block.Given.Clip}' cannot animate the object: {(block.Binding.Problems.Count > 0 ? block.Binding.Problems[0].Problem.Reason() : "the clip has no tracks")}";
+                if (block.Moves.Length > 0) continue;
+                why = $"clip '{block.Given.Clip}' cannot animate the object: {WhyNothing(block)}";
             }
             if (binder.Why is null) binder.Refuse(why);
         }
+        if (track.Mask is { } mask && binder.Why is null && MaskCache.Of(mask, binder.Rig, binder.Entity).Missing is { } missing) binder.Refuse($"'{missing}' of the mask does not exist");
         Join(blocks);
         return new ClipPlaying(binder, blocks);
     }
 
+    private static string WhyNothing(Block block)
+    {
+        if (block.Binding!.Count > 0) return "the mask leaves out all that it moves";
+        return block.Binding.Problems.Count > 0 ? block.Binding.Problems[0].Problem.Reason() : "the clip has no tracks";
+    }
+
     /// <summary>Finds a block's clip and what it moves: null, or why there is none.</summary>
-    private static string? Find(Block block, TrackBinder binder)
+    private static string? Find(Block block, TrackBinder binder, AnimationMask? mask)
     {
         var given = block.Given;
         block.Handle = binder.Assets.Of<AnimationLibrary>(given.Library);
@@ -82,12 +89,12 @@ internal sealed class ClipPlaying : TrackPlaying
         if (library.Clips.FirstOrDefault(clip => clip.Name == given.Clip) is not { } clip) return $"{given.Library} has no clip called {given.Clip}";
         var binding = binder.Rig.Bind(clip, binder.Entity);
         (block.Clip, block.Binding, block.End) = (clip, binding, given.At + given.LengthOf(clip.Length));
-        block.Moves = new Moved[binding.Count];
-        for (var at = 0; at < binding.Count; at++)
-        {
-            var bound = binding.Tracks[at];
-            block.Moves[at] = new Moved { Bound = bound, Laid = new LaidSlot(binder.World, binder.Rig, clip.Tracks[bound.Track], bound) };
-        }
+        // Found once the clip is bound, as it looks at what of the figure is moved.
+        var masked = mask is null ? null : MaskCache.Of(mask, binder.Rig, binder.Entity);
+        var moves = new List<Moved>(binding.Count);
+        foreach (ref readonly var bound in binding.Tracks.AsSpan(0, binding.Count))
+            if (masked?.Has(bound.Slot) != false) moves.Add(new Moved { Bound = bound, Laid = new LaidSlot(binder.World, binder.Rig, clip.Tracks[bound.Track], bound) });
+        block.Moves = [.. moves];
         return null;
     }
 
@@ -181,7 +188,7 @@ internal sealed class ClipPlaying : TrackPlaying
             foreach (ref readonly var move in block.Moves.AsSpan()) move.Laid.Leave();
     }
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => Array.Exists(_blocks, block => Array.Exists(block.Moves, move => move.Laid.IsPlaceOf(things, hasBones)));
+    public override bool CanMove(MovedThings things) => Array.Exists(_blocks, block => Array.Exists(block.Moves, move => move.Laid.IsPlaceOf(things)));
 
     public override IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => Array.Find(_blocks, block => ReferenceEquals(block.Clip, played))?.Binding is { } binding ? ClipPose.ProblemsOf(binding) : null;
 

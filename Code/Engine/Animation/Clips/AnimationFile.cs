@@ -197,11 +197,20 @@ public static class AnimationFile
         if (MaskOf(given) is { } mask) library.Masks.Add(mask);
     }
 
+    /// <summary>A mask that stands by itself in another file, as a library has it but for the name, which it needs none of.</summary>
+    public static AnimationMask ReadMask(string json)
+    {
+        using var document = JsonDocument.Parse(json, HandWrittenJson.Document);
+        return MaskOf(document.RootElement, Text(document.RootElement, "name") ?? "");
+    }
+
+
     /// <summary>A mask as a file writes it, or null for one with no name: what an animator controller's masks are
     /// read with too.</summary>
-    internal static AnimationMask? MaskOf(JsonElement given)
+    internal static AnimationMask? MaskOf(JsonElement given) => Text(given, "name") is { } name ? MaskOf(given, name) : null;
+
+    private static AnimationMask MaskOf(JsonElement given, string name)
     {
-        if (Text(given, "name") is not { } name) return null;
         var mask = new AnimationMask(name) { Below = !given.TryGetProperty("below", out var below) || below.ValueKind != JsonValueKind.False };
         foreach (var bone in Items(given, "humanoid"))
             if (HandWrittenJson.TextOf(bone) is { } known) mask.Humanoid.Add(known);
@@ -443,7 +452,7 @@ public static class AnimationFile
     private static void WriteMask(Utf8JsonWriter json, AnimationMask mask)
     {
         json.WriteStartObject();
-        json.WriteString("name", mask.Name);
+        if (mask.Name.Length > 0) json.WriteString("name", mask.Name);
         WriteNames(json, "humanoid", mask.Humanoid);
         if (mask.Bones.Count > 0)
         {

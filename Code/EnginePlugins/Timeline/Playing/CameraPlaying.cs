@@ -29,7 +29,7 @@ internal sealed class CameraPlaying : TrackPlaying
 
     public override bool StillFits => Array.TrueForAll(_cameras, camera => camera.IsNone || _world.Entities.IsAlive(camera));
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+    public override bool CanMove(MovedThings things) => false;
 
     public override void Lay(in TimelineMoment moment)
     {

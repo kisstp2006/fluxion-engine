@@ -30,7 +30,7 @@ internal static class WayTests
 
     private static void Same(Vector3 is_, Vector3 wanted, string what) => Check(Vector3.Distance(is_, wanted) < Close, $"{what}: {is_} is not {wanted}");
 
-    private static void Give(Timeline timeline, string role, Entity entity) => timeline.Roles.Add(new TimelineRole(role) { Entity = entity.World.Tree.UuidOrNew(entity.Id) });
+    internal static void Give(Timeline timeline, string role, Entity entity) => timeline.Roles.Add(new TimelineRole(role) { Entity = entity.World.Tree.UuidOrNew(entity.Id) });
 
     private static PropertyTrack Moves(string role, string field, params (float Time, object Value)[] keys)
     {

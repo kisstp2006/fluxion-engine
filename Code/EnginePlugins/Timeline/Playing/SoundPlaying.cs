@@ -68,7 +68,7 @@ internal sealed class SoundPlaying : TrackPlaying
         return null;
     }
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+    public override bool CanMove(MovedThings things) => false;
 
     public override void Lay(in TimelineMoment moment)
     {

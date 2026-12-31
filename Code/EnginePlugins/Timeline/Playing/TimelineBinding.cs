@@ -28,6 +28,8 @@ internal sealed class TimelineBinding
         public Uuid[] Missing = [];
         /// <summary>The tracks whose keys it was bound with.</summary>
         public IReadOnlyList<KeyedTrack> Followed = [];
+        /// <summary>The tracks that it plays too.</summary>
+        public TimelineTrack[] Parts = [];
     }
 
     private readonly TimelineBinding? _outer;
@@ -130,7 +132,7 @@ internal sealed class TimelineBinding
         var before = _places;
         var kept = PlacesOf(timeline);
         for (var at = 0; at < kept.Length; at++)
-            if (Array.Find(before, place => place.Track == kept[at].Track && place.Followed.All(track => timeline.TrackOf(track.Id) == track)) is { } same) kept[at] = same;
+            if (Array.Find(before, place => place.Track == kept[at].Track && IsSame(place, timeline)) is { } same) kept[at] = same;
         for (var at = before.Length - 1; at >= 0; at--)
             if (Array.IndexOf(kept, before[at]) < 0)
             {
@@ -144,6 +146,10 @@ internal sealed class TimelineBinding
             if (place.Playing is not null && !HasItsRoles(place)) Drop(place);
     }
 
+    /// <summary>Whether what a track was bound with beside itself is the same in another timeline.</summary>
+    private static bool IsSame(Place place, Timeline timeline) =>
+        place.Followed.All(track => timeline.TrackOf(track.Id) == track) && place.Parts.SequenceEqual(place.Track.PartsIn(timeline));
+
     /// <summary>Each track that moves nothing, by its id, with why.</summary>
     public IEnumerable<KeyValuePair<string, string>> Problems()
     {
@@ -155,6 +161,11 @@ internal sealed class TimelineBinding
     public IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) =>
         ReferenceEquals(Timeline, played) ? Problems() : _places.Select(place => place.Playing?.ProblemsIn(played)).FirstOrDefault(static found => found is not null);
 
+    /// <summary>The limb that a track holds, here or in something that is played inside it: see <see cref="TimelinePose.LimbOf"/>.</summary>
+    public LimbShown? LimbIn(object played, string track) => ReferenceEquals(Timeline, played)
+        ? (Array.Find(_places, place => place.Track.Id == track)?.Playing as LimbPlaying)?.Limb
+        : _places.Select(place => place.Playing?.LimbIn(played, track)).FirstOrDefault(static found => found is not null);
+
     /// <summary>What a field is while a track lies over it: see <see cref="TrackPlaying.ValueOf"/>.</summary>
     public string? ValueOf(EntityId entity, string part, string field)
     {
@@ -163,8 +174,26 @@ internal sealed class TimelineBinding
         return value;
     }
 
-    /// <summary>What can move one of some things, in the order that it is laid: see <see cref="TrackPlaying.CanMove"/>.</summary>
-    public IEnumerable<TrackPlaying> Moving(IReadOnlySet<EntityId> things, bool hasBones) => _places.Select(static place => place.Playing).OfType<TrackPlaying>().Where(playing => playing.CanMove(things, hasBones));
+    /// <summary>See <see cref="TrackPlaying.CanMove"/>.</summary>
+    public bool CanMove(MovedThings things) => Array.Exists(_places, place => place.Playing?.CanMove(things) == true);
+
+    /// <summary>See <see cref="TrackPlaying.AddGuides"/>.</summary>
+    public void AddGuides(MovedThings things)
+    {
+        foreach (var place in _places)
+            if (place.Playing is { } playing && playing.CanMove(things)) playing.AddGuides(things);
+    }
+
+    /// <summary>All that has a part in where some things are, in the order that it is laid.</summary>
+    public TrackPlaying[] Moving(MovedThings things)
+    {
+        for (var size = 0; size != things.Size;)
+        {
+            size = things.Size;
+            AddGuides(things);
+        }
+        return [.. _places.Select(static place => place.Playing).OfType<TrackPlaying>().Where(playing => playing.CanMove(things))];
+    }
 
     private static Place[] PlacesOf(Timeline timeline) =>
         [.. timeline.Tracks.Where(track => !track.IsOff).OrderBy(track => track is SwitchTrack ? 0 : 1).Select(track => new Place(track))];
@@ -194,7 +223,8 @@ internal sealed class TimelineBinding
         }
         // What the keys held before goes only now: a file that they still name is not read again.
         var before = place.Held;
-        (place.Held, place.Missing, place.Followed, place.Named) = ([.. _binder.Held], [.. _binder.Missing], _binder.Followed, [.. _binder.Named]);
+        (place.Held, place.Missing, place.Followed, place.Named) = ([.. _binder.Held], [.. _binder.Missing], [.. _binder.Followed], [.. _binder.Named]);
+        place.Parts = [.. track.PartsIn(Timeline)];
         Stage.Assets.LetGo(before);
         var why = _binder.Why;
         if (why is not null && why != place.Why && track is not UnknownTrack) Stage.Say($"Track {track.Id} has no effect: {why}", Timeline);

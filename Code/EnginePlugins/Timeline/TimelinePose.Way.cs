@@ -13,8 +13,22 @@ namespace Fluxion.Plugins.Timeline;
 /// <param name="Around">What its own place is told in then, as its parent moves too: a place of its own times this is one of the world.</param>
 public readonly record struct WayPoint(Vector3 Place, Matrix4x4 Around);
 
+/// <summary>The bones, or the entities, of a limb that a track holds.</summary>
+/// <param name="Top">What it begins with; null for a limb of one bone.</param>
+/// <param name="Middle">The elbow or the knee.</param>
+/// <param name="End">What is held.</param>
+/// <param name="On">What it is held on, in whose space its place is told; null for the scene.</param>
+/// <param name="Figure">In whose space the joint points somewhere; one of no entity for the scene's.</param>
+public readonly record struct LimbShown(BoneAt? Top, BoneAt Middle, BoneAt End, BoneAt? On, BoneAt Figure);
+
 public sealed partial class TimelinePose
 {
+    /// <summary>The limb whose place a <see cref="Tracks.LimbTrack"/> of the timeline says that is shown, for a tool to take hold of it.</summary>
+    /// <param name="track">The track's id.</param>
+    /// <param name="played">The timeline that it is of, where that is one inside; null for the one that is shown.</param>
+    /// <returns>Null where the track holds nothing, which <see cref="Problems"/> says why.</returns>
+    public LimbShown? LimbOf(string track, Timeline? played = null) => IsShown && _timeline is { } shown ? shown.LimbIn(played ?? shown.Timeline, track) : null;
+
     /// <summary>
     /// The way of a thing, or of a bone of it, through the world: where what is shown has it at other times. Only what moves it, or what it hangs from, is worked out for them, so a way of hundreds of points is
     /// there while someone drags a key of it. The time that was shown is shown again afterwards.
@@ -26,24 +40,22 @@ public sealed partial class TimelinePose
     /// </summary>
     /// <param name="times">In seconds.</param>
     /// <param name="way">Has a point for each of them.</param>
+    /// <param name="around">What <see cref="WayPoint.Around"/> is to be of, for keys that are told in something else than what the thing hangs from; one of no entity for the scene.</param>
     /// <returns>False where nothing that is shown can move it, or it has no place.</returns>
-    public bool TryWay(BoneAt thing, ReadOnlySpan<float> times, Span<WayPoint> way)
+    public bool TryWay(BoneAt thing, ReadOnlySpan<float> times, Span<WayPoint> way, BoneAt? around = null)
     {
         if (!IsShown || !world.Entities.IsAlive(thing.Entity)) return false;
-        var (things, hasBones) = (new HashSet<EntityId>(), thing.IsBone);
-        for (var entity = world.EntityOf(thing.Entity); entity.IsAlive; entity = entity.Parent)
-        {
-            things.Add(entity.Id);
-            hasBones |= entity.Has<BoneAttachment3D>();
-        }
+        var things = new MovedThings(world, thing);
+        if (around is { Entity.IsNone: false } other) things.Add(other);
         LiftAll();
-        TrackPlaying[] moving = [.. _timeline?.Moving(things, hasBones) ?? []];
-        var isPlaced = moving.Length > 0 || _clip?.CanMove(things, hasBones) == true;
+        var moving = _timeline?.Moving(things) ?? [];
+        var isPlaced = moving.Length > 0 || _clip?.CanMove(things) == true;
         for (var at = 0; at < times.Length && isPlaced; at++)
         {
             LayThose(moving, times[at]);
-            if (hasBones && world.TryGetModule<SkeletonPoses>(out var poses)) poses.Update();
+            if (things.HasBones && world.TryGetModule<SkeletonPoses>(out var poses)) poses.Update();
             isPlaced = TryPlace(thing, out way[at]);
+            if (around is { } told) way[at] = way[at] with { Around = told.Entity.IsNone ? Matrix4x4.Identity : world.ModuleOrAdd<AvatarWorld>().WorldOf(told)?.ToMatrix() ?? Matrix4x4.Identity };
             Timelines.LiftLast(world);
             _clip?.Lift();
             for (var last = moving.Length - 1; last >= 0; last--) moving[last].Lift();

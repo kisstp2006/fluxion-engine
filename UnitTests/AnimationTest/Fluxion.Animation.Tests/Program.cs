@@ -13,6 +13,7 @@ FieldTests.Run();
 PersonTests.Run();
 PlayerTests.Run();
 RigTests.Run();
+LimbTests.Run();
 TweenTests.Run();
 SpriteTests.Run();
 PauseTests.Run();

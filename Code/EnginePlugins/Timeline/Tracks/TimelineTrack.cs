@@ -34,6 +34,9 @@ public abstract class TimelineTrack
     /// <summary>Whether it needs somebody who has its role: only then is it bound without one.</summary>
     protected internal virtual bool NeedsRole => true;
 
+    /// <summary>The tracks of a timeline that it plays along with its own, as one thing: it is bound anew as one of them is another.</summary>
+    internal virtual IEnumerable<TimelineTrack> PartsIn(Timeline timeline) => [];
+
     /// <summary>Asks for the files that it names, to have them read before it plays.</summary>
     protected internal virtual void ReadAhead(TimelineAssets assets) { }
 
@@ -92,6 +95,7 @@ public static class TimelineTrackKinds
         [SubTimelineTrack.KindName] = static () => new SubTimelineTrack(),
         [CameraTrack.KindName] = static () => new CameraTrack(),
         [FocusTrack.KindName] = static () => new FocusTrack(),
+        [LimbTrack.KindName] = static () => new LimbTrack(),
     };
 
     /// <summary>Has tracks that a file calls <paramref name="kind"/> made by <paramref name="make"/>; the last to ask for a name has it.</summary>

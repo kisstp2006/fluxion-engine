@@ -27,8 +27,8 @@ public sealed class TrackBinder
     /// <summary>The entities that keys name and that are not here.</summary>
     internal List<Uuid> Missing { get; } = [];
 
-    /// <summary>The tracks that the one that is bound follows.</summary>
-    internal IReadOnlyList<KeyedTrack> Followed { get; private set; } = [];
+    /// <summary>The tracks that the one that is bound follows, and that its parts do.</summary>
+    internal List<KeyedTrack> Followed { get; } = [];
 
     /// <summary>Who had each other role that the track asked for.</summary>
     internal Dictionary<string, EntityId> Named { get; } = [];
@@ -36,7 +36,8 @@ public sealed class TrackBinder
     /// <summary>Makes ready for the next track.</summary>
     internal void Begin(EntityId entity)
     {
-        (Entity, Why, Followed) = (entity, null, []);
+        (Entity, Why) = (entity, null);
+        Followed.Clear();
         Held.Clear();
         Missing.Clear();
         Named.Clear();
@@ -88,7 +89,7 @@ public sealed class TrackBinder
     internal T? WithKeys<T>(T track) where T : KeyedTrack
     {
         var played = (T)Timeline.Timeline.AsPlayed(track, out var followed, out var wrong);
-        Followed = followed;
+        Followed.AddRange(followed);
         if (wrong.Length == 0) return played;
         Refuse(wrong);
         return null;

@@ -24,6 +24,8 @@ internal static class ClipTests
         EndsWhereItsLastRoundEnds();
         PassesOverWhatBeginsPastTheEnd();
         TriesWhatIsMissingAgain();
+        MovesOnlyWhatItsMaskHas();
+        MovesOnlyTheBonesOfItsMask();
     }
 
     /// <summary>Clips that hold a place: one x and y, one only x.</summary>
@@ -115,6 +117,70 @@ internal static class ClipTests
         Check(PlaceOf(figure) == new Vector2(20, 100), "all the way");
         game.Frames(6);
         Check(PlaceOf(figure) == new Vector2(100, 100), "and nothing of either after both");
+    }
+
+    private static void MovesOnlyWhatItsMaskHas()
+    {
+        using var game = new Game();
+        var library = game.Write("whole.anim", """
+            { "fluxion_animation": 1, "animations": [ { "name": "all", "length": 1, "tracks": [
+              { "target": "", "property": "Transform2D.x", "keys": [ { "time": 0, "value": 10 } ] },
+              { "target": "Arm", "property": "Transform2D.x", "keys": [ { "time": 0, "value": 20 } ] },
+              { "target": "Arm/Hand", "property": "Transform2D.x", "keys": [ { "time": 0, "value": 30 } ] } ] } ] }
+            """);
+        Check(Moved(null) == (10, 20, 30, null), "without a mask it moves all");
+        Check(Moved(new AnimationMask("") { Targets = { "Arm" } }) == (0, 20, 30, null), "with one what that has, and all below it");
+        Check(Moved(new AnimationMask("") { Targets = { "Arm" }, Below = false }) == (0, 20, 0, null), "or that alone");
+        Check(Moved(new AnimationMask("") { Targets = { "Arm", "Leg" } }) == (0, 20, 30, "'Leg' of the mask does not exist"), "what is not there is told, and the rest is moved");
+        Check(Moved(new AnimationMask("") { Targets = { "Hat" } }) is (0, 0, 0, var why) && why!.Contains("the mask leaves out all that it moves", StringComparison.Ordinal), "one that has nothing of it is told too");
+
+        (float Figure, float Arm, float Hand, string? Problem) Moved(AnimationMask? mask)
+        {
+            var figure = game.Spawn("Figure", new Transform2D());
+            var (arm, hand, hat) = (game.Spawn("Arm", new Transform2D()), game.Spawn("Hand", new Transform2D()), game.Spawn("Hat", new Transform2D()));
+            arm.SetParent(figure);
+            hand.SetParent(arm);
+            hat.SetParent(figure);
+            using var pose = new TimelinePose(game.Application, game.World);
+            pose.Show(new Timeline { Length = 1, Tracks = { new ClipTrack { Id = "a", Mask = mask, Blocks = { new ClipBlock { Library = library, Clip = "all" } } } } }, figure.Id, 0.5f);
+            var (moved, problem) = ((PlaceOf(figure).X, PlaceOf(arm).X, PlaceOf(hand).X), pose.Problems.GetValueOrDefault("a"));
+            pose.PutBack();
+            Check((PlaceOf(figure).X, PlaceOf(arm).X, PlaceOf(hand).X) == (0, 0, 0), "and all is back");
+            figure.Despawn();
+            return (moved.Item1, moved.Item2, moved.Item3, problem);
+        }
+    }
+
+    /// <summary>A wave of an arm over a walk: the bones of the arm by the one track, and the others by the other.</summary>
+    private static void MovesOnlyTheBonesOfItsMask()
+    {
+        using var game = new Game();
+        var library = game.Write("bones.anim", """
+            { "fluxion_animation": 1, "animations": [
+              { "name": "walk", "length": 1, "tracks": [
+                { "target": "", "property": "position", "bone": "hip", "keys": [ { "time": 0, "value": [0, 2, 0] } ] },
+                { "target": "", "property": "position", "bone": "upper", "keys": [ { "time": 0, "value": [2, 0, 0] } ] },
+                { "target": "", "property": "position", "bone": "hand", "keys": [ { "time": 0, "value": [2, 0, 0] } ] } ] },
+              { "name": "wave", "length": 1, "tracks": [
+                { "target": "", "property": "position", "bone": "hip", "keys": [ { "time": 0, "value": [0, 5, 0] } ] },
+                { "target": "", "property": "position", "bone": "upper", "keys": [ { "time": 0, "value": [5, 0, 0] } ] },
+                { "target": "", "property": "position", "bone": "hand", "keys": [ { "time": 0, "value": [5, 0, 0] } ] } ] } ] }
+            """);
+        var figure = LimbTests.Figure(game, "Figure", Vector3.Zero);
+        using var pose = new TimelinePose(game.Application, game.World);
+        pose.Show(new Timeline
+        {
+            Length = 1,
+            Tracks =
+            {
+                new ClipTrack { Id = "walk", Blocks = { new ClipBlock { Library = library, Clip = "walk" } } },
+                new ClipTrack { Id = "wave", Mask = new AnimationMask("") { Bones = { new MaskBone("", "upper") } }, Blocks = { new ClipBlock { Library = library, Clip = "wave" } } },
+            },
+        }, figure.Id, 0.5f);
+        Check(pose.Problems.Count == 0, "a mask of bones is whole: " + string.Join("; ", pose.Problems.Values));
+        var bones = game.World.ModuleOrAdd<Fluxion.Animation.Skeletons.SkeletonPoses>().Of(figure.Id)!;
+        Check((bones.Locals[0].Translation, bones.Locals[1].Translation, bones.Locals[3].Translation) == (new Vector3(0, 2, 0), new Vector3(5, 0, 0), new Vector3(5, 0, 0)), "the arm waves, and the hip goes on walking: "
+            + bones.Locals[0].Translation + bones.Locals[1].Translation + bones.Locals[3].Translation);
     }
 
     private static void ReadsAhead()

@@ -201,7 +201,8 @@ public sealed class AnimationRig
     /// <summary>The entity a track's target names from the root: the root for none, or <c>.</c>.</summary>
     public EntityId TargetOf(string target) => TargetOf(Root, target);
 
-    private EntityId TargetOf(EntityId root, string target) => _world.Entities.IsAlive(root) ? _world.Tree.FindPath(root, target) : default;
+    /// <summary>The same from another entity.</summary>
+    public EntityId TargetOf(EntityId root, string target) => _world.Entities.IsAlive(root) ? _world.Tree.FindPath(root, target) : default;
 
     private void Bind(AnimationClip clip, ClipBinding binding, EntityId root, bool mirrored)
     {

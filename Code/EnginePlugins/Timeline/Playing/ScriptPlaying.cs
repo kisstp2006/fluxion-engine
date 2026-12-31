@@ -79,7 +79,7 @@ internal sealed class ScriptPlaying : TrackPlaying
 
     public override bool StillFits => _type is not null && Script?.ScriptType == _type;
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+    public override bool CanMove(MovedThings things) => false;
 
     public override void Lay(in TimelineMoment moment)
     {

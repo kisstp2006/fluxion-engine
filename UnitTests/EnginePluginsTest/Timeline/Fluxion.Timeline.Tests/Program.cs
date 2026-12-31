@@ -19,6 +19,7 @@ using Fluxion.Timelines.Tests;
     ("together", TogetherTests.Run),
     ("camera", CameraTests.Run),
     ("way", WayTests.Run),
+    ("limb", LimbTests.Run),
     ("damage", DamageTests.Run),
 ];
 if (args.Contains("every")) DamageTests.Step = 1;

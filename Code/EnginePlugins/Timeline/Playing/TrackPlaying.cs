@@ -60,9 +60,14 @@ public abstract class TrackPlaying
     /// that is not played here.</summary>
     public virtual IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => null;
 
+    /// <summary>The limb that a track holds of a timeline which this one plays: see <see cref="TimelinePose.LimbOf"/>.</summary>
+    internal virtual LimbShown? LimbIn(object played, string track) => null;
+
     /// <summary>Whether it can move the place of one of some things, which are all that something hangs from: only those that can are laid to find the way that this goes. True where a track does not know.</summary>
-    /// <param name="hasBones">Whether the bones of those count too, as it is one of them or hangs from one.</param>
-    public virtual bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => true;
+    public virtual bool CanMove(MovedThings things) => true;
+
+    /// <summary>Adds what the track goes by itself, as a hand does by the rail that it holds: whatever moves that has a part in the way too. Asked only of one that can move the things.</summary>
+    public virtual void AddGuides(MovedThings things) { }
 
     /// <summary>Whether what it was bound to is still there and the same. Where it is not, it is put back and the track bound anew.</summary>
     public virtual bool StillFits => true;

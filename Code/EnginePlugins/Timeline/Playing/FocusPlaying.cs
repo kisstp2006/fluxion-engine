@@ -67,7 +67,7 @@ internal sealed class FocusPlaying : LastPlaying
     /// <summary>Another shot may have come, with a camera that is to be sharp too.</summary>
     public override bool FindsMore => _track.Role.Length == 0 && !CamerasOf(_track, _binder).AsSpan().SequenceEqual(_cameras);
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+    public override bool CanMove(MovedThings things) => false;
 
     public override void LayLast(in TimelineMoment moment)
     {

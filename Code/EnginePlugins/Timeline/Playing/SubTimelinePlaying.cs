@@ -79,13 +79,18 @@ internal sealed class SubTimelinePlaying : TrackPlaying
         foreach (var block in _blocks) block.Inner?.Leave();
     }
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => Array.Exists(_blocks, block =>
+    public override bool CanMove(MovedThings things) => Array.Exists(_blocks, block =>
     {
         if (InnerOf(block) is not { } inner) return false;
         // One whose time has not come yet is not bound.
         inner.Fit();
-        return inner.Moving(things, hasBones).Any();
+        return inner.CanMove(things);
     });
+
+    public override void AddGuides(MovedThings things)
+    {
+        foreach (var block in _blocks) InnerOf(block)?.AddGuides(things);
+    }
 
     public override string? ValueOf(EntityId entity, string part, string field)
     {
@@ -95,6 +100,8 @@ internal sealed class SubTimelinePlaying : TrackPlaying
     }
 
     public override IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => _blocks.Select(block => block.Inner?.ProblemsIn(played)).FirstOrDefault(static found => found is not null);
+
+    internal override LimbShown? LimbIn(object played, string track) => _blocks.Select(block => block.Inner?.LimbIn(played, track)).FirstOrDefault(static found => found is not null);
 
     /// <summary>Where in the inner one a time of the outer is.</summary>
     private static float TimeIn(Block block, TimelineBinding inner, float time, float end) =>

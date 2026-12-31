@@ -55,7 +55,7 @@ internal sealed class PropertyPlaying : TrackPlaying
 
     public override void Leave() => _laid.Leave();
 
-    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => _laid.IsPlaceOf(things, hasBones);
+    public override bool CanMove(MovedThings things) => _laid.IsPlaceOf(things);
 
     public override string? ValueOf(EntityId entity, string part, string field) => _laid.Moves(entity, part, field) ? "" : null;
 }

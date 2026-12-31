@@ -8,12 +8,16 @@ namespace Fluxion.Plugins.Timeline.Tracks;
 public sealed class ClipTrack : TimelineTrack
 {
     internal const string KindName = "clip";
+    private const string MaskField = "mask";
 
     public override string Kind => KindName;
 
     /// <summary>In the order they begin. Where one is still going as the next begins, the first goes over into the second across the time that they
     /// share.</summary>
     public List<ClipBlock> Blocks { get; } = [];
+
+    /// <summary>What the clips move of all that they could, as a wave of an arm while another track has the figure walk; null for all of it. Its paths begin at the role.</summary>
+    public AnimationMask? Mask { get; set; }
 
     public override float End => Blocks.Count == 0 ? 0 : Blocks.Max(static block => block.At + block.Length);
 
@@ -26,16 +30,31 @@ public sealed class ClipTrack : TimelineTrack
             Blocks.Add(BlockFields.Read(block, made));
         }
         Sort(Blocks, static block => block.At);
+        if (json.Has(MaskField)) Mask = AnimationFile.ReadMask(json.Object(MaskField).AllJson);
     }
 
-    protected internal override void Write(TimelineWriter json) => json.List("blocks", Blocks, static (json, block) =>
+    protected internal override void Write(TimelineWriter json)
     {
-        BlockFields.Write(json, block);
-        json.Text("library", block.Library);
-        json.Text("clip", block.Clip);
-        json.Number("fade", block.Fade);
-        json.Number("fade_out", block.FadeOut, block.Fade);
-    });
+        if (Mask is { } mask) json.Object(MaskField, inside => Write(inside, mask));
+        json.List("blocks", Blocks, static (json, block) =>
+        {
+            BlockFields.Write(json, block);
+            json.Text("library", block.Library);
+            json.Text("clip", block.Clip);
+            json.Number("fade", block.Fade);
+            json.Number("fade_out", block.FadeOut, block.Fade);
+        });
+    }
+
+    /// <summary>What <see cref="AnimationFile.ReadMask"/> reads, as people write it.</summary>
+    private static void Write(TimelineWriter json, AnimationMask mask)
+    {
+        json.Text("name", mask.Name);
+        json.Texts("humanoid", mask.Humanoid);
+        if (mask.Bones.Count > 0) json.Json("bones", $"[ {string.Join(", ", mask.Bones.Select(static of => $"{{ \"target\": {TimelineText.Quoted(of.Target)}, \"bone\": {TimelineText.Quoted(of.Bone)} }}"))} ]");
+        json.Texts("targets", mask.Targets);
+        if (!mask.Below) json.Json("below", "false");
+    }
 
     protected internal override void ReadAhead(TimelineAssets assets)
     {

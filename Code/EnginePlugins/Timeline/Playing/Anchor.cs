@@ -2,7 +2,9 @@
 using Fluxion.Animation.Avatars;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
+using Fluxion.Animation.Skeletons;
 using Fluxion.Core.World;
+using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Timeline.Playing;
 
@@ -28,7 +30,13 @@ internal sealed class Anchor
             binder.Refuse(role.Length == 0 ? "a target has no role" : $"no entity has the role '{role}' of a target");
             return null;
         }
-        if (bone.Length + humanoid.Length == 0) return new Anchor(binder.World, new BoneAt(entity), point);
+        return Find(binder, entity, bone, humanoid) is { } found ? new Anchor(binder.World, found, point) : null;
+    }
+
+    /// <summary>An entity, or the bone of it that is named; null for one that is not there, which the binder is told.</summary>
+    public static BoneAt? Find(TrackBinder binder, EntityId entity, string bone, string humanoid)
+    {
+        if (bone.Length + humanoid.Length == 0) return new BoneAt(entity);
         if (binder.Rig.Bind(new AnimationTrack("", TrackProperties.Rotation) { Bone = bone, Humanoid = humanoid }, entity, out var problem) is not { } bound)
         {
             binder.Refuse($"{bone}{humanoid}: {problem.Reason()}");
@@ -36,11 +44,18 @@ internal sealed class Anchor
         }
         ref readonly var found = ref binder.Rig.SlotAt(bound.Slot);
         // A person's bone may be an entity of its own.
-        return new Anchor(binder.World, found.Kind == SlotKind.Bone ? new BoneAt(found.Entity, found.Index) : new BoneAt(found.Entity), point);
+        return found.Kind == SlotKind.Bone ? new BoneAt(found.Entity, found.Index) : new BoneAt(found.Entity);
     }
+
+    public BoneAt At => _at;
 
     public bool IsThere => _world.Entities.IsAlive(_at.Entity);
 
     /// <summary>Where it is in the world now; null while that has no place.</summary>
-    public Vector3? Place => _places.WorldOf(_at)?.Apply(_point);
+    public Vector3? Place => Placed?.Apply(_point);
+
+    /// <summary>The entity or the bone itself, as it is in the world now.</summary>
+    public BoneTransform? Placed => _places.WorldOf(_at);
+
+    public void AddTo(MovedThings things) => things.Add(_at);
 }

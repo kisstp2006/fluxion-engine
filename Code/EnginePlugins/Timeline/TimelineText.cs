@@ -40,6 +40,12 @@ public sealed class TimelineWriter
         if (value.Length > 0) Json(field, TimelineText.Quoted(value));
     }
 
+    /// <summary>Several texts, left out where there are none.</summary>
+    public void Texts(string field, IReadOnlyList<string> values)
+    {
+        if (values.Count > 0) Json(field, $"[{string.Join(", ", values.Select(TimelineText.Quoted))}]");
+    }
+
     /// <summary>A number, left out where it is <paramref name="usual"/>.</summary>
     public void Number(string field, float value, float usual = 0)
     {
