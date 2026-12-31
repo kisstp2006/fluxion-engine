@@ -73,7 +73,7 @@ static class DrawnGraphs
     }
 
     /// <summary>The same thing under the same light, once in a material's file and once in a graph.</summary>
-    private static (byte[] Plain, byte[] Graph) Both(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string plain, string graph, Action<bool, string> check, bool squeezed = false)
+    private static (byte[] Plain, byte[] Graph) Both(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string plain, string graph, Action<bool, string> check, float? squeezed = null)
     {
         Lay(files, Plain, plain);
         Lay(files, Paint, Document(graph));
@@ -88,7 +88,7 @@ static class DrawnGraphs
             check(worn == Plain || !stage.Resources.Get(material)!.Surface.IsNone, $"{path}: what goes through nodes is worked out by a shader");
             // A turned one too, whose own axes are not the world's.
             SurfaceShaders.Quad(stage, "flat", material, new Vector3(-0.9f, 0, 0), Side);
-            stage.Place(stage.Mesh("turned", squeezed ? Squeezed(Mesh3D.Sphere(0.6f, 48, 24, material)) : Mesh3D.Box(new Vector3(1), material)), new Vector3(1, 0.1f, 0), Quaternion.CreateFromYawPitchRoll(0.7f, 0.5f, 0.4f));
+            stage.Place(stage.Mesh("turned", squeezed is { } size ? Squeezed(Mesh3D.Sphere(0.6f, 48, 24, material), size) : Mesh3D.Box(new Vector3(1), material)), new Vector3(1, 0.1f, 0), Quaternion.CreateFromYawPitchRoll(0.7f, 0.5f, 0.4f));
             pictures.Add(stage.Draw(3));
         }
         return (pictures[0], pictures[1]);
@@ -141,20 +141,32 @@ static class DrawnGraphs
     /// <summary>A graph that gives the surface the way it faces already changes nothing, also where the picture's places are squeezed to a line.</summary>
     private static void FacesAsItDoes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        var (plain, graph) = Both(graphics, files, path, """{ "roughness": 0.5 }""", One + """
+        const string Own = """
             <normal name="own" type="vector3"><input name="space" type="string" value="world" /></normal>
             <multiply name="kept" type="vector3"><input name="in1" type="vector3" nodename="own" /><input name="in2" type="float" nodename="one" /></multiply>
-            <open_pbr_surface name="skin" type="surfaceshader">
-              <input name="base_color" type="color3" value="1, 1, 1" /><input name="specular_roughness" type="float" value="0.5" /><input name="geometry_normal" type="vector3" nodename="kept" />
-            </open_pbr_surface>
-            """, check, squeezed: true);
-        check(Apart(plain, graph) <= Rounding, $"{path}: the way it faces, given back by a graph, is the same where the picture is squeezed to a line ({Apart(plain, graph)} of 255 apart)");
+            """, LeansNowhere = """
+            <constant name="up" type="vector3"><input name="value" type="vector3" value="0.5, 0.5, 1" /></constant>
+            <normalmap name="kept" type="vector3"><input name="in" type="vector3" nodename="up" /><input name="scale" type="float" nodename="one" /></normalmap>
+            """;
+        foreach (var (what, normal) in ((string, string)[])[("the way it faces, given back by a graph,", Own), ("relief that leans nowhere", LeansNowhere)])
+            foreach (var (where, size) in ((string, float)[])[("a line", 1), ("a speck", 1e-4f)])
+            {
+                var (plain, graph) = Both(graphics, files, path, """{ "roughness": 0.5 }""", One + normal + """
+                    <open_pbr_surface name="skin" type="surfaceshader">
+                      <input name="base_color" type="color3" value="1, 1, 1" /><input name="specular_roughness" type="float" value="0.5" /><input name="geometry_normal" type="vector3" nodename="kept" />
+                    </open_pbr_surface>
+                    """, check, squeezed: size);
+                check(Apart(plain, graph) <= Rounding, $"{path}: {what} changes nothing where the picture is squeezed to {where} ({Apart(plain, graph)} of 255 apart)");
+            }
     }
 
-    private static Mesh3D Squeezed(Mesh3D mesh)
+    /// <summary>The picture squeezed more and more round the thing, from a tenth of its height to a hundred thousandth, and all of it so
+    /// large as <paramref name="size"/> of a picture.</summary>
+    private static Mesh3D Squeezed(Mesh3D mesh, float size)
     {
-        const float Left = 1e-4f;
-        return new Mesh3D(mesh.Positions, mesh.Normals, [.. mesh.Uvs.Select(uv => new Vector2(uv.X, uv.X + uv.Y * Left))], mesh.Indices, mesh.Surfaces);
+        const float Least = -5, Most = -1, Middle = 0.5f;
+        static float Left(float round) => MathF.Pow(10, float.Lerp(Most, Least, round));
+        return new Mesh3D(mesh.Positions, mesh.Normals, [.. mesh.Uvs.Select(uv => new Vector2(Middle) + new Vector2(uv.X, uv.X + uv.Y * Left(uv.X)) * size)], mesh.Indices, mesh.Surfaces);
     }
 
     /// <summary>What only the material's file says, and no shader: the shade and the outline of a drawn one, and the coat of a real one.</summary>
