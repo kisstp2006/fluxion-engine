@@ -75,7 +75,7 @@ try
         {
             Settle(alone);
             Check(alone.Problems is [{ IsError: false, Line: 1 } warning] && warning.Message.Contains("seen at once"), "the first build's warnings are told: " + string.Join("\n", alone.Problems));
-            Followed(told);
+            Followed(told, folder);
             File.AppendAllText(Path.Combine(work.FullName, "Játék, most", "Game", "Game.cs"), "\n// Saved once more.");
             Settle(alone);
             FollowedInMemory(told);
@@ -150,7 +150,7 @@ try
     }
 
     // MSBuild's first build: what each project was, how many there are, and how far it is.
-    void Followed(List<BuildProgress> told)
+    void Followed(List<BuildProgress> told, string project)
     {
         BuildProgress[] all;
         lock (told)
@@ -161,7 +161,8 @@ try
         }
         Check(all[0].Step == BuildStep.Reading, "a build begins with reading the projects");
         var compiled = all.Where(progress => progress.Step == BuildStep.Compiling).ToArray();
-        Check(compiled.Any(progress => progress is { Name: "Game", Files: > 0, Took: > 0 }), $"the game's own project is said, with its files and its time, among these: {string.Join('\n', all)}");
+        var own = Directory.GetFiles(Path.Combine(project, "Game"), "*.cs").Length;
+        Check(compiled.Any(progress => progress is { Name: "Game", Took: > 0 } && progress.Files == own), $"the game's own project is said, with its {own} files and its time, among these: {string.Join('\n', all)}");
         Check(compiled.All(progress => progress.Count > 10 && progress.Done <= progress.Count) && compiled[^1].Done == compiled[^1].Count, $"all projects are counted, the engine's too: {compiled[^1]}");
         var parts = all.Where(progress => progress.Part >= 0).Select(progress => progress.Part).ToArray();
         Check(parts.Zip(parts.Skip(1)).All(pair => pair.Second >= pair.First) && parts[^1] is > 0.5f and <= 1, "and how far it is never goes back");

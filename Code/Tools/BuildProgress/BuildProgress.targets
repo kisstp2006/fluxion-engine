@@ -8,7 +8,11 @@
       <_FluxionAssembly>@(IntermediateAssembly->'%(FullPath)')</_FluxionAssembly>
       <_FluxionWrittenBefore>$([System.IO.File]::GetLastWriteTimeUtc('$(_FluxionAssembly)').Ticks)</_FluxionWrittenBefore>
     </PropertyGroup>
-    <Message Importance="high" Text="@fluxion|compiles|$(MSBuildProjectName)|@(Compile->Count())" />
+    <!-- Those the build writes itself, as the assembly's description, are nobody's files. -->
+    <ItemGroup>
+      <_FluxionOwnFile Include="@(Compile)" Exclude="$(IntermediateOutputPath)**" />
+    </ItemGroup>
+    <Message Importance="high" Text="@fluxion|compiles|$(MSBuildProjectName)|@(_FluxionOwnFile->Count())" />
   </Target>
 
   <!-- 1 where it was compiled, 0 where it was up to date. -->
