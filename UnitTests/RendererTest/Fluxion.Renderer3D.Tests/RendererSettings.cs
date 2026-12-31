@@ -14,6 +14,31 @@ using Fluxion.Rhi;
 /// presets may be added, and a project that says nothing new stays as it was.</summary>
 static class RendererSettings
 {
+    /// <summary>One picture as the mean of several, each moved by another part of a pixel, as those of a film are: its edges are smooth, and nothing else is changed.</summary>
+    private static void MovedWithinPixels(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Steps = 16, Channels = 4, Black = 4, White = 251;
+        using var stage = SurfaceShaders.Dark(graphics, files, path);
+        var white = stage.Resources.Add("white", new Material { Name = "white", Color = Vector4.One, Unlit = true });
+        stage.Place(stage.Mesh("tilted", Mesh3D.Box(new Vector3(0.5f), white)), Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.2f));
+        var still = stage.Draw();
+        var sum = new int[still.Length];
+        for (var step = 0; step < Steps; step++)
+        {
+            stage.Renderer.PixelShift = CameraView3D.WithinPixel(step);
+            foreach (var (at, value) in stage.Draw().Index()) sum[at] += value;
+        }
+        stage.Renderer.PixelShift = default;
+        var again = stage.Draw();
+
+        int Between(Func<int, int> at) => Enumerable.Range(0, still.Length / Channels).Count(pixel => at(pixel * Channels) is > Black and < White);
+        var (edges, smooth) = (Between(at => still[at]), Between(at => sum[at] / Steps));
+        var moved = Math.Abs(still.Where(static (_, at) => at % Channels == 0).Sum(static value => value) - sum.Where(static (_, at) => at % Channels == 0).Sum() / (double)Steps) / 255;
+        check(edges == 0 && smooth > 50, $"{path}: a tilted square has no pixel between black and white, and {smooth} of them as the mean of {Steps} pictures ({edges})");
+        check(moved < smooth, $"{path}: it is as large as it was, but for {moved:0.0} pixels");
+        check(again.AsSpan().SequenceEqual(still), $"{path}: and is what it was once it is moved no more");
+    }
+
     private const string Everything = """
         {
           "fluxion_project": 2,
@@ -113,6 +138,7 @@ static class RendererSettings
         Slanted(graphics, files, path, folder, check);
         if ((graphics.Device.Caps.Features & Features.Bindless) == 0) Layers(graphics, files, path, folder, check);
         FromPlugin(graphics, check);
+        MovedWithinPixels(graphics, files, path, check);
     }
 
     /// <summary>Every setting of the file is the renderer's, and a second renderer's that draws for it.</summary>

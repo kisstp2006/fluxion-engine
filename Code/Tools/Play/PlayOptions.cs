@@ -33,6 +33,10 @@ public sealed class PlayOptions
     /// its window does not come up unless it is told to, or gets no pictures within a few seconds. Null has it in its own window.</summary>
     public ulong? ShownOnCard { get; init; }
 
+    /// <summary>The film to be made of the scene, instead of the game being played: it has no window, and ends with the film. <see cref="PlaySession.FilmGoesOn"/> tells how
+    /// far it is. Null to play it.</summary>
+    public FilmOrder? Film { get; init; }
+
     /// <summary>Release runs at the game's full speed, and leaves the Debug build to the programmer's own tools.</summary>
     public string Configuration { get; init; } = "Release";
 

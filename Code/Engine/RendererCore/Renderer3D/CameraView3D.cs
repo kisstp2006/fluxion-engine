@@ -48,9 +48,9 @@ public readonly struct CameraView3D
     /// <paramref name="height"/> pixels, jittered for frame <paramref name="frame"/> when it asks, through a cycle of
     /// <paramref name="jitterLength"/> frames. A perspective lens seen through <paramref name="offAxis"/>, as a headset's
     /// eye is, takes its angles in place of the field of view and the picture's aspect. The far plane is at least
-    /// <paramref name="leastFar"/> times as far as the near one.</summary>
+    /// <paramref name="leastFar"/> times as far as the near one. A lens without jitter is moved by <paramref name="shift"/>, a part of a pixel.</summary>
     public static CameraView3D From(in Camera3D lens, in Transform3D placed, float width, float height, long frame,
-                                    int jitterLength = JitterLength, FieldOfView3D? offAxis = null, float leastFar = LeastFar)
+                                    int jitterLength = JitterLength, FieldOfView3D? offAxis = null, float leastFar = LeastFar, Vector2 shift = default)
     {
         var aspect = width / MathF.Max(height, 1);
         var near = MathF.Max(lens.Near, Least.Near);
@@ -64,18 +64,21 @@ public readonly struct CameraView3D
         var world = Matrix4x4.CreateFromQuaternion(placed.Rotation) * Matrix4x4.CreateTranslation(placed.Position);
         Matrix4x4.Invert(world, out var view);
         var plain = view * projection;
-        var step = (int)(frame % Math.Max(jitterLength, 1)) + 1;
-        var jitter = lens.Jitter ? new Vector2(Halton(step, 2) - 0.5f, Halton(step, 3) - 0.5f) : Vector2.Zero;
+        var jitter = lens.Jitter ? WithinPixel((int)(frame % Math.Max(jitterLength, 1))) : shift;
         // A part of a pixel in clip space, times w: the same part wherever the point is.
-        var shift = new Vector2(jitter.X * 2 / MathF.Max(width, 1), -jitter.Y * 2 / MathF.Max(height, 1));
+        var moved = new Vector2(jitter.X * 2 / MathF.Max(width, 1), -jitter.Y * 2 / MathF.Max(height, 1));
         return new CameraView3D
         {
             View = view, Projection = projection, PlainViewProjection = plain,
-            ViewProjection = lens.Jitter ? Jittered(plain, shift) : plain,
+            ViewProjection = jitter != Vector2.Zero ? Jittered(plain, moved) : plain,
             Eye = placed.Position, Forward = Vector3.Transform(-Vector3.UnitZ, placed.Rotation),
             Orthographic = lens.Projection == Projection3D.Orthographic, Jitter = jitter, Near = near, Far = far,
         };
     }
+
+    /// <summary>Places that go evenly through a pixel, however many of them are taken: from -0.5 to 0.5 about its middle.</summary>
+    /// <param name="number">From nought on.</param>
+    public static Vector2 WithinPixel(int number) => new(Halton(number + 1, 2) - 0.5f, Halton(number + 1, 3) - 0.5f);
 
     /// <summary>Clip space's x and y moved by <paramref name="shift"/> times w: the w column added into the x and y ones.</summary>
     private static Matrix4x4 Jittered(in Matrix4x4 plain, Vector2 shift)

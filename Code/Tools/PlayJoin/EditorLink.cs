@@ -5,6 +5,7 @@ using System.IO.Pipes;
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Play;
+using Fluxion.PlayJoin.Film;
 using Fluxion.PlayJoin.Live;
 
 namespace Fluxion.PlayJoin;
@@ -27,6 +28,13 @@ internal static class EditorLink
 
     public static void WaitForGame()
     {
+        if (Environment.GetEnvironmentVariable(FilmWire.Variable) is { Length: > 0 } film)
+        {
+            // Nobody plays it or looks into it. The programs that a game starts are not filmed.
+            Environment.SetEnvironmentVariable(FilmWire.Variable, null);
+            FilmRun.WaitForGame(FilmWire.Read(film));
+            return;
+        }
         _wish = PlayWire.WishOf(Environment.GetEnvironmentVariable(Wish));
         Environment.SetEnvironmentVariable(Wish, null);
         // The programs a game starts are not looked into.

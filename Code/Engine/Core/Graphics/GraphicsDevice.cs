@@ -557,10 +557,16 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>The last frame's pixels, RGBA, top row first; only while <see cref="Capturing"/>.</summary>
     public byte[] ReadPixels()
     {
-        if (_offscreen.IsNone) throw new InvalidOperationException("only a device drawing into a texture of its own can read its frame");
         var pixels = new byte[(int)(_madeAt.Width * _madeAt.Height * BytesPerPixel)];
-        Device.ReadTexture(_offscreen, pixels);
+        ReadPixels(pixels);
         return pixels;
+    }
+
+    /// <summary>The same into memory that is there, four bytes for each pixel: for who reads every frame.</summary>
+    public void ReadPixels(Span<byte> into)
+    {
+        if (_offscreen.IsNone) throw new InvalidOperationException("only a device drawing into a texture of its own can read its frame");
+        Device.ReadTexture(_offscreen, into);
     }
 
     /// <summary>Writes the last frame as a PNG.</summary>

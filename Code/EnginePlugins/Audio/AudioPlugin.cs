@@ -172,8 +172,9 @@ public struct AudioListener2D
     public AudioListener2D() { }
 }
 
-/// <summary>The device, the clips and the buses. Silent with no window: a server, a test, a captured run.</summary>
-public sealed partial class Sounds : GameService
+/// <summary>The device, the clips and the buses. Silent with no window: a server, a test, a captured run. While a film is made nothing goes to the loudspeakers, and the
+/// film gets what they would.</summary>
+public sealed partial class Sounds : GameService, IFilmed
 {
     /// <summary>Quieter than this is silence.</summary>
     public const float SilentDb = -80;
@@ -185,7 +186,8 @@ public sealed partial class Sounds : GameService
     private readonly Dictionary<string, AudioClipId> _byPath = [];
 
     public Sounds(GameApplication application)
-        : this(application, application.Window is not null && application.FixedFrameSeconds is null && OperatingSystem.IsWindows() ? Backend.Wasapi : Backend.None) { }
+        : this(application, application.IsFilmed ? Backend.Mixer
+            : application.Window is not null && application.FixedFrameSeconds is null && OperatingSystem.IsWindows() ? Backend.Wasapi : Backend.None) { }
 
     private Sounds(GameApplication application, Backend backend)
     {
@@ -202,6 +204,7 @@ public sealed partial class Sounds : GameService
         }
         Silent = Device.Info.Backend == Backend.None;
         application.HeldChanged += HoldOrLetGo;
+        application.Filmed.Add(this);
         application.Resources.AddReloader(this);
         HoldOrLetGo();
         Buses = new AudioBuses(Device, application.Plugins.TryGetSettings<AudioSettings>(out var settings) ? settings.Buses : []);
@@ -218,6 +221,18 @@ public sealed partial class Sounds : GameService
     internal static Sounds On(GameApplication application, Backend backend) => new(application, backend);
 
     public Device Device { get; }
+
+    /// <summary>What was mixed for a film last.</summary>
+    private float[] _filmed = [];
+
+    void IFilmed.AddSound(int channels, int rate, Span<float> into)
+    {
+        if (_filmed.Length < into.Length) _filmed = new float[into.Length];
+        var mixed = _filmed.AsSpan(0, into.Length);
+        mixed.Clear();
+        Device.Mix((uint)channels, (uint)rate, mixed);
+        for (var at = 0; at < into.Length; at++) into[at] += mixed[at];
+    }
 
     /// <summary>What the sounds are mixed on, by name.</summary>
     public AudioBuses Buses { get; }
@@ -317,6 +332,7 @@ public sealed partial class Sounds : GameService
     {
         if (!disposing) return;
         _application.HeldChanged -= HoldOrLetGo;
+        _application.Filmed.Remove(this);
         _application.Resources.RemoveReloader(this);
         Buses.Release();
         Device.Dispose();

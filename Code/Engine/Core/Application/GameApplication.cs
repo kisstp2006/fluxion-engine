@@ -49,7 +49,7 @@ public partial class GameApplication : IDisposable
         Console.Add(new ConsoleCommand("game.frame", "Runs one frame of a game held still, a fixed step long", (_, _) => _runsOne = IsHeld));
         Console.Add(new ConsoleCommand("game.speed", "Runs the game's clock faster or slower: game.speed 0.25; without a number it says how fast it runs", (console, words) => SayOrSetSpeed(console, words)));
         Console.Add(new ConsoleCommand("memory", "Says where the memory is, the computer's and the graphics card's", (console, _) => { foreach (var line in MemoryNow().Lines()) console.Print(line); }));
-        (_frameLimit, _standsAfterFirst) = (options.FrameLimit, options.StartsHeld);
+        (_frameLimit, _standsAfterFirst, IsFilmed) = (options.FrameLimit, options.StartsHeld, options.IsFilmed);
         var root = options.ProjectRoot;
         using var project = ReadProject(root, out var unreadable);
         var settings = project.Settings<ApplicationSettings>();
@@ -105,7 +105,7 @@ public partial class GameApplication : IDisposable
             var (width, height) = (options.Width ?? display.WindowSize.Width, options.Height ?? display.WindowSize.Height);
             var hasWindow = Context.Backend != Backend.None;
             // With no window, the null interface runs every layer and draws nothing.
-            if (hasWindow || options.Host is not null || backend == Fluxion.Rhi.Backend.None || options.CapturePath is not null || _makesAhead)
+            if (hasWindow || options.Host is not null || backend == Fluxion.Rhi.Backend.None || options.CapturePath is not null || _makesAhead || IsFilmed)
             {
                 using (Log.Group("Graphics device"))
                 {
@@ -116,7 +116,7 @@ public partial class GameApplication : IDisposable
                     };
                     if (hasWindow) (Window, Graphics) = OpenWindow(asked, backend, rendering.Adapter, rendering.Adapter == Fluxion.Rhi.Adapter.HighPerformance ? options.Card : 0, options.CapturePath is not null);
                     else if (options.Host is { } host) Graphics = GraphicsDevice.Beside(host, width, height);
-                    else Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture, backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
+                    else Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture && !IsFilmed, backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
                     Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");
                 }
                 if (Window is { } window) ShowWindow(window, Graphics, settings, display, options.StartsUnseen);
@@ -513,6 +513,13 @@ public partial class GameApplication : IDisposable
     public Context Context { get; }
     /// <summary>Whether another program runs it, whose graphics it shares: see <see cref="GameApplicationOptions.Host"/>.</summary>
     public bool IsGuest { get; }
+    /// <summary>Whether a film is made of the game instead of its being played (<see cref="GameApplicationOptions.IsFilmed"/>). What is on the screen for the one who
+    /// plays, as hints of keys, may stay away from it.</summary>
+    public bool IsFilmed { get; }
+    /// <summary>What does otherwise while a film is made: the renderer and other plugins' services add themselves.</summary>
+    public List<IFilmed> Filmed { get; } = [];
+    /// <summary>Whether the state runs on and nothing is drawn: for a film, of whose first minutes nothing is to be seen.</summary>
+    public bool IsUnseen { get; set; }
     /// <summary>Null without a window system.</summary>
     public Window? Window { get; }
     public InputManager Input { get; } = new();
@@ -840,7 +847,7 @@ public partial class GameApplication : IDisposable
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         // A minimised window is not drawn into, though a headset still shows the flat layers.
         var windowShown = Window?.IsIconified != true;
-        if (Graphics is not null && (windowShown || Graphics.Flat is not null) && (!PictureRests || Graphics.MovesOnItsOwn)) Graphics.DrawFrame(windowShown);
+        if (Graphics is not null && !IsUnseen && (windowShown || Graphics.Flat is not null) && (!PictureRests || Graphics.MovesOnItsOwn)) Graphics.DrawFrame(windowShown);
         if (IsHeld) _framesHeld++;
         FrameDrawn?.Invoke();
         // Once nothing draws the world that is left.
@@ -864,8 +871,8 @@ public partial class GameApplication : IDisposable
         return !QuitRequested;
     }
 
-    /// <summary>Whether it runs for a player: not for a set number of frames or for a picture, which go as fast as they can.</summary>
-    private bool RunsFreely => _frameLimit is null && _capturePath is null;
+    /// <summary>Whether it runs for a player: not for a set number of frames, for a picture or for a film, which go as fast as they can.</summary>
+    private bool RunsFreely => _frameLimit is null && _capturePath is null && !IsFilmed;
 
     /// <summary>A minimised game that runs on takes a frame for each fixed step.</summary>
     private long MinimizedFrameTicks => (long)((State?.WorldIfActive?.Time.FixedDelta ?? FrameTime.DefaultFixedDelta) * System.Diagnostics.Stopwatch.Frequency);
@@ -972,7 +979,7 @@ public partial class GameApplication : IDisposable
             () => _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none", MemoryNow()),
             () => SetState(null));
         _disposed = true;
-        LetGo(ref failed, savesSettings: !IsGuest);
+        LetGo(ref failed, savesSettings: !IsGuest && !IsFilmed);
         GC.SuppressFinalize(this);
         failed?.Throw();
     }

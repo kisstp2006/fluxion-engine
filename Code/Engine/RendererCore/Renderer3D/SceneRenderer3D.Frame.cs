@@ -235,7 +235,7 @@ public sealed partial class SceneRenderer3D
 
     /// <summary>The camera at the size drawn, with this frame's jitter.</summary>
     private CameraView3D ViewFrom(in FrameAtWork frame) => CameraView3D.From(frame.Lens, frame.Placed, _width, _height, _frame, frame.JitterLength, frame.OffAxis,
-        frame.InMirror is null ? CameraView3D.LeastFar : CameraView3D.LeastFarMirrored);
+        frame.InMirror is null ? CameraView3D.LeastFar : CameraView3D.LeastFarMirrored, frame.Paths is null ? PixelShift : default);
 
     /// <summary>What the camera asks of the picture, the buffers large enough for the scene, and the view everything after is drawn
     /// from.</summary>

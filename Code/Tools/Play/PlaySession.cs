@@ -49,6 +49,8 @@ public sealed class PlaySession : IPlayedGame
     public event Action<PlayState>? StateChanged;
     /// <summary>After the last line; once.</summary>
     public event Action<PlayEnd>? Ended;
+    /// <summary>After each step of a film (<see cref="PlayOptions.Film"/>).</summary>
+    public event Action<FilmState>? FilmGoesOn;
 
     public PlayState State { get; private set; }
 
@@ -69,13 +71,13 @@ public sealed class PlaySession : IPlayedGame
     }
 
     /// <summary>Asks the game to end as its window's close button does, and ends it by force when it does not in
-    /// <see cref="PlayOptions.StopTime"/>. A build under way is given up.</summary>
+    /// <see cref="PlayOptions.StopTime"/>. A build under way is given up. A film ends with the picture it is at, and what there is of it is kept.</summary>
     public async Task<PlayEnd> StopAsync()
     {
         if (!_started) return new PlayEnd(PlayOutcome.Stopped, null);
         // On other threads: to end a build or to wait for a program that is starting takes Windows a good while, and who asks is mostly a window.
         var givenUp = _stopping.CancelAsync();
-        await Task.Run(() => Write("quit")).ConfigureAwait(false);
+        await Task.Run(() => Write(_options.Film is null ? "quit" : FilmWire.Stop)).ConfigureAwait(false);
         await givenUp.ConfigureAwait(false);
         if (await Task.WhenAny(_end.Task, Task.Delay(_options.StopTime)).ConfigureAwait(false) != _end.Task) Kill();
         return await _end.Task.ConfigureAwait(false);
@@ -84,6 +86,9 @@ public sealed class PlaySession : IPlayedGame
     /// <summary>A command for the game's console, taken before its next frame: <c>renderer.vsync off</c>. False where no
     /// game runs.</summary>
     public bool Send(string command) => _game is not null && Write(command);
+
+    /// <summary>Has a film stand still, or go on. False where no game runs.</summary>
+    public bool PauseFilm(bool isPaused) => Send($"{FilmWire.Pause} {(isPaused ? "on" : "off")}");
 
     /// <summary>The same for a game that may be starting just now: it is waited for.</summary>
     private bool Write(string command)
@@ -202,7 +207,11 @@ public sealed class PlaySession : IPlayedGame
         if (_options.UserFolder is { } user) arguments.AddRange(["--user", Path.GetFullPath(user)]);
         arguments.AddRange(_options.Arguments);
         var start = File.Exists(program) ? Program(program, arguments) : Program("dotnet", [library, .. arguments]);
-        LetInto(start, library);
+        if (!LetInto(start, library) && _options.Film is not null)
+        {
+            Tell(new PlayLine(PlayLevel.Error, PlaySpeaker.Build, $"{library} was built without {Joins}, which makes films. An exported game has none."));
+            return NothingRan();
+        }
         Process game;
         lock (_program)
         {
@@ -215,8 +224,7 @@ public sealed class PlaySession : IPlayedGame
         try
         {
             Change(PlayState.Running);
-            await Task.WhenAll(EachLineAsync(game.StandardOutput, line => Tell(PlayText.OfGame(line, _folder))), EachLineAsync(game.StandardError, HearError))
-                .ConfigureAwait(false);
+            await Task.WhenAll(EachLineAsync(game.StandardOutput, Hear), EachLineAsync(game.StandardError, HearError)).ConfigureAwait(false);
             await game.WaitForExitAsync().ConfigureAwait(false);
             TellErrors();
             var stopped = _stopping.IsCancellationRequested;
@@ -232,17 +240,33 @@ public sealed class PlaySession : IPlayedGame
                 ProcessId = 0;
                 game.Dispose();
             }
+            // Of a film that came to no end.
+            if (_options.Film is { Form: FilmForm.Mp4 } film) File.Delete(FilmWire.UnfinishedOf(film.Output));
         }
     }
 
-    /// <summary>Has the game join <see cref="Live"/>, where it was built with what does that: .NET ends a program that has not the hook it is told of.</summary>
-    private void LetInto(ProcessStartInfo start, string library)
+    /// <summary>What lets a game be looked into, and makes films of it.</summary>
+    private const string Joins = "Fluxion.PlayJoin";
+
+    /// <summary>Has the game join <see cref="Live"/>, or make its film, where it was built with what does that: .NET ends a program that has not the hook it is told of.</summary>
+    /// <returns>Whether it was.</returns>
+    private bool LetInto(ProcessStartInfo start, string library)
     {
-        const string Hooks = "DOTNET_STARTUP_HOOKS", Joins = "Fluxion.PlayJoin";
-        if (!File.Exists(Path.Combine(Path.GetDirectoryName(library)!, Joins + ".dll"))) return;
-        start.Environment[LiveWire.Variable] = Live.Pipe;
+        const string Hooks = "DOTNET_STARTUP_HOOKS";
+        if (!File.Exists(Path.Combine(Path.GetDirectoryName(library)!, Joins + ".dll"))) return false;
+        if (_options.Film is { } film) start.Environment[FilmWire.Variable] = FilmWire.Write(film);
+        else start.Environment[LiveWire.Variable] = Live.Pipe;
         if (_options.ShownOnCard is { } card) start.Environment[LiveWire.CardVariable] = card.ToString(CultureInfo.InvariantCulture);
         start.Environment[Hooks] = start.Environment.TryGetValue(Hooks, out var others) && !string.IsNullOrEmpty(others) ? others + Path.PathSeparator + Joins : Joins;
+        return true;
+    }
+
+    /// <summary>A line of the output.</summary>
+    private void Hear(string line)
+    {
+        if (_options.Film is null || FilmWire.ReadState(line) is not { } state) Tell(PlayText.OfGame(line, _folder));
+        else
+            lock (_telling) Raise(() => FilmGoesOn?.Invoke(state));
     }
 
     /// <summary>A line of the error output. What .NET says of an exception nothing caught is one text to the program's end.</summary>

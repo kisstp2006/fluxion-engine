@@ -81,6 +81,9 @@ public sealed class GameApplicationOptions
     /// <summary>The card to draw on, by its LUID, where the project leaves the choice (<see cref="RenderingSettings.Adapter"/>) and the computer has it: that of the
     /// program that is to show the game's frames, as two cards cannot share a picture. Nought leaves it to the project.</summary>
     public ulong Card { get; set; }
+    /// <summary>Whether a film is made of the game instead of its being played: it draws into pictures without a window, on the graphics card, waits for no clock, and
+    /// keeps no settings. See <see cref="GameApplication.IsFilmed"/>.</summary>
+    public bool IsFilmed { get; set; }
     /// <summary>Whether another program plays the game and reads what it says: each log entry is then one line of JSON on
     /// the output (<see cref="Diagnostics.JsonLogWriter"/>), a line on the input is a command for the
     /// <see cref="GameApplication.Console"/>, and an error ends the game without waiting to be read in its window.</summary>

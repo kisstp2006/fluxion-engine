@@ -11,14 +11,16 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Fluxion.PlayJoin</RootNamespace>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
-    <Description>Lets a game started from an IDE join the editor that has its project open, and an editor look into the game it plays.</Description>
+    <Description>Lets a game started from an IDE join the editor that has its project open, an editor look into the game it plays, and a film be made of a game.</Description>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Play/PlayWire.cs" />
     <Compile Include="../Play/LiveWire.cs" />
+    <Compile Include="../Play/FilmWire.cs" />
     <Compile Include="../PlayPicture/PictureWire.cs" />
     <Compile Include="../SceneText/ScenePath.cs" />
     <InternalsVisibleTo Include="Fluxion.Live.Tests" />
+    <InternalsVisibleTo Include="Fluxion.Films.Tests" />
     <InternalsVisibleTo Include="Fluxion.ScriptingPlugin.Tests" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-debugdraw/Code/RendererCore/DebugDraw/Fluxion.DebugDraw/Fluxion.DebugDraw.csproj" />

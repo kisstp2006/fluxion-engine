@@ -21,7 +21,7 @@ public sealed class Renderer3DPlugin : GamePlugin;
 
 /// <summary>What the 3D world is drawn with while the game runs, and the layer that draws the running state's world.
 /// With no GPU, or one without compute shaders, nothing is drawn and the meshes are kept all the same.</summary>
-public sealed class Graphics3D : GameService, IMemoryHolder
+public sealed class Graphics3D : GameService, IMemoryHolder, IFilmed
 {
     private readonly GameApplication _application;
     private readonly RenderingSettings3D _settings;
@@ -47,6 +47,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
         GraphTarget.Add(MaterialX.Target);
         PicturePassLoader.AddTo(application, () => PassPictures);
         application.MemoryHolders.Add(this);
+        application.Filmed.Add(this);
         SayOfReservedLayers(application.Settings<LayerNames>().Render3D);
         if (application.Graphics is not { } graphics) return;
         Pictures.ForArray = (graphics.Device.Caps.Features & Fluxion.Rhi.Features.Bindless) == 0;
@@ -113,6 +114,24 @@ public sealed class Graphics3D : GameService, IMemoryHolder
     {
         HeldMemory3D.AddTo(report, Resources);
         if (_renderer is { } renderer) report.Add("3D meshes as the card has them", renderer.Pool.Entries.Count, renderer.Pool.ComputerBytes);
+    }
+
+    /// <summary>Every picture of a film has all that it needs, however long that takes.</summary>
+    void IFilmed.BeginFilm(string quality)
+    {
+        if (_renderer is null) return;
+        SceneRenderer3D.Repeatable = true;
+        if (quality.Length == 0) return;
+        if (Presets.TryGet(quality, out _)) _renderer.Use(quality);
+        else Log.Warning($"{Presets.None(quality)} The film uses the project's settings.");
+    }
+
+    bool IFilmed.IsReadyForFilm => _renderer?.Settled != false;
+
+    /// <summary>Each step looks through another place of the pixels. A picture of one step alone is as the game's.</summary>
+    void IFilmed.BeginStep(int step, int steps)
+    {
+        if (_renderer is not null) _renderer.PixelShift = steps > 1 && step < steps ? CameraView3D.WithinPixel(step) : default;
     }
 
     public ResourceManager Resources => _application.Resources;
@@ -187,6 +206,7 @@ public sealed class Graphics3D : GameService, IMemoryHolder
     {
         if (!disposing) return;
         _application.MemoryHolders.Remove(this);
+        _application.Filmed.Remove(this);
         _renderer?.Dispose();
         if (_ownPassPictures is null) return;
         Resources.RemoveReloader(_ownPassPictures);

@@ -22,6 +22,10 @@ public sealed partial class SceneRenderer3D
         set => Antialiasing = value ? Antialiasing3D.Temporal : Antialiasing3D.None;
     }
 
+    /// <summary>Moves the picture by a part of a pixel, for one that is made as the mean of several, as those of a film: its edges are smooth then. Where frames are gathered
+    /// (<see cref="TemporalAntialiasing"/>) they are moved already, and this does nothing.</summary>
+    public Vector2 PixelShift { get; set; }
+
     /// <summary>What a quality preset sets, as it is now: each number the nearest there can be to the one asked for.</summary>
     public QualityPreset3D Preset { get; private set; } = QualityPreset3D.Default;
 
