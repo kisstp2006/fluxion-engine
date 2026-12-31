@@ -506,6 +506,7 @@ internal sealed class DistanceFields3D : IDisposable
                 if (made.Field is not { } field || !made.Of.Places.Exists(at => pool.Entries[at] == _fieldOf[at]))
                 {
                     _pending--;
+                    made.Field?.LetGo();
                     Forget(made.Of);
                     continue;
                 }
@@ -542,13 +543,16 @@ internal sealed class DistanceFields3D : IDisposable
             if (of.Field is not null)
             {
                 // Without room for a finer field the one it has does.
+                field.LetGo();
                 AskedVoxels -= Voxels(field);
                 _pending--;
                 return false;
             }
             if (!_warnedFull) Log.Warning("The mesh distance field atlas is full. The fields of further meshes are less detailed.");
             _warnedFull = true;
-            if (field.Halved() is not { } coarser)
+            var coarser = field.Halved();
+            field.LetGo();
+            if (coarser is null)
             {
                 LeftOutCount++;
                 _pending--;
@@ -571,6 +575,7 @@ internal sealed class DistanceFields3D : IDisposable
         var (of, field, box, written) = _writing!.Value;
         if (of.Places.Count == 0)
         {
+            field.LetGo();
             _writing = null;
             return true;
         }

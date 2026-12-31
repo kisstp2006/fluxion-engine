@@ -2,6 +2,7 @@
 // Where an entity is in the world whatever it hangs from, the scripts of a world by
 // their type, and the files of a scene made ready while another plays.
 using System.Numerics;
+using Fluxion.Core.Memory;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
@@ -60,6 +61,19 @@ internal static partial class Program
                 Check(new ApiArgs(args).Chars(0).SequenceEqual(text) && new ApiArgs(args).Text(0) == text, $"a text comes to a call as it was given: {text}");
             }
         }
+    }
+
+    private static void MemoryForAWhile()
+    {
+        var numbers = new WorkMemory<int>(5);
+        for (var at = 0; at < numbers.Length; at++) numbers[at] = at * at;
+        Check(numbers.AsSpan().SequenceEqual([0, 1, 4, 9, 16]) && numbers.AsSpan(3, 2).SequenceEqual([9, 16]), "work memory holds what was written, whole and in part");
+        Check(Throws<ArgumentOutOfRangeException>(() => numbers[5] = 0) && Throws<ArgumentOutOfRangeException>(() => numbers[-1] = 0), "and nothing past its ends");
+        numbers.Dispose();
+        numbers.Dispose();
+        Check(numbers.Length == 0 && numbers.AsSpan().IsEmpty && Throws<ArgumentOutOfRangeException>(() => numbers[0] = 0), "let go of twice it is empty");
+        using var none = new WorkMemory<int>(0);
+        Check(none.AsSpan().IsEmpty, "none of it is none");
     }
 
     private static void ScriptsByType()

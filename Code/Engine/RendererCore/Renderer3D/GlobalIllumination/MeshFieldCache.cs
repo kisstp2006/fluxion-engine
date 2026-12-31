@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Fluxion.Core.Files;
+using Fluxion.Core.Memory;
 
 namespace Fluxion.Renderer3D;
 
@@ -57,8 +58,8 @@ internal static class MeshFieldCache
         if (Math.Min(header.Width, Math.Min(header.Height, header.Depth)) <= 0
             || Math.Max(header.Width, Math.Max(header.Height, header.Depth)) > MeshDistanceField3D.MostVoxels
             || voxels * (Marshal.SizeOf<Half>() + sizeof(uint)) != file.Length - file.Position) return null;
-        var distances = GC.AllocateUninitializedArray<Half>((int)voxels);
-        var surfaces = GC.AllocateUninitializedArray<uint>((int)voxels);
+        var distances = new WorkMemory<Half>((int)voxels);
+        var surfaces = new WorkMemory<uint>((int)voxels);
         file.ReadExactly(MemoryMarshal.AsBytes(distances.AsSpan()));
         file.ReadExactly(MemoryMarshal.AsBytes(surfaces.AsSpan()));
         return new MeshDistanceField3D(header.Width, header.Height, header.Depth, header.Corner, header.Voxel, header.Cube, header.Finest, header.Deepest, distances, surfaces);

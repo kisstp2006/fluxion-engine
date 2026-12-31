@@ -111,7 +111,7 @@ static class KeptOnDisk
                   && closer.FinerFor(100) is null, $"a mesh drawn a hundred times as large is worth a finer field, and that no finer one: {expected.Cube}, {large}");
             var again = MeshFieldCache.FieldOf(Ball(true), oneSided)!;
             check(Alike(expected, again), "one cut short on disk is made again");
-            var numbers = again.Surfaces.Select(word => word / (MeshDistanceField3D.PictureShift * MeshDistanceField3D.PictureShift)).Distinct().Order();
+            var numbers = again.Surfaces.AsSpan().ToArray().Select(word => word / (MeshDistanceField3D.PictureShift * MeshDistanceField3D.PictureShift)).Distinct().Order();
             check(numbers.SequenceEqual([0u, 1u]), "and its voxels name the two surfaces of the mesh");
         }
         finally
@@ -120,9 +120,14 @@ static class KeptOnDisk
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         }
 
-        static bool Alike(MeshDistanceField3D one, MeshDistanceField3D? other) =>
-            other is not null && (one.Width, one.Height, one.Depth, one.Corner, one.Voxel, one.Deepest) == (other.Width, other.Height, other.Depth, other.Corner, other.Voxel, other.Deepest)
-            && one.Distances.AsSpan().SequenceEqual(other.Distances) && one.Surfaces.AsSpan().SequenceEqual(other.Surfaces);
+        static bool Alike(MeshDistanceField3D one, MeshDistanceField3D? other)
+        {
+            if (other is null) return false;
+            var alike = (one.Width, one.Height, one.Depth, one.Corner, one.Voxel, one.Deepest) == (other.Width, other.Height, other.Depth, other.Corner, other.Voxel, other.Deepest)
+                && one.Distances.AsSpan().SequenceEqual(other.Distances.AsSpan()) && one.Surfaces.AsSpan().SequenceEqual(other.Surfaces.AsSpan());
+            GC.KeepAlive((one, other));
+            return alike;
+        }
     }
 
     /// <summary>What the smaller levels of a picture are, and that its blocks are the same however the work was shared out.</summary>

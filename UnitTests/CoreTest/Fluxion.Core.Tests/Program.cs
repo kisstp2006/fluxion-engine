@@ -395,6 +395,7 @@ internal static partial class Program
         PlayerSettingsFile,
         Saves,
         PlacesInTheWorld,
+        MemoryForAWhile,
         TextsOfCalls,
         PlacesInAFlatWorld,
         CubicCurves,

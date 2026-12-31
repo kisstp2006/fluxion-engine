@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Memory;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Threading;
 using Fluxion.Image;
@@ -63,32 +63,28 @@ public sealed partial class Textures2D
 
     /// <summary>A picture decoded and not yet on the graphics card. Its pixels are in memory of their own, given back the moment
     /// they are on the card: the runtime would keep that of a level's pictures long after.</summary>
-    internal sealed unsafe class PixelsAhead : IDisposable
+    internal sealed class PixelsAhead : IDisposable
     {
         private readonly Textures2D _textures;
-        private readonly int _length;
-        private void* _pixels;
+        private readonly WorkMemory<byte> _pixels;
 
         public PixelsAhead(Textures2D textures, string path, int width, int height, PictureImport import)
         {
             (_textures, Path, Width, Height, Import) = (textures, path, (uint)width, (uint)height, import);
-            _length = checked(width * height * BytesPerPixel);
-            _pixels = NativeMemory.Alloc((nuint)_length);
-            Interlocked.Add(ref textures._aheadBytes, _length);
+            _pixels = new WorkMemory<byte>(checked(width * height * BytesPerPixel));
+            Interlocked.Add(ref textures._aheadBytes, _pixels.Length);
         }
 
         public string Path { get; }
         public uint Width { get; }
         public uint Height { get; }
         public PictureImport Import { get; }
-        public Span<byte> Rgba => new(_pixels, _length);
+        public Span<byte> Rgba => _pixels.AsSpan();
 
         public void Dispose()
         {
-            if (_pixels == null) return;
-            NativeMemory.Free(_pixels);
-            _pixels = null;
-            Interlocked.Add(ref _textures._aheadBytes, -_length);
+            Interlocked.Add(ref _textures._aheadBytes, -_pixels.Length);
+            _pixels.Dispose();
         }
     }
 

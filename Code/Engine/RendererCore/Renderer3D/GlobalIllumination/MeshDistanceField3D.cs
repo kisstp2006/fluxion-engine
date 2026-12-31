@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.CompilerServices;
+using Fluxion.Core.Memory;
 using Fluxion.Core.Threading;
 
 namespace Fluxion.Renderer3D;
@@ -42,7 +43,7 @@ internal sealed class MeshDistanceField3D
     private const int PlaceBits = 24;
     public const int MostSurfaces = 1 << 32 - PlaceBits;
 
-    internal MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float cube, float finest, float deepest, Half[] distances, uint[] surfaces)
+    internal MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float cube, float finest, float deepest, WorkMemory<Half> distances, WorkMemory<uint> surfaces)
     {
         (Width, Height, Depth, Corner, Voxel, Cube, Finest) = (width, height, depth, corner, voxel, cube, finest);
         (Deepest, Distances, Surfaces) = (deepest, distances, surfaces);
@@ -61,14 +62,18 @@ internal sealed class MeshDistanceField3D
     /// with no inside (a plane, or faces that show both sides), which is thickened where it is read.</summary>
     public float Deepest { get; }
     /// <summary>x fastest, then y, then z; empty once the atlas holds them.</summary>
-    public Half[] Distances { get; private set; }
+    public WorkMemory<Half> Distances { get; }
     /// <summary>A word a voxel: the number of the nearest triangle's surface in its mesh above, and below its picture
     /// place's fraction (u plus v times <see cref="PictureShift"/>, each in <see cref="PictureSteps"/>); empty once the
     /// atlas holds them.</summary>
-    public uint[] Surfaces { get; private set; }
+    public WorkMemory<uint> Surfaces { get; }
 
     /// <summary>Its voxels let go once the atlas holds them; its size and place stay, for its instances' boxes.</summary>
-    public void LetGo() => (Distances, Surfaces) = ([], []);
+    public void LetGo()
+    {
+        Distances.Dispose();
+        Surfaces.Dispose();
+    }
 
     /// <summary>The field of <paramref name="mesh"/>; which of its surfaces show both faces is in
     /// <paramref name="surfaceTwoSided"/>. Null for a mesh with no triangles.</summary>
@@ -110,9 +115,9 @@ internal sealed class MeshDistanceField3D
                 (surfaceOf[triangle], twoSided[triangle]) = (surface, surfaceTwoSided[surface]);
         }
         var count = width * height * depth;
-        var unsigned = new float[count];
-        var behind = new bool[count];
-        var surfaces = new uint[count];
+        using var unsigned = new WorkMemory<float>(count);
+        using var behind = new WorkMemory<bool>(count);
+        var surfaces = new WorkMemory<uint>(count);
         var uvs = mesh.Uvs;
         Parallel.For(0, depth, BackgroundWork.SharedAlike, z =>
         {
@@ -136,8 +141,8 @@ internal sealed class MeshDistanceField3D
                     surfaces[at] = (uint)Math.Min(surfaceOf[triangle], MostSurfaces - 1) << PlaceBits | Packed(place);
                 }
         });
-        var distances = new Half[count];
-        var outside = Flood(unsigned, width, height, depth, voxel * SurfaceBand);
+        var distances = new WorkMemory<Half>(count);
+        using var outside = Flood(unsigned, width, height, depth, voxel * SurfaceBand);
         var deepest = 0f;
         for (var at = 0; at < count; at++)
         {
@@ -177,8 +182,8 @@ internal sealed class MeshDistanceField3D
         var (width, height, depth) = ((Width - 1) / steps.X + 1, (Height - 1) / steps.Y + 1, (Depth - 1) / steps.Z + 1);
         var voxel = Voxel * new Vector3(steps.X, steps.Y, steps.Z);
         var thickened = (MathF.Min(voxel.X, MathF.Min(voxel.Y, voxel.Z)) - MathF.Min(Voxel.X, MathF.Min(Voxel.Y, Voxel.Z))) * 0.5f;
-        var distances = new Half[width * height * depth];
-        var surfaces = new uint[distances.Length];
+        var distances = new WorkMemory<Half>(width * height * depth);
+        var surfaces = new WorkMemory<uint>(distances.Length);
         for (var z = 0; z < depth; z++)
             for (var y = 0; y < height; y++)
                 for (var x = 0; x < width; x++)
@@ -204,9 +209,10 @@ internal sealed class MeshDistanceField3D
     /// <summary>Which voxels are outside: reached from the grid's edge without passing a voxel within the band of a
     /// surface along the way it was stepped to (<paramref name="band"/> along x, y and z), or within it and beside one
     /// so reached.</summary>
-    private static bool[] Flood(float[] unsigned, int width, int height, int depth, Vector3 band)
+    private static WorkMemory<bool> Flood(WorkMemory<float> unsigned, int width, int height, int depth, Vector3 band)
     {
-        var outside = new bool[unsigned.Length];
+        var outside = new WorkMemory<bool>(unsigned.Length);
+        outside.AsSpan().Clear();
         var queue = new Queue<int>();
         void Visit(int x, int y, int z, float along)
         {
