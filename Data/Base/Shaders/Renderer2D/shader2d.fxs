@@ -2,6 +2,11 @@
 // The engine's part of a 2D shader: added after a game's .shader2d file, so that the file's lines keep their numbers, and after sprite-box.fxs. The
 // file's stages have become the functions sprite_moved and sprite_drawn, and what it writes into its target is in sprite_target.
 
+// What is laid over the thing that is drawn: a colour, and in a how much of the thing it covers.
+uniform SpriteCover {
+    vec4 sprite_cover;
+}
+
 varying vec2 sprite_box;
 varying vec2 sprite_world;
 varying vec2 sprite_view;
@@ -48,5 +53,5 @@ fragment {
     SCREEN_UV = vec2(VIEW_UV.x, 0.5 - (VIEW_UV.y - 0.5) * sprite_flip);
     sprite_target = vec4(0.0);
     sprite_drawn();
-    target = laid_over(sprite_target);
+    target = laid_over(vec4(mix(sprite_target.rgb, sprite_cover.rgb, sprite_cover.a), sprite_target.a));
 }

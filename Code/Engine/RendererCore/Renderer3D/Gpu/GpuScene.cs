@@ -97,6 +97,8 @@ internal sealed class GpuScene : IDisposable
     private readonly ComponentChanges<MeshInstance3D> _meshes = new();
     private readonly ComponentChanges<Material3D> _materialsOf = new();
     private readonly ComponentChanges<SurfaceMaterials3D> _dressOf = new();
+    private readonly ComponentChanges<MaterialValues3D> _valuesOf = new();
+    private readonly OwnMaterials _own;
     /// <summary>The materials of the surfaces of the mesh being placed.</summary>
     private int[] _dress = [];
     /// <summary>The slots to place this frame, and those waiting for a mesh or a material that is still loading.</summary>
@@ -121,7 +123,7 @@ internal sealed class GpuScene : IDisposable
 
     public GpuScene(Device device, GeometryPool pool, MaterialTable materials, ResourceManager resources, BufferCopy3D copy)
     {
-        (_pool, _materials, _resources) = (pool, materials, resources);
+        (_pool, _materials, _resources, _own) = (pool, materials, resources, new(materials));
         Instances = new(device, "3D instances", FirstInstances, scatters: true, copy: copy);
         Bones = new(device, "3D bones", 1, copy: copy);
         MorphWeights = new(device, "3D morph weights", 1, copy: copy);
@@ -254,6 +256,7 @@ internal sealed class GpuScene : IDisposable
         WorkInTurns.MayPause();
         foreach (var slot in _givenUp) _free.Push(slot);
         _givenUp.Clear();
+        _own.Follow();
         _materials.WriteMovers();
         FindDue(world.Entities, alpha);
         FindDueBent(deformations);
@@ -375,6 +378,7 @@ internal sealed class GpuScene : IDisposable
         _movedLast.Clear();
         _bent.Clear();
         _waves.Clear();
+        _own.Clear();
         Corners.Clear();
         (MeshletRuns, Drawable, FullCorners) = (0, default, 0);
         Layout++;
@@ -394,6 +398,7 @@ internal sealed class GpuScene : IDisposable
         WorkInTurns.MayPause();
         _materialsOf.Follow(entities);
         _dressOf.Follow(entities);
+        _valuesOf.Follow(entities);
         WorkInTurns.MayPause();
         foreach (var gone in _meshes.Gone) GiveUp(gone);
         foreach (var gone in _moves.Gone) GiveUp(gone);
@@ -412,6 +417,8 @@ internal sealed class GpuScene : IDisposable
         foreach (var entity in _materialsOf.Gone) Due(SlotOf(entity));
         foreach (var entity in _dressOf.Changed) Due(SlotOf(entity));
         foreach (var entity in _dressOf.Gone) Due(SlotOf(entity));
+        foreach (var entity in _valuesOf.Changed) Due(SlotOf(entity));
+        foreach (var entity in _valuesOf.Gone) Due(SlotOf(entity));
         foreach (var entity in _looksChanged) Due(SlotOf(entity));
         _looksChanged.Clear();
         if (_lightmapsChanged || _reachesChanged)
@@ -507,6 +514,7 @@ internal sealed class GpuScene : IDisposable
         var slot = SlotOf(entity);
         if (slot < 0) return;
         if (_slots[slot].Bent) StopBending(slot);
+        _own.LetGo(entity);
         Hide(slot, waiting: false);
         _slots[slot] = new Slot { Mesh = NoMesh, MovedFrame = _slots[slot].MovedFrame, RestyledFrame = _slots[slot].RestyledFrame };
         _givenUp.Add(slot);
@@ -519,7 +527,8 @@ internal sealed class GpuScene : IDisposable
         ref var instance = ref entities.Find<MeshInstance3D>(entity);
         if (Unsafe.IsNullRef(ref local) || Unsafe.IsNullRef(ref instance)) return;
         ref var look = ref entities.Find<Material3D>(entity);
-        Place(slot, local, instance, Unsafe.IsNullRef(ref look) ? default : look.Material, ref entities.Find<SurfaceMaterials3D>(entity), transforms, alpha, deformations);
+        Place(slot, local, instance, Unsafe.IsNullRef(ref look) ? default : look.Material, ref entities.Find<SurfaceMaterials3D>(entity), ref entities.Find<MaterialValues3D>(entity), transforms, alpha,
+            deformations);
     }
 
     /// <summary>The place of the material of each surface of a mesh where single ones are given another than the rest, all of them once they have loaded:
@@ -549,9 +558,35 @@ internal sealed class GpuScene : IDisposable
         return default;
     }
 
+    /// <summary>The same for a thing with values of its own: in place of each material that it wears the copy that is its own.</summary>
+    /// <param name="dress">As <see cref="Dress"/> has it, with <paramref name="over"/>.</param>
+    private ReadOnlySpan<int> DressOwn(EntityId thing, Mesh3D mesh, in MaterialValues3D values, ReadOnlySpan<int> dress, ref uint over, ref bool waits)
+    {
+        _own.Begin(thing);
+        var surfaces = mesh.Surfaces;
+        if (over != GpuConstants.NoMaterial) over = (uint)_own.Of(thing, (int)over, values);
+        else if (surfaces.Length > 0)
+        {
+            if (_dress.Length < surfaces.Length) _dress = new int[surfaces.Length];
+            var isOne = true;
+            for (var surface = 0; surface < surfaces.Length; surface++)
+            {
+                // As the mesh wears no copy of what is still on its way, it is looked at again.
+                waits |= dress.IsEmpty && _resources.StateOf(surfaces[surface].Material) == ResourceState.Loading;
+                _dress[surface] = _own.Of(thing, dress.IsEmpty ? _materials.Resolve(surfaces[surface].Material).Index : dress[surface], values);
+                isOne &= _dress[surface] == _dress[0];
+            }
+            dress = isOne ? default : _dress.AsSpan(0, surfaces.Length);
+            if (isOne) over = (uint)_dress[0];
+        }
+        _own.End(thing);
+        return dress;
+    }
+
     /// <summary>Writes a slot's instance where it is, or leaves it unseen while its mesh is not ready.</summary>
     /// <param name="surfaces">The materials given to single surfaces; a null reference where there are none.</param>
-    private void Place(int slot, in Transform3D local, in MeshInstance3D instance, Handle<Material> look, ref SurfaceMaterials3D surfaces, Transforms3D transforms,
+    /// <param name="values">What it alone has otherwise than its materials; a null reference for nothing.</param>
+    private void Place(int slot, in Transform3D local, in MeshInstance3D instance, Handle<Material> look, ref SurfaceMaterials3D surfaces, ref MaterialValues3D values, Transforms3D transforms,
                        float alpha, Deformations3D? deformations)
     {
         ref var kept = ref _slots[slot];
@@ -568,6 +603,8 @@ internal sealed class GpuScene : IDisposable
         var drawnWith = MaterialOf(look);
         var waits = false;
         var dress = isGiven || Unsafe.IsNullRef(ref surfaces) ? default : Dress(mesh, surfaces, ref drawnWith, out waits);
+        if (Unsafe.IsNullRef(ref values)) _own.LetGo(entity);
+        else dress = DressOwn(entity, mesh, values, dress, ref drawnWith, ref waits);
         var worn = drawnWith == GpuConstants.NoMaterial ? null : _materials.At((int)drawnWith);
         if (_pool.Find(mesh, _materials, worn, dress) is not { } entry)
         {

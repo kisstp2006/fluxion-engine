@@ -347,6 +347,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             var sprites = chunk.Column<Sprite2D>(1);
             // Found once a chunk: empty where its sprites show their own textures, as nearly all do.
             var views = chunk.Optional<ViewTexture>();
+            var own = chunk.Optional<MaterialValues2D>();
             var entities = chunk.Entities;
             for (var row = 0; row < sprites.Length; row++)
             {
@@ -360,7 +361,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var width = size.X * placed.ScaleX;
                 var height = size.Y * placed.ScaleY;
                 var reach = MathF.Abs(width) + MathF.Abs(height);
-                ref readonly var worn = ref _worn.Of(sprite.Material);
+                ref readonly var worn = ref own.IsEmpty ? ref _worn.Of(sprite.Material) : ref _worn.Of(sprite.Material, own[row]);
                 reach += worn.Reach;
                 if (placed.X + reach < left || placed.X - reach > right || placed.Y + reach < top || placed.Y - reach > bottom)
                 {
@@ -393,6 +394,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         {
             var places = chunk.Column<Transform2D>(0);
             var tileMaps = chunk.Column<TileMap2D>(1);
+            var own = chunk.Optional<MaterialValues2D>();
             var entities = chunk.Entities;
             for (var row = 0; row < tileMaps.Length; row++)
             {
@@ -410,7 +412,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var across = new Vector2(cosine, sine) * (tileWidth * placed.ScaleX);
                 var down = new Vector2(-sine, cosine) * (tileHeight * placed.ScaleY);
                 // How far a chunk reaches from its middle, however it is turned: a quad is one cell, so no tile leaves it.
-                var worn = _worn.Of(map.Material);
+                var worn = own.IsEmpty ? _worn.Of(map.Material) : _worn.Of(map.Material, own[row]);
                 var reach = (Vector2.Abs(across) + Vector2.Abs(down)) * (TileChunk.Side / 2f) + new Vector2(worn.Reach);
                 var origin = new Vector2(placed.X, placed.Y);
                 var tint = new Vector4(map.Tint.R, map.Tint.G, map.Tint.B, map.Tint.A) * worn.Tint;
@@ -488,6 +490,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         {
             var places = chunk.Column<Transform2D>(0);
             var labels = chunk.Column<Text2D>(1);
+            var own = chunk.Optional<MaterialValues2D>();
             var entities = chunk.Entities;
             for (var row = 0; row < labels.Length; row++)
             {
@@ -510,7 +513,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 laid.Fit(face, label, text, texts.VersionOf(entity));
                 var scale = MathF.Max(MathF.Abs(placed.ScaleX), MathF.Abs(placed.ScaleY));
                 var reach = laid.Width * MathF.Abs(placed.ScaleX) + laid.Height * MathF.Abs(placed.ScaleY) + label.Size * 2 * scale;
-                ref readonly var worn = ref _worn.Of(label.Material);
+                ref readonly var worn = ref own.IsEmpty ? ref _worn.Of(label.Material) : ref _worn.Of(label.Material, own[row]);
                 reach += worn.Reach;
                 if (placed.X + reach < left || placed.X - reach > right || placed.Y + reach < top || placed.Y - reach > bottom)
                 {

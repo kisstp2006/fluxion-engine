@@ -298,7 +298,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>How many times <see cref="AfterShaders"/> became others.</summary>
     public int SurfacesRevision => FindShaders()._surfacesRevision;
     /// <summary>The numbers of the shaders that solid surfaces are drawn with now.</summary>
-    public HashSet<int> SolidDrawn { get; } = [];
+    public HashSet<int> SolidDrawn => FindDrawn()._solidDrawn;
 
     private List<SurfaceShader3D> _solidShaders = [], _afterShaders = [], _movers = [], _cutters = [];
     private int _surfacesRevision;
@@ -341,7 +341,7 @@ internal sealed class MaterialTable : IDisposable
     public bool RunsOnCorners(int number) => Movers.Any(shader => shader.Number == number) || _shaders.Exists(shader => shader is { MovesCorners: true } && shader.Number == number);
 
     /// <summary>Whether the shader of any material moves corners now, and that of one of them; null where none does.</summary>
-    public bool MoveCorners { get; private set; }
+    public bool MoveCorners => FindDrawn()._moveCorners;
     public SurfaceShader3D? MoverOf(int index) => _shaders[index] is { MovesCorners: true } shader ? shader : null;
 
     /// <summary>A rise each time what a material's shader moves corners by is written: its values, or a finer one of its pictures.</summary>
@@ -386,13 +386,23 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>Whether a material's holes are where <paramref name="shader"/>, which it is drawn with, says.</summary>
     private bool IsCutBy(int index, SurfaceShader3D? shader) => CutsHoles(index, shader) && _cutRuns.Contains(shader!.Number);
 
-    private void FindSolidDrawn()
+    /// <summary>Looked for once it is asked for: many materials may be written in one frame.</summary>
+    private MaterialTable FindDrawn()
     {
-        SolidDrawn.Clear();
+        if (!_drawnChanged) return this;
+        _drawnChanged = false;
+        _solidDrawn.Clear();
+        _moveCorners = false;
         for (var index = 0; index < _materials.Count; index++)
-            if (_shaders[index] is { SaysSurface: true } shader && !_after[index]) SolidDrawn.Add(shader.Number);
-        MoveCorners = _shaders.Exists(shader => shader is { MovesCorners: true });
+        {
+            if (_shaders[index] is not { } shader) continue;
+            _moveCorners |= shader.MovesCorners;
+            if (shader.SaysSurface && !_after[index]) _solidDrawn.Add(shader.Number);
+        }
+        return this;
     }
+    private readonly HashSet<int> _solidDrawn = [];
+    private bool _drawnChanged, _moveCorners;
 
     /// <summary>A material's place, adding it the first time; the default for none or one not loaded.</summary>
     public (int Index, Material Material) Resolve(Handle<Material> handle)
@@ -405,6 +415,32 @@ internal sealed class MaterialTable : IDisposable
 
     /// <summary>Whether a material, by its place, is alpha-tested or shows both faces.</summary>
     public Material At(int index) => _materials[index];
+
+    /// <summary>Places given back, for the next that are taken: at once, and once no mesh is laid out for what stood there.</summary>
+    private readonly List<int> _leftRows = [];
+    private readonly Stack<int> _freeRows = new();
+    /// <summary>What stands in a place that is given back.</summary>
+    private readonly Material _nobodys = new() { Name = "nobody's" };
+
+    /// <summary>A place for a material that is let go of before the table is (<see cref="GiveBackRow"/>).</summary>
+    internal int TakeRow(Material material)
+    {
+        if (!_freeRows.TryPop(out var place)) return AddMaterial(material);
+        material.Places.Put(this, place);
+        _laidOut[place] = (material.Revision, material.Layout, material.Holes);
+        PutInto(place, material);
+        return place;
+    }
+
+    internal void GiveBackRow(int place)
+    {
+        _materials[place].Places.Forget(this);
+        PutInto(place, _nobodys);
+        _leftRows.Add(place);
+    }
+
+    /// <summary>All else that is known of the place is told apart from what stands there now once it is written.</summary>
+    private void PutInto(int place, Material material) => (_materials[place], _revisions[place]) = (material, material.Revision - 1);
 
     private int AddMaterial(Material material)
     {
@@ -454,6 +490,9 @@ internal sealed class MaterialTable : IDisposable
         _movedOtherwise.Clear();
         cut.UnionWith(_cutAnew);
         _cutAnew.Clear();
+        laidOut.UnionWith(_leftRows);
+        foreach (var place in _leftRows) _freeRows.Push(place);
+        _leftRows.Clear();
         var known = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_laidOut);
         for (var index = 0; index < known.Length; index++)
         {
@@ -911,7 +950,7 @@ internal sealed class MaterialTable : IDisposable
         _cutByShader[index] = IsCutBy(index, drawn);
         Write(index, material);
         _writing = NotWriting;
-        if (before is not null || drawn is not null) FindSolidDrawn();
+        _drawnChanged |= before is not null || drawn is not null;
         _cornersWritten[index]++;
         if (!ReferenceEquals(before, drawn) && (before is { MovesCorners: true } || drawn is { MovesCorners: true })) _movedOtherwise.Add(index);
         // Its shader may have cut by any of what was written.

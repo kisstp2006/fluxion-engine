@@ -60,6 +60,7 @@ static class Materials2D
             Screen(stage, check);
             Corners(stage, check);
             LettersAndTiles(stage, check);
+            Alone(stage, check);
             Followed(stage, said, check);
             OfNodes(stage, said, check);
             Quiet(stage, check);
@@ -312,6 +313,56 @@ static class Materials2D
         check(green > 100, $"a shader draws letters: {green} pixels are as it says");
         check(stage.Is(8, 56, 135, 135, (int)(8.5f / 64 * 255)) && stage.Is(24, 56, 135, 135, (int)(24.5f / 64 * 255)), $"and tiles, each for itself: {stage.At(8, 56)} {stage.At(24, 56)}");
         check(stage.Is(40, 56, 255, 0, 128), $"whose tint is times the material's: {stage.At(40, 56)}");
+    }
+
+    /// <summary>What one thing has otherwise than the others of its material: a colour that covers it, with a shader of its own, with one of the game's and with none, and values of the
+    /// shader.</summary>
+    private static void Alone(Stage stage, Action<bool, string> check)
+    {
+        stage.Fresh();
+        var halves = stage.Picture("halves.png", TextureFilter.Nearest);
+        var enemies = Enumerable.Range(0, 3).Select(at => stage.Sprite(at * 20, 0, 20, new Sprite2D { Texture = halves })).ToArray();
+        enemies[1].Add(new MaterialValues2D());
+        stage.Show();
+        check(stage.Is(25, 10, 255, 0, 0) && stage.Is(35, 10, 0, 255, 0) && stage.Stats.DrawCalls == 1, $"a thing with nothing otherwise is drawn with the others: {stage.At(25, 10)} {stage.Stats.DrawCalls}");
+        enemies[1].Get<MaterialValues2D>().Value.Cover = Color.White;
+        stage.Show();
+        check(stage.Is(5, 10, 255, 0, 0) && stage.Is(25, 10, 255, 255, 255) && stage.Is(35, 10, 255, 255, 255) && stage.Is(45, 10, 255, 0, 0), $"one of three flashes white: {stage.At(5, 10)} {stage.At(25, 10)} {stage.At(45, 10)}");
+        enemies[1].Get<MaterialValues2D>().Value.Cover = new Color(0, 0, 1, 0.5f);
+        enemies[2].Add(new MaterialValues2D { Cover = new Color(0, 0, 1, 0.5f) });
+        stage.Show();
+        check(stage.Is(25, 10, 128, 0, 128) && stage.Is(35, 10, 0, 128, 128) && stage.Is(45, 10, 128, 0, 128), $"or is covered by half: {stage.At(25, 10)} {stage.At(35, 10)}");
+        check(stage.Stats.DrawCalls == 2, $"and those that have the same are drawn together: {stage.Stats.DrawCalls}");
+
+        // What is not there of a picture stays so, and the way it is laid over what is there.
+        stage.Fresh();
+        stage.Sprite(0, 0, 20, new Sprite2D { Tint = new Color(1, 0, 0, 0.5f) }).Add(new MaterialValues2D { Cover = Color.White });
+        stage.Sprite(20, 0, 20, new Sprite2D { Tint = new Color(1, 0, 0), Blend = SpriteBlend.Multiply }).Add(new MaterialValues2D { Cover = new Color(0, 1, 0) });
+        stage.Show();
+        check(stage.Is(10, 10, 153, 179, 204) && stage.Is(30, 10, 0, 102, 0), $"it is as see-through as it was, and laid over what is there in its own way: {stage.At(10, 10)} {stage.At(30, 10)}");
+
+        stage.Fresh();
+        var paints = stage.Of("paints", new Material2D(), "uniform Look { vec3 paint = vec3(0.0, 0.0, 1.0); }\nfragment {\n    target = vec4(paint, 1.0);\n}\n");
+        var painted = Enumerable.Range(0, 3).Select(at => stage.Sprite(at * 20, 0, 20, new Sprite2D { Material = paints })).ToArray();
+        var green = new MaterialValues2D();
+        green.Values.Set("paint", new Vector4(0, 1, 0, 0));
+        painted[1].Add(green);
+        painted[2].Add(new MaterialValues2D { Cover = Color.White });
+        stage.Show();
+        check(stage.Is(10, 10, 0, 0, 255) && stage.Is(30, 10, 0, 255, 0) && stage.Is(50, 10, 255, 255, 255), $"over a shader of the game's too, whose values one may have otherwise: {stage.At(10, 10)} {stage.At(30, 10)} {stage.At(50, 10)}");
+
+        stage.Fresh();
+        var words = stage.World.Spawn(Transform2D.At(0, 0), new Text2D { Size = 40, Color = Color.Red }, new MaterialValues2D { Cover = Color.Green });
+        words.SetText("■■");
+        var map = stage.World.Spawn(Transform2D.At(0, 48), TileMap2D.Of(default) with { Tint = Color.Red });
+        map.SetTile(0, 0, TileCell.At(0, 0, 0));
+        map.Add(new MaterialValues2D { Cover = new Color(0, 0, 1) });
+        stage.Show();
+        var covered = 0;
+        for (var y = 0; y < 48; y++)
+            for (var x = 0; x < (int)Width; x++)
+                if (stage.Is(x, y, 0, 255, 0)) covered++;
+        check(covered > 100 && stage.Is(8, 56, 0, 0, 255), $"letters and tiles are covered as sprites are: {covered}, {stage.At(8, 56)}");
     }
 
     /// <summary>Materials made of nodes: worn as those of files, their colours as an eye sees them, and a number that is dragged compiles nothing.</summary>

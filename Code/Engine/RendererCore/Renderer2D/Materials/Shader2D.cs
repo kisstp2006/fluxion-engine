@@ -19,6 +19,8 @@ public sealed class Shader2D : FlatShader
 {
     public const string Extension = ".shader2d";
     private const string VertexStage = "vertex";
+    /// <summary>The uniform block with what covers the thing that is drawn.</summary>
+    internal const string CoverBlock = "SpriteCover";
 
     private static readonly Lazy<string> Box = new(() => Part("sprite-box.fxs")), Draw = new(() => Part("shader2d.fxs")),
         Over = new(() => Part("sprite-over.fxs")), Multiplied = new(() => Part("sprite-multiplied.fxs"));
@@ -69,6 +71,9 @@ public sealed class Shader2D : FlatShader
 
     internal override string SourceFor(SpriteBlend blend) =>
         blend == SpriteBlend.Multiply ? File.Source.Replace(Over.Value, Multiplied.Value, StringComparison.Ordinal) : File.Source;
+
+    /// <summary>What draws a thing without a shader of its own where a colour covers it.</summary>
+    internal static Shader2D ReadPlain() => new("plain" + Extension, Part("plain" + Extension));
 
     /// <summary>The engine's own shader of what has no material, laid over what is there in one of the ways.</summary>
     internal static string PlainSource(SpriteBlend blend) => Box.Value + (blend == SpriteBlend.Multiply ? Multiplied : Over).Value + Part("sprite.fxs");

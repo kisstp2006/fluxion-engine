@@ -32,9 +32,10 @@ internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStag
     /// <summary>A shader made for this device, and the slots of what it reads; none of a pipeline where the driver refused it.</summary>
     internal readonly record struct Made(Fluxion.Rhi.Shader Shader, Pipeline Pipeline)
     {
-        /// <summary>The slots of the engine's uniform block and its own, and those of what the thing shows and of the screen.</summary>
+        /// <summary>The slots of the engine's uniform block and its own, of the one with what covers the thing, and those of what the thing shows and of the screen.</summary>
         public uint Engine { get; init; } = None;
         public uint Values { get; init; } = None;
+        public uint Cover { get; init; } = None;
         public uint Picture { get; init; } = None;
         public uint Screen { get; init; } = None;
         /// <summary>Those of a 3D world's depths, and of its normals and motions, which a pass over its picture reads.</summary>
@@ -72,7 +73,8 @@ internal sealed class FlatShaderPipelines(GraphicsDevice graphics, Func<FlatStag
         static uint SlotOf(string[] names, Predicate<string> isIt) => Array.FindIndex(names, isIt) is >= 0 and var slot ? (uint)slot : None;
         return new Made(stages.Shader, _device.CreatePipeline(setupOf(stages, blend)))
         {
-            Engine = SlotOf(stages.Blocks, name => name != shader.File.BlockName), Values = SlotOf(stages.Blocks, name => name == shader.File.BlockName),
+            Engine = SlotOf(stages.Blocks, name => name != shader.File.BlockName && name != Shader2D.CoverBlock), Values = SlotOf(stages.Blocks, name => name == shader.File.BlockName),
+            Cover = SlotOf(stages.Blocks, static name => name == Shader2D.CoverBlock),
             Picture = SlotOf(stages.Textures, FlatShader.IsPicture), Screen = SlotOf(stages.Textures, FlatShader.IsScreen),
             Depth = SlotOf(stages.Textures, static name => name == PassShader.DepthTexture), Surface = SlotOf(stages.Textures, static name => name == PassShader.SurfaceTexture),
             Own = [.. shader.Pictures.Select(picture => SlotOf(stages.Textures, name => name == picture.Name))],
