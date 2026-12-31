@@ -565,10 +565,11 @@ public sealed partial class SceneRenderer3D
         // Whichever of them the frame's light is (FrameLight).
         ReadOnlySpan<GraphResource> frameLight = [.. gathered, _post.BlurredResource, .. _cameraPasses.GatheredResources];
         _histogramPass = graph.AddPass("exposure histogram", Histogram).ReadsAll(frameLight).Reads(_gExposure).Writes(_gHistogram).Index;
-        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).ReadsAll(frameLight).Writes(_gLocalCounts).Index;
+        // The glow first: the grid is filled with the light as the picture shows it, or it would be empty where only the glow is so bright.
+        _post.BuildGlowAndGrading(graph, frameLight);
+        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).ReadsAll(frameLight).Reads(_post.GlowResource).Writes(_gLocalCounts).Index;
         _localBlurPass = graph.AddPass("local exposure blur", LocalBlur).Binds(_gLocalCounts).Writes(_gLocalBlurred).Index;
         _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
-        _post.BuildGlowAndGrading(graph, frameLight);
         ReadOnlySpan<GraphResource> toned = [.. frameLight, _gHistoryToon[0], _gHistoryToon[1], _gLocalBlurred, _post.GlowResource, _post.LookupResource, _post.ColorLookupResource];
         _tonePass = graph.AddPass("tone", Tone).ReadsAll(toned).Reads(_gDepth).Reads(_gPrepass).Reads(_gExposure)
             .Draws(_post.TonedResource).Draws(_cameraPasses.FinishedResources[0]).Index;

@@ -85,6 +85,7 @@ public sealed partial class SceneRenderer3D
         BindLighting(list);
         _post.Bind(list);
         list.SetTexture(0, FrameLight, _point);
+        list.SetTexture(1, _post.Glow, _linear);
         list.SetStorageBuffer(0, _localCounts);
         list.Dispatch(_localWidth, _localHeight);
     }

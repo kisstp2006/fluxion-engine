@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The frame's light with its glow in it, as the picture shows it and as local exposure measures it. The includer declares the glow as
+// `texture2d glow_light : <slot>;` first.
+vec3 with_glow(vec3 light, vec2 uv) {
+    return (picture_flags & picture_glow) != 0u ? mix(light, sample_level(glow_light, uv, 0.0).rgb, glow.x) : light;
+}

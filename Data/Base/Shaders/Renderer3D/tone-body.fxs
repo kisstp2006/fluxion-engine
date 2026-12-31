@@ -16,12 +16,16 @@ texture2d glow_light : 5;
 texture3d grading_lookup : 6;
 texture3d color_lookup_volume : 8;
 
+#include "glow-read.fxs"
+
 const uint curve_agx = 0u;
 const uint curve_neutral = 1u;
 const uint curve_aces = 2u;
 const uint curve_filmic = 3u;
 const uint curve_agx_blender = 5u;
 const float middle_grey = 0.18;
+// How much must have fallen round a place in local exposure's grid for it to count in full: as many pixels as a sixty-fourth of a cell.
+const float local_trusted = 1.0 / 64.0;
 // AgX's log space, in stops; where PBR Neutral starts compressing, and how much it greys what it compresses.
 const float agx_least_stops = -12.47393;
 const float agx_most_stops = 4.026069;
@@ -135,30 +139,29 @@ vec3 looked_up(vec3 colour) {
 
 // Local exposure: the light's stops split into the grid's blurred base and the detail over it; the base pulled toward
 // middle grey, by more in the highlights than in the shadows as set, and the detail kept.
+// Where few pixels or none fell at such a light, the pixel is more and more its own base.
 vec3 locally_exposed(vec3 colour, vec2 pixel) {
     float luminance = luminance_of(colour);
     float stops = log2(max(luminance, least_squared));
     float place = clamp((stops - local_least_stops) / local_exposure.w, 0.0, 1.0);
     vec3 grid_place = vec3(pixel / (float(local_cell_pixels) * local_grid.xy), (place * (local_grid.z - 1.0) + 0.5) / local_grid.z);
     vec4 cell = sample_level(local_blurred, grid_place, 0.0);
-    vec3 result = colour;
-    if (cell.y > least_light) {
-        float base = local_least_stops + (cell.x / cell.y) * local_exposure.w;
-        float middle = log2(middle_grey);
-        float pulled = middle + (base - middle) * (base > middle ? local_exposure.x : local_exposure.y);
-        float wanted = pulled + (stops - base) * local_exposure.z;
-        result = colour * exp2(wanted - stops);
-    }
-    return result;
+    float mean = mix(place, cell.x / max(cell.y, least_light), clamp(cell.y / local_trusted, 0.0, 1.0));
+    float base = local_least_stops + mean * local_exposure.w;
+    float middle = log2(middle_grey);
+    float pulled = middle + (base - middle) * (base > middle ? local_exposure.x : local_exposure.y);
+    float wanted = pulled + (stops - base) * local_exposure.z;
+    return colour * exp2(wanted - stops);
 }
 
-// The exposed light as the picture shows it: exposed locally, graded, and through the tone curve, a toon surface's
-// share through its own.
-vec3 pictured(vec3 colour, float toon, float headroom, vec2 pixel) {
+// The exposed light as the picture shows it: exposed locally, the lens's flare laid over it, graded, and through the tone curve, a toon
+// surface's share through its own. The grid was filled without the flare, which would be looked up where it is empty.
+vec3 pictured(vec3 colour, vec3 flare, float toon, float headroom, vec2 pixel) {
     vec3 result = colour;
     if ((light_flags & lighting_local_exposure) != 0u) {
         result = locally_exposed(result, pixel);
     }
+    result = result + flare;
     if ((picture_flags & picture_graded) != 0u) {
         result = graded(result);
     }
@@ -188,10 +191,7 @@ vec4 shown_at(vec2 target_pixel, vec3 flare) {
     vec3 colour = light.rgb;
     bool raw = debug_view == view_overdraw;
     if (debug_view == view_none) {
-        if ((picture_flags & picture_glow) != 0u) {
-            colour = mix(colour, sample_level(glow_light, pixel * output_size.zw, 0.0).rgb, glow.x);
-        }
-        colour = pictured(colour + flare, toon, headroom, pixel);
+        colour = pictured(with_glow(colour, pixel * output_size.zw), flare, toon, headroom, pixel);
     }
     // The light is its coverage's share of what covers the pixel: blended over, gathered so by temporal antialiasing,
     // and spread past what covers it by the glow, depth of field and motion blur. The background shows in the share

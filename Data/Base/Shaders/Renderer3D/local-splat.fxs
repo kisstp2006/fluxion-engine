@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Local exposure's bilateral grid (Chen et al. 2007), as Unreal's local exposure builds it: a group of 256 for each
-// cell of 32 pixels square, each thread two pixels across and two down, adding where each pixel's pre-exposed light
+// cell of 32 pixels square, each thread two pixels across and two down, adding where each pixel's pre-exposed light, its glow in it,
 // falls in the grid's stops, and how many fell there, into the cell's column; the group adds its column to the grid
 // once. A thread's pixels at one depth, as neighbours mostly are, are added together.
 #include "numbers.fxs"
@@ -10,7 +10,10 @@
 #include "luminance.fxs"
 
 texture2d frame_light : 0;
+texture2d glow_light : 1;
 buffer uint local_counts : 0;
+
+#include "glow-read.fxs"
 
 // Each of a column's depths: the sum of where its pixels fell, in 4096ths of the grid's depth, then how many.
 shared uint column[64];
@@ -23,7 +26,7 @@ const uint pixels_across = 2u;
 uvec3 splat_of(ivec2 at, uint depth_count) {
     uvec3 result = uvec3(0u, 0u, 0u);
     if (at.x < int(output_size.x) && at.y < int(output_size.y)) {
-        vec3 light = texel_fetch(frame_light, at, 0).rgb;
+        vec3 light = with_glow(texel_fetch(frame_light, at, 0).rgb, (vec2(at) + vec2(0.5)) * output_size.zw);
         float luminance = luminance_of(light);
         float place = clamp((log2(max(luminance, least_squared)) - local_least_stops) / local_exposure.w, 0.0, 1.0);
         result = uvec3(uint(place * float(depth_count - 1u) + 0.5), uint(place * place_scale + 0.5), 1u);

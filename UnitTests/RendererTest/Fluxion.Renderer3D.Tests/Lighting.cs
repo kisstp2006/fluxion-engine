@@ -30,7 +30,7 @@ static class Lighting
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Units, Gloss, Bins, Faces, Curves, Outputs, Dither, Temporal, EmptyBehind, Exposure, Local, Wild];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Units, Gloss, Bins, Faces, Curves, Outputs, Dither, Temporal, EmptyBehind, Exposure, Local, RoundTheSun, Wild];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -546,6 +546,40 @@ static class Lighting
         {
             graphics.Device.Destroy(target);
         }
+    }
+
+    /// <summary>The sun in a picture that glows and is exposed locally: outward from its middle the picture only darkens, in every
+    /// frame. The glow there is brighter than all that local exposure's grid was filled with, and drew the grid's edge as a dark ball
+    /// round the sun that changed its size from frame to frame.</summary>
+    private static void RoundTheSun(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Elevation = 50, MostRise = 4;
+        const int Settling = 30, Watched = 8, Ways = 64;
+        using var stage = SkyTests.Sky(graphics, files, path, Elevation, frameSeconds: FrameSeconds);
+        stage.World.Spawn(new Environment3D { Tonemap = Tonemap3D.Neutral, Glow = true, GlowIntensity = 0.05f });
+        stage.Camera.Get<Transform3D>().Value.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, Elevation * MathF.PI / 180);
+        stage.Camera.Get<Exposure3D>().Value = new Exposure3D { Mode = ExposureMode3D.Fixed, Ev100 = 14 };
+        var (width, height) = ((int)graphics.Width, (int)graphics.Height);
+        stage.Draw(Settling);
+        var (highestRise, risesAt) = (0f, 0);
+        for (var frame = 0; frame < Watched; frame++)
+        {
+            var picture = stage.Draw(1);
+            float Light(float turn, int distance)
+            {
+                var (sine, cosine) = MathF.SinCos(turn);
+                var at = ((height / 2 + (int)MathF.Round(sine * distance)) * width + width / 2 + (int)MathF.Round(cosine * distance)) * 4;
+                return (picture[at] + picture[at + 1] + picture[at + 2]) / 3f;
+            }
+            for (var way = 0; way < Ways; way++)
+                for (var distance = 1; distance < height / 3; distance++)
+                {
+                    var turn = way * MathF.Tau / Ways;
+                    var rise = Light(turn, distance) - Light(turn, distance - 1);
+                    if (rise > highestRise) (highestRise, risesAt) = (rise, distance);
+                }
+        }
+        check(Limit.AtMost(highestRise, MostRise), $"{path}: round a sun that glows the picture only darkens ({highestRise:0.#} of 255 brighter at {risesAt} pixels from its middle)");
     }
 
     /// <summary>What lighting finds hardest, written as scRGB: a mirror and a rough metal ball, glass, a coat, sheen,
