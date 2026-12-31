@@ -607,6 +607,7 @@ internal sealed class GpuScene : IDisposable
         const uint OfPlace = (uint)(InstanceFlags.Mirrored | InstanceFlags.EvenScale | InstanceFlags.Moves);
         (gpu.Scale, var flags) = Stand(slot, matrix, kept.World);
         gpu.Flags = gpu.Flags & ~OfPlace | (uint)flags;
+        Tally(ref kept, kept.Counted, gpu.Flags);
         gpu.Sphere = WorldSphere(_pool.Entries[kept.Mesh]!.Mesh.Bounds, matrix, gpu.Scale);
         Instances.Changed(slot, 1);
         Written++;
