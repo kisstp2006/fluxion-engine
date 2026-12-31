@@ -263,11 +263,40 @@ static class PictureEffects
             check(Limit.AtMost(MathF.Abs(after - before), before * FocusKept) && Lighting.Finite(blurred),
                 $"{path}: a square out of focus keeps its light ({after:0.##} against {before:0.##})");
             square.Despawn();
+            HighlightOutOfFocus(stage, target, lens, settings, glowing, path, check);
         }
         finally
         {
             graphics.Device.Destroy(target);
         }
+    }
+
+    /// <summary>A highlight of a few pixels far behind the focus: one picture shows it as an even disc, not as dots. Few of the
+    /// samples meet so small a thing, so what each stands for has to be in what it reads.</summary>
+    private static void HighlightOutOfFocus(Stage stage, Texture target, Camera3D lens, DepthOfField3D settings, Handle<Material> glowing, GeometryPath3D path,
+                                            Action<bool, string> check)
+    {
+        const float Away = 60, Pixels = 2, MostUneven = 0.12f, WellWithin = 0.7f, WideOpen = 0.5f;
+        const int FirstFrames = 48;
+        var (width, height) = (stage.Graphics.Width, stage.Graphics.Height);
+        var pixel = 2 * Away * MathF.Tan(lens.FieldOfView / 2) / height;
+        lens.Aperture = stage.Camera.Get<Camera3D>().Value.Aperture = WideOpen;
+        var highlight = stage.Place(stage.Mesh("highlight", Mesh3D.Plane(Pixels * pixel, glowing)), new Vector3(0, 0, settings.FocusDistance - Away), FacingCamera);
+        var picture = stage.DrawInto(target, FirstFrames);
+        highlight.Despawn();
+        var circle = CircleOf(lens, settings, Away, height) * WellWithin;
+        var (sum, uneven, count) = (0f, 0f, 0);
+        float Light(int x, int y) => picture[(y * (int)width + x) * 4 + 1];
+        for (var y = (int)-circle; y <= circle; y++)
+            for (var x = (int)-circle; x <= circle; x++)
+            {
+                if (x * x + y * y > circle * circle) continue;
+                var (atX, atY) = ((int)width / 2 + x, (int)height / 2 + y);
+                var round = (Light(atX - 1, atY) + Light(atX + 1, atY) + Light(atX, atY - 1) + Light(atX, atY + 1)) / 4;
+                (sum, uneven, count) = (sum + Light(atX, atY), uneven + MathF.Abs(Light(atX, atY) - round), count + 1);
+            }
+        Console.WriteLine($"  {path}: a highlight of {Pixels} pixels out of focus over {circle:0.#}: {uneven / sum:P1} from a pixel to those beside it, {sum / count:0.####} on average");
+        check(sum > 0 && Limit.AtMost(uneven / sum, MostUneven), $"{path}: a small highlight out of focus is an even disc in a single picture ({uneven / sum:P1} from a pixel to those beside it)");
     }
 
     // ---- Motion blur ---------------------------------------------------------------------------------

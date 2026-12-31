@@ -69,7 +69,7 @@ internal sealed class PostRenderer3D : IDisposable
 
     private readonly Device _device;
     private readonly Sampler _point, _linear;
-    private readonly Pipeline _focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurSpread, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker;
+    private readonly Pipeline _focusPrepare, _focusTiles, _focusSpreadClose, _focusSpreadWide, _focusGather, _focusApply, _blurTiles, _blurSpread, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker;
     private readonly Pipeline _smaaEdges, _smaaWeights;
     private Pipeline _smaaBlend;
     private Format _smaaFormat;
@@ -127,6 +127,8 @@ internal sealed class PostRenderer3D : IDisposable
         using var halfMade = new HalfMade(this);
         _focusPrepare = shaders.CreateCompute("focus-prepare");
         _focusTiles = shaders.CreateCompute("focus-tiles");
+        _focusSpreadClose = shaders.CreateCompute("focus-spread-close");
+        _focusSpreadWide = shaders.CreateCompute("focus-spread-wide");
         _focusGather = shaders.CreateCompute("focus-gather");
         _focusApply = shaders.CreateCompute("focus-apply");
         _blurTiles = shaders.CreateCompute("blur-tiles");
@@ -409,8 +411,8 @@ internal sealed class PostRenderer3D : IDisposable
         Bind(list);
     }
 
-    /// <summary>The light at half its size with each texel's circle, the largest circles in its tiles, the light
-    /// gathered over the aperture behind the focus and in front of it, and laid back over the light.</summary>
+    /// <summary>The light at half its size with each texel's circle, the largest circles in its tiles, the light spread as far as a
+    /// sample stands for, gathered over the aperture behind the focus and in front of it, and laid back over the light.</summary>
     private void Focus(CommandList list)
     {
         var light = LightOf();
@@ -430,6 +432,10 @@ internal sealed class PostRenderer3D : IDisposable
         list.SetStorageTexture(0, _focusTileTexture);
         list.Dispatch(Groups(halfWidth, FocusTile), Groups(halfHeight, FocusTile));
         list.Barrier(_focusTileTexture, Access.Read);
+        // There and back again, by way of what the gathering writes afterwards.
+        Spread(_focusSpreadClose, _focusHalf, _behind);
+        Spread(_focusSpreadWide, _behind, _focusHalf);
+        list.Barrier(_focusHalf, Access.Read);
         list.Barrier(_behind, Access.Storage);
         list.Barrier(_inFront, Access.Storage);
         Begin(list, _focusGather);
@@ -447,6 +453,16 @@ internal sealed class PostRenderer3D : IDisposable
         list.SetTexture(2, _inFront, _linear);
         list.SetStorageTexture(0, light);
         list.Dispatch(Groups(_width), Groups(_height));
+
+        void Spread(Pipeline pipeline, Texture from, Texture to)
+        {
+            list.Barrier(from, Access.Read);
+            list.Barrier(to, Access.Storage);
+            Begin(list, pipeline);
+            list.SetTexture(0, from, _point);
+            list.SetStorageTexture(0, to);
+            list.Dispatch(Groups(halfWidth), Groups(halfHeight));
+        }
     }
 
     /// <summary>The longest motion in each tile, the longest whose smears come to each tile, then each pixel gathered along those.</summary>
@@ -591,7 +607,7 @@ internal sealed class PostRenderer3D : IDisposable
         _colorPicture.Dispose();
         _device.Destroy(_uniform);
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)
-                 [_focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurSpread, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker, _smaaEdges, _smaaWeights, _smaaBlend])
+                 [_focusPrepare, _focusTiles, _focusSpreadClose, _focusSpreadWide, _focusGather, _focusApply, _blurTiles, _blurSpread, _blurGather, _glowDown, _glowUp, _grading, _colorLookupMaker, _smaaEdges, _smaaWeights, _smaaBlend])
             if (!pipeline.IsNone) _device.Destroy(pipeline);
     }
 }

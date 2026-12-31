@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Depth of field, between its second pass and its third: a sample of the gathering stands for far more texels than the one it
+// reads, and nearly all of them miss a highlight of a few pixels, which then shows as a ring of dots. So the light of each
+// texel out of focus is spread first over as many as a sample of its own circle stands for: a square of three by three,
+// then three by three of those.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d prepared : 0;
+image2d rgba16f spread : 0;
+
+// The side of the square, in half-size pixels, under which a sample stands for little more than what it reads.
+const float least_side = 1.5;
+// How much smaller or larger a circle may be than the texel's own, as a share of it, for its light to be spread with it.
+const float alike = 0.25;
+
+// Spreads over three by three texels that are this share of the square apart.
+void spread_over(ivec2 at, float share) {
+    ivec2 size = image_size(spread);
+    if (at.x < size.x && at.y < size.y) {
+        vec4 own = texel_fetch(prepared, at, 0);
+        float side = abs(own.a) * sqrt(picture_pi / max(focus.w, 1.0));
+        vec3 light = own.rgb;
+        float count = 1.0;
+        if (side >= least_side) {
+            for (int place = 0; place < 9; place = place + 1) {
+                vec2 offset = floor(vec2(float(place % 3 - 1), float(place / 3 - 1)) * (side * share) + vec2(0.5));
+                vec4 seen = texel_fetch(prepared, ivec2(clamp(vec2(at) + offset, vec2(0.0), vec2(size - ivec2(1)))), 0);
+                if (place != 4 && abs(seen.a - own.a) <= alike * abs(own.a)) {
+                    light = light + seen.rgb;
+                    count = count + 1.0;
+                }
+            }
+        }
+        spread[at] = vec4(light / count, own.a);
+    }
+}

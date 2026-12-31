@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The light out of focus spread over what a sample of the gathering stands for, then over squares of those (focus-spread.fxs).
+#include "focus-spread.fxs"
+
+compute(8, 8) {
+    spread_over(ivec2(global_id.xy), 1.0 / 3.0);
+}
