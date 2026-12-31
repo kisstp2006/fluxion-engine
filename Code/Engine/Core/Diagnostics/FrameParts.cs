@@ -6,18 +6,24 @@ namespace Fluxion.Core.Diagnostics;
 
 /// <summary>What each part of a frame took, for the report of a game played with <c>--stats</c>: the systems, the layers that are drawn, the passes of the
 /// 3D world as the thread records them, and as the graphics card draws them. Of a part with others in it, only what it took itself is counted, so that the
-/// parts of a frame add up to the frame.
+/// parts of a frame add up to the frame. How much of that the thread was at work, and did not wait, is counted beside it.
 /// <code>using (FrameParts.Of("paths")) FindPaths();</code>
 /// While no report is kept this costs next to nothing.</summary>
 public static class FrameParts
 {
-    private static readonly Dictionary<string, (long Ticks, int Times)> Taken = new(StringComparer.Ordinal);
+    /// <summary>What a part took, in ticks of <see cref="Stopwatch"/>, how much of it the thread was at work, and how many times it was there.</summary>
+    internal readonly record struct Took(long Ticks, long Worked, int Times)
+    {
+        public static Took operator +(Took one, Took other) => new(one.Ticks + other.Ticks, one.Worked + other.Worked, one.Times + other.Times);
+    }
+
+    private static readonly Dictionary<string, Took> Taken = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, (double Sum, double Most, int Count)> CardTaken = new(StringComparer.Ordinal);
     /// <summary>The names of kinds of things, put together once: made anew in each frame they would be in the report as the game's memory.</summary>
     private static readonly Dictionary<Type, string> Names = [];
     private static Thread? _thread;
     /// <summary>What the parts took that ended within the open one.</summary>
-    private static long _within;
+    private static Took _within;
 
     /// <summary>Whether a report is kept, for work that is only done for it.</summary>
     public static bool AreKept => _thread is not null;
@@ -48,13 +54,13 @@ public static class FrameParts
         Taken.Clear();
         CardTaken.Clear();
         Names.Clear();
-        (_thread, _within) = (Thread.CurrentThread, 0);
+        (_thread, _within) = (Thread.CurrentThread, default);
     }
 
     internal static void End() => _thread = null;
 
-    /// <summary>What each part took since the last time, in ticks of <see cref="Stopwatch"/>, and how many times it was there. The caller empties it.</summary>
-    internal static Dictionary<string, (long Ticks, int Times)> OfFrame => Taken;
+    /// <summary>What each part took since the last time. The caller empties it.</summary>
+    internal static Dictionary<string, Took> OfFrame => Taken;
 
     /// <summary>What each pass took on the graphics card each time it was there, in the mean and at most.</summary>
     internal static IEnumerable<(string Pass, double Mean, double Most)> OfCard => CardTaken.Select(static kept => (kept.Key, kept.Value.Sum / kept.Value.Count, kept.Value.Most));
@@ -62,21 +68,22 @@ public static class FrameParts
     public readonly ref struct Part
     {
         private readonly string? _name;
-        private readonly long _began, _withinBefore;
+        private readonly long _began, _workedBefore;
+        private readonly Took _withinBefore;
 
         internal Part(string name)
         {
             (_name, _withinBefore) = (name, _within);
-            _within = 0;
-            _began = Stopwatch.GetTimestamp();
+            _within = default;
+            (_workedBefore, _began) = (ThreadWork.Ticks, Stopwatch.GetTimestamp());
         }
 
         public void Dispose()
         {
             if (_name is null) return;
-            var took = Stopwatch.GetTimestamp() - _began;
+            var took = new Took(Stopwatch.GetTimestamp() - _began, ThreadWork.Ticks - _workedBefore, 0);
             ref var taken = ref CollectionsMarshal.GetValueRefOrAddDefault(Taken, _name, out _);
-            taken = (taken.Ticks + took - _within, taken.Times + 1);
+            taken += new Took(took.Ticks - _within.Ticks, took.Worked - _within.Worked, 1);
             _within = _withinBefore + took;
         }
     }

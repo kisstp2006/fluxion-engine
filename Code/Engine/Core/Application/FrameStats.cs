@@ -8,8 +8,9 @@ namespace Fluxion.Core.Application;
 
 /// <summary>What each frame cost, kept while <c>--stats report.json</c> asks and written there as JSON when the game
 /// ends, its form numbered by <c>fluxion_frame_stats</c> for a script to read: how long each frame took from the one
-/// before, the work in it with the wait for the next left out, the game's systems and the draw; and the memory the
-/// frame's thread took, with how often the garbage collector ran; what the parts of the frames took on the thread and on the graphics card (<see cref="FrameParts"/>);
+/// before, the work in it with the wait for the next left out, the game's systems and the draw; how long its thread was busy, waits for the
+/// graphics card left out too; the memory that thread took, with how often the garbage collector ran; what the parts of the frames took on the
+/// thread, how long it was busy with them, and what they took on the graphics card (<see cref="FrameParts"/>);
 /// and where the memory is as the game ends (<see cref="MemoryReport"/>). The first <see cref="WarmUp"/> frames of a long enough run are left out: shaders are made and pictures read then.</summary>
 /// <example><code>game --stats d3d11.json --vsync off --frames 600</code></example>
 public sealed class FrameStats(string path, int expectedFrames)
@@ -28,7 +29,9 @@ public sealed class FrameStats(string path, int expectedFrames)
     /// <summary>One frame, in milliseconds.</summary>
     public readonly record struct Frame(float FrameMs, float WorkMs, float SystemsMs, float DrawMs)
     {
-        /// <summary>The bytes the thread of the frames took in it; <see cref="Add"/> sets it.</summary>
+        /// <summary>How long the thread of the frames was busy in it, all its waits left out; <see cref="Add"/> sets it.</summary>
+        public float BusyMs { get; init; }
+        /// <summary>The bytes that thread took in it; <see cref="Add"/> sets it.</summary>
         public long AllocatedBytes { get; init; }
         /// <summary>The garbage collections in it, of any generation and on any thread; <see cref="Add"/> sets it.</summary>
         public int Collections { get; init; }
@@ -54,12 +57,12 @@ public sealed class FrameStats(string path, int expectedFrames)
     // Sized for the run up front; a longer one grows it now and then, only while stats are kept.
     private Frame[] _frames = new Frame[Math.Clamp(expectedFrames, 1, Most)];
     private int _count;
-    private long _allocatedBefore;
+    private long _allocatedBefore, _busyBefore = ThreadWork.Ticks;
     // A collection of an older generation counts for the youngest too.
     private int _collectionsBefore = GC.CollectionCount(0);
 
-    /// <summary>What each part took in all frames after the warm-up, in ticks, in those of it, and in the slowest of all.</summary>
-    private readonly Dictionary<string, (long Ticks, int Times)> _parts = new(StringComparer.Ordinal), _partsOfWarmUp = new(StringComparer.Ordinal);
+    /// <summary>What each part took in all frames after the warm-up, in those of it, and, in ticks, in the slowest of all.</summary>
+    private readonly Dictionary<string, FrameParts.Took> _parts = new(StringComparer.Ordinal), _partsOfWarmUp = new(StringComparer.Ordinal);
     private readonly List<(int Frame, float WorkMs, (string Name, long Ticks)[] Parts)> _partsOfSlowest = [];
 
     public string Path { get; } = path;
@@ -75,8 +78,12 @@ public sealed class FrameStats(string path, int expectedFrames)
     /// frames run on.</summary>
     public void Add(in Frame frame)
     {
-        var (allocated, collections) = (GC.GetAllocatedBytesForCurrentThread(), GC.CollectionCount(0));
-        var whole = frame with { AllocatedBytes = _count == 0 ? 0 : allocated - _allocatedBefore, Collections = collections - _collectionsBefore };
+        var (allocated, collections, busy) = (GC.GetAllocatedBytesForCurrentThread(), GC.CollectionCount(0), ThreadWork.Ticks);
+        var whole = frame with
+        {
+            BusyMs = (float)Milliseconds(busy - _busyBefore),
+            AllocatedBytes = _count == 0 ? 0 : allocated - _allocatedBefore, Collections = collections - _collectionsBefore,
+        };
         if (_count == _frames.Length)
         {
             if (_count >= Most) return;
@@ -85,7 +92,7 @@ public sealed class FrameStats(string path, int expectedFrames)
         AddParts(_count, whole.WorkMs);
         _frames[_count++] = whole;
         // Read again, so that room made for more frames is not taken for the game's.
-        (_allocatedBefore, _collectionsBefore) = (GC.GetAllocatedBytesForCurrentThread(), collections);
+        (_allocatedBefore, _collectionsBefore, _busyBefore) = (GC.GetAllocatedBytesForCurrentThread(), collections, ThreadWork.Ticks);
     }
 
     private void AddParts(int frame, float workMs)
@@ -103,13 +110,9 @@ public sealed class FrameStats(string path, int expectedFrames)
         parts.Clear();
     }
 
-    private static void AddTo(Dictionary<string, (long Ticks, int Times)> sums, Dictionary<string, (long Ticks, int Times)> parts)
+    private static void AddTo(Dictionary<string, FrameParts.Took> sums, Dictionary<string, FrameParts.Took> parts)
     {
-        foreach (var (name, (ticks, times)) in parts)
-        {
-            ref var whole = ref CollectionsMarshal.GetValueRefOrAddDefault(sums, name, out _);
-            whole = (whole.Ticks + ticks, whole.Times + times);
-        }
+        foreach (var (name, took) in parts) CollectionsMarshal.GetValueRefOrAddDefault(sums, name, out _) += took;
     }
 
     /// <summary>Writes the report to <see cref="Path"/> and says it in the log.</summary>
@@ -119,6 +122,7 @@ public sealed class FrameStats(string path, int expectedFrames)
         var numbers = new double[kept.Length];
         var frameMs = SpreadOf(kept, numbers, static frame => frame.FrameMs);
         var workMs = SpreadOf(kept, numbers, static frame => frame.WorkMs);
+        var busyMs = SpreadOf(kept, numbers, static frame => frame.BusyMs);
         var systemsMs = SpreadOf(kept, numbers, static frame => frame.SystemsMs);
         var drawMs = SpreadOf(kept, numbers, static frame => frame.DrawMs);
         var allocatedBytes = SpreadOf(kept, numbers, static frame => frame.AllocatedBytes);
@@ -135,6 +139,7 @@ public sealed class FrameStats(string path, int expectedFrames)
             writer.WriteNumber("frames", kept.Length);
             WriteSpread(writer, "frame_ms", frameMs);
             WriteSpread(writer, "work_ms", workMs);
+            WriteSpread(writer, "busy_ms", busyMs);
             WriteSpread(writer, "systems_ms", systemsMs);
             WriteSpread(writer, "draw_ms", drawMs);
             WriteSpread(writer, "allocated_bytes", allocatedBytes);
@@ -143,6 +148,7 @@ public sealed class FrameStats(string path, int expectedFrames)
             if (!LeavesWarmUpOut) AddTo(_parts, _partsOfWarmUp);
             var counted = Math.Max(1, kept.Length);
             WriteParts(writer, "parts_ms", _parts.Select(part => (part.Key, Milliseconds(part.Value.Ticks) / counted)));
+            WriteParts(writer, "parts_busy_ms", _parts.Select(part => (part.Key, Milliseconds(part.Value.Worked) / counted)));
             WriteParts(writer, "card_ms", FrameParts.OfCard.Select(pass => (pass.Pass, pass.Mean * _parts.GetValueOrDefault(pass.Pass).Times / counted)));
             WriteParts(writer, "card_most_ms", FrameParts.OfCard.Select(static pass => (pass.Pass, pass.Most)));
             memory?.Write(writer);

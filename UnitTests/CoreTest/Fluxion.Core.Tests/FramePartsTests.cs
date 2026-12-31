@@ -9,8 +9,8 @@ internal static partial class Program
     /// <summary>What the parts of a frame take is counted once each, those within others too, and only while a report is kept, on the thread it is kept for.</summary>
     private static void PartsOfFrames()
     {
-        const string Outer = "outer", Inner = "inner", Elsewhere = "elsewhere";
-        const double Short = 2, Long = 12;
+        const string Outer = "outer", Inner = "inner", Waiting = "waiting", Elsewhere = "elsewhere";
+        const double Short = 2, Long = 12, AsMeasured = 1.05;
         const int Frames = 100;
         using (FrameParts.Of(Outer)) { }
         Check(!FrameParts.AreKept && FrameParts.OfFrame.Count == 0, "no part is counted while no report is kept");
@@ -28,6 +28,10 @@ internal static partial class Program
             var (outer, inner) = (FrameParts.OfFrame[Outer], FrameParts.OfFrame[Inner]);
             Check(outer.Times == 1 && inner.Times == 2 && Milliseconds(inner.Ticks) >= Long * 2 && Milliseconds(outer.Ticks) >= Short && outer.Ticks + inner.Ticks <= took,
                   $"a part with others in it counts only its own time, and those of one name together: {Milliseconds(outer.Ticks):F1} and {Milliseconds(inner.Ticks):F1} of {Milliseconds(took):F1} ms");
+            using (FrameParts.Of(Waiting)) Thread.Sleep((int)Long);
+            var waited = FrameParts.OfFrame[Waiting];
+            Check(Milliseconds(waited.Ticks) >= Long - 1 && Milliseconds(waited.Worked) < Long / 4 && Milliseconds(inner.Worked) > Long && inner.Worked <= inner.Ticks * AsMeasured,
+                  $"what a part waits is no work of its thread: {Milliseconds(waited.Worked):F1} of {Milliseconds(waited.Ticks):F1}, and {Milliseconds(inner.Worked):F1} of {Milliseconds(inner.Ticks):F1} where it is busy");
             var thread = new Thread(static () => { using (FrameParts.Of(Elsewhere)) { } });
             thread.Start();
             thread.Join();

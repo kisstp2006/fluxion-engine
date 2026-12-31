@@ -257,7 +257,8 @@ internal static partial class Program
         {
             var root = stats.RootElement;
             Check(root.GetProperty("fluxion_frame_stats").GetInt32() == FrameStats.FormatVersion && root.GetProperty("frames").GetInt32() == 3
-                  && root.GetProperty("work_ms").GetProperty("max").GetDouble() > 0 && root.GetProperty("slowest").GetArrayLength() == 3
+                  && root.GetProperty("work_ms").GetProperty("max").GetDouble() > 0 && root.GetProperty("busy_ms").GetProperty("max").GetDouble() > 0
+                  && root.GetProperty("parts_busy_ms").EnumerateObject().Any() && root.GetProperty("slowest").GetArrayLength() == 3
                   && root.GetProperty("allocated_bytes").GetProperty("max").GetDouble() >= 0 && root.GetProperty("collections").GetInt32() >= 0,
                   "a report of what each frame cost, every frame of a run too short to leave a warm-up out");
             Check(root.GetProperty("parts_ms").TryGetProperty("files read", out var reading) && reading.GetDouble() >= 0 && root.GetProperty("card_ms").ValueKind == System.Text.Json.JsonValueKind.Object
