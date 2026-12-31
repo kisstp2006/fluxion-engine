@@ -196,6 +196,7 @@ if (mode == "gi")
         }
         if (part is null or "rooms") GlobalIllumination.Run(gpu, files, path, folder, run.Say);
         if (part is "walls") GlobalIllumination.SidesOfAWall(gpu, files, path, run.Say);
+        if (part is "corners") GlobalIllumination.CornerUnderARoof(gpu, files, path, folder, run.Say);
         if (part is null or "reflections") Reflections.Run(gpu, files, path, folder, run.Say);
         if (part is null or "lightmaps") GlobalIllumination.Lightmapped(gpu, files, path, folder, run.Say);
     }

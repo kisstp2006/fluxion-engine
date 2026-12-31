@@ -69,6 +69,7 @@ static class GlobalIllumination
         SunlitMirrors(graphics, files, path, folder, check);
         IdleProbes(graphics, files, path, check);
         SidesOfAWall(graphics, files, path, check);
+        CornerUnderARoof(graphics, files, path, folder, check);
         Paces(graphics, files, path, check);
     }
 
@@ -279,6 +280,40 @@ static class GlobalIllumination
             }
         }
         check(behind == 0, $"{graphics.Device.Backend} {path}, probes standing in a room's wall: each goes out into the room, where the eye is, at whatever turn it is lit first ({behind} of {stood} did not)");
+    }
+
+    /// <summary>The far corners of a closed room whose wall stands at a whole metre, as the probes do: one over the roof is in the wall's own plane, in the sky's
+    /// light, and sees past the roof's edge a hand's breadth beside the corner. A wall takes no light from a probe in its plane, on whichever side of it
+    /// rounding puts it.</summary>
+    public static void CornerUnderARoof(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        // The east wall stands a hair past the probes' plane, so that they are the hair before it.
+        const float Hair = 0.0005f, Wall = 0.2f, Ceiling = 2.8f, East = 4 + Hair, South = 3;
+        // How far from each other face the wall is looked at, and how closely.
+        const float InTheCorner = 0.02f, Lens = 0.05f;
+        using var stage = Lighting.Lit(graphics, files, path, out var environment);
+        environment.Get<Environment3D>().Value.AmbientIntensity = SkyNits;
+        stage.World.Spawn(new GlobalIllumination3D());
+        var grey = Lighting.Matte(stage, "grey", new Vector4(Reflectance, Reflectance, Reflectance, 1));
+        void Slab(string name, Vector3 low, Vector3 high) => stage.Place(stage.Mesh(name, Mesh3D.Box(high - low, grey)), (low + high) / 2);
+        Slab("floor", new Vector3(-East - Wall, -Wall, -South - Wall), new Vector3(East + Wall, 0, South + Wall));
+        Slab("roof", new Vector3(-East - Wall, Ceiling, -South - Wall), new Vector3(East + Wall, Ceiling + Wall, South + Wall));
+        Slab("east", new Vector3(East, 0, -South), new Vector3(East + Wall, Ceiling, South));
+        Slab("west", new Vector3(-East - Wall, 0, -South), new Vector3(-East, Ceiling, South));
+        Slab("south", new Vector3(-East - Wall, 0, South), new Vector3(East + Wall, Ceiling, South + Wall));
+        Slab("north", new Vector3(-East - Wall, 0, -South - Wall), new Vector3(East + Wall, Ceiling, -South));
+        stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
+        stage.Renderer.Output = Output3D.ScRgb;
+        stage.Camera.Get<Camera3D>().Value.FieldOfView = Lens;
+        // The corners are farther from it than the nearest probes reach.
+        var eye = new Vector3(-2.7f, 1.62f, 1.9f);
+        foreach (var (side, name) in (ReadOnlySpan<(int, string)>)[(1, "south"), (-1, "north")])
+        {
+            var corner = new Vector3(East, Ceiling - InTheCorner, side * (South - InTheCorner));
+            Look(stage, eye, corner);
+            var nits = Measure(stage, corner, out _, folder, $"gi-corner-{name}");
+            check(Limit.Below(nits, LeakNits), $"{graphics.Device.Backend} {path}, a closed room's {name} corner under the roof: none of the light over it comes in ({nits:0.000} nits)");
+        }
     }
 
     /// <summary>The eight probes <paramref name="spacing"/> apart round <paramref name="point"/>, in spacings: each
@@ -840,8 +875,9 @@ static class GlobalIllumination
             var at = origin + probeGrid * spacing + pushed;
             var share = (offset.X > 0 ? alpha.X : 1 - alpha.X) * (offset.Y > 0 ? alpha.Y : 1 - alpha.Y) * (offset.Z > 0 ? alpha.Z : 1 - alpha.Z);
             var toProbe = at - point;
-            var facing = (Vector3.Dot(toProbe, normal) / MathF.Max(toProbe.Length(), 1e-4f) + 1) * 0.5f;
-            var weight = (facing * facing + 0.2f) * (facing < 0.5f ? 0.05f : 1);
+            var before = Vector3.Dot(toProbe, normal);
+            var facing = (before / MathF.Max(toProbe.Length(), 1e-4f) + 1) * 0.5f;
+            var weight = (facing * facing + 0.2f) * float.Lerp(0.05f, 1, Math.Clamp(before / (0.1f * spacing), 0, 1));
             var fromProbe = biased - at;
             var far = fromProbe.Length();
             var (mx, my) = Octahedral(fromProbe / MathF.Max(far, 1e-4f), 14);
