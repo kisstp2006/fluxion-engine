@@ -43,6 +43,8 @@ internal sealed class PathTracer3D : IDisposable
 
     /// <summary>The shader that follows rays by the card, which only a card with ray queries runs.</summary>
     public const string ByCardShader = "path-trace-hardware";
+    /// <summary>All that it runs, made when it is first used.</summary>
+    public static string[] Shaders { get; } = [ByCardShader, "path-trace", "path-trace-array", "path-trace-show"];
     private const int Corners = 3;
     private const uint ImageGroup = 8, BlockStride = 256, ShownBytes = 16;
     /// <summary>The rows a dispatch works on: a card that takes too long over one is taken for dead.</summary>

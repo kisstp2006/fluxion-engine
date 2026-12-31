@@ -286,8 +286,19 @@ public sealed partial class SceneRenderer3D
     private void PrepareShaders()
     {
         CompileShading(Materials.Features & MaterialFeatures.Compiled);
-        _shaders.Prepare(PassShaders(_device, Path));
+        var passes = PassShaders(_device, Path);
+        _shaders.Prepare(passes);
+        _shaders.BeginComputes([.. passes.Where(pass => !MadeWhenNeeded.Contains(pass.Name))]);
     }
+
+    /// <summary>What sorts out the pieces of meshes where no mesh shaders do.</summary>
+    private const string CullMeshletsShader = "cull-meshlets", EmitShader = "emit-clusters";
+
+    /// <summary>The compute shaders among the passes' whose pipelines wait until something needs them.</summary>
+    private static readonly string[] MadeWhenNeeded = ["read-texels", "read-volume", ToonRenderer3D.LineArtShader, .. PathTracer3D.Shaders];
+
+    /// <summary>For the tests: the pipelines that were begun for the renderer as it opened and that it did not ask for.</summary>
+    internal IReadOnlyList<string> BegunForNothing { get; private set; } = [];
 
     /// <summary>The shaders of every pass but the lit ones, for each kind of device: found once in the process, as it takes reading all
     /// the shaders there are.</summary>
@@ -299,8 +310,9 @@ public sealed partial class SceneRenderer3D
     private static ShaderLibrary3D.Variant[] FindPassShaders((bool Bindless, bool RayQueries, GeometryPath3D Path) kind)
     {
         var (bindless, rayQueries, path) = kind;
+        string[] ofOtherPath = [.. ShadowRenderer3D.ShadersWithout(path), .. path == GeometryPath3D.Compute ? Array.Empty<string>() : [CullMeshletsShader, EmitShader]];
         string[] others = [ShadeNameOf(path, bindless), AroundName, CustomNameOf(path, bindless), MovingNameOf(bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, bindless).Select(shader => shader.Name),
-            .. LightmapBaker3D.Shaders(bindless), .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
+            .. LightmapBaker3D.Shaders(bindless), .. ofOtherPath, .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
         return [.. ShaderLibrary3D.Whole(bindless, path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name)),
             new(AroundName, NoExtensions), new(AroundName, (uint)MaterialFeatures.FrameProbes)];
     }

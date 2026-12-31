@@ -496,8 +496,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _giColourFirst = _shaders.CreateCompute("gi-colour-pyramid");
         if (Path == GeometryPath3D.Compute)
         {
-            _cullMeshlets = _shaders.CreateCompute("cull-meshlets");
-            _emit = _shaders.CreateCompute("emit-clusters");
+            _cullMeshlets = _shaders.CreateCompute(CullMeshletsShader);
+            _emit = _shaders.CreateCompute(EmitShader);
             _prepass = Raster("prepass", PrepassFormat, Prepass, default, PrepassAttributes);
             _prepassMasked = Raster(MaskedPrepassName, PrepassFormat, Prepass, default, MaskedAttributes);
         }
@@ -548,6 +548,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         Size(0, 0, 0);
         WorkInTurns.MayPause();
         Build();
+        if (owner is null) BegunForNothing = _shaders.LetGoOfBegun();
         halfMade.IsWhole();
     }
 
@@ -672,6 +673,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     public void Dispose()
     {
+        // Those of one that was given up as it was made.
+        if (_owner is null) _shaders.LetGoOfBegun();
         SecondEye?.Dispose();
         _mirrorViews?.Dispose();
         if (_exposedByOwner) _exposureState = default;

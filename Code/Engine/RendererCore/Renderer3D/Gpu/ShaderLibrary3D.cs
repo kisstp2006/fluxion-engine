@@ -322,9 +322,62 @@ internal sealed class ShaderLibrary3D(Device device)
         };
     }
 
+    /// <summary>Compute pipelines that are made on other threads for whoever asks for them, by the name of their shader.</summary>
+    private readonly Dictionary<string, (PipelineInMaking Making, Fluxion.Rhi.Shader Shader)> _begun = [];
+
+    /// <summary>Begins with the compute pipelines of <paramref name="variants"/> on several threads, those that draw left out. A renderer asks
+    /// <see cref="CreateCompute"/> for a hundred of them one after the other, and finds each there. Where only the device's own thread makes pipelines, each
+    /// is made as it is asked for.</summary>
+    public void BeginComputes(ReadOnlySpan<Variant> variants)
+    {
+        if (device.Backend is not (Backend.D3D12 or Backend.Vulkan)) return;
+        foreach (var variant in variants)
+        {
+            if (_begun.ContainsKey(variant.Name)) continue;
+            WorkInTurns.MayPause();
+            try
+            {
+                var module = Compile(device.Backend, device.ShaderCache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
+                if (!module.Has(ShaderStage.Compute)) continue;
+                var shader = device.CreateShader(SourcesOf(module, variant.Name, HlslOptimization.Full));
+                _begun[variant.Name] = (device.BeginComputePipeline(shader, variant.Name, BackgroundWork.Awaited), shader);
+            }
+            catch (Exception failed) when (failed is ShaderException or RhiException)
+            {
+                // Said when it is asked for.
+            }
+        }
+    }
+
+    /// <summary>Lets go of the pipelines begun that nobody asked for.</summary>
+    /// <returns>Their names.</returns>
+    public IReadOnlyList<string> LetGoOfBegun()
+    {
+        string[] left = [.. _begun.Keys];
+        foreach (var name in left)
+        {
+            try { device.Destroy(TakeBegun(name)); }
+            catch (RhiException) { /* The driver made none, and nobody wanted it. */ }
+        }
+        return left;
+    }
+
+    private Pipeline TakeBegun(string name)
+    {
+        _begun.Remove(name, out var begun);
+        try { return begun.Making.Finish(); }
+        finally { device.Destroy(begun.Shader); }
+    }
+
     /// <param name="surfaces">The custom surface shader it runs, where it does.</param>
     public Pipeline CreateCompute(string name, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full)
     {
+        if (surfaces is null && optimization == HlslOptimization.Full && _begun.TryGetValue(name, out var begun))
+        {
+            Asked?.Invoke(device.Backend, new Variant(name));
+            WorkInTurns.PauseUntil(() => begun.Making.IsReady);
+            return TakeBegun(name);
+        }
         var (shader, _) = Create(name, surfaces: surfaces, optimization: optimization);
         try
         {

@@ -28,7 +28,11 @@ static class StartingShaders
             lock (asked) asked.Add(variant.Name);
         }
         ShaderLibrary3D.Asked += Heard;
-        using (new SceneRenderer3D(graphics, new ResourceManager(files), path)) ShaderLibrary3D.Asked -= Heard;
+        using (var made = new SceneRenderer3D(graphics, new ResourceManager(files), path))
+        {
+            ShaderLibrary3D.Asked -= Heard;
+            check(made.BegunForNothing.Count == 0, $"starting: of the compute pipelines begun beside each other the renderer makes every one (not {string.Join(", ", made.BegunForNothing)})");
+        }
         var table = (device.Caps.Features & Features.Bindless) != 0;
         var missed = asked.Except(ShaderLibrary3D.Whole(table, path == GeometryPath3D.MeshShaders)).ToArray();
         check(asked.Count > 0 && missed.Length == 0, $"starting: every shader a renderer makes was compiled ahead ({asked.Count} asked for; not among them: {string.Join(", ", missed)})");

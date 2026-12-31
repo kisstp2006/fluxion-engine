@@ -171,13 +171,13 @@ internal sealed class ShadowRenderer3D : IDisposable
         var always = new DepthState(true, true, Compare.Always);
         if (path == GeometryPath3D.Compute)
         {
-            _cullMeshlets = shaders.CreateCompute("shadow-cull-meshlets");
-            _emit = shaders.CreateCompute("shadow-emit");
+            _cullMeshlets = shaders.CreateCompute(CullMeshletsShader);
+            _emit = shaders.CreateCompute(EmitShader);
             _drawSolid = Raster(shaders, "shadow-draw", Casters, CasterAttributes);
         }
         else
         {
-            _sort = shaders.CreateCompute("shadow-sort");
+            _sort = shaders.CreateCompute(SortShader);
             _drawSolid = Raster(shaders, "shadow-mesh", Casters, []);
         }
         _drawMasked = _device.MakePipeline(MaskedSetup(shaders, path, materials.Bindless));
@@ -186,6 +186,11 @@ internal sealed class ShadowRenderer3D : IDisposable
         MakeOwn();
         halfMade.IsWhole();
     }
+
+    private const string CullMeshletsShader = "shadow-cull-meshlets", EmitShader = "shadow-emit", SortShader = "shadow-sort";
+
+    /// <summary>The compute shaders of the shadows that are for the other way to draw geometry.</summary>
+    internal static string[] ShadersWithout(GeometryPath3D path) => path == GeometryPath3D.Compute ? [SortShader] : [CullMeshletsShader, EmitShader];
 
     /// <summary>An atlas and lists of its own, the atlas a small one until a light casts a shadow.</summary>
     private void MakeOwn()

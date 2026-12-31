@@ -158,7 +158,8 @@ internal sealed class ToonRenderer3D : IDisposable
         if (Made && _lineArt.IsNone) _lineArt = _shaders.CreateCompute(LineArtShader);
     }
 
-    private const string OutlinePrepassShader = "outline-prepass", OutlineShader = "outline", OwnShadowShader = "toon-shadow", LineArtShader = "line-art";
+    private const string OutlinePrepassShader = "outline-prepass", OutlineShader = "outline", OwnShadowShader = "toon-shadow";
+    internal const string LineArtShader = "line-art";
 
     /// <summary>The shaders <see cref="BeginPipelines"/> asks for, for the lit passes to compile ahead beside theirs.</summary>
     public static ShaderLibrary3D.Variant[] Shaders(uint features, bool bindless)
