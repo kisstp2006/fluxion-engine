@@ -8,8 +8,7 @@ using Fluxion.Rhi;
 namespace Fluxion.Renderer3D;
 
 /// <summary>Draws an edge round chosen meshes over a finished picture of their world, for a tool to show what is picked. The
-/// edge goes round all of what is chosen as one, and shows through whatever stands before it. A mesh that bends with a
-/// skeleton is outlined as it was made, not as it is posed.</summary>
+/// edge goes round all of what is chosen as one, and shows through whatever stands before it.</summary>
 public sealed class Outline3D : IDisposable
 {
     private const string Label = "outline", EdgeShader = "Fluxion.Renderer3D.outline-edge.fxs";

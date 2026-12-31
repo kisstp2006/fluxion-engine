@@ -206,7 +206,7 @@ internal sealed class PathTracer3D : IDisposable
             if (scene.MeshOf(slot) is not { } mesh || scene.Instances[slot].Layers == 0) continue;
             ref readonly var instance = ref scene.Instances[slot];
             var bent = deformations?.Find(scene.EntityAt(slot));
-            var (positions, normals) = InWorld(mesh, scene.WorldAt(slot), bent);
+            var (positions, normals) = BentMesh3D.InWorld(mesh, scene.WorldAt(slot), bent);
             // A mirrored instance's triangles wind the other way: turned back, so that their fronts are fronts.
             var (second, third) = (instance.Flags & (uint)InstanceFlags.Mirrored) != 0 ? (2, 1) : (1, 2);
             for (var surfaceAt = 0; surfaceAt < mesh.Surfaces.Length; surfaceAt++)
@@ -241,51 +241,6 @@ internal sealed class PathTracer3D : IDisposable
     /// <summary>A buffer of <paramref name="items"/>; of one that is nought where there are none, for there to be one to bind.</summary>
     private GpuBuffer Kept<T>(ReadOnlySpan<T> items, string what) where T : unmanaged =>
         _device.CreateBuffer(BufferKind.Storage, items.IsEmpty ? new T[1] : items, label: $"3D path tracing {what}");
-
-    /// <summary>A mesh's vertices and normals in the world, moved by its morphs and then its bones as skin.fxs moves
-    /// them.</summary>
-    internal static (Vector3[] Positions, Vector3[] Normals) InWorld(Mesh3D mesh, Matrix4x4 toWorld, Deformations3D.Entry? bent)
-    {
-        var positions = (Vector3[])mesh.Positions.Clone();
-        var normals = (Vector3[])mesh.Normals.Clone();
-        for (var morph = 0; morph < Math.Min(bent?.WeightCount ?? 0, mesh.MorphCount); morph++)
-        {
-            var weight = bent!.Weights[morph];
-            if (weight == 0) continue;
-            foreach (var delta in mesh.Morphs![morph])
-            {
-                positions[delta.Vertex] += delta.Position * weight;
-                normals[delta.Vertex] += delta.Normal * weight;
-            }
-        }
-        var skinned = mesh.Skinned && bent is { BoneCount: > 0 };
-        Parallel.For(0, positions.Length, vertex =>
-        {
-            var matrix = skinned ? Bones(mesh, vertex, bent!) * toWorld : toWorld;
-            positions[vertex] = Vector3.Transform(positions[vertex], matrix);
-            // Normals turn by the inverse's transpose, so that they stand upright on a surface stretched one way.
-            normals[vertex] = Matrix4x4.Invert(matrix, out var inverse)
-                ? Vector3.Normalize(Vector3.TransformNormal(normals[vertex], Matrix4x4.Transpose(inverse)))
-                : normals[vertex];
-        });
-        return (positions, normals);
-    }
-
-    private static Matrix4x4 Bones(Mesh3D mesh, int vertex, Deformations3D.Entry bent)
-    {
-        const int JointsPerVertex = 4;
-        var weights = mesh.Weights![vertex];
-        var sum = default(Matrix4x4);
-        var total = 0f;
-        for (var joint = 0; joint < JointsPerVertex; joint++)
-        {
-            var bone = mesh.Joints![vertex * JointsPerVertex + joint];
-            if (weights[joint] <= 0 || bone >= bent.BoneCount) continue;
-            sum += bent.Bones[bone] * weights[joint];
-            total += weights[joint];
-        }
-        return total > 0 ? sum * (1 / total) : Matrix4x4.Identity;
-    }
 
     private void Trace(CommandList list)
     {

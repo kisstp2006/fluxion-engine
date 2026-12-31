@@ -118,6 +118,8 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private ulong _frameNumber;
     private Entity _drawWorld;
     private bool _hasSeparateWorlds;
+    /// <summary>All that is drawn; null for the whole world.</summary>
+    private IReadOnlySet<EntityId>? _only;
 
     internal SpriteRenderer(Graphics2D library, GraphicsDevice graphics)
     {
@@ -182,6 +184,16 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         DrawWorld(world, target, view, looksLike);
     }
 
+    /// <summary>Draws some things of <paramref name="world"/> alone, without what hangs from them, the world's background and what goes over the whole picture: for a tool.</summary>
+    public void RenderOnly(GameWorld world, IReadOnlySet<EntityId> things, in View2D view, in RenderTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(things);
+        _only = things;
+        try { Render(world, view, target); }
+        finally { _only = null; }
+    }
+
     /// <summary>The main world of <paramref name="world"/> is drawn next, without the separate ones in it.</summary>
     private void BeginMain(GameWorld? world)
     {
@@ -206,9 +218,12 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         DrawSeen(worldRoot.World, target);
     }
 
-    /// <summary>Whether an entity is in the world being drawn; asked only when there is a world but the main one, as
-    /// the walk up its parents is the cost of a sprite.</summary>
-    private bool InDrawWorld(GameWorld world, EntityId entity) => World2DOwnership.Of(world.EntityOf(entity)) == _drawWorld;
+    /// <summary>Whether not all there is is drawn, and each thing has to be asked for: with a world but the main one the walk up its parents is the cost of a sprite.</summary>
+    private bool LeavesOut => _hasSeparateWorlds || _only is not null;
+
+    /// <summary>Whether an entity is among those drawn; asked only while <see cref="LeavesOut"/>.</summary>
+    private bool IsDrawn(GameWorld world, EntityId entity) =>
+        (_only is null || _only.Contains(entity)) && (!_hasSeparateWorlds || World2DOwnership.Of(world.EntityOf(entity)) == _drawWorld);
 
     /// <summary>What <see cref="_drawWorld"/> holds of <paramref name="world"/>, as its own camera sees it.</summary>
     private void DrawSeen(GameWorld? world, in RenderTarget target)
@@ -229,7 +244,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _passes.Begin();
         if (world is not null && world.TryGetModule<Scene2D>(out var scene))
         {
-            if (_drawWorld.IsNone && clear is not null && scene.Background is { } own) clear = own;
+            if (_drawWorld.IsNone && _only is null && clear is not null && scene.Background is { } own) clear = own;
             time = (float)world.Time.Elapsed;
             _worn.Begin();
             _copies.Begin();
@@ -282,7 +297,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var canBeRead = !target.Texture.IsNone;
         if (!camera.IsNone && camera.Has<PicturePasses2D>())
             foreach (ref readonly var pass in camera.Get<PicturePasses2D>().Value.Passes) Add(pass);
-        if (_drawWorld.IsNone)
+        if (_drawWorld.IsNone && _only is null)
             foreach (ref readonly var pass in CollectionsMarshal.AsSpan(PicturePasses)) Add(pass);
         _passes.Send();
 
@@ -323,7 +338,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private void GatherSprites(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
     {
         var (left, top, right, bottom) = view.Bounds;
-        var separate = _hasSeparateWorlds;
+        var leavesOut = LeavesOut;
         var layers = view.CullMask;
         var textures = _library.Textures;
         foreach (var chunk in world.Entities.Query<Transform2D, Sprite2D>())
@@ -336,7 +351,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             for (var row = 0; row < sprites.Length; row++)
             {
                 ref readonly var sprite = ref sprites[row];
-                if (separate && !InDrawWorld(world, entities[row])) continue;
+                if (leavesOut && !IsDrawn(world, entities[row])) continue;
                 if (!sprite.Visible || sprite.Tint.A <= 0 || (sprite.RenderLayers & layers) == 0) continue;
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 var shown = views.IsEmpty ? sprite.Texture : ViewTextureOf?.Invoke(world.EntityOf(views[row].View)) ?? sprite.Texture;
@@ -370,7 +385,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         if (!world.TryGetModule<TileMaps>(out var maps) || maps.Maps.IsEmpty) return;
         var (left, top, right, bottom) = view.Bounds;
-        var separate = _hasSeparateWorlds;
+        var leavesOut = LeavesOut;
         var layers = view.CullMask;
         var textures = _library.Textures;
         var resources = _library.Resources;
@@ -382,7 +397,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             for (var row = 0; row < tileMaps.Length; row++)
             {
                 ref readonly var map = ref tileMaps[row];
-                if (separate && !InDrawWorld(world, entities[row])) continue;
+                if (leavesOut && !IsDrawn(world, entities[row])) continue;
                 if (!map.Visible || map.Tint.A <= 0 || (map.RenderLayers & layers) == 0) continue;
                 var tiles = maps.ChunksOf(entities[row]);
                 if (tiles.IsEmpty || !transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
@@ -466,7 +481,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private void GatherText(GameWorld world, Texts2D texts, Transforms2D transforms, in View2D view, float alpha)
     {
         var (left, top, right, bottom) = view.Bounds;
-        var separate = _hasSeparateWorlds;
+        var leavesOut = LeavesOut;
         var layers = view.CullMask;
         var fonts = _library.Fonts;
         foreach (var chunk in world.Entities.Query<Transform2D, Text2D>())
@@ -478,7 +493,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             {
                 ref readonly var label = ref labels[row];
                 var entity = entities[row];
-                if (separate && !InDrawWorld(world, entity)) continue;
+                if (leavesOut && !IsDrawn(world, entity)) continue;
                 var text = texts.Of(entity);
                 if (!label.Visible || text.IsEmpty || label.Color.A <= 0 || (label.RenderLayers & layers) == 0) continue;
                 if (!transforms.TryResolve(entity, places[row], alpha, out var placed)) continue;

@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Lays the picture of a few things over another in the shades of one colour, with an edge where they end.
+
+uniform ghost : 0 {
+    // In its alpha how strong it is.
+    vec4 ghost_colour;
+}
+
+// Its colours are multiplied by their alpha already.
+texture2d things : 0;
+
+// The shade of what is black in the picture.
+const float darkest = 0.45;
+// How much of its own colours is left.
+const float own_colours = 0.2;
+// How many times as strong the outermost pixel is.
+const float edge = 2.0;
+const vec3 brightness = vec3(0.2126, 0.7152, 0.0722);
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    ivec2 at = ivec2(frag_coord);
+    vec2 last = vec2(texture_size(things, 0)) - vec2(1.0);
+    vec4 seen = texel_fetch(things, at, 0);
+    if (seen.a <= 0.0) {
+        discard;
+    }
+    vec3 own = min(seen.rgb / seen.a, vec3(1.0));
+    vec3 shade = ghost_colour.rgb * mix(darkest, 1.0, dot(own, brightness));
+    float around = 0.0;
+    for (int y = -1; y <= 1; y = y + 1) {
+        for (int x = -1; x <= 1; x = x + 1) {
+            around += texel_fetch(things, ivec2(clamp(vec2(at + ivec2(x, y)), vec2(0.0), last)), 0).a;
+        }
+    }
+    float rim = clamp(1.0 - around / (9.0 * seen.a), 0.0, 1.0);
+    target = vec4(mix(mix(shade, own, own_colours), ghost_colour.rgb, rim), min(seen.a * ghost_colour.a * mix(1.0, edge, rim), 1.0));
+}

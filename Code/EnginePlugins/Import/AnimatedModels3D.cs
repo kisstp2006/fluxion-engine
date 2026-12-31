@@ -138,6 +138,7 @@ public sealed class AnimatedModels3D : WorldModule
         _poses = World.ModuleOrAdd<SkeletonPoses>();
         _transforms = World.ModuleOrAdd<Transforms3D>();
         _transformId = World.Entities.Id<Transform3D>();
+        _deformations.Asked += HandNow;
     }
 
     public void Update()
@@ -146,6 +147,15 @@ public sealed class AnimatedModels3D : WorldModule
         Bend(resources);
         Morph(resources);
         Show();
+    }
+
+    /// <summary>What is posed now, though no frame went by.</summary>
+    private void HandNow()
+    {
+        if (Resources is not { } resources) return;
+        _poses.Update();
+        Bend(resources);
+        Morph(resources);
     }
 
     /// <summary>Each joint's matrix in the mesh's own space: its inverse bind, its bone in its skeleton's space, and that

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Things as they stood at another moment, each in its own colour: the alpha is how much of it is seen, more where its surface turns
+// away, so that an arm is told from the body behind it. What stands before one hides it, and so does the thing itself where it
+// has hardly moved.
+
+attribute vec3 position_in : 0;
+attribute vec4 place_x : 1;
+attribute vec4 place_y : 2;
+attribute vec4 place_z : 3;
+attribute vec4 place_w : 4;
+
+varying vec4 seen_at;
+
+uniform ghost : 0 {
+    // In its alpha how strong it is.
+    vec4 ghost_colour;
+}
+
+// Near things have the greater depth.
+texture2d depth : 0;
+
+// How much nearer than what the picture shows it has to be.
+const float nearer_by = 1.003;
+// What is seen of a surface that faces the camera, and what is added for one that turns away.
+const float facing = 0.45;
+const float turned = 0.55;
+
+vertex {
+    position = place_x * position_in.x + place_y * position_in.y + place_z * position_in.z + place_w;
+    seen_at = position;
+}
+
+fragment {
+    if (seen_at.z / seen_at.w < texel_fetch(depth, ivec2(frag_coord), 0).r * nearer_by) {
+        discard;
+    }
+    vec3 upright = normalize(cross(ddx(seen_at.xyw), ddy(seen_at.xyw)));
+    float away = 1.0 - abs(upright.z);
+    target = vec4(ghost_colour.rgb, ghost_colour.a * (facing + turned * away * away));
+}

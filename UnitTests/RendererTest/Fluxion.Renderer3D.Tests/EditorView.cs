@@ -66,6 +66,7 @@ static class EditorView
                 UnderASky(graphics, renderer, lamp, view, picture, path, check);
                 Outline(graphics, resources, renderer, watched, view, picture, path, check);
                 Veil(graphics, resources, renderer, watched, view, picture, path, check);
+                Ghosts(graphics, resources, renderer, watched, view, picture, path, check);
             }
             using (var made = Make(graphics, resources, path))
                 check(Near(Middle(Drawn(graphics, made, watched, view, picture)), Middle(first)), $"{path}: a renderer made again after another was disposed draws the same meshes and materials");
@@ -453,6 +454,107 @@ static class EditorView
             screen.Despawn();
             (renderer.DepthWanted, renderer.DepthInto) = (wanted, default);
             graphics.Device.Destroy(depth);
+        }
+    }
+
+    /// <summary>Things are seen faintly where they stood, also one that bends, and an edge goes round a bent one where it is.</summary>
+    private static void Ghosts(GraphicsDevice graphics, ResourceManager resources, SceneRenderer3D renderer, GameWorld world, ViewCamera3D view, Texture picture,
+                               GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Near = 6, LeastTurned = 25, Many = 60, Figures = 5;
+        const double MostTime = 1;
+        var (wanted, depth) = (renderer.DepthWanted, renderer.CreatePictureDepth(Width, Height));
+        (renderer.DepthWanted, renderer.DepthInto) = (true, depth);
+        var (forward, right, up) = (Turned(-Vector3.UnitZ), Turned(Vector3.UnitX), Turned(Vector3.UnitY));
+        var middle = view.Placed.Position + forward * 2;
+        var target = new RenderTarget(default, picture, Width, Height, null);
+        var (box, solid) = (Mesh3D.Box(new Vector3(0.2f)), resources.Add("ghosted cube", Mesh3D.Box(new Vector3(0.2f))));
+        var cube = world.Spawn(Transform3D.At(middle - right * 0.6f), MeshInstance3D.Of(solid));
+        var bent = world.Spawn(Transform3D.At(middle), MeshInstance3D.Of(resources.Add("bent cube", new Mesh3D(box.Positions, box.Normals, box.Uvs, box.Indices, box.Surfaces)
+        {
+            Joints = new ushort[box.VertexCount * 4], Weights = [.. Enumerable.Repeat(Vector4.UnitX, box.VertexCount)],
+        })));
+        var deformations = world.ModuleOrAdd<Deformations3D>();
+        using var ghosts = new Ghosts3D(graphics, resources);
+        try
+        {
+            // Whoever bends things is asked for it, though no frame went by.
+            var lift = 0.5f;
+            void Bend() => deformations.Bones(bent.Id, 1)[0] = Matrix4x4.CreateTranslation(up * lift);
+            deformations.Asked += Bend;
+            using var before = ghosts.Take([cube, bent]);
+            cube.Get<Transform3D>().Value.Position = middle + right * 0.6f;
+            lift = -0.5f;
+            Bend();
+            world.Look();
+            var plain = Drawn(graphics, renderer, world, view, picture);
+            ghosts.Draw([(before, new Vector4(0, 0, 1, 0.8f))], view, target, depth);
+            var drawn = Read(graphics, picture);
+            Save(drawn, "ghosts");
+            check(Bluer(middle - right * 0.6f) > LeastTurned, $"{path}: a thing is seen where it stood ({Bluer(middle - right * 0.6f)})");
+            check(Bluer(middle + up * 0.5f) > LeastTurned, $"{path}: and one that bends as it was bent then ({Bluer(middle + up * 0.5f)})");
+            check(Math.Abs(Bluer(middle + right * 0.6f)) < Near && Math.Abs(Bluer(middle - up * 0.5f)) < Near, $"{path}: where they stand now they are as they were");
+
+            // It stands before both.
+            var screen = world.Spawn(Transform3D.At(view.Placed.Position + forward) with { Rotation = view.Placed.Rotation }, MeshInstance3D.Of(resources.Add("ghosts screen", Mesh3D.Box(new Vector3(2, 2, 0.01f)))));
+            world.Look();
+            plain = Drawn(graphics, renderer, world, view, picture);
+            ghosts.Draw([(before, new Vector4(0, 0, 1, 0.8f))], view, target, depth);
+            drawn = Read(graphics, picture);
+            check(Math.Abs(Bluer(middle - right * 0.6f)) < Near && Math.Abs(Bluer(middle + up * 0.5f)) < Near, $"{path}: what stands before them hides them");
+            screen.Despawn();
+
+            world.Look();
+            plain = Drawn(graphics, renderer, world, view, picture);
+            using (var outline = new Outline3D(graphics, resources) { Color = new Vector4(0, 0, 1, 1) }) outline.Draw([bent], view, target);
+            drawn = Read(graphics, picture);
+            check(Edge(middle - up * 0.5f) > 0 && Edge(middle) == 0, $"{path}: the edge of one that bends goes round it as it is bent ({Edge(middle - up * 0.5f)}, {Edge(middle)})");
+
+            // A figure of many parts, several times over.
+            List<Entity> parts = [.. Enumerable.Range(0, Many).Select(at => world.Spawn(Transform3D.At(middle + right * (at * 0.01f)), MeshInstance3D.Of(solid)))];
+            world.Look();
+            Ghost3D[] many = [.. Enumerable.Range(0, Figures).Select(_ => ghosts.Take(parts))];
+            (Ghost3D, Vector4)[] all = [.. many.Select(ghost => (ghost, Vector4.One))];
+            ghosts.Draw(all, view, target, depth);
+            var time = Least(20, () => ghosts.Draw(all, view, target, depth));
+            check(time < MostTime, $"{path}: {Figures} figures of {Many} parts are drawn in {time:0.00} ms");
+            foreach (var ghost in many) ghost.Dispose();
+            foreach (var part in parts) part.Despawn();
+
+            int At(Vector3 place) => view.PixelOf(place, Width, Height) is { } at ? ((int)at.Y * (int)Width + (int)at.X) * 4 : 0;
+            int Bluer(Vector3 place) => drawn[At(place) + 2] - plain[At(place) + 2] - (drawn[At(place)] - plain[At(place)]);
+            int Edge(Vector3 place)
+            {
+                const int Around = 24;
+                var found = 0;
+                for (var y = -Around; y <= Around; y++)
+                    for (var x = -Around; x <= Around; x++)
+                    {
+                        var at = At(place) + (y * (int)Width + x) * 4;
+                        if (drawn[at + 2] > 240 && drawn[at] < 15 && plain[at + 2] < 240) found++;
+                    }
+                return found;
+            }
+        }
+        finally
+        {
+            cube.Despawn();
+            bent.Despawn();
+            (renderer.DepthWanted, renderer.DepthInto) = (wanted, default);
+            graphics.Device.Destroy(depth);
+        }
+
+        Vector3 Turned(Vector3 way) => Vector3.Transform(way, view.Placed.Rotation);
+        static double Least(int times, Action work)
+        {
+            var least = double.MaxValue;
+            for (var time = 0; time < times; time++)
+            {
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                work();
+                least = Math.Min(least, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            }
+            return least;
         }
     }
 

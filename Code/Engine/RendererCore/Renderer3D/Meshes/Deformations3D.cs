@@ -59,6 +59,11 @@ public sealed class Deformations3D : WorldModule
         weights.CopyTo(MorphWeights(entity, weights.Length));
     }
 
+    /// <summary>A tool wants to know between two frames how what moved since the last one is bent now: whoever writes here does so at once.</summary>
+    public event Action? Asked;
+
+    internal void AskNow() => Asked?.Invoke();
+
     /// <summary>The entity is drawn as its mesh was made again.</summary>
     public void Remove(EntityId entity)
     {

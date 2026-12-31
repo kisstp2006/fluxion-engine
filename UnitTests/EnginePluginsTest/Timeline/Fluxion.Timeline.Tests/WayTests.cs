@@ -20,6 +20,7 @@ internal static class WayTests
     public static void Run()
     {
         GoesWithItsParent();
+        IsVisited();
         GoesOnAPlane();
         GoesWithBones();
         GoesInsideAnother();
@@ -69,6 +70,35 @@ internal static class WayTests
         Check(!pose.TryWay(new BoneAt(game.Spawn("other", new Transform3D()).Id), [0], way), "what nothing moves has no way");
         pose.PutBack();
         Check(!pose.TryWay(new BoneAt(hand.Id), [0], way), "and nothing has while no time is shown");
+    }
+
+    /// <summary>All stands as at other times while somebody looks, also when that one fails, and afterwards as before.</summary>
+    private static void IsVisited()
+    {
+        using var game = new Game();
+        var (arm, hand) = (game.Spawn("arm", new Transform3D()), game.Spawn("hand", new Transform3D()));
+        hand.SetParent(arm);
+        var timeline = new Timeline { Length = 2, Tracks = { Moves("arm", "Transform3D.position", (0, Vector3.Zero), (2, 2 * Vector3.UnitY)), Moves("hand", "Transform3D.position", (0, Vector3.UnitX), (2, 3 * Vector3.UnitX)) } };
+        Give(timeline, "arm", arm);
+        Give(timeline, "hand", hand);
+        using var pose = new TimelinePose(game.Application, game.World);
+        Check(!pose.Visit([0], static _ => throw new InvalidOperationException()), "with nothing shown nobody is asked");
+        pose.Show(timeline, default, 0.5f);
+        var places = new Vector3[3];
+        Check(pose.Visit([2, 0, 1], at => places[at] = Where()), "what is shown stands at other times");
+        Same(places[0], new Vector3(3, 2, 0), "in the order that was asked for");
+        Same(places[1], new Vector3(1, 0, 0), "also at an earlier one");
+        Same(places[2], new Vector3(2, 1, 0), "each as if it had been shown");
+        Same(Where(), new Vector3(1.5f, 0.5f, 0), "afterwards it is as before");
+        var hasFailed = false;
+        try { pose.Visit([2], static _ => throw new InvalidOperationException()); }
+        catch (InvalidOperationException) { hasFailed = true; }
+        Check(hasFailed, "a fault of who looks is told");
+        Same(Where(), new Vector3(1.5f, 0.5f, 0), "and still all is as before");
+        pose.PutBack();
+        Same(hand.Get<Transform3D>().Value.Position, Vector3.Zero, "and what was there before the timeline comes back");
+
+        Vector3 Where() => game.World.ModuleOrAdd<Transforms3D>().TryWorldTransform(hand.Id, out var placed) ? placed.Position : default;
     }
 
     private static void GoesOnAPlane()

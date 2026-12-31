@@ -60,10 +60,41 @@ public sealed partial class TimelinePose
             _clip?.Lift();
             for (var last = moving.Length - 1; last >= 0; last--) moving[last].Lift();
         }
-        _clip?.Lay(Time);
-        _timeline?.Lay(new TimelineMoment(Time, Speed: 0, Leapt: true));
-        Timelines.Settle(world);
+        LayAll(Time);
         return isPlaced;
+    }
+
+    /// <summary>Has all that is shown stand at other times, one after the other, for a tool to take how it looks then. Afterwards the time that was shown is shown again.
+    /// <code>pose.Visit([0, 0.5f], at => pictures[at] = ghosts.Take([robot]));</code></summary>
+    /// <param name="times">In seconds.</param>
+    /// <param name="stands">Told at each of them, by its place among the times. It may read the world and is not to change it.</param>
+    /// <returns>False while nothing is shown.</returns>
+    public bool Visit(ReadOnlySpan<float> times, Action<int> stands)
+    {
+        ArgumentNullException.ThrowIfNull(stands);
+        if (!IsShown) return false;
+        try
+        {
+            for (var at = 0; at < times.Length; at++)
+            {
+                LiftAll();
+                LayAll(times[at]);
+                stands(at);
+            }
+        }
+        finally
+        {
+            LiftAll();
+            LayAll(Time);
+        }
+        return true;
+    }
+
+    private void LayAll(float time)
+    {
+        _clip?.Lay(time);
+        _timeline?.Lay(new TimelineMoment(time, Speed: 0, Leapt: true));
+        Timelines.Settle(world);
     }
 
     private void LayThose(TrackPlaying[] moving, float time)

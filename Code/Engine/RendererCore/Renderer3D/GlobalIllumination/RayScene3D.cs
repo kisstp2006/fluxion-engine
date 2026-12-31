@@ -154,7 +154,7 @@ internal sealed class RayScene3D(Device device) : IDisposable
             shape = null;
         }
         _bent[entity] = shape ??= Make(mesh, true);
-        var (positions, normals) = PathTracer3D.InWorld(mesh, Matrix4x4.Identity, bent);
+        var (positions, normals) = BentMesh3D.InWorld(mesh, Matrix4x4.Identity, bent);
         Place(shape, mesh, positions, normals);
         shape.Met = _gathering;
         return shape;

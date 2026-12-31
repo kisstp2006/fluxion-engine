@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Lays what ghost-mask.fxs drew over the picture, with an edge where one ends: a pixel beside one that has none is stronger.
+
+texture2d mask : 0;
+
+// How many times as strong the outermost pixel is.
+const float edge = 4.0;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    ivec2 at = ivec2(frag_coord);
+    vec2 last = vec2(texture_size(mask, 0)) - vec2(1.0);
+    vec4 own = texel_fetch(mask, at, 0);
+    if (own.a <= 0.0) {
+        discard;
+    }
+    float around = 0.0;
+    for (int y = -1; y <= 1; y = y + 1) {
+        for (int x = -1; x <= 1; x = x + 1) {
+            vec4 beside = texel_fetch(mask, ivec2(clamp(vec2(at + ivec2(x, y)), vec2(0.0), last)), 0);
+            around += step(0.001, beside.a) * step(length(beside.rgb - own.rgb), 0.02);
+        }
+    }
+    target = vec4(own.rgb, min(own.a * mix(1.0, edge, 1.0 - around / 9.0), 1.0));
+}

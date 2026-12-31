@@ -40,6 +40,24 @@ static class AnyWorld
             check(At(pixels, 10, 10) is (0, 0, 255), $"a world is drawn over its own background {At(pixels, 10, 10)}");
             check(At(pixels, 140, 120) is (255, 0, 0) && At(pixels, 180, 120) is (0, 255, 0), $"through the view given for it {At(pixels, 140, 120)} {At(pixels, 180, 120)}");
 
+            using (var ghosts = new Ghosts2D(service, graphics))
+            using (var before = ghosts.Take([below], view))
+            {
+                below.Get<Transform2D>().Value.X = 40;
+                var target = new RenderTarget(default, picture, Width, Height, Color4.Black);
+                service.Renderer!.Render(world, view, target);
+                ghosts.Draw([(before, new Vector4(1, 1, 1, 0.5f))], target);
+                graphics.Device.ReadTexture(picture, pixels);
+                if (Environment.GetEnvironmentVariable("FLUXION_TEST_PICTURES") is { Length: > 0 } pictures)
+                    File.WriteAllBytes(Path.Combine(pictures, "ghosts-2d.png"), Fluxion.Image.Image.EncodePng(pixels, (int)Width, (int)Height));
+                var (stood, stands, over) = (At(pixels, 140, 120), At(pixels, 40, 120), At(pixels, 180, 120));
+                check(stood is (> 60, > 40, > 120), $"what stood somewhere is faint there, in the shades of its colour {stood}");
+                check(stands is (255, 0, 0) && At(pixels, 10, 10) is (0, 0, 255), $"where it is now it is as it was, and so is all else {stands}");
+                check(over is (> 60, > 150 and < 220, > 40), $"it lies over what is there now {over}");
+                check(before.View == view && before.View != view with { ZoomX = 3 }, "and it tells the view it was seen through");
+                below.Get<Transform2D>().Value.X = 100;
+            }
+
             var picker = service.Picker;
             var found = new List<Entity>();
             picker.PickAt(world, view, new Vector2(180, 120), found);
