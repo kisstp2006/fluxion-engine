@@ -775,8 +775,7 @@ sealed class Stage : IDisposable
         Scene.DebugView = DebugView3D.Unlit;
         Deformations = World.ModuleOrAdd<Deformations3D>();
         Renderer = new SceneRenderer3D(graphics, Resources, path) { World = World };
-        Lens = Camera3D.Perspective(MathF.PI / 3, 0.1f, 200);
-        Camera = World.Spawn(Transform3D.At(0, 0, 5), Lens);
+        Camera = World.Spawn(Transform3D.At(0, 0, 5), Camera3D.Perspective(MathF.PI / 3, 0.1f, 200));
     }
 
     public GraphicsDevice Graphics { get; }
@@ -785,8 +784,8 @@ sealed class Stage : IDisposable
     public Scene3D Scene { get; }
     public Deformations3D Deformations { get; }
     public SceneRenderer3D Renderer { get; }
-    public Camera3D Lens { get; }
     public Entity Camera { get; }
+    public Camera3D Lens => Camera.Get<Camera3D>().Value;
 
     public Handle<Material> Colour(string name, Vector4 colour) => Resources.Add(name, new Material { Name = name, Color = colour });
 

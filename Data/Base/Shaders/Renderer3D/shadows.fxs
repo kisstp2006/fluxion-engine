@@ -25,6 +25,8 @@ const float moments_filter = 2.0;
 // The golden angle's cosine and sine: each place of a spiral is the last turned by it.
 const float golden_cos = -0.73736887;
 const float golden_sin = 0.67549029;
+// A pixel's side, in distances from its middle to its corner.
+const float corners_a_side = 1.41421356;
 // Below this many texels across, a soft edge is read through the sharp filter's B-spline, which is as wide.
 const float least_soft = 1.5;
 // The blocker search's readings, and the soft filter's a group: each loop unrolled, so its readings are all asked
@@ -143,7 +145,10 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
             }
         }
         if (found < 0.5) {
-            blocked = false;
+            // So few readings miss a caster of a texel or two that the sharp filter still reads some of. Where a texel is wider
+            // than a pixel, a shadow left out there is seen as cut off, or as dots where the readings turn: it is read after all.
+            float pixel = (view_projection * vec4(p, 1.0)).w * contact_depth.w / screen.y * corners_a_side;
+            blocked = texel > pixel;
         } else {
             float caster = shadow_distance(info, perspective, blockers / found);
             float receiver = shadow_distance(info, perspective, here.z);

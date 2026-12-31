@@ -36,6 +36,7 @@ static class Shadows
         foreach (var (name, lumens) in (ReadOnlySpan<(string, float)>)[("dim", 20f), ("bright", 20_000f)]) LowLamp(graphics, files, path, check, name, lumens);
         foreach (var (ground, material) in GroundsOfEveryShading()) Spot(graphics, files, path, check, ground, material);
         SmallCaster(graphics, files, path, check);
+        SmallAndFar(graphics, files, path, check);
         Cube(graphics, files, path, check);
         LampBudget(graphics, files, path, check);
         SharedAtlas(graphics, files, path, check);
@@ -494,6 +495,43 @@ static class Shadows
         Capture(stage, path, "small-caster", with);
         Compare(stage, without, with, [new(0.02f, 0, 0), new(-0.02f, 0, 0)], LitTolerance, [new(0, 0, 0), new(0.002f, 0, 0), new(-0.002f, 0, 0)],
             Shadowed, $"{path}, a spot over a small cube", check);
+    }
+
+    /// <summary>The shadow a nose throws over a face, seen from near under a lamp so far away and so wide that it is made of few texels,
+    /// each of them many pixels wide: what looks for its caster misses it nearly everywhere but right under it, and its edge is still to
+    /// be as soft as its texels are wide, not cut off where the caster was missed.</summary>
+    private static void SmallAndFar(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Head = 0.3f, Nose = 0.05f, LampAway = 14, Candela = 20_000, SeenFrom = 1.8f, Beside = 1.2f, Reaches = 2.2f,
+            WellLit = 0.3f, Steepest = 0.2f;
+        var toLamp = Vector3.Normalize(new Vector3(-1, 0.6f, 0.7f));
+        using var stage = Lit(graphics, files, path, new Vector3(0, 0, Head + SeenFrom), Vector3.Zero, Candela / (LampAway * LampAway) * toLamp.Z * Grey / MathF.PI);
+        stage.Camera.Get<Camera3D>().Value.FieldOfView = 8 * MathF.PI / 180;
+        var skin = Lighting.Matte(stage, "skin", new Vector4(Grey, Grey, Grey, 1));
+        stage.Place(stage.Mesh("head", Mesh3D.Sphere(Head, 128, 64, skin)), Vector3.Zero);
+        var spot = stage.World.Spawn(Transform3D.At(toLamp * LampAway) with { Rotation = DarkAndBright.Facing(-toLamp) },
+            new SpotLight3D { Intensity = Candela * 4 * MathF.PI, Range = 2 * LampAway, Angle = 30 * MathF.PI / 180, Radius = 0.12f });
+        spot.Add(new Shadow3D { ContactLength = 0 });
+        var bare = stage.Draw(StillFrames);
+        var light = Lighting.Around(bare, graphics.Width, stage.PixelOf(new Vector3(0, 0, Head)));
+        stage.Place(stage.Mesh("nose", Mesh3D.Sphere(Nose, 48, 24, skin)), new Vector3(0, 0, Head));
+        var shaded = stage.Draw(StillFrames);
+        Capture(stage, path, "small-and-far", shaded);
+        // Beside the nose and under it, away from the lamp, as far as the bare face is well lit.
+        (int X, int Y) On(float x, float y) => stage.PixelOf(new Vector3(x, y, MathF.Sqrt(Head * Head - x * x - y * y)));
+        float Of(byte[] picture, int x, int y) => Lighting.Around(picture, graphics.Width, (x, y), 0);
+        float Let(int x, int y) => Of(shaded, x, y) / Of(bare, x, y);
+        var ((left, top), (right, bottom)) = (On(Nose * Beside, 0), On(Nose * Reaches, -Nose * Reaches));
+        var (steepest, darkest) = (0f, 1f);
+        for (var y = top; y < bottom; y++)
+            for (var x = left; x < right && Of(bare, x + 1, y + 1) > light * WellLit; x++)
+            {
+                darkest = MathF.Min(darkest, Let(x, y));
+                steepest = MathF.Max(steepest, MathF.Max(MathF.Abs(Let(x, y) - Let(x + 1, y)), MathF.Abs(Let(x, y) - Let(x, y + 1))));
+            }
+        Console.WriteLine($"  {path}: a nose's shadow under a far lamp: {steepest:P0} of the light from a pixel to the next at most, {darkest:P0} let through at least");
+        check(Limit.AtMost(darkest, Shadowed), $"{path}: a small shadow under a far lamp is there ({darkest:P0} let through)");
+        check(Limit.AtMost(steepest, Steepest), $"{path}: and its edge is soft, however few texels it is made of ({steepest:P0} of the light from a pixel to the next)");
     }
 
     /// <summary>A point light a metre up among four boxes: a shadow behind each, the cube's every side used.</summary>
