@@ -21,6 +21,7 @@ internal static class PoseTests
     {
         LooksTheSameHoweverCome();
         PosesClips();
+        PlaysWhatIsOpenInPlaceOfFiles();
         PosesFiguresAndFaces();
         PosesSprites();
         SaysWhatFieldsAre();
@@ -194,6 +195,47 @@ internal static class PoseTests
         Check(second.Get<Lamp>().Value.Tint.R == 1, "with the roles that the player gives");
         pose.Show(other, default, 2);
         Check(second.Get<Lamp>().Value.Tint.R == 1 && pose.Problems.Count == other.Tracks.Count - 1 && pose.Problems["a"].Contains("no role is set"), "one that nobody plays says so of the tracks that want its player");
+    }
+
+    private static void PlaysWhatIsOpenInPlaceOfFiles()
+    {
+        using var game = new Game();
+        var (door, lamp, _) = DoorOf(game);
+        const string Opens = """{ "target": "", "property": "Transform3D.position", "keys": [ { "time": 0, "value": [0, 0, 0] }, { "time": 1, "value": [8, 0, 0] } ] }""";
+        var library = game.Write("opens.anim", $$"""{ "fluxion_animation": 1, "animations": [ { "name": "open", "length": 1, "tracks": [ {{Opens}} ] }, { "name": "shut", "length": 1, "tracks": [ {{Opens}} ] } ] }""");
+        var inner = game.Write("lamp.timeline", """
+            { "fluxion_timeline": 1, "length": 1, "roles": { "lamp": {} }, "tracks": { "a": { "kind": "property", "role": "lamp", "field": "Lamp.strength", "keys": [ { "time": 0, "value": 1 } ] } } }
+            """);
+        var outer = new Timeline
+        {
+            Length = 4, Roles = { new TimelineRole("lamp") { Path = "Lamp" } },
+            Tracks =
+            {
+                new ClipTrack { Id = "a", Blocks = { new ClipBlock { Library = library, Clip = "open" }, new ClipBlock { At = 2, Library = library, Clip = "shut" } } },
+                new SubTimelineTrack { Id = "b", Blocks = { new SubTimelineBlock { At = 1, Speed = 0.5f, Timeline = inner } } },
+            },
+        };
+        var before = StateOf(game.World);
+        using var pose = new TimelinePose(game.Application, game.World);
+        pose.Show(outer, door.Id, 2);
+        Check(lamp.Get<Lamp>().Value.Strength == 1 && door.Get<Transform3D>().Value.Position.X == 0, "blocks play their files");
+
+        var open = new Timeline { Length = 1, Roles = { new TimelineRole("lamp") }, Tracks = { new PropertyTrack("Lamp.strength") { Id = "a", Role = "lamp", Keys = { TimelineKey.Of(0, 0f), TimelineKey.Of(1, 8f) } }, new PropertyTrack("Lamp.strength") { Id = "z", Role = "nobody", Keys = { TimelineKey.Of(0, 0f) } } } };
+        pose.PlayInstead(inner, open);
+        var clip = new AnimationClip("open") { Length = 1, Tracks = { new AnimationTrack("", "Transform3D.position") { Keys = { new(0, TrackValue.Of(new Vector3(0, 3, 0))) } }, new AnimationTrack("Nobody", "Transform3D.position") { Keys = { new(0, TrackValue.Of(Vector3.Zero)) } } } };
+        pose.PlayInstead(library, clip);
+        pose.Show(outer, door.Id, 2);
+        Check(lamp.Get<Lamp>().Value.Strength == 4, $"or what is given in place of one, by the block's time: {lamp.Get<Lamp>().Value.Strength}");
+        pose.Show(outer, door.Id, 0.5f);
+        Check(door.Get<Transform3D>().Value.Position == new Vector3(0, 3, 0), "of a library the one clip alone");
+        Check(pose.ProblemsIn(open).Keys.Single() == "z" && pose.ProblemsIn(clip).Keys.Single() == "1" && pose.Problems.Count == 0, "and what is wrong in each is told of it");
+        pose.Show(outer, door.Id, 2.5f);
+        Check(door.Get<Transform3D>().Value.Position.X == 4 && pose.Problems.Count == 0, $"and its others are as in the file: {string.Join(", ", pose.Problems)}");
+        pose.PlayFiles();
+        pose.Show(outer, door.Id, 0.5f);
+        Check(door.Get<Transform3D>().Value.Position.X == 4, "until the files are to be played again");
+        pose.PutBack();
+        Check(StateOf(game.World) == before, "and all is put back to the byte");
     }
 
     private static void PosesClips()

@@ -18,10 +18,13 @@ internal sealed class ClipPose
         (_clip, _binding) = (clip, stage.Rig.Bind(clip, root));
         _laid = new LaidSlot[_binding.Count];
         for (var at = 0; at < _laid.Length; at++) _laid[at] = new LaidSlot(stage.World, stage.Rig, clip.Tracks[_binding.Tracks[at].Track], _binding.Tracks[at]);
-        Problems = _binding.Problems.ToDictionary(static problem => problem.Track.ToString(CultureInfo.InvariantCulture), static problem => problem.Problem.Reason());
+        Problems = ProblemsOf(_binding).ToDictionary();
     }
 
     public IReadOnlyDictionary<string, string> Problems { get; }
+
+    /// <summary>Why tracks of a clip move nothing, by their places in it.</summary>
+    internal static IEnumerable<KeyValuePair<string, string>> ProblemsOf(ClipBinding binding) => binding.Problems.Select(static problem => KeyValuePair.Create(problem.Track.ToString(CultureInfo.InvariantCulture), problem.Problem.Reason()));
 
     public void Lay(float time)
     {

@@ -99,7 +99,13 @@ public sealed class TimelineAssets
     }
 
     /// <summary>The same, itself: null while it is on its way, and for one that cannot be had.</summary>
-    public T? Get<T>(string name) where T : class => _resources.Get(Of<T>(name));
+    public T? Get<T>(string name) where T : class => Get(Of<T>(name), name);
+
+    /// <summary>The same for one whose handle is known.</summary>
+    internal T? Get<T>(Handle<T> handle, string name) where T : class => Instead?.GetValueOrDefault(name) as T ?? _resources.Get(handle);
+
+    /// <summary>What is taken in place of files, by the names that blocks have for them; null for nothing, as in a game.</summary>
+    internal Dictionary<string, object>? Instead { get; init; }
 
     /// <summary>Why a resource cannot be had, or that it is on its way.</summary>
     public string WhyNot<T>(string name) where T : class

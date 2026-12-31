@@ -75,7 +75,7 @@ internal sealed class ClipPlaying : TrackPlaying
     {
         var given = block.Given;
         block.Handle = binder.Assets.Of<AnimationLibrary>(given.Library);
-        block.Library = binder.Application.Resources.Get(block.Handle);
+        block.Library = binder.Assets.Get(block.Handle, given.Library);
         block.End = given.At + given.Length;
         if (block.Library is not { } library) return binder.Assets.WhyNot<AnimationLibrary>(given.Library);
         block.Revision = library.Revision;
@@ -122,7 +122,7 @@ internal sealed class ClipPlaying : TrackPlaying
             foreach (var block in _blocks)
             {
                 if (block.Library is not { } library) continue;
-                if (_stage.Application.Resources.Get(block.Handle) != library || library.Revision != block.Revision) return false;
+                if (_stage.Assets.Get(block.Handle, block.Given.Library) != library || library.Revision != block.Revision) return false;
                 if (block.Binding is { } binding && !_rig.AllAlive(binding)) return false;
             }
             return true;
@@ -180,6 +180,8 @@ internal sealed class ClipPlaying : TrackPlaying
         foreach (var block in _blocks)
             foreach (ref readonly var move in block.Moves.AsSpan()) move.Laid.Leave();
     }
+
+    public override IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => Array.Find(_blocks, block => ReferenceEquals(block.Clip, played))?.Binding is { } binding ? ClipPose.ProblemsOf(binding) : null;
 
     public override string? ValueOf(EntityId entity, string part, string field)
     {

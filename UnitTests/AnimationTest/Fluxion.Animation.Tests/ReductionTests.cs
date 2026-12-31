@@ -168,6 +168,12 @@ internal static class ReductionTests
         Check(angles.Keys.Count == 2 && MathF.Abs(angles.Keys[1].Value.Vector3.Y - 540) < 0.01f && Apart(stage, angles) <= 0.03f, $"a turn and a half has two keys: {angles.Keys[^1].Value}");
         var back = KeyReduction.InRotations(angles, new(0.02f));
         Check(!back.Angles && Apart(stage, back) <= 0.04f, $"and can be rotations again: {Apart(stage, back)}");
+        // A door that somebody has swung with a few keys has the same ones by angles, and by itself again.
+        var door = new AnimationTrack("", "Transform3D.rotation");
+        foreach (var (time, turn, ease) in ((float, float, Ease)[])[(0, 0, Ease.Linear), (1.2f, 90, Ease.SineInOut), (4, 0, Ease.BounceOut)]) door.Keys.Add(new(time, TrackValue.Of(RotationAngles.ToRotation(new(0, turn, 0))), ease));
+        angles = KeyReduction.InAngles(door, new(0.02f), 30);
+        back = KeyReduction.InRotations(angles, new(0.02f), 30);
+        Check(angles.Keys.Count == 3 && angles.Keys[1] is { Time: 1.2f, Ease: Ease.SineInOut } && MathF.Abs(angles.Keys[1].Value.Vector3.Y - 90) < 0.01f && back.Keys.Count == 3 && back.Keys[2].Ease == Ease.BounceOut, "keys stay where they were set");
     }
 
     private static void AllowancesAreByWhatAFieldIs()

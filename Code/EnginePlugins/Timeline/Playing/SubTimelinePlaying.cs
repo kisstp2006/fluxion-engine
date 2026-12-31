@@ -86,6 +86,8 @@ internal sealed class SubTimelinePlaying : TrackPlaying
         return value;
     }
 
+    public override IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => _blocks.Select(block => block.Inner?.ProblemsIn(played)).FirstOrDefault(static found => found is not null);
+
     /// <summary>Where in the inner one a time of the outer is.</summary>
     private static float TimeIn(Block block, TimelineBinding inner, float time, float end) =>
         Math.Clamp(block.Given.Inside(MathF.Min(time, end)), 0, inner.Timeline.Length);

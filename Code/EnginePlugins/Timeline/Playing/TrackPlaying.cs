@@ -56,6 +56,10 @@ public abstract class TrackPlaying
     /// <param name="field">The field's name there.</param>
     public virtual string? ValueOf(EntityId entity, string part, string field) => null;
 
+    /// <summary>What is wrong with something that is played inside it, a timeline or a clip: why a track of it moves nothing, by the track's id, or of a clip by its place. Null where
+    /// that is not played here.</summary>
+    public virtual IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => null;
+
     /// <summary>Whether what it was bound to is still there and the same. Where it is not, it is put back and the track bound anew.</summary>
     public virtual bool StillFits => true;
 

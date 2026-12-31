@@ -27,10 +27,11 @@ internal sealed class TimelineStage
     private double _nextTry;
 
     /// <param name="say">Tells of a problem while the game runs; null for a tool that shows a still world, and asks for the problems itself.</param>
-    public TimelineStage(GameApplication application, GameWorld world, EntityId player, Action<string>? say)
+    /// <param name="instead">What is played in place of files, by the names that blocks have for them.</param>
+    public TimelineStage(GameApplication application, GameWorld world, EntityId player, Action<string>? say, Dictionary<string, object>? instead = null)
     {
         (Application, World, Player, _say) = (application, world, player, say);
-        Assets = new TimelineAssets(application, readsAtOnce: IsStill);
+        Assets = new TimelineAssets(application, readsAtOnce: IsStill) { Instead = instead };
         _poses = world.ModuleOrAdd<SkeletonPoses>();
         _players = world.ModuleOrAdd<AnimationPlayers>();
     }

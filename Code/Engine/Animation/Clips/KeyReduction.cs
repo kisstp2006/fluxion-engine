@@ -67,16 +67,16 @@ public static class KeyReduction
     }
 
     /// <summary>A track of rotations as one whose keys are three angles in degrees, each with a curve of its own (<see cref="AnimationTrack.Angles"/>), so that it can nod while it turns and go
-    /// round more than once between two keys.</summary>
+    /// round more than once between two keys. Keys that somebody has set stay where they are, unless fewer do.</summary>
     public static AnimationTrack InAngles(AnimationTrack track, KeyAllowance allowance, float rate = 0)
     {
         if (track.Angles || track.Keys.Count == 0 || track.Keys[0].Value.Kind != ValueKind.Rotation) return track.Copy();
         var angles = track.CopyWithoutKeys();
         angles.Angles = true;
-        var near = Vector3.Zero;
+        var (near, last) = (Vector3.Zero, Vector3.Zero);
         foreach (var key in FinelyIn(track, static (from, to) => float.RadiansToDegrees(2 * MathF.Acos(MathF.Min(MathF.Abs(Vector4.Dot(from.Data, to.Data)), 1)))))
             angles.Keys.Add(key with { Value = TrackValue.Of(near = RotationAngles.ToDegrees(key.Value.Rotation, near)) });
-        return Reduce(angles, allowance, rate);
+        return FewerOf(track, Same(track, angles.CopyWithoutKeys(), key => TrackValue.Of(last = RotationAngles.ToDegrees(key.Value.Rotation, last))), Reduce(angles, allowance, rate), allowance);
     }
 
     /// <summary>A track of angles as one whose keys are rotations again.</summary>
@@ -86,9 +86,22 @@ public static class KeyReduction
         var turns = track.CopyWithoutKeys();
         turns.Angles = false;
         foreach (var key in FinelyIn(track, static (from, to) => (to.Vector3 - from.Vector3).Length()))
-            turns.Keys.Add(key with { Value = key.Value.Kind == ValueKind.Vector3 ? TrackValue.Of(RotationAngles.ToRotation(key.Value.Vector3)) : key.Value });
-        return Reduce(turns, allowance, rate);
+            turns.Keys.Add(key with { Value = Turned(key) });
+        return FewerOf(track, Same(track, turns.CopyWithoutKeys(), Turned), Reduce(turns, allowance, rate), allowance);
+
+        static TrackValue Turned(AnimationKey key) => key.Value.Kind == ValueKind.Vector3 ? TrackValue.Of(RotationAngles.ToRotation(key.Value.Vector3)) : key.Value;
     }
+
+    /// <summary>The same keys with other values, each reached in the same way.</summary>
+    private static AnimationTrack Same(AnimationTrack track, AnimationTrack into, Func<AnimationKey, TrackValue> valueOf)
+    {
+        foreach (var key in track.Keys) into.Keys.Add(key with { Value = valueOf(key), Handles = 0 });
+        return into;
+    }
+
+    /// <summary>The same keys as before where they do as well and are no more than the new ones.</summary>
+    private static AnimationTrack FewerOf(AnimationTrack track, AnimationTrack same, AnimationTrack few, KeyAllowance allowance) =>
+        same.Keys.Count <= few.Keys.Count && FurthestApart(track, same).Apart <= allowance.Least ? same : few;
 
     private static bool HasWay(ValueKind kind) => kind is not (ValueKind.None or ValueKind.Flag or ValueKind.Name);
 

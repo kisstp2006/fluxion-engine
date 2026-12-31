@@ -6,6 +6,7 @@ using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Application;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -36,6 +37,9 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
     private TimelineStage? _stage;
     private TimelineBinding? _timeline;
     private ClipPose? _clip;
+    /// <summary>What blocks play in place of the files that they name, by those names, and the libraries that such a clip is of.</summary>
+    private readonly Dictionary<string, object> _instead = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Handle<AnimationLibrary>> _libraries = new(StringComparer.Ordinal);
 
     /// <summary>Whether a time is shown now.</summary>
     public bool IsShown { get; private set; }
@@ -45,6 +49,34 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
 
     /// <summary>Why a track moves nothing, by its id, or for a clip by its place among the clip's tracks, <c>3</c>: as of what was last shown.</summary>
     public IReadOnlyDictionary<string, string> Problems { get; private set; } = new Dictionary<string, string>();
+
+    /// <summary>Has blocks play a timeline in place of the file that they name, as one that someone works on and has not saved: from the next
+    /// <see cref="Show(Timeline, EntityId, float)"/> on.</summary>
+    /// <param name="name">As the blocks name the file, <c>uid://…</c>.</param>
+    public void PlayInstead(string name, Timeline timeline) => _instead[name] = timeline;
+
+    /// <summary>The same for one clip of a library, whose others stay as they are in the file.</summary>
+    public void PlayInstead(string name, AnimationClip clip)
+    {
+        ArgumentNullException.ThrowIfNull(clip);
+        if (_instead.GetValueOrDefault(name) is AnimationLibrary known && known.Clips.Contains(clip)) return;
+        if (!_libraries.TryGetValue(name, out var handle)) _libraries[name] = handle = application.Resources.Load<AnimationLibrary>(name);
+        var library = new AnimationLibrary(name);
+        if (application.Resources.TryGet(handle, out var file))
+        {
+            library.Clips.AddRange(file.Clips.Where(other => other.Name != clip.Name));
+            library.BlendSpaces.AddRange(file.BlendSpaces);
+            library.Masks.AddRange(file.Masks);
+        }
+        library.Clips.Add(clip);
+        _instead[name] = library;
+    }
+
+    /// <summary>Has all blocks play what stands in their files again.</summary>
+    public void PlayFiles() => _instead.Clear();
+
+    /// <summary>The same as <see cref="Problems"/> of a timeline or a clip that is played by a block of the one that is shown, however deep, as one given by <see cref="PlayInstead(string, Timeline)"/>.</summary>
+    public IReadOnlyDictionary<string, string> ProblemsIn(object played) => _timeline?.ProblemsIn(played)?.ToDictionary() ?? [];
 
     /// <summary>Shows a timeline as it is <paramref name="time"/> seconds in.</summary>
     /// <param name="player">Whose timeline it is: its roles are found from there, and it gives those that its <see cref="TimelinePlayer"/> gives. None for a
@@ -133,7 +165,7 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
         if (_stage is { } held && held.Player == player) return held;
         _stage?.Assets.LetGo();
         _timeline = null;
-        return _stage = new TimelineStage(application, world, player, say: null);
+        return _stage = new TimelineStage(application, world, player, say: null, _instead);
     }
 
     private void Shown(TimelineStage stage)
@@ -165,5 +197,7 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
         PutBack();
         _stage?.Assets.LetGo();
         (_stage, _timeline, _clip) = (null, null, null);
+        foreach (var library in _libraries.Values) application.Resources.Release(library);
+        _libraries.Clear();
     }
 }

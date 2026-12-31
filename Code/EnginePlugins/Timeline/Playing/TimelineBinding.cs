@@ -146,6 +146,10 @@ internal sealed class TimelineBinding
             if (place.Why is { } why) yield return new(place.Track.Id, why);
     }
 
+    /// <summary>The same of something that is played inside it, however deep: see <see cref="TrackPlaying.ProblemsIn"/>.</summary>
+    public IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) =>
+        ReferenceEquals(Timeline, played) ? Problems() : _places.Select(place => place.Playing?.ProblemsIn(played)).FirstOrDefault(static found => found is not null);
+
     /// <summary>What a field is while a track lies over it: see <see cref="TrackPlaying.ValueOf"/>.</summary>
     public string? ValueOf(EntityId entity, string part, string field)
     {
