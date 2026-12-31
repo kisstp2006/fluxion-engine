@@ -21,6 +21,7 @@ internal static class ReductionTests
         FewKeysGoTheSameWay();
         WhatLeapsLeaps();
         AStrangeWayStays();
+        WhatWasSeenNowAndThenGoesInBows();
         AnglesTakeFewer();
         AllowancesAreByWhatAFieldIs();
         FilesHaveThem();
@@ -143,6 +144,34 @@ internal static class ReductionTests
         names.Update = TrackUpdate.Discrete;
         few = KeyReduction.Reduce(names, new(0.01f));
         Check(few.Keys.Count == 7 && few.Update == TrackUpdate.Discrete && Apart(names, few) == 0, "so does a track that steps");
+    }
+
+    /// <summary>A ball that a game drew sixty times a second: it falls, bounces and rolls, and turns meanwhile.</summary>
+    private static void WhatWasSeenNowAndThenGoesInBows()
+    {
+        const int Rate = 60, Frames = 121, Hitch = 8;
+        static float Height(float time) => time < 0.5f ? 5 - 20 * time * time : time < 1.5f ? 10 * (time - 0.5f) * (1.5f - time) : 0;
+        var (places, turns) = (new AnimationTrack("", ""), new AnimationTrack("", ""));
+        for (var frame = 0; frame < Frames; frame++)
+        {
+            var time = frame / (float)Rate;
+            // Now and then a frame is late, and two steps lie between it and the one before.
+            if (frame % Hitch == Hitch - 1) continue;
+            places.Keys.Add(new(time, TrackValue.Of(new Vector3(time, Height(time), 0)), Ease.Linear));
+            turns.Keys.Add(new(time, TrackValue.Of(Quaternion.CreateFromAxisAngle(Vector3.UnitZ, time * time)), Ease.Linear));
+        }
+        var allowances = new KeyAllowances();
+        Check(KeyReduction.Reduce(places, new KeyAllowance(allowances.Place), Rate).Keys.Count > 30, "straight on from frame to frame it has many corners");
+        foreach (var (many, allowed) in ((AnimationTrack, float)[])[(places, allowances.Place), (turns, allowances.Angle)])
+        {
+            var (few, cursor) = (KeyReduction.Reduce(many, new KeyAllowance(allowed), Rate, isSeenAtKeys: true), 0);
+            Check(few.Keys.Count <= 6, $"what fell in bows has keys where it bounced, and not {few.Keys.Count}");
+            var off = many.Keys.Max(key => ApartOf(key.Value, few.Sample(key.Time, ref cursor)));
+            Check(off <= allowed * 1.05f, $"and is where it was seen: {off} from there");
+        }
+
+        // By the way between two rotations: a cosine says nothing of so small an angle.
+        static float ApartOf(TrackValue seen, TrackValue now) => (seen.Data - now.Data).Length() is var way && seen.Kind == ValueKind.Rotation ? float.RadiansToDegrees(4 * MathF.Asin(way / 2)) : way;
     }
 
     private static void AStrangeWayStays()

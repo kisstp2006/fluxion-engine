@@ -25,8 +25,10 @@ public static class KeyReduction
 
     /// <summary>The same movement with as few keys as an allowance lets it have.</summary>
     /// <param name="rate">The frames of a second that keys are to be on where that costs few more; nought for wherever the old ones are.</param>
+    /// <param name="isSeenAtKeys">The keys are what was seen of a movement now and then, as in the frames of a game: nobody knows how it went between two, and so it may go there in a bow
+    /// as well as straight on.</param>
     /// <returns>Another track; the given one stays as it is.</returns>
-    public static AnimationTrack Reduce(AnimationTrack track, KeyAllowance allowance, float rate = 0)
+    public static AnimationTrack Reduce(AnimationTrack track, KeyAllowance allowance, float rate = 0, bool isSeenAtKeys = false)
     {
         if (track.Keys.Count < 2) return track.Copy();
         if (track.Update == TrackUpdate.Discrete || !HasWay(track.Keys[0].Value.Kind)) return OnlyChanges(track, allowance);
@@ -35,7 +37,7 @@ public static class KeyReduction
         {
             var last = first;
             while (last < keys.Count - 1 && IsSmooth(keys[last], keys[last + 1])) last++;
-            if (last > first) new Stretch(track, first, last, allowance).Follow(made, rate);
+            if (last > first) new Stretch(track, first, last, allowance, isSeenAtKeys).Follow(made, rate);
             else made.Add(new(keys[last = first + 1]));
             first = last;
         }
@@ -161,22 +163,36 @@ public static class KeyReduction
         private readonly List<float> _times = [], _allowed = [];
         private readonly List<Vector4> _values = [];
 
-        public Stretch(AnimationTrack track, int first, int last, KeyAllowance allowance)
+        public Stretch(AnimationTrack track, int first, int last, KeyAllowance allowance, bool isSeenAtKeys)
         {
+            var bendBefore = 0f;
             (_track, _first, _last, _isTurn, _placeOf) = (track, first, last, track.Keys[first].Value.Kind == ValueKind.Rotation, new int[last - first + 1]);
             Add(track.Keys[first].Time, track.Keys[first].Value, allowance);
             for (var (at, cursor) = (first + 1, 0); at <= last; at++)
             {
                 var (from, to) = (track.Keys[at - 1], track.Keys[at]);
-                var parts = IsBent(from, to) ? BentParts : StraightParts;
+                var (parts, seconds) = (IsBent(from, to) ? BentParts : StraightParts, to.Time - from.Time);
+                var bend = isSeenAtKeys && at < last ? BendAt(at) : 0;
+                // How far a bow is off the straight way between two values in its middle.
+                var bow = MathF.Max(bendBefore, bend) * seconds * seconds / 4;
                 for (var part = 1; part < parts; part++)
                 {
-                    var time = from.Time + (to.Time - from.Time) * part / parts;
+                    var time = from.Time + seconds * part / parts;
                     Add(time, track.SampleKeys(time, ref cursor), allowance);
+                    _allowed[^1] += bow;
                 }
+                bendBefore = bend;
                 _placeOf[at - first] = _times.Count;
                 Add(to.Time, to.Value, allowance);
             }
+        }
+
+        /// <summary>How much the way bends at a key: how far that is off the straight way from the one before it to the one after, for the seconds to both.</summary>
+        private float BendAt(int key)
+        {
+            var (before, now, after) = (_track.Keys[key - 1], _track.Keys[key], _track.Keys[key + 1]);
+            var (since, until) = (now.Time - before.Time, after.Time - now.Time);
+            return Apart(now.Value, TrackValue.Lerp(before.Value, after.Value, since / (since + until))) / (since * until);
         }
 
         private void Add(float time, in TrackValue value, KeyAllowance allowance)
