@@ -52,6 +52,12 @@ public sealed class TimelineWriter
         if (value) Json(field, "true");
     }
 
+    /// <summary>A place, left out where it is nought.</summary>
+    public void Vector(string field, Vector3 value)
+    {
+        if (value != Vector3.Zero) Json(field, $"[{TimelineText.Of(value.X)}, {TimelineText.Of(value.Y)}, {TimelineText.Of(value.Z)}]");
+    }
+
     /// <summary>The handle of a key, left out where there is none.</summary>
     public void Handle(string field, TimelineHandle? value)
     {

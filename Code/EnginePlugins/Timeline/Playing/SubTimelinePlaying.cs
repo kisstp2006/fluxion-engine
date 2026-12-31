@@ -79,6 +79,14 @@ internal sealed class SubTimelinePlaying : TrackPlaying
         foreach (var block in _blocks) block.Inner?.Leave();
     }
 
+    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => Array.Exists(_blocks, block =>
+    {
+        if (InnerOf(block) is not { } inner) return false;
+        // One whose time has not come yet is not bound.
+        inner.Fit();
+        return inner.Moving(things, hasBones).Any();
+    });
+
     public override string? ValueOf(EntityId entity, string part, string field)
     {
         string? value = null;

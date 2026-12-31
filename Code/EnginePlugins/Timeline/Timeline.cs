@@ -186,3 +186,18 @@ public abstract class TimelineBlock
     /// <summary>How far into what it plays the timeline's <paramref name="time"/> is.</summary>
     public float Inside(float time) => From + (time - At) * Speed;
 }
+
+/// <summary>Blocks that take turns, of which one without a length lasts until the next begins.</summary>
+internal static class BlocksInTurn
+{
+    /// <summary>The place of the one whose turn it is at a time, the later of two that share it; below nought for none.</summary>
+    /// <param name="blocks">In the order they begin.</param>
+    public static int PlaceAt<T>(this List<T> blocks, float time) where T : TimelineBlock
+    {
+        var at = blocks.Count - 1;
+        while (at >= 0 && blocks[at].At > time) at--;
+        // One that lasts longer than the next has its turn again after that.
+        while (at >= 0 && blocks[at].Length > 0 && time >= blocks[at].At + blocks[at].Length) at--;
+        return at;
+    }
+}

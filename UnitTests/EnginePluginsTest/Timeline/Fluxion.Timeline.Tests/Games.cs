@@ -54,12 +54,13 @@ public sealed class Empty : GameState;
 internal sealed class Game : IDisposable
 {
     public const float Eighth = 0.125f;
-    private static readonly string Folder = Path.Combine(Path.GetTempPath(), "fluxion-timeline-tests");
+    /// <summary>Of this run alone: several may go beside each other.</summary>
+    private static readonly string Folder = Path.Combine(Path.GetTempPath(), $"fluxion-timeline-tests-{Environment.ProcessId}");
 
     static Game()
     {
-        if (Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true);
         Directory.CreateDirectory(Folder);
+        AppDomain.CurrentDomain.ProcessExit += static (_, _) => Directory.Delete(Folder, recursive: true);
     }
 
     public Game(float frame = Eighth, params string[] plugins)

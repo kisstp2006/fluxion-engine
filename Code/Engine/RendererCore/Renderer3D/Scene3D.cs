@@ -66,12 +66,11 @@ public sealed class Scene3D : WorldModule
     /// <summary>Where the world's entities are, for the renderer to place its lights.</summary>
     internal Transforms3D Transforms => _transforms;
 
-    /// <summary>The current camera with the highest priority, placed where it is in the world; false for none.</summary>
+    /// <summary>The camera that a cut asked for (<see cref="CameraCuts"/>), or else the current one with the highest priority, placed where it is in the world; false for none.</summary>
     public bool TryFindCamera(out Entity camera, out Camera3D lens, out Transform3D placed)
     {
-        camera = default;
-        lens = default;
-        placed = default;
+        if (World.TryGetModule<CameraCuts>(out var cuts) && TryCamera(cuts.Camera, out camera, out lens, out placed)) return true;
+        (camera, lens, placed) = (default, default, default);
         var found = false;
         foreach (var chunk in World.Entities.Query<Transform3D, Camera3D>())
         {

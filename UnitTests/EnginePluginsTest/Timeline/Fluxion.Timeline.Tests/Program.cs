@@ -17,6 +17,8 @@ using Fluxion.Timelines.Tests;
     ("live", LiveTests.Run),
     ("shared", SharedTests.Run),
     ("together", TogetherTests.Run),
+    ("camera", CameraTests.Run),
+    ("way", WayTests.Run),
     ("damage", DamageTests.Run),
 ];
 if (args.Contains("every")) DamageTests.Step = 1;

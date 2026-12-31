@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Spatial;
 using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -135,14 +136,25 @@ public sealed partial class SceneRenderer3D
         if (world is null || scene is null || !hasCamera) return false;
         (frame.Graphics, frame.World, frame.Scene) = (graphics, world, scene);
         (frame.Capturing, frame.Through, frame.InMirror, frame.IsMain) = (capturing, through, inMirror, main);
-        if (ReferenceEquals(world, _lastWorld)) return true;
-        // What the frames before gathered is another world's.
-        if (_lastWorld is not null) ForgetFrames();
+        var (isSame, isCut) = (ReferenceEquals(world, _lastWorld), IsCut(frame));
+        // What the frames before gathered is another world's, or another shot's.
+        if (_lastWorld is not null && (!isSame || isCut)) ForgetFrames();
+        if (isSame) return true;
         _mirrorViews?.RemoveAll();
         _lastWorld = world;
         return true;
     }
 
+    /// <summary>Whether what this renderer sees follows the world's cameras, and one of them was cut to since it last drew.</summary>
+    private bool IsCut(in FrameAtWork frame)
+    {
+        if (frame.Capturing is not null || frame.Through is not null || !ViewOf.IsNone) return false;
+        var before = _shot;
+        _shot = frame.World.TryGetModule<CameraCuts>(out var cuts) ? cuts.Shot : 0;
+        return _shot != before;
+    }
+
+    private int _shot;
     private ViewCamera3D? _cameraOfTool;
 
     /// <summary>Where a tool looks at the running world from (<see cref="Core.Spatial.Viewpoint3D.Tool"/>), with the lens of the world's camera; null for nowhere.</summary>
@@ -232,7 +244,7 @@ public sealed partial class SceneRenderer3D
         // A headset's eyes leave out the depth of field, as the wearer's own eyes focus, and the motion blur, which would
         // smear the world as the head turns.
         var ownCamera = frame.HasOwnCamera && !_stereo;
-        frame.Focus = ownCamera && frame.Camera.TryGet<DepthOfField3D>(out var focus) ? focus.Value : null;
+        frame.Focus = ownCamera && frame.Camera.TryGet<DepthOfField3D>(out var focus) ? Focused(focus.Value, frame) : null;
         // Nor do a camera's lens and film change them; debug views show what is drawn as it is. A camera outside the world has
         // none of the three.
         frame.Effects = ownCamera && ShowsLight && frame.Camera.TryGet<Lens3D>(out var effects) ? effects.Value.Clamped : null;
@@ -250,6 +262,17 @@ public sealed partial class SceneRenderer3D
         // The window only mirrors a headset's eyes: there a hand points, or nothing does.
         var mouse = world.Input.Mouse;
         PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
+    }
+
+    /// <summary>A lens that is sharp where its target is, or as far as it says where that has no place.</summary>
+    private static DepthOfField3D Focused(DepthOfField3D focus, in FrameAtWork frame)
+    {
+        const float Nearest = 0.01f;
+        if (focus.Target.IsNone) return focus;
+        ref var place = ref frame.World.Entities.Find<Transform3D>(focus.Target);
+        if (Unsafe.IsNullRef(ref place) || !frame.Scene.Transforms.TryResolve(focus.Target, place, frame.World.Time.Alpha, out var target)) return focus;
+        focus.FocusDistance = MathF.Max(Vector3.Dot(target.Apply(focus.TargetPoint) - frame.Placed.Position, frame.Placed.Forward), Nearest);
+        return focus;
     }
 
     /// <summary>The sky, the probes, the lights, the toon characters, the fog and what is flat in the world, as the camera sees them.</summary>
@@ -514,6 +537,9 @@ public sealed partial class SceneRenderer3D
     {
         (_hasPrevious, _pyramidHolds, _meteredBefore, _fsrBefore) = (false, false, false, false);
         (_temporalFrames, _stillFrames, _unchangedFrames, _quietFrames) = (0, 0, 0, 0);
+        if ((_gi?.Screen ?? _eyeGi?.Screen) is { } screenGi) screenGi.ColourHeld = false;
+        _sky.ForgetFrames();
+        _fog.ForgetFrames();
     }
 
     /// <summary>The lux a white wall facing the camera needs to be as bright as the exposure of <paramref name="looksLike"/> is

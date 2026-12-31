@@ -129,8 +129,12 @@ public struct Background3D
 [Component(Name = "DepthOfField3D", SnakeCaseFields = true)]
 public struct DepthOfField3D
 {
-    /// <summary>Metres from the camera.</summary>
+    /// <summary>Metres from the camera, along its view.</summary>
     [Unit("m")] public float FocusDistance = 10;
+    /// <summary>What stays sharp wherever it or the camera goes, in place of <see cref="FocusDistance"/>: anything that has a place, as an entity that hangs from a bone.</summary>
+    public EntityId Target;
+    /// <summary>The place that does, as seen from the target.</summary>
+    [Unit("m")] public Vector3 TargetPoint;
     /// <summary>The film's height in metres: a full frame's 24 millimetres by default.</summary>
     [Unit("m")] public float SensorHeight = 0.024f;
     /// <summary>The aperture's blades, three or more, or nought for a round one; and how far they are turned, in radians.</summary>

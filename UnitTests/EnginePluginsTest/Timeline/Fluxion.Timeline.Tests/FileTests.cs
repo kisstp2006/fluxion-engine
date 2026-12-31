@@ -73,6 +73,14 @@ internal static class FileTests
             "a7gl": { "kind": "property", "field": "Transform3D.rotation", "angles": true, "over": "add", "noise": { "strength": 5 }, "keys": [
               { "time": 0, "value": [0, 540, 0] }
             ] },
+            "c4mr": { "kind": "camera", "blocks": [
+              { "id": "b1", "at": 0, "camera": "hero" },
+              { "id": "b2", "at": 3, "length": 2, "camera": "lamp" }
+            ] },
+            "f8cs": { "kind": "focus", "role": "hero", "blocks": [
+              { "id": "b1", "at": 0, "length": 2, "target": "door", "humanoid": "head", "point": [0, 0.1, 0] },
+              { "id": "b2", "at": 1.5, "target": "lamp", "bone": "bulb" }
+            ] },
             "own1": { "kind": "smoke", "role": "hero", "thick":   [1,2 ] }
           }
         }
@@ -98,7 +106,7 @@ internal static class FileTests
         Check(read.Roles is [{ Name: "hero", KnownAs: "Player", Path: null }, { Name: "lamp", Under: "hero", Path: "Hand/Lamp" }, { Name: "door", Path: "", Under: "" }, { Name: "guest", Path: null }],
             "its roles, in the file's order");
         Check(read.RoleOf("hero")!.Entity.ToString() == Hero, "a role's entity");
-        Check(read.Tracks.Count == 15 && read.Tracks[0].Id == "t3k9" && read.Tracks[^1].Id == "own1", "its tracks, in the file's order");
+        Check(read.Tracks.Count == 17 && read.Tracks[0].Id == "t3k9" && read.Tracks[^1].Id == "own1", "its tracks, in the file's order");
         Check(read.TrackOf("t3k9") is PropertyTrack { Role: "lamp", Field: "SpotLight3D.intensity", IsOff: false, Steps: false, MovesField: true, Keys: [{ Time: 0, Value: "0" }, _, _] }, "a property track");
         var keys = ((PropertyTrack)read.TrackOf("t3k9")!).Keys;
         Check(keys[1] is { Time: 1.5f, Value: "4", Out: null } && keys[1].In == TimelineHandle.Of(-0.4f, 0) && keys[1].Ease == Ease.Linear, "a key with a handle");
@@ -111,6 +119,8 @@ internal static class FileTests
         Check(read.TrackOf("x8qa") is SoundTrack { Blocks: [{ Sound: Library, Bus: "Voice", VolumeDb: -6, Loop: true, Length: 3 }] }, "sounds");
         Check(read.TrackOf("m5rt") is EventTrack { Role: "", Marks: [{ At: 4, Name: "door_opens", Number: 2, Text: "now", Always: true }] }, "marks");
         Check(read.TrackOf("z1hh") is SubTimelineTrack { Blocks: [{ Timeline: Library, At: 6 }] } sub && sub.Blocks[0].Roles["actor"] == "hero", "timelines inside it");
+        Check(read.TrackOf("c4mr") is CameraTrack { Role: "", Blocks: [{ At: 0, Length: 0, Camera: "hero" }, { At: 3, Length: 2, Camera: "lamp" }] } cuts && cuts.ShotAt(4) == 1 && cuts.ShotAt(6) == 0, "shots of cameras");
+        Check(read.TrackOf("f8cs") is FocusTrack { Role: "hero", Blocks: [{ Target: "door", Humanoid: "head", Bone: "", Point.Y: 0.1f }, { Target: "lamp", Bone: "bulb" }] } focus && focus.At(1.75f) is { To: 1, From: 0, Share: 0.5f }, "what a lens is sharp on");
         Check(read.TrackOf("own1") is UnknownTrack { Kind: "smoke", Role: "hero" }, "a track that nobody knows is kept");
         Check(read.Groups is [{ Id: "g1", Name: "Lámpák", Color: "#ffcc66" }, { Id: "g2", Name: "" }] && read.TrackOf("l2mp")!.Group == "g1", "groups, and who is in one");
         Check(read.MarkerOf("the door opens") is { Id: "m1", At: 2, Length: 1.5f } && read.Markers.Count == 2 && read.MarkerOf("nobody") is null, "a marker is found by its name");

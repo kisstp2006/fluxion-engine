@@ -60,6 +60,10 @@ public abstract class TrackPlaying
     /// that is not played here.</summary>
     public virtual IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => null;
 
+    /// <summary>Whether it can move the place of one of some things, which are all that something hangs from: only those that can are laid to find the way that this goes. True where a track does not know.</summary>
+    /// <param name="hasBones">Whether the bones of those count too, as it is one of them or hangs from one.</param>
+    public virtual bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => true;
+
     /// <summary>Whether what it was bound to is still there and the same. Where it is not, it is put back and the track bound anew.</summary>
     public virtual bool StillFits => true;
 

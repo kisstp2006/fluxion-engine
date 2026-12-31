@@ -40,5 +40,7 @@ internal sealed class ClipPose
         for (var at = _laid.Length - 1; at >= 0; at--) _laid[at].Lift();
     }
 
+    public bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => Array.Exists(_laid, laid => laid.IsPlaceOf(things, hasBones));
+
     public string? ValueOf(EntityId entity, string part, string field) => Array.Exists(_laid, laid => laid.Moves(entity, part, field)) ? "" : null;
 }

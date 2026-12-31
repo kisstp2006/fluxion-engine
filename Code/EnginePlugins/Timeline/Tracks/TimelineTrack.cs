@@ -90,6 +90,8 @@ public static class TimelineTrackKinds
         [SoundTrack.KindName] = static () => new SoundTrack(),
         [EventTrack.KindName] = static () => new EventTrack(),
         [SubTimelineTrack.KindName] = static () => new SubTimelineTrack(),
+        [CameraTrack.KindName] = static () => new CameraTrack(),
+        [FocusTrack.KindName] = static () => new FocusTrack(),
     };
 
     /// <summary>Has tracks that a file calls <paramref name="kind"/> made by <paramref name="make"/>; the last to ask for a name has it.</summary>

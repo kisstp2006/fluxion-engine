@@ -47,6 +47,8 @@ internal sealed class StepsPlaying : TrackPlaying
     /// <summary>Whether the component is still the one it was: newer code of the game may have it otherwise.</summary>
     public override bool StillFits => !_isLeft && SceneComponents.Find(_field.Component.Name) == _field.Component;
 
+    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+
     public override void Lay(in TimelineMoment moment)
     {
         _time = moment.Time;

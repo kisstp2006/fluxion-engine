@@ -181,6 +181,8 @@ internal sealed class ClipPlaying : TrackPlaying
             foreach (ref readonly var move in block.Moves.AsSpan()) move.Laid.Leave();
     }
 
+    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => Array.Exists(_blocks, block => Array.Exists(block.Moves, move => move.Laid.IsPlaceOf(things, hasBones)));
+
     public override IEnumerable<KeyValuePair<string, string>>? ProblemsIn(object played) => Array.Find(_blocks, block => ReferenceEquals(block.Clip, played))?.Binding is { } binding ? ClipPose.ProblemsOf(binding) : null;
 
     public override string? ValueOf(EntityId entity, string part, string field)

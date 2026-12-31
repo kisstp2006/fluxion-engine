@@ -607,7 +607,7 @@ setups.Add((RaysInSoftware, Fluxion.Rhi.Backend.D3D12, () => GraphicsDevice.Offs
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "starting", "lighting", "picture-effects", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
     "cluster-levels", "left-out", "placing", "editor-view", "closed-while-opening", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -672,6 +672,7 @@ foreach (var (name, _, open) in setups)
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>
                     PictureEffects.Run(graphics, files, path, Check));
+            run.Run("cuts", place, "cuts between cameras that leave no trace, and lenses that stay sharp on a thing", () => CutsBetweenCameras.Run(graphics, files, path, Check));
             run.Run("only-while-on", place, "an effect takes its passes and its textures only while it is on", () => OnlyWhileOn.Run(graphics, files, path, Check));
             run.Run("settings", place, "what the project, a plugin and the game set reaches the renderer and the picture", () => RendererSettings.Run(graphics, files, path, folder, Check));
             run.Run("looks", place, "the sky, the lens, decals, shadows, the meter and the grading as a game sets them", () => Looks.Run(graphics, files, path, folder, Check));

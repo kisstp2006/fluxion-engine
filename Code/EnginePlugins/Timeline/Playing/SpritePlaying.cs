@@ -63,6 +63,8 @@ internal sealed class SpritePlaying : TrackPlaying
         }
     }
 
+    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+
     public override void Lay(in TimelineMoment moment)
     {
         ref var sprite = ref Sprite;

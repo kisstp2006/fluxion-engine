@@ -37,7 +37,9 @@ namespace Fluxion.Plugins.Timeline;
 ///     "s7wn": { "kind": "sprite", "role": "hero", "blocks": [ { "id": "b1", "at": 1, "animation": "run" } ] },
 ///     "x8qa": { "kind": "sound", "role": "hero", "blocks": [ { "id": "b1", "at": 2, "sound": "uid://…", "bus": "Voice" } ] },
 ///     "m5rt": { "kind": "event", "marks": [ { "at": 4, "name": "door_opens", "always": true } ] },
-///     "z1hh": { "kind": "timeline", "blocks": [ { "id": "b1", "at": 6, "timeline": "uid://…", "roles": { "actor": "hero" } } ] }
+///     "z1hh": { "kind": "timeline", "blocks": [ { "id": "b1", "at": 6, "timeline": "uid://…", "roles": { "actor": "hero" } } ] },
+///     "c4mr": { "kind": "camera", "blocks": [ { "id": "b1", "at": 0, "camera": "wide" }, { "id": "b2", "at": 3, "camera": "close" } ] },
+///     "f8cs": { "kind": "focus", "role": "close", "blocks": [ { "id": "b1", "at": 3, "length": 2, "target": "hero", "humanoid": "head" }, { "id": "b2", "at": 4, "target": "door", "point": [0, 1, 0] } ] }
 ///   }
 /// }
 /// </code>

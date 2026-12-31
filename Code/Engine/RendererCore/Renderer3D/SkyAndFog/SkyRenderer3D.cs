@@ -419,6 +419,9 @@ internal sealed class SkyRenderer3D : IDisposable
         return _framesOfClouds < FramesToForgetClouds ? CloudChangedGather : CloudGather;
     }
 
+    /// <summary>The next frame gathers its clouds anew: what the last ones hold was seen from elsewhere.</summary>
+    public void ForgetFrames() => _cloudHistory = false;
+
     /// <summary>A side of the clouds' picture, in whole blocks.</summary>
     private static uint InBlocks(float side) => Math.Max((uint)MathF.Round(side / CloudBlock), 1) * CloudBlock;
 

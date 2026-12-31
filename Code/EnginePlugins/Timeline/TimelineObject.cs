@@ -81,6 +81,14 @@ public sealed class TimelineObject
     /// <summary>An object that has to be there.</summary>
     public TimelineObject Object(string field) => _json.TryGetProperty(field, out var value) ? new(_source, value, Place(field)) : throw Wrong(field, "is missing");
 
+    /// <summary>A place, <c>[0, 1.5, 0]</c>; nought where there is none.</summary>
+    public Vector3 Vector(string field)
+    {
+        if (!_json.TryGetProperty(field, out var value)) return Vector3.Zero;
+        if (KeyValues.ValueOf(value.GetRawText(), ValueKind.Vector3) is { } found) return found.Vector3;
+        throw Wrong(field, "must be a list of three numbers, [x, y, z]");
+    }
+
     /// <summary>The handle of a key, <c>[-0.4, 0]</c>; null where there is none.</summary>
     public TimelineHandle? Handle(string field)
     {

@@ -30,12 +30,16 @@ public sealed class TrackBinder
     /// <summary>The tracks that the one that is bound follows.</summary>
     internal IReadOnlyList<KeyedTrack> Followed { get; private set; } = [];
 
+    /// <summary>Who had each other role that the track asked for.</summary>
+    internal Dictionary<string, EntityId> Named { get; } = [];
+
     /// <summary>Makes ready for the next track.</summary>
     internal void Begin(EntityId entity)
     {
         (Entity, Why, Followed) = (entity, null, []);
         Held.Clear();
         Missing.Clear();
+        Named.Clear();
     }
 
     public GameApplication Application => Timeline.Stage.Application;
@@ -59,7 +63,7 @@ public sealed class TrackBinder
     public AnimationRig Rig => Timeline.Stage.Rig;
 
     /// <summary>Who has another role; none for one that nobody has.</summary>
-    public EntityId RoleOf(string name) => Timeline.RoleOf(name);
+    public EntityId RoleOf(string name) => Named[name] = Timeline.RoleOf(name);
 
     /// <summary>Reads each key's value, as a scene reads it, with the options and the holder of resources that it needs. A file or an entity that a key names and that is not
     /// there is told of: the field has nothing then, as in a scene. An entity is named as the file of the player's scene does, and means that of its instance.</summary>

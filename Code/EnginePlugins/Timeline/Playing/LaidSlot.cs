@@ -55,6 +55,13 @@ public sealed class LaidSlot
         return bound is { } found ? new LaidSlot(binder.World, binder.Rig, track, found) : null;
     }
 
+    /// <summary>Whether it lies over the place of one of some things: see <see cref="TrackPlaying.CanMove"/>.</summary>
+    public bool IsPlaceOf(IReadOnlySet<EntityId> things, bool hasBones)
+    {
+        ref readonly var target = ref _rig.SlotAt(_slot);
+        return things.Contains(target.Entity) && (_place is not null || hasBones && target.Kind == SlotKind.Bone);
+    }
+
     /// <summary>The value that is there; none where nothing can hold it now.</summary>
     public TrackValue Now => _rig.TryRead(_slot, out var value) ? value : default;
 

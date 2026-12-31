@@ -32,6 +32,8 @@ internal sealed class SwitchPlaying : TrackPlaying
         return new SwitchPlaying(binder.World.ModuleOrAdd<SwitchedEntities>(), binder.Entity, track);
     }
 
+    public override bool CanMove(IReadOnlySet<EntityId> things, bool hasBones) => false;
+
     public override void Lay(in TimelineMoment moment)
     {
         if (moment.Time < _keys[0].Time)

@@ -18,6 +18,8 @@ internal sealed class TimelineBinding
         public TrackPlaying? Playing;
         /// <summary>Who had the role as it was bound.</summary>
         public EntityId Entity;
+        /// <summary>Who had the other roles that it names then.</summary>
+        public KeyValuePair<string, EntityId>[] Named = [];
         /// <summary>Why it moves nothing; null for one that does.</summary>
         public string? Why;
         /// <summary>What holds the values that its keys were read as.</summary>
@@ -70,13 +72,16 @@ internal sealed class TimelineBinding
         {
             if (place.Playing is { } playing)
             {
-                if (!_isGone(place) && playing.StillFits && (!areRolesNew || RoleOf(place.Track.Role) == place.Entity) && !(isSceneNew && FindsMore(place, playing))) continue;
+                if (!_isGone(place) && playing.StillFits && (!areRolesNew || HasItsRoles(place)) && !(isSceneNew && FindsMore(place, playing))) continue;
                 Drop(place);
             }
             else if (!isSceneNew) continue;
             Bind(place);
         }
     }
+
+    /// <summary>Whether those that had the roles of a track as it was bound have them still.</summary>
+    private bool HasItsRoles(Place place) => RoleOf(place.Track.Role) == place.Entity && Array.TrueForAll(place.Named, named => RoleOf(named.Key) == named.Value);
 
     private bool FindsMore(Place place, TrackPlaying playing)
     {
@@ -136,7 +141,7 @@ internal sealed class TimelineBinding
         // Who had a role is asked again: the other may give it to another.
         _roles.Take(timeline);
         foreach (var place in _places)
-            if (place.Playing is not null && RoleOf(place.Track.Role) != place.Entity) Drop(place);
+            if (place.Playing is not null && !HasItsRoles(place)) Drop(place);
     }
 
     /// <summary>Each track that moves nothing, by its id, with why.</summary>
@@ -157,6 +162,9 @@ internal sealed class TimelineBinding
         foreach (var place in _places) value = place.Playing?.ValueOf(entity, part, field) ?? value;
         return value;
     }
+
+    /// <summary>What can move one of some things, in the order that it is laid: see <see cref="TrackPlaying.CanMove"/>.</summary>
+    public IEnumerable<TrackPlaying> Moving(IReadOnlySet<EntityId> things, bool hasBones) => _places.Select(static place => place.Playing).OfType<TrackPlaying>().Where(playing => playing.CanMove(things, hasBones));
 
     private static Place[] PlacesOf(Timeline timeline) =>
         [.. timeline.Tracks.Where(track => !track.IsOff).OrderBy(track => track is SwitchTrack ? 0 : 1).Select(track => new Place(track))];
@@ -186,7 +194,7 @@ internal sealed class TimelineBinding
         }
         // What the keys held before goes only now: a file that they still name is not read again.
         var before = place.Held;
-        (place.Held, place.Missing, place.Followed) = ([.. _binder.Held], [.. _binder.Missing], _binder.Followed);
+        (place.Held, place.Missing, place.Followed, place.Named) = ([.. _binder.Held], [.. _binder.Missing], _binder.Followed, [.. _binder.Named]);
         Stage.Assets.LetGo(before);
         var why = _binder.Why;
         if (why is not null && why != place.Why && track is not UnknownTrack) Stage.Say($"Track {track.Id} has no effect: {why}", Timeline);

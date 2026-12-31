@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.CompilerServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
@@ -62,7 +63,7 @@ public sealed class Scene2D : WorldModule
         seen.Width = () => Width / View.ZoomX;
     }
 
-    /// <summary>The active camera with the highest priority, placed where it is in the world; false for none, and the
+    /// <summary>The camera that a cut asked for (<see cref="CameraCuts"/>), or else the active one with the highest priority, placed where it is in the world; false for none, and the
     /// world is then drawn in pixels from the top left.</summary>
     public bool TryFindCamera(out Entity camera, out Camera2D lens, out Transform2D placed) =>
         TryFindCamera(default, out camera, out lens, out placed);
@@ -70,9 +71,8 @@ public sealed class Scene2D : WorldModule
     /// <summary>The camera belonging to a particular 2D world, or to the main world for none.</summary>
     public bool TryFindCamera(Entity worldRoot, out Entity camera, out Camera2D lens, out Transform2D placed)
     {
-        camera = default;
-        lens = default;
-        placed = default;
+        if (World.TryGetModule<CameraCuts>(out var cuts) && TryCamera(cuts.Camera, out camera, out lens, out placed) && World2DOwnership.Of(camera) == worldRoot) return true;
+        (camera, lens, placed) = (default, default, default);
         var found = false;
         foreach (var chunk in World.Entities.Query<Transform2D, Camera2D>())
         {
@@ -89,6 +89,18 @@ public sealed class Scene2D : WorldModule
             }
         }
         return found;
+    }
+
+    /// <summary>The camera of <paramref name="entity"/>, where it is in the world; false where that has none, or is not here.</summary>
+    private bool TryCamera(EntityId entity, out Entity camera, out Camera2D lens, out Transform2D placed)
+    {
+        (camera, lens, placed) = (World.EntityOf(entity), default, default);
+        if (!World.Entities.IsAlive(entity)) return false;
+        ref var found = ref World.Entities.Find<Camera2D>(entity);
+        ref var local = ref World.Entities.Find<Transform2D>(entity);
+        if (Unsafe.IsNullRef(ref found) || Unsafe.IsNullRef(ref local) || !_transforms.TryResolve(entity, local, 1, out placed)) return false;
+        lens = found;
+        return true;
     }
 
     /// <summary>What the world's camera sees on a picture <paramref name="width"/> by <paramref name="height"/>.</summary>

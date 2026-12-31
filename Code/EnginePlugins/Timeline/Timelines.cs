@@ -119,6 +119,7 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
     {
         _now += clockDelta;
         Gather();
+        LiftLast(World);
         for (var at = _active.Count - 1; at >= 0; at--) _active[at].Binding!.Lift();
         var running = new RunningEntities(World);
         for (var at = 0; at < _all.Count; at++)
@@ -135,6 +136,14 @@ public sealed class Timelines(GameApplication application, TimelineLive? live = 
     {
         if (world.TryGetModule<SwitchedEntities>(out var switched)) switched.Settle();
         if (world.TryGetModule<LaidScriptFields>(out var scripts)) scripts.Settle();
+        if (world.TryGetModule<LaidCuts>(out var cuts)) cuts.Settle();
+        if (world.TryGetModule<LaidLast>(out var last)) last.Settle();
+    }
+
+    /// <summary>Takes off what goes by the others, before any of them is.</summary>
+    internal static void LiftLast(GameWorld world)
+    {
+        if (world.TryGetModule<LaidLast>(out var last)) last.Lift();
     }
 
     /// <summary>Takes in the players that are new.</summary>

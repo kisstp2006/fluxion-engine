@@ -457,6 +457,9 @@ internal sealed class FogRenderer3D : IDisposable
         graph.SetEnabled(_applyPass, ApplyOn);
     }
 
+    /// <summary>The next frame gathers its cells anew: what the last ones hold was seen from elsewhere.</summary>
+    public void ForgetFrames() => _hasHistory = false;
+
     /// <summary>The fog's numbers to the GPU, as far as the volumes drawn: before the frame's passes run. After it the grid's
     /// cells are a history the next frame gathers with.</summary>
     public void Upload()

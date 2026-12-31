@@ -26,7 +26,7 @@ namespace Fluxion.Plugins.Timeline;
 /// </code>
 /// A timeline that shares tracks with the one shown before keeps what was found for those, so one that is changed again and again is shown quickly.
 /// </summary>
-public sealed class TimelinePose(GameApplication application, GameWorld world) : IDisposable
+public sealed partial class TimelinePose(GameApplication application, GameWorld world) : IDisposable
 {
     /// <summary>What a scene's path of a script's field begins with: <c>scripts/Door/speed</c>.</summary>
     internal const string Scripts = "scripts/";
@@ -128,9 +128,15 @@ public sealed class TimelinePose(GameApplication application, GameWorld world) :
             if (!Unsafe.IsNullRef(ref now)) now = weights;
         }
         _morphs.Clear();
+        LiftAll();
+        _timeline?.PutBack();
+    }
+
+    private void LiftAll()
+    {
+        Timelines.LiftLast(world);
         _clip?.Lift();
         _timeline?.Lift();
-        _timeline?.PutBack();
     }
 
     /// <summary>What a field is as it is shown now, in full, as the JSON that a scene would have for it; null for one that the timeline leaves alone, and while
