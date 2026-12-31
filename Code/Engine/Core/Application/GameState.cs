@@ -111,7 +111,8 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         Scene.Save(World, Application.Files, path, new SceneSaveOptions { Resources = Application.Resources, Root = root.IsNone ? default : root.Id });
 
     /// <summary>Goes to another scene before the next frame: everything goes but what no scene keeps (<see cref="Entity.IsSaved"/>), as a
-    /// thing that plays the music, and the scene is read. The last one asked for in a frame counts; the one that is open begins anew.</summary>
+    /// thing that plays the music, and the scene is read. Files that only the scene before used are let go of. The last one asked for in a frame counts;
+    /// the one that is open begins anew.</summary>
     [ScriptApi, GraphNode("Change scene", "Scenes", Icon = "film", Words = "change load open level restart next again", IsCommon = true)]
     public void ChangeScene([AssetFilter(".scene", ".json"), GraphNode("Scene")] string path) => _nextScene = path;
 
