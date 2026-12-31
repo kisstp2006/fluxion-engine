@@ -45,7 +45,7 @@ internal sealed class ProbeGi3D : IDisposable
     private const uint TurnsACycle = 32;
 
     private readonly Device _device;
-    private readonly Pipeline _reset, _wake, _trace, _shade, _lightGlows, _askGlows, _blend, _publish;
+    private readonly Pipeline _dim, _reset, _wake, _trace, _shade, _lightGlows, _askGlows, _blend, _publish;
     private readonly Sampler _repeat, _point;
     private readonly GpuBuffer _states, _echoes, _list, _arguments, _held, _read, _rayWays, _glowLight;
     /// <summary>The large ones, twenty megabytes: only as large as one answer until a world has this light.</summary>
@@ -76,12 +76,13 @@ internal sealed class ProbeGi3D : IDisposable
     private int _first, _second;
     private uint _frames;
     private GraphResource _gStates, _gRays, _gIrradiance, _gMoments, _gEchoes, _gList, _gArguments, _gHeld, _gGlows, _gGlowLight, _gGlowGiven;
-    private int _resetPass, _wakePass, _tracePass, _shadePass, _lightGlowsPass, _askGlowsPass, _blendPass, _publishPass;
+    private int _dimPass, _resetPass, _wakePass, _tracePass, _shadePass, _lightGlowsPass, _askGlowsPass, _blendPass, _publishPass;
 
     public ProbeGi3D(Device device, ShaderLibrary3D shaders, bool bindless)
     {
         _device = device;
         using var halfMade = new HalfMade(this);
+        _dim = shaders.CreateCompute("gi-probe-dim");
         _reset = shaders.CreateCompute("gi-probe-list-reset");
         _wake = shaders.CreateCompute("gi-probe-wake");
         _trace = shaders.CreateCompute("gi-probe-trace");
@@ -190,6 +191,9 @@ internal sealed class ProbeGi3D : IDisposable
     /// <summary>Whether the frame's cascades are lit in it.</summary>
     public bool TakesTurn { get; private set; }
 
+    /// <summary>Whether every probe's light becomes darker or brighter this frame, lit in it or not, as all that shines did (<see cref="Dimming3D"/>).</summary>
+    public bool AreDimmed { get; set; }
+
     /// <summary>How many probes are lit this frame.</summary>
     private uint LitNow => (uint)(Updated / Spread);
 
@@ -282,6 +286,7 @@ internal sealed class ProbeGi3D : IDisposable
         _gArguments = graph.Import(_arguments, "probes to light, counted");
         _gHeld = graph.Import(_held, "probes held awake");
         ReadResource = graph.Import(_read, "probes read in the open");
+        _dimPass = graph.AddPass("dim probes", list => Dim(list, graph.TextureOf(atlas))).Writes(_gIrradiance).Writes(_gEchoes).Writes(atlas).Index;
         _resetPass = graph.AddPass("empty the probes to light", ResetList).Writes(_gArguments).Index;
         var wake = graph.AddPass("wake probes", Wake).Binds(_gStates).Writes(_gArguments).Writes(_gList).Binds(_gHeld).Binds(ReadResource);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) wake.Reads(fields.DistancesResource(cascade));
@@ -311,6 +316,7 @@ internal sealed class ProbeGi3D : IDisposable
     public void Enable(RenderGraph graph, bool on)
     {
         GlowsLit = on && !TraceOnly && Fields!.Glows.Parts.Count > 0;
+        graph.SetEnabled(_dimPass, _isWhole && AreDimmed);
         on &= TakesTurn;
         graph.SetEnabled(_resetPass, on);
         graph.SetEnabled(_wakePass, on);
@@ -330,6 +336,16 @@ internal sealed class ProbeGi3D : IDisposable
 
     /// <summary>Whether the rays are only traced, their ends left in the rays buffer: for the tests to look into.</summary>
     internal bool TraceOnly { get; set; }
+
+    private void Dim(CommandList list, Texture atlas)
+    {
+        list.SetPipeline(_dim);
+        BindBlock?.Invoke(list);
+        list.SetStorageBuffer(0, _irradiance);
+        list.SetStorageBuffer(1, _echoes);
+        list.SetStorageTexture(0, atlas);
+        list.Dispatch(Count / 2);
+    }
 
     private void ResetList(CommandList list)
     {
@@ -452,6 +468,7 @@ internal sealed class ProbeGi3D : IDisposable
 
     public void Dispose()
     {
+        _device.Destroy(_dim);
         _device.Destroy(_reset);
         _device.Destroy(_wake);
         _device.Destroy(_trace);

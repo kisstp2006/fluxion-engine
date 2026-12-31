@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -102,7 +103,10 @@ internal sealed class ProbeStir3D
     private sealed class Light
     {
         public readonly Change Change = new();
+        /// <summary>Where it stands and all its settings but how bright it is.</summary>
         public int Print;
+        /// <summary>How bright it is, and how bright it was when anything last shone.</summary>
+        public Vector3 Bright, Shone;
         public Box Where;
         public uint Seen;
     }
@@ -115,13 +119,23 @@ internal sealed class ProbeStir3D
     private uint _frame;
     private int _skyPrint, _surfaces, _quietFrames;
     private float _brightest;
-    /// <summary>The turns since the world went dark.</summary>
-    private float _darkFor = float.MaxValue;
+    /// <summary>The turns since the world went dark, and since the lamps near the eye did.</summary>
+    private float _darkFor = float.MaxValue, _lampsDarkFor = float.MaxValue;
+    private readonly Dimming3D _dimming = new();
+    private Vector3 _ambient;
+    private bool _hadSky, _glowed;
+    /// <summary>The frames in which every probe that is lit still begins anew.</summary>
+    private int _beginning;
+
+    /// <summary>Whether the light the probes keep is other in this frame, whatever turn they take.</summary>
+    public bool IsDimmed => _dimming.Times != 1;
+
+    private float DarkFor => MathF.Min(_darkFor, _lampsDarkFor);
 
     /// <param name="framesATurn">In how many frames every probe is lit once.</param>
     /// <param name="surfaces">Another number once a material or a mesh is another: what the probes' rays meet looks otherwise, wherever it is.</param>
     /// <param name="isTurn">Whether probes are lit this frame: how long ago something changed is counted in such frames.</param>
-    public void Update(GameWorld world, DistanceFields3D fields, int framesATurn, int surfaces, bool isTurn)
+    public void Update(GameWorld world, DistanceFields3D fields, Vector3 eye, int framesATurn, int surfaces, bool isTurn)
     {
         _frame++;
         if (isTurn)
@@ -140,18 +154,48 @@ internal sealed class ProbeStir3D
         }
         var relit = new Box(fields.Glows.RelitLow, fields.Glows.RelitHigh);
         if (!relit.IsNone) _glow.Happens(new Box(relit.Low - new Vector3(GlowReach), relit.High + new Vector3(GlowReach)));
-        LookAtLights(world);
+        LookAtLights(world, eye);
         if (isTurn) LookAtDay(world, framesATurn);
         var sky = new HashCode();
+        var hasSky = Tell<Sky3D>(ref sky, world) | Tell<SkyPicture3D>(ref sky, world);
+        var ambient = AmbientOf(world);
         Tell<Environment3D>(ref sky, world);
-        Tell<Sky3D>(ref sky, world);
-        Tell<SkyPicture3D>(ref sky, world);
         var skyPrint = sky.ToHashCode();
+        // How bright a sky is, is not known here: one that is another may be any times as bright.
+        if (hasSky || _hadSky) _dimming.Shines(skyPrint == _skyPrint ? Dimming3D.Change.Same : Dimming3D.Change.Unknown);
         if (skyPrint != _skyPrint) _sky.Happens(Whole);
-        _skyPrint = skyPrint;
-        var isQuiet = surfaces == _surfaces && _darkFor > DarkenedTurns + DarkenedEasing && _field.IsOver && _glow.IsOver && _sky.IsOver;
+        (_skyPrint, _hadSky) = (skyPrint, hasSky);
+        LookAtDimming(fields, ambient, framesATurn, isTurn);
+        var isQuiet = surfaces == _surfaces && DarkFor > DarkenedTurns + DarkenedEasing && _field.IsOver && _glow.IsOver && _sky.IsOver;
         foreach (var light in _lights.Values) isQuiet &= light.Change.IsOver;
         (_surfaces, _quietFrames) = (surfaces, isQuiet ? _quietFrames + (isTurn ? 1 : 0) : 0);
+    }
+
+    /// <summary>How much brighter or darker all that shines became at once, and whether the lamps near the eye went dark: until they
+    /// are lit again, what little still shines is not drowned in what the probes kept of them.</summary>
+    private void LookAtDimming(DistanceFields3D fields, Vector3 ambient, int framesATurn, bool isTurn)
+    {
+        var glows = fields.Glows.Dimmed;
+        _dimming.Shines(glows);
+        if (_glowed && glows.Most <= 0) _dimming.IsGone();
+        _glowed = glows.Most > 0;
+        if (_dimming.End(_ambient, ambient))
+            foreach (var light in _lights.Values) light.Shone = light.Bright;
+        _ambient = ambient;
+        if (_dimming.BeginsAnew) _beginning = framesATurn;
+        else if (_beginning > 0 && isTurn) _beginning--;
+        if (_dimming.NearLeft >= Dark) _lampsDarkFor = float.MaxValue;
+        else if (_lampsDarkFor == float.MaxValue) _lampsDarkFor = 0;
+        else if (isTurn) _lampsDarkFor += 1f / framesATurn;
+    }
+
+    /// <summary>The light from everywhere, in nits.</summary>
+    private static Vector3 AmbientOf(GameWorld world)
+    {
+        foreach (var chunk in world.Entities.Query<Environment3D>())
+            foreach (ref readonly var around in chunk.Column<Environment3D>(0)) return around.AmbientColor.LinearRgb * around.AmbientIntensity;
+        var usual = new Environment3D();
+        return usual.AmbientColor.LinearRgb * usual.AmbientIntensity;
     }
 
     /// <summary>Whether the suns, as high as they stand, and the sky went dark of late.</summary>
@@ -175,33 +219,54 @@ internal sealed class ProbeStir3D
         if (bright < _brightest * Dark) (_brightest, _darkFor) = (bright, 0);
     }
 
-    private static void Tell<TSky>(ref HashCode told, GameWorld world) where TSky : unmanaged
+    /// <summary>Tells of every sky of a kind; whether there is any.</summary>
+    private static bool Tell<TSky>(ref HashCode told, GameWorld world) where TSky : unmanaged
     {
-        foreach (var chunk in world.Entities.Query<TSky>()) told.AddBytes(MemoryMarshal.AsBytes(chunk.Column<TSky>(0)));
+        var any = false;
+        foreach (var chunk in world.Entities.Query<TSky>())
+        {
+            told.AddBytes(MemoryMarshal.AsBytes(chunk.Column<TSky>(0)));
+            any |= chunk.Length > 0;
+        }
+        return any;
     }
 
     private static Box Whole => new(new Vector3(-Everywhere), new Vector3(Everywhere));
 
-    private void LookAtLights(GameWorld world)
+    private void LookAtLights(GameWorld world, Vector3 eye)
     {
         var transforms = world.ModuleOrAdd<Transforms3D>();
-        LookAt<DirectionalLight3D>(world, transforms, static _ => null);
-        LookAt<PointLight3D>(world, transforms, static light => light.Range);
-        LookAt<SpotLight3D>(world, transforms, static light => light.Range);
-        LookAt<AreaLight3D>(world, transforms, static light => light.Range + MathF.Max(light.Width, light.Height));
+        LookAt<DirectionalLight3D>(world, transforms, eye, static light => (light with { Color = Color.White, Illuminance = 0 }, light.Color.LinearRgb * light.Illuminance, null));
+        LookAt<PointLight3D>(world, transforms, eye, static light =>
+            (light with { Color = Color.White, Intensity = 0 }, light.Color.LinearRgb * Candela(light.Intensity, light.Unit), light.Range));
+        LookAt<SpotLight3D>(world, transforms, eye, static light =>
+            (light with { Color = Color.White, Intensity = 0 }, light.Color.LinearRgb * Candela(light.Intensity, light.Unit), light.Range));
+        LookAt<AreaLight3D>(world, transforms, eye, static light =>
+            (light with { Color = Color.White, Intensity = 0 }, light.Color.LinearRgb * Candela(light.Intensity, light.Unit, light.Width * light.Height), light.Range + MathF.Max(light.Width, light.Height)));
         foreach (var (entity, light) in _lights)
         {
             if (light.Seen == _frame) continue;
             // One gone darkens where it lit, and is forgotten once that has settled.
-            if (light.Seen == _frame - 1) light.Change.Happens(light.Where);
+            if (light.Seen == _frame - 1)
+            {
+                light.Change.Happens(light.Where);
+                _dimming.Shines(light.Shone, Vector3.Zero, asItStood: true, near: 0);
+                _dimming.IsGone();
+                light.Bright = Vector3.Zero;
+            }
             else if (light.Change.IsOver) _gone.Add(entity);
         }
         foreach (var entity in _gone) _lights.Remove(entity);
         _gone.Clear();
     }
 
-    /// <summary>Every light of a kind, reaching as far as <paramref name="reach"/> says: everywhere for none.</summary>
-    private void LookAt<TLight>(GameWorld world, Transforms3D transforms, Func<TLight, float?> reach) where TLight : unmanaged
+    /// <summary>About how bright a lamp is, for one to be held against another.</summary>
+    private static float Candela(float intensity, LightUnit3D unit, float area = 1) =>
+        unit switch { LightUnit3D.Candela => intensity, LightUnit3D.Nits => intensity * area, _ => intensity / (4 * MathF.PI) };
+
+    /// <summary>Every light of a kind, told of as <paramref name="told"/> has it: its settings but how bright it is, how bright it is, and how
+    /// far it reaches, everywhere for none.</summary>
+    private void LookAt<TLight>(GameWorld world, Transforms3D transforms, Vector3 eye, Func<TLight, (TLight Settings, Vector3 Bright, float? Reach)> told) where TLight : unmanaged
     {
         foreach (var chunk in world.Entities.Query<Transform3D, TLight>())
         {
@@ -209,12 +274,16 @@ internal sealed class ProbeStir3D
             var lights = chunk.Column<TLight>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < lights.Length; row++)
-                if (transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var at)) Look(reach(lights[row]), lights[row], entities[row], at);
+                if (transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var at))
+                {
+                    var (settings, bright, reach) = told(lights[row]);
+                    Look(reach, settings, bright, entities[row], at, eye);
+                }
         }
     }
 
-    /// <summary>Whether a light, reaching so far (everywhere for a sun), is as it was the frame before.</summary>
-    private void Look<TLight>(float? range, TLight settings, EntityId entity, in Transform3D at) where TLight : unmanaged
+    /// <summary>Whether a light, reaching so far (everywhere for a sun), is as it was the frame before, and how much brighter or darker.</summary>
+    private void Look<TLight>(float? range, TLight settings, Vector3 bright, EntityId entity, in Transform3D at, Vector3 eye) where TLight : unmanaged
     {
         var hash = new HashCode();
         hash.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<TLight>(ref settings)));
@@ -222,9 +291,14 @@ internal sealed class ProbeStir3D
         hash.Add(at.Rotation);
         var print = hash.ToHashCode();
         var where = range is { } reach ? new Box(at.Position - new Vector3(reach), at.Position + new Vector3(reach)) : Whole;
+        if (range <= 0) bright = Vector3.Zero;
         if (!_lights.TryGetValue(entity, out var light)) _lights[entity] = light = new Light { Where = where, Print = ~print };
-        if (light.Print != print) light.Change.Happens(where.With(light.Where));
-        (light.Print, light.Where, light.Seen) = (print, where, _frame);
+        if (light.Print != print || light.Bright != bright) light.Change.Happens(where.With(light.Where));
+        // A sun lights the ground the more the higher it stands, a lamp what is near it.
+        var apart = Vector3.DistanceSquared(at.Position, eye);
+        var near = range is { } within ? apart < within * within ? 1 / MathF.Max(apart, 1) : 0 : MathF.Max(-at.Forward.Y, 0);
+        _dimming.Shines(light.Shone, bright, light.Print == print, near);
+        (light.Print, light.Bright, light.Where, light.Seen) = (print, bright, where, _frame);
     }
 
     /// <summary>The boxes the shaders were given last, for the tests to look into.</summary>
@@ -235,7 +309,7 @@ internal sealed class ProbeStir3D
     public void Fill(ref GiBlock block, float hysteresis)
     {
         _boxCount = 0;
-        var eased = MathF.Max(_darkFor - DarkenedTurns, 0) / DarkenedEasing;
+        var eased = MathF.Max(DarkFor - DarkenedTurns, 0) / DarkenedEasing;
         if (eased < 1) _boxes[_boxCount++] = (Whole, MathF.Min(float.Lerp(DarkenedHysteresis, hysteresis, eased), hysteresis), 1);
         Take(_field, hysteresis);
         Take(_glow, hysteresis);
@@ -248,6 +322,8 @@ internal sealed class ProbeStir3D
             block.StirHigh[at] = new Vector4(Vector3.Clamp(where.High, new Vector3(-Everywhere), new Vector3(Everywhere)), sure);
         }
         block.Stir = new Vector4(_boxCount, Hysteresis, Settled(hysteresis), _quietFrames);
+        // Of the picture before only where it went dark at once: it may show things that shine and are not known here.
+        block.Dimmed = new Vector4(_dimming.Times, _dimming.Times < Dark ? _dimming.Times : 1, _dimming.Around / GiRenderer3D.AtlasUnit, _beginning > 0 ? 1 : 0);
     }
 
     /// <summary>What a probe keeps where the light has settled.</summary>

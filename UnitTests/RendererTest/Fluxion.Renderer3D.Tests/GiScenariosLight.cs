@@ -53,6 +53,67 @@ static partial class GiScenarios
         if (!Skipped("lamp carried")) MovingLamp(graphics, files, path, folder, check);
         if (!Skipped("strip switched")) SwitchedStrip(graphics, files, path, check);
         if (!Skipped("day ends")) DayEnds(graphics, files, path, check);
+        if (!Skipped("lamps out")) LampsOut(graphics, files, path, check);
+    }
+
+    /// <summary>A room whose lamps all go out is dark in the next picture, whatever the probes kept of them, as bright as before in the picture
+    /// they are lit again in, and half as bright in the one they are dimmed to half in; and what little shines on in the dark is soon all there is.</summary>
+    private static void LampsOut(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Ev100 = 4;
+        const float Dark = 0.002f, Same = 0.03f, Nearly = 0.08f;
+        const int Soon = 16;
+        foreach (var (shinesOn, little) in ((string, float)[])[("nothing", Dark), ("a faint light from everywhere", 0.005f), ("a small glowing thing", 0.04f)])
+        {
+            using var stage = Lighting.Lit(graphics, files, path, out var environment);
+            ref var around = ref environment.Get<Environment3D>().Value;
+            (around.AmbientIntensity, around.Fog, around.FogDensity) = (shinesOn == "a faint light from everywhere" ? 0.05f : 0, true, 0.01f);
+            stage.World.Spawn(new GlobalIllumination3D());
+            foreach (var slab in Hall()) stage.Place(stage.Mesh(slab.Name, Mesh3D.Box(slab.High - slab.Low, Lighting.Matte(stage, slab.Name, new Vector4(slab.Colour, 1)))), (slab.Low + slab.High) / 2);
+            var red = stage.Resources.Add("red", new Material { Color = new Vector4(0.8f, 0.1f, 0.08f, 1), Roughness = 0.4f, Subsurface = 0.6f });
+            stage.Place(stage.Mesh("face", Mesh3D.Sphere(0.35f, 64, 32, red)), new Vector3(0, 1.5f, 2.6f));
+            if (shinesOn == "a small glowing thing")
+                stage.Place(stage.Mesh("eye", Mesh3D.Sphere(0.03f, 16, 8, stage.Resources.Add("eye", new Material { Emission = new Vector3(20) }))), new Vector3(0.6f, 1.6f, 2.6f));
+            var spot = stage.World.Spawn(Transform3D.At(1, 2.6f, 4) with { Rotation = DarkAndBright.Facing(new Vector3(-1, -1.1f, -1.4f)) }, new SpotLight3D { Range = 10, Angle = 0.5f }, new Shadow3D());
+            var lamp = stage.World.Spawn(Transform3D.At(-1.5f, 2.5f, 0), new PointLight3D { Range = 12 }, new Shadow3D());
+            stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
+            stage.Renderer.Output = Output3D.ScRgb;
+            Look(stage, new Vector3(0, 1.6f, 4), new Vector3(0, 1.45f, 0));
+            using var target = new Target(stage);
+
+            float[] Lit(float share, int frames = 1)
+            {
+                (spot.Get<SpotLight3D>().Value.Intensity, lamp.Get<PointLight3D>().Value.Intensity) = (4000 * share, 1000 * share);
+                return Nits(target.Draw(frames), Ev100);
+            }
+
+            GlobalIllumination.AwaitFields(stage);
+            var night = shinesOn == "nothing" ? 0 : Lit(0, Settling).Average();
+            var lit = Lit(1, Settling);
+            Console.WriteLine($"  lamps out but for {shinesOn}: {lit.Average():F2} nits, {lit.Max():F0} at the most, and {night:F4} without the lamps");
+            if (shinesOn == "nothing")
+            {
+                var half = Lit(0.5f).Average() / lit.Average();
+                check(MathF.Abs(half - 0.5f) < Same * 0.5f, $"lamps dimmed to half leave half the light in the next picture ({half:P1})");
+                var again = Lit(1).Average() / lit.Average();
+                check(MathF.Abs(again - 1) < Same, $"and all of it once they are as bright as before ({again:P1})");
+                var dark = Lit(0).Max() / lit.Max();
+                check(dark < Dark, $"lamps that went out leave the next picture dark ({dark:P2} of the brightest is left)");
+                // The screen's own light is of the picture before, which was dark.
+                again = Lit(1).Average() / lit.Average();
+                check(MathF.Abs(again - 1) < Nearly, $"and lit again the next is nearly as bright as ever ({again:P1})");
+            }
+            var left = new List<string>();
+            var tooMuch = 0f;
+            for (var frame = 1; frame <= 64; frame++)
+            {
+                var more = (Lit(0).Average() - night) / lit.Average();
+                if (BitOperations.IsPow2(frame) || frame == Soon) left.Add($"{frame}: {more:P2}");
+                if (frame >= Soon) tooMuch = MathF.Max(tooMuch, MathF.Abs(more));
+            }
+            Console.WriteLine($"  what is left of the lamps' light after so many pictures: {string.Join(", ", left)}");
+            check(tooMuch < little, $"the lamps out but for {shinesOn}, no more than that is seen {Soon} pictures later ({tooMuch:P2} of the light)");
+        }
     }
 
     /// <summary>Rooms whose light is found by following paths, against Cycles', which finds it the same way: lit by a lamp

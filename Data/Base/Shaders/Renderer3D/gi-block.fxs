@@ -80,6 +80,10 @@ uniform GlobalIllumination : 7 {
     // The screen's light from nearby: how many slices of the half circle over a surface a texel takes, and the steps along
     // each way of each; and how much of the frame before a texel with a whole history keeps, of that light and of the reflections.
     vec4 gi_screen_gather;
+    // All that shines became brighter or darker at once: what the light of the lamps is taken times this frame in what every
+    // probe keeps, and what in what was seen in the picture before; the most of either that is of the light from everywhere,
+    // which stays; and one where the probes lit are to keep nothing.
+    vec4 gi_dimmed;
     // How many parts of what glows the probes ask for their light (gi-glows.fxs), and nought.
     uvec4 gi_glows;
     uint gi_flags;
@@ -109,6 +113,11 @@ const uint gi_probe_rays = 64u;
 const uint gi_repeated_rays = 8u;
 const uint gi_repeated_apart = 8u;
 const uint gi_all_probe_rays = 72u;
+
+// Light kept from before, or seen then, with that of the lamps taken so many times: no darker and no brighter than it surely is.
+vec3 dimmed_light(vec3 light, float times, float around) {
+    return times < 1.0 ? min(light, light * times + vec3(around)) : max(light, (light - vec3(around)) * times);
+}
 
 // Which of the places a whole grid apart a probe's slot is lit for, from one to 512: its place wrapped eight grids along each axis.
 float probe_mark(ivec3 place) {

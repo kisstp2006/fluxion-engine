@@ -175,7 +175,7 @@ compute(256) {
     }
     group_barrier();
     bool inside = float(rays_met_back) > back_share * float(gi_probe_rays);
-    float turns_kept = kept ? max(was_offset.w, 0.0) * (1.0 - sudden) : 0.0;
+    float turns_kept = kept ? max(was_offset.w, 0.0) * (1.0 - max(sudden, gi_dimmed.w)) : 0.0;
     bool rested = kept && probe_rested(was_offset, turns_since);
     // The light from each side of the world: this turn's, that of the last few turns and that of all the probe kept.
     float few_before = 0.0;

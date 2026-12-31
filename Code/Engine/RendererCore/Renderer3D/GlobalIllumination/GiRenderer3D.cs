@@ -21,7 +21,7 @@ internal record struct GiWords(uint X, uint Y, uint Z, uint W);
 [StructLayout(LayoutKind.Sequential)]
 internal struct GiBlock
 {
-    public const int Size = 1232;
+    public const int Size = 1248;
 
     public Vector4 AtlasSize, Settings;
     public GiVectors4 ProbeCascades;
@@ -33,7 +33,7 @@ internal struct GiBlock
     public GiWordRows Lights;
     public Vector4 Eye, ScreenTrace;
     public GiVectors4 StirLow, StirHigh;
-    public Vector4 Stir, ProbeAnchor, ScreenGather;
+    public Vector4 Stir, ProbeAnchor, ScreenGather, Dimmed;
     public GiWords Glows;
     public uint Flags, Frame, VolumeCount, LightCount;
 }
@@ -382,8 +382,11 @@ internal sealed class GiRenderer3D : IDisposable
         BeginBlock();
         var hysteresis = Math.Clamp(settings.Hysteresis, 0, MostHysteresis);
         _block.Settings = new Vector4(MathF.Max(settings.Intensity, 0), AtlasUnit, MostRayNits / AtlasUnit, hysteresis);
-        _stir.Update(world, Fields, Probes.FramesATurn, HashCode.Combine(materials.WrittenRevision, pool.Revision), Probes.TakesTurn);
+        _stir.Update(world, Fields, eye, Probes.FramesATurn, HashCode.Combine(materials.WrittenRevision, pool.Revision), Probes.TakesTurn);
         _stir.Fill(ref _block, hysteresis);
+        // Light baked into a lightmap stays, whatever the lamps do.
+        if (_lightmap is not null) _block.Dimmed.Y = 1;
+        Probes.AreDimmed = _stir.IsDimmed;
         Probes.Fill(ref _block, 0, normalBias, Math.Clamp(settings.ProbeViewBias, 0, MostViewBias), VisibilityReach, EdgeProbes);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) _block.FieldCascades[cascade] = Fields.CascadeCorner(cascade);
         _block.FieldGrid = new Vector4(DistanceFields3D.Side, DistanceFields3D.Cascades, StopVoxels, MostSteps);

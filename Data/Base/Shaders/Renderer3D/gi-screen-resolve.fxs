@@ -163,6 +163,9 @@ compute(8, 8) {
                 }
                 if (held > 0.05) {
                     float kept = min(held * 1.5, 1.0);
+                    // What shone then may be out now.
+                    light_then = vec4(dimmed_light(light_then.rgb, gi_dimmed.y, gi_dimmed.z), light_then.a);
+                    reflection_then = vec4(dimmed_light(reflection_then.rgb, gi_dimmed.y, gi_dimmed.z), reflection_then.a);
                     vec4 light_spread = sqrt(max(light_squares / weights - light * light, vec4(0.0))) * light_strays + vec4(light_strays_least);
                     vec4 light_within = clamp(light_then / held, light - light_spread, light + light_spread);
                     light_then = mix(light_then / held, light_within, clamp((weights - 1.0) / light_told_by, 0.0, 1.0));

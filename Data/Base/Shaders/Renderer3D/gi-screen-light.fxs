@@ -116,7 +116,7 @@ compute(8, 8) {
                                             // Beside what a headset's lens hid the colours are not whole: it brings none, as beyond the screen's edge.
                                             vec3 seen = before.a >= 0.0 ? before.rgb : vec3(0.0);
                                             // No brighter than a probe's ray may be, against what shines small and bright.
-                                            seen = min(seen * unexposed, vec3(gi_settings.z));
+                                            seen = min(dimmed_light(seen * unexposed, gi_dimmed.y, gi_dimmed.z), vec3(gi_settings.z));
                                             slice_light = slice_light + seen * (facing * float(bits_set(newly)) / 32.0);
                                         }
                                     }

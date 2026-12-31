@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Everything that shines became brighter or darker at once, by about as much: so did the light that every probe keeps,
+// whether it is lit this frame or not. A group two probes: their texels in the atlas, their irradiance, and what they
+// remember their light changed by. The share of a probe's rays that saw the sky stays.
+#include "gi-block.fxs"
+#include "gi-probes.fxs"
+
+buffer vec4 probe_irradiance : 0;
+buffer float probe_echoes : 1;
+image2d rgba16f gi_atlas_out : 0;
+
+// The brightest a half float of the atlas may become.
+const float most_light = 60000.0;
+const uint block_texels = 64u;
+
+vec4 dimmed(vec4 light) {
+    return vec4(min(dimmed_light(light.rgb, gi_dimmed.x, gi_dimmed.z), vec3(most_light)), light.a);
+}
+
+compute(256) {
+    uint first = group_id.x * 2u;
+    uint irradiance_begins = 2u * block_texels;
+    uint echoes_begin = irradiance_begins + 2u * probe_irradiance_texels;
+    if (local_index < irradiance_begins) {
+        uint probe = first + local_index / block_texels;
+        uint texel = local_index % block_texels;
+        ivec2 at = ivec2(gi_probe_places.xy) + ivec2(int(probe % gi_probes_per_row), int(probe / gi_probes_per_row)) * 8 + ivec2(int(texel % 8u), int(texel / 8u));
+        gi_atlas_out[at] = dimmed(gi_atlas_out[at]);
+    } else if (local_index < echoes_begin) {
+        uint at = first * probe_irradiance_texels + local_index - irradiance_begins;
+        probe_irradiance[at] = dimmed(probe_irradiance[at]);
+    } else if (local_index < echoes_begin + 2u * probe_echo_floats) {
+        uint at = first * probe_echo_floats + local_index - echoes_begin;
+        uint remembered = at % probe_echo_floats;
+        // How much the light had changed of late is no light, how far a turn strays is squared, and the rest are sums of three colours.
+        float echo = probe_echoes[at];
+        if (remembered >= probe_echo_sides + probe_sides) {
+            probe_echoes[at] = echo * gi_dimmed.x * gi_dimmed.x;
+        } else if (remembered != gi_repeated_rays) {
+            probe_echoes[at] = dimmed_light(vec3(echo), gi_dimmed.x, gi_dimmed.z * 3.0).r;
+        }
+    }
+}
