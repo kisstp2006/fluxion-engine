@@ -27,6 +27,39 @@ internal static class RigTests
         SamplingLeavesNoGarbage();
         APlayerThatStandsPosesAgain();
         AClipSaysWhereItIsAfterATime();
+        AnAttachmentSaysWhyItFollowsNothing();
+    }
+
+    /// <summary>Under a model's root rather than under the part with the skeleton, or by the name of a bone that is not there: each says so once.</summary>
+    private static void AnAttachmentSaysWhyItFollowsNothing()
+    {
+        var (application, world) = Apps.QuarterSecondApp();
+        var model = world.Spawn(new Transform3D());
+        model.Name = "Model";
+        var rig = world.Spawn(new Transform3D(), Skeleton3D.Of(application.Resources.Add("arm.skeleton", new Skeleton([new Bone("Hand", -1) { Rest = BoneTransform.Identity with { Translation = Vector3.UnitY } }]))));
+        rig.SetParent(model);
+        rig.Name = "Rig";
+        var lamp = Hung("Lamp", model, "Hand");
+        var ring = Hung("Ring", rig, "Finger");
+        var glove = Hung("Glove", rig, "Hand");
+        var unset = Hung("Unset", rig, "");
+        var said = ReadAgainTests.WarningsOf(() => Apps.Steps(world, 3));
+        Check(said.Count == 2, $"one word for each that follows nothing: {string.Join(" | ", said)}");
+        Check(said.Any(static line => line.Contains("Lamp") && line.Contains("no Skeleton3D") && line.Contains("Rig")), $"where the lamp should hang: {string.Join(" | ", said)}");
+        Check(said.Any(static line => line.Contains("Ring") && line.Contains("no bone \"Finger\"")), $"which bone is missing: {string.Join(" | ", said)}");
+        Check(glove.Get<Transform3D>().Value.Position == Vector3.UnitY && lamp.Get<Transform3D>().Value.Position == Vector3.Zero, "and the one in the right place follows its bone");
+        lamp.SetParent(rig);
+        Apps.Steps(world, 1);
+        Check(lamp.Get<Transform3D>().Value.Position == Vector3.UnitY, "as the lamp does once it hangs there");
+        Check(ring.IsAlive && unset.IsAlive, "nothing else is done to them");
+
+        Entity Hung(string name, Entity under, string bone)
+        {
+            var thing = world.Spawn(new Transform3D(), BoneAttachment3D.Of(bone));
+            thing.SetParent(under);
+            thing.Name = name;
+            return thing;
+        }
     }
 
     private static AnimationPlayers PlayersOf(GameWorld world) => world.ModuleOrAdd<AnimationPlayers>();

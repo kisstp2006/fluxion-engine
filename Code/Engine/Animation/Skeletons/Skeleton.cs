@@ -244,7 +244,8 @@ public readonly record struct BoneName(int Number) : ISceneNamed<BoneName>
 }
 
 /// <summary>An entity under a <see cref="Skeleton3D"/>'s, moved to the bone of its name each frame: its transform the
-/// bone's place in the skeleton's space. What hangs under it moves with it: a prop in a hand, a hat.</summary>
+/// bone's place in the skeleton's space. What hangs under it moves with it: a prop in a hand, a hat. In a model it has to be
+/// the child of the part that has the <see cref="Skeleton3D"/>, which is seldom the model's root.</summary>
 [Component(Name = "BoneAttachment3D", SnakeCaseFields = true)]
 public struct BoneAttachment3D
 {

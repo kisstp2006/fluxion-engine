@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Evaluation;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
@@ -200,15 +201,42 @@ public sealed class SkeletonPoses : WorldModule
             for (var at = 0; at < entities.Length; at++)
             {
                 var parent = World.Tree.ParentOf(entities[at]);
-                if (parent.IsNone || Of(parent) is not { } pose) continue;
-                var bone = pose.Skeleton.Find(attachments[at].BoneName);
-                if (bone < 0) continue;
+                if (parent.IsNone || Of(parent) is not { } pose)
+                {
+                    SayOfNoSkeleton(entities[at], parent);
+                    continue;
+                }
+                var name = attachments[at].BoneName;
+                var bone = pose.Skeleton.Find(name);
+                if (bone < 0)
+                {
+                    if (name.Length > 0 && WarnsFirst(entities[at], out var thing))
+                        Log.Warning($"{thing}: The bone attachment has no effect. The skeleton of {World.EntityOf(parent)} has no bone \"{name}\".", thing);
+                    continue;
+                }
                 var placed = BoneTransform.FromMatrix(pose.Globals[bone]);
                 transforms[at].Position = placed.Translation;
                 transforms[at].Rotation = placed.Rotation;
                 transforms[at].Scale = placed.Scale;
             }
         }
+    }
+
+    /// <summary>A skeleton that is only not loaded yet is no fault.</summary>
+    private void SayOfNoSkeleton(EntityId attached, EntityId parent)
+    {
+        if (!parent.IsNone && !Unsafe.IsNullRef(ref World.Entities.Find<Skeleton3D>(parent, _skeletonId)) || !WarnsFirst(attached, out var thing)) return;
+        var near = parent.IsNone ? null : SkeletonUnder(World.EntityOf(parent));
+        var remedy = near is { } skeleton ? $"Make it a child of {skeleton}, which has one." : "Make it a child of the entity that has one.";
+        Log.Warning($"{thing}: The bone attachment has no effect. Its parent has no Skeleton3D. {remedy}", thing);
+    }
+
+    private static Entity? SkeletonUnder(Entity thing)
+    {
+        foreach (var child in thing.Children)
+            if (child.Has<Skeleton3D>()) return child;
+            else if (SkeletonUnder(child) is { } deeper) return deeper;
+        return null;
     }
 
     private void ForgetDead()

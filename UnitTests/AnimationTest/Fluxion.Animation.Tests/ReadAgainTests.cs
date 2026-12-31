@@ -42,7 +42,7 @@ internal static class ReadAgainTests
         Check(outcome.IsDone && outcome.Read.SequenceEqual([path]), $"{path} is read again");
     }
 
-    private static List<string> WarningsOf(Action act)
+    internal static List<string> WarningsOf(Action act)
     {
         var said = new List<string>();
         var listener = new Listener(said);
