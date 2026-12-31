@@ -39,6 +39,8 @@ internal sealed class GpuScene : IDisposable
         public long MovedFrame, RestyledFrame;
         /// <summary>The frame it was last to be placed in.</summary>
         public long DueFrame;
+        /// <summary>Whether it was only because it may stand elsewhere: nothing else about it is another then.</summary>
+        public bool OnlyMoves;
         public bool Waiting;
         /// <summary>A bent instance's sphere in its mesh's space, from its bones as they last were.</summary>
         public Vector4 LocalSphere;
@@ -410,8 +412,13 @@ internal sealed class GpuScene : IDisposable
         }
         foreach (var entity in _moves.Moved)
         {
-            if (SlotOf(entity) < 0 && _meshes.Has(entity)) Take(entity);
-            Due(SlotOf(entity));
+            var slot = SlotOf(entity);
+            if (slot < 0 && _meshes.Has(entity)) Due(SlotOf(Take(entity)));
+            else if (slot >= 0 && _slots[slot].DueFrame != _frame)
+            {
+                Due(slot);
+                _slots[slot].OnlyMoves = true;
+            }
         }
         foreach (var entity in _materialsOf.Changed) Due(SlotOf(entity));
         foreach (var entity in _materialsOf.Gone) Due(SlotOf(entity));
@@ -479,8 +486,11 @@ internal sealed class GpuScene : IDisposable
 
     private void Due(int slot)
     {
-        if (slot < 0 || _slots[slot].DueFrame == _frame) return;
-        _slots[slot].DueFrame = _frame;
+        if (slot < 0) return;
+        ref var kept = ref _slots[slot];
+        kept.OnlyMoves = false;
+        if (kept.DueFrame == _frame) return;
+        kept.DueFrame = _frame;
         _due.Add(slot);
     }
 
@@ -492,7 +502,7 @@ internal sealed class GpuScene : IDisposable
         return slot < Count && _slots[slot].Entity == entity ? slot : -1;
     }
 
-    private void Take(EntityId entity)
+    private EntityId Take(EntityId entity)
     {
         if (!_free.TryPop(out var slot))
         {
@@ -507,6 +517,7 @@ internal sealed class GpuScene : IDisposable
         _slots[slot] = new Slot { Entity = entity, Mesh = NoMesh, RestyledFrame = _slots[slot].RestyledFrame };
         if (entity.Index >= (uint)_slotOf.Length) Array.Resize(ref _slotOf, (int)Math.Max(entity.Index + 1, _slotOf.Length * 2));
         _slotOf[entity.Index] = slot;
+        return entity;
     }
 
     private void GiveUp(EntityId entity)
@@ -524,8 +535,9 @@ internal sealed class GpuScene : IDisposable
     {
         var entity = _slots[slot].Entity;
         ref var local = ref entities.Find<Transform3D>(entity);
+        if (Unsafe.IsNullRef(ref local) || _slots[slot].OnlyMoves && TryMove(slot, local, transforms, alpha)) return;
         ref var instance = ref entities.Find<MeshInstance3D>(entity);
-        if (Unsafe.IsNullRef(ref local) || Unsafe.IsNullRef(ref instance)) return;
+        if (Unsafe.IsNullRef(ref instance)) return;
         ref var look = ref entities.Find<Material3D>(entity);
         Place(slot, local, instance, Unsafe.IsNullRef(ref look) ? default : look.Material, ref entities.Find<SurfaceMaterials3D>(entity), ref entities.Find<MaterialValues3D>(entity), transforms, alpha,
             deformations);
@@ -583,6 +595,39 @@ internal sealed class GpuScene : IDisposable
         return dress;
     }
 
+    /// <summary>Puts an instance that only moves where it is now, without looking up again what it is made of. Not for one that is not shown yet, nor
+    /// for one whose shape goes by more than its place.</summary>
+    private bool TryMove(int slot, in Transform3D local, Transforms3D transforms, float alpha)
+    {
+        ref var kept = ref _slots[slot];
+        if (kept.Mesh < 0 || kept.Waiting || kept.Bent || kept.Movement is not null || !transforms.TryResolve(kept.Entity, local, alpha, out var placed)) return false;
+        var matrix = placed.Matrix;
+        if (matrix == kept.World) return true;
+        ref var gpu = ref Instances[slot];
+        const uint OfPlace = (uint)(InstanceFlags.Mirrored | InstanceFlags.EvenScale | InstanceFlags.Moves);
+        (gpu.Scale, var flags) = Stand(slot, matrix, kept.World);
+        gpu.Flags = gpu.Flags & ~OfPlace | (uint)flags;
+        gpu.Sphere = WorldSphere(_pool.Entries[kept.Mesh]!.Mesh.Bounds, matrix, gpu.Scale);
+        Instances.Changed(slot, 1);
+        Written++;
+        return true;
+    }
+
+    /// <summary>Writes where an instance that moved stands and stood, and says how its place scales it.</summary>
+    private (float Scale, InstanceFlags Flags) Stand(int slot, in Matrix4x4 matrix, in Matrix4x4 previous)
+    {
+        ref var kept = ref _slots[slot];
+        ref var gpu = ref Instances[slot];
+        kept.MovedFrame = _frame;
+        _movedNow.Add(slot);
+        Rows(matrix, out gpu.WorldX, out gpu.WorldY, out gpu.WorldZ);
+        Rows(previous, out gpu.PreviousX, out gpu.PreviousY, out gpu.PreviousZ);
+        var (scale, flags) = Shape(matrix);
+        if (previous != matrix) flags |= InstanceFlags.Moves;
+        kept.World = matrix;
+        return (scale, flags);
+    }
+
     /// <summary>Writes a slot's instance where it is, or leaves it unseen while its mesh is not ready.</summary>
     /// <param name="surfaces">The materials given to single surfaces; a null reference where there are none.</param>
     /// <param name="values">What it alone has otherwise than its materials; a null reference for nothing.</param>
@@ -635,19 +680,10 @@ internal sealed class GpuScene : IDisposable
         if (!moved && gpu.SeenWithin == within && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == drawnWith
             && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi | InstanceFlags.Masked | InstanceFlags.BackDrawn | InstanceFlags.FrontHidden)) == (casts | (uint)styled) && (gpu.Flags & CharacterMask) == character
             && kept.LightmapRevision == _lightmapRevision && kept.Movement == movement) return;
-        if (moved)
-        {
-            kept.MovedFrame = _frame;
-            _movedNow.Add(slot);
-        }
-        else Restyle(slot);
-        kept.World = matrix;
+        if (!moved) Restyle(slot);
         kept.Mesh = entry.Index;
-        Rows(matrix, out gpu.WorldX, out gpu.WorldY, out gpu.WorldZ);
-        if (moved) Rows(previous, out gpu.PreviousX, out gpu.PreviousY, out gpu.PreviousZ);
-        var (scale, flags) = Shape(matrix);
+        var (scale, flags) = moved ? Stand(slot, matrix, previous) : Shape(matrix);
         flags |= styled;
-        if (moved && previous != matrix) flags |= InstanceFlags.Moves;
         gpu.Mesh = (uint)entry.Index;
         gpu.Material = drawnWith;
         if (instance.CastShadow) flags |= InstanceFlags.CastsShadow;
