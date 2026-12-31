@@ -124,6 +124,8 @@ public sealed partial class SceneRenderer3D
 
     /// <summary>The renderers of the render views, for the tests.</summary>
     internal IEnumerable<SceneRenderer3D>? Views => _views?.Renderers;
+    /// <summary>For tests: whether a camera's picture that is turned on for the first time is drawn at once.</summary>
+    internal bool IsNextViewReady => _views is { IsNextReady: true } && !_pictureLayer.IsNone;
 
     /// <summary>The depth pyramid's levels and the size of its first, for the tests.</summary>
     internal (uint Width, uint Height, uint Levels) PyramidSize => (_pyramidWidth, _pyramidHeight, _pyramidLevels);

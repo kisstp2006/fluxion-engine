@@ -118,15 +118,22 @@ public sealed partial class SceneRenderer3D
     /// drew put into its layer (picture-layer.fxs).</summary>
     private void DrawPictureLayers(CommandList list)
     {
-        if (_pictureLayer.IsNone)
-        {
-            var (shader, _) = _shaders.Create("picture-layer");
-            _pictureLayer = _device.MakePipeline(new PipelineSetup
-            {
-                Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [MaterialTable.LayerFormat], Label = "picture-layer",
-            });
-        }
+        MakePictureLayer();
         Materials.DrawLive(list, _viewPictures!, World!, _pictureLayer, _linear);
+    }
+
+    /// <summary>What puts them there, made once: with what draws the first camera's own picture, before any is shown.</summary>
+    internal void MakePictureLayer()
+    {
+        if (!_pictureLayer.IsNone) return;
+        var (shader, _) = _shaders.Create("picture-layer");
+        var made = _device.MakePipeline(new PipelineSetup
+        {
+            Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [MaterialTable.LayerFormat], Label = "picture-layer",
+        });
+        // A frame may have needed it while this was held.
+        if (_pictureLayer.IsNone) _pictureLayer = made;
+        else _device.Destroy(made);
     }
 
     private bool HasDepthElsewhere => _intoPicture && !DepthInto.IsNone;

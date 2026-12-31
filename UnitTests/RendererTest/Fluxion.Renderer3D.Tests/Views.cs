@@ -130,6 +130,14 @@ static class Views
             check(frames > 1 && frames < MostFrames, $"{path}: two cameras that came later draw their pictures, after {frames} frames");
             if (!TestRun.IsInSoftware(graphics)) check(Limit.AtMost(longest, Tolerated), $"{path}: and none of the frames meanwhile was long ({longest:0.0} ms)");
             Console.WriteLine($"  {path}: two cameras that came later took {frames} frames, the longest {longest:0.0} ms");
+            var resting = Camera();
+            resting.Get<RenderView3D>().Value.Enabled = false;
+            var waited = 0;
+            while (waited++ < MostFrames && !stage.Renderer.IsNextViewReady) stage.Draw(1);
+            check(waited < MostFrames, $"{path}: what draws a camera's picture is made while the camera still rests");
+            resting.Get<RenderView3D>().Value.Enabled = true;
+            stage.Draw(1);
+            check(graphics.Views.TryGet(resting, out _), $"{path}: and its first picture is there in the frame it is turned on");
         }
         finally
         {

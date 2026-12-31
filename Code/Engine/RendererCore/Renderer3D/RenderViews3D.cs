@@ -51,6 +51,9 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
 
     public IEnumerable<SceneRenderer3D> Renderers => _views.Values.Select(view => view.Renderer);
 
+    /// <summary>Whether what draws the next view is there before any asks for it.</summary>
+    public bool IsNextReady { get; private set; }
+
     public void Render(GraphicsDevice graphics, GameWorld world)
     {
         // The views of one world are not another's, though their entities have the same ids.
@@ -77,14 +80,13 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             if (!_views.TryGetValue(id, out var view))
             {
                 // Making a view's renderer takes long: those of a scene with many cameras come one after another.
-                _next ??= new NextRenderer3D(owner, () => new SceneRenderer3D(graphics, resources, owner.Path, owner));
-                if (waitsForOne || !_next.GoOn())
+                if (waitsForOne || !GoOnWithNext(graphics))
                 {
                     waitsForOne = true;
                     continue;
                 }
-                _views[id] = view = new View(_next.Take());
-                view.Renderer.ViewOf = id;
+                _views[id] = view = new View(_next!.Take());
+                (view.Renderer.ViewOf, IsNextReady) = (id, false);
             }
             if (view.Width != width || view.Height != height)
             {
@@ -103,12 +105,26 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             if (persistence > 0 && view.HasPicture) Keep(graphics, view, persistence);
         }
         // One not active keeps its last picture, and its renderer for when it is active again.
+        var hasNone = false;
         foreach (var id in _resting)
             if (_views.TryGetValue(id, out var resting)) resting.AskedFrame = _frame;
+            else hasNone = true;
+        // One that never was active is made ready for, so that the moment it is turned on is a frame like any other.
+        if (hasNone && !waitsForOne && !IsNextReady) GoOnWithNext(graphics);
         _gone.Clear();
         foreach (var (id, view) in _views)
             if (view.AskedFrame != _frame) _gone.Add(id);
         foreach (var id in _gone) Remove(id);
+    }
+
+    private bool GoOnWithNext(GraphicsDevice graphics)
+    {
+        _next ??= new NextRenderer3D(owner, () =>
+        {
+            owner.MakePictureLayer();
+            return new SceneRenderer3D(graphics, resources, owner.Path, owner);
+        });
+        return IsNextReady = _next.GoOn();
     }
 
     /// <summary>Which of the views with a rate of their own are drawn this frame: of those due, the ones that have waited
