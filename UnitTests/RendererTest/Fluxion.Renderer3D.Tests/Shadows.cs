@@ -44,6 +44,7 @@ static class Shadows
         HiddenAtEdges(graphics, files, path, check);
         Contact(graphics, files, path, check);
         ContactSeenLow(graphics, files, path, check);
+        ContactOfAWire(graphics, files, path, check);
         Moving(graphics, files, path, check);
         TurnedDown(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
@@ -207,6 +208,41 @@ static class Shadows
             for (var z = -6f; z <= 4; z += 0.5f)
                 darkest = MathF.Min(darkest, At(stage, on, new Vector3(x, 0, z)) / At(stage, off, new Vector3(x, 0, z)));
         check(Limit.AtLeast(darkest, 1 - LitTolerance), $"{path}: a contact shadow takes no light off the bare floor it stands on ({darkest:P0} let through where least)");
+    }
+
+    /// <summary>A wire three millimetres thick, three centimetres over the floor: the depth says only where it begins, and the
+    /// contact ray must not take it for a wall that goes down to the floor. A bar as thick as it is wide darkens the same places.</summary>
+    private static void ContactOfAWire(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Lux = 100_000, Up = 0.03f, Wire = 0.003f;
+        foreach (var gathered in (ReadOnlySpan<bool>)[false, true])
+        {
+            using var stage = Lit(graphics, files, path, new Vector3(-0.015f, 0.2f, 0.01f), new Vector3(-0.015f, 0, 0), Lux * Grey / MathF.PI);
+            stage.Renderer.TemporalAntialiasing = gathered;
+            Ground(stage);
+            var sun = Sun(stage, Lux, Vector3.Normalize(new Vector3(-1, -1, 0)));
+            sun.Add(new Shadow3D());
+            var bare = stage.Draw(StillFrames);
+            foreach (var (name, thick) in (ReadOnlySpan<(string, float)>)[("wire", Wire), ("bar", Up)])
+            {
+                var caster = Box(stage, new Vector3(thick, thick, 0.4f), new Vector3(0, Up, 0), name);
+                caster.Get<MeshInstance3D>().Value.CastShadow = false;
+                var drawn = stage.Draw(StillFrames);
+                Capture(stage, path, $"contact-{name}-{(gathered ? "gathered" : "alone")}", drawn);
+                caster.Despawn();
+                var (least, most) = (1f, 0f);
+                // The sun is 45 degrees up: the wire's own shadow lies three centimetres beside it, and these places before that.
+                for (var beside = 0.022f; beside >= 0.016f; beside -= 0.002f)
+                {
+                    var place = new Vector3(-beside, 0, 0);
+                    var let = At(stage, drawn, place) / At(stage, bare, place);
+                    (least, most) = (MathF.Min(least, let), MathF.Max(most, let));
+                }
+                var what = $"{path}, {(gathered ? "frames gathered" : "each frame alone")}, the contact shadow";
+                if (name == "wire") check(Limit.AtLeast(least, 1 - LitTolerance), $"{what} of a wire is no broader than the wire ({least:P0} let through where least)");
+                else check(Limit.AtMost(most, AtTheFoot), $"{what} of a thick bar is there ({most:P0} let through at most)");
+            }
+        }
     }
 
     /// <summary>A card a metre up, the right of its picture cut out and the picture turned round by the material's

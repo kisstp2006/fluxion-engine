@@ -33,6 +33,8 @@ const float search_taps = 4.0;
 const float group_taps = 4.0;
 // The steps of a contact shadow's ray tested together, for the same.
 const float step_taps = 4.0;
+// How many places a side the width of what stopped a contact shadow's ray is looked at.
+const float width_taps = 2.0;
 // Where a sun's cascade starts giving way to the next, as a share of the way to its edge, and where its shadow
 // starts fading out, as a share of how far it shadows.
 const float cascade_blend = 0.85;
@@ -259,8 +261,28 @@ float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
     return result;
 }
 
+float frame_depth_at(vec2 pixel) {
+    return texel_fetch(frame_depth, ivec2(clamp(pixel, vec2(0.0), screen.xy - vec2(1.0))), 0).x;
+}
+
+// Whether what is drawn at a pixel reaches back to a ray so many pixels' widths behind it. The depth says where a thing
+// begins and not where it ends, so it is taken for as thick as it is wide, across the picture and up it, whichever is
+// less: a wall reaches back that far and a hair does not. Halfway is the depth between the thing and the ray.
+bool is_thick(vec2 pixel, float behind, float halfway) {
+    vec4 goes_on = vec4(1.0);
+    vec4 wide = vec4(0.0);
+    [[unroll]] for (float tap = 1.0; tap <= width_taps; tap += 1.0) {
+        float away = behind * tap / width_taps;
+        vec4 drawn = vec4(frame_depth_at(pixel + vec2(away, 0.0)), frame_depth_at(pixel + vec2(0.0, away)),
+                          frame_depth_at(pixel - vec2(away, 0.0)), frame_depth_at(pixel - vec2(0.0, away)));
+        goes_on = goes_on * step(vec4(halfway), drawn);
+        wide = wide + goes_on;
+    }
+    return min(wide.x + wide.z, wide.y + wide.w) > width_taps - 0.5;
+}
+
 // The light let through by what the frame drew between p and reach toward l: a short ray over the frame's depth,
-// stopped by a surface it passes behind by less than its own length. Its ends are projected once and the steps
+// stopped by a thing that it passes behind by less than its own length and than the thing is thick. Its ends are projected once and the steps
 // taken between them in screen space, about one a pixel up to shadow_frame.z; a ray shorter than a pixel is not traced.
 // The ray starts as far above the surface as a neighbouring pixel, read in place of the ray's own spot, may lie nearer
 // the camera: seen at a shallow angle the surface would else be taken for something in its own light's way.
@@ -283,19 +305,28 @@ float contact_shadow(vec3 surface, vec3 normal, vec3 l, float reach) {
             // Four independent fetches per group. Test the gap in projected depth by
             // multiplying through the positive denominators of the two camera distances.
             float scale = reach / max(contact_depth.y, least_squared);
+            // Of all that stands before the ray what it passes closest behind: how far, as a share of the reach, and where.
+            float closest = 1.0;
+            vec4 stopped = vec4(0.0);
             uint fetches = loop_end(ceil(steps / step_taps), most_steps);
             [[dont_unroll]] for (uint group = 0u; group < fetches; group += 1u) {
                 float base = float(group) * step_taps;
                 [[unroll]] for (float tap = 1.0; tap <= step_taps; tap += 1.0) {
                     vec3 projected = first + stride * (base + tap - shadow_turn);
                     vec2 pixel = (projected.xy * vec2(0.5, -0.5) + vec2(0.5)) * screen.xy;
-                    float drawn = texel_fetch(frame_depth, ivec2(clamp(pixel, vec2(0.0), screen.xy - vec2(1.0))), 0).x;
+                    float drawn = frame_depth_at(pixel);
                     float limit = contact_depth.z > 0.5 ? reach * contact_depth.x :
                         scale * (projected.z + contact_depth.x) * (drawn + contact_depth.x);
-                    bool hit = drawn > projected.z && drawn - projected.z < limit;
+                    bool hit = drawn > projected.z && drawn - projected.z < limit * closest;
                     bool on_screen = pixel.x >= 0.0 && pixel.y >= 0.0 && pixel.x < screen.x && pixel.y < screen.y;
-                    result = hit && on_screen && base + tap <= steps ? 0.0 : result;
+                    if (hit && on_screen && base + tap <= steps) {
+                        closest = (drawn - projected.z) / limit;
+                        stopped = vec4(pixel, drawn, projected.z);
+                    }
                 }
+            }
+            if (closest < 1.0 && is_thick(stopped.xy, closest * reach / (corner * sqrt(2.0)), mix(stopped.z, stopped.w, 0.5))) {
+                result = 0.0;
             }
         }
     }
