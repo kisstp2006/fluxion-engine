@@ -15,7 +15,7 @@ public sealed class TransformChanges3D : IDisposable
     private readonly Transforms3D _transforms;
     // Of the switched off as well: a thing switched on again is then not taken for one that came.
     private readonly ComponentChanges<Transform3D> _own = new(switchedOffToo: true);
-    /// <summary>Where each interpolated thing was last drawn, in its parent's space.</summary>
+    /// <summary>Where each interpolated thing that has not come to rest was last drawn, in its parent's space.</summary>
     private readonly Dictionary<EntityId, Transform3D> _stepped = [];
     private readonly List<EntityId> _hung = [];
     /// <summary>The pass each entity, by its index, was last named in.</summary>
@@ -69,9 +69,13 @@ public sealed class TransformChanges3D : IDisposable
             }
             var now = _transforms.Stepped(entity, local, alpha);
             ref var last = ref CollectionsMarshal.GetValueRefOrNullRef(_stepped, entity);
-            if (now.Position == last.Position && now.Rotation == last.Rotation && now.Scale == last.Scale) continue;
-            last = now;
-            Name(entity);
+            if (now.Position != last.Position || now.Rotation != last.Rotation || now.Scale != last.Scale)
+            {
+                last = now;
+                Name(entity);
+            }
+            // One at rest is looked at again once its transform is written.
+            if (_transforms.Rests(entity, local)) _stepped.Remove(entity);
         }
     }
 

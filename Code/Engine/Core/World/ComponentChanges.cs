@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Threading;
 using Fluxion.Ecs;
@@ -11,7 +12,7 @@ namespace Fluxion.Core.World;
 /// <param name="switchedOffToo">Whether entities that are switched off are followed as well.</param>
 public sealed class ComponentChanges<T>(bool switchedOffToo = false) where T : unmanaged
 {
-    /// <summary>Rows compared at once; a block that differs is compared row by row.</summary>
+    /// <summary>Rows compared at once; in a block that differs the rows that do are looked for.</summary>
     private const int Block = 32;
     /// <summary>The table of a <see cref="Place"/> among the rows put out of theirs.</summary>
     private const int PutOut = -1;
@@ -87,13 +88,25 @@ public sealed class ComponentChanges<T>(bool switchedOffToo = false) where T : u
 
     private void CompareBlock(Table table, ReadOnlySpan<T> now, int from, int rows)
     {
-        if (Same(now.Slice(from, rows), table.Values.AsSpan(from, rows))) return;
-        for (var row = from; row < from + rows; row++) CompareRow(table, now, row);
+        var here = MemoryMarshal.AsBytes(now.Slice(from, rows));
+        var kept = MemoryMarshal.AsBytes(table.Values.AsSpan(from, rows));
+        if (here.SequenceEqual(kept)) return;
+        var size = Unsafe.SizeOf<T>();
+        for (var row = 0; row < rows; row++)
+        {
+            // As far as the bytes are the same, so are the rows.
+            row += here[(row * size)..].CommonPrefixLength(kept[(row * size)..]) / size;
+            if (row < rows) Write(table, now, from + row);
+        }
     }
 
     private void CompareRow(Table table, ReadOnlySpan<T> now, int row)
     {
-        if (Same(now.Slice(row, 1), table.Values.AsSpan(row, 1))) return;
+        if (!Same(now.Slice(row, 1), table.Values.AsSpan(row, 1))) Write(table, now, row);
+    }
+
+    private void Write(Table table, ReadOnlySpan<T> now, int row)
+    {
         table.Values[row] = now[row];
         Changed.Add(table.Entities[row]);
     }

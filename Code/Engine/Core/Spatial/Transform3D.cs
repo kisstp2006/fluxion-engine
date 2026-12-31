@@ -199,18 +199,24 @@ public sealed class Transforms3D : WorldModule
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Transform3D Stepped(EntityId entity, in Transform3D local, float alpha)
     {
-        if (!local.Interpolate) return local;
-        var index = entity.Index;
-        if (index >= (uint)_kept.Length) return local;
-        ref readonly var was = ref _kept[index];
-        if (was.Id != entity || was.Step != _step) return local;
         // One at rest is exactly where it is: a blend of equal turns may differ in its last bit.
-        if (was.Position == local.Position && was.Rotation == local.Rotation && was.Scale == local.Scale) return local;
+        if (Rests(entity, local)) return local;
+        ref readonly var was = ref _kept[entity.Index];
         var blended = local;
         blended.Position = Vector3.Lerp(was.Position, local.Position, alpha);
         blended.Rotation = Quaternion.Slerp(was.Rotation, local.Rotation, alpha);
         blended.Scale = Vector3.Lerp(was.Scale, local.Scale, alpha);
         return blended;
+    }
+
+    /// <summary>Whether a thing is drawn just where its own transform has it, at any part of the way through this step and those to come, until that is
+    /// written again.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool Rests(EntityId entity, in Transform3D local)
+    {
+        if (!local.Interpolate || entity.Index >= (uint)_kept.Length) return true;
+        ref readonly var was = ref _kept[entity.Index];
+        return was.Id != entity || was.Step != _step || was.Position == local.Position && was.Rotation == local.Rotation && was.Scale == local.Scale;
     }
 
     /// <summary>Where <paramref name="entity"/>, whose own transform is <paramref name="local"/>, is in the world;
