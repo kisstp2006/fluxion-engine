@@ -117,8 +117,8 @@ internal sealed class ProbeGi3D : IDisposable
         foreach (var small in (ReadOnlySpan<GpuBuffer>)[_rays, _irradiance, _moments, _glowGiven]) _device.Destroy(small);
         _rays = _device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * AllRays * RayBytes), label: "3D probe rays");
         // Nought everywhere, as the states are.
-        _irradiance = _device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * IrradianceTexels * IrradianceBytes], label: "3D probe irradiance");
-        _moments = _device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * MomentTexels * MomentBytes], label: "3D probe distances");
+        _irradiance = Nought.Buffer(_device, Count * IrradianceTexels * IrradianceBytes, "3D probe irradiance");
+        _moments = Nought.Buffer(_device, Count * MomentTexels * MomentBytes, "3D probe distances");
         _glowGiven = _device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * GlowAnswers * AnswerBytes), label: "3D glows' light at the probes");
         return true;
     }
@@ -161,15 +161,14 @@ internal sealed class ProbeGi3D : IDisposable
         return new Quaternion(most * sine, most * cosine, rest * otherSine, rest * otherCosine);
     }
 
-    /// <summary>Forgets every probe's light, distances and place, and their texels in <paramref name="atlas"/> (its
-    /// first rows): each is lit next as if it had never been anywhere, as when the probes begin.</summary>
+    /// <summary>Forgets where every probe is, and what <paramref name="atlas"/> says of it: each is lit next as if it had never been
+    /// anywhere, as when the probes begin. The light and the distances it had may stay, as those of a probe that goes to another place
+    /// do: nothing reads them until it is lit there, which writes over them.</summary>
     public void Forget(Texture atlas)
     {
-        var nought = new byte[Math.Max(Count * MomentTexels * MomentBytes, Width * Height * AtlasTexelBytes)];
+        var nought = new byte[Math.Max(Count * StateBytes, Width * DataHeight * AtlasTexelBytes)];
         _device.UpdateBuffer<byte>(_states, 0, nought.AsSpan(0, Count * StateBytes));
-        _device.UpdateBuffer<byte>(_irradiance, 0, nought.AsSpan(0, Count * IrradianceTexels * IrradianceBytes));
-        _device.UpdateBuffer<byte>(_moments, 0, nought.AsSpan(0, Count * MomentTexels * MomentBytes));
-        _device.WriteTexture(atlas, nought.AsSpan(0, Width * Height * AtlasTexelBytes), new TextureRegion(0, 0, 0, 0, Width, Height, 1));
+        _device.WriteTexture(atlas, nought.AsSpan(0, Width * DataHeight * AtlasTexelBytes), new TextureRegion(0, 0, IrradianceHeight + VisibilityHeight, 0, Width, DataHeight, 1));
     }
 
     public const int MostSpread = 8;
