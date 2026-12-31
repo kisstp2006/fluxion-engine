@@ -1,16 +1,30 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <Project>
   <!-- One DLL for CompileAhead.targets, as a build of its own, so that several are compiled at the same time. One that cannot be
-       compiled is told and left out. -->
+       compiled is told and left out.
+
+       Compile: Plain into Compiled, with the references and what else stands in the file Arguments.
+       CompileShared: Plain into Shared with what lies beside it, for whoever uses it. -->
   <PropertyGroup>
+    <Compiled Condition="'$(Shared)' != ''">$(Shared).unfinished</Compiled>
+    <Given>&quot;@$(Arguments)&quot;</Given>
+    <Given Condition="'$(Shared)' != ''">-r:&quot;$([System.IO.Path]::GetDirectoryName('$(Plain)'))/*.dll&quot; -r:&quot;$(Runtime)*.dll&quot;</Given>
+    <Always>--targetos:windows --targetarch:x64 -O --non-local-generics-module:* --opt-cross-module:*</Always>
     <!-- Milliseconds. The largest takes ten seconds. -->
     <Longest>300000</Longest>
   </PropertyGroup>
   <Target Name="Compile">
-    <Exec Command="&quot;$(Compiler)&quot; &quot;$(Plain)&quot; &quot;-o:$(Compiled)&quot; &quot;@$(Arguments)&quot;" Timeout="$(Longest)" StandardOutputImportance="low" StandardErrorImportance="normal" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+    <!-- For who follows the build, as BuildProgress.targets has the C# compiler told of. -->
+    <Message Condition="'$(FluxionTellsProgress)' == 'true'" Importance="high" Text="@fluxion|compiles-ahead|$([System.IO.Path]::GetFileNameWithoutExtension('$(Plain)'))" />
+    <Exec Command="&quot;$(Compiler)&quot; &quot;$(Plain)&quot; &quot;-o:$(Compiled)&quot; $(Always) $(Given)" Timeout="$(Longest)" StandardOutputImportance="low" StandardErrorImportance="normal" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="Ended" />
     </Exec>
     <Message Importance="high" Condition="'$(Ended)' != '0'" Text="$(Plain) could not be compiled ahead" />
     <Delete Condition="'$(Ended)' != '0'" Files="$(Compiled)" />
+    <Message Condition="'$(FluxionTellsProgress)' == 'true'" Importance="high" Text="@fluxion|compiled-ahead|$([System.IO.Path]::GetFileNameWithoutExtension('$(Plain)'))" />
+  </Target>
+  <!-- It becomes its final file when it is done, so that a build that is stopped leaves nothing half written. -->
+  <Target Name="CompileShared" DependsOnTargets="Compile">
+    <Move Condition="Exists('$(Compiled)')" SourceFiles="$(Compiled)" DestinationFiles="$(Shared)" />
   </Target>
 </Project>

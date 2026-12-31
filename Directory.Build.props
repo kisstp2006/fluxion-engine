@@ -5,5 +5,8 @@
        the whole engine compiled again before the next game could be played. -->
   <PropertyGroup>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- The analyzers take as long as the compiler does. They look at a Debug build, and at any build that is told -p:RunAnalyzers=true;
+         a game's first build has the engine built in Release, and waits for nothing but the compiler. -->
+    <RunAnalyzers Condition="'$(RunAnalyzers)' == '' And '$(Configuration)' == 'Release'">false</RunAnalyzers>
   </PropertyGroup>
 </Project>

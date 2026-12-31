@@ -12,10 +12,15 @@
        alone, and the program does wrong: copy all of them. A plugin is compiled for itself, as the program beside it may be
        another build.
 
+       With AheadLeaves, a folder, what its projects make stays plain, as a game's own code, which changes with every save. What other
+       projects made is compiled into a folder "ahead" beside it, once for every program that says so: each game on the engine starts as
+       quickly, and only the first one that is built after a change of the engine waits for the compiler.
+
        The compiler is a package that is asked of nobody: where it is not on the computer the plain DLLs are copied. To have it,
        restore any project once with PublishReadyToRun and a RuntimeIdentifier. To leave the step out: -p:CompileAhead=false -->
   <PropertyGroup>
     <CompileAhead Condition="'$(CompileAhead)' == '' And '$(Configuration)' == 'Release'">true</CompileAhead>
+    <AheadLeaves Condition="'$(AheadLeaves)' != ''">$([MSBuild]::NormalizeDirectory('$(AheadLeaves)'))</AheadLeaves>
     <AheadRuntimeVersion>$(TargetFramework.Replace('net', ''))</AheadRuntimeVersion>
   </PropertyGroup>
 
@@ -24,32 +29,36 @@
     <ItemGroup>
       <AheadCompiler Include="$(NuGetPackageRoot)microsoft.netcore.app.crossgen2.win-x64/$(AheadRuntimeVersion).*/tools/crossgen2.exe" />
       <AheadRuntime Include="$(NetCoreTargetingPackRoot)/../shared/Microsoft.NETCore.App/$(AheadRuntimeVersion).*/System.Private.CoreLib.dll" />
+      <!-- A game that the editor builds has it in a folder of the editor's own. -->
+      <AheadBeside Include="$(IntermediateOutputPath)" />
     </ItemGroup>
     <PropertyGroup>
       <AheadCompiler>%(AheadCompiler.FullPath)</AheadCompiler>
       <AheadRuntime>%(AheadRuntime.RootDir)%(AheadRuntime.Directory)</AheadRuntime>
-      <AheadFolder>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)ahead/</AheadFolder>
-      <AheadUnfinished>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)ahead-unfinished/</AheadUnfinished>
+      <AheadFolder>@(AheadBeside->'%(FullPath)')ahead/</AheadFolder>
+      <AheadUnfinished>@(AheadBeside->'%(FullPath)')ahead-unfinished/</AheadUnfinished>
       <AheadArguments>$(AheadUnfinished)arguments.rsp</AheadArguments>
       <AheadTogetherOf>$(AheadFolder)together.txt</AheadTogetherOf>
     </PropertyGroup>
     <ItemGroup Condition="'$(AheadCompiler)' != '' And '$(AheadRuntime)' != ''">
       <!-- Translated texts and what is no .NET code are left as they are. -->
       <PlainReference Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' And '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == '' And '%(ReferenceCopyLocalPaths.AssetType)' != 'native'" />
-      <PlainOwn Include="@(IntermediateAssembly->'%(FullPath)')" />
+      <PlainOwn Include="@(IntermediateAssembly->'%(FullPath)')" Condition="'$(AheadLeaves)' == '' Or !$(MSBuildProjectFullPath.StartsWith('$(AheadLeaves)', System.StringComparison.OrdinalIgnoreCase))" />
+      <PlainReference Remove="@(PlainReference)" Condition="'$(AheadLeaves)' != '' And $([System.String]::Copy('%(PlainReference.MSBuildSourceProjectFile)').StartsWith('$(AheadLeaves)', System.StringComparison.OrdinalIgnoreCase))" />
       <!-- Those of another folder are kept apart, as another version of a package, or the engine of another folder, may be the older file. -->
       <PlainReference AheadPath="$(AheadFolder)$([MSBuild]::StableStringHash('%(RootDir)%(Directory)'))/%(Filename)%(Extension)" />
+      <PlainShared Include="@(PlainReference)" Condition="'$(AheadLeaves)' != '' And '%(PlainReference.MSBuildSourceProjectFile)' != ''" />
+      <PlainShared AheadPath="%(RootDir)%(Directory)ahead/%(Filename)%(Extension)" />
       <PlainOwn AheadPath="$(AheadFolder)%(Filename)%(Extension)" />
       <PlainTogether Include="@(PlainOwn)" Condition="'$(AheadTogether)' == 'true'" />
       <PlainTogether Include="@(PlainReference)" Condition="'$(AheadTogether)' == 'true' And '%(PlainReference.MSBuildSourceProjectFile)' != ''" />
-      <PlainAlone Include="@(PlainOwn);@(PlainReference)" Exclude="@(PlainTogether)" />
+      <PlainAlone Include="@(PlainOwn);@(PlainReference)" Exclude="@(PlainTogether);@(PlainShared)" />
     </ItemGroup>
   </Target>
 
   <!-- The arguments all of them share, one a line: a type that two references have counts from the first. -->
   <Target Name="WriteAheadArguments" DependsOnTargets="FindWhatToCompileAhead">
     <ItemGroup>
-      <AheadArgument Include="--targetos:windows;--targetarch:x64;-O;--non-local-generics-module:%2A;--opt-cross-module:%2A" />
       <AheadArgument Include="-r:&quot;$(AheadRuntime)%2A.dll&quot;" />
       <AheadArgument Include="@(PlainOwn->'-r:&quot;%(FullPath)&quot;');@(PlainReference->'-r:&quot;%(FullPath)&quot;');@(ReferencePath->'-r:&quot;%(FullPath)&quot;')" />
       <AheadTogetherArgument Include="--inputbubble;@(PlainTogether->'--inputbubbleref:&quot;%(FullPath)&quot;')" />
@@ -63,6 +72,7 @@
   <Target Name="CompileChangedAhead" DependsOnTargets="WriteAheadArguments" Inputs="@(PlainAlone)" Outputs="@(PlainAlone->'%(AheadPath)')">
     <Delete Files="@(PlainAlone->'%(AheadPath)')" />
     <Message Importance="high" Text="$(MSBuildProjectName): compiling ahead @(PlainAlone->'%(Filename)', ', ')" />
+    <Message Condition="'$(FluxionTellsProgress)' == 'true'" Importance="high" Text="@fluxion|ahead||@(PlainAlone->Count())" />
     <ItemGroup>
       <AheadJob Include="$(MSBuildThisFileDirectory)CompileOneAhead.proj" AdditionalProperties="Compiler=$(AheadCompiler);Plain=%(PlainAlone.FullPath);Compiled=$(AheadUnfinished)%(PlainAlone.Filename)%(PlainAlone.Extension);Arguments=$(AheadArguments)" />
     </ItemGroup>
@@ -72,6 +82,17 @@
       <DoneAlone Include="@(PlainAlone)" Condition="Exists('$(AheadUnfinished)%(Filename)%(Extension)')" />
     </ItemGroup>
     <Move SourceFiles="@(DoneAlone->'$(AheadUnfinished)%(Filename)%(Extension)')" DestinationFiles="@(DoneAlone->'%(AheadPath)')" />
+  </Target>
+
+  <!-- MSBuild does the same work with the same properties once in a build, so that games built at the same time share it, and one waits for
+       the other. What a project made has all that it refers to beside it. -->
+  <Target Name="CompileSharedAhead" DependsOnTargets="FindWhatToCompileAhead" Inputs="@(PlainShared)" Outputs="@(PlainShared->'%(AheadPath)')">
+    <Message Importance="high" Text="$(MSBuildProjectName): compiling ahead @(PlainShared->'%(Filename)', ', ')" />
+    <Message Condition="'$(FluxionTellsProgress)' == 'true'" Importance="high" Text="@fluxion|ahead||@(PlainShared->Count())" />
+    <ItemGroup>
+      <SharedJob Include="$(MSBuildThisFileDirectory)CompileOneAhead.proj" AdditionalProperties="Compiler=$(AheadCompiler);Runtime=$(AheadRuntime);Plain=%(PlainShared.FullPath);Shared=%(PlainShared.AheadPath)" />
+    </ItemGroup>
+    <MSBuild Projects="@(SharedJob)" Targets="CompileShared" BuildInParallel="true" />
   </Target>
 
   <!-- What is in each of them, and not when it was written: those of an engine in another folder may be the older files. -->
@@ -86,6 +107,7 @@
   <Target Name="CompileTogetherAhead" DependsOnTargets="NoteWhatIsTogether;WriteAheadArguments" Condition="'$(AheadTogether)' == 'true'" Inputs="$(AheadTogetherOf);$(MSBuildThisFileFullPath)" Outputs="@(PlainTogether->'%(AheadPath)')">
     <Delete Files="@(PlainTogether->'%(AheadPath)')" />
     <Message Importance="high" Text="$(MSBuildProjectName): compiling ahead @(PlainTogether->Count()) DLLs together" />
+    <Message Condition="'$(FluxionTellsProgress)' == 'true'" Importance="high" Text="@fluxion|ahead||@(PlainTogether->Count())" />
     <ItemGroup>
       <TogetherJob Include="$(MSBuildThisFileDirectory)CompileOneAhead.proj" AdditionalProperties="Compiler=$(AheadCompiler);Plain=%(PlainTogether.FullPath);Compiled=$(AheadUnfinished)%(PlainTogether.Filename)%(PlainTogether.Extension);Arguments=$(AheadArguments).together" />
     </ItemGroup>
@@ -100,13 +122,14 @@
   </Target>
 
   <!-- What the build copies beside the program is now what was compiled, wherever there is such a file. -->
-  <Target Name="UseCompiledAhead" Condition="'$(CompileAhead)' == 'true'" DependsOnTargets="CompileChangedAhead;CompileTogetherAhead" BeforeTargets="_CopyFilesMarkedCopyLocal;CopyFilesToOutputDirectory">
+  <Target Name="UseCompiledAhead" Condition="'$(CompileAhead)' == 'true'" DependsOnTargets="CompileChangedAhead;CompileSharedAhead;CompileTogetherAhead" BeforeTargets="_CopyFilesMarkedCopyLocal;CopyFilesToOutputDirectory">
     <RemoveDir Directories="$(AheadUnfinished)" />
     <ItemGroup>
-      <CompiledReference Include="@(PlainReference)" Condition="Exists('%(AheadPath)')" />
+      <CompiledReference Include="@(PlainReference)" Exclude="@(PlainShared)" Condition="Exists('%(AheadPath)')" />
+      <CompiledShared Include="@(PlainShared)" Condition="Exists('%(AheadPath)')" />
       <CompiledOwn Include="@(PlainOwn)" Condition="Exists('%(AheadPath)')" />
-      <ReferenceCopyLocalPaths Remove="@(CompiledReference)" />
-      <ReferenceCopyLocalPaths Include="@(CompiledReference->'%(AheadPath)')" />
+      <ReferenceCopyLocalPaths Remove="@(CompiledReference);@(CompiledShared)" />
+      <ReferenceCopyLocalPaths Include="@(CompiledReference->'%(AheadPath)');@(CompiledShared->'%(AheadPath)')" />
       <IntermediateAssembly Remove="@(IntermediateAssembly)" Condition="'@(CompiledOwn)' != ''" />
       <IntermediateAssembly Include="@(CompiledOwn->'%(AheadPath)')" />
       <FileWrites Include="@(CompiledReference->'%(AheadPath)');@(CompiledOwn->'%(AheadPath)')" />

@@ -88,6 +88,15 @@
     <_FluxionEngineFolder>$([MSBuild]::NormalizeDirectory('$(FluxionEngine)'))</_FluxionEngineFolder>
     <_FluxionLibraries>$([MSBuild]::NormalizeDirectory('$(FluxionDeps)'))</_FluxionLibraries>
   </PropertyGroup>
+  <!-- The engine's DLLs are taken compiled ahead, so that every game starts without its processor's code being made first: once for
+       all of them, in the engine's own folders. A copy to be given away is compiled as a whole by its export. -->
+  <PropertyGroup>
+    <CompileAhead Condition="'$(CompileAhead)' == '' and '$(FluxionEngineConfiguration)' == 'Release' and '$(FluxionGivenAway)' != 'true'">true</CompileAhead>
+    <CompileAhead Condition="'$(CompileAhead)' == ''">false</CompileAhead>
+    <AheadLeaves>$(FluxionProjectRoot)</AheadLeaves>
+  </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)Code/Tools/CompileAhead/CompileAhead.targets" />
+
   <!-- After the references of the references were added. -->
   <Target Name="FluxionTakeEngine" BeforeTargets="AssignProjectConfiguration" DependsOnTargets="ResolvePackageDependenciesForBuild">
     <ItemGroup>
