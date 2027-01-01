@@ -49,6 +49,7 @@ public sealed class MadeInCodeLoader<T> : ResourceLoader<T, T> where T : class
 public sealed class AnimationResources : GameService
 {
     private readonly GameApplication _application;
+    private readonly AnimatorLive _live;
     private readonly AnimationSettings _settings;
     private readonly AnimationLibraryLoader _libraries = new();
 
@@ -56,6 +57,7 @@ public sealed class AnimationResources : GameService
     {
         _application = application;
         _settings = settings;
+        _live = new AnimatorLive(application);
         application.Resources.AddLoader(_libraries);
         application.Resources.AddKind<AnimationLibrary>(AnimationFile.Extension);
         application.Resources.AddLoader(new SkeletonLoader());
@@ -63,6 +65,12 @@ public sealed class AnimationResources : GameService
         application.Resources.AddLoader(new MadeInCodeLoader<MorphSet>());
         application.Resources.AddLoader(new MadeInCodeLoader<HumanoidRig>());
         application.Resources.AddLoader(new MadeInCodeLoader<ExpressionSet>());
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _live.Close();
+        base.Dispose(disposing);
     }
 
     protected override void WorldMade(GameWorld world)
@@ -73,7 +81,7 @@ public sealed class AnimationResources : GameService
         var avatars = world.ModuleOrAdd<AvatarWorld>();
         (avatars.Resources, avatars.SpringStepsPerSecond) = (_application.Resources, _settings.SpringStepsPerSecond);
         var animators = world.ModuleOrAdd<AnimatorWorld>();
-        animators.Resources = _application.Resources;
+        (animators.Resources, animators.Live) = (_application.Resources, _live);
         (animators.FullRateDistance, animators.HalfRateDistance) = (_settings.FullRateDistance, _settings.HalfRateDistance);
     }
 }

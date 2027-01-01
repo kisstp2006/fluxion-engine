@@ -49,9 +49,10 @@ public readonly record struct StateDefinition(string Name, string Path, int Hash
                                               IndexRange Transitions, string[] Behaviours);
 
 /// <summary>A transition: where it goes, what must hold, when and how long it blends.</summary>
+/// <param name="Place">Its place in the list that the file has it in, those counted too that are never taken.</param>
 public readonly record struct TransitionDefinition(NodeRef To, IndexRange Conditions, bool HasExitTime, float ExitTime, float Duration, bool FixedDuration,
                                                    float Offset, InterruptionSource Interruption, bool OrderedInterruption, bool CanTransitionToSelf,
-                                                   TransitionBlend Blend);
+                                                   TransitionBlend Blend, int Place = -1);
 
 public readonly record struct ConditionDefinition(int Parameter, ConditionMode Mode, float Threshold);
 

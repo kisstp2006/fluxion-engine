@@ -43,12 +43,6 @@ public static class AnimatorFile
     /// <summary>How deep machines and trees nest, at most.</summary>
     internal const int DeepestTree = 32;
 
-    private static readonly string[] KindNames = ["float", "int", "bool", "trigger"];
-    private static readonly string[] ModeNames = ["if", "if_not", "greater", "less", "equals", "not_equal"];
-    private static readonly string[] InterruptionNames = ["none", "current", "next", "current_then_next", "next_then_current"];
-    private static readonly string[] BlendNames = ["crossfade", "inertialize"];
-    private static readonly string[] TreeNames = ["", "", "1d", "simple_directional", "freeform_directional", "freeform_cartesian", "direct"];
-    private static readonly string[] LayerModeNames = ["override", "additive"];
 
     /// <summary>The controller <paramref name="bytes"/> say; throws <see cref="InvalidDataException"/> for what is no
     /// controller, or one of a newer version.</summary>
@@ -77,14 +71,6 @@ public static class AnimatorFile
     private static bool Flag(JsonElement owner, string key, bool otherwise) =>
         owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty(key, out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? flag.ValueKind == JsonValueKind.True : otherwise;
-
-    /// <summary>The place of <paramref name="text"/> among <paramref name="names"/>, or <paramref name="otherwise"/>.</summary>
-    private static int Choice(string? text, string[] names, int otherwise)
-    {
-        if (text == null) return otherwise;
-        var found = Array.IndexOf(names, text);
-        return found < 0 ? otherwise : found;
-    }
 
     /// <summary>A machine as it is read, before its transitions are: its place, where it is, and what is in it.</summary>
     private sealed class MachineNode(string name, string path, int index, MachineNode? parent, int layer, JsonElement json)
@@ -148,7 +134,7 @@ public static class AnimatorFile
         private void ReadParameter(JsonElement given)
         {
             if (Text(given, "name") is not { } name) return;
-            var kind = (AnimatorParameterKind)Choice(Text(given, "type"), KindNames, 0);
+            var kind = (AnimatorParameterKind)AnimatorNames.Find(AnimatorNames.Parameters, Text(given, "type"), 0);
             var value = 0f;
             if (given.TryGetProperty("default", out var held))
                 value = held.ValueKind switch { JsonValueKind.True => 1, JsonValueKind.Number => held.GetSingle(), _ => 0 };
@@ -190,7 +176,7 @@ public static class AnimatorFile
                 _layerRoots.Add(node);
             }
             _layers.Add(new LayerDefinition(name, index == 0 ? 1 : Math.Clamp(Number(given, "weight") ?? 1, 0, 1), Text(given, "mask") ?? "",
-                (LayerMode)Choice(Text(given, "blending"), LayerModeNames, 0), Flag(given, "ik", false), syncedTo, machine, null));
+                (LayerMode)AnimatorNames.Find(AnimatorNames.Layers, Text(given, "blending"), 0), Flag(given, "ik", false), syncedTo, machine, null));
         }
 
         private MachineNode PlaceMachine(string name, string path, JsonElement given, MachineNode? parent, int layer, int depth)
@@ -329,8 +315,9 @@ public static class AnimatorFile
         private IndexRange Transitions(JsonElement.ArrayEnumerator items, MachineNode context, bool alwaysAllowed)
         {
             var read = new List<ReadTransition>();
+            var place = 0;
             foreach (var given in items)
-                if (Transition(given, context, alwaysAllowed) is { } transition) read.Add(transition);
+                if (Transition(given, context, alwaysAllowed, place++) is { } transition) read.Add(transition);
             var solo = read.Exists(transition => transition.Solo);
             var first = _transitions.Count;
             foreach (var transition in read)
@@ -338,7 +325,7 @@ public static class AnimatorFile
             return new IndexRange(first, _transitions.Count - first);
         }
 
-        private ReadTransition? Transition(JsonElement given, MachineNode context, bool alwaysAllowed)
+        private ReadTransition? Transition(JsonElement given, MachineNode context, bool alwaysAllowed, int place)
         {
             var where = $"{LayerNameOf(context.Layer)}/{context.Path}";
             NodeRef to;
@@ -356,10 +343,10 @@ public static class AnimatorFile
                 if (parameter < 0) continue;
                 var kind = _parameters[parameter].Kind;
                 var flagLike = kind is AnimatorParameterKind.Bool or AnimatorParameterKind.Trigger;
-                var mode = (ConditionMode)Choice(Text(condition, "mode"), ModeNames, flagLike ? (int)ConditionMode.If : (int)ConditionMode.Greater);
-                if (flagLike != mode is ConditionMode.If or ConditionMode.IfNot || (kind == AnimatorParameterKind.Float && mode is ConditionMode.Equals or ConditionMode.NotEqual))
+                var mode = (ConditionMode)AnimatorNames.Find(AnimatorNames.Conditions, Text(condition, "mode"), flagLike ? (int)ConditionMode.If : (int)ConditionMode.Greater);
+                if (!AnimatorNames.Fits(mode, kind))
                 {
-                    Log.Warning($"{source}: Condition '{ModeNames[(int)mode]}' in '{where}' cannot be used with the {KindNames[(int)kind]} parameter '{_parameters[parameter].Name}'. The condition is ignored.");
+                    Log.Warning($"{source}: Condition '{AnimatorNames.Conditions[(int)mode]}' in '{where}' cannot be used with the {AnimatorNames.Parameters[(int)kind]} parameter '{_parameters[parameter].Name}'. The condition is ignored.");
                     continue;
                 }
                 _conditions.Add(new ConditionDefinition(parameter, mode, Number(condition, "value") ?? 0));
@@ -373,9 +360,9 @@ public static class AnimatorFile
             }
             var definition = new TransitionDefinition(to, conditions, exitTime != null, exitTime ?? 0,
                 MathF.Max(Number(given, "duration") ?? (alwaysAllowed ? 0 : DefaultDuration), 0), Flag(given, "fixed_duration", true),
-                Number(given, "offset") ?? 0, (InterruptionSource)Choice(Text(given, "interruption"), InterruptionNames, 0),
+                Number(given, "offset") ?? 0, (InterruptionSource)AnimatorNames.Find(AnimatorNames.Interruptions, Text(given, "interruption"), 0),
                 Flag(given, "ordered_interruption", true), Flag(given, "can_transition_to_self", true),
-                (TransitionBlend)Choice(Text(given, "blend"), BlendNames, 0));
+                (TransitionBlend)AnimatorNames.Find(AnimatorNames.Blends, Text(given, "blend"), 0), place);
             return new ReadTransition(definition, Flag(given, "solo", false), Flag(given, "mute", false));
         }
 
@@ -387,7 +374,7 @@ public static class AnimatorFile
             if (given.ValueKind != JsonValueKind.Object) return -1;
             if (Text(given, "clip") is { } clip) return ClipMotion(new ClipReference((int)(Number(given, "library") ?? -1), clip));
             if (given.TryGetProperty("motion", out var inner)) return Motion(inner, what, depth);
-            var kind = (MotionKind)Choice(Text(given, "tree"), TreeNames, 0);
+            var kind = (MotionKind)AnimatorNames.Find(AnimatorNames.Trees, Text(given, "tree"), 0);
             if (kind is MotionKind.None or MotionKind.Clip)
             {
                 Log.Warning($"{source}: The motion of {what} is neither a clip nor a known blend tree. The motion is ignored.");

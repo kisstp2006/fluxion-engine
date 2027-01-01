@@ -22,6 +22,16 @@ public readonly record struct AnimatorStateInfo(int Index, int Hash, string Name
     public bool IsTag(string tag) => Tag != 0 && Tag == AnimatorHash.Of(tag);
 }
 
+/// <summary>Which transition a layer of an animator is in, as its controller's file lists it.</summary>
+/// <param name="From">The path of the state whose transition it is, or of the machine where it goes from any state.</param>
+/// <param name="Place">Its place in that list, from nought.</param>
+public readonly record struct AnimatorTransitionInfo(string From, bool IsFromAny, int Place)
+{
+    public static AnimatorTransitionInfo None => new("", false, -1);
+
+    public bool IsNone => Place < 0;
+}
+
 /// <summary>What a step of an animator did that is told on the game's thread once the pass is done.</summary>
 internal enum HappeningKind : byte { Entered, Exited, TransitionStarted, ClipEvent }
 
@@ -217,6 +227,18 @@ public sealed partial class AnimatorInstance
 
     /// <summary>How far the layer's transition has gone, from nought to one; nought while it is in none.</summary>
     public float TransitionProgress(AnimatorLayer layer = default) => (uint)layer.Index < (uint)_layers.Length ? _layers[layer.Index].Progress : 0;
+
+    /// <summary>The transition the layer is in, as its file lists it; none while it is in none, or in one a script asked for.</summary>
+    public AnimatorTransitionInfo CurrentTransition(AnimatorLayer layer = default)
+    {
+        if (!IsInTransition(layer) || _layers[layer.Index].Transition is not (>= 0 and var taken)) return AnimatorTransitionInfo.None;
+        bool Has(IndexRange listed) => taken >= listed.First && taken < listed.End;
+        foreach (ref readonly var state in Graph.States.AsSpan())
+            if (Has(state.Transitions)) return new AnimatorTransitionInfo(state.Path, false, Graph.Transitions[taken].Place);
+        foreach (ref readonly var machine in Graph.Machines.AsSpan())
+            if (Has(machine.Any)) return new AnimatorTransitionInfo(machine.Path.TrimEnd('/'), true, Graph.Transitions[taken].Place);
+        return AnimatorTransitionInfo.None;
+    }
 
     /// <summary>Whether the layer is in the state: as its current state, not one a transition goes to.</summary>
     public bool IsInState(AnimatorState state, AnimatorLayer layer = default)

@@ -20,6 +20,7 @@ PauseTests.Run();
 ReadAgainTests.Run();
 ReductionTests.Run();
 AnimatorTests.Run();
+AnimatorLiveTests.Run();
 AnimatorPersonTests.Run();
 AnimatorCharacterTests.Run();
 ModelTests.Run();

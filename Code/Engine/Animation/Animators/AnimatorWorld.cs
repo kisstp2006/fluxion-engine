@@ -49,6 +49,9 @@ public sealed class AnimatorWorld : WorldModule
     /// as the world is made.</summary>
     public ResourceManager? Resources { get; set; }
 
+    /// <summary>Who tells an editor how they are, if any does.</summary>
+    internal AnimatorLive? Live { get; set; }
+
     /// <summary>Where the game is seen from, for animators that are not always animated: within
     /// <see cref="FullRateDistance"/> every frame, within <see cref="HalfRateDistance"/> every second, farther every
     /// fourth. None updates every one every frame.</summary>
@@ -121,6 +124,16 @@ public sealed class AnimatorWorld : WorldModule
         _poses.Jobs.Run(_work, _due.Count, AnimatorsAtOnce);
         foreach (var instance in _due) Deliver(instance);
         Sweep();
+        Live?.Tell(this);
+    }
+
+    /// <summary>Adds the entities that play the controller of a file, or an override of it, in the order of their places.</summary>
+    internal void FindWhoPlay(string path, List<EntityId> into)
+    {
+        foreach (var instance in _instances)
+            if (instance != null && (PathOf(instance.Controller.Source) == path || PathOf(instance.Graph.Source) == path)) into.Add(instance.Entity);
+
+        string PathOf(string source) => ResourcesNow?.Files.Assets.PathOf(source) ?? source;
     }
 
     /// <summary>Whether an animator is stepped and posed this frame, stepped only, owes the time for a later frame,

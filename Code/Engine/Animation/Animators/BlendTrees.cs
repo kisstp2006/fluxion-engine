@@ -15,10 +15,10 @@ internal struct Leaf
 }
 
 /// <summary>How far each child of a blend tree is played for where its parameters are.</summary>
-internal static class BlendTrees
+public static class BlendTrees
 {
     /// <summary>Weights below this are not played.</summary>
-    public const float LeastWeight = 1e-4f;
+    internal const float LeastWeight = 1e-4f;
     /// <summary>The most children a tree weighs: those after are passed over.</summary>
     public const int MostChildren = 64;
     /// <summary>A place nearer the middle than this is at it.</summary>
@@ -28,7 +28,7 @@ internal static class BlendTrees
 
     /// <summary>The clips <paramref name="motion"/> plays and how much of each, into <paramref name="leaves"/>; its
     /// trees weighed by the parameters' values.</summary>
-    public static void Collect(AnimatorController controller, int motion, float weight, float timeScale, float cycleOffset, bool mirror,
+    internal static void Collect(AnimatorController controller, int motion, float weight, float timeScale, float cycleOffset, bool mirror,
                                ReadOnlySpan<float> values, Span<Leaf> leaves, ref int count, int depth = 0)
     {
         if ((uint)motion >= (uint)controller.Motions.Length || !(weight > LeastWeight) || depth > AnimatorFile.DeepestTree) return;
@@ -44,23 +44,13 @@ internal static class BlendTrees
         Span<float> weights = stackalloc float[children.Length];
         var x = held.ParameterX >= 0 ? values[held.ParameterX] : 0;
         var y = held.ParameterY >= 0 ? values[held.ParameterY] : 0;
-        switch (held.Kind)
+        if (held.Kind == MotionKind.Direct)
+            for (var at = 0; at < children.Length; at++) weights[at] = children[at].DirectParameter >= 0 ? MathF.Max(values[children[at].DirectParameter], 0) : 0;
+        else
         {
-            case MotionKind.Blend1D:
-                Weights1D(children, x, weights);
-                break;
-            case MotionKind.Direct:
-                for (var at = 0; at < children.Length; at++)
-                    weights[at] = children[at].DirectParameter >= 0 ? MathF.Max(values[children[at].DirectParameter], 0) : 0;
-                break;
-            default:
-                Span<Vector2> points = stackalloc Vector2[children.Length];
-                for (var at = 0; at < children.Length; at++) points[at] = children[at].Position;
-                var place = new Vector2(x, y);
-                if (held.Kind == MotionKind.SimpleDirectional2D) SimpleDirectional(points, place, weights);
-                else if (held.Kind == MotionKind.FreeformDirectional2D) FreeformDirectional(points, place, weights);
-                else BlendSpace.BandWeights(points, place, weights);
-                break;
+            Span<Vector2> points = stackalloc Vector2[children.Length];
+            for (var at = 0; at < children.Length; at++) points[at] = held.Kind == MotionKind.Blend1D ? new(children[at].Threshold, 0) : children[at].Position;
+            Weigh(held.Kind, points, new(x, y), weights);
         }
         for (var at = 0; at < children.Length; at++)
         {
@@ -70,21 +60,36 @@ internal static class BlendTrees
         }
     }
 
+    /// <summary>How much of each child of a tree is played where its parameters are at a place: what a page that shows the tree draws too.</summary>
+    /// <param name="points">Where the children are. Along one parameter that is their X, and they are in its order.</param>
+    /// <param name="weights">One for each of them, and one together. Left as it is for a tree whose children each have a parameter of their own.</param>
+    public static void Weigh(MotionKind kind, ReadOnlySpan<Vector2> points, Vector2 at, Span<float> weights)
+    {
+        if (points.Length == 0) return;
+        switch (kind)
+        {
+            case MotionKind.Blend1D: AlongOne(points, at.X, weights); break;
+            case MotionKind.SimpleDirectional2D: SimpleDirectional(points, at, weights); break;
+            case MotionKind.FreeformDirectional2D: FreeformDirectional(points, at, weights); break;
+            case MotionKind.FreeformCartesian2D: BlendSpace.BandWeights(points, at, weights); break;
+        }
+    }
+
     /// <summary>Between the two children nearest along the parameter, in the order of their thresholds; past either
     /// end, the end one all the way.</summary>
-    public static void Weights1D(ReadOnlySpan<ChildDefinition> children, float at, Span<float> weights)
+    private static void AlongOne(ReadOnlySpan<Vector2> points, float at, Span<float> weights)
     {
         weights.Clear();
-        if (at <= children[0].Threshold)
+        if (at <= points[0].X)
         {
             weights[0] = 1;
             return;
         }
-        for (var above = 1; above < children.Length; above++)
+        for (var above = 1; above < points.Length; above++)
         {
-            var high = children[above].Threshold;
+            var high = points[above].X;
             if (at > high) continue;
-            var low = children[above - 1].Threshold;
+            var low = points[above - 1].X;
             var amount = high > low ? (at - low) / (high - low) : 1;
             weights[above - 1] = 1 - amount;
             weights[above] = amount;
