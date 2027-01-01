@@ -63,10 +63,14 @@ public static class FrameParts
     /// <summary>What each part took since the last time. The caller empties it.</summary>
     internal static Dictionary<string, Took> OfFrame => Taken;
 
-    /// <summary>What each pass took on the graphics card each time it was there: in the mean, as often more as less, and at most. Where other programs use
-    /// the card too, the middle tells more than the mean.</summary>
-    internal static IEnumerable<(string Pass, double Mean, double Middle, double Most)> OfCard => CardTaken.Select(static kept =>
-        (kept.Key, kept.Value.Average(), kept.Value.Order().ElementAt(kept.Value.Count / 2), kept.Value.Max()));
+    /// <summary>What each pass took on the graphics card each time it was there: in the mean, in its quickest tenth, as often more as less, and at most. Where
+    /// other programs use the card too, the middle tells more than the mean, and the quickest tenth what it takes by itself.</summary>
+    internal static IEnumerable<(string Pass, double Mean, double Quick, double Middle, double Most)> OfCard => CardTaken.Select(static kept =>
+    {
+        const int Tenth = 10;
+        double[] ordered = [.. kept.Value.Order()];
+        return (kept.Key, ordered.Average(), ordered[ordered.Length / Tenth], ordered[ordered.Length / 2], ordered[^1]);
+    });
 
     public readonly ref struct Part
     {

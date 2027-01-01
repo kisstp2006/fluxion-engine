@@ -261,7 +261,7 @@ internal static partial class Program
                   && root.GetProperty("parts_busy_ms").EnumerateObject().Any() && root.GetProperty("slowest").GetArrayLength() == 3
                   && root.GetProperty("allocated_bytes").GetProperty("max").GetDouble() >= 0 && root.GetProperty("collections").GetInt32() >= 0,
                   "a report of what each frame cost, every frame of a run too short to leave a warm-up out");
-            Check(root.GetProperty("parts_ms").TryGetProperty("files read", out var reading) && reading.GetDouble() >= 0 && root.GetProperty("card_ms").ValueKind == System.Text.Json.JsonValueKind.Object
+            Check(root.GetProperty("parts_ms").TryGetProperty("files read", out var reading) && reading.GetDouble() >= 0 && root.GetProperty("card_ms").ValueKind == System.Text.Json.JsonValueKind.Object && root.TryGetProperty("card_p10_ms", out _)
                   && root.GetProperty("slowest")[0].GetProperty("parts_ms").EnumerateObject().Any(), "and of what its parts took, in all frames and in each of the slowest");
         }
         Check(Fluxion.Core.Graphics.GraphicsDevice.VerticalSync.Value == false, "this run's frames do not wait for the screen");

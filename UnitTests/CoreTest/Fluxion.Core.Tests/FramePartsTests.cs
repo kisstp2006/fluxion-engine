@@ -46,7 +46,7 @@ internal static partial class Program
                   $"what is named after its kind and the one that has it is counted without garbage, which the report would take for the game's: {made} bytes");
             FrameParts.AddCard("shade", 2);
             FrameParts.AddCard("shade", 6);
-            Check(FrameParts.OfCard.SequenceEqual([("shade", 4.0, 6.0, 6.0)]), "a pass on the card has its mean, its middle and its most");
+            Check(FrameParts.OfCard.SequenceEqual([("shade", 4.0, 2.0, 6.0, 6.0)]), "a pass on the card has its mean, its quickest tenth, its middle and its most");
         }
         finally
         {

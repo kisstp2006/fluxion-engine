@@ -150,6 +150,7 @@ public sealed class FrameStats(string path, int expectedFrames)
             WriteParts(writer, "parts_ms", _parts.Select(part => (part.Key, Milliseconds(part.Value.Ticks) / counted)));
             WriteParts(writer, "parts_busy_ms", _parts.Select(part => (part.Key, Milliseconds(part.Value.Worked) / counted)));
             WriteParts(writer, "card_ms", FrameParts.OfCard.Select(pass => (pass.Pass, pass.Mean * _parts.GetValueOrDefault(pass.Pass).Times / counted)));
+            WriteParts(writer, "card_p10_ms", FrameParts.OfCard.Select(static pass => (pass.Pass, pass.Quick)));
             WriteParts(writer, "card_p50_ms", FrameParts.OfCard.Select(static pass => (pass.Pass, pass.Middle)));
             WriteParts(writer, "card_most_ms", FrameParts.OfCard.Select(static pass => (pass.Pass, pass.Most)));
             memory?.Write(writer);
