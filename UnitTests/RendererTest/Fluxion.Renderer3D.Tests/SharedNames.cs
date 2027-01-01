@@ -25,6 +25,7 @@ static partial class SharedNames
         foreach (var (name, number) in ShaderNumbers("look.fxs", "frame_").Where(static named => named.Key != "extra"))
             check(flags.TryGetValue("frame" + name, out var flag) && flag == number, $"look.fxs's flag of a frame with {name} is {number}, the renderer's {flag}");
         check(ShaderNumbers("look.fxs", "materials_per_")["row"] == MaterialTable.MaterialsPerRow, "the shaders find a material's row as the renderer writes it");
+        check(ShaderNumbers("look.fxs", "soft_")["cutoff"] == (uint)MaterialTable.SoftCutoff, "the shaders tell a soft edge by its cutoff as the renderer writes it");
         check(ShaderNumbers("picture-code.fxs", "samplers_per_")["picture"] == MaterialTable.SamplerKinds, "the shaders read a picture's sampler as the renderer writes it");
         // The most of what a loop goes through: a shader with fewer would leave out the rest.
         Most("numbers.fxs", "steps", QualityPreset3D.MostSteps);

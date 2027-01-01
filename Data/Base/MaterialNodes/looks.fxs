@@ -148,9 +148,9 @@ void material_itself(
     [[input("surfaceshader"), type("surfaceshader"), name("Surface")]] float surface,
     // The displacement of the vertices.
     [[input("displacementshader"), type("displacementshader"), name("Displacement")]] float moved,
-    // The transparency mode: none, alpha, alpha cutout or order-independent weighted blending.
-    [[name("Transparency"), choice("disabled", "alpha", "scissor", "weighted"), key("transparency"), attribute]] int transparency,
-    // With alpha cutout, pixels below this opacity are discarded.
+    // The transparency mode: none, alpha, alpha cutout, alpha cutout with soft edges or order-independent weighted blending.
+    [[name("Transparency"), choice("disabled", "alpha", "scissor", "soft_scissor", "weighted"), key("transparency"), attribute]] int transparency,
+    // With alpha cutout, pixels below this opacity are discarded; with soft edges, half of them are at this opacity.
     [[name("Alpha cutoff"), value(0.5), range(0, 1), key("alpha_scissor_threshold"), attribute]] float cutoff,
     // The side that is not drawn.
     [[name("Culling"), choice("back", "front", "disabled"), key("cull"), attribute]] int cull) {

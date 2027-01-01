@@ -54,6 +54,7 @@ internal static class MaterialTexel
         OpenMaps = 30,
         Reach = 37,
         Relief = 38,
+        Cut = 39,
         Surface = 47,
         SurfaceValues = 48,
         ToonShade = 20,

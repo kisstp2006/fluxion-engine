@@ -81,6 +81,8 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The place of the white picture, which stands for one that is not there or has no room.</summary>
     private const int WhitePlace = 0;
     private const float NoPicture = -1;
+    /// <summary>What is added to the cutoff of a material whose edges are soft, as look.fxs reads it.</summary>
+    internal const float SoftCutoff = 2;
 
     private readonly Device _device;
     private readonly ResourceManager _resources;
@@ -1107,8 +1109,9 @@ internal sealed class MaterialTable : IDisposable
         Features |= features & ~MaterialFeatures.Custom | (_after[index] && _asked[index] is { SaysSurface: true } ? MaterialFeatures.Custom : 0);
         NoteAfterKind(index, features);
         var texels = TexelsOf(index);
-        // Below nought, it is for the shader's own ALPHA (cut-out.fxs).
-        var cutoff = material.AlphaMode != AlphaMode3D.Mask ? 0 : _cutByShader[index] ? -material.AlphaCutoff : material.AlphaCutoff;
+        // Below nought, it is for the shader's own ALPHA, and past one for a soft edge (cut-out.fxs).
+        var cutoff = material.AlphaMode != AlphaMode3D.Mask ? 0 : (material.SoftEdges ? SoftCutoff : 0) + material.AlphaCutoff;
+        if (_cutByShader[index]) cutoff = -cutoff;
         texels.Put(MaterialTexel.Color, material.Color.X, material.Color.Y, material.Color.Z, material.Color.W);
         texels.Put(MaterialTexel.Details, PictureOf(material.Picture) * SamplerKinds + sampling, rough, cutoff, (float)features);
         texels.Put(MaterialTexel.Metal, material.Metallic, material.Roughness, metal, PictureCode(material.NormalPicture));
@@ -1130,6 +1133,8 @@ internal sealed class MaterialTable : IDisposable
         texels.Put(MaterialTexel.Turn, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), Moves(material) ? 1 : 0);
         var (acrossHeights, downHeights) = SizeOf(material.HeightPicture);
         texels.Put(MaterialTexel.Relief, NumberCode(material.HeightPicture, material.HeightChannel), material.ReliefDepth, acrossHeights, downHeights);
+        var (acrossHoles, downHoles) = SizeOf(material.Picture);
+        texels.Put(MaterialTexel.Cut, acrossHoles, downHoles, 0, 0);
         SetMoving(index, material);
         WriteScattering(texels, index, material, (features & MaterialFeatures.Subsurface) != 0);
         if (material.Toon is { } toon) WriteToon(texels, toon);

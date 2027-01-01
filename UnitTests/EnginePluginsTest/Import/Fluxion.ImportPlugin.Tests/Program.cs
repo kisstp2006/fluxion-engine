@@ -168,7 +168,8 @@ AssetId animationsId;
     var paint = assets.EnsureId("res://models/paint.png");
     File.WriteAllText(Path.Combine(folder, "models", "shared.mat3d"), $$"""
         { "shading": "openpbr", "albedo_color": [0.5, 0.25, 0.125, 1], "albedo_texture": "{{paint}}", "normal_texture": "{{paint}}", "metallic": 1,
-          "emission": { "r": 1, "g": 0.5, "b": 0 }, "emission_luminance": 300, "transparency": "scissor", "cull": "disabled", "uv_scale": [2, 3],
+          "emission": { "r": 1, "g": 0.5, "b": 0 }, "emission_luminance": 300, "transparency": "soft_scissor", "cull": "disabled", "uv_scale": [2, 3],
+          "height_texture": { "picture": "{{paint}}", "channel": "green" }, "relief_depth": 0.05,
           "openpbr": { "coat_weight": 0.5, "coat_roughness_texture": "{{paint}}" }, "shader_values": { "glow": 4 } }
         """);
     var shared = assets.EnsureId("res://models/shared.mat3d");
@@ -197,8 +198,9 @@ AssetId animationsId;
     var mesh = application.Resources.Get(drawn[0].Get<MeshInstance3D>().Value.Mesh)!;
     Check(mesh.DistanceFieldDetail == 2, "its distance field is as fine as its import says");
     var material = application.Resources.Get(mesh.Surfaces[0].Material)!;
-    Check(application.Resources.IdOf(mesh.Surfaces[0].Material) == shared && material is { Metallic: 1, DoubleSided: true, AlphaMode: AlphaMode3D.Mask },
+    Check(application.Resources.IdOf(mesh.Surfaces[0].Material) == shared && material is { Metallic: 1, DoubleSided: true, AlphaMode: AlphaMode3D.Mask, SoftEdges: true },
           "its material is the file its import gives");
+    Check(!material.HeightPicture.IsNone && material is { HeightChannel: PictureChannel.Green, ReliefDepth: 0.05f }, "with the relief its height picture gives it");
     Check(material.Emission == new Vector3(300, 150, 0) && material.PictureScale == new Vector2(2, 3) && material.OpenPbr!.CoatWeight == 0.5f
           && !material.OpenPbr[OpenPbrInput.CoatRoughness].IsNone && material.SurfaceValues["glow"].X == 4, "with its emission in nits, its layers and its shader's numbers");
     var (colour, normal) = (application.Resources.Get(material.Picture)!, application.Resources.Get(material.NormalPicture)!);

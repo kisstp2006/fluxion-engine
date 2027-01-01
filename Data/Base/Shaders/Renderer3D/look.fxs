@@ -75,6 +75,8 @@ const uint material_texel_open_maps = 30u;
 const uint material_texel_reach = 37u;
 // Height picture, how deep its relief is (metres), and how many texels the picture is across and down (relief.fxs).
 const uint material_texel_relief = 38u;
+// How many texels the picture is across and down that a soft edge is cut out by (cut-out.fxs).
+const uint material_texel_cut = 39u;
 // The number of the custom surface shader the material runs (nought: none), whether it writes the normal map's texel, and where
 // the shader's own numbers are: the material whose texels have them, and the first of those.
 const uint material_texel_surface = 47u;
@@ -192,6 +194,9 @@ vec2 material_uv(uint material, vec2 picture_place) {
 vec4 material_colour(uint material) {
     return texel_fetch(materials, material_texel(material, material_texel_colour), 0);
 }
+
+// What is added to the cutoff of a material whose edges are soft.
+const float soft_cutoff = 2.0;
 
 // Its picture, its roughness's, its alpha cutoff and its flags.
 vec4 material_details(uint material) {

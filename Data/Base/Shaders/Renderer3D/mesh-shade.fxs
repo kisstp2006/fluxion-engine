@@ -98,7 +98,7 @@ mesh(32) triangles(64, 124) {
 }
 
 fragment {
-    if (cut_out(uint(material), uv)) {
+    if (cut_out_after_depth(uint(material), uv)) {
         discard;
     }
     vec2 motion = moved_on_screen(now_place, before_place);

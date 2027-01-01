@@ -5,12 +5,12 @@
 // left. Included after types.fxs, view.fxs, placing.fxs, look.fxs, lighting.fxs and the pictures' functions.
 #include "custom-surface-values.fxs"
 
-bool has_hole(uint material, vec2 picture_place, vec3 here, vec3 smooth_normal, bool back_face) {
-    bool hole = cut_out(material, picture_place);
+bool has_hole(uint material, vec2 picture_place, vec3 here, vec3 smooth_normal, bool back_face, float grain) {
+    bool hole = cut_out(material, picture_place, grain);
     float cutoff = material_details(material).z;
     if (custom_shaders != 0u && cutoff < 0.0) {
         run_custom_surface(here, smooth_normal, picture_place, material, back_face);
-        hole = ALPHA < -cutoff;
+        hole = cutoff > -soft_cutoff ? ALPHA < -cutoff : soft_share(ALPHA, -cutoff - soft_cutoff) <= grain;
     }
     return hole;
 }

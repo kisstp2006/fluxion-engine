@@ -19,7 +19,7 @@ vertex {
 }
 
 fragment {
-    if (has_hole(draw_material, uv, surface_place, flat_normal(surface_place), false)) {
+    if (has_hole(draw_material, uv, surface_place, flat_normal(surface_place), false, still_grain(frag_coord))) {
         discard;
     }
 }

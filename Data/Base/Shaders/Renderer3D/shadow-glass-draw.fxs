@@ -6,7 +6,7 @@
 // functions by a pass that includes types.fxs, view.fxs, placing.fxs and look.fxs.
 #include "numbers.fxs"
 #include "picture-code.fxs"
-#include "cut-out.fxs"
+#include "animated-place.fxs"
 #include "openpbr-pictures.fxs"
 
 // A vertex of the pool (types.fxs's Vertex).

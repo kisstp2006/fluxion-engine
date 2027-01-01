@@ -81,7 +81,7 @@ mesh(32) triangles(64, 124) {
 }
 
 fragment {
-    if (cut_out(uint(material), uv)) {
+    if (cut_out_after_depth(uint(material), uv)) {
         discard;
     }
     bool back_face = mirrored != 0 ? front_facing : !front_facing;

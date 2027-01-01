@@ -92,7 +92,9 @@ bool goes_through(uint material, vec2 picture_place) {
         return false;
     }
     float alpha = material_colour(material).a * picture_level(details.x, material_uv(material, animated_place(material, picture_place)), 0.0).a;
-    return blended ? chance() >= alpha : alpha < abs(details.z);
+    float cutoff = abs(details.z);
+    bool by_chance = blended || cutoff >= soft_cutoff;
+    return by_chance ? chance() >= alpha : alpha < cutoff;
 }
 
 // ---- How a surface throws light -------------------------------------------------------------------

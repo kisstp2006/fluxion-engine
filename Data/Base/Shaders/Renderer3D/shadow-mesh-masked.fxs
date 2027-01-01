@@ -12,7 +12,7 @@
 #include "holes.fxs"
 
 fragment {
-    if (has_hole(uint(material), uv, surface_place, flat_normal(surface_place), false)) {
+    if (has_hole(uint(material), uv, surface_place, flat_normal(surface_place), false, still_grain(frag_coord))) {
         discard;
     }
 }

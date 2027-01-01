@@ -52,7 +52,7 @@ fragment {
     // Only the faces turned away and not cut out, as the prepass drew them: the others would stand in front of what is
     // behind them, as the depth test lets through all that is nearer.
     bool back_face = (draw_flags & toon_draw_mirrored) != 0u ? front_facing : !front_facing;
-    if (!back_face || cut_out(draw_material, uv)) {
+    if (!back_face || cut_out_after_depth(draw_material, uv)) {
         discard;
     }
     toon_character = draw_character;

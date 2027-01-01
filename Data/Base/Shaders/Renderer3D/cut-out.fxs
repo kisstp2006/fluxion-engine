@@ -2,15 +2,71 @@
 // Whether an alpha-tested material is cut out at a place on its pictures: one test for every pass that draws it, its
 // depth, its shadow, its light and its outline, which must all leave out the same pixels. Where a custom surface shader says where the
 // holes are, the cutoff is written below nought: the passes that write depth ask it (holes.fxs), and those after them draw only
-// where that left them. Included after the pictures' functions (pictures-table.fxs or pictures-array.fxs).
+// where that left them, as they do with soft edges (cut_out_after_depth). A soft edge comes and goes from a pixel to the next and from a frame to
+// the next as often as the picture is see-through there, which the gathered frames smooth: grain is what of it has to be there for the pixel to be
+// (picture_grain or still_grain).
+// Included after the pictures' functions (pictures-table.fxs or pictures-array.fxs), look.fxs and lighting.fxs.
 #include "animated-place.fxs"
+#include "noise.fxs"
 
-bool cut_out(uint material, vec2 picture_place) {
+// How the grain moves with the place on the picture, so that leaves over each other do not all have their holes in the same pixels.
+const vec2 grain_by_place = vec2(0.7548777, 0.5698403);
+
+// How much more there has to be a texel farther on for it to begin to be taken for an edge, and to be one wholly.
+const vec2 edge_steepness = vec2(0.15, 0.4);
+
+// The grain of a pixel that is seen, another each frame where frames are gathered, and of one of a shadow, which is kept from frame to frame.
+float picture_grain(vec2 pixel) {
+    return interleaved_noise(pixel, (light_flags & lighting_temporal) != 0u ? lighting_frame : 0u);
+}
+
+float still_grain(vec2 pixel) {
+    return interleaved_noise(pixel, 0u);
+}
+
+// How much of a soft edge is there where its picture has so much alpha: half at the cutoff.
+float soft_share(float alpha, float cutoff) {
+    float middle = clamp(cutoff, 0.001, 0.999);
+    return alpha < middle ? 0.5 * alpha / middle : 0.5 + 0.5 * (alpha - middle) / (1.0 - middle);
+}
+
+// The same, the edge drawn together where a texel is wider than a pixel, or near by it would be as wide as the texels are. across and down are how
+// many texels the place moves from a pixel to the next. What is as see-through for many texels is no edge and stays as it is.
+float drawn_share(float alpha, float cutoff, vec2 across, vec2 down) {
+    float share = soft_share(alpha, cutoff);
+    float texels = max(sqrt(abs(across.x * down.y - across.y * down.x)), 0.0001);
+    float steepness = length(vec2(ddx(share), ddy(share))) / texels;
+    float times = mix(1.0, max(1.0 / texels, 1.0), smoothstep(edge_steepness.x, edge_steepness.y, steepness));
+    return clamp((share - 0.5) * times + 0.5, 0.0, 1.0);
+}
+
+float cut_alpha(uint material, float picture, vec2 at) {
+    return material_colour(material).a * picture_colour(picture, at).a;
+}
+
+bool cut_out(uint material, vec2 picture_place, float grain) {
     vec4 details = material_details(material);
     bool cut = false;
     if (details.z > 0.0) {
         vec2 at = material_uv(material, animated_place(material, picture_place));
-        cut = material_colour(material).a * picture_colour(details.x, at).a < details.z;
+        float alpha = cut_alpha(material, details.x, at);
+        if (details.z < soft_cutoff) {
+            cut = alpha < details.z;
+        } else {
+            vec2 size = material_at(material, material_texel_cut).xy;
+            cut = drawn_share(alpha, details.z - soft_cutoff, ddx(at) * size, ddy(at) * size) <= fract(grain + dot(at, grain_by_place));
+        }
+    }
+    return cut;
+}
+
+// The same for a pass that draws only what has the very depth that was written before it. Of a soft edge that depth alone tells: reckoned again, a
+// pixel whose share is a hair from its grain could come out the other way and stay empty.
+bool cut_out_after_depth(uint material, vec2 picture_place) {
+    vec4 details = material_details(material);
+    bool cut = false;
+    if (details.z > 0.0 && details.z < soft_cutoff) {
+        cut = cut_alpha(material, details.x, material_uv(material, animated_place(material, picture_place))) < details.z;
     }
     return cut;
 }

@@ -61,6 +61,8 @@ internal enum SeeThrough3D : byte
     Alpha,
     /// <summary>Cut out where its alpha is less than the threshold.</summary>
     Scissor,
+    /// <summary>Cut out with an edge that is as soft as its alpha (<see cref="Material.SoftEdges"/>).</summary>
+    SoftScissor,
     /// <summary>By its alpha, in no order: for many that lie over each other.</summary>
     Weighted,
 }
@@ -184,6 +186,9 @@ public sealed class Material : IReadsOwnKeys
     [Category(GlowSection), SavedAs("emission_texture"), UsedAs(PictureUse.Colour), Multiplies(nameof(EmissionColor))] public Handle<Picture> EmissionPicture { get; set; }
 
     [NotInFiles] public AlphaMode3D AlphaMode { get; set; }
+    /// <summary>Whether a <see cref="AlphaMode3D.Mask"/> material's edges are soft: as much of them is drawn as their alpha says, in pixels that change from
+    /// frame to frame, which temporal antialiasing smooths. Leaves, hair and fences keep as much of themselves far away as near.</summary>
+    [NotInFiles] public bool SoftEdges { get; set; }
     /// <summary>How a <see cref="AlphaMode3D.Blend"/> material is laid over what is behind it.</summary>
     [NotInFiles] public Transparency3D Transparency { get; set; }
     /// <summary>Whether it is seen through, and how.</summary>
@@ -191,19 +196,20 @@ public sealed class Material : IReadsOwnKeys
     {
         get => (AlphaMode, Transparency) switch
         {
-            (AlphaMode3D.Mask, _) => SeeThrough3D.Scissor,
+            (AlphaMode3D.Mask, _) => SoftEdges ? SeeThrough3D.SoftScissor : SeeThrough3D.Scissor,
             (AlphaMode3D.Blend, Transparency3D.WeightedBlended) => SeeThrough3D.Weighted,
             (AlphaMode3D.Blend, _) => SeeThrough3D.Alpha,
             _ => SeeThrough3D.Disabled,
         };
         set
         {
-            AlphaMode = value switch { SeeThrough3D.Disabled => AlphaMode3D.Opaque, SeeThrough3D.Scissor => AlphaMode3D.Mask, _ => AlphaMode3D.Blend };
+            AlphaMode = value switch { SeeThrough3D.Disabled => AlphaMode3D.Opaque, SeeThrough3D.Scissor or SeeThrough3D.SoftScissor => AlphaMode3D.Mask, _ => AlphaMode3D.Blend };
+            SoftEdges = value == SeeThrough3D.SoftScissor;
             if (AlphaMode == AlphaMode3D.Blend) Transparency = value == SeeThrough3D.Weighted ? Transparency3D.WeightedBlended : Transparency3D.Sorted;
         }
     }
     /// <summary>The alpha from which on it is there, where it is cut out.</summary>
-    [Category(TransparencySection), SavedAs("alpha_scissor_threshold"), Range(0, 1), UsedWhen(nameof(SeeThrough), nameof(SeeThrough3D.Scissor))]
+    [Category(TransparencySection), SavedAs("alpha_scissor_threshold"), Range(0, 1), UsedWhen(nameof(SeeThrough), nameof(SeeThrough3D.Scissor), nameof(SeeThrough3D.SoftScissor))]
     public float AlphaCutoff { get; set; } = 0.5f;
     /// <summary>Which of its sides is not shown.</summary>
     [Category(TransparencySection)] public Cull3D Cull { get; set; }
@@ -491,7 +497,7 @@ public sealed class Material : IReadsOwnKeys
 
     internal MaterialLayout Layout => new(AlphaMode, Transparency, Cull, Refracts, NeedsTangents, Toon is not null, Toon is { Outlined: true }, Toon?.Part ?? default);
 
-    internal MaterialHoles Holes => AlphaMode == AlphaMode3D.Mask ? new(AlphaCutoff, Color.W, Picture, PictureOffset, PictureScale, PictureRotation) : default;
+    internal MaterialHoles Holes => AlphaMode == AlphaMode3D.Mask ? new(AlphaCutoff, SoftEdges, Color.W, Picture, PictureOffset, PictureScale, PictureRotation) : default;
 }
 
 /// <summary>What a mesh is laid out by on the GPU for a material: which passes draw it, from which sides, and what it needs of the mesh. It is
@@ -511,4 +517,4 @@ internal readonly record struct MaterialLayout(AlphaMode3D Alpha, Transparency3D
 }
 
 /// <summary>Where a cut-out surface has its holes: what is still casts another shadow when one of these changes.</summary>
-internal readonly record struct MaterialHoles(float Cutoff, float Alpha, Handle<Picture> Picture, Vector2 Offset, Vector2 Scale, float Rotation);
+internal readonly record struct MaterialHoles(float Cutoff, bool SoftEdges, float Alpha, Handle<Picture> Picture, Vector2 Offset, Vector2 Scale, float Rotation);
