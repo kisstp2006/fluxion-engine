@@ -18,7 +18,7 @@ public static class FrameParts
     }
 
     private static readonly Dictionary<string, Took> Taken = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, (double Sum, double Most, int Count)> CardTaken = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, List<double>> CardTaken = new(StringComparer.Ordinal);
     /// <summary>The names of kinds of things, put together once: made anew in each frame they would be in the report as the game's memory.</summary>
     private static readonly Dictionary<Type, string> Names = [];
     private static Thread? _thread;
@@ -44,8 +44,9 @@ public static class FrameParts
     /// <summary>What a pass took on the graphics card, in milliseconds, in one frame that it has finished.</summary>
     public static void AddCard(string pass, double milliseconds)
     {
+        const int usualFrames = 1024;
         ref var kept = ref CollectionsMarshal.GetValueRefOrAddDefault(CardTaken, pass, out _);
-        kept = (kept.Sum + milliseconds, Math.Max(kept.Most, milliseconds), kept.Count + 1);
+        (kept ??= new(usualFrames)).Add(milliseconds);
     }
 
     /// <summary>Counts from now on what this thread does.</summary>
@@ -62,8 +63,10 @@ public static class FrameParts
     /// <summary>What each part took since the last time. The caller empties it.</summary>
     internal static Dictionary<string, Took> OfFrame => Taken;
 
-    /// <summary>What each pass took on the graphics card each time it was there, in the mean and at most.</summary>
-    internal static IEnumerable<(string Pass, double Mean, double Most)> OfCard => CardTaken.Select(static kept => (kept.Key, kept.Value.Sum / kept.Value.Count, kept.Value.Most));
+    /// <summary>What each pass took on the graphics card each time it was there: in the mean, as often more as less, and at most. Where other programs use
+    /// the card too, the middle tells more than the mean.</summary>
+    internal static IEnumerable<(string Pass, double Mean, double Middle, double Most)> OfCard => CardTaken.Select(static kept =>
+        (kept.Key, kept.Value.Average(), kept.Value.Order().ElementAt(kept.Value.Count / 2), kept.Value.Max()));
 
     public readonly ref struct Part
     {
