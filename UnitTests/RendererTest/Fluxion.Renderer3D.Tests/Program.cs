@@ -608,7 +608,7 @@ setups.Add((RaysInSoftware, Fluxion.Rhi.Backend.D3D12, () => GraphicsDevice.Offs
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "starting", "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "own-values", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "own-values", "decals", "toon", "spheres", "openpbr", "matrix", "bodies", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
     "cluster-levels", "left-out", "placing", "editor-view", "closed-while-opening", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "relief", "soft-edges", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -694,6 +694,7 @@ foreach (var (name, _, open) in setups)
                 run.Run("openpbr", place, $"the OpenPBR spheres within {MaterialXSpheres.Tolerance:P0} of MaterialX and {MaterialXSpheres.CyclesTolerance:P0} of Cycles",
                         () => MaterialXSpheres.Run(graphics, files, path, folder, Check));
                 run.Run("matrix", place, "the dark and bright scenes without NaNs, fireflies, banding, flicker or trails", () => DarkAndBright.Run(graphics, files, path, folder, Check));
+                run.Run("bodies", place, "figures keep as much of the light from everywhere from what is round them as rays say", () => Bodies.Run(graphics, files, path, Check));
                 run.Run("fog", place, "fog, its volumes and the lights' dust as reckoned in closed form, over glass and toon, without flicker or trails",
                         () => Fog.Run(graphics, files, path, Check));
                 run.Run("sky", place, "the sky's lookups, its sun and moon, and the sky drawn as Cycles draws it", () =>

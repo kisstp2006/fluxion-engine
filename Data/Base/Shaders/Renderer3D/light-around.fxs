@@ -24,6 +24,7 @@ uint walked_tiles() {
 #include "light-bins.fxs"
 #include "sky-ambient.fxs"
 #include "probe-ambient.fxs"
+#include "bodies.fxs"
 #include "gi.fxs"
 #include "around.fxs"
 

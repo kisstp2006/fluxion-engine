@@ -18,6 +18,8 @@ public sealed class SkinBinding(int[] bones, Matrix4x4[] inverseBinds)
 {
     public ReadOnlySpan<int> Bones => bones;
     public ReadOnlySpan<Matrix4x4> InverseBinds => inverseBinds;
+    /// <summary>About where all that the skeleton bends is.</summary>
+    internal BodyShape? Body { get; init; }
 }
 
 /// <summary>A model's mesh bent by a skeleton: how its skin binds it, and the entity whose <see cref="Skeleton3D"/>
@@ -70,11 +72,8 @@ internal static class ModelDrawings
         {
             var skeleton = rig.Skeletons[rig.SkeletonOfSkin[skin]];
             if (skeleton.Handle.IsNone) continue;
-            var joints = imported.Skins[skin].Joints;
-            var bones = new int[joints.Length];
-            for (var joint = 0; joint < joints.Length; joint++)
-                bones[joint] = joints[joint] < (uint)nodes.Count ? skeleton.Skeleton.Find(nodes.Names[(int)joints[joint]]) : -1;
-            bindings[skin] = resources.Add(prefix + ModelResource.PartName(SkinPart, skin), new SkinBinding(bones, imported.Skins[skin].InverseBinds.ToArray()));
+            bindings[skin] = resources.Add(prefix + ModelResource.PartName(SkinPart, skin),
+                new SkinBinding(rig.BonesOf(imported, skin), imported.Skins[skin].InverseBinds.ToArray()) { Body = skeleton.Body });
         }
         model.SkinBindings = bindings;
         var around = new Vector4(0, 0, 0, -1);
@@ -105,8 +104,9 @@ internal static class ModelDrawings
 }
 
 /// <summary>A world's posed models handed to the 3D renderer once a frame, after the last poses: each skinned mesh's
-/// bones where its skeleton's pose moved or it moved from its skeleton, each morphed mesh's weights where they changed;
-/// and each animator told whether its model was on screen in the last frame drawn, and where that was seen from.</summary>
+/// bones where its skeleton's pose moved or it moved from its skeleton, each morphed mesh's weights where they changed,
+/// and where its body is; and each animator told whether its model was on screen in the last frame drawn, and where that
+/// was seen from.</summary>
 public sealed class AnimatedModels3D : WorldModule
 {
     private const int FrustumPlanes = 6;
@@ -123,10 +123,12 @@ public sealed class AnimatedModels3D : WorldModule
 
     private readonly Vector4[] _planes = new Vector4[FrustumPlanes];
     private Handed[] _handed = new Handed[FirstEntities];
+    private readonly HashSet<EntityId> _told = [];
     private Deformations3D _deformations = null!;
+    private Bodies3D _bodies = null!;
     private SkeletonPoses _poses = null!;
     private Transforms3D _transforms = null!;
-    private ushort _transformId;
+    private ushort _transformId, _skeletonId;
 
     /// <summary>What a skin's binding and a mesh are found through: given by the Import plugin's service as the world is
     /// made, with the 3D renderer on; none hands nothing over.</summary>
@@ -135,9 +137,11 @@ public sealed class AnimatedModels3D : WorldModule
     protected override void Initialize()
     {
         _deformations = World.ModuleOrAdd<Deformations3D>();
+        _bodies = World.ModuleOrAdd<Bodies3D>();
         _poses = World.ModuleOrAdd<SkeletonPoses>();
         _transforms = World.ModuleOrAdd<Transforms3D>();
         _transformId = World.Entities.Id<Transform3D>();
+        _skeletonId = World.Entities.Id<Skeleton3D>();
         _deformations.Asked += HandNow;
     }
 
@@ -146,6 +150,7 @@ public sealed class AnimatedModels3D : WorldModule
         if (Resources is not { } resources) return;
         Bend(resources);
         Morph(resources);
+        TellBodies(resources);
         Show();
     }
 
@@ -185,6 +190,28 @@ public sealed class AnimatedModels3D : WorldModule
                 for (var joint = 0; joint < bones.Length; joint++)
                     bones[joint] = inverseBinds[joint] * ((uint)joints[joint] < (uint)globals.Length ? globals[joints[joint]] : Matrix4x4.Identity) * relative;
                 (handed.Revision, handed.Relative, handed.Binding) = (pose.Revision, relative, binding);
+            }
+        }
+    }
+
+    /// <summary>Where the body of each figure is that has a mesh to be seen, once for all of its meshes.</summary>
+    private void TellBodies(ResourceManager resources)
+    {
+        _bodies.Begin();
+        _told.Clear();
+        var alpha = World.Time.Alpha;
+        foreach (var chunk in World.Entities.Query<ModelSkin3D, MeshInstance3D>())
+        {
+            var skins = chunk.Column<ModelSkin3D>(0);
+            var drawn = chunk.Column<MeshInstance3D>(1);
+            for (var row = 0; row < skins.Length; row++)
+            {
+                var figure = skins[row].Skeleton;
+                if (!drawn[row].Visible || resources.Get(skins[row].Skin)?.Body is not { } body || !_told.Add(figure) || _poses.Of(figure) is not { } pose) continue;
+                ref var skeleton = ref World.Entities.Find<Skeleton3D>(figure, _skeletonId);
+                ref var local = ref World.Entities.Find<Transform3D>(figure, _transformId);
+                if (Unsafe.IsNullRef(ref skeleton) || !skeleton.AmbientShadow || Unsafe.IsNullRef(ref local)) continue;
+                if (_transforms.TryResolve(figure, local, alpha, out var placed)) body.Tell(_bodies, pose.Globals, placed.Matrix);
             }
         }
     }

@@ -48,6 +48,9 @@ uniform Lighting : 2 {
     // The box decals binned with the lights: how many, the lights texture's row their records begin at, texels a tile
     // in their block of the tiles, and the row their order begins at (decals.fxs).
     vec4 decal_grid;
+    // The figures that keep the light from everywhere from what is round them: how many, and where their block of the tiles begins
+    // (bodies.fxs).
+    vec4 body_grid;
     uint directional_count;
     uint binned_count;
     uint light_flags;
@@ -68,6 +71,8 @@ const uint lights_have_coarse_shadows = 2048u;
 const uint lighting_hidden_too = 4096u;
 // Whether every binned light is taken to reach every tile (bin-tiles.fxs), which changes no picture.
 const uint lighting_every_light = 8192u;
+// Whether the frame has figures that darken the light from everywhere (bodies.fxs).
+const uint lighting_bodies = 16384u;
 // Pixels along a tile's side, and the pixels along a local exposure cell's side.
 const float tile_pixels = 16.0;
 // The light tiles' texture holds a block of rows, one for each row of tiles, for each of these: the lights that reach

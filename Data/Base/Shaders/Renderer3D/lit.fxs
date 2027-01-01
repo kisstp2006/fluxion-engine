@@ -30,6 +30,7 @@
 #include "sky-ambient.fxs"
 #include "decals.fxs"
 #include "probe-ambient.fxs"
+#include "bodies.fxs"
 #include "gi.fxs"
 #include "around.fxs"
 #include "toon.fxs"

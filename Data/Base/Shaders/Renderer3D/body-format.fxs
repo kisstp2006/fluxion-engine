@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How what the figures let through is kept (bodies.fxs): a number for a pixel, its openness in whole steps and how far it is as the rest.
+
+// How many pixels apart those are, and how many a texel holds each way.
+const float body_step = 2.0;
+const float bodies_a_side = 2.0;
+const float open_steps = 4095.0;
+// How far a pixel is, in octaves from the least to the most, as a share of them.
+const float least_octave = -12.0;
+const float octaves = 32.0;
+
+// How far along the view something is, from 0 to less than 1.
+float octave_share(float along_view) {
+    return clamp((log2(max(along_view, 0.0001)) - least_octave) / octaves, 0.0, 0.999);
+}
+
+// What is kept of a pixel.
+float kept_open(float open, float along_view) {
+    return floor(clamp(open, 0.0, 1.0) * open_steps + 0.5) + octave_share(along_view);
+}

@@ -459,6 +459,7 @@ public sealed partial class SceneRenderer3D
         _binTilesPass = binTiles.Index;
         _binDecalTilesPass = graph.AddPass("bin decals into tiles", BinDecalsIntoTiles).Binds(_gDecalBounds).Binds(_gDecalGroups)
             .Reads(_gPyramid).Writes(_gTiles).Index;
+        _bodiesPass = graph.AddPass("shade of figures", ShadeByBodies).Binds(graph.Import(_bodies.Told, "figures' bodies")).Reads(_gDepth).Reads(_gPrepass).Writes(_gTiles).Index;
         _meshDecalPass = graph.AddPass("mesh decals", DrawMeshDecals).Draws(_gDepth).Draws(_gMeshDecals).Index;
         // The decals stamped on bent meshes, into their sheets where the bend left their vertices.
         _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))

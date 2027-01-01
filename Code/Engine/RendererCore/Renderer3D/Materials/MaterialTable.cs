@@ -46,7 +46,7 @@ internal enum MaterialFeatures : uint
     /// <summary>Not a material's: a lit pass with the code of the debug views.</summary>
     DebugViews = 8388608,
     /// <summary>Not a material's: a pass with the code for a kind of light few frames have, <see cref="LightList"/>'s flag of it times
-    /// <see cref="LightList.ExtraOfFlag"/>: area lights, light profiles, light pictures and reflection probes; for decals; for what glass
+    /// <see cref="LightList.ExtraOfFlag"/>: area lights, light profiles, light pictures, and reflection probes or figures; for decals; for what glass
     /// does to the lights' shadows; for shadows in a picture that no others are gathered with; and for shadows of other lights than suns.</summary>
     FrameAreas = LightList.HasAreas * LightList.ExtraOfFlag, FrameProfiles = LightList.HasProfiles * LightList.ExtraOfFlag,
     FrameCookies = LightList.HasCookies * LightList.ExtraOfFlag, FrameProbes = LightList.HasProbes * LightList.ExtraOfFlag,

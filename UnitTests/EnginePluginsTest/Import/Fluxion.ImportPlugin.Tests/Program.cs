@@ -57,6 +57,7 @@ var arm = File.ReadAllBytes(Path.Combine(data, "skinned.glb"));
               $"{mesh.Name}: meshlets and outline normals made at import");
     }
     Check(model.PartNames().Contains("skeleton/0") && model.PartNames().Contains("mesh/0"), "a mesh and a skeleton part");
+    BodyTests.Run(model, Check);
 }
 {
     var owner = new AssetId(Uuid.Random());

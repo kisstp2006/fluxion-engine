@@ -37,6 +37,8 @@ static partial class SharedNames
         Most("gi-block.fxs", "cascades", ProbeGi3D.Cascades, "gi_most_");
         Most("shadow-views.fxs", "light_views", Math.Max(CubeSides, ShadowPlanner.MostSunCascades));
         Most("lights.fxs", "in_bins", Math.Max(LightList.MostBinned, DecalList3D.MostVisible));
+        Most("body-shade.fxs", "parts", Bodies3D.MostParts);
+        Most("body-shade.fxs", "bodies", BodyShade3D.MostBodies);
         check(ShaderLibrary3D.Source("shadow-views.fxs").Contains(FormattableString.Invariant($"shadow_let_through = {ShadowPlanner.ShadowLetThrough};"), StringComparison.Ordinal),
               "the shaders read what a shadow lets through as the renderer writes it");
         foreach (var (name, value) in (ReadOnlySpan<(string, float)>)[("movers", ShadowRenderer3D.HasMovers), ("glass", ShadowRenderer3D.HasGlass)])

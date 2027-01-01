@@ -3,7 +3,7 @@
 // probes', and over them what the screen found. A surface that the pass draws over others gathers it as it is lit
 // (lit.fxs); the opaque ones leave how much each part of it counts for them, and light-around.fxs gathers it for the
 // whole picture at once: a small shader that waits for its many readings of the probes on far more pixels at a time
-// than one that holds a material and its lights besides. Included after sky-ambient.fxs, probe-ambient.fxs and gi.fxs.
+// than one that holds a material and its lights besides. Included after sky-ambient.fxs, probe-ambient.fxs, bodies.fxs and gi.fxs.
 
 // What scatters on the surface, what it mirrors, and what a clear coat over it does.
 private vec3 around_diffuse;
@@ -33,6 +33,15 @@ void around_cleared() {
 // mirror direction for a smooth one, the normal for a rough.
 float mirror_lean(float alpha) {
     return (1.0 - alpha) * (sqrt(1.0 - alpha) + alpha);
+}
+
+// How much of it the figures of the frame let through to an opaque surface at p, which pixel shows. Their code is the probes' frames'.
+float figures_open(vec3 p, vec2 pixel) {
+    float open = 1.0;
+    if ((material_features & (lights_have_probes * frame_extra)) != 0u && (light_flags & lighting_bodies) != 0u && gi_on_screen != 0u) {
+        open = bodies_open(p, pixel);
+    }
+    return open;
 }
 
 // Gathers it at p, on a surface facing n whose vertices' normal is vertex_n, seen from v, as rough as said; its coat, where
@@ -78,6 +87,8 @@ void gather_around(vec3 p, vec3 vertex_n, vec3 n, vec3 v, float roughness, bool 
         around_specular = mix(around_specular, probe_specular_sum * share, covered);
         around_coat = mix(around_coat, probe_coat_sum * share, covered);
     }
+    float open = figures_open(p, pixel);
+    around_specular = around_specular * specular_occlusion(max(dot(n, v), 0.0), open, roughness);
     // What the screen found for an opaque surface it saw: the light from nearby over how open the point is, and
     // what it reflects where it is sure, for a surface no rougher than the block lets.
     if (gi_on_screen != 0u) {
@@ -87,7 +98,9 @@ void gather_around(vec3 p, vec3 vertex_n, vec3 n, vec3 v, float roughness, bool 
         // The lightmap has the light from nearby in it already.
         if ((gi_flags & gi_has_screen) != 0u && !lightmapped) {
             vec4 nearby = gi_screen_light();
-            around_diffuse = around_diffuse * nearby.a + nearby.rgb;
+            // The screen sees a figure too, where it is on it: the darker of both, not both.
+            around_diffuse = around_diffuse * min(nearby.a, open) + nearby.rgb;
+            open = 1.0;
         }
         if ((gi_flags & gi_has_reflections) != 0u && roughness <= gi_screen_settings.w) {
             vec4 mirrored = gi_screen_reflection();
@@ -97,4 +110,5 @@ void gather_around(vec3 p, vec3 vertex_n, vec3 n, vec3 v, float roughness, bool 
             around_specular = mix(around_specular, mirrored.rgb, kept);
         }
     }
+    around_diffuse = around_diffuse * open;
 }

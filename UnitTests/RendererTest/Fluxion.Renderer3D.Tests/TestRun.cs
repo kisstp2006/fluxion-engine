@@ -18,7 +18,7 @@ sealed class TestRun
     public static readonly string[] Groups =
     [
         "cameras", "primitives", "shader-names", "triangle-tree", "shaders", "meshlets", "simplifying", "materialx-import", "surface-reading", "material-files", "graph", "closed-without-card", "starting",
-        "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "own-values", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows", "gi",
+        "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "own-values", "decals", "toon", "spheres", "openpbr", "matrix", "bodies", "fog", "particles", "views", "xr", "sky", "shadows", "gi",
         "gi-scenarios", "path-tracing", "cluster-levels", "left-out", "placing", "editor-view", "closed-while-opening", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "relief", "soft-edges", "readying", "streamed-levels", "streamed-pictures", "kept-on-disk", "pictures", "models", "avatar", "skin", "opengl",
     ];
 
@@ -26,7 +26,7 @@ sealed class TestRun
     /// draws with it; "levels", the levels of detail.</summary>
     public static readonly Dictionary<string, string[]> Sets = new()
     {
-        ["light"] = ["cameras", "graph", "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "own-values", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr",
+        ["light"] = ["cameras", "graph", "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "own-values", "decals", "toon", "spheres", "openpbr", "matrix", "bodies", "fog", "particles", "views", "xr",
             "sky", "shadows", "opengl"],
         ["levels"] = ["cameras", "shader-names", "shaders", "meshlets", "simplifying", "materialx-import", "surface-reading", "material-files", "graph", "starting", "cluster-levels", "left-out", "placing", "letting-go", "streamed-levels", "streamed-pictures", "opengl"],
     };

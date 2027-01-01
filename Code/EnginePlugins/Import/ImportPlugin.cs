@@ -56,6 +56,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         if (settings.Shading == ModelShading.Toon && model.Model.Materials.Count(IsMoreThanToonShows) is > 0 and var count)
             Log.Warning($"{path}: The model uses toon shading. Metallic, clear coat and transmission of {count} materials are not displayed.");
         model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given, kept, meshletsInMemory, settings.DistanceFieldDetail);
+        BodyShape.Fit(model.Rig, model.Model, model.Drawing.Meshes);
         renderer?.Ready(model.Drawing);
         model.Renderer = renderer;
         // The renderer keeps its own of every picture: the importer's are given back.

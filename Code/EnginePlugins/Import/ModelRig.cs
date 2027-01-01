@@ -12,6 +12,8 @@ namespace Fluxion.Plugins.Import;
 public sealed record ModelSkeleton(int Node, Skeleton Skeleton)
 {
     public Handle<Skeleton> Handle { get; internal set; }
+    /// <summary>About where the meshes it bends are; null for none.</summary>
+    internal BodyShape? Body { get; set; }
 }
 
 /// <summary>What a model plays its animations with, made on the loading thread: its skeletons, its meshes' morphs,
@@ -98,6 +100,17 @@ public sealed class ModelRig
         if (Expressions is not null) ExpressionsHandle = resources.Add(prefix + ExpressionsPart, Expressions);
         if (Library is not null) LibraryHandle = resources.Add(prefix + ModelResource.AnimationsPart, Library);
         if (model.Animations is { } text) resources.Add(prefix + ModelResource.AnimationsPart, new TextResource(text));
+    }
+
+    /// <summary>The place in its skeleton of each joint of a skin; -1 for one it has not.</summary>
+    internal int[] BonesOf(ImportedModel model, int skin)
+    {
+        var skeleton = Skeletons[SkeletonOfSkin[skin]].Skeleton;
+        var joints = model.Skins[skin].Joints;
+        var bones = new int[joints.Length];
+        for (var joint = 0; joint < joints.Length; joint++)
+            bones[joint] = joints[joint] < (uint)Nodes.Count ? skeleton.Find(Nodes.Names[(int)joints[joint]]) : -1;
+        return bones;
     }
 
     /// <summary>A skeleton for each node skins' skeletons are on: their bones, each from the first skin it is a bone of,

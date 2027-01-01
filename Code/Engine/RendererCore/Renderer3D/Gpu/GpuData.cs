@@ -161,7 +161,7 @@ internal struct FrustumPlanes { private Vector4 _first; }
 [StructLayout(LayoutKind.Sequential)]
 internal struct LightingBlock
 {
-    public const int Size = 352;
+    public const int Size = 368;
 
     public Matrix4x4 InverseViewProjection;
     public Vector4 ViewDepthRow, PreviousViewDepthRow, EyePlace, EyeForward, Ambient, TileGrid, DepthGrid;
@@ -169,6 +169,8 @@ internal struct LightingBlock
     /// <summary>The box decals: how many are binned, the lights texture's row their records begin at, texels a tile,
     /// and the row their order begins at (decals.fxs).</summary>
     public Vector4 DecalGrid;
+    /// <summary>How many figures darken the light round them, and the first row of their block of the tiles (bodies.fxs).</summary>
+    public Vector4 BodyGrid;
     public uint DirectionalCount, BinnedCount, LightFlags, LightingFrame;
 }
 

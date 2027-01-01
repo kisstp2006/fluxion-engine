@@ -116,7 +116,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The lighting block's flag past the kinds of light: local exposure is on; a headset's lens hides tiles of
     /// the eye drawn (LensMask3D).</summary>
     private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512, LensFlag = 1024,
-        CoarseShadowsFlag = 2048, HiddenTooFlag = 4096, EveryLightFlag = 8192;
+        CoarseShadowsFlag = 2048, HiddenTooFlag = 4096, EveryLightFlag = 8192, BodiesFlag = 16384;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -279,6 +279,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private uint _texelsPerTile = 1, _decalTexelsPerTile = 1, _localWidth, _localHeight;
     /// <summary>Whether the tiles hold the box decals' rows under the lights'.</summary>
     private bool _tilesHoldDecals;
+    private readonly BodyShade3D _bodies;
+    /// <summary>A frame has had figures whose shade is seen: the tiles' texture has the rows for it.</summary>
+    private bool _tilesHoldBodies;
     private int _meshDecalPass, _stampPass;
     /// <summary>Whether the frame draws mesh decals into the decal buffer for the opaque passes to read.</summary>
     private bool _meshDecalsOn;
@@ -317,7 +320,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private int _scatterPass, _skinPass, _movePass, _boundPass, _shadePass, _overdrawPass, _aroundPass;
     private int _skyDrawPass;
     private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _customPass, _subsurfaceBackPass;
-    private int _boundDecalsPass, _binDecalTilesPass;
+    private int _boundDecalsPass, _binDecalTilesPass, _bodiesPass;
     private int _colourPyramidPass, _colourLevelsPass, _giColourPass, _giColourLevelsPass, _accumulatePass, _revealPass, _compositePass, _transparentPass;
     private int _toonShadowPass, _outlinePrepassPass, _outlinePass, _lineArtPass;
     private GraphResource _gToonAtlas;
@@ -418,6 +421,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _lights = new LightList(_device, resources, Materials, _tables);
         WorkInTurns.MayPause();
         _decals = new DecalList3D(_device, resources, Materials);
+        _bodies = new BodyShade3D(_device, _shaders);
         _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
         WorkInTurns.MayPause();
@@ -707,6 +711,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         // One half-made (HalfMade) has not all of these yet.
         _lights?.Dispose();
         _decals?.Dispose();
+        _bodies?.Dispose();
         _meshDecals?.Dispose();
         _characterDecals?.Dispose();
         _shadows?.Dispose();

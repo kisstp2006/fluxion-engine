@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How much of the light from everywhere the figures let through to an opaque surface. body-shade.fxs wrote it for every other pixel
+// each way, in the last rows of the light tiles' texture: a texel for four pixels by four, each of its numbers the openness of one
+// pixel in whole steps and how far that pixel is as the rest. What is between those pixels takes it from those as far as itself.
+// Included after view.fxs, lighting.fxs and light-bins.fxs.
+#include "body-format.fxs"
+
+
+// A pixel farther by a twentieth counts for a quarter as much; and the least any counts for.
+const float other_surface = 280.0;
+const float counts_least = 0.0001;
+
+float bodies_open(vec3 p, vec2 pixel) {
+    float own = octave_share(dot(view_depth_row.xyz, p) + view_depth_row.w);
+    vec2 place = floor(pixel) / body_step;
+    vec2 first = floor(place);
+    vec2 share = place - first;
+    vec2 last = floor((screen.xy - vec2(1.0)) / body_step);
+    float sum = 0.0;
+    float counted = 0.0;
+    for (uint corner = 0u; corner < 4u; corner += 1u) {
+        vec2 side = vec2(float(corner & 1u), float(corner >> 1u));
+        vec2 at = min(first + side, last);
+        vec2 texel = floor(at / bodies_a_side);
+        vec4 kept = texel_fetch(light_tiles, ivec2(texel) + ivec2(0, int(body_grid.y)), 0);
+        vec2 lane = at - texel * bodies_a_side;
+        vec2 row = lane.y > 0.5 ? kept.zw : kept.xy;
+        float one = lane.x > 0.5 ? row.y : row.x;
+        float away = (fract(one) - own) * octaves;
+        vec2 near = mix(vec2(1.0) - share, share, side);
+        float counts = near.x * near.y * (exp2(-other_surface * away * away) + counts_least);
+        sum = sum + counts * floor(one);
+        counted = counted + counts;
+    }
+    return sum / (counted * open_steps);
+}

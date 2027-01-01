@@ -449,7 +449,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
             }
         }
     }
-    vec3 around = toon_everywhere(here, n, rim_values.x);
+    vec3 around = toon_everywhere(here, n, rim_values.x) * figures_open(here, pixel);
     vec3 indirect = toon_lit * around * occluded;
     vec3 rim_light = toon_rim_light + around;
     // A character's light rig, as much as it overrides the scene's: its key and rim stepped as a lamp's are, its fill

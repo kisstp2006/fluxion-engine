@@ -226,6 +226,11 @@ public struct Skeleton3D
     public Handle<Skeleton> Skeleton;
     /// <summary>Whether its bones are drawn, each a line to its parent, with the debug drawing.</summary>
     public bool ShowBones;
+    /// <summary>Whether the light from everywhere is darker round the meshes it bends, so that the figure stands on the ground and does
+    /// not seem to float.</summary>
+    public bool AmbientShadow = true;
+
+    public Skeleton3D() { }
 
     public static Skeleton3D Of(Handle<Skeleton> skeleton) => new() { Skeleton = skeleton };
 }

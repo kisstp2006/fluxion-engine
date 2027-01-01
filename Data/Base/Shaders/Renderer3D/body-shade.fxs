@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How much of the light from everywhere the figures round an opaque surface keep from it, for every other pixel each way (bodies.fxs
+// reads it). What is bent by bones is in no distance field, so without this that light goes through a figure, which then seems to
+// float. A figure is a few capsules its bones carry (Bodies3D). BodyShade3D tells of each, in four vectors:
+//   0  the middle of it (xyz), how far its shade reaches
+//   1  where its capsules begin in the buffer, how many they are, and from how near to the one below they are told apart
+//   2  one end of the capsule that stands for all of it from afar (xyz) and how thick that is
+//   3  its other end
+// and then of each capsule in two: one end (xyz) and how thick it is, and the other end.
+#include "numbers.fxs"
+#include "brdf.fxs"
+#include "view.fxs"
+#include "lighting.fxs"
+#include "flat-normal.fxs"
+#include "body-format.fxs"
+
+readonly buffer vec4 bodies_told : 0;
+texture2d frame_depth : 0;
+texture2d frame_normals : 1;
+image2d rgba32f tiles : 0;
+
+const uint vectors_a_body = 4u;
+const uint vectors_a_part = 2u;
+// BodyShade3D's most figures, and Bodies3D's most parts.
+const uint most_bodies = 64u;
+const uint most_parts = 16u;
+// A surface this near to a capsule, in its thickness, that faces away from it is the figure's own, which the capsules are too plain to
+// shade: the screen shades it, where that is on.
+const float own_surely = 1.25;
+const float own_hardly = 1.8;
+const float faces_away_hardly = 0.1;
+const float faces_away_surely = 0.5;
+// Its capsules give way to the one for all of them on the way from that distance to so many times it.
+const float one_for_all = 1.5;
+// From this share of its reach on, a figure's shade fades out.
+const float fades_from = 0.5;
+const uint side = 8u;
+
+shared float kept[64];
+
+// The share of a half sphere round the normal n, weighed by the cosine, that a capsule covers, its ends seen from its middle. Along a
+// thin stick that share is an integral with a closed form, which is right for a thick one too where it touches the surface; half
+// a ball is added for each end, so that a capsule of no length is a ball.
+float part_covers(vec3 from, vec3 to, float radius, vec3 n) {
+    float low = dot(from, n);
+    float high = dot(to, n);
+    float result = 0.0;
+    if (max(low, high) > 0.0) {
+        // What is under the surface covers none of it.
+        vec3 first = low < 0.0 ? mix(from, to, low / (low - high)) : from;
+        vec3 last = high < 0.0 ? mix(from, to, low / (low - high)) : to;
+        vec3 along = last - first;
+        float size = length(along);
+        vec3 axis = along / max(size, least_length);
+        float start = dot(first, axis);
+        float end = start + size;
+        vec3 across = first - axis * start;
+        float nearest = length(across);
+        float apart = max(nearest, radius);
+        float first_squared = max(apart * apart + start * start, least_squared);
+        float last_squared = max(apart * apart + end * end, least_squared);
+        // The angle it is seen under.
+        float turned = atan2(apart * size, apart * apart + start * end) / apart;
+        float stick = dot(n, across) / max(nearest, least_length) * (end / last_squared - start / first_squared + turned)
+            - dot(n, axis) * apart * (1.0 / last_squared - 1.0 / first_squared);
+        float first_ball = dot(first, n) / (first_squared * sqrt(first_squared));
+        float last_ball = dot(last, n) / (last_squared * sqrt(last_squared));
+        result = clamp(radius * inverse_pi * stick + 0.5 * radius * radius * (first_ball + last_ball), 0.0, 1.0);
+    }
+    return result;
+}
+
+// The way to the nearest place on the line between two ends.
+vec3 way_to(vec3 from, vec3 to) {
+    vec3 along = to - from;
+    return from + along * clamp(-dot(from, along) / max(dot(along, along), least_squared), 0.0, 1.0);
+}
+
+// How much of it a figure's capsules keep from a surface at p facing n.
+float parts_keep(uint first, uint count, vec3 p, vec3 n) {
+    float open = 1.0;
+    float own = 0.0;
+    [[dont_unroll]] for (uint part = 0u; part < count; part += 1u) {
+        vec4 told = bodies_told[first + part * vectors_a_part];
+        vec3 from = told.xyz - p;
+        vec3 to = bodies_told[first + part * vectors_a_part + 1u].xyz - p;
+        open = open * (1.0 - part_covers(from, to, told.w, n));
+        vec3 nearest = way_to(from, to);
+        float apart = max(length(nearest), least_length);
+        own = max(own, (1.0 - smoothstep(own_surely, own_hardly, apart / max(told.w, least_length)))
+            * smoothstep(faces_away_hardly, faces_away_surely, -dot(nearest, n) / apart));
+    }
+    return (1.0 - open) * (1.0 - own);
+}
+
+// How much all the figures let through to it.
+float open_at(vec3 p, vec3 n) {
+    float open = 1.0;
+    uint count = loop_end(body_grid.x, most_bodies);
+    [[dont_unroll]] for (uint body = 0u; body < count; body += 1u) {
+        vec4 placed = bodies_told[body * vectors_a_body];
+        vec3 away = p - placed.xyz;
+        float away_squared = dot(away, away);
+        if (away_squared < placed.w * placed.w) {
+            vec4 parts = bodies_told[body * vectors_a_body + 1u];
+            vec4 whole = bodies_told[body * vectors_a_body + 2u];
+            vec3 from = whole.xyz - p;
+            vec3 to = bodies_told[body * vectors_a_body + 3u].xyz - p;
+            float as_one = smoothstep(parts.z, parts.z * one_for_all, length(way_to(from, to)));
+            float keeps = 0.0;
+            if (as_one > 0.0) {
+                keeps = as_one * part_covers(from, to, whole.w, n);
+            }
+            if (as_one < 1.0) {
+                keeps = keeps + (1.0 - as_one) * parts_keep(uint(parts.x + 0.5), loop_end(parts.y, most_parts), p, n);
+            }
+            open = open * (1.0 - keeps * (1.0 - smoothstep(fades_from, 1.0, sqrt(away_squared) / placed.w)));
+        }
+    }
+    return open;
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(group_id.xy) * int(side) + ivec2(int(local_index % side), int(local_index / side));
+    ivec2 pixel = ivec2(min(vec2(at) * body_step, screen.xy - vec2(1.0)));
+    float depth = texel_fetch(frame_depth, pixel, 0).x;
+    float told = kept_open(1.0, 1.0);
+    // The sky is behind every figure.
+    if (depth > 0.0) {
+        vec2 ndc = vec2((float(pixel.x) + 0.5) * screen.z * 2.0 - 1.0, 1.0 - (float(pixel.y) + 0.5) * screen.w * 2.0);
+        vec4 world = inverse_view_projection * vec4(ndc, depth, 1.0);
+        vec3 p = world.xyz / world.w;
+        told = kept_open(open_at(p, normal_of_flat(texel_fetch(frame_normals, pixel, 0).xy)), dot(view_depth_row.xyz, p) + view_depth_row.w);
+    }
+    kept[local_index] = told;
+    group_barrier();
+    // A thread of four writes what the four found.
+    if (local_index % 2u == 0u && (local_index / side) % 2u == 0u) {
+        tiles[at / 2 + ivec2(0, int(body_grid.y))] = vec4(kept[local_index], kept[local_index + 1u], kept[local_index + side], kept[local_index + side + 1u]);
+    }
+}

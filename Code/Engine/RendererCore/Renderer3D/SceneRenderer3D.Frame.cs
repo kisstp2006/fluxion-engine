@@ -294,6 +294,7 @@ public sealed partial class SceneRenderer3D
         else _lights.Gather(world, transforms, _camera, alpha, _sky, probes, frame.Capturing?.Shadows ?? true,
             frame.Through is { Headlamp: true } && !_sky.Active ? HeadlampLux(frame.Camera, lens) : 0);
         WorkInTurns.MayPause();
+        _bodies.Gather(frame.Capturing is null && world.TryGetModule<Bodies3D>(out var bodies) ? bodies : null, _camera);
         if (frame.Capturing is null) _toon.Gather(world, transforms, alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
         frame.BothEyes = _pairedEye is { } paired ? FogView.Between(lens, frame.Head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
@@ -341,7 +342,7 @@ public sealed partial class SceneRenderer3D
             _graph.Replace(_gDecalBounds, _decals.Bounds);
             _graph.Replace(_gDecalGroups, _decals.Groups);
         }
-        SizeTiles((uint)_lights.BinnedCount, (uint)_decals.VisibleCount);
+        SizeTiles((uint)_lights.BinnedCount, (uint)_decals.VisibleCount, _bodies.Count > 0);
         _meshDecalsOn = ShowsLight && _meshDecals.Count > 0;
         if (_meshDecalsOn)
         {
@@ -408,6 +409,7 @@ public sealed partial class SceneRenderer3D
         _graph.SetEnabled(_binDepthPass, binsAny);
         _graph.SetEnabled(_binTilesPass, binsAny);
         _graph.SetEnabled(_binDecalTilesPass, binsDecals);
+        _graph.SetEnabled(_bodiesPass, _bodies.Count > 0);
         var showsOverdraw = _debugView == DebugView3D.Overdraw;
         _graph.SetEnabled(_shadePass, !showsOverdraw);
         _graph.SetEnabled(_overdrawPass, showsOverdraw);
@@ -572,15 +574,17 @@ public sealed partial class SceneRenderer3D
     /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
     /// texel. A block of rows for the lights that reach into each tile, one for those that light an opaque surface there
     /// (bin-tiles.fxs) and, once a frame has had decals, one for theirs, each tile's decal words
-    /// after a texel saying which of them it has (bin-decal-tiles.fxs); the depth bins (bin-depth.fxs) are in the rows after those.</summary>
-    private void SizeTiles(uint binned, uint decals)
+    /// after a texel saying which of them it has (bin-decal-tiles.fxs); the depth bins (bin-depth.fxs) are in the rows after those, and what
+    /// figures keep from the surfaces (body-shade.fxs) in the last, once a frame has had some.</summary>
+    private void SizeTiles(uint binned, uint decals, bool bodies)
     {
         var texels = Math.Max(ThreadGroups.For(binned, LightsPerTileTexel), 1);
         var decalTexels = 1 + ThreadGroups.For(decals, LightsPerTileTexel);
-        if (texels <= _texelsPerTile && decalTexels <= _decalTexelsPerTile && (decals == 0 || _tilesHoldDecals)) return;
+        if (texels <= _texelsPerTile && decalTexels <= _decalTexelsPerTile && (decals == 0 || _tilesHoldDecals) && (!bodies || _tilesHoldBodies)) return;
         if (texels > _texelsPerTile) _texelsPerTile = Math.Max(texels, _texelsPerTile * 2);
         if (decalTexels > _decalTexelsPerTile) _decalTexelsPerTile = Math.Max(decalTexels, _decalTexelsPerTile * 2);
         _tilesHoldDecals |= decals > 0;
+        _tilesHoldBodies |= bodies;
         _graph.Resize(_gTiles, TilesDesc());
     }
 
@@ -589,11 +593,14 @@ public sealed partial class SceneRenderer3D
 
     private TextureDesc TilesDesc() => new()
     {
-        Width = TilesWidth, Height = FirstBinRow + ThreadGroups.For(DepthBins, TilesWidth), Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
+        Width = TilesWidth, Height = FirstBodyRow + (_tilesHoldBodies ? ThreadGroups.For(_height, BodyShade3D.PixelsPerTexel) : 0), Format = Format.Rgba32Float,
+        Usage = Usage.Storage | Usage.Sampled,
     };
 
-    private uint TilesWidth => TilesAcross * Math.Max(_texelsPerTile, _tilesHoldDecals ? DecalTexelsPerTile : 1);
+    private uint TilesWidth => Math.Max(TilesAcross * Math.Max(_texelsPerTile, _tilesHoldDecals ? DecalTexelsPerTile : 1),
+        _tilesHoldBodies ? ThreadGroups.For(_width, BodyShade3D.PixelsPerTexel) : 1);
     private uint FirstBinRow => TilesDown * (_tilesHoldDecals ? 3u : 2u);
+    private uint FirstBodyRow => FirstBinRow + ThreadGroups.For(DepthBins, TilesWidth);
 
     private uint TilesAcross => ThreadGroups.For(_width, TilePixels);
     private uint TilesDown => ThreadGroups.For(_height, TilePixels);
@@ -631,9 +638,11 @@ public sealed partial class SceneRenderer3D
         (_exposedByHand, _exposesLocally) = (manual > 0, exposure.Local && !_stereo);
         var flags = _lights.Flags | (_exposesLocally ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0)
-            | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0) | (LightTiles ? 0 : EveryLightFlag);
+            | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0) | (LightTiles ? 0 : EveryLightFlag)
+            | (_bodies.Count > 0 ? BodiesFlag : 0);
         _frameExtras = (MaterialFeatures)((flags & LightList.Extras) * LightList.ExtraOfFlag)
             | ((flags & (MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0 ? MaterialFeatures.FrameDecals : MaterialFeatures.None)
+            | (_bodies.Count > 0 ? MaterialFeatures.FrameProbes : MaterialFeatures.None)
             | _shadows.Extras;
         var block = new LightingBlock
         {
@@ -655,6 +664,7 @@ public sealed partial class SceneRenderer3D
             Clock = new Vector4(ClockOf(world), darkest, 1 - brightest, SubsurfaceSamples),
             Rest = new Vector4(_unchangedFrames, FirstBinRow, TilesWidth, OutputKind()),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
+            BodyGrid = new Vector4(_bodies.Count, FirstBodyRow, 0, 0),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };
         MemoryMarshal.Write(_uniformBytes.AsSpan(LightingOffset), in block);

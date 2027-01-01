@@ -681,6 +681,18 @@ public sealed partial class SceneRenderer3D
         list.Dispatch(TilesAcross, TilesDown);
     }
 
+    /// <summary>How much of the light from everywhere the figures let through to the opaque surfaces, into its rows of the tiles' texture.</summary>
+    private void ShadeByBodies(CommandList list)
+    {
+        _bodies.Use(list);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(0, _graph.TextureOf(_gDepth), _point);
+        list.SetTexture(1, _graph.TextureOf(_gPrepass), _point);
+        list.SetStorageTexture(0, _graph.TextureOf(_gTiles));
+        list.Dispatch(ThreadGroups.For(_width, BodyShade3D.PixelsPerGroup), ThreadGroups.For(_height, BodyShade3D.PixelsPerGroup));
+    }
+
     /// <summary>Temporal antialiasing at the drawn size, or upscaling to the picture's where the world was drawn smaller.</summary>
     private void Temporal(CommandList list)
     {
