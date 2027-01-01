@@ -15,7 +15,7 @@ internal static class SetPictures
     [
         ("Plaster normal", () => Leaning(512, 3, PlasterHeight)),
         ("Boards", Boards), ("Boards normal", () => Leaning(1024, 5, at => BoardHeight(at))), ("Boards rough", BoardsRough),
-        ("Bricks", Bricks), ("Bricks normal", () => Leaning(512, 7, at => BrickAt(at).Height)),
+        ("Bricks", Bricks), ("Bricks normal", () => Leaning(512, 7, at => BrickAt(at).Height)), ("Bricks height", BricksRaised),
         ("Tiles", Tiles), ("Tiles normal", () => Leaning(512, 5, at => TileAt(at).Height)),
         ("Wet street", WetStreet), ("Wet street normal", () => Leaning(512, 7, StreetHeight)), ("Ripples normal", () => Leaning(512, 1.1f, RippleHeight)),
         ("Stars", Stars), ("Lantern", Lantern), ("Evening", Evening), ("Rug", Rug), ("Dial", DialPictures.Face), ("Shade", Shade), ("Sea", Sea),
@@ -99,6 +99,13 @@ internal static class SetPictures
         var brick = Vector3.Lerp(Rgb(0x8E4633), Rgb(0xB56A4A), own) * (own > 0.86f ? 0.62f : 1);
         var color = Vector3.Lerp(Rgb(0x9A948A) * 0.8f, brick * (0.92f + TiledNoise.Clouds(new(at * 9, 5), 9, 4) * 0.5f), inside);
         return new(color * (0.95f + grain * 0.35f), 1);
+    });
+
+    /// <summary>How high the bricks stand: white where the highest does, black where the mortar is lowest.</summary>
+    private static byte[] BricksRaised() => Painted(512, 512, at =>
+    {
+        const float lowest = -0.05f, highest = 0.55f;
+        return new(new Vector3((BrickAt(at).Height - lowest) / (highest - lowest)), 1);
     });
 
     private static (float Own, float Inside, float Height) TileAt(Vector2 at)

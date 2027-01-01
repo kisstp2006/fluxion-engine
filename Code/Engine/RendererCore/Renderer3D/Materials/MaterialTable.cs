@@ -16,6 +16,8 @@ internal enum MaterialFeatures : uint
 {
     None = 0,
     Masked = 1,
+    /// <summary>A height picture that makes its surface hide and shade itself.</summary>
+    Relief = 2,
     Unlit = 4,
     Clearcoat = 8,
     Sheen = 16,
@@ -52,7 +54,7 @@ internal enum MaterialFeatures : uint
     /// <summary>All of that.</summary>
     FrameExtras = FrameAreas | FrameProfiles | FrameCookies | FrameProbes | FrameDecals | FrameGlass | FrameAlone | FrameLampShadows,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
-    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon | Dispersion,
+    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon | Dispersion | Relief,
 }
 
 /// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials 64 texels
@@ -900,7 +902,7 @@ internal sealed class MaterialTable : IDisposable
     {
         if (Streaming.Budget == 0)
             foreach (var handle in (ReadOnlySpan<Handle<Picture>>)
-                     [material.Picture, material.MetalRoughPicture, material.MetallicPicture, material.RoughnessPicture, material.NormalPicture, material.OcclusionPicture, material.EmissionPicture,
+                     [material.Picture, material.MetalRoughPicture, material.MetallicPicture, material.RoughnessPicture, material.NormalPicture, material.OcclusionPicture, material.HeightPicture, material.EmissionPicture,
                       .. material.SurfacePictures.Values])
             {
                 if (_resources.Get(handle) is not { } picture || picture.Places.In(this) >= 0) continue;
@@ -1048,6 +1050,10 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The code of one number of a picture, in <paramref name="channel"/> of it.</summary>
     private float NumberCode(Handle<Picture> handle, PictureChannel channel) => PictureCode(handle) is >= 0 and var code ? code * ChannelsPerCode + (int)channel : NoPicture;
 
+    /// <summary>How many texels a picture is across and down for the shaders: all alike where they are the layers of one array.</summary>
+    private (int Width, int Height) SizeOf(Handle<Picture> handle) =>
+        handle.IsNone ? (1, 1) : !_bindless ? (_layerSide, _layerSide) : _resources.Get(handle) is { } picture ? (picture.Width, picture.Height) : (1, 1);
+
     private const PictureSampling Clamped = PictureSampling.ClampU | PictureSampling.ClampV;
 
     private static MaterialFeatures FeaturesOf(Material material, bool hasShader)
@@ -1085,6 +1091,7 @@ internal sealed class MaterialTable : IDisposable
         if (!material.OcclusionPicture.IsNone) features |= MaterialFeatures.OcclusionMap;
         if (!material.BentNormalPicture.IsNone) features |= MaterialFeatures.BentNormals;
         if (hasShader) features |= MaterialFeatures.Custom;
+        else if (!material.HeightPicture.IsNone && material.ReliefDepth > 0 && material.Toon is null) features |= MaterialFeatures.Relief;
         return features;
     }
 
@@ -1121,6 +1128,8 @@ internal sealed class MaterialTable : IDisposable
         texels.Put(MaterialTexel.Anisotropy, material.Anisotropy, material.AnisotropyRotation, PictureCode(material.AnisotropyPicture), material.Dispersion);
         texels.Put(MaterialTexel.Placing, material.PictureOffset.X, material.PictureOffset.Y, material.PictureScale.X, material.PictureScale.Y);
         texels.Put(MaterialTexel.Turn, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), Moves(material) ? 1 : 0);
+        var (acrossHeights, downHeights) = SizeOf(material.HeightPicture);
+        texels.Put(MaterialTexel.Relief, NumberCode(material.HeightPicture, material.HeightChannel), material.ReliefDepth, acrossHeights, downHeights);
         SetMoving(index, material);
         WriteScattering(texels, index, material, (features & MaterialFeatures.Subsurface) != 0);
         if (material.Toon is { } toon) WriteToon(texels, toon);
@@ -1261,7 +1270,7 @@ internal sealed class MaterialTable : IDisposable
             var picture = surface.Pictures[index];
             var given = GivenOf(material.SurfacePictures, picture.Name, picture.Hints, default);
             var code = PictureCode(given);
-            var (width, height) = code < 0 ? (1, 1) : !_bindless ? (_layerSide, _layerSide) : _resources.Get(given) is { } its ? (its.Width, its.Height) : (1, 1);
+            var (width, height) = SizeOf(given);
             texels.Put(MaterialTexel.SurfaceValues + index, code < 0 ? NoPicture - (int)picture.StandIn : code, width, height, 0);
         }
         var values = valueTexels.Slice(firstValue * FloatsPerTexel, surface.ValueTexels * FloatsPerTexel);

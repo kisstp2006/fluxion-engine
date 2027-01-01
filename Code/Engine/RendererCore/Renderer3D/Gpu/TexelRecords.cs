@@ -53,6 +53,7 @@ internal static class MaterialTexel
         OpenTurn = 29,
         OpenMaps = 30,
         Reach = 37,
+        Relief = 38,
         Surface = 47,
         SurfaceValues = 48,
         ToonShade = 20,

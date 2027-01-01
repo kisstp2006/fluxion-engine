@@ -73,6 +73,8 @@ const uint material_texel_open_turn = 29u;
 const uint material_texel_open_maps = 30u;
 // How far light goes under the surface for red, green and blue (metres), how thick it is for light from behind.
 const uint material_texel_reach = 37u;
+// Height picture, how deep its relief is (metres), and how many texels the picture is across and down (relief.fxs).
+const uint material_texel_relief = 38u;
 // The number of the custom surface shader the material runs (nought: none), whether it writes the normal map's texel, and where
 // the shader's own numbers are: the material whose texels have them, and the first of those.
 const uint material_texel_surface = 47u;
@@ -152,9 +154,11 @@ const uint material_custom = 524288u;
 const uint material_toon = 1048576u;
 // Drawn by OpenPBR with more than its base: a coat, fuzz, a thin film, a grain, or light let through or under it.
 const uint material_openpbr_layers = 4194304u;
+// With a height picture that makes its surface hide and shade itself (relief.fxs).
+const uint material_relief = 2u;
 // The extensions that are compiled into the lit passes only where a material has them.
 const uint material_extensions = material_clearcoat | material_sheen | material_transmission | material_volume | material_specular
-    | material_iridescence | material_anisotropy | material_openpbr | material_openpbr_layers | material_subsurface | material_translucent | material_toon;
+    | material_iridescence | material_anisotropy | material_openpbr | material_openpbr_layers | material_subsurface | material_translucent | material_toon | material_relief;
 // Not a material's: whether a pass has the code for what few frames have: for a kind of light lights.fxs's flag of it times
 // this (lit.fxs's frame_has); for decals; for what glass does to the lights' shadows; for shadows in a picture that no others are gathered
 // with; and for the shadows of other lights than suns.

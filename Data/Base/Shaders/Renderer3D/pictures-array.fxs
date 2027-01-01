@@ -10,6 +10,10 @@ vec4 picture_colour(float code, vec2 at) {
     return sample(pictures, vec3(at, picture_place_of(code)));
 }
 
+vec4 picture_colour_sloped(float code, vec2 at, vec4 slope) {
+    return sample_grad(pictures, vec3(at, picture_place_of(code)), slope.xy, slope.zw);
+}
+
 vec4 picture_level(float code, vec2 at, float level) {
     return sample_level(pictures, vec3(at, picture_place_of(code)), level);
 }
@@ -17,6 +21,11 @@ vec4 picture_level(float code, vec2 at, float level) {
 // Every layer is sRGB: a picture of numbers is read back to what was written.
 vec4 picture_numbers(float code, vec2 at) {
     vec4 read = picture_colour(code, at);
+    return vec4(encoded(read.rgb), read.a);
+}
+
+vec4 picture_numbers_sloped(float code, vec2 at, vec4 slope) {
+    vec4 read = picture_colour_sloped(code, at, slope);
     return vec4(encoded(read.rgb), read.a);
 }
 

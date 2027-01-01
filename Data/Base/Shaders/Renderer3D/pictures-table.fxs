@@ -11,6 +11,12 @@ vec4 picture_colour(float code, vec2 at) {
     return sample(texture2d(pictures[uint(place)], samplers[uint(code - picture_code(place, 0.0))]), at);
 }
 
+// The same as if the place changed by slope's first two from a pixel to the next across, and by its others down.
+vec4 picture_colour_sloped(float code, vec2 at, vec4 slope) {
+    float place = picture_place_of(code);
+    return sample_grad(texture2d(pictures[uint(place)], samplers[uint(code - picture_code(place, 0.0))]), at, slope.xy, slope.zw);
+}
+
 vec4 picture_level(float code, vec2 at, float level) {
     float place = picture_place_of(code);
     return sample_level(texture2d(pictures[uint(place)], samplers[uint(code - picture_code(place, 0.0))]), at, level);
@@ -19,6 +25,10 @@ vec4 picture_level(float code, vec2 at, float level) {
 // The table keeps pictures of numbers in linear formats: read as they are.
 vec4 picture_numbers(float code, vec2 at) {
     return picture_colour(code, at);
+}
+
+vec4 picture_numbers_sloped(float code, vec2 at, vec4 slope) {
+    return picture_colour_sloped(code, at, slope);
 }
 
 vec4 picture_numbers_level(float code, vec2 at, float level) {

@@ -135,6 +135,14 @@ public sealed class Material : IReadsOwnKeys
     public Handle<Picture> NormalPicture { get; set; }
     /// <summary>How much the normal map leans it.</summary>
     [Category(SurfaceSection), Usual(0, 2), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn, ToonDrawn)] public float NormalScale { get; set; } = 1;
+    /// <summary>How high the surface stands at each place: white at the mesh, black as deep under it as the relief is. What stands up hides and shades what is
+    /// beside it, though the mesh stays as flat as it is and keeps its outline. A custom surface shader reads its pictures where it says itself.</summary>
+    [Category(SurfaceSection), SavedAs("height_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(ReliefDepth)), SavedWith(ChannelKey, nameof(HeightChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)]
+    public Handle<Picture> HeightPicture { get; set; }
+    /// <summary>Which of the picture's channels it is read from.</summary>
+    [NotInFiles] public PictureChannel HeightChannel { get; set; }
+    /// <summary>How deep the height picture's black is under its white.</summary>
+    [Category(SurfaceSection), Usual(0, 0.1), Unit("m"), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn)] public float ReliefDepth { get; set; } = 0.02f;
     /// <summary>Light from everywhere kept out of creases.</summary>
     [Category(SurfaceSection), SavedAs("occlusion_texture"), UsedAs(PictureUse.Data), Multiplies(nameof(OcclusionStrength)), SavedWith(ChannelKey, nameof(OcclusionChannel)), UsedWhen(nameof(Shading), Standard, OpenPbrDrawn, ToonDrawn)]
     public Handle<Picture> OcclusionPicture { get; set; }

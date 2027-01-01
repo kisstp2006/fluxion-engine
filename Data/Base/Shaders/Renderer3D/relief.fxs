@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Relief: a material's height picture makes its flat mesh look as deep as it says, white at the mesh and black so far under it
+// as the material's relief is deep. The eye's ray is followed down from the mesh to where it meets what the picture shows, and the
+// material's other pictures are read there: what stands up hides what is behind it. From there a ray to each light says
+// whether something stands in its way, and a few places round it how open it is to the light from everywhere. The mesh keeps its outline, and
+// its depth in the frame. Where the whole relief would be no wider than a pixel it has faded into the normal picture, and takes no longer than that.
+// Included by lit.fxs after the pictures' functions and shadows.fxs, whose turn it takes its steps by.
+
+// How many pixels wide the whole depth is where the relief begins to be seen, and from where on all of it is.
+const vec2 relief_shown = vec2(0.5, 2.5);
+// How squarely the eye is let look on a relief at least: nearer to edge on its ray would go on along the picture for ever.
+const float least_relief_facing = 0.12;
+// And how high a light has to stand over it to have its way out of the relief followed farther.
+const float least_relief_rise = 0.08;
+// The texels a step goes along the picture, and the fewest and the most steps of a ray down and of one to a light.
+const float relief_texels_a_step = 1.25;
+const float least_relief_steps = 4.0;
+const uint most_relief_steps = 32u;
+const float least_relief_light_steps = 2.0;
+const uint most_relief_light_steps = 8u;
+// How many times the place found between two steps is drawn in.
+const uint relief_closings = 3u;
+// How much of a light is gone for each part of its ray's length that something stands over it: a light is not a point.
+const float relief_hardness = 7.0;
+// A place less deep than this share of the whole is on top of the relief, where nothing stands in a light's way.
+const float relief_on_top = 0.01;
+// The ways round a place its openness is read in, the places in each, and how many depths away the last of them is.
+const uint relief_ways = 4u;
+const uint relief_places_a_way = 2u;
+const float relief_around = 2.5;
+
+// Whether the pixel's material has a height picture (nought: no), which all pixels of a triangle have alike.
+private uint relief_on;
+// How deep the relief is at the pixel (metres, nought where it has faded), and how deep under the mesh the eye met it.
+private float relief_depth;
+private float relief_found;
+// Where it met it on the picture, the picture's code, the level it is read at and its size there in texels.
+private vec2 relief_place;
+private float relief_code;
+private float relief_level;
+private vec2 relief_size;
+// How the picture's place grows for each metre along the surface, and the surface's normal.
+private vec3 relief_along_u;
+private vec3 relief_along_v;
+private vec3 relief_up;
+// How the pictures' place changes across a pixel and down it, for reading them where a relief moved it (surface_colour).
+private vec4 relief_slope;
+
+bool has_relief() {
+    return compiled(material_relief) && relief_on != 0u;
+}
+
+// How deep under the mesh the picture is at a place, in metres.
+float relief_under(vec2 place) {
+    return (1.0 - number_in(picture_numbers_level(number_picture_of(relief_code), place, relief_level), relief_code)) * relief_depth;
+}
+
+// How the picture's place moves along a way in the world.
+vec2 relief_way(vec3 way) {
+    return vec2(dot(relief_along_u, way), dot(relief_along_v, way));
+}
+
+float relief_count(vec2 way, float least, uint most) {
+    return clamp(ceil(length(way * relief_size) / relief_texels_a_step), least, float(most));
+}
+
+// Where the eye, v from the surface, meets the material's relief on its pictures: uv itself where it has faded. place_x to uv_y are how the
+// pixel's place in the world and on the pictures changes across it and down it.
+vec2 relief_seen(uint material, vec2 uv, vec3 n, vec3 v, vec3 place_x, vec3 place_y, vec2 uv_x, vec2 uv_y) {
+    vec4 relief = material_at(material, material_texel_relief);
+    vec3 across = cross(place_y, n);
+    vec3 down = cross(n, place_x);
+    float area = dot(place_x, across);
+    float pixel = min(length(place_x), length(place_y));
+    relief_depth = abs(area) > 1e-20 ? relief.y * smoothstep(relief_shown.x, relief_shown.y, relief.y / max(pixel, 1e-9)) : 0.0;
+    relief_found = 0.0;
+    relief_place = uv;
+    relief_slope = vec4(uv_x, uv_y);
+    if (relief_depth > 0.0) {
+        relief_code = relief.x;
+        relief_up = n;
+        relief_along_u = (across * uv_x.x + down * uv_y.x) / area;
+        relief_along_v = (across * uv_x.y + down * uv_y.y) / area;
+        relief_level = 0.5 * log2(max(abs(uv_x.x * uv_y.y - uv_x.y * uv_y.x) * relief.z * relief.w, 1.0));
+        relief_size = relief.zw * exp2(-relief_level);
+        vec2 falls = -relief_way(v) / max(dot(n, v), least_relief_facing);
+        float count = relief_count(falls * relief_depth, least_relief_steps, most_relief_steps);
+        float step_down = relief_depth / count;
+        // The last place over the surface and how far over it that was, and the first one under it.
+        float over = 0.0;
+        float over_gap = relief_under(uv);
+        float under = relief_depth;
+        float under_gap = 0.0;
+        bool met = over_gap <= 0.0;
+        uint steps = loop_end(count, most_relief_steps);
+        [[dont_unroll]] for (uint taken = 0u; taken < steps; taken += 1u) {
+            if (!met) {
+                float deep = step_down * (float(taken) + 1.0 - shadow_turn);
+                float gap = relief_under(uv + falls * deep) - deep;
+                if (gap > 0.0) {
+                    over = deep;
+                    over_gap = gap;
+                } else {
+                    under = deep;
+                    under_gap = gap;
+                    met = true;
+                }
+            }
+        }
+        float found = mix(over, under, over_gap / max(over_gap - under_gap, 1e-9));
+        [[unroll]] for (uint closing = 0u; closing < relief_closings; closing += 1u) {
+            float gap = relief_under(uv + falls * found) - found;
+            if (gap > 0.0) {
+                over = found;
+                over_gap = gap;
+            } else {
+                under = found;
+                under_gap = gap;
+            }
+            found = mix(over, under, clamp(over_gap / max(over_gap - under_gap, 1e-9), 0.0, 1.0));
+        }
+        relief_found = found;
+        relief_place = uv + falls * found;
+    }
+    return relief_place;
+}
+
+// The relief's own normal, for a material without a normal picture.
+vec3 relief_normal(vec3 n) {
+    vec3 result = n;
+    if (relief_depth > 0.0) {
+        vec2 texel = vec2(1.0) / relief_size;
+        float rises_u = relief_under(relief_place - vec2(texel.x, 0.0)) - relief_under(relief_place + vec2(texel.x, 0.0));
+        float rises_v = relief_under(relief_place - vec2(0.0, texel.y)) - relief_under(relief_place + vec2(0.0, texel.y));
+        result = normalize(n - (relief_along_u * (rises_u / texel.x) + relief_along_v * (rises_v / texel.y)) * 0.5);
+    }
+    return result;
+}
+
+// How much of a light toward l reaches the place the eye met, past what stands round it.
+float relief_lit(vec3 l) {
+    float result = 1.0;
+    float rises = dot(relief_up, l);
+    if (relief_found > relief_depth * relief_on_top && rises > 0.0) {
+        float climb = max(rises, least_relief_rise);
+        vec2 way = relief_way(l) * (relief_found / climb);
+        float count = relief_count(way, least_relief_light_steps, most_relief_light_steps);
+        float worst = 0.0;
+        uint steps = loop_end(count, most_relief_light_steps);
+        [[dont_unroll]] for (uint taken = 0u; taken < steps; taken += 1u) {
+            float part = (float(taken) + 1.0 - 0.75 * shadow_turn) / count;
+            float over = relief_found * (1.0 - part) - relief_under(relief_place + way * part);
+            worst = max(worst, over * climb / (relief_found * part));
+        }
+        result = clamp(1.0 - worst * relief_hardness, 0.0, 1.0);
+    }
+    return result;
+}
+
+// How much of the light from everywhere reaches it.
+float relief_open() {
+    float closed = 0.0;
+    if (relief_depth > 0.0) {
+        vec3 side = normalize(cross(abs(relief_up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), relief_up));
+        vec3 other = cross(relief_up, side);
+        [[dont_unroll]] for (uint way = 0u; way < relief_ways; way += 1u) {
+            float angle = (float(way) + shadow_turn) * (two_pi / float(relief_ways));
+            vec2 along = relief_way(side * cos(angle) + other * sin(angle));
+            float highest = 0.0;
+            [[unroll]] for (uint place = 0u; place < relief_places_a_way; place += 1u) {
+                float away = relief_depth * relief_around * (float(place) + 1.0 - 0.5 * shadow_turn) / float(relief_places_a_way);
+                float rise = max(relief_found - relief_under(relief_place + along * away), 0.0);
+                highest = max(highest, rise * rise / (rise * rise + away * away));
+            }
+            closed = closed + highest;
+        }
+    }
+    return 1.0 - closed / float(relief_ways);
+}

@@ -10,6 +10,7 @@
 // defined, for a picture's number and a place on it:
 //   picture_colour(code, uv)   its colour, linear, at the pixel's own level;
 //   picture_numbers(code, uv)  its numbers as they were written (normals, roughness), at the pixel's own level;
+//   picture_colour_sloped(code, uv, slope), picture_numbers_sloped(code, uv, slope)  both by how the place is told to change across the pixel;
 //   picture_level(code, uv, level)  its colour at a level said, for what is read inside a loop;
 // and, for a ray leaving here inside a surface that lets light through, depth on along it (or as far as what is behind
 // when below nought) and blurred as much as roughness says:
@@ -22,6 +23,8 @@
 #include "openpbr.fxs"
 #include "surface-frame.fxs"
 #include "shadows.fxs"
+#include "relief.fxs"
+#include "own-pictures.fxs"
 #include "light-bins.fxs"
 
 #include "sky-ambient.fxs"
@@ -76,7 +79,7 @@ bool frame_has(uint flag) {
 vec4 numbers_or(float code, vec2 uv, vec4 otherwise) {
     vec4 result = otherwise;
     if (code >= 0.0) {
-        result = picture_numbers(code, uv);
+        result = own_numbers(code, uv);
     }
     return result;
 }
@@ -84,7 +87,7 @@ vec4 numbers_or(float code, vec2 uv, vec4 otherwise) {
 vec4 colour_or(float code, vec2 uv, vec4 otherwise) {
     vec4 result = otherwise;
     if (code >= 0.0) {
-        result = picture_colour(code, uv);
+        result = own_colour(code, uv);
     }
     return result;
 }
@@ -436,6 +439,9 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, vec3 vertex_n
     vec3 arrives = vec3(1.0);
     if (lights_here && terminator > 0.0) {
         arrives = light_toward(index, kind == light_sun, p, face, vertex_n, toward, shadow_reach);
+        if (has_relief()) {
+            arrives = arrives * relief_lit(toward);
+        }
     }
     // A body of the sky is shaded by the clouds between it and the point.
     if (kind == light_sun && lights_here && light_at(index, light_texel_up).x > 0.5) {
@@ -443,6 +449,11 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, vec3 vertex_n
     }
     scattered_light = lights_here ? scattered_before + (scattered_light - scattered_before) * arrives : scattered_before;
     return lights_here ? result * arrives : vec3(0.0);
+}
+
+// The way from a place to the eye.
+vec3 toward_eye(vec3 here) {
+    return eye_place.w > 0.5 ? -eye_forward.xyz : normalize(eye_place.xyz - here);
 }
 
 // How many lights reach a pixel: the suns and the binned lights whose bits its tile and depth both have.
@@ -492,8 +503,12 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     vec3 normal_y = ddy(unit_normal);
     vec4 first = material_at(material, material_texel_colour);
     vec4 details = material_at(material, material_texel_details);
-    vec4 base = first * picture_colour(details.x, uv);
     uint flags = uint(details.w + 0.5);
+    relief_on = flags & material_relief;
+    if (has_relief()) {
+        uv = relief_seen(material, uv, back_face ? -unit_normal : unit_normal, toward_eye(here), place_x, place_y, uv_x, uv_y);
+    }
+    vec4 base = first * own_colour(details.x, uv);
     float exposure = frame_exposure();
     least_light_seen = least_seen / max(exposure, least_exposure);
     vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
@@ -531,7 +546,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec4 metal_rough = material_at(material, material_texel_metal);
         vec4 surface_maps = material_at(material, material_texel_maps);
         vec4 emission = material_at(material, material_texel_emission);
-        vec3 v = eye_place.w > 0.5 ? -eye_forward.xyz : normalize(eye_place.xyz - here);
+        vec3 v = toward_eye(here);
         vec3 n = normalize(smooth_normal);
         n = back_face ? -n : n;
         vec3 face = normalize(cross(place_x, place_y));
@@ -548,7 +563,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             tangent = frame_tangent;
             bitangent = frame_bitangent;
         }
-        vec2 pictured = metal_and_rough(metal_rough.z, details.y, uv);
+        vec2 pictured = own_metal_and_rough(metal_rough.z, details.y, uv);
         float metallic = clamp(metal_rough.x * pictured.x, 0.0, 1.0);
         float roughness = clamp(metal_rough.y * pictured.y, least_roughness, 1.0);
         if (compiled(material_openpbr) && (flags & material_openpbr) != 0u) {
@@ -558,7 +573,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             roughness = clamp(roughness * open_times.y, least_roughness, 1.0);
             metallic = clamp(metallic * open_times.z, 0.0, 1.0);
         }
-        float occlusion = 1.0 + surface_maps.y * (number_or(surface_maps.z, uv, 1.0) - 1.0);
+        float occlusion = 1.0 + surface_maps.y * (own_number_or(surface_maps.z, uv, 1.0) - 1.0);
         vec3 emitted = emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb;
         if (custom) {
             vec3 normal_texel = metal_rough.w >= 0.0 ? picture_numbers(metal_rough.w, uv).xyz : vec3(0.5, 0.5, 1.0);
@@ -573,7 +588,12 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
                 n = mapped_normal(NORMAL_MAP, surface_maps.x, tangent, bitangent, n);
             }
         } else if (metal_rough.w >= 0.0) {
-            n = mapped_normal(picture_numbers(metal_rough.w, uv).xyz, surface_maps.x, tangent, bitangent, n);
+            n = mapped_normal(own_numbers(metal_rough.w, uv).xyz, surface_maps.x, tangent, bitangent, n);
+        } else if (has_relief()) {
+            n = relief_normal(n);
+        }
+        if (has_relief()) {
+            occlusion = min(occlusion, relief_open());
         }
         base = vec4(decalled_colour(base.rgb), base.a);
         metallic = clamp(decalled_metallic(metallic), 0.0, 1.0);
@@ -610,7 +630,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (compiled(material_specular)) {
             vec4 specular = material_at(material, material_texel_specular);
             vec4 specular_maps = material_at(material, material_texel_coat);
-            specular_weight = specular.x * number_or(specular_maps.x, uv, 1.0);
+            specular_weight = specular.x * own_number_or(specular_maps.x, uv, 1.0);
             specular_colour = specular.yzw * colour_or(specular_maps.y, uv, vec4(1.0)).rgb;
         }
         vec3 dielectric_f0 = min(vec3(f0_of_ior(ior)) * specular_colour, vec3(1.0)) * specular_weight;
@@ -624,9 +644,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (compiled(material_iridescence)) {
             vec4 film_values = material_at(material, material_texel_thickness);
             vec4 film_range = material_at(material, material_texel_film);
-            float amount = film_values.z * number_or(film_range.z, uv, 1.0);
+            float amount = film_values.z * own_number_or(film_range.z, uv, 1.0);
             if (amount > 0.0) {
-                float thickness = mix(film_range.x, film_range.y, number_or(film_range.w, uv, 1.0));
+                float thickness = mix(film_range.x, film_range.y, own_number_or(film_range.w, uv, 1.0));
                 film = vec4(thin_film_fresnel(1.0, film_values.w, n_v, thickness, f0), amount);
                 single = mix(single, film.rgb * (table.x + table.y), amount);
             }
@@ -638,12 +658,12 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         float through_depth = 0.0;
         if (compiled(material_transmission)) {
             vec4 sheen_maps = material_at(material, material_texel_sheen_maps);
-            transmission = sheen_maps.z * number_or(sheen_maps.w, uv, 1.0);
+            transmission = sheen_maps.z * own_number_or(sheen_maps.w, uv, 1.0);
             transmitted = base.rgb * (transmission * (1.0 - metallic));
             if (compiled(material_volume)) {
                 vec4 attenuation = material_at(material, material_texel_attenuation);
                 vec4 thickness_values = material_at(material, material_texel_thickness);
-                float thickness = thickness_values.x * number_or(thickness_values.y, uv, 1.0);
+                float thickness = thickness_values.x * own_number_or(thickness_values.y, uv, 1.0);
                 if (attenuation.w > 0.0 && thickness > 0.0) {
                     transmitted = transmitted * pow(max(attenuation.rgb, vec3(least_length)), vec3(thickness / attenuation.w));
                 }
@@ -657,14 +677,14 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             vec4 subsurface = material_at(material, material_texel_subsurface);
             vec4 subsurface_tint = material_at(material, material_texel_subsurface_colour);
             vec4 reach = material_at(material, material_texel_reach);
-            float weight = subsurface.x * number_or(subsurface.y, uv, 1.0);
+            float weight = subsurface.x * own_number_or(subsurface.y, uv, 1.0);
             scatter_radius = reach.rgb;
             subsurface_slot = subsurface.z;
             spreads_on_screen = compiled(material_subsurface) && subsurface.z >= 0.0 && weight > 0.0 ? 1u : 0u;
             translucency.w = spreads_on_screen != 0u ? reach.w : 0.0;
             vec4 through = material_at(material, material_texel_through);
             vec4 through_maps = material_at(material, material_texel_through_maps);
-            float through_amount = through.x * number_or(through_maps.x, uv, 1.0);
+            float through_amount = through.x * own_number_or(through_maps.x, uv, 1.0);
             vec3 through_colour = through.yzw * colour_or(through_maps.y, uv, vec4(1.0)).rgb;
             if (open_drawn != 0u) {
                 scatter_colour = open_sub.rgb * (open_sub.w * (1.0 - metallic) * (1.0 - open_transmit.w));
@@ -701,13 +721,13 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         if (compiled(material_clearcoat)) {
             vec4 coat_values = material_at(material, material_texel_coat);
             vec4 coat_maps = material_at(material, material_texel_coat_maps);
-            float coat_factor = coat_values.z * number_or(coat_maps.x, uv, 1.0);
+            float coat_factor = coat_values.z * own_number_or(coat_maps.x, uv, 1.0);
             if (coat_factor > 0.0) {
-                float coat_roughness = clamp(coat_values.w * number_or(coat_maps.y, uv, 1.0), least_roughness, 1.0);
+                float coat_roughness = clamp(coat_values.w * own_number_or(coat_maps.y, uv, 1.0), least_roughness, 1.0);
                 float coat_alpha = coat_roughness * coat_roughness;
                 coat_roughness = sqrt(sqrt(min(coat_alpha * coat_alpha + pixel_spread, 1.0)));
                 if (coat_maps.z >= 0.0) {
-                    coat_normal = mapped_normal(picture_numbers(coat_maps.z, uv).xyz, coat_maps.w, tangent, bitangent, vertex_normal);
+                    coat_normal = mapped_normal(own_numbers(coat_maps.z, uv).xyz, coat_maps.w, tangent, bitangent, vertex_normal);
                 }
                 float coat_n_v = clamp(dot(coat_normal, v), least_length, 1.0);
                 vec4 coat_table = reflectance_at(coat_roughness, coat_n_v);
@@ -721,7 +741,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             vec4 sheen_values = material_at(material, material_texel_sheen);
             vec4 sheen_maps = material_at(material, material_texel_sheen_maps);
             vec3 sheen_colour = sheen_values.rgb * colour_or(sheen_maps.x, uv, vec4(1.0)).rgb;
-            float sheen_roughness = clamp(sheen_values.w * number_or(sheen_maps.y, uv, 1.0), least_sheen_roughness, 1.0);
+            float sheen_roughness = clamp(sheen_values.w * own_number_or(sheen_maps.y, uv, 1.0), least_sheen_roughness, 1.0);
             float strongest = max(sheen_colour.r, max(sheen_colour.g, sheen_colour.b));
             if (strongest > 0.0) {
                 float thrown_back = sheen_albedo(n_v, sheen_roughness);
@@ -751,7 +771,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec3 reflected = reflect(-v, n);
         float specular_left = specular_occlusion(n_v, occlusion, roughness);
         if (more.z >= 0.0) {
-            vec3 bent = mapped_normal(picture_numbers(more.z, uv).xyz, 1.0, tangent, bitangent, vertex_normal);
+            vec3 bent = mapped_normal(own_numbers(more.z, uv).xyz, 1.0, tangent, bitangent, vertex_normal);
             specular_left = specular_occlusion_bent(bent, reflected, occlusion, roughness);
         }
         specular_left = specular_left * horizon_occlusion(reflected, face);

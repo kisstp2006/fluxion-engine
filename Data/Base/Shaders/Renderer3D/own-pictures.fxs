@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The pictures of the surface a pixel is lit as, at the pixel's own level. Where a relief moved the place they are read at (relief.fxs), it
+// jumps from a pixel to the next: they are read by how the surface itself goes by, or every edge of the relief would have a seam.
+// Included by lit.fxs after picture-number.fxs.
+
+vec4 own_colour(float code, vec2 uv) {
+    vec4 result = vec4(0.0);
+    if (has_relief()) {
+        result = picture_colour_sloped(code, uv, relief_slope);
+    } else {
+        result = picture_colour(code, uv);
+    }
+    return result;
+}
+
+vec4 own_numbers(float code, vec2 uv) {
+    vec4 result = vec4(0.0);
+    if (has_relief()) {
+        result = picture_numbers_sloped(code, uv, relief_slope);
+    } else {
+        result = picture_numbers(code, uv);
+    }
+    return result;
+}
+
+float own_number_or(float code, vec2 uv, float otherwise) {
+    float result = otherwise;
+    if (code >= 0.0) {
+        result = number_in(own_numbers(number_picture_of(code), uv), code);
+    }
+    return result;
+}
+
+vec2 own_metal_and_rough(float metal_code, float rough_code, vec2 uv) {
+    vec2 result = vec2(1.0);
+    if (has_relief()) {
+        result = vec2(own_number_or(metal_code, uv, 1.0), own_number_or(rough_code, uv, 1.0));
+    } else {
+        result = metal_and_rough(metal_code, rough_code, uv);
+    }
+    return result;
+}
