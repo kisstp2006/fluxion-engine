@@ -62,6 +62,39 @@ public readonly record struct FreeView3D(Transform3D Placed, float Distance = Fr
     /// <summary>Goes round what it looks at.</summary>
     public FreeView3D TurnedAbout(Vector2 byPixels) => Turned(byPixels).About(Pivot, Distance);
 
+    /// <summary>Stands on a side of what it looks at, as far from it as before and upright. Straight above and below it has the world's right to its own right.</summary>
+    /// <param name="side">The way from there to it, of any length.</param>
+    public FreeView3D SeenFrom(Vector3 side)
+    {
+        var way = Vector3.Normalize(side);
+        return Facing(IsUpright(way) ? 0 : MathF.Atan2(way.X, way.Z), -PitchOf(way), Pivot, Distance);
+    }
+
+    /// <summary>On the way to another look, going round what is looked at: the shorter way, and never tilted.</summary>
+    /// <param name="share">0 for this look, 1 for the other.</param>
+    public FreeView3D PartWayTo(in FreeView3D other, float share)
+    {
+        var ((yaw, pitch), (lastYaw, lastPitch)) = (Angles, other.Angles);
+        return Facing(yaw + MathF.IEEERemainder(lastYaw - yaw, MathF.Tau) * share, float.Lerp(pitch, lastPitch, share), Vector3.Lerp(Pivot, other.Pivot, share), float.Lerp(Distance, other.Distance, share));
+    }
+
+    private static bool IsUpright(Vector3 way) => MathF.Abs(way.Y) > 0.9999f;
+    /// <summary>Of its two sides, and not of its height alone: near straight up that hardly changes, and the angle would be off by much.</summary>
+    private static float PitchOf(Vector3 way) => MathF.Atan2(way.Y, new Vector2(way.X, way.Z).Length());
+
+    /// <summary>How far it is turned to the left and up, in radians.</summary>
+    private (float Yaw, float Pitch) Angles
+    {
+        get
+        {
+            var (way, right) = (Placed.Forward, Placed.Right);
+            return (IsUpright(way) ? MathF.Atan2(-right.Z, right.X) : MathF.Atan2(-way.X, -way.Z), PitchOf(way));
+        }
+    }
+
+    private FreeView3D Facing(float yaw, float pitch, Vector3 pivot, float distance) =>
+        (this with { Placed = Placed with { Rotation = Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0) } }).About(pivot, distance);
+
     /// <summary>Goes aside with the pointer, as if it held the world.</summary>
     /// <param name="pixel">How long a pixel is there: <see cref="PixelAtPivot"/>.</param>
     public FreeView3D Slid(Vector2 byPixels, float pixel) => At(Placed.Position + (Placed.Up * byPixels.Y - Placed.Right * byPixels.X) * pixel);

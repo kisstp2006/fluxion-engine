@@ -401,6 +401,7 @@ internal static partial class Program
         CubicCurves,
         FreeLooks,
         InputLent,
+        SeenFromSides,
         ScriptsByType,
         ScenesMadeReady,
         FilesOfFieldsReadAhead,
@@ -522,9 +523,10 @@ internal static partial class Program
             CallLate(args);
             return 0;
         }
-        int[] part = [.. (args is [var asked] ? asked : "1/1").Split('/').Select(int.Parse)];
+        // A part of all, as "2/4", or those that are named.
+        int[] part = [.. (args is [var asked] && asked.Contains('/') ? asked : "1/1").Split('/').Select(int.Parse)];
         var (first, end) = (Tests.Length * (part[0] - 1) / part[1], Tests.Length * part[0] / part[1]);
-        foreach (var test in Tests[first..end])
+        foreach (var test in args.Length == 0 || args[0].Contains('/') ? Tests[first..end] : Tests.Where(test => args.Contains(test.Method.Name)))
         {
             var started = Stopwatch.GetTimestamp();
             test();

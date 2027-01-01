@@ -52,6 +52,34 @@ internal static partial class Program
         Check(new FreeView2D(new(10.3f, 5.2f)).OnPixels(new(101, 100)).Middle == new Vector2(10.5f, 5), "pictures lie on whole pixels, also in one of an odd size");
     }
 
+    /// <summary>A look from a side, and the way there: about the same thing, the shorter way round, and with the world upright all along.</summary>
+    private static void SeenFromSides()
+    {
+        var pivot = new Vector3(3, -1, 4);
+        var look = new FreeView3D(Transform3D.At(pivot + new Vector3(0, 0, 6)), 6);
+        foreach (var x in (ReadOnlySpan<int>)[-1, 0, 1])
+            foreach (var y in (ReadOnlySpan<int>)[-1, 0, 1])
+                foreach (var z in (ReadOnlySpan<int>)[-1, 0, 1])
+                {
+                    if ((x, y, z) == (0, 0, 0)) continue;
+                    var (side, seen) = (Vector3.Normalize(new(x, y, z)), look.SeenFrom(new(x, y, z)));
+                    Check(Vector3.Distance(seen.Placed.Position, pivot + side * 6) < 1e-4f && Vector3.Distance(seen.Pivot, pivot) < 1e-4f, $"from {side} it looks at the same as before, from as far");
+                    Check(MathF.Abs(seen.Placed.Right.Y) < 1e-5f, $"and is upright from {side}");
+                }
+        Check(Vector3.Distance(look.SeenFrom(Vector3.UnitY).Placed.Right, Vector3.UnitX) < 1e-5f && Vector3.Distance(look.SeenFrom(-Vector3.UnitY).Placed.Right, Vector3.UnitX) < 1e-5f, "straight above and below the right stays the right");
+
+        var (from, to) = (look.SeenFrom(new(0.2f, 0, -1)), look.SeenFrom(new(-0.2f, 0, -1)));
+        for (var step = 0; step <= 10; step++)
+        {
+            var on = from.PartWayTo(to, step / 10f);
+            Check(Vector3.Dot(Vector3.Normalize(on.Placed.Position - pivot), -Vector3.UnitZ) > 0.97f, "it goes past the back, not round by the front");
+            Check(Vector3.Distance(on.Pivot, pivot) < 1e-4f && MathF.Abs(on.Distance - 6) < 1e-4f, "about the same thing and no nearer");
+        }
+        var above = look.SeenFrom(Vector3.UnitY);
+        for (var step = 0; step <= 10; step++) Check(MathF.Abs(above.PartWayTo(look.SeenFrom(Vector3.UnitX), step / 10f).Placed.Right.Y) < 1e-5f, "from above to a side it is never tilted");
+        Check(Vector3.Distance(above.PartWayTo(to, 1).Placed.Position, to.Placed.Position) < 1e-4f && Vector3.Distance(above.PartWayTo(to, 0).Placed.Position, above.Placed.Position) < 1e-4f, "it begins and ends where it should");
+    }
+
     /// <summary>A tool that works in the game's own picture has the mouse and the keys for itself for as long as it wants them.</summary>
     private static void InputLent()
     {
