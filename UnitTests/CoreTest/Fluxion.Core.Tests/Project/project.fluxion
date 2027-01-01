@@ -1,0 +1,11 @@
+{
+  "fluxion_project": 2,
+  // Two of these would have one name in C#.
+  "input": {
+    "actions": [
+      { "name": "move_left", "group": "Movement", "bindings": [{ "type": "key", "key": "a" }] },
+      { "name": "move left", "bindings": [] },
+      { "name": "pause", "group": "Game", "fixed": true, "bindings": [{ "type": "key", "key": "escape" }] },
+    ]
+  }
+}

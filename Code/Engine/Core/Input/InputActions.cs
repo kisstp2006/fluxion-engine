@@ -15,7 +15,9 @@ namespace Fluxion.Core.Input;
 
 /// <summary>An action as a project file holds it: a name, the inputs that set it off, and how far a stick or a
 /// trigger has to go before it counts.</summary>
-public sealed record InputActionDefinition(string Name, InputBinding[] Bindings, float Deadzone = InputAction.DefaultDeadzone)
+/// <param name="Group">The heading it stands under (<see cref="InputAction.Group"/>).</param>
+/// <param name="IsFixed">Whether the player may not change its inputs (<see cref="InputAction.IsFixed"/>).</param>
+public sealed record InputActionDefinition(string Name, InputBinding[] Bindings, float Deadzone = InputAction.DefaultDeadzone, string Group = "", bool IsFixed = false)
     : ISettingValue<InputActionDefinition>
 {
     static bool ISettingValue<InputActionDefinition>.TryReadSetting(JsonElement value, [NotNullWhen(true)] out InputActionDefinition? read)
@@ -32,7 +34,7 @@ public sealed record InputActionDefinition(string Name, InputBinding[] Bindings,
     }
 
     static void ISettingValue<InputActionDefinition>.WriteSetting(Utf8JsonWriter writer, InputActionDefinition value) =>
-        InputActions.WriteAction(writer, value.Name, value.Bindings, value.Deadzone);
+        InputActions.WriteAction(writer, value.Name, value.Bindings, value.Deadzone, value.Group, value.IsFixed);
 }
 
 /// <summary>A binding as the frame's loop reads it: what it reads already turned into a bit or an index.</summary>
@@ -124,6 +126,13 @@ public sealed class InputAction : IScriptHandle<InputAction>
 
     public IReadOnlyList<InputBinding> Bindings => BindingList;
 
+    /// <summary>The heading it stands under where a menu or the editor lists the actions, <c>Movement</c>; empty for none.</summary>
+    public string Group { get; private set; } = "";
+
+    /// <summary>Whether its inputs are the game's alone: a menu that lets the player choose inputs leaves it out, and <see cref="PlayerBindings"/> changes
+    /// nothing of it.</summary>
+    public bool IsFixed { get; private set; }
+
     /// <summary>False once the action is taken out of its set.</summary>
     [ScriptApi, GraphNode("Action is valid", "Input", Icon = "eye")] public bool Alive => _input != null;
 
@@ -214,7 +223,7 @@ public sealed class InputAction : IScriptHandle<InputAction>
 
     internal void Define(InputActionDefinition definition)
     {
-        Deadzone = definition.Deadzone;
+        (Deadzone, Group, IsFixed) = (definition.Deadzone, definition.Group, definition.IsFixed);
         _given.Clear();
         _given.AddRange(definition.Bindings.Distinct());
         ApplyPlayer();
@@ -224,7 +233,12 @@ public sealed class InputAction : IScriptHandle<InputAction>
     internal void ApplyPlayer()
     {
         if (_set is null) return;
-        _set.Player.Apply(Name, _given, BindingList);
+        if (!IsFixed) _set.Player.Apply(Name, _given, BindingList);
+        else
+        {
+            BindingList.Clear();
+            BindingList.AddRange(_given);
+        }
         BindingsChanged();
     }
 
@@ -257,8 +271,6 @@ public sealed class InputActions : IScriptCurrent<InputActions>
 {
     /// <summary>The version <see cref="Write"/> puts at the top of a file, and <see cref="Read"/> takes.</summary>
     public const int FileVersion = 1;
-    /// <summary>What a file calls the headset's controllers, where it names a controller by its slot's number.</summary>
-    private const string HeadsetPadName = "headset";
     private const string VersionField = "fluxion_input_map";
 
     /// <summary>What an interface is moved round by. A key of <c>ui_next</c> with Shift held is <c>ui_previous</c> as well.</summary>
@@ -474,50 +486,23 @@ public sealed class InputActions : IScriptCurrent<InputActions>
             writer.WriteStartObject();
             writer.WriteNumber(VersionField, FileVersion);
             writer.WriteStartArray("actions");
-            foreach (var action in _actions) WriteAction(writer, action.Name, action.BindingList, action.Deadzone);
+            foreach (var action in _actions) WriteAction(writer, action.Name, action.BindingList, action.Deadzone, action.Group, action.IsFixed);
             writer.WriteEndArray();
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    internal static void WriteAction(Utf8JsonWriter writer, string name, IReadOnlyList<InputBinding> bindings, float deadzone)
+    internal static void WriteAction(Utf8JsonWriter writer, string name, IReadOnlyList<InputBinding> bindings, float deadzone, string group, bool isFixed)
     {
         writer.WriteStartObject();
         writer.WriteString("name", name);
+        if (group.Length > 0) writer.WriteString("group", group);
+        if (isFixed) writer.WriteBoolean("fixed", true);
         if (deadzone != InputAction.DefaultDeadzone) writer.WriteNumber("deadzone", deadzone);
         writer.WriteStartArray("bindings");
-        foreach (var binding in bindings) WriteBinding(writer, binding);
+        foreach (var binding in bindings) binding.Write(writer);
         writer.WriteEndArray();
-        writer.WriteEndObject();
-    }
-
-    internal static void WriteBinding(Utf8JsonWriter writer, in InputBinding binding)
-    {
-        writer.WriteStartObject();
-        switch (binding.Kind)
-        {
-            case InputBindingKind.Key:
-                writer.WriteString("type", "key");
-                writer.WriteString("key", EnumNames<Key>.Name(binding.Key));
-                if (!binding.Physical) writer.WriteBoolean("physical", false);
-                break;
-            case InputBindingKind.MouseButton:
-                writer.WriteString("type", "mouse_button");
-                writer.WriteString("button", EnumNames<MouseButton>.Name(binding.MouseButton));
-                break;
-            case InputBindingKind.PadButton:
-                writer.WriteString("type", "pad_button");
-                writer.WriteString("button", EnumNames<GamepadButton>.Name(binding.PadButton));
-                break;
-            case InputBindingKind.PadAxis:
-                writer.WriteString("type", "pad_axis");
-                writer.WriteString("axis", EnumNames<GamepadAxis>.Name(binding.PadAxis));
-                if (binding.Direction == AxisDirection.Negative) writer.WriteString("direction", "negative");
-                break;
-        }
-        if (binding.Pad == InputBinding.HeadsetPad) writer.WriteString("pad", HeadsetPadName);
-        else if (binding.Pad != InputBinding.AnyPad) writer.WriteNumber("pad", binding.Pad);
         writer.WriteEndObject();
     }
 
@@ -543,28 +528,9 @@ public sealed class InputActions : IScriptCurrent<InputActions>
     internal static InputActionDefinition ReadAction(JsonElement element)
     {
         var deadzone = element.TryGetProperty("deadzone", out var deadzoneElement) ? deadzoneElement.GetSingle() : InputAction.DefaultDeadzone;
-        InputBinding[] bindings = element.TryGetProperty("bindings", out var bindingElements) ? [.. bindingElements.EnumerateArray().Select(ReadBinding)] : [];
-        return new InputActionDefinition(Text(element, "name"), bindings, deadzone);
-    }
-
-    internal static InputBinding ReadBinding(JsonElement element)
-    {
-        var pad = !element.TryGetProperty("pad", out var padElement) ? InputBinding.AnyPad
-            : padElement.ValueKind != JsonValueKind.String ? padElement.GetInt32()
-            : padElement.ValueEquals(HeadsetPadName) ? InputBinding.HeadsetPad
-            : throw new FormatException($"no controller is called '{padElement.GetString()}'");
-        var type = element.GetProperty("type").GetString();
-        return type switch
-        {
-            "key" => InputBinding.OfKey(EnumNames<Key>.Parse(Text(element, "key")),
-                                        !element.TryGetProperty("physical", out var physical) || physical.GetBoolean()),
-            "mouse_button" => InputBinding.OfMouseButton(EnumNames<MouseButton>.Parse(Text(element, "button"))),
-            "pad_button" => InputBinding.OfPadButton(EnumNames<GamepadButton>.Parse(Text(element, "button")), pad),
-            "pad_axis" => InputBinding.OfPadAxis(EnumNames<GamepadAxis>.Parse(Text(element, "axis")),
-                                                 element.TryGetProperty("direction", out var direction) && direction.GetString() == "negative"
-                                                     ? AxisDirection.Negative : AxisDirection.Positive, pad),
-            _ => throw new FormatException($"no input binding is of type \"{type}\""),
-        };
+        InputBinding[] bindings = element.TryGetProperty("bindings", out var bindingElements) ? [.. bindingElements.EnumerateArray().Select(InputBinding.Read)] : [];
+        return new InputActionDefinition(Text(element, "name"), bindings, deadzone, element.TryGetProperty("group", out var group) ? group.GetString() ?? "" : "",
+            element.TryGetProperty("fixed", out var isFixed) && isFixed.GetBoolean());
     }
 
     private static string Text(JsonElement element, string field) => element.GetProperty(field).GetString() ?? "";

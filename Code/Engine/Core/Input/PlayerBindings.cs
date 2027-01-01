@@ -17,7 +17,8 @@ namespace Fluxion.Core.Input;
 /// player.Reset(jump);                                                  // as the game has it
 /// player.ResetAll();                                                   // every action
 /// </code>
-/// <see cref="InputManager.Listen"/> waits for the input a menu is to give here.</summary>
+/// <see cref="InputManager.Listen"/> waits for the input a menu is to give here. An action that the game keeps as it is
+/// (<see cref="InputAction.IsFixed"/>) is not changed.</summary>
 public sealed class PlayerBindings
 {
     /// <summary>The version <see cref="Write"/> puts at the top of a file, and <see cref="Read"/> takes.</summary>
@@ -42,10 +43,10 @@ public sealed class PlayerBindings
 
     /// <summary>Puts <paramref name="binding"/> where <paramref name="old"/> is among the action's inputs, at its place in
     /// their order. In the place of an input of one controller's slot, it is of that slot too: which player has which
-    /// controller is the game's to say. False where the action has no <paramref name="old"/>.</summary>
+    /// controller is the game's to say. False where the action has no <paramref name="old"/>, or is not the player's to change.</summary>
     public bool Replace(InputAction action, InputBinding old, InputBinding binding)
     {
-        if (!action.BindingList.Contains(old)) return false;
+        if (action.IsFixed || !action.BindingList.Contains(old)) return false;
         binding = InSlotOf(binding, old);
         if (binding == old) return true;
         // It has that input already, so the old one only goes.
@@ -55,7 +56,7 @@ public sealed class PlayerBindings
     /// <summary>One more input for the action; false for one it has already.</summary>
     public bool Add(InputAction action, InputBinding binding)
     {
-        if (action.BindingList.Contains(binding)) return false;
+        if (action.IsFixed || action.BindingList.Contains(binding)) return false;
         var changes = ChangesOf(action);
         // One the player took away comes back as it was.
         if (changes.RemoveAll(change => change.From == binding && change.To is null) == 0) changes.Add(new Change(null, binding));
@@ -64,7 +65,7 @@ public sealed class PlayerBindings
     }
 
     /// <summary>One input less for the action; false where it does not have it.</summary>
-    public bool Remove(InputAction action, InputBinding binding) => action.BindingList.Contains(binding) && Alter(action, binding, null);
+    public bool Remove(InputAction action, InputBinding binding) => !action.IsFixed && action.BindingList.Contains(binding) && Alter(action, binding, null);
 
     private bool Alter(InputAction action, InputBinding old, InputBinding? binding)
     {
@@ -168,7 +169,7 @@ public sealed class PlayerBindings
     {
         if (binding is not { } input) return;
         writer.WritePropertyName(side);
-        InputActions.WriteBinding(writer, input);
+        input.Write(writer);
     }
 
     /// <summary>Takes the changes a file <see cref="Write"/> wrote holds, in the place of those there are. What it says of
@@ -197,7 +198,7 @@ public sealed class PlayerBindings
 
     private static bool TryReadChange(JsonElement element, out Change change, [NotNullWhen(false)] out string? problem)
     {
-        InputBinding? Side(string side) => element.TryGetProperty(side, out var binding) ? InputActions.ReadBinding(binding) : null;
+        InputBinding? Side(string side) => element.TryGetProperty(side, out var binding) ? InputBinding.Read(binding) : null;
         (change, problem) = (default, null);
         try
         {

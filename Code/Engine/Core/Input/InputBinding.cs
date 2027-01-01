@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text;
+using System.Text.Json;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -46,9 +47,82 @@ public readonly record struct InputBinding
     public static InputBinding OfPadAxis(GamepadAxis axis, AxisDirection direction = AxisDirection.Positive, int pad = AnyPad) =>
         new() { Kind = InputBindingKind.PadAxis, PadAxis = axis, Direction = direction, Pad = pad };
 
-    internal InputBinding WithPad(int pad) => this with { Pad = pad };
+    /// <summary>The same input of one controller alone, of <see cref="AnyPad"/> or of <see cref="HeadsetPad"/>.</summary>
+    public InputBinding WithPad(int pad) => this with { Pad = pad };
 
     public InputDevice Device => Kind is InputBindingKind.Key or InputBindingKind.MouseButton ? InputDevice.Keyboard : InputDevice.Pad;
+
+    // ---- In a file
+
+    private const string HeadsetPadName = "headset";
+
+    /// <summary>Writes it as <c>project.fluxion</c> has the inputs of an action: <c>{ "type": "key", "key": "space" }</c>.</summary>
+    public void Write(Utf8JsonWriter writer)
+    {
+        writer.WriteStartObject();
+        switch (Kind)
+        {
+            case InputBindingKind.Key:
+                writer.WriteString("type", "key");
+                writer.WriteString("key", EnumNames<Key>.Name(Key));
+                if (!Physical) writer.WriteBoolean("physical", false);
+                break;
+            case InputBindingKind.MouseButton:
+                writer.WriteString("type", "mouse_button");
+                writer.WriteString("button", EnumNames<MouseButton>.Name(MouseButton));
+                break;
+            case InputBindingKind.PadButton:
+                writer.WriteString("type", "pad_button");
+                writer.WriteString("button", EnumNames<GamepadButton>.Name(PadButton));
+                break;
+            case InputBindingKind.PadAxis:
+                writer.WriteString("type", "pad_axis");
+                writer.WriteString("axis", EnumNames<GamepadAxis>.Name(PadAxis));
+                if (Direction == AxisDirection.Negative) writer.WriteString("direction", "negative");
+                break;
+        }
+        if (Pad == HeadsetPad) writer.WriteString("pad", HeadsetPadName);
+        else if (Pad != AnyPad) writer.WriteNumber("pad", Pad);
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Reads what <see cref="Write"/> wrote.</summary>
+    /// <returns>False where the file names an input that this version of the engine does not know.</returns>
+    public static bool TryRead(JsonElement element, out InputBinding read)
+    {
+        try
+        {
+            read = Read(element);
+            return true;
+        }
+        catch (Exception wrong) when (wrong is FormatException or KeyNotFoundException or InvalidOperationException)
+        {
+            read = default;
+            return false;
+        }
+    }
+
+    internal static InputBinding Read(JsonElement element)
+    {
+        var pad = !element.TryGetProperty("pad", out var padElement) ? AnyPad
+            : padElement.ValueKind != JsonValueKind.String ? padElement.GetInt32()
+            : padElement.ValueEquals(HeadsetPadName) ? HeadsetPad
+            : throw new FormatException($"no controller is called '{padElement.GetString()}'");
+        var type = element.GetProperty("type").GetString();
+        return type switch
+        {
+            "key" => OfKey(EnumNames<Key>.Parse(Text(element, "key")), !element.TryGetProperty("physical", out var physical) || physical.GetBoolean()),
+            "mouse_button" => OfMouseButton(EnumNames<MouseButton>.Parse(Text(element, "button"))),
+            "pad_button" => OfPadButton(EnumNames<GamepadButton>.Parse(Text(element, "button")), pad),
+            "pad_axis" => OfPadAxis(EnumNames<GamepadAxis>.Parse(Text(element, "axis")),
+                                     element.TryGetProperty("direction", out var direction) && direction.GetString() == "negative" ? AxisDirection.Negative : AxisDirection.Positive, pad),
+            _ => throw new FormatException($"no input binding is of type \"{type}\""),
+        };
+
+        static string Text(JsonElement element, string field) => element.GetProperty(field).GetString() ?? "";
+    }
+
+    // ---- What it is called
 
     /// <summary>What a player reads it as: "Space", "Left Mouse", "Pad A", "Left Stick Left", and which controller
     /// when it is one's alone.</summary>

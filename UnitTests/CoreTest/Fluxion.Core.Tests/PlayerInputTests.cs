@@ -3,6 +3,8 @@
 // a newer version of the game, written and read back; and a menu that waits for
 // the next key, button or push of a stick.
 using Fluxion.Core.Files;
+using Fluxion.Core.Project;
+using GameActions = Fluxion.Core.Tests.GameActions;
 
 internal static partial class Program
 {
@@ -48,6 +50,45 @@ internal static partial class Program
         Check(again.Actions["jump"].Bindings.SequenceEqual(PlayerGame[0].Bindings) && !again.Actions.Player.AnyChanged, "one action as the game has it");
         player.ResetAll();
         Check(input.Actions["jump"].Bindings.Count == 3 && !player.AnyChanged, "and every action");
+
+        // One that is not the player's to change, though an earlier version of the game let them.
+        again = new InputManager();
+        again.Actions.Player.Read("""{ "actions": { "pause": [ { "from": { "type": "key", "key": "escape" }, "to": { "type": "key", "key": "p" } } ] } }""");
+        var pause = again.Actions.Add(new InputActionDefinition("pause", [key(Key.Escape)], Group: "Game", IsFixed: true));
+        Check(pause is { Group: "Game", IsFixed: true } && pause.Bindings.Single() == key(Key.Escape), "an action whose inputs are the game's alone keeps them");
+        Check(!again.Actions.Player.Add(pause, key(Key.P)) && !again.Actions.Player.Remove(pause, key(Key.Escape)) && !again.Actions.Player.Replace(pause, key(Key.Escape), key(Key.P))
+              && pause.Bind(key(Key.Pause)) && pause.Bindings.SequenceEqual([key(Key.Escape), key(Key.Pause)]), "and takes another from the game alone");
+
+        // As the project's file has them, by the names that code was given of it.
+        using (var files = new GameFiles(Path.Combine(AppContext.BaseDirectory, "Project"), TestUserFolder))
+        using (var project = ProjectFile.Read(files))
+        {
+            again = new InputManager();
+            again.Actions.Reset(project.Settings<InputSettings>().Actions);
+            Check(again.Actions[GameActions.MoveLeft] is { Group: "Movement", IsFixed: false } && again.Actions[GameActions.Pause] is { Group: "Game", IsFixed: true }
+                  && GameActions.MoveLeft2 == "move left", "each action of the project is known to code by its name");
+            var text = again.Actions.Write();
+            Check(text.Split("\"group\"").Length == 3 && text.Split("\"fixed\": true").Length == 2, "the heading and the lock are written where there is one: " + text);
+        }
+
+        // One input by itself, as a tool has it that works on a project's file.
+        InputBinding[] all =
+        [
+            key(Key.Space), InputBinding.OfKey(Key.A, physical: false), InputBinding.OfMouseButton(MouseButton.Button5), InputBinding.OfPadButton(GamepadButton.DpadUp, pad: 2),
+            InputBinding.OfPadAxis(GamepadAxis.LeftY, AxisDirection.Negative), InputBinding.OfPadAxis(GamepadAxis.RightTrigger).WithPad(InputBinding.HeadsetPad),
+        ];
+        foreach (var one in all)
+        {
+            var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+            using (var writer = new System.Text.Json.Utf8JsonWriter(buffer)) one.Write(writer);
+            using var said = System.Text.Json.JsonDocument.Parse(buffer.WrittenMemory);
+            Check(InputBinding.TryRead(said.RootElement, out var read) && read == one, $"{one} written and read again: {said.RootElement}");
+        }
+        foreach (var unknown in new[] { """{ "type": "breath" }""", """{ "type": "key", "key": "any" }""", "{}", "7" })
+        {
+            using var wrong = System.Text.Json.JsonDocument.Parse(unknown);
+            Check(!InputBinding.TryRead(wrong.RootElement, out _), "no input of this engine: " + unknown);
+        }
 
         // A game that gives its inputs in code, after the player's were read.
         again = new InputManager();

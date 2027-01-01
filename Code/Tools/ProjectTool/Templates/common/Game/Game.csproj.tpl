@@ -9,8 +9,8 @@
     <ProjectReference Include="../Plugins/Plugins.csproj" />
     <None Include="../scenes/**/*" LinkBase="scenes" />
     <None Include="../Assets/**/*" LinkBase="Assets" />
-    <!-- GameAssets, GameAnimators and GameGraphs are generated from these files. -->
-    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.uid;$(FluxionProjectRoot)**/*.animator;$(FluxionProjectRoot)**/*.fxgraph"
+    <!-- GameActions, GameAssets, GameAnimators and GameGraphs are generated from these files. -->
+    <AdditionalFiles Include="$(FluxionProjectRoot)project.fluxion;$(FluxionProjectRoot)**/*.uid;$(FluxionProjectRoot)**/*.animator;$(FluxionProjectRoot)**/*.fxgraph"
                      Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />
   </ItemGroup>
 </Project>

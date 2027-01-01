@@ -7,13 +7,13 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
-    <!-- A small project of assets, which GameAssets is written from, as Fluxion.props has a game's. -->
+    <!-- A small project, which GameAssets and GameActions are written from, as a game's are. -->
     <FluxionProjectRoot>$(MSBuildThisFileDirectory)Project/</FluxionProjectRoot>
   </PropertyGroup>
   <ItemGroup>
     <CompilerVisibleProperty Include="FluxionProjectRoot" />
     <CompilerVisibleProperty Include="RootNamespace" />
-    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.uid" />
+    <AdditionalFiles Include="$(FluxionProjectRoot)project.fluxion;$(FluxionProjectRoot)**/*.uid" />
     <None Include="$(FluxionProjectRoot)**/*" CopyToOutputDirectory="PreserveNewest" LinkBase="Project/" />
     <EmbeddedResource Include="Shaders/*.fxs" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
