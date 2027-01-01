@@ -47,11 +47,11 @@ compute(64) {
             vec3 direct = vec3(0.0);
             [[dont_unroll]] for (uint sun = 0u; sun < directional_count; sun = sun + 1u) {
                 vec3 toward = -light_at(sun, light_texel_way).xyz;
-                float lit = moment_shadow(sun, true, here, toward);
+                vec3 lit = moment_light(sun, true, here, toward);
                 if (light_at(sun, light_texel_up).x > 0.5) {
                     lit = lit * cloud_sunlight(here, toward);
                 }
-                direct = direct + light_at(sun, light_texel_colour).rgb * (lit * particle_phase(dot(look, toward)));
+                direct = direct + light_at(sun, light_texel_colour).rgb * lit * particle_phase(dot(look, toward));
             }
             [[dont_unroll]] for (uint at = 0u; at < binned_count; at = at + 1u) {
                 vec4 sphere = light_spheres[at];
@@ -61,8 +61,8 @@ compute(64) {
                     vec4 arriving = lamp_arriving(lamp, here, 0.0);
                     if (arriving.w >= 0.0 && arriving.r + arriving.g + arriving.b > 0.0) {
                         vec3 toward = (light_at(lamp, light_texel_place).xyz - here) / max(arriving.w, least_length);
-                        float lit = moment_shadow(lamp, false, here, toward);
-                        direct = direct + arriving.rgb * (lit * particle_phase(dot(look, toward)));
+                        vec3 lit = moment_light(lamp, false, here, toward);
+                        direct = direct + arriving.rgb * lit * particle_phase(dot(look, toward));
                     }
                 }
             }

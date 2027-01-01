@@ -145,6 +145,9 @@ internal sealed class FogRenderer3D : IDisposable
     /// its partner's.</summary>
     public bool CellsOn => GridOn && !_borrowing;
 
+    /// <summary>Whose shadows the cells read: every light shows in fog, and but its own in the dust of a light.</summary>
+    public MomentReaders ReadsShadows => !CellsOn ? MomentReaders.Nobody : (_block.Flags & (FogBlock.HasHeight | FogBlock.HasVolumes)) != 0 ? MomentReaders.Everything : MomentReaders.Dust;
+
     /// <summary>Whether the cells are seen around both eyes this frame, through a <see cref="FogView"/>.</summary>
     public bool SharesCells => GridOn && _shared;
 

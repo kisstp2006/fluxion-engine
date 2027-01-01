@@ -9,22 +9,25 @@ image2d r32f coarse : 0;
 readonly buffer vec4 pieces : 0;
 
 const int texels_under = 8;
+const int texels_a_reading = 2;
 
 compute(8, 8) {
     vec4 piece = pieces[group_id.z];
     if (float(global_id.x) < piece.z && float(global_id.y) < piece.w) {
         ivec2 at = ivec2(piece.xy) + ivec2(global_id.xy);
         ivec2 base = at * texels_under;
-        float farthest = 1.0;
-        float nearest = 0.0;
-        for (int row = 0; row < texels_under; row += 1) {
-            for (int column = 0; column < texels_under; column += 1) {
-                float drawn = texel_fetch(still_atlas, base + ivec2(column, row), 0).x;
+        vec2 texel = vec2(1.0) / vec2(texture_size(still_atlas, 0));
+        vec4 farthest = vec4(1.0);
+        vec4 nearest = vec4(0.0);
+        for (int row = 0; row < texels_under; row += texels_a_reading) {
+            for (int column = 0; column < texels_under; column += texels_a_reading) {
+                // Four neighbours at once, from the corner where they meet.
+                vec4 drawn = sample_gather(still_atlas, vec2(base + ivec2(column, row) + ivec2(1)) * texel);
                 farthest = min(farthest, drawn);
                 nearest = max(nearest, drawn);
             }
         }
-        coarse[at] = farthest;
-        coarse[at + ivec2(image_size(coarse).y, 0)] = -nearest;
+        coarse[at] = min(min(farthest.x, farthest.y), min(farthest.z, farthest.w));
+        coarse[at + ivec2(image_size(coarse).y, 0)] = -max(max(nearest.x, nearest.y), max(nearest.z, nearest.w));
     }
 }

@@ -25,6 +25,10 @@ public struct Shadow3D
     public float NormalBias = 1.5f;
     /// <summary>How wide the edge is at least, in texels, however near what casts it is.</summary>
     public float Blur = 1;
+    /// <summary>How much of the light the shadow takes away: at one all of it, at nought none.</summary>
+    [Range(0, 1)] public float Strength = 1;
+    /// <summary>How many times as wide the edge grows with distance as the light's size makes it: at nought it stays sharp.</summary>
+    [Usual(0, 4)] public float Softness = 1;
     /// <summary>A sun's views, one to four: more keep the shadow sharp further away.</summary>
     [UsedBeside(typeof(DirectionalLight3D)), Range(1, 4)] public int Cascades = 4;
     /// <summary>How the views share the way to <see cref="MaxDistance"/>: at nought each is as deep as the next, at one each reaches as many

@@ -307,7 +307,8 @@ public sealed partial class SceneRenderer3D
     private void PlanShadows(in FrameAtWork frame)
     {
         ref readonly var lens = ref frame.Lens;
-        _shadows.MomentsWanted = ShadowMomentsWanted || _fog.CellsOn || _particles.Lighting;
+        _shadows.MomentReaders = ShadowMomentsWanted || _particles.Lighting ? MomentReaders.Everything : _fog.ReadsShadows;
+        _shadows.Lit = _lit;
         var noisy = lens.Jitter && TemporalAntialiasing && ShowsLight;
         _sharesShadows = frame.BothEyes is not null && ShareShadows;
         if (frame.BorrowsLights) _shadows.Borrow(Scene, _camera, noisy, _frame);

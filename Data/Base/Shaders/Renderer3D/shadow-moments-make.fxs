@@ -12,22 +12,26 @@ image2d rgba32f moments : 0;
 readonly buffer vec4 pieces : 0;
 
 const int texels_under = 4;
+const int texels_a_reading = 2;
+const float readings = 4.0;
 
 compute(8, 8) {
     vec4 piece = pieces[group_id.z * 2u];
     vec4 info = pieces[group_id.z * 2u + 1u];
     if (float(global_id.x) < piece.z && float(global_id.y) < piece.w) {
         ivec2 at = ivec2(piece.xy) + ivec2(global_id.xy);
+        vec2 texel = vec2(1.0) / vec2(texture_size(shadow_atlas, 0));
         vec4 sum = vec4(0.0);
-        for (int row = 0; row < texels_under; row += 1) {
-            for (int column = 0; column < texels_under; column += 1) {
-                float drawn = texel_fetch(shadow_atlas, at * texels_under + ivec2(column, row), 0).x;
-                float away = info.z > 0.5 ? info.x * info.y / max(drawn * (info.y - info.x) + info.x, least_squared) : info.y - drawn * (info.y - info.x);
-                float share = clamp((away - info.x) / (info.y - info.x), 0.0, 1.0);
-                float squared = share * share;
-                sum = sum + vec4(share, squared, squared * share, squared * squared);
+        for (int row = 0; row < texels_under; row += texels_a_reading) {
+            for (int column = 0; column < texels_under; column += texels_a_reading) {
+                // Four neighbours at once, from the corner where they meet.
+                vec4 drawn = sample_gather(shadow_atlas, vec2(at * texels_under + ivec2(column, row) + ivec2(1)) * texel);
+                vec4 away = info.z > 0.5 ? vec4(info.x * info.y) / max(drawn * (info.y - info.x) + vec4(info.x), vec4(least_squared)) : vec4(info.y) - drawn * (info.y - info.x);
+                vec4 share = clamp((away - vec4(info.x)) / (info.y - info.x), vec4(0.0), vec4(1.0));
+                vec4 squared = share * share;
+                sum = sum + vec4(dot(share, vec4(1.0)), dot(squared, vec4(1.0)), dot(squared, share), dot(squared, squared));
             }
         }
-        moments[at] = sum / float(texels_under * texels_under);
+        moments[at] = sum / (readings * readings);
     }
 }

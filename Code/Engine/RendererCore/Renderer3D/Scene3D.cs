@@ -8,9 +8,10 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>What the 3D renderer draws instead of the lit picture: the meshlets each in a colour of its own, what each
 /// culling phase kept, how many times each pixel was drawn over, the normals, the motion, the materials unlit, how many
-/// lights reach each pixel, the roughness, the metal, the base colour, and each pixel's exposure in stops from middle
-/// grey.</summary>
-public enum DebugView3D : uint { None, Meshlets, Culling, Overdraw, Normals, Motion, Unlit, LightCount, Roughness, Metallic, Albedo, Exposure }
+/// lights reach each pixel, the roughness, the metal, the base colour, each pixel's exposure in stops from middle
+/// grey, and how wide on the screen a texel is of the shadow of the light that gives a pixel the most: an eighth of a pixel
+/// is blue, a pixel green, eight are red, and where that light has no shadow it is dark.</summary>
+public enum DebugView3D : uint { None, Meshlets, Culling, Overdraw, Normals, Motion, Unlit, LightCount, Roughness, Metallic, Albedo, Exposure, ShadowDetail }
 
 /// <summary>A world's 3D side: the camera it is seen through, the debug view, and a culling camera that can be frozen
 /// where it is while the drawing one moves on, to see from outside what it kept.</summary>

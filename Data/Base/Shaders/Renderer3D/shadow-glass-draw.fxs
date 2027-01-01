@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What lets light through between a lamp and what it lights, drawn into the lower half of the moments' texture (ShadowGlass3D): how much
+// of each colour passes, multiplied over whatever else of the kind is there, and the depth of what is nearest to the light, one at the
+// view's near and nought where there is nothing. A surface seen from one side alone is the skin of a thing with an inside, which light
+// goes through twice: each takes the root of it. A sheet seen from both sides takes all of it at once. Included after the pictures'
+// functions by a pass that includes types.fxs, view.fxs, placing.fxs and look.fxs.
+#include "numbers.fxs"
+#include "picture-code.fxs"
+#include "cut-out.fxs"
+#include "openpbr-pictures.fxs"
+
+// A vertex of the pool (types.fxs's Vertex).
+attribute vec3 place : 0;
+attribute vec2 picture_place : 1;
+
+uniform GlassDraw : 4 {
+    // From the world to the view's window, depth reversed.
+    mat4 glass_seen_by;
+    // The instance's rows: its place in the world.
+    vec4 glass_world_x;
+    vec4 glass_world_y;
+    vec4 glass_world_z;
+    uint glass_material;
+    // One where it is seen from both sides.
+    uint glass_is_sheet;
+    uint glass_unused_first;
+    uint glass_unused_second;
+}
+
+varying vec2 uv;
+// The depth the view sees it at, over w.
+varying vec2 seen_depth;
+
+vertex {
+    vec4 seen = glass_seen_by * vec4(placed(glass_world_x, glass_world_y, glass_world_z, place), 1.0);
+    position = seen;
+    seen_depth = seen.zw;
+    uv = picture_place;
+}
+
+fragment {
+    vec2 at = material_uv(glass_material, animated_place(glass_material, uv));
+    vec4 details = material_details(glass_material);
+    vec4 base = material_colour(glass_material) * picture_colour(details.x, at);
+    uint flags = uint(details.w + 0.5);
+    float clear = 0.0;
+    vec3 tint = base.rgb;
+    if ((flags & material_openpbr) != 0u) {
+        base.a = base.a * open_pictures(glass_material, at).w;
+        vec4 transmit = material_at(glass_material, material_texel_open_transmission);
+        clear = transmit.w;
+        tint = mix(base.rgb, transmit.rgb, clear);
+    } else if ((flags & material_transmission) != 0u) {
+        vec4 maps = material_at(glass_material, material_texel_sheen_maps);
+        clear = maps.z * number_or(maps.w, at, 1.0);
+        vec4 attenuation = material_at(glass_material, material_texel_attenuation);
+        float thickness = material_at(glass_material, material_texel_thickness).x;
+        if (attenuation.w > 0.0 && thickness > 0.0) {
+            tint = tint * pow(max(attenuation.rgb, vec3(least_length)), vec3(thickness / attenuation.w));
+        }
+    }
+    clear = clear * (1.0 - clamp(material_at(glass_material, material_texel_metal).x, 0.0, 1.0));
+    float there = clamp(base.a, 0.0, 1.0);
+    float solid = there * (1.0 - clear);
+    vec3 passes = clamp(mix(vec3(1.0), tint, there) * (1.0 - solid * solid), vec3(0.0), vec3(1.0));
+    target = vec4(glass_is_sheet != 0u ? passes : sqrt(passes), seen_depth.x / seen_depth.y);
+}

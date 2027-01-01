@@ -126,18 +126,11 @@ float leaning(vec4 facing, vec3 toward, float turned) {
     return result;
 }
 
-// Whether something that moves is drawn over what stands still in a view this frame: it may be nearer to the light.
-bool drawn_over(uint view) {
-    vec4 four = shadow_movers[view / 4u];
-    uint lane = view % 4u;
-    return (lane == 0u ? four.x : (lane == 1u ? four.y : (lane == 2u ? four.z : four.w))) > 0.5;
-}
-
 // Whether what stands still hides all of a sphere, away from a light's middle, from the light: a block's, which faces so.
 bool wholly_dark(uint light, vec4 sphere, vec4 facing, float away) {
     vec4 shadow = light_at(light, light_texel_shadow);
     uint views = loop_end(shadow.y + 0.5, most_light_views);
-    bool dark = views > 0u && away > least_radii * sphere.w;
+    bool dark = views > 0u && shadow_through(shadow) <= 0.0 && away > least_radii * sphere.w;
     if (dark) {
         vec4 soft = light_at(light, light_texel_soft);
         float bias = max(max(shadow.z, shadow.w), 0.0);
@@ -166,7 +159,7 @@ bool wholly_dark(uint light, vec4 sphere, vec4 facing, float away) {
                     // the nearest caster it finds there spreads.
                     float reach = soft.y + sharp_reach + bias;
                     if (sized) {
-                        reach = max(reach, clamp(soft.y + soft.z / (info.y * before), least_search, most_search) + 1.0 + bias);
+                        reach = max(reach, clamp(soft.y + soft.z / (info.y * before), least_search, most_spread * info.x) + 1.0 + bias);
                     }
                     float nearest_depth = info.z * (info.w / max(nearest, info.z) - 1.0) / (info.w - info.z);
                     float rise = leans * info.y * (at.w + sphere.w) * info.z * info.w / ((info.w - info.z) * max(nearest * nearest, least_squared));
@@ -174,7 +167,8 @@ bool wholly_dark(uint light, vec4 sphere, vec4 facing, float away) {
                         if (pass_at == 1u) {
                             float caster = shadow_distance(info, true, -still_over(view, low - vec2(reach), high + vec2(reach), nearest_half));
                             float spread = soft.y + soft.z * max(at.w + sphere.w - caster, 0.0) / (caster * info.y * before);
-                            reach = max(reach, (drawn_over(view) ? most_spread : min(spread, most_spread)) + 1.0 + bias);
+                            // What moves may be nearer to the light.
+                            reach = max(reach, (movers_in(view) ? most_spread * info.x : min(spread, most_spread * info.x)) + 1.0 + bias);
                         }
                         dark = still_over(view, low - vec2(reach), high + vec2(reach), farthest_half) > nearest_depth + rise * reach;
                     }

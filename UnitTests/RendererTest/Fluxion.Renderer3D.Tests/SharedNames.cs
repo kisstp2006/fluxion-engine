@@ -34,6 +34,11 @@ static partial class SharedNames
         Most("gi-block.fxs", "cascades", ProbeGi3D.Cascades, "gi_most_");
         Most("shadow-views.fxs", "light_views", Math.Max(CubeSides, ShadowPlanner.MostSunCascades));
         Most("lights.fxs", "in_bins", Math.Max(LightList.MostBinned, DecalList3D.MostVisible));
+        check(ShaderLibrary3D.Source("shadow-views.fxs").Contains(FormattableString.Invariant($"shadow_let_through = {ShadowPlanner.ShadowLetThrough};"), StringComparison.Ordinal),
+              "the shaders read what a shadow lets through as the renderer writes it");
+        foreach (var (name, value) in (ReadOnlySpan<(string, float)>)[("movers", ShadowRenderer3D.HasMovers), ("glass", ShadowRenderer3D.HasGlass)])
+            check(ShaderLibrary3D.Source("shadow-views.fxs").Contains(FormattableString.Invariant($"view_has_{name} = {value:0.0};"), StringComparison.Ordinal),
+                  $"the shaders read whether a view has {name} as the renderer writes it");
 
         void Most(string file, string what, int renderer, string prefix = "most_")
         {

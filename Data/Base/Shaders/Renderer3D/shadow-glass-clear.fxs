@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A view's place among the glass back to no glass at all (shadow-glass-draw.fxs): a triangle over the viewport that lets all light through.
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    target = vec4(1.0, 1.0, 1.0, 0.0);
+}

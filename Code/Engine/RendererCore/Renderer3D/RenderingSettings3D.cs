@@ -43,7 +43,8 @@ public sealed class RenderingSettings3D
     [Category(ShadowsSection)] public ShadowFilter3D? ShadowFilter;
     /// <summary>The part of that texture the point, spot and area lights' shadows are made larger to fill, the rest being the suns'.</summary>
     [Category(ShadowsSection), Range(0, 1)] public float? LampShadowShare;
-    /// <summary>How many point, spot and area lights cast shadows at most: those lighting the most of the screen.</summary>
+    /// <summary>How many point, spot and area lights cast shadows in full: those lighting the most of the screen. The others' shadows are coarser, and follow
+    /// what moves every few frames. At nought none of them casts any.</summary>
     [Category(ShadowsSection), Usual(0, 64)] public int? MostShadowedLights;
     /// <summary>Into how many views a sun's shadow is split at most, the near ones finer.</summary>
     [Category(ShadowsSection), Range(1, 4)] public int? MostSunCascades;

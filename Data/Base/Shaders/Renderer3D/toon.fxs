@@ -229,7 +229,7 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, vec3 vertex_n, bo
                 shadow = min(shadow, toon_own_shadow(p, face, own_shadow_from_sun));
             }
         }
-        result = toon_response(n, v, toward, colour, toon_shadow_stepped(shadow));
+        result = toon_response(n, v, toward, colour * glass_light(index, kind == light_sun, p, toward), toon_shadow_stepped(shadow));
     }
     return result;
 }

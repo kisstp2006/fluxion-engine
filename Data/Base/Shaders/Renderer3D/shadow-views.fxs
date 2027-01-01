@@ -12,7 +12,7 @@ uniform Shadows : 3 {
     vec4 shadow_tiles[400];
     // Each view: its tile's side in texels; a texel's width in the world (a lamp's, a unit away); its near and far.
     vec4 shadow_views[400];
-    // One over the atlas's side, its side, nought, and the filter (0 hard, 1 soft, 2 by moments).
+    // One over the atlas's side, its side, one where glass colours the light of some view, and the filter (0 hard, 1 soft, 2 by moments).
     vec4 shadow_atlas;
     // One where frames are gathered (the readings turn each frame), and the frame's turn; the most steps a contact shadow's
     // ray takes, and the most groups of four readings a soft edge takes.
@@ -20,22 +20,62 @@ uniform Shadows : 3 {
     // The camera's depth from its projection's (row-vector) M33 and M43, and one for an orthographic camera; and how
     // far a pixel's corner is from its middle a metre before the camera, times the picture's height in pixels.
     vec4 contact_depth;
-    // Each view, four to a vector: one where something that moves is drawn over what stands still in it this frame.
-    vec4 shadow_movers[100];
+    // Each view, four to a vector: one where something that moves is drawn over what stands still in it this frame, and two more where
+    // glass colours its light.
+    vec4 shadow_holds[100];
 }
 
-// The most views a light has: a sun's cascades, or a cube's sides.
+// The most views a light has: a sun's cascades, or a cube's sides; and what is said for none of them.
 const uint most_light_views = 6u;
-// The blocker search reaches this far at least and at most, in texels, and the readings spread this far at most.
+const uint no_view = 100000u;
+// Beside its count of views a light's shadow says what it lets through: all of the light is this much (ShadowPlanner).
+const float shadow_let_through = 0.25;
+// The blocker search reaches this far at least, in texels; it and the readings spread this share of the view's side at most.
 const float least_search = 2.0;
-const float most_search = 24.0;
-const float most_spread = 32.0;
+const float most_spread = 0.25;
+
+// What shadow_holds says of a view.
+const float view_has_movers = 1.0;
+const float view_has_glass = 2.0;
 
 const int shadow_noise_side = 64;
 const int shadow_noise_top = 32;
 
 float shadow_noise_at(ivec2 at) {
     return texel_fetch(lighting_tables, ivec2(at.x, at.y + shadow_noise_top), 0).x;
+}
+
+// The share of a light that its shadow lets through everywhere, by the texel that says its views.
+float shadow_through(vec4 shadow) {
+    return (shadow.y - floor(shadow.y + 0.5)) / shadow_let_through;
+}
+
+float held_in(uint view) {
+    vec4 four = shadow_holds[view / 4u];
+    uint lane = view % 4u;
+    return lane == 0u ? four.x : (lane == 1u ? four.y : (lane == 2u ? four.z : four.w));
+}
+
+// Whether a view has glass in it, and whether something that moves is drawn in it.
+bool glass_in(uint view) {
+    return held_in(view) > view_has_glass - 0.5;
+}
+
+bool movers_in(uint view) {
+    float held = held_in(view);
+    return held - (held > view_has_glass - 0.5 ? view_has_glass : 0.0) > view_has_movers - 0.5;
+}
+
+// Which side of a lamp's cube holds what the lamp is toward from, as its views are laid out.
+uint cube_side(vec3 toward) {
+    vec3 way = abs(toward);
+    uint result = toward.z < 0.0 ? 4u : 5u;
+    if (way.x >= way.y && way.x >= way.z) {
+        result = toward.x < 0.0 ? 0u : 1u;
+    } else if (way.y >= way.z) {
+        result = toward.y < 0.0 ? 2u : 3u;
+    }
+    return result;
 }
 
 // How far from its light a depth drawn into a view is: depth is reversed, one at the near.

@@ -38,6 +38,11 @@ internal sealed class ShadowCasters
         return _upload.AsSpan(0, UploadWords);
     }
     public int Words { get; private set; }
+    /// <summary>The scene's frame they were brought up to before this one.</summary>
+    private long _before;
+
+    /// <summary>Whether an instance has another shape or material than last time, wherever it stands.</summary>
+    public bool LooksNew(GpuScene scene, int slot) => scene.LooksChangedFrame(slot) > _before;
 
     public void Update(GpuScene scene)
     {
@@ -53,7 +58,7 @@ internal sealed class ShadowCasters
             Array.Resize(ref _bits, Math.Max(SlotBits.IntsFor(size), Words));
         }
         var frame = scene.Frame;
-        var since = _frame;
+        var since = _before = _frame;
         _frame = frame;
         if (scene.Layout != _layout)
         {

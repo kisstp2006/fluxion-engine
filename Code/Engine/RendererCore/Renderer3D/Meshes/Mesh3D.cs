@@ -65,7 +65,8 @@ public sealed partial class Mesh3D
         if (normals.Length != positions.Length || uvs.Length != positions.Length)
             throw new ArgumentException("a mesh has a normal and a place on its pictures for each vertex");
         (Positions, Normals, Uvs, Indices, Surfaces) = (positions, normals, uvs, indices, surfaces);
-        Bounds = SphereAround(positions);
+        LocalBox = BoxAround(positions);
+        Bounds = SphereAround(positions, LocalBox);
     }
 
     public string Name { get; init; } = "mesh";
@@ -81,6 +82,8 @@ public sealed partial class Mesh3D
     public SurfaceName NameOf(int surface) => Surfaces[surface].Name is { IsNone: false } name ? name : SurfaceName.Numbered(surface);
     /// <summary>Its sphere in its own space: the middle and the radius.</summary>
     public Vector4 Bounds { get; }
+    /// <summary>Its box in its own space.</summary>
+    internal (Vector3 Low, Vector3 High) LocalBox { get; }
 
     /// <summary>Four joints a vertex, into the bones its instances are given.</summary>
     public ushort[]? Joints { get; init; }
@@ -285,13 +288,20 @@ public sealed partial class Mesh3D
         SetMeshlets(cut.Meshes[0]);
     }
 
-    internal static Vector4 SphereAround(ReadOnlySpan<Vector3> points)
+    internal static Vector4 SphereAround(ReadOnlySpan<Vector3> points) => SphereAround(points, BoxAround(points));
+
+    private static (Vector3 Low, Vector3 High) BoxAround(ReadOnlySpan<Vector3> points)
     {
-        if (points.IsEmpty) return Vector4.Zero;
+        if (points.IsEmpty) return default;
         var low = new Vector3(float.MaxValue);
         var high = new Vector3(float.MinValue);
         foreach (var point in points) (low, high) = (Vector3.Min(low, point), Vector3.Max(high, point));
-        var center = (low + high) / 2;
+        return (low, high);
+    }
+
+    private static Vector4 SphereAround(ReadOnlySpan<Vector3> points, (Vector3 Low, Vector3 High) box)
+    {
+        var center = (box.Low + box.High) / 2;
         var radius = 0f;
         foreach (var point in points) radius = MathF.Max(radius, Vector3.DistanceSquared(center, point));
         return new Vector4(center, MathF.Sqrt(radius));

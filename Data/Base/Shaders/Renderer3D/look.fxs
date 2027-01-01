@@ -123,6 +123,7 @@ const uint view_roughness = 8u;
 const uint view_metallic = 9u;
 const uint view_albedo = 10u;
 const uint view_exposure = 11u;
+const uint view_shadow_detail = 12u;
 const float overdraw_step = 0.1;
 
 // A material's flags past alpha testing, both faces and unlit: which extensions it has.

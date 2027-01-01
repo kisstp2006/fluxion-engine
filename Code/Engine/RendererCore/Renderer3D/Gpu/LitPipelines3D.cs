@@ -30,6 +30,8 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
     private readonly Dictionary<MaterialFeatures, Shading> _afterOfKind = [];
     /// <summary>The toon surfaces' outlines and own shadows; none until a material is toon.</summary>
     public Pipeline OutlinePrepass, Outline, OwnShadow;
+    /// <summary>What glass does to the lights' shadows (<see cref="ShadowGlass3D"/>); none until something is drawn after the opaque surfaces.</summary>
+    public Pipeline ShadowGlass, ShadowGlassClear;
 
     private readonly List<(BegunPipeline Begun, Action<Pipeline> Use)> _making = [];
 
@@ -86,6 +88,8 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
             Take(ref OpenBase.WithExtras, ref kept.OpenBase.WithExtras);
             Take(ref OutlinePrepass, ref kept.OutlinePrepass);
             Take(ref OwnShadow, ref kept.OwnShadow);
+            Take(ref ShadowGlass, ref kept.ShadowGlass);
+            Take(ref ShadowGlassClear, ref kept.ShadowGlassClear);
             foreach (var kind in AfterKinds)
                 if (kept._afterOfKind.Remove(kind, out var made)) _afterOfKind.TryAdd(kind, made);
         }
@@ -125,7 +129,7 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
         }
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)
                  [Plain.Usual, Plain.WithExtras, OpenBase.Usual, OpenBase.WithExtras, Extended.Usual, Extended.WithExtras,
-                  Transparent, Accumulate, Reveal, OutlinePrepass, Outline, OwnShadow])
+                  Transparent, Accumulate, Reveal, OutlinePrepass, Outline, OwnShadow, ShadowGlass, ShadowGlassClear])
             if (!pipeline.IsNone) device.Destroy(pipeline);
     }
 }

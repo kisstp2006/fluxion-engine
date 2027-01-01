@@ -51,7 +51,8 @@ public readonly record struct QualityPreset3D(
     /// <summary>The engine's own preset of a quality, whatever a project says instead of it.</summary>
     public static QualityPreset3D Of(Quality3D quality) => quality switch
     {
-        Quality3D.Low => new(0.4f, 2048, ShadowFilter3D.Soft, 4, 2, false, 8, false, false, 16, 12, 8, 3, 2, 16),
+        // So few steps close the gap between a thing and its shadow, whose texels are large there.
+        Quality3D.Low => new(0.4f, 2048, ShadowFilter3D.Soft, 4, 2, true, 8, false, false, 16, 12, 8, 3, 2, 16) { ContactShadowSteps = 4 },
         Quality3D.Medium => new(0.75f, 4096, ShadowFilter3D.Soft, 8, 4, true, 4, true, true, 8, 16, 12, 5, 1, 24),
         Quality3D.High => new(0.85f, 4096, ShadowFilter3D.Soft, 16, 4, true, 2, true, true, 8, 24, 16, 6, 1, 32),
         _ => new(1, 8192, ShadowFilter3D.Soft, 64, 4, true, 1, true, true, 8, 32, 24, 7, 1, 48),

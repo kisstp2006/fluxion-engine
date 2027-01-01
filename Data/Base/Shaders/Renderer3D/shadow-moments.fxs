@@ -4,6 +4,7 @@
 // moment atlas (texture 12, a quarter of the atlas's side) and turned into how much of it is nearer the light than the
 // point by Hamburger's four-moment shadow mapping (Peters and Klein 2015). Included after brdf.fxs, lighting.fxs and
 // lights.fxs, by shadows.fxs and by what reads only the moments (fog.fxs).
+// Below them, in a half of its own where there is any, is what glass does to the light on its way (shadow-glass-draw.fxs).
 #include "shadow-views.fxs"
 
 texture2d shadow_moments : 12;
@@ -70,40 +71,75 @@ float moment_shadow_of(uint view, bool perspective, vec3 p) {
     return moment_lit(moments_at(view, here.xy), share);
 }
 
-// How lit p is by a light, by its moments: a sun's sharpest cascade that holds p, a lamp's view or cube side, whichever
-// way l (toward the light) says.
-float moment_shadow(uint light, bool sun, vec3 p, vec3 l) {
+// Which of its light's views holds p: a sun's sharpest cascade, if any, or a lamp's view or cube side, whichever way l (toward the light) says.
+uint view_of(uint light, bool sun, vec3 p, vec3 l) {
     vec4 shadow = light_at(light, light_texel_shadow);
+    uint first = uint(shadow.x + 0.5);
+    uint count = loop_end(shadow.y + 0.5, most_light_views);
+    uint result = no_view;
+    if (sun) {
+        for (uint index = 0u; index < count; index += 1u) {
+            vec4 at = shadow_lookups[first + index] * vec4(p, 1.0);
+            float side = shadow_views[first + index].x;
+            if (result == no_view && at.x > 2.0 && at.y > 2.0 && at.x < side - 2.0 && at.y < side - 2.0 && at.z > 0.0 && at.z < 1.0) {
+                result = first + index;
+            }
+        }
+    } else if (count > 0u) {
+        result = first + (count > 1u ? cube_side(l) : 0u);
+    }
+    return result;
+}
+
+// How lit p is by a light, by the moments of the view that holds it.
+float map_moment_shadow(uint light, bool sun, vec3 p, vec3 l) {
     float result = 1.0;
-    if ((light_flags & lights_have_shadows) != 0u && shadow.y > 0.5) {
-        uint first = uint(shadow.x + 0.5);
-        uint count = loop_end(shadow.y + 0.5, most_light_views);
-        if (sun) {
-            uint cascade = count;
-            for (uint index = 0u; index < count; index += 1u) {
-                vec4 at = shadow_lookups[first + index] * vec4(p, 1.0);
-                float side = shadow_views[first + index].x;
-                if (cascade == count && at.x > 2.0 && at.y > 2.0 && at.x < side - 2.0 && at.y < side - 2.0 && at.z > 0.0 && at.z < 1.0) {
-                    cascade = index;
-                }
-            }
-            if (cascade < count) {
-                result = moment_shadow_of(first + cascade, false, p);
-            }
-        } else {
-            uint view = first;
-            if (count > 1u) {
-                vec3 way = abs(l);
-                if (way.x >= way.y && way.x >= way.z) {
-                    view = view + (l.x < 0.0 ? 0u : 1u);
-                } else if (way.y >= way.z) {
-                    view = view + (l.y < 0.0 ? 2u : 3u);
-                } else {
-                    view = view + (l.z < 0.0 ? 4u : 5u);
-                }
-            }
-            result = moment_shadow_of(view, true, p);
+    if ((light_flags & lights_have_shadows) != 0u) {
+        uint view = view_of(light, sun, p, l);
+        if (view != no_view) {
+            result = moment_shadow_of(view, !sun, p);
         }
     }
     return result;
+}
+
+// What glass leaves of each colour of a view's light on its way to p: all of it where the glass is past p. The four texels round it mixed
+// by hand, as each says for itself whether its glass is nearer to the light than p.
+vec3 glass_of(uint view, bool perspective, vec3 p) {
+    vec4 seen = shadow_lookups[view] * vec4(p, 1.0);
+    vec4 info = shadow_views[view];
+    float side = info.x / moment_texels_under;
+    // Nearer to the glass than one of its texels is wide, p is taken for the glass itself.
+    float here = shadow_distance(info, perspective, seen.z / seen.w) - info.y * moment_texels_under * (perspective ? seen.w : 1.0);
+    vec2 place = clamp(seen.xy / seen.w / moment_texels_under, vec2(0.5), vec2(side - 0.5)) - vec2(0.5);
+    vec2 part = fract(place);
+    vec2 corner = shadow_tiles[view].xy / moment_texels_under + vec2(0.0, shadow_atlas.y / moment_texels_under);
+    vec3 result = vec3(0.0);
+    for (int row = 0; row < 2; row += 1) {
+        for (int column = 0; column < 2; column += 1) {
+            vec2 held = min(place - part + vec2(float(column), float(row)), vec2(side - 1.0));
+            vec4 glass = texel_fetch(shadow_moments, ivec2(corner + held + vec2(0.5)), 0);
+            float weight = (column == 1 ? part.x : 1.0 - part.x) * (row == 1 ? part.y : 1.0 - part.y);
+            result = result + (shadow_distance(info, perspective, glass.a) < here ? glass.rgb : vec3(1.0)) * weight;
+        }
+    }
+    return result;
+}
+
+// What glass leaves of each colour of a light on its way to p.
+vec3 glass_light(uint light, bool sun, vec3 p, vec3 l) {
+    vec3 result = vec3(1.0);
+    if (shadow_atlas.z > 0.5) {
+        uint view = view_of(light, sun, p, l);
+        if (view != no_view && glass_in(view)) {
+            result = mix(glass_of(view, !sun, p), vec3(1.0), shadow_through(light_at(light, light_texel_shadow)));
+        }
+    }
+    return result;
+}
+
+// How much of each colour of a light comes to p, by its moments and what glass does to it, with what its shadow lets through everywhere.
+vec3 moment_light(uint light, bool sun, vec3 p, vec3 l) {
+    float lit = mix(map_moment_shadow(light, sun, p, l), 1.0, shadow_through(light_at(light, light_texel_shadow)));
+    return lit > 0.0 ? glass_light(light, sun, p, l) * lit : vec3(0.0);
 }

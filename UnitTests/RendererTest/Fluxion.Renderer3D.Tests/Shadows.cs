@@ -27,6 +27,10 @@ static class Shadows
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
+        WideEdge(graphics, files, path, check, "lamp", new PointLight3D { Intensity = WideLux * WideHeight * WideHeight, Unit = LightUnit3D.Candela, Range = 20, Radius = 0.5f });
+        WideEdge(graphics, files, path, check, "sun", new DirectionalLight3D { Illuminance = WideLux, AngularSize = 0.4f });
+        BeamThroughGlass(graphics, files, path, check);
+        RoundInShade(graphics, files, path, check);
         foreach (var (name, lux) in (ReadOnlySpan<(string, float)>)[("noon", 100_000f), ("moonlight", 0.3f)])
         {
             SunOnBox(graphics, files, path, check, name, lux, ShadowFilter3D.Soft);
@@ -47,6 +51,16 @@ static class Shadows
         ContactSeenLow(graphics, files, path, check);
         ContactOfAWire(graphics, files, path, check);
         Moving(graphics, files, path, check);
+        RectanglesApart(path, check);
+        MovingApart(graphics, files, path, check);
+        SlenderMoving(graphics, files, path, check, isSun: true);
+        SlenderMoving(graphics, files, path, check, isSun: false);
+        DustAlone(graphics, files, path, check);
+        PlainShadow(graphics, files, path, check);
+        StrengthAndSoftness(graphics, files, path, check);
+        DetailShown(graphics, files, path, check);
+        ThroughGlass(graphics, files, path, check, "lamp", new PointLight3D { Intensity = WideLux * WideHeight * WideHeight, Unit = LightUnit3D.Candela, Range = 20 }, behind: -1.7f);
+        ThroughGlass(graphics, files, path, check, "sun", new DirectionalLight3D { Illuminance = WideLux }, behind: -1.2f);
         TurnedDown(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
         SeenClose(graphics, files, path, check);
@@ -54,7 +68,6 @@ static class Shadows
         ComeIntoView(graphics, files, path, check);
         CutOut(graphics, files, path, check);
         foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Hard]) RoundBall(graphics, files, path, check, filter);
-        RoundInShade(graphics, files, path, check);
         CastersFollowed(graphics, files, path, check);
     }
 
@@ -102,28 +115,61 @@ static class Shadows
             Fluxion.Image.Image.EncodePng(picture, (int)graphics.Width, (int)graphics.Height));
     }
 
-    // One lamp more than the default budget. Each spotlight owns exactly one view.
+    // One lamp more than the default has in full. Each spotlight owns exactly one view.
     private static void LampBudget(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
+        const int lamps = 65, full = 8;
         using var stage = Lit(graphics, files, path, new Vector3(0, 5, 5), Vector3.Zero, 100);
         Ground(stage);
-        for (var i = 0; i < 65; i++)
+        for (var i = 0; i < lamps; i++)
         {
             var lamp = stage.World.Spawn(Transform3D.At((i % 8 - 3.5f) * 0.4f, 1, (i / 8 - 4) * 0.4f)
                 with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) }, new SpotLight3D { Intensity = 10, Range = 2, Angle = 0.5f });
             lamp.Add(new Shadow3D());
         }
         stage.Draw(FirstFrames);
-        check(stage.Renderer.ShadowStatistics is { Views: 64, LampsWithout: 1 }, $"{path}, 65 spotlights share 64 shadow views, and one is said to go without");
-        stage.Renderer.MostShadowedLights = 8;
+        check(stage.Renderer.ShadowStatistics is { Views: lamps, LampsWithout: 0 }, $"{path}, {lamps} spotlights have a shadow each, the last a plainer one");
+        stage.Renderer.MostShadowedLights = full;
         stage.Draw(FirstFrames);
-        check(stage.Renderer.ShadowStatistics is { Views: 8, LampsWithout: 57 }, $"{path}, reducing the shadow budget releases the other views");
-        // With room for one, a small lamp at the camera goes before a far one the camera is only just in the reach of.
+        var sides = Enumerable.Range(0, stage.Renderer.ShadowStatistics.Views).Select(stage.Renderer.ShadowViewSide).ToArray();
+        check(sides.Length == lamps && sides.Count(side => side == sides.Max()) == full && sides[0] == sides.Max(),
+              $"{path}, {full} of them have it in full, the others' tiles are smaller ({sides.Max()} and {sides.Min()} texels)");
+        // With one in full, a small lamp at the camera goes before a far one the camera is only just in the reach of.
         stage.World.Spawn(Transform3D.At(0, 5, 40), new PointLight3D { Intensity = 10, Range = 36 }).Add(new Shadow3D());
         stage.World.Spawn(Transform3D.At(0, 4.5f, 4.5f) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) }, new SpotLight3D { Intensity = 10, Range = 2, Angle = 0.5f }).Add(new Shadow3D());
         stage.Renderer.MostShadowedLights = 1;
         stage.Draw(FirstFrames);
-        check(stage.Renderer.ShadowStatistics.Views == 1, $"{path}, the lamp beside the camera keeps its shadow before a far, larger one");
+        check(stage.Renderer.ShadowViewSide(0) > stage.Renderer.ShadowViewSide(1), $"{path}, the lamp beside the camera keeps its full shadow before a far, larger one");
+        stage.Renderer.MostShadowedLights = 0;
+        stage.Draw(FirstFrames);
+        check(stage.Renderer.ShadowStatistics is { Views: 0, LampsWithout: > 0 }, $"{path}, with none in full no lamp has a shadow, and that is said");
+    }
+
+    /// <summary>A lamp past the most there are in full: a wall hides its light all the same, and what moves has its shadow with it a few frames later.</summary>
+    private static void PlainShadow(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float candela = 2_000, height = 3, range = 12;
+        const int turns = 4;
+        using var stage = Lit(graphics, files, path, new Vector3(0, 6, 6), Vector3.Zero, candela / (height * height) * Grey / MathF.PI);
+        Ground(stage);
+        // The lamp nearest to the camera has the one shadow there is in full.
+        stage.World.Spawn(Transform3D.At(0, 6, 7), new PointLight3D { Intensity = 1, Unit = LightUnit3D.Candela, Range = 3 }, new Shadow3D());
+        var lamp = stage.World.Spawn(Transform3D.At(0, height, 0), new PointLight3D { Intensity = candela, Unit = LightUnit3D.Candela, Range = range, Radius = 0.02f });
+        Box(stage, new Vector3(0.1f, 2, 4), new Vector3(1, 1, 0));
+        var thing = Box(stage, new Vector3(0.5f), new Vector3(-1, 1, -1));
+        stage.Renderer.MostShadowedLights = 1;
+        Vector3 behindWall = new(1.6f, 0, 0), open = new(0, 0, 1.5f), under = new(-1.5f, 0, -1.5f), later = new(-1.5f, 0, 0.9f);
+        var without = stage.Draw(StillFrames);
+        lamp.Add(new Shadow3D());
+        var with = stage.Draw(StillFrames);
+        Compare(stage, without, with, [open, later], LitTolerance, [behindWall, under], Shadowed, $"{path}, a lamp past the most in full", check);
+        for (var step = 1; step <= 8; step++)
+        {
+            thing.Get<Transform3D>().Value.Position = new Vector3(-1, 1, -1 + step * 0.2f);
+            stage.Draw(1);
+        }
+        with = stage.Draw(turns);
+        Compare(stage, without, with, [open, under], LitTolerance, [behindWall, later], Shadowed, $"{path}, a lamp past the most in full, after a box moved", check);
     }
 
     /// <summary>What turns behind an area light has none of its shadow drawn again, and what turns before it has.</summary>
@@ -342,13 +388,12 @@ static class Shadows
               $"{path}, {filter}: a ball of flat faces is lit as a round one ({worst / MathF.Max(brightest, 1e-4f):P1} of its brightest off at most)");
     }
 
-    /// <summary>A ball of few flat faces under a board, by a wide lamp beside it: the edge of the shadow on it is as round
-    /// as on a ball of many, and does not follow the faces.</summary>
+    /// <summary>A ball of few flat faces under a board, by a wide lamp beside it: the light on it ends as round as on a ball of many, and does not
+    /// follow the faces; and no line is drawn across it where it turns from the middle of the lamp, which it still sees some of there.</summary>
     private static void RoundInShade(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        const float lumens = 20_000, lampSize = 1.5f, most = 0.02f;
-        const float nearest = 0.3f, farthest = 0.95f, step = 0.005f, lit = 0.15f;
-        const int fine = 256, coarse = 24, firstDegree = 24, lastDegree = 116, degreesApart = 4;
+        const float lumens = 20_000, lampSize = 1.5f, mostApart = 0.06f, deepestLine = 0.02f, leastLight = 0.3f;
+        const int fine = 256, coarse = 24, firstDegree = 50, lastDegree = 110;
         var lamp = new Vector3(1, 2.2f, 0.8f);
         // Bright enough that the wide edge of the shadow is well seen.
         var nits = lumens / (4 * MathF.PI) / lamp.LengthSquared() * Grey / MathF.PI / 4;
@@ -366,22 +411,26 @@ static class Shadows
         var (smooth, faced) = (DrawBall(fine), DrawBall(coarse));
         using var seen = Lit(graphics, files, path, new Vector3(0, 0, 3), Vector3.Zero, nits);
         seen.Draw(1);
-        // How far from the middle of the ball, as the camera sees it, the light begins that way.
-        float LightBegins(byte[] picture, int degrees)
+        var toLamp = Vector3.Normalize(lamp);
+        var (apart, line) = (0f, 0f);
+        foreach (var aside in (ReadOnlySpan<Vector3>)[new(-0.6f, -0.3f, 1), new(-0.3f, -0.9f, 0.9f), new(0.3f, -0.9f, 0.9f)])
         {
-            var (sin, cos) = MathF.SinCos(float.DegreesToRadians(degrees));
-            for (var away = nearest; away < farthest; away += step)
-                if (At(seen, picture, new Vector3(away * cos, away * sin, MathF.Sqrt(1 - away * away))) > lit) return away;
-            return farthest;
+            // From where the lamp is overhead, over the place turned from its middle, to where none of it is seen.
+            var along = Vector3.Normalize(aside - toLamp * Vector3.Dot(aside, toLamp));
+            float Light(byte[] picture, int degrees)
+            {
+                var (sin, cos) = MathF.SinCos(float.DegreesToRadians(degrees));
+                return At(seen, picture, toLamp * cos + along * sin);
+            }
+            for (var degrees = firstDegree; degrees <= lastDegree; degrees++)
+            {
+                apart = MathF.Max(apart, MathF.Abs(Light(faced, degrees) - Light(smooth, degrees)));
+                line = MathF.Max(line, MathF.Min(Light(smooth, degrees - 2), Light(smooth, degrees + 2)) - Light(smooth, degrees));
+            }
+            check(Limit.Above(Light(smooth, firstDegree), leastLight) && Limit.AtMost(Light(smooth, lastDegree), deepestLine), $"{path}: a wide lamp lights a ball to where it is out of sight");
         }
-        var (worst, begun) = (0f, true);
-        for (var degrees = firstDegree; degrees <= lastDegree; degrees += degreesApart)
-        {
-            var wanted = LightBegins(smooth, degrees);
-            begun &= wanted > nearest && wanted < farthest;
-            worst = MathF.Max(worst, MathF.Abs(LightBegins(faced, degrees) - wanted));
-        }
-        check(begun && Limit.AtMost(worst, most), $"{path}: the edge of a wide lamp's shadow is round on a ball of flat faces ({worst:0.000} of its radius off at most)");
+        check(Limit.AtMost(apart, mostApart), $"{path}: a wide lamp lights a ball of flat faces as a round one ({apart:0.000} off at most)");
+        check(Limit.AtMost(line, deepestLine), $"{path}: no line is drawn on a ball where it turns from the middle of a wide lamp ({line:0.000} darker at most)");
     }
 
     /// <summary>A box a metre across on the ground, the sun 45 degrees up toward +x: its shadow a metre long toward -x.</summary>
@@ -650,6 +699,38 @@ static class Shadows
         return sum;
     }
 
+    /// <summary>The view of the shadows' detail: a texel twice as wide, or seen from half as far, is a sixth further from blue to red, and where no shadow is it is dark.</summary>
+    private static void DetailShown(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int fine = 2048;
+        const float lux = 1_000, near = 4, far = 20, octave = 1 / 6f, tolerance = 0.02f, dark = 0.1f;
+        using var stage = Lit(graphics, files, path, new Vector3(0, near, near), Vector3.Zero, lux * Grey / MathF.PI);
+        Ground(stage);
+        var shadow = Sun(stage, lux, -Vector3.UnitY);
+        stage.Scene.DebugView = DebugView3D.ShadowDetail;
+        var without = Shown(new Vector3(0, near, near), fine);
+        shadow.Add(new Shadow3D { Cascades = 1, MaxDistance = far });
+        var usual = Level(Shown(new Vector3(0, near, near), fine));
+        var coarse = Level(Shown(new Vector3(0, near, near), fine / 2));
+        var away = Level(Shown(new Vector3(0, near, near) * 2, fine));
+        check(Limit.AtMost(without.Length(), dark), $"{path}, the shadows' detail: dark where there is no shadow ({without:0.00})");
+        check(Limit.AtMost(MathF.Abs(coarse - usual - octave), tolerance) && Limit.AtMost(MathF.Abs(usual - away - octave), tolerance),
+              $"{path}, the shadows' detail: {usual:0.000} of the way from blue to red, {coarse:0.000} with texels twice as wide, {away:0.000} from twice as far");
+
+        Vector3 Shown(Vector3 eye, int atlas)
+        {
+            stage.Renderer.ShadowAtlasSize = atlas;
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(eye) with { Rotation = DarkAndBright.Facing(-eye) };
+            var picture = stage.Draw(FirstFrames);
+            Capture(stage, path, $"detail-{atlas}-{eye.Y}", picture);
+            float Share(int channel) => Lighting.Around(picture, stage.Graphics.Width, stage.PixelOf(Vector3.Zero), channel: channel);
+            return new Vector3(Share(0), Share(1), Share(2));
+        }
+
+        // How far from blue through green to red a colour is, as the shader gives them.
+        static float Level(Vector3 colour) => (colour.X > 0.01f ? 3 + colour.X - colour.Y : 1 - colour.Z + colour.Y) / 4;
+    }
+
     /// <summary>A box sliding along under the sun, then standing: its shadow where it is, none where it was.</summary>
     private static void Moving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
@@ -679,6 +760,308 @@ static class Shadows
         var gone = stage.Draw(FirstFrames);
         var (shadowless, open) = (At(stage, gone, new Vector3(-1, 0, 1.5f)), At(stage, started, new Vector3(-1, 0, 1.5f)));
         check(Limit.AtLeast(shadowless, open * (1 - LitTolerance)), $"{path}, a still box told to cast no shadow: none left ({shadowless / open:P0} let through)");
+    }
+
+    /// <summary>Rectangles added by chance: no more than asked for, none meets another, and each that was added lies in one of them.</summary>
+    private static void RectanglesApart(GeometryPath3D path, Action<bool, string> check)
+    {
+        const int rounds = 500, added = 24, side = 4096, longest = 500;
+        var chance = new Random(1);
+        var isSo = true;
+        for (var round = 0; round < rounds; round++)
+        {
+            var most = chance.Next(1, TexelRects.Most + 1);
+            var (rects, all) = (new TexelRects(), new List<TexelRect>());
+            for (var at = 0; at < added; at++)
+            {
+                var (left, top) = (chance.Next(side), chance.Next(side));
+                all.Add(new TexelRect(left, top, left + chance.Next(1, longest), top + chance.Next(1, longest)));
+                rects.Add(all[^1], most);
+                var kept = rects.All.ToArray();
+                isSo &= kept.Length <= most && all.All(rect => kept.Any(one => one.Holds(rect))) && !kept.Any(one => kept.Any(other => one != other && one.Meets(other)));
+            }
+        }
+        check(isSo, $"{path}, where things moved in a shadow is told by a few rectangles that do not meet");
+    }
+
+    private const float WideLux = 1_000, WideHeight = 4, PlateHeight = 2;
+
+    /// <summary>A place on the ground under a plate whose edge is over its middle, the light straight above the edge.</summary>
+    private static Stage UnderPlate<TLight>(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, TLight light, out Entity lamp) where TLight : unmanaged
+    {
+        const float wide = 3, thin = 0.02f;
+        var stage = Lit(graphics, files, path, new Vector3(0, 1.2f, 2.5f), Vector3.Zero, WideLux * Grey / MathF.PI);
+        Ground(stage);
+        Box(stage, new Vector3(wide, thin, wide), new Vector3(-wide / 2, PlateHeight, 0));
+        lamp = stage.World.Spawn(Transform3D.At(0, WideHeight, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) }, light);
+        return stage;
+    }
+
+    /// <summary>The edge of a plate's shadow goes from dark to lit as the plate lets go of the light's disc, however many texels wide that is.</summary>
+    private static void WideEdge<TLight>(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string name, TLight light)
+        where TLight : unmanaged
+    {
+        const float mostOff = 0.07f;
+        const int steps = 9, gathered = 48;
+        // Half as wide as the edge: what a lamp's ball, or a sun's disc, is on the ground past an edge that is halfway to it or so high above it.
+        var half = light is PointLight3D lamp ? lamp.Radius * PlateHeight / (WideHeight - PlateHeight) : PlateHeight * MathF.Tan(((DirectionalLight3D)(object)light).AngularSize / 2);
+        using var stage = UnderPlate(graphics, files, path, light, out var placed);
+        var without = stage.Draw(gathered);
+        placed.Add(new Shadow3D { ContactLength = 0 });
+        var with = stage.Draw(gathered);
+        Capture(stage, path, $"wide-edge-{name}", with);
+        var worst = 0f;
+        var told = new List<string>();
+        for (var step = -steps; step <= steps; step++)
+        {
+            var across = step / (float)steps;
+            var at = new Vector3(across * half, 0, 0);
+            var found = At(stage, with, at) / At(stage, without, at);
+            // The share of a disc on one side of a line.
+            var wanted = 0.5f + (MathF.Asin(across) + across * MathF.Sqrt(1 - across * across)) / MathF.PI;
+            worst = MathF.Max(worst, MathF.Abs(found - wanted));
+            told.Add($"{found:0.00}/{wanted:0.00}");
+        }
+        check(Limit.AtMost(worst, mostOff), $"{path}, a wide {name}'s shadow goes from dark to lit as its disc comes out, {worst:0.00} off at most ({string.Join(' ', told)})");
+    }
+
+    /// <summary>A shadow of half the strength takes half the light it did, and one of no softness has a sharp edge, whatever reads them.</summary>
+    private static void StrengthAndSoftness(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float strength = 0.5f, tolerance = 0.03f, aside = 0.25f;
+        const int gathered = 48;
+        Vector3 dark = new(-1, 0, 0), halfLit = new(-aside, 0, 0);
+        foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Moments])
+        {
+            using var stage = UnderPlate(graphics, files, path,
+                new PointLight3D { Intensity = WideLux * WideHeight * WideHeight, Unit = LightUnit3D.Candela, Range = 20, Radius = 0.5f }, out var lamp);
+            stage.Renderer.ShadowFilter = filter;
+            var without = stage.Draw(gathered);
+            lamp.Add(new Shadow3D { ContactLength = 0, Strength = strength });
+            var through = At(stage, stage.Draw(gathered), dark) / At(stage, without, dark);
+            check(Limit.AtMost(MathF.Abs(through - (1 - strength)), tolerance), $"{path}, {filter}: a shadow of half the strength lets {through:0.00} of the light through");
+            if (filter != ShadowFilter3D.Soft) continue;
+            lamp.Get<Shadow3D>().Value.Strength = 1;
+            var soft = At(stage, stage.Draw(gathered), halfLit) / At(stage, without, halfLit);
+            lamp.Get<Shadow3D>().Value.Softness = 0;
+            var sharp = At(stage, stage.Draw(gathered), halfLit) / At(stage, without, halfLit);
+            check(soft > tolerance && Limit.AtMost(sharp, tolerance), $"{path}: {aside} m inside a shadow {soft:0.00} of the light comes through its soft edge, {sharp:0.00} through that of no softness");
+        }
+    }
+
+    private const float Opacity = 0.5f;
+    private static readonly Vector3 Tint = new(0.9f, 0.5f, 0.1f);
+    /// <summary>What a <see cref="Pane"/> leaves of light: as solid as half a wall it lets three quarters through, half of it tinted.</summary>
+    private static readonly Vector3 Tinted = Vector3.Lerp(Vector3.One, Tint, Opacity) * (1 - Opacity * Opacity);
+
+    private static Entity Pane(Stage stage, float side, Vector3 at)
+    {
+        const float thickness = 0.02f;
+        var glass = stage.Resources.Add("glass", new Material { Name = "glass", Color = new Vector4(Tint, Opacity), AlphaMode = AlphaMode3D.Blend, Specular = 0, Roughness = 1 });
+        return stage.Place(stage.Mesh("pane", Mesh3D.Box(new Vector3(side, thickness, side), glass)), at);
+    }
+
+    /// <summary>A lamp's beam in the air is tinted past a pane.</summary>
+    private static void BeamThroughGlass(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float candela = 4_000, height = 4, paneHeight = 2.4f, tolerance = 0.08f;
+        var middle = new Vector3(0, 1, 0);
+        using var stage = Lit(graphics, files, path, new Vector3(0, 1, 6), middle, candela / (height * height) * Grey / MathF.PI);
+        stage.World.Spawn(Transform3D.At(0, height, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+            new SpotLight3D { Intensity = candela, Unit = LightUnit3D.Candela, Range = 10, Angle = 0.25f, Volumetric = 1 }, new Shadow3D());
+        var without = stage.Draw(StillFrames);
+        Pane(stage, 3, new Vector3(0, paneHeight, 0));
+        var with = stage.Draw(StillFrames);
+        Capture(stage, path, "glass-beam", with);
+        float Of(byte[] picture, int channel) => Lighting.Around(picture, stage.Graphics.Width, stage.PixelOf(middle), channel: channel);
+        var left = new Vector3(Of(with, 0) / Of(without, 0), Of(with, 1) / Of(without, 1), Of(with, 2) / Of(without, 2));
+        check(Limit.AtMost((left - Tinted).Length(), tolerance), $"{path}: past a pane {left:0.00} of a beam is left in the air, {Tinted:0.00} of it should be");
+    }
+
+    /// <summary>What a pane lets through of a light: what is behind it is tinted, and nothing before it or beside it; the tint goes with the pane, and a pane that
+    /// casts no shadow has none.</summary>
+    private static void ThroughGlass<TLight>(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string name, TLight light, float behind)
+        where TLight : unmanaged
+    {
+        const float tolerance = 0.04f, paneHeight = 1, across = -1, before = -0.6f;
+        using var stage = Lit(graphics, files, path, new Vector3(0, 3, 5), Vector3.Zero, WideLux * Grey / MathF.PI);
+        Ground(stage);
+        Box(stage, new Vector3(0.2f), new Vector3(before, 2, 0));
+        var pane = Pane(stage, 1.2f, new Vector3(across, paneHeight, 0));
+        var lamp = stage.World.Spawn(Transform3D.At(0, WideHeight, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) }, light);
+        var without = stage.Draw(FirstFrames);
+        lamp.Add(new Shadow3D { ContactLength = 0 });
+        Vector3 ground = new(behind, 0, 0), otherSide = new(-behind, 0, 0), top = new(before, 2.1f, 0);
+        foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Moments])
+        {
+            stage.Renderer.ShadowFilter = filter;
+            var with = stage.Draw(FirstFrames);
+            Capture(stage, path, $"glass-{name}-{filter}", with);
+            Say("behind a pane", with, ground, Tinted);
+            Say("before a pane", with, top, Vector3.One);
+            Say("beside a pane", with, otherSide, Vector3.One);
+            void Say(string where, byte[] picture, Vector3 at, Vector3 wanted)
+            {
+                var found = Left(picture, at);
+                check(Limit.AtMost(Vector3.Abs(found - wanted).Length(), tolerance), $"{path}, {filter}: {where} {found:0.00} of a {name}'s light is left, {wanted:0.00} of it should be");
+            }
+        }
+        pane.Get<Transform3D>().Value.Position.X = -across;
+        var moved = stage.Draw(FirstFrames);
+        check(Limit.AtMost((Left(moved, ground) - Vector3.One).Length(), tolerance) && Limit.AtMost((Left(moved, otherSide) - Tinted).Length(), tolerance),
+              $"{path}: the tint of a {name}'s light goes with the pane ({Left(moved, ground):0.00}, {Left(moved, otherSide):0.00})");
+        pane.Get<MeshInstance3D>().Value.CastShadow = false;
+        var none = stage.Draw(FirstFrames);
+        check(Limit.AtMost((Left(none, otherSide) - Vector3.One).Length(), tolerance), $"{path}: a pane that casts no shadow leaves a {name}'s light as it is ({Left(none, otherSide):0.00})");
+
+        Vector3 Left(byte[] picture, Vector3 at)
+        {
+            var pixel = stage.PixelOf(at);
+            float Share(int channel) => Lighting.Around(picture, stage.Graphics.Width, pixel, channel: channel) / MathF.Max(Lighting.Around(without, stage.Graphics.Width, pixel, channel: channel), 1e-4f);
+            return new Vector3(Share(0), Share(1), Share(2));
+        }
+    }
+
+    /// <summary>Of two lamps with shadows, one that shows its dust in the air: only its shadow is blurred for the fog. Once the other shows its dust too, its
+    /// beam is that of a lamp that always did.</summary>
+    private static void DustAlone(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int mostDiffering = 20;
+        const float candela = 4_000, height = 4, apart = 1.5f, dusty = 1;
+        (Stage Stage, Entity Other) Placed(float dustOfOther)
+        {
+            var made = Lit(graphics, files, path, new Vector3(0, 3, 7), new Vector3(0, 1, 0), candela / (height * height) * Grey / MathF.PI);
+            Ground(made);
+            Entity Lamp(float across, float dust)
+            {
+                Box(made, new Vector3(0.5f), new Vector3(across, 2, 0));
+                return made.World.Spawn(Transform3D.At(across, height, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+                    new SpotLight3D { Intensity = candela, Unit = LightUnit3D.Candela, Range = 10, Angle = 0.35f, Volumetric = dust }, new Shadow3D());
+            }
+            Lamp(-apart, dusty);
+            return (made, Lamp(apart, dustOfOther));
+        }
+        var (both, _) = Placed(dusty);
+        using (both)
+        {
+            both.Draw(1);
+            var ofBoth = both.Renderer.ShadowStatistics.MomentTexels;
+            var expected = both.Draw(StillFrames);
+            var (one, other) = Placed(0);
+            using (one)
+            {
+                one.Draw(1);
+                var ofOne = one.Renderer.ShadowStatistics.MomentTexels;
+                check(ofOne > 0 && ofOne * 2 == ofBoth, $"{path}, of two lamps' shadows {ofOne} texels are blurred for the fog where one shows its dust, {ofBoth} where both do");
+                one.Draw(StillFrames);
+                other.Get<SpotLight3D>().Value.Volumetric = dusty;
+                var differing = Pictures.Differing(expected, one.Draw(StillFrames));
+                check(Limit.AtMost(differing, mostDiffering), $"{path}, a lamp that shows its dust from now on has the beam of one that always did ({differing} pixels differ)");
+            }
+        }
+    }
+
+    /// <summary>A pole that slides through the air: no more of the shadow is drawn than a slender box takes, and none of the pole is cut off.</summary>
+    private static void SlenderMoving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, bool isSun)
+    {
+        const int mostDiffering = 20, steps = 6;
+        const float lux = 1_000, height = 3, mostOfCube = 0.5f;
+        Vector3 pole = new(0.1f, 0.1f, 2), place = new(0, 1, 0), step = new(0.07f, 0, 0);
+        var cubeSide = pole.Length() / MathF.Sqrt(3);
+        var light = isSun ? "sun" : "lamp";
+        (Stage Stage, Entity Thing) Placed(Vector3 size, Vector3 at)
+        {
+            var made = Lit(graphics, files, path, new Vector3(0, 4, 4), Vector3.Zero, lux * Grey / MathF.PI);
+            Ground(made);
+            var thing = Box(made, size, at);
+            if (isSun) Sun(made, lux, -Vector3.UnitY).Add(new Shadow3D());
+            else
+                made.World.Spawn(Transform3D.At(0, height, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+                    new SpotLight3D { Intensity = lux * height * height, Unit = LightUnit3D.Candela, Range = 10, Angle = 0.8f }, new Shadow3D());
+            made.Draw(StillFrames);
+            return (made, thing);
+        }
+        long Drawn(Vector3 size, out byte[] picture)
+        {
+            var (stage, thing) = Placed(size, place);
+            using (stage)
+            {
+                picture = [];
+                for (var at = 1; at <= steps; at++)
+                {
+                    thing.Get<Transform3D>().Value.Position = place + at * step;
+                    picture = stage.Draw(1);
+                }
+                return stage.Renderer.ShadowStatistics.MoverTexels;
+            }
+        }
+        var cube = Drawn(new Vector3(cubeSide), out _);
+        var slender = Drawn(pole, out var moved);
+        check(slender > 0 && Limit.AtMost(slender, cube * mostOfCube), $"{path}, a pole that slides under a {light} has {slender} texels of its shadow drawn, a cube as far across {cube}");
+        var (still, _) = Placed(pole, place + steps * step);
+        using (still)
+        {
+            var differing = Pictures.Differing(moved, still.Draw(1));
+            check(Limit.AtMost(differing, mostDiffering), $"{path}, a pole that slid under a {light} has the shadow of one that stood there ({differing} pixels differ)");
+        }
+    }
+
+    /// <summary>Two small boxes far apart under a sun: as they move, little more is drawn than for each alone, and the picture is that of boxes that stand
+    /// there. Where nothing moved as much as a shadow shows, nothing is drawn, and what creeps has its shadow with it all the same.</summary>
+    private static void MovingApart(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int mostDiffering = 20;
+        const float lux = 100_000, least = 0.0002f, creeping = 0.1f;
+        const int steps = 10;
+        Vector3 size = new(0.4f), one = new(-3, 0.2f, 1), other = new(2, 0.2f, -3), step = new(0.07f, 0, 0.03f);
+        (Stage Stage, Entity One, Entity Other) Placed(Vector3 first, Vector3 second)
+        {
+            var made = Lit(graphics, files, path, SunCamera, SunTarget, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+            Ground(made);
+            var boxes = (Box(made, size, first), Box(made, size, second));
+            Sun(made, lux, Vector3.Normalize(new Vector3(-1, -1, 0))).Add(new Shadow3D());
+            made.Draw(StillFrames);
+            return (made, boxes.Item1, boxes.Item2);
+        }
+        var (stage, near, far) = Placed(one, other);
+        using var _ = stage;
+        long Drawn(bool isNear, bool isFar, int at)
+        {
+            if (isNear) near.Get<Transform3D>().Value.Position = one + at * step;
+            if (isFar) far.Get<Transform3D>().Value.Position = other + at * step;
+            stage.Draw(1);
+            return stage.Renderer.ShadowStatistics.MoverTexels;
+        }
+        var (first, second, both) = (0L, 0L, 0L);
+        for (var at = 1; at <= steps; at++) first = Drawn(true, false, at);
+        stage.Draw(StillFrames);
+        for (var at = 1; at <= steps; at++) second = Drawn(false, true, at);
+        stage.Draw(StillFrames);
+        for (var at = steps; at >= 0; at--) both = Drawn(true, true, at);
+        check(first > 0 && second > 0 && Limit.AtMost(both, (first + second) * 1.1), $"{path}, two boxes that move far apart draw {both} texels of shadow, each alone {first} and {second}");
+
+        var moved = stage.Draw(1);
+        check(stage.Renderer.ShadowStatistics.MoverPieces == 0, $"{path}, boxes that stopped are not drawn into the shadow again");
+        Same(moved, one, other, "after moving");
+        var (drawn, frames) = (0, (int)(creeping / least));
+        for (var at = 1; at <= frames; at++)
+        {
+            near.Get<Transform3D>().Value.Position = one + new Vector3(at * least, 0, 0);
+            stage.Draw(1);
+            drawn += stage.Renderer.ShadowStatistics.MoverPieces > 0 ? 1 : 0;
+        }
+        check(drawn > 0 && Limit.AtMost(drawn, frames / 2), $"{path}, a box that creeps is drawn into the shadow in {drawn} of {frames} frames");
+        Same(stage.Draw(1), one + new Vector3(frames * least, 0, 0), other, "after creeping");
+
+        void Same(byte[] picture, Vector3 first, Vector3 second, string when)
+        {
+            var (still, _, _) = Placed(first, second);
+            using (still)
+            {
+                var differing = Pictures.Differing(picture, still.Draw(1));
+                check(Limit.AtMost(differing, mostDiffering), $"{path}, the shadows {when} are those of boxes that stood there ({differing} pixels differ)");
+            }
+        }
     }
 
     /// <summary>A lamp of each kind turned down to nothing: the picture is as without it, and nothing is drawn into its shadow. Turned up again, after a

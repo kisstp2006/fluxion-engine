@@ -125,9 +125,9 @@ vec3 fog_lamp(uint index, vec3 p, vec3 ray, vec3 scatter, float spread) {
             light_fast = rises.w < 0.0 ? 1.0 : 0.0;
             vec3 toward = (light_at(index, light_texel_place).xyz - p) / max(arriving.w, least_length);
             if (arriving.r + arriving.g + arriving.b > 0.0) {
-                float lit = moment_shadow(index, false, p, toward);
-                dust_hides = max(dust_hides, dust * lit);
-                result = arriving.rgb * scattering * (lit * fog_phase(dot(toward, ray), fog_height.w));
+                vec3 lit = moment_light(index, false, p, toward);
+                dust_hides = max(dust_hides, dust * max(lit.r, max(lit.g, lit.b)));
+                result = arriving.rgb * lit * scattering * fog_phase(dot(toward, ray), fog_height.w);
             }
         }
     }
@@ -285,12 +285,12 @@ compute(8, 8) {
             vec3 scattering = lit_scatter + vec3(dust);
             if (scattering.r + scattering.g + scattering.b > 0.0) {
                 vec3 toward = -light_at(sun, light_texel_way).xyz;
-                float lit = moment_shadow(sun, true, p, toward);
+                vec3 lit = moment_light(sun, true, p, toward);
                 if (marks.x > 0.5) {
                     lit = lit * cloud_sunlight(p, toward);
                 }
-                dust_hides = max(dust_hides, dust * lit);
-                vec3 given = light_at(sun, light_texel_colour).rgb * scattering * (lit * fog_phase(dot(toward, ray), g));
+                dust_hides = max(dust_hides, dust * max(lit.r, max(lit.g, lit.b)));
+                vec3 given = light_at(sun, light_texel_colour).rgb * lit * scattering * fog_phase(dot(toward, ray), g);
                 light = light + given;
                 fast_light = marks.w < 0.0 ? fast_light + given : fast_light;
             }

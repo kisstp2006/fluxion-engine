@@ -11,7 +11,7 @@ namespace Fluxion.Renderer3D;
 /// once for its light and once for what it hides. Each draw is its corners in the pool's list of them, of the vertices
 /// its instance draws with, and its numbers, its instance's rows among them, in a slot of their own of a uniform
 /// buffer.</summary>
-internal sealed class TransparentDraws3D : IDisposable
+internal sealed class TransparentDraws3D : ITakesDrawnAfter, IDisposable
 {
     /// <summary>The bytes a draw's slot takes: a uniform buffer's offsets go by this much.</summary>
     public const int SlotBytes = 256;

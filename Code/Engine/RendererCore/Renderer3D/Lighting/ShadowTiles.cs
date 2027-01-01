@@ -88,10 +88,17 @@ internal readonly record struct TexelRect(int Left, int Top, int Right, int Bott
     public bool IsEmpty => Right <= Left || Bottom <= Top;
     public int Width => Right - Left;
     public int Height => Bottom - Top;
+    public int Area => Width * Height;
     public static TexelRect Whole(int side) => new(0, 0, side, side);
+
+    public bool Meets(TexelRect other) => Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
+    public bool Holds(TexelRect other) => Left <= other.Left && Top <= other.Top && Right >= other.Right && Bottom >= other.Bottom;
 
     public TexelRect Union(TexelRect other) => IsEmpty ? other : other.IsEmpty ? this
         : new(Math.Min(Left, other.Left), Math.Min(Top, other.Top), Math.Max(Right, other.Right), Math.Max(Bottom, other.Bottom));
 
-    public TexelRect Within(int side) => new(Math.Max(Left, 0), Math.Max(Top, 0), Math.Min(Right, side), Math.Min(Bottom, side));
+    /// <summary>What is in both.</summary>
+    public TexelRect Shared(TexelRect other) => new(Math.Max(Left, other.Left), Math.Max(Top, other.Top), Math.Min(Right, other.Right), Math.Min(Bottom, other.Bottom));
+
+    public TexelRect Within(int side) => Shared(Whole(side));
 }

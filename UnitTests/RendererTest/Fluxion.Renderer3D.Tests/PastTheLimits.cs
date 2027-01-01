@@ -107,7 +107,7 @@ static class PastTheLimits
         for (var at = 0; at < ProbeRenderer3D.UsualMost; at++) stage.World.Spawn(Transform3D.At(FarPlace(at)), new ReflectionProbe3D { Extents = Vector3.One / 2 });
         var said = Log.WarningCount;
         stage.Draw();
-        check(stage.Renderer.Probes!.CapturedWith is { ShadowAtlasSize: 1024, MostShadowedLights: 3, ContactShadows: false, MostSunCascades: 2, FogCellPixels: 8 },
+        check(stage.Renderer.Probes!.CapturedWith is { ShadowAtlasSize: 1024, MostShadowedLights: 3, ContactShadowSteps: 4, MostSunCascades: 2, FogCellPixels: 8 },
               $"{path}: a reflection probe is drawn with what the renderer is set to ({stage.Renderer.Probes.CapturedWith})");
         var near = stage.World.Spawn(new Transform3D(), new ReflectionProbe3D { Extents = Vector3.One });
         stage.Draw(Settling);

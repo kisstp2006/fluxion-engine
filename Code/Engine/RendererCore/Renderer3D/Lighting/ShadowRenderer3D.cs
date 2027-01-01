@@ -35,10 +35,11 @@ internal struct ShadowRoundBlock
 }
 
 /// <summary>What the last frame's shadows drew that the GPU has told: views and pieces, meshlets tested and kept, and
-/// triangles, of the still casters and of those that move; and the lamps the camera sees that ask for a shadow and went
-/// without one (<see cref="SceneRenderer3D.MostShadowedLights"/>), whose light goes through walls.</summary>
+/// triangles, of the still casters and of those that move; the lamps the camera sees that ask for a shadow and went
+/// without one (the atlas had no room, or <see cref="SceneRenderer3D.MostShadowedLights"/> is nought), whose light goes through walls; in how many of the atlas's
+/// texels this frame drew what moves, and how many texels of the moments it made.</summary>
 public readonly record struct ShadowStatistics3D(int Views, int LampsWithout, int StillPieces, int MoverPieces, uint StillMeshlets, uint StillKept, uint StillTriangles,
-                                                 uint MoverMeshlets, uint MoverKept, uint MoverTriangles);
+                                                 uint MoverMeshlets, uint MoverKept, uint MoverTriangles, long MoverTexels, long MomentTexels);
 
 /// <summary>The 3D renderer's shadows: an atlas of every shadowed light's views (ShadowPlanner), its casters culled on
 /// the GPU against each piece's frustum and through its meshlets as the camera's view is, on the mesh shader path or the compute path,
@@ -53,13 +54,17 @@ internal sealed class ShadowRenderer3D : IDisposable
     private const int HizLast = (1 << HizShift) - 1;
     /// <summary>Where in a round's words its overflow and its counts are.</summary>
     private const int Overflowed = 3, MeshletsWord = 4, KeptWord = 5, TrianglesWord = 6;
-    private const int MostJobs = 1024, MostPieces = 1024, RoundCount = 2, UniformSlot = 256;
+    private const int MostJobs = 1024, MostCopies = 2048, MostPieces = 4096, RoundCount = 2, UniformSlot = 256;
+    /// <summary>The coarse depth and the moments are made in squares of theirs at most so wide.</summary>
+    private const int SquareSide = 64;
     private const int ShadowsBlockFloats = ShadowPlanner.MostViews * 25 + 12, ShadowsBlockBytes = ShadowsBlockFloats * sizeof(float);
     /// <summary>Where the shaders find the Shadows block (shadow-views.fxs).</summary>
     private const uint ShadowsSlot = 3;
     private const int ShadowsBlockSlot = (ShadowsBlockBytes + UniformSlot - 1) / UniformSlot * UniformSlot;
     private const int LookupsAt = 0, TilesAt = ShadowPlanner.MostViews * 16, InfoAt = TilesAt + ShadowPlanner.MostViews * 4;
-    private const int AtlasAt = InfoAt + ShadowPlanner.MostViews * 4, FrameAt = AtlasAt + 4, ContactAt = FrameAt + 4, MoversAt = ContactAt + 4;
+    private const int AtlasAt = InfoAt + ShadowPlanner.MostViews * 4, FrameAt = AtlasAt + 4, ContactAt = FrameAt + 4, HoldsAt = ContactAt + 4;
+    /// <summary>What shadow-views.fxs reads of a view in shadow_holds.</summary>
+    internal const float HasMovers = 1, HasGlass = 2;
     private const int RoundsAt = ShadowsBlockSlot, JobsAt = RoundsAt + RoundCount * UniformSlot;
     private const int UniformBytes = JobsAt + MostJobs * 2 * UniformSlot;
     private const uint CounterWords = 8224, ReadBackWords = 32, RoundWords = 8, SeenNearest = 16, SeenFarthest = 17;
@@ -94,7 +99,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>Its own, or the lender's.</summary>
     private ShadowAtlas3D _atlas = null!;
     /// <summary>The shadows the graph knows.</summary>
-    private Texture _liveInGraph;
+    private Texture _liveInGraph, _momentsInGraph;
     private Texture _frameDepth;
     private uint _itemCapacity, _clusterCapacity, _vertexCapacity, _indexCapacity, _movingWords;
     private readonly byte[] _uniformBytes = new byte[UniformBytes];
@@ -102,15 +107,19 @@ internal sealed class ShadowRenderer3D : IDisposable
     private readonly GpuShadowJob[] _jobList = new GpuShadowJob[MostJobs];
     private readonly (int View, TexelRect Atlas)[] _jobPlaces = new (int, TexelRect)[MostJobs];
     private readonly Vector4[] _hizPieceList = new Vector4[MostPieces], _momentPieceList = new Vector4[MostPieces * 2];
-    private readonly TexelRect[] _copyRects = new TexelRect[MostPieces], _clearRects = new TexelRect[MostPieces];
+    private readonly TexelRect[] _copyRects = new TexelRect[MostCopies], _clearRects = new TexelRect[MostJobs];
+    /// <summary>Where the atlas was changed in each view, in texels of the moments, so that no two pieces write the same one.</summary>
+    private readonly TexelRects[] _changed = new TexelRects[ShadowPlanner.MostViews];
+    private readonly List<Vector4> _squares = [];
     private Readback _readBack;
     private bool _toldOfLists, _reading, _forgetOverflow;
     private long _askedAt = -ReadBackEvery, _grownAt = -1, _planned;
     private readonly uint[] _readWords = new uint[ReadBackWords];
     private readonly ShadowCasters _casters = new();
+    private readonly ShadowGlass3D _glass;
     private ShadowPlanner _planner;
     private int _stillJobs, _moverJobs, _copyCount, _clearCount, _hizCount, _momentCount;
-    private bool _hizHolds, _grow, _momentsValid;
+    private bool _hizHolds, _grow, _areMomentsGone;
     private uint _width = 1, _height = 1;
     private float _seenNearest, _seenFarthest;
 
@@ -121,7 +130,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     private RenderGraph? _graph;
     private GraphResource _gStill, _gLive, _gHiz, _gMoments, _gFrameDepth, _gCounters, _gArguments, _gItems, _gSorted, _gClusters;
     private GraphResource _gVertices, _gIndices, _gJobs, _gMoving, _gHizPieces, _gMomentPieces;
-    private int _framePass, _resetPass, _hizPass, _livePass, _momentPass;
+    private int _framePass, _resetPass, _hizPass, _livePass, _momentPass, _glassPass;
     private readonly List<int>[] _roundPasses = [new(), new()];
 
     public ShadowRenderer3D(Device device, ShaderLibrary3D shaders, GeometryPath3D path, MaterialTable materials, CutOuts3D cutOuts,
@@ -149,6 +158,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _moving = device.CreateBuffer(BufferKind.Storage, FirstMovingWords * sizeof(uint), false, "3D moving casters");
         _movingWords = FirstMovingWords;
         _planner = new ShadowPlanner(atlasSide);
+        _glass = new ShadowGlass3D(device, materials);
         _frameDepth = MakeFrameDepth(1, 1);
         if (lender is not null)
         {
@@ -182,7 +192,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         }
         _drawMasked = _device.MakePipeline(MaskedSetup(shaders, path, materials.Bindless));
         _clear = Raster(shaders, "shadow-clear", always, []);
-        _copy = Raster(shaders, "shadow-copy", always, []);
+        _copy = Raster(shaders, "shadow-copy", always with { Compare = Compare.NotEqual }, []);
         MakeOwn();
         halfMade.IsWhole();
     }
@@ -197,7 +207,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     {
         _owns = true;
         _atlas = new ShadowAtlas3D(_device, SideWithoutShadows);
-        _hizHolds = _momentsValid = false;
+        (_hizHolds, _areMomentsGone) = (false, true);
         MakeLists(ItemsAtFirst, ClustersAtFirst, VerticesAtFirst, IndicesAtFirst);
     }
 
@@ -335,7 +345,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>An atlas in place of another, with nothing drawn in it yet.</summary>
     private void TakeAtlas()
     {
-        _hizHolds = _momentsValid = false;
+        (_hizHolds, _areMomentsGone) = (false, true);
         if (_graph is not null) ReplaceAtlas(_graph);
     }
 
@@ -345,6 +355,12 @@ internal sealed class ShadowRenderer3D : IDisposable
         graph.Replace(_gStill, _atlas.Still);
         graph.Replace(_gLive, _atlas.Live);
         graph.Replace(_gHiz, _atlas.Hiz);
+        ReplaceMoments(graph);
+    }
+
+    private void ReplaceMoments(RenderGraph graph)
+    {
+        _momentsInGraph = _atlas.Moments;
         graph.Replace(_gMoments, _atlas.Moments);
     }
 
@@ -396,11 +412,14 @@ internal sealed class ShadowRenderer3D : IDisposable
         var (seenNearest, seenFarthest) = alsoSeen is { _seenFarthest: > 0 } other
             ? (MathF.Min(_seenNearest, other._seenNearest), MathF.Max(_seenFarthest, other._seenFarthest)) : (_seenNearest, _seenFarthest);
         _planner.LampsShare = LampsShare;
+        _planner.MomentReaders = ShadowFilter == ShadowFilter3D.Moments ? MomentReaders.Everything : MomentReaders;
         _planner.Plan(lights, camera, cameraNear, seenNearest, seenFarthest, MostShadowedLights, MostSunCascades, ContactShadows, _casters, scene);
         if (_planner.LampsWithout > 0 && !_warnedWithout)
         {
             _warnedWithout = true;
-            Log.Warning($"{_planner.LampsWithout} visible lights have no shadow and shine through walls. MostShadowedLights is {MostShadowedLights}.");
+            Log.Warning(MostShadowedLights > 0
+                ? $"The shadow atlas has no room for the shadows of {_planner.LampsWithout} visible lights, which shine through walls. Its side is {AtlasSide}."
+                : $"{_planner.LampsWithout} visible lights have no shadow and shine through walls. MostShadowedLights is 0.");
         }
         // On its way as soon as a light would cast a shadow, wherever it is, and made at once where one falls in view first.
         if (Active || !lights.ShadowRequests.IsEmpty) _atlas.Ask(_planner.AtlasSide);
@@ -411,53 +430,42 @@ internal sealed class ShadowRenderer3D : IDisposable
             return;
         }
         lights.MarkShadows();
+        PlanGlass(scene, camera);
         var views = _planner.Views;
         WriteShadowsBlock(views, camera, temporal, frame);
         _stillJobs = AddJobs(_planner.StillPieces, views, 0, _clearRects, out _clearCount);
         _moverJobs = AddJobs(_planner.MoverPieces, views, _stillJobs, null, out _);
         _copyCount = 0;
-        var wantMoments = ShadowFilter == ShadowFilter3D.Moments || MomentsWanted;
-        Span<TexelRect> changed = stackalloc TexelRect[ShadowPlanner.MostViews];
-        if (wantMoments) changed[..views.Length].Clear();
+        for (var at = 0; at < views.Length; at++) _changed[at].Clear();
         Span<(TexelRect Window, TexelRect Atlas)> parts = stackalloc (TexelRect, TexelRect)[4];
         foreach (var piece in _planner.CopyPieces)
         {
             var count = ShadowPlanner.Wrapped(views[piece.View], piece.Rect, parts);
-            for (var at = 0; at < count && _copyCount < MostPieces; at++)
+            for (var at = 0; at < count && _copyCount < MostCopies; at++)
             {
                 var rect = parts[at].Atlas;
                 _copyRects[_copyCount++] = rect;
-                if (wantMoments) changed[piece.View] = changed[piece.View].Union(rect);
+                if (views[piece.View].HasMoments) _changed[piece.View].Add(Outward(rect, MomentShift), TexelRects.Most);
             }
         }
         // The still casters' coarse depth where the still atlas changed; the moments where the read one did.
         _hizCount = 0;
-        for (var at = 0; at < _clearCount && _hizCount < MostPieces; at++)
-        {
-            var rect = _clearRects[at];
-            var left = rect.Left >> HizShift;
-            var top = rect.Top >> HizShift;
-            _hizPieceList[_hizCount++] = new Vector4(left, top, ((rect.Right + HizLast) >> HizShift) - left, ((rect.Bottom + HizLast) >> HizShift) - top);
-        }
+        foreach (var rect in _clearRects.AsSpan(0, _clearCount))
+            foreach (var square in Squares(Outward(rect, HizShift)))
+                if (_hizCount < MostPieces) _hizPieceList[_hizCount++] = square;
         _momentCount = 0;
-        if (wantMoments)
+        for (var at = 0; at < views.Length; at++)
         {
-            // Every moving draw is contained in a copied region. Dispatch once per view so
-            // overlapping changes never write the same moment texel from different groups.
-            for (var at = 0; at < views.Length; at++)
+            ref readonly var view = ref views[at];
+            if (view.HasMoments && (view.MomentsAnew || _areMomentsGone))
             {
-                ref readonly var view = ref views[at];
-                var rect = changed[at];
-                if (!_momentsValid)
-                {
-                    var x = (int)view.Tile.X;
-                    var y = (int)view.Tile.Y;
-                    rect = new TexelRect(x, y, x + (int)view.Info.X, y + (int)view.Info.X);
-                }
-                if (!rect.IsEmpty) AddMomentPiece(rect, view);
+                var (x, y, side) = ((int)view.Tile.X, (int)view.Tile.Y, (int)view.Info.X);
+                AddMomentPieces(Outward(new TexelRect(x, y, x + side, y + side), MomentShift), view);
             }
+            // What moves is drawn nowhere but where the atlas was copied.
+            else foreach (var rect in _changed[at].All) AddMomentPieces(rect, view);
         }
-        _momentsValid = wantMoments;
+        _areMomentsGone = false;
         if (_hizCount > 0) _device.UpdateBuffer<Vector4>(_hizPieces, 0, _hizPieceList.AsSpan(0, _hizCount));
         if (_momentCount > 0) _device.UpdateBuffer<Vector4>(_momentPieces, 0, _momentPieceList.AsSpan(0, _momentCount * 2));
         var jobs = _stillJobs + _moverJobs;
@@ -466,6 +474,23 @@ internal sealed class ShadowRenderer3D : IDisposable
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes.AsSpan(0, JobsAt + jobs * 2 * UniformSlot));
     }
 
+    /// <summary>What glass does to the views' light, once there is glass and what draws it.</summary>
+    private void PlanGlass(GpuScene scene, in CameraView3D camera)
+    {
+        _glass.Begin(camera);
+        if (Lit?.ShadowGlass.IsNone != false) return;
+        scene.OfferDrawnAfter(_glass);
+        if (_glass.IsThere && _atlas.MakeRoomForGlass(now: SceneRenderer3D.Repeatable))
+        {
+            _areMomentsGone = true;
+            if (_graph is not null) ReplaceMoments(_graph);
+        }
+        if (_atlas.HasGlass) _glass.Plan(_planner, _areMomentsGone);
+    }
+
+    /// <summary>The lit passes' pipelines, which the glass in the shadows is drawn with too.</summary>
+    public LitPipelines3D? Lit { get; set; }
+
     /// <summary>The frame's shadows read from the lender's atlas, planned for both eyes this frame, seen by
     /// <paramref name="camera"/>.</summary>
     public void Borrow(GpuScene scene, in CameraView3D camera, bool temporal, long frame)
@@ -473,7 +498,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _planned++;
         TakeReadBack();
         var lender = _lender!;
-        if (_owns || _liveInGraph != lender._atlas.Live || _items != lender._items)
+        if (_owns || _liveInGraph != lender._atlas.Live || _momentsInGraph != lender._atlas.Moments || _items != lender._items)
         {
             TakeLent();
             if (_graph is not null)
@@ -493,34 +518,50 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>No view is drawn this frame.</summary>
     private void DrawNone() => _stillJobs = _moverJobs = _copyCount = _clearCount = _hizCount = _momentCount = 0;
 
-    /// <summary>Whether something besides the lit passes reads the moment atlas: what lets light through, the fog.</summary>
-    public bool MomentsWanted { get; set; }
+    /// <summary>Whose shadows something besides the lit passes reads by their moments: the fog, and the particles that are lit.</summary>
+    public MomentReaders MomentReaders { get; set; }
 
-    private void AddMomentPiece(TexelRect atlas, in ShadowView view)
+    private void AddMomentPieces(TexelRect rect, in ShadowView view)
     {
-        var left = atlas.Left >> MomentShift;
-        var top = atlas.Top >> MomentShift;
-        var info = view.Info;
-        _momentPieceList[_momentCount * 2] = new Vector4(left, top, ((atlas.Right + 3) >> MomentShift) - left, ((atlas.Bottom + 3) >> MomentShift) - top);
-        _momentPieceList[_momentCount * 2 + 1] = new Vector4(info.Z, info.W, view.Perspective ? 1 : 0, 0);
-        _momentCount++;
+        var info = new Vector4(view.Info.Z, view.Info.W, view.Perspective ? 1 : 0, 0);
+        foreach (var square in Squares(rect))
+            if (_momentCount < MostPieces) (_momentPieceList[_momentCount * 2], _momentPieceList[_momentCount * 2 + 1], _momentCount) = (square, info, _momentCount + 1);
+    }
+
+    /// <summary>A rectangle cut into squares: left, top, width and height. The card works on every piece as long as on the largest, so no piece is much larger than another.</summary>
+    private ReadOnlySpan<Vector4> Squares(TexelRect rect)
+    {
+        _squares.Clear();
+        for (var top = rect.Top; top < rect.Bottom; top += SquareSide)
+            for (var left = rect.Left; left < rect.Right; left += SquareSide)
+                _squares.Add(new Vector4(left, top, Math.Min(SquareSide, rect.Right - left), Math.Min(SquareSide, rect.Bottom - top)));
+        return CollectionsMarshal.AsSpan(_squares);
+    }
+
+    /// <summary>A rectangle in texels 2 to the power of <paramref name="shift"/> as large, all that it touches.</summary>
+    private static TexelRect Outward(TexelRect rect, int shift)
+    {
+        var last = (1 << shift) - 1;
+        return new TexelRect(rect.Left >> shift, rect.Top >> shift, (rect.Right + last) >> shift, (rect.Bottom + last) >> shift);
     }
 
     private void WriteShadowsBlock(ReadOnlySpan<ShadowView> views, in CameraView3D camera, bool temporal, long frame)
     {
         var block = _shadowsBlock.AsSpan();
+        var isColoured = false;
         for (var at = 0; at < views.Length; at++)
         {
             MemoryMarshal.Write(MemoryMarshal.AsBytes(block.Slice(LookupsAt + at * 16, 16)), in views[at].Lookup);
             Write(block, TilesAt + at * 4, views[at].Tile);
             Write(block, InfoAt + at * 4, views[at].Info);
-            block[MoversAt + at] = views[at].Moves ? 1 : 0;
+            block[HoldsAt + at] = (views[at].Moves ? HasMovers : 0) + (views[at].HasGlass ? HasGlass : 0);
+            isColoured |= views[at].HasGlass;
         }
         // Gathered frames smooth what one leaves as grain, with fewer steps and readings each.
         float contactSteps = temporal ? Math.Max(ContactShadowSteps / StepsGathered, 1) : ContactShadowSteps;
         float softGroups = Math.Max(SoftShadowSamples / GroupReadings / (temporal ? GroupsGathered : 1), temporal ? 1 : 2);
         var side = _planner.AtlasSide;
-        Write(block, AtlasAt, new Vector4(1f / side, side, 0, (float)ShadowFilter));
+        Write(block, AtlasAt, new Vector4(1f / side, side, isColoured ? 1 : 0, (float)ShadowFilter));
         Write(block, FrameAt, new Vector4(temporal ? 1 : 0, temporal ? (float)(frame * GoldenTurn % 1.0) : 0, contactSteps, softGroups));
         Write(block, ContactAt, new Vector4(camera.Projection.M33, camera.Projection.M43, camera.Orthographic ? 1 : 0, MathF.Sqrt(2) / camera.Projection.M22));
         MemoryMarshal.AsBytes(block).CopyTo(_uniformBytes);
@@ -623,7 +664,14 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>After the frame is submitted: its counters asked back, every few frames.</summary>
     public void AfterFrame()
     {
-        Statistics = Statistics with { Views = PlannedViews, LampsWithout = _planner.LampsWithout, StillPieces = _stillJobs, MoverPieces = _moverJobs };
+        long texels = 0;
+        foreach (var (_, place) in _jobPlaces.AsSpan(_stillJobs, _moverJobs)) texels += place.Area;
+        long moments = 0;
+        for (var at = 0; at < _momentCount; at++) moments += (long)(_momentPieceList[at * 2].Z * _momentPieceList[at * 2].W);
+        Statistics = Statistics with
+        {
+            Views = PlannedViews, LampsWithout = _planner.LampsWithout, StillPieces = _stillJobs, MoverPieces = _moverJobs, MoverTexels = texels, MomentTexels = moments,
+        };
         if (!Active) return;
         if (ReadBackDue)
         {
@@ -637,8 +685,8 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     /// <summary>What the shadow passes read of the frame's other resources.</summary>
     public readonly record struct Inputs(GraphResource Instances, GraphResource Meshes, GraphResource Levels, GraphResource Meshlets,
-                                         GraphResource MeshletData, GraphResource Pool, GraphResource Bounds, GraphResource Depth, GpuScene Scene,
-                                         GeometryPool Geometry);
+                                         GraphResource MeshletData, GraphResource Pool, GraphResource AfterIndices, GraphResource Bounds, GraphResource Depth,
+                                         GpuScene Scene, GeometryPool Geometry);
 
     private Inputs _inputs;
 
@@ -647,7 +695,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     {
         _graph = graph;
         _inputs = inputs;
-        _liveInGraph = _atlas.Live;
+        (_liveInGraph, _momentsInGraph) = (_atlas.Live, _atlas.Moments);
         _gStill = graph.Import(_atlas.Still, "still shadows");
         _gLive = graph.Import(_atlas.Live, "shadows");
         _gHiz = graph.Import(_atlas.Hiz, "still shadows' coarse depth", storage: true);
@@ -678,6 +726,18 @@ internal sealed class ShadowRenderer3D : IDisposable
             .Binds(inputs.Bounds).Reads(_gHiz);
         _livePass = live.Index;
         _momentPass = graph.AddPass("shadow moments", RecordMoments).Reads(_gLive).Binds(_gMomentPieces).Writes(_gMoments).Index;
+        _glassPass = graph.AddPass("glass in shadows", RecordGlass).Reads(inputs.Pool).Reads(inputs.AfterIndices).Draws(_gMoments).Index;
+    }
+
+    private void RecordGlass(CommandList list) => _glass.Record(list, _atlas.Moments, Lit!, _inputs.Geometry, BindMaterials);
+
+    private void BindMaterials(CommandList list)
+    {
+        _bindView(list);
+        _bindLighting(list);
+        list.SetTexture(1, _materials.MaterialTexture, _point);
+        if (_materials.Bindless) list.SetBindless(_materials.Table);
+        else list.SetTexture(2, _materials.PictureArray, _materials.ArraySampler);
     }
 
     private void AddRound(RenderGraph graph, uint round, GraphResource target)
@@ -755,6 +815,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         graph.SetEnabled(_hizPass, _hizCount > 0);
         graph.SetEnabled(_livePass, _copyCount > 0 || _moverJobs > 0);
         graph.SetEnabled(_momentPass, _momentCount > 0);
+        graph.SetEnabled(_glassPass, active && !_borrowing && _glass.ViewsDrawn > 0);
     }
 
     /// <summary>What the lit passes bind: the Shadows block, the atlas compared and as it is, the moments and the
@@ -918,14 +979,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         for (var kind = SolidKind; kind <= MaskedKind; kind++)
         {
             list.SetPipeline(kind == SolidKind ? _drawSolid : _cutOuts.For(CutOutPass3D.Shadow, _drawMasked));
-            if (kind == MaskedKind)
-            {
-                _bindView(list);
-                _bindLighting(list);
-                list.SetTexture(1, _materials.MaterialTexture, _point);
-                if (_materials.Bindless) list.SetBindless(_materials.Table);
-                else list.SetTexture(2, _materials.PictureArray, _materials.ArraySampler);
-            }
+            if (kind == MaskedKind) BindMaterials(list);
             if (_path == GeometryPath3D.Compute)
             {
                 list.SetVertexBuffer(0, _vertices);
@@ -995,6 +1049,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments,
                          _cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy])
                 if (!pipeline.IsNone) _device.Destroy(pipeline);
+        _glass.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_compare);
         foreach (var buffer in (ReadOnlySpan<GpuBuffer>)[_uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces, _moving])

@@ -440,7 +440,7 @@ public sealed partial class SceneRenderer3D
                 _mirrorDepthPass = graph.AddPass("mirrors' glass prepass", list => DrawMirrorGlass(list, true)).Draws(_gDepth).Draws(_gPrepass).Index;
             graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
         }
-        _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
+        _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gAfterIndices, _gBounds, _gDepth, Scene, Pool));
         _fog.Build(graph, _gPyramid, pass =>
         {
             pass.Binds(_gSpheres).Reads(_gExposure).Reads(_sky.AtlasResource);

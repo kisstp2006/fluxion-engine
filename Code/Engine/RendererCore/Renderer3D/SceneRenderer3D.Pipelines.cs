@@ -262,6 +262,7 @@ public sealed partial class SceneRenderer3D
         lit.Begin(After(LightFormat, Summed), made => lit.Accumulate = made);
         lit.Begin(After(RevealFormat, Revealing), made => lit.Reveal = made);
         lit.BeginAfterKinds((kind, withExtras) => AfterSetup(kind, AfterKindShader(kind, withExtras).Features, lit.Optimization));
+        ShadowGlass3D.BeginPipelines(lit, _shaders, Materials.Bindless);
     }
 
     /// <summary>The surfaces counted over each other, with the material extensions the lit passes have.</summary>
@@ -311,8 +312,9 @@ public sealed partial class SceneRenderer3D
     {
         var (bindless, rayQueries, path) = kind;
         string[] ofOtherPath = [.. ShadowRenderer3D.ShadersWithout(path), .. path == GeometryPath3D.Compute ? Array.Empty<string>() : [CullMeshletsShader, EmitShader]];
+        var (glass, noGlass) = ShadowGlass3D.Shaders(bindless);
         string[] others = [ShadeNameOf(path, bindless), AroundName, CustomNameOf(path, bindless), MovingNameOf(bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, bindless).Select(shader => shader.Name),
-            .. LightmapBaker3D.Shaders(bindless), .. ofOtherPath, .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
+            .. LightmapBaker3D.Shaders(bindless), .. ofOtherPath, .. rayQueries ? Array.Empty<string>() : [PathTracer3D.ByCardShader], glass, noGlass];
         return [.. ShaderLibrary3D.Whole(bindless, path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name)),
             new(AroundName, NoExtensions), new(AroundName, (uint)MaterialFeatures.FrameProbes)];
     }
@@ -326,7 +328,11 @@ public sealed partial class SceneRenderer3D
         if ((opaque & OpenBase) != 0) wanted.AddRange([new(ShadeName, OpenBase), new(ShadeName, OpenBase | Extras)]);
         if ((opaque & ~OpenBase) != 0) wanted.Add(new(ShadeName, opaque));
         if ((features & (uint)MaterialFeatures.Toon) != 0) wanted.AddRange(ToonRenderer3D.Shaders(withExtras, Materials.Bindless));
-        if (Pool.AfterIndices.Count > 0) wanted.Add(AfterShader((MaterialFeatures)features, Materials.AfterShaders));
+        if (Pool.AfterIndices.Count > 0)
+        {
+            var (glass, noGlass) = ShadowGlass3D.Shaders(Materials.Bindless);
+            wanted.AddRange([AfterShader((MaterialFeatures)features, Materials.AfterShaders), new(glass), new(noGlass)]);
+        }
         foreach (var kind in AfterKinds) wanted.AddRange([AfterKindShader(kind, extras: false), AfterKindShader(kind, extras: true)]);
         return [.. wanted];
     }

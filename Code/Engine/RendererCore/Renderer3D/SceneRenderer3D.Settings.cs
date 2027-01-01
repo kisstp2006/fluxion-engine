@@ -86,7 +86,8 @@ public sealed partial class SceneRenderer3D
     /// <summary>How the lit passes filter a shadow's edge.</summary>
     public ShadowFilter3D ShadowFilter { get => Preset.ShadowFilter; set => Use(Preset with { ShadowFilter = value }); }
 
-    /// <summary>How many point, spot and area lights cast shadows at most: those lighting the most of the screen.</summary>
+    /// <summary>How many point, spot and area lights cast shadows in full: those lighting the most of the screen. The others' shadows are coarser, and follow
+    /// what moves every few frames. At nought none of them casts any.</summary>
     public int MostShadowedLights { get => Preset.MostShadowedLights; set => Use(Preset with { MostShadowedLights = value }); }
 
     /// <summary>The most views a sun's shadow is split into, up to four, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>

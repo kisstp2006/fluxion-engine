@@ -127,7 +127,7 @@ internal sealed class LightList : IDisposable
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     Ask(new ShadowRequest
                     {
-                        Light = entities[row], Sun = true, Index = DirectionalCount - 1, Kind = KindSun, Place = at.Position, Forward = at.Forward,
+                        Light = entities[row], Sun = true, ShowsDust = light.Volumetric > 0, Index = DirectionalCount - 1, Kind = KindSun, Place = at.Position, Forward = at.Forward,
                         AngularSize = light.AngularSize, Settings = shadows[row],
                     });
             }
@@ -148,7 +148,7 @@ internal sealed class LightList : IDisposable
                 var index = AddPointLike(at, KindPoint, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     Vector2.Zero, 0, Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
-                    AskLamp(entities[row], index, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
+                    AskLamp(entities[row], index, KindPoint, at, light.Range, light.Radius, 0, light.Volumetric > 0, shadows[row]);
             }
         }
         foreach (var chunk in world.Entities.Query<Transform3D, SpotLight3D>())
@@ -172,7 +172,7 @@ internal sealed class LightList : IDisposable
                 var index = AddPointLike(at, KindSpot, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     new Vector2(scale, -outer * scale), MathF.Tan(angle), Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
-                    AskLamp(entities[row], index, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
+                    AskLamp(entities[row], index, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), light.Volumetric > 0, shadows[row]);
             }
         }
         foreach (var chunk in world.Entities.Query<Transform3D, AreaLight3D>())
@@ -190,7 +190,7 @@ internal sealed class LightList : IDisposable
                 var index = AddArea(at, light, fade, viewRow);
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], index, light.Shape switch { AreaShape3D.Disc => KindDisc, AreaShape3D.Tube => KindTube, _ => KindRectangle }, at,
-                        light.Range, 0.5f * MathF.Max(light.Width, light.Height), 0, shadows[row]);
+                        light.Range, 0.5f * MathF.Max(light.Width, light.Height), 0, light.Volumetric > 0, shadows[row]);
             }
         }
         if (headlampLux > 0 && !HasLights(world))
@@ -239,6 +239,17 @@ internal sealed class LightList : IDisposable
     /// <summary>Light <paramref name="index"/>'s record as the lights texture has it, the suns first: once uploaded.</summary>
     internal ReadOnlySpan<float> Uploaded(int index) => _texels.AsSpan(index * FloatsPerLight, FloatsPerLight);
 
+    /// <summary>How many of <see cref="ShadowRequests"/> are suns'.</summary>
+    internal int ShadowSuns
+    {
+        get
+        {
+            var suns = 0;
+            foreach (ref readonly var request in ShadowRequests) suns += request.Sun ? 1 : 0;
+            return suns;
+        }
+    }
+
     /// <summary>The shadows the frame's lights ask for, in the order they were gathered.</summary>
     internal ReadOnlySpan<ShadowRequest> ShadowRequests => _requests.AsSpan(0, _requestCount);
 
@@ -256,10 +267,10 @@ internal sealed class LightList : IDisposable
     /// <summary>A light of the frame casts a shadow.</summary>
     internal void MarkShadows() => Flags |= HasShadows;
 
-    private void AskLamp(EntityId light, int index, uint kind, in Transform3D at, float range, float radius, float coneTangent, in Shadow3D settings) =>
+    private void AskLamp(EntityId light, int index, uint kind, in Transform3D at, float range, float radius, float coneTangent, bool showsDust, in Shadow3D settings) =>
         Ask(new ShadowRequest
         {
-            Light = light, Index = index, Kind = kind, Place = at.Position, Forward = at.Forward, Range = range, Radius = radius,
+            Light = light, ShowsDust = showsDust, Index = index, Kind = kind, Place = at.Position, Forward = at.Forward, Range = range, Radius = radius,
             ConeTangent = coneTangent, Settings = settings,
         });
 

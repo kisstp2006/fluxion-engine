@@ -24,6 +24,8 @@ texture2d toon_atlas : 14;
 texture2d_array mesh_decals : 7;
 // The light count view's scale: this many lights is red.
 const float most_lights_shown = 32.0;
+// The shadow detail view's: how many times as wide as what is blue, each twice the last, what is red is.
+const float shadow_octaves_shown = 6.0;
 
 // An opaque surface is lit by the lights that may light one in its tile (light-bins.fxs); a toon one by those hidden from
 // it too.
@@ -73,6 +75,29 @@ vec4 surface_kept(vec3 here) {
     return vec4(gi_surface_roughness, gi_surface_glows != 0u ? -along : along, 0.0, 1.0);
 }
 
+// How many pixels wide on the screen a texel is, at p, of the shadow of the light that gives the most there; nought where that one has none.
+float shadow_texel_seen(vec3 p, vec2 pixel) {
+    float most = 0.0;
+    float result = 0.0;
+    light_walk_start(p, pixel);
+    [[dont_unroll]] while (light_walk_going()) {
+        uint index = light_walk_step();
+        if (index != no_light) {
+            bool sun = index < directional_count;
+            vec4 placed = light_at(index, light_texel_place);
+            vec3 to_light = sun ? -light_at(index, light_texel_way).xyz : placed.xyz - p;
+            float squared = max(dot(to_light, to_light), least_length);
+            float gives = luminance_of(light_at(index, light_texel_colour).rgb) * (sun ? 1.0 : reach_window(squared, placed.w) / squared);
+            if (gives > most) {
+                most = gives;
+                uint view = (light_flags & lights_have_shadows) != 0u ? view_of(index, sun, p, to_light) : no_view;
+                result = view != no_view ? shadow_views[view].y * (sun ? 1.0 : (shadow_lookups[view] * vec4(p, 1.0)).w) / pixel_width(p) : 0.0;
+            }
+        }
+    }
+    return result;
+}
+
 // How far a pixel has moved since the frame before, on the screen, from its places in both, for the debug view of it.
 vec2 moved_on_screen(vec4 now, vec4 before) {
     return compiled(debug_views) ? (now.xy / now.w - before.xy / before.w) * vec2(0.5, -0.5) : vec2(0.0);
@@ -113,6 +138,9 @@ vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place
             vec2 pictured = metal_and_rough(metal_rough.z, details.y, uv);
             float shown_number = debug_view == view_roughness ? metal_rough.y * pictured.y : metal_rough.x * pictured.x;
             shown = vec4(vec3(clamp(shown_number, 0.0, 1.0)), 1.0);
+        } else if (debug_view == view_shadow_detail) {
+            float wide = shadow_texel_seen(here, pixel);
+            shown = vec4(wide > 0.0 ? heat(log2(wide) / shadow_octaves_shown + 0.5) : vec3(0.02), 1.0);
         } else if (debug_view == view_albedo) {
             shown = vec4(unlit.rgb, 1.0);
         }

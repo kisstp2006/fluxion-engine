@@ -44,6 +44,8 @@ internal sealed class GpuScene : IDisposable
         public bool Waiting;
         /// <summary>A bent instance's sphere in its mesh's space, from its bones as they last were.</summary>
         public Vector4 LocalSphere;
+        /// <summary>And its box there.</summary>
+        public (Vector3 Low, Vector3 High) LocalBox;
         /// <summary>How much longer a bent instance's bones make a length of its mesh, at most.</summary>
         public float Stretch;
         // Bent instances only.
@@ -226,8 +228,16 @@ internal sealed class GpuScene : IDisposable
 
     /// <summary>The last frame a slot's instance moved, came or took another shape.</summary>
     internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].ReshapedFrame);
+    /// <summary>The frame it last got another shape or material, wherever it stands.</summary>
+    internal long LooksChangedFrame(int slot) => Math.Max(_slots[slot].ReshapedFrame, _slots[slot].RestyledFrame);
     internal EntityId EntityAt(int slot) => _slots[slot].Entity;
     internal Matrix4x4 WorldAt(int slot) => _slots[slot].World;
+    /// <summary>The box round what a slot draws, where it stands.</summary>
+    internal PlacedBox BoxAt(int slot)
+    {
+        ref readonly var kept = ref _slots[slot];
+        return PlacedBox.Of(kept.Bent ? kept.LocalBox : _pool.Entries[kept.Mesh]!.Mesh.LocalBox, kept.Movement?.Reach ?? 0, kept.World);
+    }
     /// <summary>The mesh a slot draws; null while it has none.</summary>
     internal Mesh3D? MeshOf(int slot) => _slots[slot].Mesh < 0 ? null : _pool.Entries[_slots[slot].Mesh]!.Mesh;
     /// <summary>The place of the material a surface of a slot's mesh is drawn with.</summary>
@@ -312,7 +322,7 @@ internal sealed class GpuScene : IDisposable
     }
 
     /// <summary>Hands <paramref name="draws"/> each instance whose mesh has surfaces drawn after the opaque ones.</summary>
-    internal void OfferDrawnAfter(TransparentDraws3D draws)
+    internal void OfferDrawnAfter(ITakesDrawnAfter draws)
     {
         for (var word = 0; word < _after.Length; word++)
         {
@@ -728,6 +738,7 @@ internal sealed class GpuScene : IDisposable
     }
 
     private static Vector4 Grown(Vector4 sphere, CornerMovement? movement) => movement is null ? sphere : sphere with { W = sphere.W + movement.Reach };
+    private static (Vector3 Low, Vector3 High) Grown((Vector3 Low, Vector3 High) box, float more) => (box.Low - new Vector3(more), box.High + new Vector3(more));
 
     /// <summary>Has a slot whose corners shaders move drawn from its copy, taken the first time, or from its mesh while it rests farther off than things
     /// are moved.</summary>
@@ -860,6 +871,7 @@ internal sealed class GpuScene : IDisposable
         kept.WeightBase = rooms.Take(MorphWeights, Math.Max(entry.Mesh.MorphCount, 1));
         kept.BoundsBase = rooms.Take(Bounds, entry.MeshletCount);
         kept.LocalSphere = entry.Mesh.Bounds with { W = entry.Mesh.Bounds.W + entry.MorphReach };
+        kept.LocalBox = Grown(entry.Mesh.LocalBox, entry.MorphReach);
         kept.Stretch = 1;
         _bent.Add(slot);
     }
@@ -932,7 +944,7 @@ internal sealed class GpuScene : IDisposable
             _pool.Vertices.WrittenByPass(target, mesh.VertexCount);
             if (kept.Movement is { } movement) Corners.Move(movement, target, target, slot, strength: 1);
             Bounds.WrittenByPass(kept.BoundsBase, entry.MeshletCount);
-            kept.LocalSphere = BentSphere(entry, deformation, boneCount, heaviest, out kept.Stretch);
+            kept.LocalSphere = BentSphere(entry, deformation, boneCount, heaviest, out kept.Stretch, out kept.LocalBox);
             BoundsJobs.Add(new GpuBoundsJob
             {
                 BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet)), FirstMeshlet = (uint)entry.FirstMeshlet,
@@ -963,9 +975,10 @@ internal sealed class GpuScene : IDisposable
     /// <summary>A bent mesh's sphere in its own space: around each joint's vertices where the joint carries them, or the
     /// mesh's own grown by its morphs.</summary>
     /// <param name="stretch">How much longer a joint that carries vertices makes a length of the mesh, at most.</param>
-    private static Vector4 BentSphere(GeometryPool.Entry entry, Deformations3D.Entry deformation, int boneCount, float heaviest, out float stretch)
+    private static Vector4 BentSphere(GeometryPool.Entry entry, Deformations3D.Entry deformation, int boneCount, float heaviest, out float stretch, out (Vector3 Low, Vector3 High) box)
     {
         stretch = 1;
+        box = Grown(entry.Mesh.LocalBox, entry.MorphReach * heaviest);
         if (!entry.Mesh.Skinned) return entry.Mesh.Bounds with { W = entry.Mesh.Bounds.W + entry.MorphReach * heaviest };
         var longest = 0f;
         var low = new Vector3(float.MaxValue);
@@ -986,6 +999,7 @@ internal sealed class GpuScene : IDisposable
         // Bones that leave it no size are none to divide its meshlets' radii by.
         if (longest > Least.Length) stretch = longest;
         if (low.X > high.X) return entry.Mesh.Bounds;
+        box = (low, high);
         var middle = (low + high) / 2;
         var reach = 0f;
         for (var joint = 0; joint < entry.JointSpheres.Length; joint++)

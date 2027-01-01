@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// A piece of the still atlas copied into the atlas the surfaces read, texel for texel: what moves is drawn over it.
+// A piece of the still atlas copied into the atlas the surfaces read, texel for texel: what moves is drawn over it. Only
+// the texels that differ are written (the pipeline's depth test): most do not, and what is not written stays fast to read.
 
 texture2d still_atlas : 0;
 
