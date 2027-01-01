@@ -63,6 +63,7 @@ static class Shadows
         ThroughGlass(graphics, files, path, check, "sun", new DirectionalLight3D { Illuminance = WideLux }, behind: -1.2f);
         TurnedDown(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
+        DayPassing(graphics, files, path, check);
         SeenClose(graphics, files, path, check);
         FittedAfterTheFirst(graphics, files, path, check);
         ComeIntoView(graphics, files, path, check);
@@ -1181,6 +1182,51 @@ static class Shadows
         var both = stage.Renderer.ShadowViewTexels;
         check(both.Length == first.Length * 2 && both.AsSpan(0, first.Length).SequenceEqual(both.AsSpan(first.Length)),
             $"{path}, a sun there from the first frame has shadows as sharp as one that came later: texels of {string.Join(", ", both)} metres");
+    }
+
+    /// <summary>A sun that turns by less than shows draws nothing still again; one that turns slowly has its views follow it, not all in one frame, and its shadow
+    /// is where that of a sun put there at once is.</summary>
+    private static void DayPassing(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000, trembles = 1e-6f, turnsAFrame = 1e-4f, most = 0.01f;
+        const int frames = 300;
+        using var stage = Lit(graphics, files, path, SunCamera, SunTarget, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+        Ground(stage);
+        Box(stage, Vector3.One, new Vector3(0, 0.5f, 0));
+        var sun = Sun(stage, lux, WayAt(0));
+        sun.Add(new Shadow3D());
+        stage.Draw(StillFrames);
+        var drawn = 0;
+        for (var frame = 0; frame < StillFrames; frame++)
+        {
+            Turn(frame % 2 * trembles);
+            stage.Draw(1);
+            drawn += stage.Renderer.ShadowStatistics.StillPieces;
+        }
+        check(drawn == 0, $"{path}, a sun that trembles by less than shows: {drawn} pieces of what stands still drawn again");
+
+        var (all, atOnce) = (0, 0);
+        for (var frame = 1; frame <= frames; frame++)
+        {
+            Turn(frame * turnsAFrame);
+            stage.Draw(1);
+            all += stage.Renderer.ShadowStatistics.StillPieces;
+            atOnce = Math.Max(atOnce, stage.Renderer.ShadowStatistics.StillPieces);
+        }
+        var slowly = stage.Draw(1);
+        Turn(1);
+        stage.Draw(1);
+        Turn(frames * turnsAFrame);
+        var put = stage.Draw(1);
+        var whole = stage.Renderer.ShadowStatistics.StillPieces;
+        var apart = 0.0;
+        for (var at = 0; at < put.Length; at++) apart += Math.Abs(put[at] - slowly[at]);
+        apart /= put.Length * 255.0;
+        check(all > 0 && atOnce < whole, $"{path}, a sun that turns slowly: {all} pieces drawn again in {frames} frames, at most {atOnce} in one, of {whole}");
+        check(apart < most, $"{path}, a sun that has turned slowly: its picture is {apart:P2} from that of one put there");
+
+        void Turn(float angle) => sun.Get<Transform3D>().Value = sun.Get<Transform3D>().Value with { Rotation = DarkAndBright.Facing(WayAt(angle)) };
+        static Vector3 WayAt(float angle) => Vector3.Normalize(Vector3.Transform(new Vector3(-1, -1, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle)));
     }
 
     /// <summary>The camera sliding sideways over a box under the sun: the cascades scroll and draw only what comes in,

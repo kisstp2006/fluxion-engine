@@ -31,23 +31,25 @@ const float corners_a_side = 1.41421356;
 const float least_soft = 1.5;
 // The blocker search's readings, and the soft filter's a group: each loop unrolled, so its readings are all asked
 // before any is waited for.
-const float search_taps = 4.0;
-// How many texels of the search each set of them is for, in a picture drawn alone and in one of those gathered, and how many sets there are
-// at least in the first and at most in both.
-const float search_a_set = 12.0;
-const float search_a_set_gathered = 48.0;
-const float least_sets = 2.0;
-const uint most_sets = 8u;
-// An edge wider than this, in texels, is read in more groups, as many times more as it is wider, up to so many.
+const float search_taps = 3.0;
+// How many texels of the search each set of them is for, and how many sets there are at least and at most, in a picture drawn alone. One
+// of those gathered takes one set: the next turns it, and more of them came out no nearer to a traced picture.
+const float search_a_set = 9.0;
+const float least_sets = 3.0;
+const uint most_sets = 11u;
+// An edge wider than this, in texels, is read in more groups, as many times more as it is wider, up to so many; drawn alone, as well.
 const float wide_edge = 32.0;
 const float most_times_read = 4.0;
-// From this radius on, in texels, each thing that casts counts by how wide its own edge is, and as at least this share of the radius.
+// From this radius on, in texels, each thing that casts counts by how wide its own edge is, and as at least this share of the radius, in a
+// picture drawn alone.
 const float layered_from = 8.0;
 const float least_layer = 0.3;
 // How much deeper a surface is taken to go at most from one texel to the next, in texels: where a light is small, and where it is wide, whose
 // edges are read so far aside that a surface nearly edge on to the light would else come out under its own plane.
 const float steepest = 8.0;
 const float steepest_wide = 64.0;
+// The same for a sun: the least cosine of the way a surface faces to it that its plane is followed by.
+const float least_straight = 0.125;
 // A surface turned from a wide lamp's middle still sees some of it. How many times the share of the lamp over the surface's horizon it takes
 // for nothing under that horizon to shadow it.
 const float horizon_share = 4.0;
@@ -75,12 +77,17 @@ private vec2 shadow_way;
 // The pixel's own noise, for the wide edges of a picture drawn alone.
 private float shadow_grain;
 
+// Whether the frame is one of those gathered. Most are, and only the shadings of others have the code of a picture drawn alone.
+bool are_gathered() {
+    return !compiled(frame_alone) || shadow_frame.x > 0.5;
+}
+
 void begin_shadows(vec2 pixel) {
     shadow_turn = 0.0;
     shadow_choice = 0.5;
     ivec2 at = ivec2(pixel) % shadow_noise_side;
     shadow_grain = shadow_noise_at(at);
-    if (shadow_frame.x > 0.5) {
+    if (are_gathered()) {
         shadow_turn = fract(shadow_grain + shadow_frame.y);
         shadow_choice = fract(shadow_noise_at((at + ivec2(17, 37)) % shadow_noise_side) + shadow_frame.y * 1.7);
     }
@@ -90,7 +97,7 @@ void begin_shadows(vec2 pixel) {
 // The way to the first place of a spiral so many texels wide.
 vec2 spiral_start(float wide) {
     vec2 result = shadow_way;
-    if (shadow_frame.x < 0.5) {
+    if (!are_gathered()) {
         float turn = shadow_grain * smoothstep(turned_from.x, turned_from.y, wide) * two_pi;
         result = vec2(cos(turn), sin(turn));
     }
@@ -129,97 +136,70 @@ float shadow_compare(uint view, vec2 window_place, float reference) {
     return sample_compare(shadow_atlas_compared, shadow_place(view, window_place), reference);
 }
 
-// A lamp's cube as the side that holds the point sees it: its first view, or none for a light without one; where the lamp is; the way
-// from it a texel across the side's window, a texel down, and to the window's corner, each as long as a unit along the side's axis;
-// and the surface's plane, its normal and how far before the lamp it is.
-private uint cube_first;
-private vec3 cube_lamp;
-private vec3 cube_across;
-private vec3 cube_down;
-private vec3 cube_corner;
-private vec3 cube_normal;
-private float cube_plane;
-// A place past the side's edge, as the side beside it has it: its view, its place there and how deep the surface's plane is there; and how
-// much farther along that side's axis things are than along this one's.
-private uint beside_view;
-private vec2 beside_place;
-private float beside_depth;
-private float beside_longer;
+// How the lamp of a view looks at the point, where both are nought for a sun: a place round the point is moved by the first so that the disc
+// of all such places faces the lamp and not the view's window, and so is the same disc on both sides of an edge of a cube; the second is how
+// much farther along the view's axis a depth is for each texel aside than it would be if the view looked from the lamp at the point.
+private vec2 lamp_faces;
+private vec2 lamp_tilts;
+// How near the lamp the view's depths begin, in the units they are drawn in.
+private float lamp_begins;
+// How much longer the way from the lamp to the point is than the part of it along the view's axis.
+private float lamp_slants;
 
-void begin_cube(uint first, uint view, vec3 lamp, vec3 from, vec3 normal) {
-    cube_first = first;
-    if (first != no_view) {
-        mat4 lookup = shadow_lookups[view];
-        vec4 info = shadow_views[view];
-        vec4 of_x = lookup * vec4(1.0, 0.0, 0.0, 0.0);
-        vec4 of_y = lookup * vec4(0.0, 1.0, 0.0, 0.0);
-        vec4 of_z = lookup * vec4(0.0, 0.0, 1.0, 0.0);
-        vec3 axis = vec3(of_x.w, of_y.w, of_z.w);
-        cube_lamp = lamp;
-        cube_across = (vec3(of_x.x, of_y.x, of_z.x) - axis * (info.x * 0.5)) * (info.y * info.y);
-        cube_down = (vec3(of_x.y, of_y.y, of_z.y) - axis * (info.x * 0.5)) * (info.y * info.y);
-        cube_corner = axis - (cube_across + cube_down) * (info.x * 0.5);
-        cube_normal = normal;
-        cube_plane = dot(normal, from - lamp);
-    }
+void begin_lamp(vec4 info, vec2 here, bool perspective) {
+    vec2 from_middle = perspective ? (here - vec2(info.x * 0.5)) * info.y : vec2(0.0);
+    float squared = 1.0 + dot(from_middle, from_middle);
+    lamp_slants = sqrt(squared);
+    lamp_faces = from_middle / sqrt(1.0 + lamp_slants);
+    lamp_tilts = from_middle * (info.y / squared);
+    lamp_begins = perspective ? info.z / (info.w - info.z) : 0.0;
 }
 
-// Whether a reading at a place of a side's window is past its edge, where the side beside it has what is there.
-bool past_edge(vec2 window_place, float side) {
-    return cube_first != no_view && max(abs(window_place.x - side * 0.5), abs(window_place.y - side * 0.5)) > side * 0.5 - 1.0;
+vec2 facing_lamp(vec2 offset) {
+    return offset + lamp_faces * dot(lamp_faces, offset);
 }
 
-void find_beside(vec2 window_place, float farthest) {
-    vec3 way = cube_corner + cube_across * window_place.x + cube_down * window_place.y;
-    beside_view = cube_first + cube_side(-way);
-    // Where the surface's plane turns from the lamp that way, whatever is there is before it.
-    float meets = dot(cube_normal, way);
-    float away = min(meets * cube_plane > 0.0 ? cube_plane / meets : farthest, farthest);
-    vec4 at = shadow_lookups[beside_view] * vec4(cube_lamp + way * away, 1.0);
-    beside_place = at.xy / at.w;
-    beside_depth = at.z / at.w;
-    beside_longer = at.w / away;
-}
-
-// A place round a point of a lamp's view, moved so that the disc of all such places faces the lamp and not the view's window: so it is the
-// same disc on both sides of an edge of a cube. aside is where the point is from the middle of the window, a unit before the lamp.
-vec2 facing_lamp(vec2 offset, vec2 aside) {
-    return offset + aside * (dot(aside, offset) / (1.0 + sqrt(1.0 + dot(aside, aside))));
-}
-
-// What four_casters read last: the four depths drawn, each as deep as the point's view would have it if it looked from the lamp at the point,
-// whichever side of a cube holds it.
+// What four_casters read last: the four depths drawn, each as deep as the view would have it if it looked from the lamp at the point, so that
+// both sides of an edge of a cube have it as deep.
 private vec4 casters_drawn;
 // Of a surface turned from the middle of a lamp it still sees some of: how much what is under its horizon hides. Less than nothing for any other.
 private float below_hides;
 
-// Which of the four texels round a place of a view's window are nearer to the light than the surface's plane there, one for each. The place
-// is offset from here, the point as the view sees it; lean says how the plane's depth goes, and from_middle is facing_lamp's aside.
-vec4 four_casters(uint view, bool perspective, vec3 here, vec2 lean, vec2 from_middle, vec2 offset) {
-    vec4 info = shadow_views[view];
-    vec2 corner = floor(here.xy + facing_lamp(offset, from_middle) + vec2(0.5));
-    vec4 nearer = vec4(0.0);
-    float longer = 1.0;
-    if (past_edge(corner, info.x)) {
-        find_beside(corner, info.w);
-        casters_drawn = shadow_four(beside_view, floor(beside_place + vec2(0.5)));
-        nearer = step(vec4(beside_depth + length(lean)), casters_drawn);
-        longer = beside_longer;
+// Which of the four texels round a place of a view's window are nearer to the light than the surface's plane there, one for each; in a frame that
+// is gathered the one texel there, four times, as the next frame reads another. The place is offset from here, the point as the view sees it;
+// lean says how the plane's depth goes.
+vec4 four_casters(uint view, vec3 here, vec2 lean, vec2 offset) {
+    bool is_one = are_gathered();
+    vec2 place = here.xy + facing_lamp(offset);
+    vec2 at = is_one ? floor(place) + vec2(0.5) : floor(place + vec2(0.5));
+    vec2 aside = at - here.xy;
+    vec4 plane = vec4(here.z + dot(lean, aside));
+    if (is_one) {
+        casters_drawn = vec4(sample_level(shadow_atlas_depths, shadow_place(view, at), 0.0).x);
     } else {
-        casters_drawn = shadow_four(view, corner);
-        vec2 aside = corner - here.xy;
-        nearer = step(vec4(here.z) + lean.x * (aside.x + four_across) + lean.y * (aside.y + four_down), casters_drawn);
+        casters_drawn = shadow_four(view, at);
+        plane = plane + lean.x * four_across + lean.y * four_down;
     }
-    if (perspective) {
-        float along = (1.0 + dot((corner - vec2(info.x * 0.5)) * info.y, from_middle)) / (1.0 + dot(from_middle, from_middle));
-        float nearest = info.z / (info.w - info.z);
-        casters_drawn = (casters_drawn + vec4(nearest)) * (longer / max(along, least_length)) - vec4(nearest);
-    }
+    vec4 nearer = step(plane, casters_drawn);
+    casters_drawn = (casters_drawn + vec4(lamp_begins)) / max(1.0 + dot(lamp_tilts, aside), least_length) - vec4(lamp_begins);
     if (below_hides >= 0.0) {
         // Seen from behind, the surface's plane has what is under its horizon on the side toward the light.
         nearer = mix(vec4(1.0), vec4(below_hides), nearer) * step(vec4(here.z), casters_drawn);
     }
     return nearer;
+}
+
+// What the search for what casts has found: how many texels, and their depths together.
+private float casters_found;
+private float casters_deep;
+
+// Counts what casts at a place of the search, so far from the point, of the four texels there: only what is between the point and some of
+// the light, as far aside as its own edge is wide. That goes up evenly with the depth drawn, by widens.x a unit, from widens.y.
+void count_casters(uint view, vec3 here, vec2 lean, vec2 offset, float away, vec2 widens) {
+    vec4 over = four_casters(view, here, lean, offset);
+    over = over * step(vec4(away), casters_drawn * widens.x + vec4(widens.y));
+    casters_found = casters_found + dot(over, vec4(1.0));
+    casters_deep = casters_deep + dot(over, casters_drawn);
 }
 
 // How wide a pixel is at p, in the world.
@@ -231,8 +211,7 @@ float pixel_width(vec3 p) {
 // light stands between them. how is the light's bias toward it and along the surface (texels), its blur (texels)
 // and its size. A reading beside the point is compared with the depth the surface itself has there, its plane
 // followed across the view, so a surface leaning from the light does not shadow itself however wide the filter.
-// Of a lamp with a cube of views, first is the cube's first and the lamp is at lamp: a wide edge goes on over the cube's own edges.
-float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 how, uint first, vec3 lamp) {
+float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 how) {
     mat4 lookup = shadow_lookups[view];
     vec4 info = shadow_views[view];
     vec4 seen_at = lookup * vec4(p, 1.0);
@@ -242,44 +221,29 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
     vec3 from = p + normal * (how.y * texel * aslant) + l * (how.x * texel);
     vec4 at = lookup * vec4(from, 1.0);
     vec3 here = at.xyz / at.w;
-    // Depth gradient on the receiver, capped at a grazing angle. A sun's projection
-    // is orthographic, so its two in-plane normal components give the slope directly.
+    begin_lamp(info, here.xy, perspective);
+    // How the depth of the surface's plane goes a texel across and down, no steeper than one nearly edge on to the light has it.
+    vec4 axis = lookup * vec4(normal, 0.0);
     vec2 lean = vec2(0.0);
-    if (!perspective) {
-        vec4 axis = lookup * vec4(normal, 0.0);
-        lean = -axis.xy * (texel * texel / ((info.w - info.z) * max(straight, 0.125)));
+    if (perspective) {
+        // Through a lamp's eye a plane's depth is as even as through a sun's: one over the distance goes evenly across the window.
+        vec2 falls = (axis.xy - vec2(info.x * 0.5) * axis.w) * info.y;
+        float meets = axis.w + dot(falls, (here.xy - vec2(info.x * 0.5)) * info.y);
+        float least = length(falls) * lamp_slants / (how.w > layered_from * texel ? steepest_wide : steepest);
+        lean = falls * (info.y * lamp_begins * info.w / (at.w * (meets < 0.0 ? min(meets, -least) : max(meets, max(least, least_exposure)))));
     } else {
-        // The surface's plane through the point, as the view sees it: how its depth changes a texel across and down,
-        // from two short steps along it; no steeper than a surface nearly edge on to the light.
-        vec3 across = normalize(cross(normal, abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-        vec3 along = cross(normal, across);
-        vec4 step_a = lookup * vec4(from + across * (texel * 4.0), 1.0);
-        vec4 step_b = lookup * vec4(from + along * (texel * 4.0), 1.0);
-        vec4 step_l = lookup * vec4(from + l * texel, 1.0);
-        vec3 a = step_a.xyz / step_a.w - here;
-        vec3 b = step_b.xyz / step_b.w - here;
-        float crossed = a.x * b.y - b.x * a.y;
-        if (abs(crossed) > least_exposure) {
-            lean = vec2(a.z * b.y - b.z * a.y, b.z * a.x - a.z * b.x) / crossed;
-            float most = (how.w > layered_from * texel ? steepest_wide : steepest) * abs(step_l.z / step_l.w - here.z);
-            float steep = length(lean);
-            if (steep > most) {
-                lean = lean * (most / steep);
-            }
-        }
+        lean = -axis.xy * (texel * texel / ((info.w - info.z) * max(straight, least_straight)));
     }
-    vec2 from_middle = perspective ? (here.xy - vec2(info.x * 0.5)) * info.y : vec2(0.0);
     float radius = how.z;
     float result = 1.0;
     bool blocked = true;
-    float widens = 0.0;
-    float widens_from = 0.0;
-    begin_cube(first, view, lamp, from, normal);
+    bool gathered = are_gathered();
+    // How wide an edge of each depth drawn is here, in texels (count_casters).
+    vec2 widens = vec2(0.0);
     bool is_turned = false;
     below_hides = -1.0;
     if (how.w > 0.0 && shadow_atlas.w > hard_filter) {
-        // What casts it, found: the shadow spreads with how far it falls. How wide its edge is here, in texels, goes up evenly with the depth
-        // drawn: so many for each unit of depth, from so many.
+        // What casts it, found: the shadow spreads with how far it falls.
         float receiver = shadow_distance(info, perspective, here.z);
         float facing = dot(normal, l);
         if (perspective && facing < 0.0) {
@@ -287,35 +251,33 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
             is_turned = over_horizon > 0.0;
             below_hides = is_turned ? 1.0 - min(over_horizon * horizon_share, 1.0) : -1.0;
         }
-        widens = how.w / texel * (info.w - info.z) * (perspective ? receiver / (info.z * info.w) : 1.0);
-        widens_from = perspective ? how.w / texel * (receiver / info.w - 1.0) : -here.z * widens;
+        widens.x = how.w / texel * (info.w - info.z) * (perspective ? receiver / (info.z * info.w) : 1.0);
+        widens.y = perspective ? how.w / texel * (receiver / info.w - 1.0) : -here.z * widens.x;
         float search = clamp(radius + how.w * (perspective ? 1.0 : sun_caster_away) / texel, least_search, most_spread * info.x);
-        // What is right over the point first: a small caster may lie between the readings round it.
-        vec4 over = four_casters(view, perspective, here, lean, from_middle, vec2(0.0));
-        float found = dot(over, vec4(1.0));
-        float blockers = dot(over, casters_drawn);
         // A spiral over a disc search texels round, turned by the pixel's turn. It is denser toward the point: most casters are nearer than the
-        // farthest one searched for, and can only be found that much less far aside.
+        // farthest one searched for, and can only be found that much less far aside. A rotating disc gets a new set every frame, a still disc
+        // needs all sets at once.
         vec2 way = spiral_start(search);
-        // A rotating disc gets a new set every frame. A still disc needs all sets at once. Both take more of them where it is wide.
-        uint sets = loop_end(shadow_frame.x > 0.5 ? ceil(search / search_a_set_gathered) : max(ceil(search / search_a_set), least_sets), most_sets);
+        uint sets = gathered ? 1u : loop_end(max(ceil(search / search_a_set), least_sets), most_sets);
+        float step_away = search / (float(sets) * search_taps);
+        vec2 counted = vec2(widens.x, widens.y + radius + least_search);
+        casters_found = 0.0;
+        casters_deep = 0.0;
+        // What is right over the point first: a small caster may lie between the readings round it.
+        count_casters(view, here, lean, vec2(0.0), 0.0, counted);
         [[dont_unroll]] for (uint part = 0u; part < sets; part += 1u) {
-            [[unroll]] for (float tap = 0.0; tap < search_taps; tap += 1.0) {
-                float away = (float(part) * search_taps + tap + 0.5) / (float(sets) * search_taps) * search;
-                over = four_casters(view, perspective, here, lean, from_middle, way * away);
+            [[unroll]] for (float tap = 0.5; tap < search_taps; tap += 1.0) {
+                float away = (float(part) * search_taps + tap) * step_away;
+                count_casters(view, here, lean, way * away, away, counted);
                 way = spiral_turned(way);
-                // Only what is between the point and some of the light: as far aside as its own edge is wide.
-                over = over * step(vec4(away - radius - least_search), casters_drawn * widens + vec4(widens_from));
-                found = found + dot(over, vec4(1.0));
-                blockers = blockers + dot(over, casters_drawn);
             }
         }
-        if (found < 0.5) {
+        if (casters_found < 0.5) {
             // So few readings miss a caster of a texel or two that the sharp filter still reads some of. Where a texel is wider
             // than a pixel, a shadow left out there is seen as cut off, or as dots where the readings turn: it is read after all.
             blocked = texel > pixel_width(p) && !is_turned;
         } else {
-            radius = min(radius + max(blockers / found * widens + widens_from, 0.0), most_spread * info.x);
+            radius = min(radius + max(casters_deep / casters_found * widens.x + widens.y, 0.0), most_spread * info.x);
         }
     }
     if (blocked) {
@@ -343,37 +305,34 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
         } else {
             // As many readings as the edge is wide, so however far it spreads it shows no bands; fewer where frames
             // are gathered, which smooth what one frame leaves as grain.
-            bool gathered = shadow_frame.x > 0.5;
             float wide = radius * radius * (gathered ? 0.35 : 1.3);
-            float most_groups = shadow_frame.w * clamp(radius / wide_edge, 1.0, most_times_read);
+            float most_groups = shadow_frame.w * (gathered ? 1.0 : clamp(radius / wide_edge, 1.0, most_times_read));
             uint groups = loop_end(clamp(ceil(wide / group_taps), gathered ? 1.0 : 2.0, most_groups), most_steps);
             float count = float(groups) * group_taps;
             float amount = 0.0;
             vec2 way = spiral_start(radius);
-            [[dont_unroll]] for (uint group = 0u; group < groups; group += 1u) {
-                [[unroll]] for (float tap = 0.0; tap < group_taps; tap += 1.0) {
-                    float away = sqrt((float(group) * group_taps + tap + 0.5) / count) * radius;
-                    vec2 offset = way * away;
+            if (!gathered && (is_turned || radius > layered_from)) {
+                // What is nearer to the surface hides the light behind a smaller disc round the point, and more of it with each reading. In a
+                // picture that is gathered the next frame's turn does as much.
+                uint taps = loop_end(count, most_steps);
+                [[dont_unroll]] for (uint tap = 0u; tap < taps; tap += 1u) {
+                    float away = sqrt((float(tap) + 0.5) / count) * radius;
+                    vec4 over = four_casters(view, here, lean, way * away);
                     way = spiral_turned(way);
-                    if (radius > layered_from || is_turned) {
-                        // What is nearer to the surface hides the light behind a smaller disc round the point, and more of it with each reading.
-                        vec4 over = four_casters(view, perspective, here, lean, from_middle, offset);
-                        vec4 own = casters_drawn * widens + vec4(widens_from + how.z);
-                        vec4 share = clamp(own / radius, vec4(least_layer), vec4(1.0));
-                        amount = amount - dot(over * step(vec4(away), max(own, vec4(least_search))) / (share * share), vec4(0.25));
-                    } else {
-                        offset = facing_lamp(offset, from_middle);
-                        beside_view = view;
-                        beside_place = here.xy + offset;
-                        beside_depth = here.z + dot(lean, offset);
-                        if (past_edge(beside_place, info.x)) {
-                            find_beside(beside_place, info.w);
-                        }
-                        amount = amount + shadow_compare(beside_view, beside_place, beside_depth) - 1.0;
+                    vec4 own = casters_drawn * widens.x + vec4(widens.y + how.z);
+                    vec4 share = clamp(own / radius, vec4(least_layer), vec4(1.0));
+                    amount = amount + dot(over * step(vec4(away), max(own, vec4(least_search))) / (share * share), vec4(0.25));
+                }
+            } else {
+                [[dont_unroll]] for (uint group = 0u; group < groups; group += 1u) {
+                    [[unroll]] for (float tap = 0.5; tap < group_taps; tap += 1.0) {
+                        vec2 offset = facing_lamp(way * (sqrt((float(group) * group_taps + tap) / count) * radius));
+                        way = spiral_turned(way);
+                        amount = amount + 1.0 - shadow_compare(view, here.xy + offset, here.z + dot(lean, offset));
                     }
                 }
             }
-            result = clamp(1.0 + amount / count, 0.0, 1.0);
+            result = clamp(1.0 - amount / count, 0.0, 1.0);
         }
     }
     return result;
@@ -381,16 +340,17 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
 
 // How lit p is in the shadow map of a light that is l from it. A sun reads the sharpest cascade whose window holds p
 // with room for the filter round it, the next mixed in toward its edge (one or the other at each pixel, where frames
-// are gathered), fading out toward how far it shadows. A lamp reads the face of its cube that looks toward p, or its
-// one view. The views are read in one loop, so that the filter is written once.
-float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
+// are gathered), fading out toward how far it shadows. A lamp reads its one view, or the side of its cube that looks toward p,
+// which shows as much round that side as the edge of a shadow is wide. The views are read in one loop, so that the filter is written once.
+float map_shadow(uint light, bool is_sun, vec3 p, vec3 normal, vec3 l) {
     vec4 shadow = light_at(light, light_texel_shadow);
     float result = 1.0;
     if (shadow.y > 0.5) {
         vec4 soft = light_at(light, light_texel_soft);
         uint view = uint(shadow.x + 0.5);
         uint views = 1u;
-        uint cube = no_view;
+        // A frame without a lamp that casts shadows has no code for one.
+        bool sun = is_sun || !compiled(frame_lamp_shadows);
         float toward = 0.0;
         float fade = 0.0;
         if (sun) {
@@ -413,7 +373,7 @@ float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
                 }
                 if (cascade < count) {
                     toward = cascade + 1u < count && edge > cascade_blend ? (edge - cascade_blend) / (1.0 - cascade_blend) : 0.0;
-                    if (shadow_frame.x > 0.5 && toward > 0.0) {
+                    if (are_gathered() && toward > 0.0) {
                         if (shadow_choice < toward) {
                             cascade = cascade + 1u;
                         }
@@ -425,17 +385,18 @@ float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
             view = view + cascade;
             views = cascade < count ? (toward > 0.0 ? 2u : 1u) : 0u;
         } else if (shadow.y > 1.5) {
-            cube = view;
-            view = view + cube_side(l);
+            view = view + cube_side(light_at(light, light_texel_place).xyz - p);
         }
         vec4 how = vec4(shadow.z, shadow.w, soft.y, soft.z);
-        [[dont_unroll]] for (uint taken = 0u; taken < views; taken += 1u) {
-            float found = shadow_of(view + taken, !sun, p, normal, l, how, cube, light_at(light, light_texel_place).xyz);
-            result = taken == 0u ? found : mix(result, found, toward);
+        // Only a picture drawn alone mixes two.
+        uint most = loop_end(compiled(frame_alone) ? 2.0 : 1.0, 2u);
+        [[dont_unroll]] for (uint taken = 0u; taken < most; taken += 1u) {
+            if (taken < views) {
+                float found = shadow_of(view + taken, !sun, p, normal, l, how);
+                result = taken == 0u ? found : mix(result, found, toward);
+            }
         }
-        if (sun && views > 0u) {
-            result = mix(result, 1.0, fade);
-        }
+        result = sun && views > 0u ? mix(result, 1.0, fade) : result;
     }
     return result;
 }
@@ -570,5 +531,9 @@ float shadow_toward(uint light, bool sun, vec3 flat_place, vec3 face, vec3 smoot
 // How much of each colour of a light comes there through its shadow, which glass on the way to it colours.
 vec3 light_toward(uint light, bool sun, vec3 flat_place, vec3 face, vec3 smooth_normal, vec3 l, float distance_to_light) {
     float shadow = shadow_toward(light, sun, flat_place, face, smooth_normal, l, distance_to_light);
-    return shadow > 0.0 ? glass_light(light, sun, flat_place, l) * shadow : vec3(0.0);
+    vec3 result = vec3(shadow);
+    if (compiled(frame_glass) && shadow > 0.0) {
+        result = result * glass_light(light, sun, flat_place, l);
+    }
+    return result;
 }

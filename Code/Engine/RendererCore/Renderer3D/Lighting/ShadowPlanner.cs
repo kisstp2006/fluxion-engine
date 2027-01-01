@@ -81,8 +81,12 @@ internal sealed class ShadowPlanner
     private const float FaceSphere = 0.8661f;
     public const int MostViews = 400;
     private const int CubeFaces = 6, BoxCorners = 8;
-    /// <summary>The texels round a lamp's face its view is widened by, so that a filter at its edge reads its own.</summary>
-    private const int MostBorder = 8;
+    /// <summary>A view of a lamp shows more than its face of the cube, by a border as wide as the soft edge of a shadow is there, so that the two faces
+    /// beside an edge of the cube both show all of it: so many texels at least, and as this share of its side at most.</summary>
+    private const int LeastBorder = 8, BorderShare = 4;
+    /// <summary>From this share of a lamp's range on its borders are as wide as its light is seen from there. Nearer to it a soft edge is narrower at an
+    /// edge of the cube.</summary>
+    private const float SoftFrom = 0.1f;
     /// <summary>How many times a lamp's tile's side is doubled at most, to fill the lamps' part of the atlas.</summary>
     private const int MostDoublings = 2;
     /// <summary>A plain shadow, which a lamp past the most has: how many times its tiles' sides are halved, and in how many frames those that move are
@@ -119,6 +123,9 @@ internal sealed class ShadowPlanner
     /// <summary>A caster counts as where it was while it moves by less than a texel of a view over this; where more than so many move, nobody asks.</summary>
     private const float StepsInTexel = 4;
     private const int MostWatched = 512;
+    /// <summary>A sun's view stays as it is while the sun turns by less than this share of its own width, or by so little that what stands half the view's window
+    /// away shifts its shadow by less than a texel over <see cref="StepsInTexel"/>.</summary>
+    private const float TurnInWidth = 1f / 16;
     private const long NotDrawn = long.MinValue;
 
     private static readonly Matrix4x4 Reversed = new(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 1, 1);
@@ -157,6 +164,8 @@ internal sealed class ShadowPlanner
         /// <summary>They were fitted to what the camera saw, and are not as far as the sun shadows because nobody knew that yet.</summary>
         public bool IsFitted;
         public long Used;
+        /// <summary>The way each view was last drawn along.</summary>
+        public readonly Vector3[] Ways = new Vector3[MostSunCascades + 1];
         public readonly float[] Radii = new float[MostSunCascades + 1], Lows = new float[MostSunCascades + 1], Highs = new float[MostSunCascades + 1];
     }
 
@@ -314,10 +323,8 @@ internal sealed class ShadowPlanner
         var isAsBefore = state.IsFitted == isFitted && state.Far > 0;
         if (isAsBefore && far <= state.Far && far >= state.Far * ShrinkBelow && near >= state.Near && near * ShrinkBelow <= state.Near) (near, far) = (state.Near, state.Far);
         (state.Near, state.Far, state.IsFitted, state.Used) = (near, far, isFitted, _frame);
-        var way = Vector3.Normalize(request.Forward);
-        var up0 = Axes.Beside(way);
-        var right = Vector3.Normalize(Vector3.Cross(up0, -way));
-        var up = Vector3.Cross(-way, right);
+        var sunWay = Vector3.Normalize(request.Forward);
+        var hasFollowed = false;
         // The camera's half width and height a unit away (a perspective one's) or anywhere (an orthographic one's), to
         // the farther edge of an off-axis one, so that the slices hold its corners.
         var projection = camera.Projection;
@@ -331,6 +338,10 @@ internal sealed class ShadowPlanner
         {
             var whole = cascade == count;
             var side = _tiles.Side / SunPart * (cascade < finerViews ? 2 : 1);
+            var shown = MathF.Max(2 / (side * StepsInTexel), SizeOf(settings, request.AngularSize) * TurnInWidth);
+            var way = Follow(ref state.Ways[cascade], sunWay, shown, ref hasFollowed);
+            var right = Vector3.Normalize(Vector3.Cross(Axes.Beside(way), -way));
+            var up = Vector3.Cross(-way, right);
             var low = whole ? cameraNear : Split(near, far, cascade, count, finer);
             var high = whole ? reach : Split(near, far, cascade + 1, count, finer);
             // The slice's sphere: on the camera's axis, as small as holds its corners, a sixteenth of a unit more.
@@ -408,6 +419,14 @@ internal sealed class ShadowPlanner
         record.Put(LightTexel.Shadow, new Vector4(first, ViewsOf(settings, ViewCount - first), settings.Bias, settings.NormalBias));
     }
 
+    /// <summary>The way one of a sun's views is drawn along: as it was, until the sun has turned by as much as is <paramref name="shown"/>. Of the views that wait
+    /// for that one follows in a frame, so that a day that passes slowly draws no frame's shadows all at once; one that is late by twice as much does not wait.</summary>
+    private static Vector3 Follow(ref Vector3 drawn, Vector3 sunWay, float shown, ref bool hasFollowed)
+    {
+        if (Vector3.Distance(drawn, sunWay) > (hasFollowed ? shown * 2 : shown)) (drawn, hasFollowed) = (sunWay, true);
+        return drawn;
+    }
+
     /// <summary>Where the split between cascades <paramref name="at"/> - 1 and <paramref name="at"/> is: as far
     /// again each time by <paramref name="finer"/> (<see cref="Shadow3D.CascadeSplit"/>), and evenly for the rest.</summary>
     private static float Split(float near, float far, int at, int count, float finer)
@@ -471,7 +490,9 @@ internal sealed class ShadowPlanner
             }
             ref var kept = ref _entryList[entry];
             var side = _tiles.SideOf(kept.Level);
-            var border = Math.Min(MostBorder, side / 8);
+            var seen = spot ? 0 : SizeOf(settings, request.Radius) / (range * SoftFrom);
+            var most = side / BorderShare;
+            var border = Math.Clamp((int)MathF.Ceiling(seen / (1 + seen) * side / 2), Math.Min(LeastBorder, most), most);
             var widened = halfTangent * side / (side - 2f * border);
             var up = Axes.Beside(axis);
             var look = Matrix4x4.CreateLookAt(request.Place, request.Place + axis, up);

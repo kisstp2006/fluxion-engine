@@ -22,6 +22,8 @@ static partial class SharedNames
         var flags = NumbersOf(typeof(MaterialFeatures));
         foreach (var (name, number) in ShaderNumbers("look.fxs", "material_").Where(named => !named.Key.StartsWith("texel", StringComparison.Ordinal)))
             check(flags.TryGetValue(name, out var flag) && flag == number, $"look.fxs's material flag {name} is {number}, the renderer's {flag}");
+        foreach (var (name, number) in ShaderNumbers("look.fxs", "frame_").Where(static named => named.Key != "extra"))
+            check(flags.TryGetValue("frame" + name, out var flag) && flag == number, $"look.fxs's flag of a frame with {name} is {number}, the renderer's {flag}");
         check(ShaderNumbers("look.fxs", "materials_per_")["row"] == MaterialTable.MaterialsPerRow, "the shaders find a material's row as the renderer writes it");
         check(ShaderNumbers("picture-code.fxs", "samplers_per_")["picture"] == MaterialTable.SamplerKinds, "the shaders read a picture's sampler as the renderer writes it");
         // The most of what a loop goes through: a shader with fewer would leave out the rest.

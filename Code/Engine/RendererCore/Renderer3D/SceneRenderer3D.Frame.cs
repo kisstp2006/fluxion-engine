@@ -633,7 +633,8 @@ public sealed partial class SceneRenderer3D
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0)
             | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0) | (LightTiles ? 0 : EveryLightFlag);
         _frameExtras = (MaterialFeatures)((flags & LightList.Extras) * LightList.ExtraOfFlag)
-            | ((flags & (MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0 ? MaterialFeatures.FrameDecals : MaterialFeatures.None);
+            | ((flags & (MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0 ? MaterialFeatures.FrameDecals : MaterialFeatures.None)
+            | _shadows.Extras;
         var block = new LightingBlock
         {
             InverseViewProjection = inverse,

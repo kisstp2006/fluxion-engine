@@ -156,9 +156,13 @@ const uint material_openpbr_layers = 4194304u;
 const uint material_extensions = material_clearcoat | material_sheen | material_transmission | material_volume | material_specular
     | material_iridescence | material_anisotropy | material_openpbr | material_openpbr_layers | material_subsurface | material_translucent | material_toon;
 // Not a material's: whether a pass has the code for what few frames have: for a kind of light lights.fxs's flag of it times
-// this (lit.fxs's frame_has), and for decals.
+// this (lit.fxs's frame_has); for decals; for what glass does to the lights' shadows; for shadows in a picture that no others are gathered
+// with; and for the shadows of other lights than suns.
 const uint frame_extra = 16777216u;
 const uint frame_decals = 134217728u;
+const uint frame_glass = 268435456u;
+const uint frame_alone = 536870912u;
+const uint frame_lamp_shadows = 2147483648u;
 // Nor this: whether a lit pass has the code of the debug views, which only a frame that shows one is drawn with.
 const uint debug_views = 8388608u;
 

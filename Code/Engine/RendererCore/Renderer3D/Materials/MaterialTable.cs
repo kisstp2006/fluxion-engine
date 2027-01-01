@@ -44,12 +44,13 @@ internal enum MaterialFeatures : uint
     /// <summary>Not a material's: a lit pass with the code of the debug views.</summary>
     DebugViews = 8388608,
     /// <summary>Not a material's: a pass with the code for a kind of light few frames have, <see cref="LightList"/>'s flag of it times
-    /// <see cref="LightList.ExtraOfFlag"/>: area lights, light profiles, light pictures and reflection probes; and for decals.</summary>
+    /// <see cref="LightList.ExtraOfFlag"/>: area lights, light profiles, light pictures and reflection probes; for decals; for what glass
+    /// does to the lights' shadows; for shadows in a picture that no others are gathered with; and for shadows of other lights than suns.</summary>
     FrameAreas = LightList.HasAreas * LightList.ExtraOfFlag, FrameProfiles = LightList.HasProfiles * LightList.ExtraOfFlag,
     FrameCookies = LightList.HasCookies * LightList.ExtraOfFlag, FrameProbes = LightList.HasProbes * LightList.ExtraOfFlag,
-    FrameDecals = 134217728,
+    FrameDecals = 134217728, FrameGlass = 268435456, FrameAlone = 536870912, FrameLampShadows = 2147483648,
     /// <summary>All of that.</summary>
-    FrameExtras = FrameAreas | FrameProfiles | FrameCookies | FrameProbes | FrameDecals,
+    FrameExtras = FrameAreas | FrameProfiles | FrameCookies | FrameProbes | FrameDecals | FrameGlass | FrameAlone | FrameLampShadows,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
     Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon | Dispersion,
 }

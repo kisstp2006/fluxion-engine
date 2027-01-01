@@ -545,23 +545,27 @@ internal sealed class ShadowRenderer3D : IDisposable
         return new TexelRect(rect.Left >> shift, rect.Top >> shift, (rect.Right + last) >> shift, (rect.Bottom + last) >> shift);
     }
 
+    /// <summary>What few frames have of what this frame's shadows need: <see cref="MaterialFeatures.FrameExtras"/>.</summary>
+    public MaterialFeatures Extras { get; private set; }
+
     private void WriteShadowsBlock(ReadOnlySpan<ShadowView> views, in CameraView3D camera, bool temporal, long frame)
     {
         var block = _shadowsBlock.AsSpan();
-        var isColoured = false;
+        Extras = temporal ? MaterialFeatures.None : MaterialFeatures.FrameAlone;
         for (var at = 0; at < views.Length; at++)
         {
             MemoryMarshal.Write(MemoryMarshal.AsBytes(block.Slice(LookupsAt + at * 16, 16)), in views[at].Lookup);
             Write(block, TilesAt + at * 4, views[at].Tile);
             Write(block, InfoAt + at * 4, views[at].Info);
             block[HoldsAt + at] = (views[at].Moves ? HasMovers : 0) + (views[at].HasGlass ? HasGlass : 0);
-            isColoured |= views[at].HasGlass;
+            if (views[at].HasGlass) Extras |= MaterialFeatures.FrameGlass;
+            if (views[at].Perspective) Extras |= MaterialFeatures.FrameLampShadows;
         }
         // Gathered frames smooth what one leaves as grain, with fewer steps and readings each.
         float contactSteps = temporal ? Math.Max(ContactShadowSteps / StepsGathered, 1) : ContactShadowSteps;
         float softGroups = Math.Max(SoftShadowSamples / GroupReadings / (temporal ? GroupsGathered : 1), temporal ? 1 : 2);
         var side = _planner.AtlasSide;
-        Write(block, AtlasAt, new Vector4(1f / side, side, isColoured ? 1 : 0, (float)ShadowFilter));
+        Write(block, AtlasAt, new Vector4(1f / side, side, (Extras & MaterialFeatures.FrameGlass) != 0 ? 1 : 0, (float)ShadowFilter));
         Write(block, FrameAt, new Vector4(temporal ? 1 : 0, temporal ? (float)(frame * GoldenTurn % 1.0) : 0, contactSteps, softGroups));
         Write(block, ContactAt, new Vector4(camera.Projection.M33, camera.Projection.M43, camera.Orthographic ? 1 : 0, MathF.Sqrt(2) / camera.Projection.M22));
         MemoryMarshal.AsBytes(block).CopyTo(_uniformBytes);
