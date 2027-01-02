@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>Fluxion.Upgrades</RootNamespace>
+    <Description>Changes a project that was made with an older engine so that it fits a newer one: lists first what would change, keeps a backup, and puts that back when asked.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="../PluginPackages/Fluxion.PluginPackages.csproj" />
+    <ProjectReference Include="../Export/Fluxion.Export.csproj" />
+    <ProjectReference Include="../../EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+    <InternalsVisibleTo Include="Fluxion.Upgrades.Tests" />
+  </ItemGroup>
+</Project>
