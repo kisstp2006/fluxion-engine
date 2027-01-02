@@ -119,8 +119,26 @@ internal sealed class ShaderLibrary3D(Device device)
 
     /// <summary><paramref name="work"/> on a thread of its own: the thread pool's are the game's, whose frames would wait for
     /// one while each compiles for a minute.</summary>
-    private static Task<string?> Beside(Func<string?> work) =>
-        Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    private static Task<string?> Beside(Func<string?> work)
+    {
+        var done = new Task<string?>(work, TaskCreationOptions.LongRunning);
+        ToBegin.Add(done);
+        return done;
+    }
+
+    /// <summary>What a thread of its own begins. Who begins a thread stands still until it runs, for as long as other programs keep the cores
+    /// busy: a frame must not, and the pool's threads are the game's.</summary>
+    private static readonly BlockingCollection<Task> ToBegin = BeginAll();
+
+    private static BlockingCollection<Task> BeginAll()
+    {
+        var waiting = new BlockingCollection<Task>();
+        new Thread(() =>
+        {
+            foreach (var work in waiting.GetConsumingEnumerable()) work.Start(TaskScheduler.Default);
+        }) { IsBackground = true, Name = "Begins shaders" }.Start();
+        return waiting;
+    }
 
     /// <summary><paramref name="work"/> done for every index up to <paramref name="count"/>, in order, on threads of their own,
     /// a core left out for the game's. They are as important as any other: less so, they would not even begin while other programs keep

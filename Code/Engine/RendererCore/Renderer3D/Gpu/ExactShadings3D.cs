@@ -9,8 +9,9 @@ namespace Fluxion.Renderer3D;
 /// code that is not run still takes registers, and with fewer of them a card shades more pixels at a time. Which of them go together only a
 /// game knows, so each is made once frames ask for it, beside them; until then they are drawn with the code for all, which gives the same picture.
 /// </summary>
+/// <param name="readied">Has the shader of one compiled beside the frames, and ends once it is.</param>
 /// <param name="setupOf">The pipeline a shading is, its shader compiled by then.</param>
-internal sealed class ExactShadings3D(Device device, ShaderLibrary3D shaders, Func<ExactShadings3D.Asked, PipelineSetup> setupOf) : IDisposable
+internal sealed class ExactShadings3D(Device device, Func<ExactShadings3D.Asked, Task> readied, Func<ExactShadings3D.Asked, PipelineSetup> setupOf) : IDisposable
 {
     /// <summary>What passes through a view for a moment is not worth a shader of its own.</summary>
     private const int FramesAsked = 30;
@@ -26,12 +27,14 @@ internal sealed class ExactShadings3D(Device device, ShaderLibrary3D shaders, Fu
     private sealed class Shading
     {
         public int Frames;
-        public ShaderLibrary3D.Optimised? Shaders;
+        public Task? Readied;
         public BegunPipeline? Begun;
         public Pipeline Made;
     }
 
     private readonly Dictionary<Asked, Shading> _shadings = [];
+    /// <summary>The shader that is being compiled. One at a time: none is urgent, and a driver that compiles several at once keeps the frames waiting for the card.</summary>
+    private Task _readying = Task.CompletedTask;
 
     /// <summary>Has each made and waited for as it is first asked for, as a test wants it.</summary>
     public bool Waits { get; set; }
@@ -52,13 +55,13 @@ internal sealed class ExactShadings3D(Device device, ShaderLibrary3D shaders, Fu
 
     private void Go(Asked asked, Shading shading)
     {
-        if (shading.Shaders is null)
+        if (shading.Readied is null)
         {
-            if (++shading.Frames < FramesAsked && !Waits) return;
-            shading.Shaders = shaders.Optimise($"exact {asked.Shader} {asked.Features}", [asked.Variant]);
+            if ((++shading.Frames < FramesAsked || !_readying.IsCompleted) && !Waits) return;
+            _readying = shading.Readied = readied(asked);
         }
-        if (Waits) WorkInTurns.Await(shading.Shaders.Usable);
-        if (!shading.Shaders.Usable.IsCompleted) return;
+        if (Waits) WorkInTurns.Await(shading.Readied);
+        if (!shading.Readied.IsCompleted) return;
         shading.Begun ??= BegunPipeline.Begin(device, setupOf(asked));
         if (!Waits && !shading.Begun.Value.IsReady) return;
         shading.Made = shading.Begun.Value.Take(device);

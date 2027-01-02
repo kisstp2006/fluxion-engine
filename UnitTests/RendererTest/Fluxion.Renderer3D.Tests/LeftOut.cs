@@ -23,6 +23,7 @@ static class LeftOut
         SamePicture(graphics, files, path, check);
         SamePictureThrough(graphics, files, path, check);
         SameWithJustWhatIsThere(graphics, files, path, check);
+        OneIsReadiedAtATime(graphics, check);
         Dispersed(graphics, files, path, check);
     }
 
@@ -149,6 +150,27 @@ static class LeftOut
         Same("a decal and an area light");
         decal.Despawn();
         Same("an area light");
+    }
+
+    /// <summary>A view that comes to have glass asks for a shader of each kind of surface in the same frame: they are compiled one after the other, and no frame waits.</summary>
+    private static void OneIsReadiedAtATime(GraphicsDevice graphics, Action<bool, string> check)
+    {
+        var readied = new List<TaskCompletionSource>();
+        using var exact = new ExactShadings3D(graphics.Device, _ =>
+        {
+            readied.Add(new());
+            return readied[^1].Task;
+        }, static _ => throw new InvalidOperationException("nothing is compiled yet"));
+        void Frames(int count, params ReadOnlySpan<MaterialFeatures> kinds)
+        {
+            for (var frame = 0; frame < count; frame++)
+                foreach (var kind in kinds) exact.Of(new("mesh-shade", kind | MaterialFeatures.FrameGlass));
+        }
+        Frames(100, MaterialFeatures.None, MaterialFeatures.Clearcoat, MaterialFeatures.Transmission);
+        check(readied.Count == 1, $"of three shadings that frames ask for one is readied at a time ({readied.Count})");
+        readied[0].SetResult();
+        Frames(1, MaterialFeatures.Clearcoat, MaterialFeatures.Transmission);
+        check(readied.Count == 2, $"once it is there, the next is ({readied.Count})");
     }
 
     /// <summary>Panes of many kinds one behind another, each shaded by code of its own kind and then all by the same.</summary>

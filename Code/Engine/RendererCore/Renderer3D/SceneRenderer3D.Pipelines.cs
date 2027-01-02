@@ -128,7 +128,7 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>Both eyes draw with the same.</summary>
-    internal ExactShadings3D ExactShadings => _owner?.ExactShadings ?? (_exact ??= new(_device, _shaders, ExactSetup));
+    internal ExactShadings3D ExactShadings => _owner?.ExactShadings ?? (_exact ??= new(_device, asked => _shaders.Optimise($"exact {asked.Shader} {asked.Features}", [asked.Variant]).Usable, ExactSetup));
 
     private PipelineSetup ExactSetup(ExactShadings3D.Asked asked) => asked.Shader == ShadeName
         ? ShadeSetup(Shading, default, asked.Variant.Features, HlslOptimization.Full)
