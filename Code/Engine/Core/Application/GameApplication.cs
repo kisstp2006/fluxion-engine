@@ -768,6 +768,8 @@ public partial class GameApplication : IDisposable
             // The time it was held is not a frame.
             if (field && !value) State?.WorldIfActive?.Time.Restart();
             var changes = field != value;
+            // One that is told to go on before it was held at its first scene is not held there.
+            if (!changes && !value) _standsAfterFirst = false;
             field = value;
             DrawAgain();
             if (changes) HeldChanged?.Invoke();

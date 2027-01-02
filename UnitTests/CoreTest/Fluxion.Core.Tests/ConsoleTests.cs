@@ -116,5 +116,12 @@ internal static partial class Program
         held.RunFrame();
         held.RunFrame();
         Check(!held.IsHeld && turns == 2 && first.World.Time.Frame == 3, "and once it is let go it goes on for good");
+
+        using var letGoEarly = new GameApplication(GameApplicationOptions.FromArguments(["--held"], new GameApplicationOptions { Backend = Backend.None, UserRoot = TestUserFolder }));
+        letGoEarly.Console.Execute("game.pause off");
+        letGoEarly.SetState(new LevelState([]));
+        letGoEarly.RunFrame();
+        letGoEarly.RunFrame();
+        Check(!letGoEarly.IsHeld, "one that is told to go on before its first scene is there does not stand at it");
     }
 }
