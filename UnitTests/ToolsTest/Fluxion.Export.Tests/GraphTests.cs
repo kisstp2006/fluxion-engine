@@ -29,7 +29,7 @@ internal static class GraphTests
     public static void MakesFilesForPlayers(string project, string program, string copy, Action<bool, string> check)
     {
         ExportResult Export(IPlayersFileMaker maker) =>
-            new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = program, WithMadeAhead = false, Makers = [maker] }).Run();
+            new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = program, WithMadeAhead = false, TestFrames = 0, Makers = [maker] }).Run();
 
         var (own, players) = (Path.Combine(project, Notes), Path.Combine(copy, Notes));
         File.WriteAllText(own, $$"""{ "of": "{{Lost}}" }""");
@@ -123,7 +123,9 @@ internal static class GraphTests
         check(files.Contains("Fluxion.GraphsPlugin.dll") && files.Contains("fluxion_graph.dll"), "the copy runs graphs");
         check(!files.Any(file => file.Contains("Graph.Compiler") || file.Contains("CodeAnalysis")), "and has no compiler: " + string.Join(", ", files.Where(file => file.Contains("ompil") || file.Contains("CodeAn"))));
         check(File.ReadAllBytes(Path.Combine(copy, DoorFile)).AsSpan().StartsWith("FXGB"u8), "its graph is compiled, under the path it has");
-        check(Export() is { Outcome: ExportOutcome.Done, Copied: 0, Removed: 0 }, "exported again, nothing is copied");
+        var again = Export();
+        check(again.Outcome == ExportOutcome.Done, "it is exported again: " + string.Join('\n', again.Faults));
+        check(again is { Copied: 0, Removed: 0 }, $"and nothing is copied: {again.Copied} copied, {again.Removed} removed");
 
         Directory.Delete(game, recursive: true);
         var start = new ProcessStartInfo(Path.Combine(copy, "Turning.exe"), ["--headless", "--frames", "3", "--user", Path.Combine(folder, "user of turning")])

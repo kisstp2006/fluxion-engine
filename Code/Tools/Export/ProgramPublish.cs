@@ -9,11 +9,11 @@ namespace Fluxion.Export;
 /// <summary>Builds the game's program for players with <c>dotnet publish</c>: optimised, without symbols, and, where this
 /// computer has the files for it, with .NET and compiled ahead (ReadyToRun). It is built apart from every other build of
 /// the game and of the engine, and nothing is fetched from the network for .NET's sake.</summary>
-internal sealed class ProgramPublish(ExportOptions options, string projectRoot, string workFolder, string name, ProjectFile project, Action<string> said)
+internal sealed class ProgramPublish(ExportOptions options, string projectRoot, string workFolder, string name, ProjectFile project, Action<ExportProgress> progressed)
 {
     private const string Configuration = "Release", BaseFramework = "Microsoft.NETCore.App", RuntimePlace = "**RID**";
     private const string CompiledAhead = "PublishReadyToRun", NativeAhead = "PublishAot";
-    private const string ErrorMark = ": error ", WarningMark = ": warning ", BuiltMark = " -> ", IconName = "icon.ico";
+    private const string ErrorMark = ": error ", WarningMark = ": warning ", BuiltMark = " -> ", IconName = "icon.ico", ProjectListEnd = ".nuget.dgspec.json";
 
     /// <summary>The kind of computer the game is for: this one's, as the engine's native libraries are.</summary>
     private static readonly string Computer = RuntimeInformation.RuntimeIdentifier;
@@ -22,7 +22,7 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
     {
         var game = Path.GetFullPath(Path.Combine(projectRoot, options.GameProject));
         if (!File.Exists(game)) throw new ExportException($"there is no {game} to build");
-        said("asking the project what it is built with");
+        Say("asking the project what it is built with");
         var (engine, hasRuntime, compiler) = Ask(game, stop);
         var withRuntime = options.WithRuntime && hasRuntime;
 
@@ -49,21 +49,43 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         if (compiler is { } ahead && !options.BuildArguments.Any(argument => argument.Contains(CompiledAhead) || argument.Contains(NativeAhead)))
         {
             if (ahead.IsHere) arguments.Add($"-p:{CompiledAhead}=true");
-            said(ahead.IsHere ? $"the game's code is compiled ahead with {ahead.Name}, so it starts sooner"
+            Say(ahead.IsHere ? $"the game's code is compiled ahead with {ahead.Name}, so it starts sooner"
                 : $"the game's code is compiled as it runs: {ahead.Name} is not on this computer, which compiling it ahead takes, and nothing is fetched for it");
         }
         arguments.AddRange(options.BuildArguments);
 
-        var errors = new List<string>();
+        var (errors, built, count) = (new List<string>(), new HashSet<string>(), 0);
         var code = DotNet(arguments, line =>
         {
             if (line.Contains(ErrorMark, StringComparison.Ordinal) && !errors.Contains(line)) errors.Add(line);
-            else if (line.Contains(WarningMark, StringComparison.Ordinal)) said(line);
-            // "Fluxion.Core -> C:/…/Fluxion.Core.dll": one more project is built.
-            else if (line.IndexOf(BuiltMark, StringComparison.Ordinal) is > 0 and var arrow) said(line[..arrow].Trim());
+            else if (line.Contains(WarningMark, StringComparison.Ordinal)) Say(line);
+            // "Fluxion.Core -> C:/…/Fluxion.Core.dll": one more project is built. The game's own says it once more as it is published.
+            else if (line.IndexOf(BuiltMark, StringComparison.Ordinal) is > 0 and var arrow && line[..arrow].Trim() is var project && built.Add(project))
+            {
+                if (count == 0) count = ProjectsIn(Path.Combine(workFolder, "build", "obj", Path.GetFileNameWithoutExtension(game), Path.GetFileName(game) + ProjectListEnd));
+                // What only helps the compiler, as the engine's generators, is not in the list.
+                progressed(new(ExportStep.Publishing, built.Count, Math.Max(count, built.Count), project));
+            }
         }, stop);
         if (code != 0) throw new ExportException(errors.Count > 0 ? errors : [$"the build failed and said no error: run dotnet publish on {game} to see why"]);
         return new GameProgram(program, engine);
+    }
+
+    private void Say(string what) => progressed(new(ExportStep.Publishing, 0, 0, what));
+
+    /// <summary>How many projects a restore lists in the file it writes for itself; nought where it wrote none.</summary>
+    private static int ProjectsIn(string list)
+    {
+        try
+        {
+            using var read = JsonDocument.Parse(File.ReadAllBytes(list));
+            return read.RootElement.GetProperty("projects").EnumerateObject().Count();
+        }
+        catch (Exception unread) when (unread is IOException or JsonException or KeyNotFoundException)
+        {
+            // It is only not known how far the build is.
+            return 0;
+        }
     }
 
     /// <summary>The engine a game is built with; whether this computer has the .NET that would go with it, which is what
@@ -122,7 +144,7 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         }
         catch (Exception wrong) when (wrong is IOException or UnauthorizedAccessException or Image.ImageException)
         {
-            said($"the program has no icon of the project's: {wrong.Message}");
+            Say($"the program has no icon of the project's: {wrong.Message}");
             return null;
         }
     }

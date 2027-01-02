@@ -10,7 +10,7 @@ namespace Fluxion.Export;
 /// <param name="EngineFolder">The engine it was built with, to know its plugins by; null where nobody says.</param>
 internal sealed record GameProgram(string Folder, string? EngineFolder)
 {
-    private const string SettingsEnd = ".runtimeconfig.json", ProgramExtension = ".exe", LibraryExtension = ".dll";
+    private const string SettingsEnd = ".runtimeconfig.json", LibrariesEnd = ".deps.json", RuntimeLibrary = "runtimepack.", ProgramExtension = ".exe", LibraryExtension = ".dll";
     /// <summary>Symbols and the libraries' documentation, which only a debugger and an IDE read.</summary>
     private const string SymbolsExtension = ".pdb", DocumentationExtension = ".xml";
 
@@ -32,6 +32,20 @@ internal sealed record GameProgram(string Folder, string? EngineFolder)
             files.Add(new ExportFile(path.Equals(program, StringComparison.OrdinalIgnoreCase) ? start : path, file));
         }
         return files;
+    }
+
+    /// <summary>Those of its files that are .NET's own and not the game's or the engine's, by their paths; none where the player has to have .NET.</summary>
+    public IReadOnlySet<string> RuntimeFiles()
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = SettingsFile[..^SettingsEnd.Length] + LibrariesEnd;
+        if (!File.Exists(list)) return found;
+        using var read = JsonDocument.Parse(File.ReadAllBytes(list));
+        foreach (var target in read.RootElement.GetProperty("targets").EnumerateObject())
+            foreach (var library in target.Value.EnumerateObject().Where(library => library.Name.StartsWith(RuntimeLibrary, StringComparison.Ordinal)))
+                foreach (var kind in (string[])["runtime", "native"])
+                    if (library.Value.TryGetProperty(kind, out var files)) found.UnionWith(files.EnumerateObject().Select(file => file.Name));
+        return found;
     }
 
     /// <summary><c>Night Flight.exe</c>: the program finds its library by a name written into it, not by its own.</summary>

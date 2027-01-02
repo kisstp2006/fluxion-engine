@@ -21,18 +21,23 @@ public sealed class ExportOptions
     public string? ProgramFolder { get; init; }
     /// <summary>Whether what a player's first start would wait for goes with the game: its shaders compiled, for the graphics interfaces
     /// the project's <c>export.graphics</c> names, and its pictures and meshes as they are drawn. The copy is larger for it
-    /// (<see cref="ExportResult.MadeAheadBytes"/>).</summary>
+    /// (<see cref="ExportPartKind.MadeAhead"/>).</summary>
     public bool WithMadeAhead { get; init; } = true;
+    /// <summary>How many frames of the finished copy are played, in its own folder and with nothing to see or hear, to prove that it starts; nought plays none.</summary>
+    public int TestFrames { get; init; } = UsualTestFrames;
+    public const int UsualTestFrames = 60;
+    /// <summary>Whether the copy is packed into one file too, <c>Night Flight.zip</c> beside its folder.</summary>
+    public bool Zip { get; init; }
     /// <summary>What makes of some of the project's files something else for the players; each is asked in turn, and the first that takes a file makes it.</summary>
     public IReadOnlyList<IPlayersFileMaker> Makers { get; init; } = [new CompiledGraphs()];
 }
 
 /// <summary>What an export is doing, in this order.</summary>
-public enum ExportStep { Reading, Publishing, MakingAhead, Copying, Checking }
+public enum ExportStep { Reading, Publishing, MakingAhead, Copying, Checking, Starting, Packing }
 
 /// <summary>How far an export is.</summary>
-/// <param name="Done">How many of the step's files are done; nought where <paramref name="Count"/> is.</param>
-/// <param name="Count">How many files the step has; nought where nobody can say.</param>
+/// <param name="Done">How many of the step's files, or C# projects, are done; nought where <paramref name="Count"/> is.</param>
+/// <param name="Count">How many the step has; nought where nobody can say.</param>
 /// <param name="About">What it is at: a file, or a project of the C# code just built, or a warning of it.</param>
 public readonly record struct ExportProgress(ExportStep Step, int Done, int Count, string About);
 
@@ -51,6 +56,21 @@ public enum ExportOutcome
 /// <param name="Named">As the file has it: <c>uid://…</c>, <c>res://…</c> or a path.</param>
 public readonly record struct NamedPlace(string File, string Named);
 
+public enum ExportPartKind
+{
+    /// <summary>.NET, which is the same for every game.</summary>
+    Runtime,
+    /// <summary>The engine, its plugins and the game's own code, with their licences.</summary>
+    Program,
+    /// <summary>The project's files: scenes, pictures, sounds.</summary>
+    Assets,
+    /// <summary>What a player's first start would otherwise make.</summary>
+    MadeAhead,
+}
+
+/// <summary>How much of a copy is of one kind.</summary>
+public readonly record struct ExportPart(ExportPartKind Kind, int Files, long Bytes);
+
 /// <summary>What came of an export.</summary>
 public sealed record ExportResult(ExportOutcome Outcome)
 {
@@ -65,10 +85,24 @@ public sealed record ExportResult(ExportOutcome Outcome)
     /// <summary>All files of the copy, and their size.</summary>
     public int Files { get; init; }
     public long Bytes { get; init; }
-    /// <summary>How much of it is what was made ahead for the first start, and why some of that is not there: a line for each
-    /// graphics interface it could not be made for.</summary>
-    public long MadeAheadBytes { get; init; }
+    /// <summary>What the copy is made up of: each kind that it has something of, in the order of <see cref="ExportPartKind"/>.</summary>
+    public IReadOnlyList<ExportPart> Parts { get; init; } = [];
+    public long BytesOf(ExportPartKind kind) => Parts.Where(part => part.Kind == kind).Sum(part => part.Bytes);
+    /// <summary>Why something was not made ahead for the first start: a line for each graphics interface it could not be made for.</summary>
     public IReadOnlyList<string> NotMadeAhead { get; init; } = [];
+    /// <summary>The file the copy is packed into; empty where it was not.</summary>
+    public string Zip { get; init; } = "";
+    /// <summary>How many frames of the copy were played, and a picture of the last; none where the copy was not started, or did not come so far.</summary>
+    public int TestedFrames { get; init; }
+    public string TestPicture { get; init; } = "";
+    /// <summary>What went wrong as the copy was started: each error that it logged, or why it ended.</summary>
+    public IReadOnlyList<string> TestFaults { get; init; } = [];
+    /// <summary>How many makers' licences are in the copy, in the folder <see cref="LicenceFolder"/>.</summary>
+    public int Licences { get; init; }
+    public const string LicenceFolder = "Licences";
+    /// <summary>Files in the copy of which nothing was found that leads to them, neither from the project file nor from code: by their paths, as the project has them. That
+    /// nothing was found is no proof, so they are in the copy, and <see cref="Core.Project.ExportSettings.LeaveOut"/> takes them out.</summary>
+    public IReadOnlyList<string> NotUsed { get; init; } = [];
     /// <summary>How many of them this export wrote, and how many it took away as the game has them no more.</summary>
     public int Copied { get; init; }
     public int Removed { get; init; }

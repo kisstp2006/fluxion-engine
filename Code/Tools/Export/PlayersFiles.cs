@@ -27,7 +27,7 @@ public sealed class GameDescription
         var folder = Path.Combine(workFolder, "description");
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         said("what the game says of itself");
-        return new ProgramRun(program, projectRoot, workFolder, said).Run(GameApplicationOptions.DescribeOption, folder, [], stop) is { } problem
+        return ProgramRun.ForFolder(program, projectRoot, workFolder, GameApplicationOptions.DescribeOption, folder, [], said, stop) is { } problem
             ? throw new ExportException($"the game does not say what it is made of, which what is made for players needs: {problem}") : folder;
     });
 

@@ -8,13 +8,13 @@ namespace Fluxion.Export;
 /// a list of who made what.</summary>
 internal static class LicenceFiles
 {
-    private const string Folder = "Licences/", List = Folder + "Credits.txt";
+    private const string Folder = ExportResult.LicenceFolder + "/", List = Folder + "Credits.txt";
     /// <summary>Where the parts of the engine are that no game has: the tools.</summary>
     private const string NotInGames = "Code/Tools/";
 
     /// <summary>Those a copy with <paramref name="files"/> needs. One too many does no harm, so only what is surely not in
     /// the copy is left out.</summary>
-    public static IEnumerable<ExportFile> For(IReadOnlyCollection<ExportFile> files)
+    public static IReadOnlyList<ExportFile> For(IReadOnlyCollection<ExportFile> files)
     {
         var there = files.Select(file => file.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var list = new StringBuilder("This game is made with these. The licence of each is beside this file.\n");

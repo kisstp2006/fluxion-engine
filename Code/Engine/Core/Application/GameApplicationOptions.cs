@@ -120,7 +120,7 @@ public sealed class GameApplicationOptions
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--cache FOLDER</c> where compiled shaders and the like are kept, <c>--console on|off</c> whether it has a console
     /// window, <c>--log on|off</c> whether its log goes to a file, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
     /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's. <c>--scene PATH</c> starts in that scene, <c>--overlay FOLDER</c> lays a
-    /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, <c>--held</c> has it stand still after its first frame,
+    /// folder over the project's, <c>--at X,Y[,Z[,TURN]]</c> says where the player is to begin, <c>--unseen</c> keeps its window off the screen, <c>--held</c> has it stand still after its first frame,
     /// <c>--player N</c> says which of several players it is for, and <c>--supervised</c> speaks JSON with the program that started it.
     /// Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
@@ -205,6 +205,9 @@ public sealed class GameApplicationOptions
                 case "--player" when int.TryParse(next, out var player) && player > 0:
                     options.Player = player;
                     at++;
+                    break;
+                case "--unseen":
+                    options.StartsUnseen = true;
                     break;
                 case "--held":
                     options.StartsHeld = true;

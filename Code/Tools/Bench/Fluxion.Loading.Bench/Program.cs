@@ -63,10 +63,10 @@ switch (mode)
             var copy = Path.Combine(work, withMadeAhead ? "copy made ahead" : "copy");
             var began = Stopwatch.GetTimestamp();
             // This program is the game's, too: it takes the arguments of one.
-            var made = new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = AppContext.BaseDirectory, WithMadeAhead = withMadeAhead }).Run();
+            var made = new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = AppContext.BaseDirectory, WithMadeAhead = withMadeAhead, TestFrames = 0 }).Run();
             foreach (var line in made.Faults.Concat(made.NotMadeAhead)) Console.WriteLine(line);
             if (made.Outcome != ExportOutcome.Done) return 1;
-            Console.WriteLine($"{Path.GetFileName(copy)}: {Stopwatch.GetElapsedTime(began).TotalSeconds:F1} s, {made.Bytes / 1e6:F1} MB, of it made ahead {made.MadeAheadBytes / 1e6:F1} MB");
+            Console.WriteLine($"{Path.GetFileName(copy)}: {Stopwatch.GetElapsedTime(began).TotalSeconds:F1} s, {made.Bytes / 1e6:F1} MB, of it made ahead {made.BytesOf(ExportPartKind.MadeAhead) / 1e6:F1} MB");
             for (var again = 0; again < 2; again++)
             {
                 if (again == 0 && Directory.Exists(kept)) Directory.Delete(kept, recursive: true);

@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="../Assets/Fluxion.Assets.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Tools/Libs/GraphCompiler/Fluxion.Graph.Compiler.csproj" />
     <!-- Where in a graph's text a problem is; the plugin would bring the engine's running part of graphs with it. -->
     <Compile Include="../../EnginePlugins/Graphs/GraphText.cs" Link="GraphText.cs" />

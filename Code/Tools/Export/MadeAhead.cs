@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Application;
 using Fluxion.Core.Files;
 using Fluxion.Core.Project;
 using Fluxion.Rhi;
@@ -10,7 +11,7 @@ namespace Fluxion.Export;
 /// interface with nothing to see (<c>--make-ahead</c>), and the copy has it beside the program. A project says for which interfaces:
 /// <see cref="ExportSettings.Graphics"/>, or it is the one the game is drawn with by itself. Shaders are made ahead for Direct3D; Vulkan's
 /// and OpenGL's are written as fast as they are read, and each driver's own last step is always the player's.</summary>
-internal sealed class MadeAhead(string projectRoot, string workFolder, Action<string> said)
+internal sealed class MadeAhead(string projectRoot, string workFolder, Action<ExportProgress> progressed)
 {
     private readonly List<string> _problems = [];
 
@@ -24,14 +25,18 @@ internal sealed class MadeAhead(string projectRoot, string workFolder, Action<st
         var made = Path.Combine(workFolder, DiskCache.MadeFolder);
         // Emptied, as what a game no longer uses would stay in it; what is made is copied from this computer's own, and so again soon.
         if (Directory.Exists(made)) Directory.Delete(made, recursive: true);
-        foreach (var graphics in settings.Graphics?.Distinct() ?? [Backend.Auto])
+        Backend[] all = settings.Graphics is { } named ? [.. named.Distinct()] : [Backend.Auto];
+        for (var at = 0; at < all.Length; at++)
         {
+            var (before, graphics) = (at, all[at]);
             var folder = Path.Combine(workFolder, "making");
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
             var isNamed = graphics != Backend.Auto;
-            said(isNamed ? $"what is slow to make, for {graphics}" : "what is slow to make");
+            progressed(new(ExportStep.MakingAhead, 0, 0, isNamed ? $"what is slow to make, for {graphics}" : "what is slow to make"));
+            // The program goes through all the files for each interface.
+            void Said(string line) => progressed(MakingAhead.Read(line) is var (file, count, path) ? new(ExportStep.MakingAhead, before * count + file, all.Length * count, path) : new(ExportStep.MakingAhead, 0, 0, line));
             string[] more = overlay is null ? ["--backend", graphics.ToString()] : ["--backend", graphics.ToString(), "--overlay", overlay];
-            if (new ProgramRun(program, projectRoot, workFolder, said).Run("--make-ahead", folder, more, stop) is { } problem) _problems.Add(isNamed ? $"{graphics}: {problem}" : problem);
+            if (ProgramRun.ForFolder(program, projectRoot, workFolder, "--make-ahead", folder, more, Said, stop) is { } problem) _problems.Add(isNamed ? $"{graphics}: {problem}" : problem);
             if (Directory.Exists(folder)) MoveInto(made, folder);
         }
         if (!Directory.Exists(made)) return [];

@@ -14,6 +14,7 @@ internal static class MakingAhead
     /// <summary>By the last of these a renderer has asked for all it draws a scene with.</summary>
     private const int FramesAScene = 8;
     private static readonly string[] SceneEndings = [".scene", ".json"];
+    private const string Told = "Preparing ", Of = " of ", Named = ": ";
 
     /// <summary>The state each scene is drawn in.</summary>
     internal sealed class Showing : GameState;
@@ -21,20 +22,32 @@ internal static class MakingAhead
     public static void Run(GameApplication application)
     {
         var scenes = ScenesOf(application);
+        var others = application.Files.Assets.List().Select(asset => Files.GameFiles.ProjectScheme + asset.Path).Except(scenes).ToList();
+        void Tell(int at, string path) => Log.Info($"{Told}{at + 1}{Of}{scenes.Count + others.Count}{Named}{path}");
         for (var at = 0; at < scenes.Count; at++)
         {
-            Log.Info($"Preparing scene {at + 1} of {scenes.Count}: {scenes[at]}");
+            Tell(at, scenes[at]);
             Draw(application, scenes[at]);
         }
         // What code brings into a scene as it is played, which no scene names.
         application.SetState(new Showing());
-        foreach (var asset in application.Files.Assets.List())
+        for (var at = 0; at < others.Count; at++)
         {
-            var path = Files.GameFiles.ProjectScheme + asset.Path;
-            if (scenes.Contains(path) || application.Resources.LoadFile(path, component: "") is not { } file) continue;
+            if (application.Resources.LoadFile(others[at], component: "") is not { } file) continue;
+            Tell(scenes.Count + at, others[at]);
             while (!file.Finished && application.RunFrame()) { }
             file.LetGo();
         }
+    }
+
+    /// <summary>What a line that such a run said tells of how far it is: the file it is at, from nought on, of how many, and its path. Null for any other line.</summary>
+    internal static (int At, int Count, string Path)? Read(string line)
+    {
+        var told = line.IndexOf(Told, StringComparison.Ordinal);
+        if (told < 0) return null;
+        var said = line[(told + Told.Length)..];
+        var (of, named) = (said.IndexOf(Of, StringComparison.Ordinal), said.IndexOf(Named, StringComparison.Ordinal));
+        return of > 0 && named > of && int.TryParse(said[..of], out var at) && int.TryParse(said[(of + Of.Length)..named], out var count) ? (at - 1, count, said[(named + Named.Length)..]) : null;
     }
 
     private static void Draw(GameApplication application, string scene)

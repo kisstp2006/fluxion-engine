@@ -4,6 +4,7 @@
 // the copy and runs it there without the engine, and one with a graph ("graphs" that alone).
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Reflection;
 using System.Reflection.PortableExecutable;
 using Fluxion.Core.Assets;
@@ -11,6 +12,10 @@ using Fluxion.Core.Project;
 using Fluxion.Export;
 
 const string Hero = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e111", Lost = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e222", Main = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e333";
+const string Spare = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e444";
+
+// The exports below start this program as though it were the game.
+if (PretendedGame.IsAsked(args)) return PretendedGame.Run(args);
 
 var watch = Stopwatch.StartNew();
 var checks = 0;
@@ -27,6 +32,9 @@ try
     SaysWhatIsMissing(project, program, copy);
     RefusesOtherFolders(project, program, copy);
     Stops(project, program);
+    SaysWhatNothingUses(project, program);
+    PacksTheCopy(project, program);
+    StartsTheCopy(project);
     MakesIcons();
     GraphTests.MakesFilesForPlayers(project, program, copy, Check);
     GraphTests.CompilesGraphs(folder.FullName, Check);
@@ -98,11 +106,18 @@ static void MakeProgram(string root)
     Put(root, "Fluxion.Image.xml", "documentation");
     Put(root, "dxil.dll", "native");
     Put(root, "NightFlight.runtimeconfig.json", """{ "runtimeOptions": { "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" } } }""");
+    Put(root, "coreclr.dll", "of .NET");
+    Put(root, "System.Runtime.dll", "of .NET too");
+    Put(root, "NightFlight.deps.json", """
+        { "targets": { ".NETCoreApp,Version=v10.0/win-x64": {
+          "NightFlight/1.0.0": { "runtime": { "NightFlight.dll": {} } },
+          "runtimepack.Microsoft.NETCore.App.Runtime.win-x64/10.0.0": { "runtime": { "System.Runtime.dll": {} }, "native": { "coreclr.dll": {} } } } } }
+        """);
 }
 
 static ExportResult Export(string project, string program, string copy, CancellationToken stop = default, Action<ExportProgress>? progressed = null)
 {
-    var export = new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = program });
+    var export = new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = program, TestFrames = 0 });
     export.Progressed += progressed;
     return export.Run(stop);
 }
@@ -118,16 +133,21 @@ void CopiesWhatAGameReads(string project, string program, string copy)
     string[] wanted =
     [
         ".fluxion/secrets.json", "Assets/hero.png", "Assets/hero.png.import", "Assets/notes.md", "Assets/step.wav", "Fluxion.Image.dll",
-        "Night Flight.exe", "NightFlight.dll", "NightFlight.runtimeconfig.json", "dxil.dll", "fluxion-assets.list", "fluxion-export.json", "project.fluxion", "scenes/main.json",
+        "Night Flight.exe", "NightFlight.deps.json", "NightFlight.dll", "NightFlight.runtimeconfig.json", "System.Runtime.dll", "coreclr.dll", "dxil.dll", "fluxion-assets.list",
+        "fluxion-export.json", "project.fluxion", "scenes/main.json",
     ];
     var others = files.Where(file => !file.StartsWith("Licences/", StringComparison.Ordinal)).ToArray();
     Check(others.SequenceEqual(wanted), "what a game reads is there and nothing else:\n" + string.Join('\n', others));
     Check(result.Files == files.Length - 1 && result.Copied == result.Files && result.Removed == 0, "it counts what it wrote");
     Check(result.Bytes == files.Where(file => file != "fluxion-export.json").Sum(file => new FileInfo(Path.Combine(copy, file)).Length), "it knows its size");
+    Check(result.Parts is [{ Kind: ExportPartKind.Runtime, Files: 2 }, { Kind: ExportPartKind.Program }, { Kind: ExportPartKind.Assets }] && result.Parts.Sum(part => part.Files) == result.Files
+          && result.Parts.Sum(part => part.Bytes) == result.Bytes && result.Parts[0].Bytes == "of .NET".Length + "of .NET too".Length, "it knows how much of it is what: " + string.Join(", ", result.Parts));
+    Check(result.Licences == files.Count(file => file.StartsWith("Licences/", StringComparison.Ordinal)) - 1, "it counts the licences, the list of them being none");
+    Check(result is { TestedFrames: 0, TestPicture: "", TestFaults: [], Zip: "" }, "what was not asked for is not done");
     Check(result.Program == Path.Combine(copy, "Night Flight.exe") && File.ReadAllText(result.Program) == "a program", "the program is called as the game is");
     Check(result is { WithRuntime: false, Runtime: "Microsoft.NETCore.App 10.0.0" }, "it says which .NET it needs");
     Check(result.HasSecrets, "it says that the secret settings are in the copy");
-    Check(result is { MadeAheadBytes: 0, NotMadeAhead.Count: 1 }, "a program that cannot make anything ahead is told, and the copy is made: " + string.Join(", ", result.NotMadeAhead));
+    Check(result is { NotMadeAhead.Count: 1 }, "a program that cannot make anything ahead is told, and the copy is made: " + string.Join(", ", result.NotMadeAhead));
     var (listed, inCopy) = (File.ReadAllText(Path.Combine(copy, AssetDatabase.ListFile)), new AssetDatabase(copy));
     Check(listed.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).SequenceEqual([Hero + " Assets/hero.png", Main + " scenes/main.json"]) && inCopy.Count == 2
           && inCopy.PathOf(Hero) == "res://Assets/hero.png" && inCopy.TryFindId("res://scenes/main.json", out var main) && main.ToString() == Main, "the ids are in one list, without those of files that are not there: " + listed);
@@ -206,6 +226,61 @@ void Stops(string project, string program)
     Check(Export(project, program, copy) is { Outcome: ExportOutcome.Done, Copied: > 0 } rest && rest.Copied < rest.Files, "the next one goes on from there");
 }
 
+void SaysWhatNothingUses(string project, string program)
+{
+    Put(project, "Assets/spare.png", "nobody's");
+    Put(project, "Assets/spare.png.uid", Spare + "\n");
+    Put(project, "Assets/Drafts/spare.png.uid", Lost);
+    var copy = Path.Combine(folder.FullName, "Spare");
+    var result = Export(project, program, copy);
+    Check(result.NotUsed is ["Assets/spare.png"] && File.Exists(Path.Combine(copy, "Assets/spare.png")), "a picture that nothing uses is told and goes all the same: " + string.Join(", ", result.NotUsed));
+    Put(project, "Game/Door.cs", "var picture = GameAssets.Assets.Spare;");
+    Check(Export(project, program, copy).NotUsed is [], "one that the code names is used");
+    Put(project, "Game/Door.cs", "");
+}
+
+void PacksTheCopy(string project, string program)
+{
+    var copy = Path.Combine(folder.FullName, "Packed");
+    ExportResult Pack() => new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = program, TestFrames = 0, Zip = true }).Run();
+    var result = Pack();
+    Check(result.Outcome == ExportOutcome.Done && result.Zip == copy + ".zip", "the copy is packed: " + string.Join('\n', result.Faults));
+    var unpacked = Path.Combine(folder.FullName, "Unpacked");
+    ZipFile.ExtractToDirectory(result.Zip, unpacked);
+    Check(FilesIn(unpacked).SequenceEqual(FilesIn(copy).Where(file => file != "fluxion-export.json").Select(file => "Packed/" + file)), "it is one folder with all that the player needs, and not the export's own list");
+    File.Delete(Path.Combine(project, "Assets/spare.png"));
+    Check(Pack().Outcome == ExportOutcome.Done, "packed again it takes the place of the file before");
+    using (var again = ZipFile.OpenRead(result.Zip)) Check(!again.Entries.Any(entry => entry.FullName.EndsWith("spare.png", StringComparison.Ordinal)), "and is as the project is now");
+    File.WriteAllText(result.Zip, "letters");
+    Check(Pack() is { Outcome: ExportOutcome.Failed, Faults: [var fault] } && fault.Contains("is something else") && File.ReadAllText(result.Zip) == "letters", "another file of that name is left as it was");
+}
+
+// The program is this one, which plays a game badly or well as it is told.
+void StartsTheCopy(string project)
+{
+    var copy = Path.Combine(folder.FullName, "Started");
+    var told = new List<ExportProgress>();
+    ExportResult Start(string game)
+    {
+        Environment.SetEnvironmentVariable(PretendedGame.Variable, game);
+        told.Clear();
+        var export = new GameExport(new ExportOptions { ProjectFolder = project, Folder = copy, ProgramFolder = AppContext.BaseDirectory, TestFrames = 7, Zip = true });
+        export.Progressed += told.Add;
+        return export.Run();
+    }
+
+    var well = Start(PretendedGame.Well);
+    Check(well is { Outcome: ExportOutcome.Done, TestFaults: [], TestedFrames: 7, NotMadeAhead: [] } && File.ReadAllText(well.TestPicture) == copy, "the copy is started in its own folder and plays: " + string.Join('\n', [.. well.Faults, .. well.TestFaults]));
+    Check(told.Select(progress => progress.Step).Distinct().SequenceEqual(Enum.GetValues<ExportStep>().Where(step => step != ExportStep.Publishing)), "every step is told, in order: " + string.Join(", ", told.Select(progress => progress.Step).Distinct()));
+    Check(told.Contains(new(ExportStep.MakingAhead, 1, 3, "res://scenes/main.json")), "how far the making ahead is is known");
+    File.Delete(well.Zip);
+    var faulty = Start(PretendedGame.Faulty);
+    Check(faulty is { Outcome: ExportOutcome.Done, TestFaults: ["the door has no key"], TestedFrames: 7, Zip: "" } && !File.Exists(well.Zip), "an error it logs is told once, and what has one is not packed: " + string.Join('\n', faulty.TestFaults));
+    var ending = Start(PretendedGame.Ending);
+    Check(ending is { Outcome: ExportOutcome.Done, TestFaults: ["no card draws this"], TestedFrames: 0, TestPicture: "" }, "one that ends says why: " + string.Join('\n', ending.TestFaults));
+    Environment.SetEnvironmentVariable(PretendedGame.Variable, null);
+}
+
 void MakesIcons()
 {
     var pixels = Enumerable.Repeat((byte)200, 40 * 20 * 4).ToArray();
@@ -231,14 +306,19 @@ void RunsElsewhere()
         if (progress.About.StartsWith("Fluxion.", StringComparison.Ordinal)) stop.Cancel();
     };
     Check(stopped.Run(stop.Token).Outcome == ExportOutcome.Stopped && !Directory.Exists(copy), "a build under way is stopped");
-    var going = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] });
+    var going = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"], Zip = true });
     bool? isAhead = null;
+    var building = new List<ExportProgress>();
     going.Progressed += progress =>
     {
         if (progress.About.StartsWith("the game's code is compiled ", StringComparison.Ordinal)) isAhead = progress.About.Contains("compiled ahead with");
+        if (progress is { Step: ExportStep.Publishing, Count: > 0 }) building.Add(progress);
     };
     var result = going.Run();
     Check(result.Outcome == ExportOutcome.Done && result.Missing.Count == 0, "the smallest starter is exported: " + string.Join('\n', result.Faults));
+    Check(result is { TestedFrames: ExportOptions.UsualTestFrames, TestFaults: [] } && File.Exists(result.TestPicture) && File.Exists(result.Zip), "the copy is started and plays: " + string.Join('\n', result.TestFaults));
+    Check(building.Count > 3 && building[^1].Done <= building[^1].Count && building[0].Count > 3, $"how far the build is is known: {string.Join(", ", building)}");
+    Check(!result.WithRuntime || result.BytesOf(ExportPartKind.Runtime) > result.BytesOf(ExportPartKind.Program) / 4, $".NET's part of it is known: {string.Join(", ", result.Parts)}");
     using (var library = new PEReader(File.OpenRead(Path.Combine(copy, "Fluxion.Core.dll"))))
         Check(isAhead == library.PEHeaders.CorHeader!.ManagedNativeHeaderDirectory.Size > 0, $"it says whether its code is compiled ahead: {isAhead}");
     var again = new GameExport(new ExportOptions { ProjectFolder = game, Folder = copy, BuildArguments = ["-m:2"] }).Run();

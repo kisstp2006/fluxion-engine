@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using Fluxion.Assets;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Project;
@@ -57,32 +58,38 @@ public sealed class GameExport(ExportOptions options)
         var name = project.Name.Length > 0 ? project.Name : Path.GetFileName(root);
         // Before the build, which takes the longest: a folder that is refused is refused at once.
         var folder = ExportFolder.Open(options.Folder, name, root);
+        var zip = options.Zip ? CopyZip.Beside(folder.Root, name) : null;
 
         GameProgram program;
         if (options.ProgramFolder is { } published) program = new GameProgram(Path.GetFullPath(published), EngineFolder: null);
         else
         {
-            var publish = new ProgramPublish(options, root, Path.Combine(root, WorkFolder), name, project, said => Tell(ExportStep.Publishing, said));
+            var publish = new ProgramPublish(options, root, Path.Combine(root, WorkFolder), name, project, progress => Progressed?.Invoke(progress));
             program = publish.Run(stop);
         }
 
-        var files = new List<ExportFile>();
         var all = ProjectFiles.Of(root, settings);
         // The ids are in one list, which a game reads at once.
         var game = all.Where(path => !path.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToList();
-        files.Add(new ExportFile(AssetDatabase.ListFile, null, AssetDatabase.ListOf(root, all)));
+        List<ExportFile> assets = [new ExportFile(AssetDatabase.ListFile, null, AssetDatabase.ListOf(root, all))];
         var programs = program.Files(name, out var start);
         var players = programs.First(file => file.Path == start).Source!;
         var work = Path.Combine(root, WorkFolder);
         void Making(string said) => Tell(ExportStep.MakingAhead, said);
         var made = new PlayersFiles(options.Makers, root, work, new GameDescription(players, root, work, Making, stop), Making);
-        foreach (var path in game) files.Add(made.Make(path, stop));
+        foreach (var path in game) assets.Add(made.Make(path, stop));
         if (made.Faults.Count > 0) throw new ExportException(made.Faults);
-        files.AddRange(programs);
-        var ahead = new MadeAhead(root, work, Making);
-        if (options.WithMadeAhead) files.AddRange(ahead.Files(players, settings, made.Folder, stop));
-        files.AddRange(LicenceFiles.For(files));
-        var (copied, removed) = folder.Write(files, (done, path) => Progressed?.Invoke(new(ExportStep.Copying, done, files.Count, path)), stop);
+        var ahead = new MadeAhead(root, work, progress => Progressed?.Invoke(progress));
+        var madeAhead = options.WithMadeAhead ? ahead.Files(players, settings, made.Folder, stop) : [];
+        var licences = LicenceFiles.For([.. assets, .. programs, .. madeAhead]);
+        var ofRuntime = program.RuntimeFiles();
+        var parts = new Dictionary<ExportPartKind, IReadOnlyList<ExportFile>>
+        {
+            [ExportPartKind.Runtime] = [.. programs.Where(file => ofRuntime.Contains(file.Path))], [ExportPartKind.Program] = [.. programs.Where(file => !ofRuntime.Contains(file.Path)), .. licences],
+            [ExportPartKind.Assets] = assets, [ExportPartKind.MadeAhead] = madeAhead,
+        };
+        ExportFile[] files = [.. parts.Values.SelectMany(static part => part)];
+        var (copied, removed) = folder.Write(files, (done, path) => Progressed?.Invoke(new(ExportStep.Copying, done, files.Length, path)), stop);
 
         var check = new AssetCheck(folder.Root, root);
         for (var at = 0; at < game.Count; at++)
@@ -91,16 +98,39 @@ public sealed class GameExport(ExportOptions options)
             Progressed?.Invoke(new(ExportStep.Checking, at, game.Count, game[at]));
             check.Read(game[at], made.IsMade(game[at]) ? Path.Combine(root, game[at]) : null);
         }
+        var started = Path.Combine(folder.Root, start);
+        var test = new TestStart(started, work, options.TestFrames);
+        var picture = "";
+        if (options.TestFrames > 0)
+        {
+            Tell(ExportStep.Starting, started);
+            picture = test.Run(stop);
+        }
+        // What does not start is given to nobody.
+        var isPacked = zip is not null && test.Faults.Count == 0;
+        if (isPacked) zip!.Write(folder.Root, [.. files.Select(file => file.Path)], (done, path) => Progressed?.Invoke(new(ExportStep.Packing, done, files.Length, path)), stop);
+
         var runtime = program.RuntimeNeeded();
-        long BytesOf(IEnumerable<ExportFile> some) => some.Sum(file => new FileInfo(Path.Combine(folder.Root, file.Path)).Length);
+        ExportPart Counted(ExportPartKind kind) => new(kind, parts[kind].Count, parts[kind].Sum(file => new FileInfo(Path.Combine(folder.Root, file.Path)).Length));
+        ExportPart[] counted = [.. parts.Keys.Order().Select(Counted).Where(part => part.Files > 0)];
         return new ExportResult(ExportOutcome.Done)
         {
-            Program = Path.Combine(folder.Root, start), WithRuntime = runtime is null, Runtime = runtime ?? "",
-            Files = files.Count, Bytes = BytesOf(files),
-            MadeAheadBytes = BytesOf(files.Where(file => file.Path.StartsWith(DiskCache.MadeFolder + "/", StringComparison.Ordinal))), NotMadeAhead = ahead.Problems,
-            Copied = copied, Removed = removed,
+            Program = started, WithRuntime = runtime is null, Runtime = runtime ?? "", Zip = isPacked ? zip!.File : "",
+            Files = files.Length, Bytes = counted.Sum(part => part.Bytes), Parts = counted, NotMadeAhead = ahead.Problems, Licences = licences.Count - 1,
+            Copied = copied, Removed = removed, TestedFrames = picture.Length > 0 ? options.TestFrames : 0, TestPicture = picture, TestFaults = test.Faults,
             Missing = check.Missing, OnlyHere = check.OnlyHere, UnusedPlugins = program.PluginsLeftOff(project.EnabledPlugins), HasSecrets = game.Contains(ProjectFiles.Secrets),
+            NotUsed = NotUsed(root, Path.Combine(work, "index"), game),
         };
+    }
+
+    /// <summary>The files of the copy that nothing leads to: not the project file, not what it leads to, and not the code.</summary>
+    private static string[] NotUsed(string root, string keptIn, IReadOnlyList<string> game)
+    {
+        var index = AssetIndex.Open(root, keptIn);
+        index.Follow(null);
+        index.Keep();
+        var inCopy = game.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. index.NotUsed([]).Select(file => file.Path).Where(inCopy.Contains)];
     }
 
     /// <summary>What the project says of its export. A value it cannot have ends the export, where a game would only warn: the copy
