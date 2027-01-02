@@ -8,6 +8,7 @@ namespace Fluxion.Renderer3D;
 /// <see cref="Bodies3D"/> told, and as one for all of them, which is enough from afar.</summary>
 internal sealed class BodyShade3D : IDisposable
 {
+    public const string Shader = "body-shade";
     /// <summary>The most figures of a frame: the nearest. The shader knows the number too.</summary>
     public const int MostBodies = 64;
     private const int VectorsPerBody = 4, VectorsPerPart = 2;
@@ -62,7 +63,7 @@ internal sealed class BodyShade3D : IDisposable
         }
         if (Count == 0) return;
         _device.UpdateBuffer<Vector4>(Told, 0, _told.AsSpan(0, next));
-        if (_pipeline.IsNone) _pipeline = _shaders.CreateCompute("body-shade");
+        if (_pipeline.IsNone) _pipeline = _shaders.CreateCompute(Shader);
     }
 
     public void Use(CommandList list)

@@ -296,7 +296,7 @@ public sealed partial class SceneRenderer3D
     private const string CullMeshletsShader = "cull-meshlets", EmitShader = "emit-clusters";
 
     /// <summary>The compute shaders among the passes' whose pipelines wait until something needs them.</summary>
-    private static readonly string[] MadeWhenNeeded = ["read-texels", "read-volume", ToonRenderer3D.LineArtShader, .. PathTracer3D.Shaders];
+    private static readonly string[] MadeWhenNeeded = ["read-texels", "read-volume", ToonRenderer3D.LineArtShader, BodyShade3D.Shader, .. PathTracer3D.Shaders];
 
     /// <summary>For the tests: the pipelines that were begun for the renderer as it opened and that it did not ask for.</summary>
     internal IReadOnlyList<string> BegunForNothing { get; private set; } = [];
