@@ -1,5 +1,3 @@
-using Fluxion.Core.Diagnostics;
-
 namespace {{Namespace}};
 
 /// <summary>Finds for a script the other one of the scene that it cannot do without: <c>_ground = this.Need&lt;Ground&gt;();</c></summary>

@@ -25,7 +25,8 @@ public sealed class ProjectPlan
     public ProjectStarter Starter { get; }
     public IReadOnlyList<ProjectModule> Modules { get; }
     public IReadOnlyList<string> Files { get; }
-    public string Solution => Path.Combine(Folder, Name + ".slnx");
+    /// <summary>The one to open: where the engine is a source, the solution with its projects.</summary>
+    public string Solution => Path.Combine(Folder, Name + ".slnx") is var own && Files.Contains(Path.GetFileName(SourceUse.PathFor(own))) ? SourceUse.PathFor(own) : own;
 
     internal static void CheckDestination(string folder)
     {

@@ -16,7 +16,7 @@ public sealed class AboutWindow : ToolWindow
     private const string LogoFile = "Fluxion.ImmediateUI.Logo.png";
     /// <summary>The logo's width in lines of text, and the window's size in them.</summary>
     private const float LogoLines = 20, WidthInLines = 44, HeightInLines = 34;
-    private const string Version = "Version " + GameApplication.EngineVersion;
+    private static readonly string Version = "Version " + GameApplication.EngineVersion;
     private const string Asked = "Made with the work of", Free = "And of those who gave theirs to everyone, asking for no credit";
 
     private Texture _logo;

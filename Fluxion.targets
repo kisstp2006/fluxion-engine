@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- For a game that names the engine by its number and is built with this source of it all the same: the packages that it names are built here instead, as projects.
+       Imported behind the content of its projects, by the Directory.Build.targets that a new game is given. -->
+  <ItemGroup>
+    <_FluxionProject Include="$(FluxionEngine)Code/Engine/*/*.csproj;$(FluxionEngine)Code/Engine/*/*/*.csproj;$(FluxionEngine)Code/EnginePlugins/*/*.csproj">
+      <EngineProject>%(FullPath)</EngineProject>
+    </_FluxionProject>
+    <!-- By their packages' names, and of these only what the game names. -->
+    <_FluxionPackage Include="@(_FluxionProject->'%(Filename)')" />
+    <_FluxionUnused Include="@(_FluxionPackage)" Exclude="@(PackageReference)" />
+    <_FluxionPackage Remove="@(_FluxionUnused)" />
+    <PackageReference Remove="@(_FluxionPackage)" />
+    <!-- The core is there already: Fluxion.props gives it to every project, with its generators. -->
+    <_FluxionPackage Remove="Fluxion.Core" />
+    <ProjectReference Include="@(_FluxionPackage->'%(EngineProject)')" />
+  </ItemGroup>
+</Project>

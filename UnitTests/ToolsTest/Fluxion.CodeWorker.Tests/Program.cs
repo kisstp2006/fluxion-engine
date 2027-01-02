@@ -44,9 +44,9 @@ if (args is [AsTool, var followed])
     using var follows = CodeWorker.Start(followed, new CodeWorkerOptions());
     Thread.Sleep(Timeout.Infinite);
 }
-// Tries only the program the worker gives to be played, only what a game that runs goes on in, only what builds do to each other, or only code
-// that ends the program: the rest takes minutes.
-const string ProgramAlone = "program", RunningAlone = "running", BuildsAlone = "builds", EndingsAlone = "endings";
+// Tries only the program the worker gives to be played, only what a game that runs goes on in, only what builds do to each other, only what they do to the engine, or only
+// code that ends the program: the rest takes minutes.
+const string ProgramAlone = "program", RunningAlone = "running", BuildsAlone = "builds", EngineAlone = "engine", EndingsAlone = "endings", GivenAlone = "given";
 var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
@@ -86,6 +86,18 @@ try
         Console.WriteLine($"Fluxion code worker: {checks} checks passed");
         return;
     }
+    if (args is [GivenAlone])
+    {
+        File.Delete(bad);
+        using (var alone = CodeWorker.Start(root, new CodeWorkerOptions()))
+        {
+            Show(alone);
+            Settle(alone);
+            GivenPlugin(alone);
+        }
+        Console.WriteLine($"Fluxion code worker: {checks} checks passed");
+        return;
+    }
     if (args is [EndingsAlone])
     {
         File.Delete(bad);
@@ -96,6 +108,12 @@ try
             Initializers(alone);
             LaterEnd(alone);
         }
+        Console.WriteLine($"Fluxion code worker: {checks} checks passed");
+        return;
+    }
+    TakesTheEngineAsItIs();
+    if (args is [EngineAlone])
+    {
         Console.WriteLine($"Fluxion code worker: {checks} checks passed");
         return;
     }
@@ -120,6 +138,7 @@ try
         Errors(worker);
         BesideAnotherBuild(worker);
         Sources(worker);
+        GivenPlugin(worker);
         HeldFile(worker);
         Initializers(worker);
         LaterEnd(worker);
@@ -284,6 +303,28 @@ try
         Settle(worker);
         Check(worker.State == CodeWorkerState.Ready, "until it is not used");
         Said("sources moved");
+    }
+
+    // One that came from another game: its half for the editor and the source of its DLL are no code of this game, and the DLL is.
+    void GivenPlugin(CodeWorker worker)
+    {
+        var plugin = Path.Combine(root, "Plugins", "Given");
+        foreach (var part in (string[])[PluginParts.Engine, PluginParts.Editor, PluginParts.Source]) Directory.CreateDirectory(Path.Combine(plugin, part));
+        foreach (var part in (string[])[PluginParts.Editor, PluginParts.Source]) File.WriteAllText(Path.Combine(plugin, part, "Panel.cs"), "class Panel : NotKnownToAGame;");
+        Settle(worker);
+        Check(worker.State == CodeWorkerState.Ready, "what is the editor's is not compiled with the game: " + string.Join("\n", worker.Problems));
+        var library = typeof(CodeWorkerState).Assembly.Location;
+        File.WriteAllText(guard, GuardCode + $"\npublic sealed class Uses : Script {{ public int Given = (int){typeof(CodeWorkerState).FullName}.{CodeWorkerState.Ready}; }}");
+        Settle(worker);
+        Check(worker.State == CodeWorkerState.Failed, "code that uses what is not there is wrong");
+        File.Copy(library, Path.Combine(plugin, PluginParts.Engine, Path.GetFileName(library)));
+        Settle(worker);
+        Check(worker.State == CodeWorkerState.Ready && Part(worker, "Meadow.Uses").Fields is [{ Key: "Given" }], "a plugin's DLL is seen as it comes: " + string.Join("\n", worker.Problems));
+        File.WriteAllText(guard, GuardCode);
+        Directory.Delete(plugin, recursive: true);
+        Settle(worker);
+        Check(worker.State == CodeWorkerState.Ready, "and nobody misses it where nobody uses it");
+        Said("a given plugin taken");
     }
 
     // As by an IDE that saves it, or a program that looks through it.
@@ -560,6 +601,28 @@ void WaitsForItsTurn()
     Settle(worker);
     Check(worker.State == CodeWorkerState.Ready, "and is as soon as that is done: " + string.Join("\n", worker.Problems));
     Said("waited for another build");
+}
+
+// An engine that is built already is the same for a game more, and for one that is built anew: compiling it takes minutes.
+void TakesTheEngineAsItIs()
+{
+    var library = Path.Combine(ProjectCatalog.FindEngine(), "Code/Engine/Core/bin/Release/net10.0/Fluxion.Core.dll");
+    DateTime? before = null;
+    Built(NewGame("One"), "a game");
+    before = File.GetLastWriteTimeUtc(library);
+    var another = NewGame("Another");
+    Built(another, "a game more");
+    File.AppendAllText(Path.Combine(another, "Game", "Game.csproj"), "\n");
+    Built(another, "its project changed");
+
+    void Built(string root, string what)
+    {
+        using var worker = CodeWorker.Start(root, new CodeWorkerOptions());
+        Settle(worker);
+        Check(worker.State == CodeWorkerState.Ready, what + ": " + string.Join("\n", worker.Problems));
+        Check(before is null || File.GetLastWriteTimeUtc(library) == before, $"the engine is not compiled anew for {what}");
+        Said(what + " built");
+    }
 }
 
 // A compiler that is ended while it writes leaves a file that MSBuild takes for built from then on: every game would be given it. It is one of the engine's that is cut here, as it was.

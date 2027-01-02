@@ -1,0 +1,61 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- What every project of a game is built with, whether its engine comes in packages (Fluxion.Core.props) or from its source (Fluxion.props). -->
+  <!-- A copy for players, as Code/Tools/Export makes it: the program is called as the game is, and has the project's icon
+       where its C# project names none. -->
+  <PropertyGroup Condition="'$(FluxionExport)' == 'true'">
+    <Product>$(FluxionExportName)</Product>
+    <AssemblyTitle>$(FluxionExportName)</AssemblyTitle>
+    <InformationalVersion Condition="'$(FluxionExportVersion)' != ''">$(FluxionExportVersion)</InformationalVersion>
+    <ApplicationIcon>$(FluxionExportIcon)</ApplicationIcon>
+  </PropertyGroup>
+  <PropertyGroup>
+    <FluxionProjectRoot Condition="'$(FluxionProjectRoot)' == ''">$(MSBuildProjectDirectory)/</FluxionProjectRoot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Desktop builds compiled ahead of time are for x86-64-v3. -->
+    <IlcInstructionSet Condition="'$(IlcInstructionSet)' == ''">x86-64-v3</IlcInstructionSet>
+    <!-- Whether the build is one to be given away: exported by the editor, or published by .NET's own command. -->
+    <FluxionGivenAway Condition="'$(FluxionExport)' == 'true' or '$(_IsPublishing)' == 'true'">true</FluxionGivenAway>
+    <!-- A game that is compiled ahead of time turns the hooks of .NET off, and could then not be started from its launch profiles. -->
+    <StartupHookSupport Condition="'$(FluxionGivenAway)' != 'true'">true</StartupHookSupport>
+  </PropertyGroup>
+  <!-- A plugin that is given from game to game lies in a folder of its own in the project Plugins, with all it has: its half for the editor is a project of its own, its
+       source is there to be read where its half for the game came compiled, and that one is a DLL for the game's projects, which lie beside each other. -->
+  <PropertyGroup>
+    <_FluxionFolderAbove>$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), '..'))</_FluxionFolderAbove>
+    <_FluxionRootFolder>$([MSBuild]::NormalizeDirectory($(FluxionProjectRoot)))</_FluxionRootFolder>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_FluxionFolderAbove)' == '$(_FluxionRootFolder)'">
+    <FluxionPluginDlls>$(FluxionProjectRoot)Plugins/*/Engine/**/*.dll</FluxionPluginDlls>
+    <DefaultItemExcludes Condition="'$(MSBuildProjectName)' == 'Plugins'">$(DefaultItemExcludes);*/Editor/**;*/Source/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(FluxionPluginDlls)" Condition="'$(FluxionPluginDlls)' != ''" />
+  </ItemGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="FluxionProjectRoot" />
+    <CompilerVisibleProperty Include="RootNamespace" />
+    <!-- Where a run from the build's folder finds the project: see GameApplicationOptions. -->
+    <AssemblyMetadata Include="FluxionProjectRoot" Value="$(FluxionProjectRoot)" Condition="'$(FluxionExport)' != 'true'" />
+    <Using Include="Fluxion.Core.Application" />
+    <Using Include="Fluxion.Core.Assets" />
+    <Using Include="Fluxion.Core.Diagnostics" />
+    <Using Include="Fluxion.Core.Graphics" />
+    <Using Include="Fluxion.Core.Input" />
+    <Using Include="Fluxion.Core.Messages" />
+    <Using Include="Fluxion.Core.Plugins" />
+    <Using Include="Fluxion.Core.Project" />
+    <Using Include="Fluxion.Core.Resources" />
+    <Using Include="Fluxion.Core.Scenes" />
+    <Using Include="Fluxion.Core.Scripting" />
+    <Using Include="Fluxion.Core.Spatial" />
+    <Using Include="Fluxion.Core.Time" />
+    <Using Include="Fluxion.Core.World" />
+    <Using Include="Fluxion.Ecs" />
+    <Using Include="System.Numerics" />
+    <!-- .NET has a Timer of its own among what every file sees. -->
+    <Using Include="Fluxion.Core.Time.Timer" Alias="Timer" />
+  </ItemGroup>
+</Project>

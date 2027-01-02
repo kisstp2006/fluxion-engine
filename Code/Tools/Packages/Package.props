@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- What each project of the engine and of its libraries is packed with, before its own Directory.Build.props: given by CustomBeforeDirectoryBuildProps, so that
+       no project has to know of it. What is built for packages goes to a folder of its own, and the engine's own folders stay as they are. -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(PackagesWork)/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(PackagesWork)/$(MSBuildProjectName)/bin/</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <PackageOutputPath>$(PackagesWork)/packages/</PackageOutputPath>
+    <!-- What an IDE shows of each member. What is missing in the comments is told by nobody here. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The DLLs beside the plain one are in folders of our own on purpose: Fluxion.Core.targets takes them from there (NU5100, NU5128). -->
+    <NoWarn>$(NoWarn);CS0419;CS1570;CS1571;CS1572;CS1573;CS1574;CS1580;CS1584;CS1587;CS1589;CS1590;CS1591;CS1658;CS1710;CS1711;CS1712;CS1723;CS1734;NU5100;NU5128</NoWarn>
+    <!-- Each DLL is compiled ahead here, by itself. -->
+    <CompileAhead>false</CompileAhead>
+    <RunAnalyzers>false</RunAnalyzers>
+  </PropertyGroup>
+</Project>

@@ -70,7 +70,7 @@ internal sealed record GameProgram(string Folder, string? EngineFolder)
     public IReadOnlyList<string> PluginsLeftOff(IReadOnlyList<string> enabled)
     {
         if (EngineFolder is null) return [];
-        var modules = new ProjectCatalog(EngineFolder).Modules.Select(module => (module.Id, Library: Path.GetFileNameWithoutExtension(module.Project))).ToArray();
+        var modules = new ProjectCatalog(EngineFolder).Modules.Select(module => (module.Id, Library: module.Package)).ToArray();
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, library) in modules)
             if (enabled.Contains(id, StringComparer.OrdinalIgnoreCase)) Use(library);

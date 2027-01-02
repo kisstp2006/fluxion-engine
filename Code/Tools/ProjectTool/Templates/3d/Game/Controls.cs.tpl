@@ -1,7 +1,5 @@
 namespace {{Namespace}};
 
-using Fluxion.Core.Diagnostics;
-
 /// <summary>Says in the log which keys there are, as this game has no text on its screen.</summary>
 public sealed class Controls : Script
 {

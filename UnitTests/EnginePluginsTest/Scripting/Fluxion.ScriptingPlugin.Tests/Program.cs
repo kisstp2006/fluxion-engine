@@ -57,6 +57,7 @@ if (args is ["builds"])
 {
     BuildsRead();
     BuildsWaitForHeldFiles();
+    BuildsStayApart();
     Console.WriteLine($"{checks} checks of what a build says passed");
     return;
 }
@@ -88,6 +89,7 @@ if (args is ["bench"])
 Reloads();
 BuildsRead();
 BuildsWaitForHeldFiles();
+BuildsStayApart();
 UsedCodeReloadsWithItsUser();
 ClosedElsewhere();
 ApiDescribed();
@@ -197,6 +199,27 @@ void BuildsRead()
     Check(ProjectBuild.Read(@"C:\Meadow\Plugins\Plugins.csproj", Both, succeeded: true).AssemblyPath == @"C:\Meadow\Plugins\bin\Debug\net10.0\Meadow.Plugins.dll",
           "and the one it used, for its own project");
     Check(!ProjectBuild.Read(@"C:\Meadow\Other\Other.csproj", Both, succeeded: true).Succeeded, "none for a project the build says nothing of");
+}
+
+// A project that refers to DLLs alone is built into the folders it is told, so that an IDE can build it at the same time: in its own folder nothing is written.
+void BuildsStayApart()
+{
+    var folder = Directory.CreateTempSubdirectory("Fluxion apart ").FullName;
+    try
+    {
+        var project = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "It's own")).FullName, "Apart.csproj");
+        var code = Path.Combine(Path.GetDirectoryName(project)!, "Apart.cs");
+        File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n");
+        File.WriteAllText(code, "public class Apart { }\n");
+        var (output, work) = (Path.Combine(folder, "made, here"), Path.Combine(folder, "work"));
+        var built = ProjectBuild.RunAlone(project, output, work);
+        Check(built.AssemblyPath == Path.Combine(output, "Apart.dll") && File.Exists(built.AssemblyPath), $"it is where it was told to be: {built.AssemblyPath}, {string.Join("; ", built.Diagnostics)}");
+        Check(Directory.GetFileSystemEntries(Path.GetDirectoryName(project)!).Length == 2, "nothing was written beside the project");
+        File.WriteAllText(code, "public class Apart { int Wrong => Helth; }\n");
+        built = ProjectBuild.RunAlone(project, output, work);
+        Check(!built.Succeeded && built.Diagnostics is [{ Code: 103, Line: 1 } wrong] && wrong.File == code, $"what is wrong is said with its place: {string.Join("; ", built.Diagnostics)}");
+    }
+    finally { Directory.Delete(folder, recursive: true); }
 }
 
 // A compiler that finds the file it writes held by another program, as an IDE that builds the same libraries does for a moment: the build is begun again. One that fails

@@ -12,16 +12,35 @@ internal static partial class Program
     private const string HeroUid = "uid://0f8fad5b-d9cb-469f-a165-70867728950e";
     private const string BuiltUid = "uid://1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 
+    /// <summary>All that this run writes, which goes once every test is passed.</summary>
+    private static readonly string RunFolder = Path.Combine(Path.GetTempPath(), "fluxion-core-tests", $"{Environment.ProcessId}");
     /// <summary>The player's folder for every application a test makes: never the real one in the system's.</summary>
-    private static readonly string TestUserFolder = Path.Combine(Path.GetTempPath(), "fluxion-core-tests", "user");
+    private static readonly string TestUserFolder = Path.Combine(RunFolder, "user");
 
     /// <summary>An empty folder of this run's own.</summary>
     private static string NewFolder(string name)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "fluxion-core-tests", $"{name}-{Environment.ProcessId}");
+        var folder = Path.Combine(RunFolder, name);
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         Directory.CreateDirectory(folder);
         return folder;
+    }
+
+    /// <summary>Takes away what the tests wrote. Code that was loaded from there stays until the program is over, and is left.</summary>
+    private static void RemoveRunFolder()
+    {
+        if (!Directory.Exists(RunFolder)) return;
+        foreach (var folder in Directory.GetDirectories(RunFolder))
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        if (!Directory.EnumerateFileSystemEntries(RunFolder).Any()) Directory.Delete(RunFolder);
     }
 
     private static void FilesBySchemes()

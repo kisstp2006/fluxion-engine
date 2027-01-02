@@ -6,6 +6,7 @@ namespace Fluxion.Core.Project;
 
 /// <summary>A file as it is, and as it is to be.</summary>
 /// <param name="Path">Whole.</param>
+/// <param name="Before">Empty for one that is not there yet.</param>
 public readonly record struct FileChange(string Path, byte[] Before, byte[] After);
 
 /// <summary>What the C# projects of a game build into it of the engine's plugins, whether its file turns them on or not.</summary>
@@ -18,7 +19,7 @@ public sealed record BuiltInPlugins(IReadOnlySet<string> Named, IReadOnlySet<str
 /// <param name="Files">What its C# projects and its solution are to be, where they lack something.</param>
 public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList<FileChange> Files)
 {
-    private const string Reference = "ProjectReference", EngineVariable = "$(FluxionEngine)";
+    private const string ProjectReference = "ProjectReference", PackageReference = "PackageReference", Included = "Include", EngineVariable = "$(FluxionEngine)";
 
     /// <summary>Finds what a project lacks to use these plugins; nothing is written. What is there keeps every byte.
     /// <code>
@@ -37,18 +38,18 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
         // A game of scenes and scripts alone has no C# projects. One that has them may name some of the plugins itself.
         XmlFileText? Read(string name) => Path.Combine(folder, name) is var path && File.Exists(path) ? new(path) : null;
         var project = Read(ProjectTemplate.PluginsProject);
-        var named = new[] { project, Read(ProjectTemplate.GameProject) }.OfType<XmlFileText>().SelectMany(file => file.Root.Descendants(Reference)).ToArray();
+        var named = new[] { project, Read(ProjectTemplate.GameProject) }.OfType<XmlFileText>().SelectMany(ReferencesIn).ToArray();
+        var byPackage = EngineFolders.VersionNamedBy(folder) is not null;
         var lines = modules.Where(module => !named.Any(reference => IsOf(reference, module)))
-            .Select(module => $"<{Reference} Include=\"$(FluxionEngine){SecurityElement.Escape(module.Project)}\" />").ToArray();
-        if (project is not null && lines.Length > 0) files.Add(new(project.Path, project.Bytes, project.WithItems(Reference, lines)));
+            .Select(module => (byPackage ? ReferenceTo(module.Package) : new(ProjectReference, new XAttribute(Included, EngineVariable + module.Project))).ToString()).ToArray();
+        if (project is not null && lines.Length > 0) files.Add(new(project.Path, project.Bytes, project.WithItems(byPackage ? PackageReference : ProjectReference, lines)));
         if (File.Exists(Path.Combine(folder, ProjectTemplate.GameProject)) && IdeFiles.WithGenerated(folder, catalog) is { } given) files.Add(given);
-        foreach (var solution in Directory.GetFiles(folder, "*.slnx"))
-            if (IdeFiles.WithProjects(folder, solution, catalog, modules) is { } change) files.Add(change);
+        files.AddRange(IdeFiles.SolutionsWith(folder, catalog, modules));
         return new([.. modules.Select(module => module.Id)], files);
     }
 
-    /// <summary>What a project is to be without one plugin of the engine; nothing is written, and what is left keeps every byte. The solution goes on listing
-    /// what it lists, which does no harm.</summary>
+    /// <summary>What a project is to be without one plugin of the engine; nothing is written, and what is left keeps every byte. A solution of the project's own goes on
+    /// listing what it lists, which does no harm.</summary>
     /// <param name="enabled">The plugins that the game has.</param>
     /// <returns>As <see cref="Plugins"/>, those that go: it and all that do not work without it.</returns>
     /// <exception cref="ArgumentException">The engine has no such plugin.</exception>
@@ -62,9 +63,10 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
         foreach (var path in ((string[])[ProjectTemplate.PluginsProject, ProjectTemplate.GameProject]).Select(name => Path.Combine(folder, name)).Where(File.Exists))
         {
             var project = new XmlFileText(path);
-            var gone = project.Root.Descendants(Reference).Where(reference => leaving.Any(module => IsOf(reference, module))).ToArray();
+            var gone = ReferencesIn(project).Where(reference => leaving.Any(module => IsOf(reference, module))).ToArray();
             if (gone.Length > 0) files.Add(new(path, project.Bytes, project.Without(gone)));
         }
+        if (catalog.IsSource && EngineFolders.VersionNamedBy(folder) is not null) files.AddRange(SourceUse.Solutions(folder, catalog, [.. NamedIn(folder, catalog).Except(leaving)]));
         return new([.. leaving.Select(module => module.Id)], files);
     }
 
@@ -74,18 +76,35 @@ public sealed record ProjectModules(IReadOnlyList<string> Plugins, IReadOnlyList
     public static BuiltInPlugins? BuiltInto(string folder, ProjectCatalog catalog)
     {
         folder = Path.GetFullPath(folder);
-        string[] projects = [.. Directory.GetDirectories(folder).Prepend(folder).SelectMany(place => Directory.GetFiles(place, "*.csproj"))];
-        if (projects.Length == 0) return null;
-        var references = projects.SelectMany(path => new XmlFileText(path).Root.Descendants(Reference)).ToArray();
-        var named = catalog.Modules.Where(module => references.Any(reference => IsOf(reference, module))).ToArray();
+        if (ReferencesOf(folder) is not { } references) return null;
+        var named = NamedBy(references, catalog);
         var ofEngine = references.Select(IncludedBy).Where(path => path.StartsWith(EngineVariable, StringComparison.OrdinalIgnoreCase))
             .Select(path => Path.GetFullPath(path[EngineVariable.Length..].TrimStart('/'), catalog.EngineFolder));
-        var brought = catalog.SolutionProjects(named, ofEngine).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new(named.Select(module => module.Id).ToHashSet(),
-            catalog.Modules.Where(module => !brought.Contains(Path.GetFullPath(module.Project, catalog.EngineFolder))).Select(module => module.Id).ToHashSet());
+        var built = catalog.BuiltWith(named, ofEngine);
+        return new(named.Select(module => module.Id).ToHashSet(), catalog.Modules.Select(module => module.Id).Where(id => !built.Contains(id)).ToHashSet());
     }
 
-    private static string IncludedBy(XElement reference) => ((string?)reference.Attribute("Include") ?? "").Replace('\\', '/');
+    /// <summary>The engine's plugins that the C# projects of a game name.</summary>
+    internal static IReadOnlyList<ProjectModule> NamedIn(string folder, ProjectCatalog catalog) => ReferencesOf(folder) is { } references ? NamedBy(references, catalog) : [];
 
-    private static bool IsOf(XElement reference, ProjectModule module) => IncludedBy(reference).EndsWith(module.Project, StringComparison.OrdinalIgnoreCase);
+    private static ProjectModule[] NamedBy(XElement[] references, ProjectCatalog catalog) => [.. catalog.Modules.Where(module => references.Any(reference => IsOf(reference, module)))];
+
+    /// <summary>What the C# projects of a game name; null where it has none.</summary>
+    private static XElement[]? ReferencesOf(string folder)
+    {
+        string[] projects = [.. Directory.GetDirectories(folder).Prepend(folder).SelectMany(place => Directory.GetFiles(place, "*.csproj"))];
+        return projects.Length == 0 ? null : [.. projects.SelectMany(path => ReferencesIn(new(path)))];
+    }
+
+    private static string IncludedBy(XElement reference) => ((string?)reference.Attribute(Included) ?? "").Replace('\\', '/');
+
+    /// <summary>Whether a project names this plugin: its package, or the project in the folder of an engine's source that older ones are built with.</summary>
+    private static bool IsOf(XElement reference, ProjectModule module) => reference.Name == PackageReference
+        ? IncludedBy(reference).Equals(module.Package, StringComparison.OrdinalIgnoreCase)
+        : IncludedBy(reference).EndsWith($"/{module.Package}.csproj", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<XElement> ReferencesIn(XmlFileText project) => project.Root.Descendants().Where(item => item.Name.LocalName is ProjectReference or PackageReference);
+
+    /// <summary>What names a package of the engine in a project of a game.</summary>
+    internal static XElement ReferenceTo(string package) => new(PackageReference, new XAttribute(Included, package), new XAttribute("Version", $"$({EngineFolders.VersionProperty})"));
 }

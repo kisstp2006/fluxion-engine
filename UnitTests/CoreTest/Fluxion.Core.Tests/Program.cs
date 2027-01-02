@@ -442,7 +442,8 @@ internal static partial class Program
         NewProjects,
         OlderProjectsForIdes,
         ProjectsNameAnotherEngine,
-        PluginsForProjects,
+        () => PluginsForProjects(isOlder: false),
+        () => PluginsForProjects(isOlder: true),
         StarterOfAnother,
         GraphicsCaptured,
         FlatLayersApart,
@@ -533,6 +534,7 @@ internal static partial class Program
             if (Stopwatch.GetElapsedTime(started) is { TotalSeconds: >= WorthTelling } time) Console.WriteLine($"{test.Method.Name} took {time.TotalSeconds:0.0} s");
         }
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
+        RemoveRunFolder();
         return 0;
     }
 }

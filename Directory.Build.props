@@ -4,6 +4,10 @@
   <!-- For every project of the engine. The commit stays out of what is built: with it in each assembly, one commit would have
        the whole engine compiled again before the next game could be played. -->
   <PropertyGroup>
+    <!-- Fluxion.props does not read that file a second time. -->
+    <FluxionLibrariesNoted>true</FluxionLibrariesNoted>
+    <!-- The engine's number: that of every package of it, and what a new project names. No two releases have the same. -->
+    <Version>1.0.0-alpha.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- The analyzers take as long as the compiler does. They look at a Debug build, and at any build that is told -p:RunAnalyzers=true;
          a game's first build has the engine built in Release, and waits for nothing but the compiler. -->

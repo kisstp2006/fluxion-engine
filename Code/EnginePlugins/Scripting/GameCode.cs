@@ -30,13 +30,13 @@ internal sealed partial class GameCode(string root, string codeFolder, Action<Bu
     private const int MostTries = 5;
     private static readonly TimeSpan TryAgain = TimeSpan.FromSeconds(1);
 
-    private const string Unsaid = "MSBuild did not say how it is compiled: does its Directory.Build.props import the Fluxion.props of this engine, and not of an older one?";
+    private const string Unsaid = "MSBuild did not say how it is compiled: does its Directory.Build.props name this engine, and not an older one?";
 
     internal static readonly HashSet<string> SourceEnding = new(StringComparer.OrdinalIgnoreCase) { ".cs" };
-    private const string SharedProjectFiles = "Directory.*";
-    private static readonly string[] ProjectFilePatterns = [SharedProjectFiles, "*.config", "global.json", ".editorconfig", "*.csproj.user"];
+    private const string SharedProjectFiles = "Directory.*", Libraries = "*.dll";
+    private static readonly string[] ProjectFilePatterns = [SharedProjectFiles, EngineFolders.LocalProps, "*.config", "global.json", ".editorconfig", "*.csproj.user"];
     /// <summary>By which a project finds the engine, whatever its files say.</summary>
-    private static readonly string[] EngineVariables = ["FluxionEngine", "FluxionDeps", "FLUXION_ENGINE"];
+    private static readonly string[] EngineVariables = ["FluxionEngine", "FluxionDeps", "FLUXION_ENGINE", EngineFolders.SourceProperty, EngineFolders.EnginesVariable];
     private static readonly EnumerationOptions AllThatMayBeSeen = new() { IgnoreInaccessible = true, AttributesToSkip = 0 };
 
     private readonly List<Project> _projects =
@@ -104,9 +104,12 @@ internal sealed partial class GameCode(string root, string codeFolder, Action<Bu
             picks[index] = sharedPicks || ProjectCompiler.PicksSources(said);
         }
         var others = endings.Count == 0 ? [] : FilesIn(root, endings.Contains);
-        List<FileInfo>[] sources = [.. _projects.Select(project => FilesIn(project.Folder, SourceEnding.Contains))];
+        List<FileInfo>[] sources = [.. _projects.Select(project => FilesIn(project.Folder, SourceEnding.Contains).FindAll(IsOfGame))];
         return new(sources, picks, others, IdOf(sources.SelectMany(files => files).Concat(others).Concat(ProjectFiles())));
     }
+
+    /// <summary>Whether a source is compiled into the game, and is not one of a plugin's half for the editor or of what came compiled.</summary>
+    private bool IsOfGame(FileInfo source) => PluginParts.IsForGame(Path.GetRelativePath(root, source.FullName).Replace(Path.DirectorySeparatorChar, '/'));
 
     /// <summary>Each project's code compiled from its files. One that has an error is the last given.</summary>
     public CompiledGame Compile()
@@ -308,10 +311,22 @@ internal sealed partial class GameCode(string root, string codeFolder, Action<Bu
         return WriteInputs() is null ? ProjectCompiler.For(project.Path, folder) : null;
     }
 
-    /// <summary>What says how the projects are built: they themselves, and what MSBuild finds beside and above them.</summary>
+    /// <summary>What says how the projects are built: they themselves, what MSBuild finds beside and above them, what they take from the engine, and the plugins that came compiled.</summary>
     private IEnumerable<FileInfo> ProjectFiles() =>
         _projects.Select(project => new FileInfo(project.Path)).Concat(_projects.SelectMany(project => UpFrom(project.Folder)).DistinctBy(folder => folder.FullName, StringComparer.OrdinalIgnoreCase)
-            .SelectMany(folder => ProjectFilePatterns.SelectMany(pattern => folder.EnumerateFiles(pattern, AllThatMayBeSeen))));
+            .SelectMany(folder => ProjectFilePatterns.SelectMany(pattern => folder.EnumerateFiles(pattern, AllThatMayBeSeen)))).Concat(EngineFiles()).Concat(PluginLibraries());
+
+    private IEnumerable<FileInfo> EngineFiles()
+    {
+        try { return EngineFolders.BuildFilesOf(EngineFolders.EngineOf(root)); }
+        // It has no engine, and its build will say so.
+        catch (Exception unknown) when (unknown is IOException or UnauthorizedAccessException or InvalidDataException) { return []; }
+    }
+
+    private IEnumerable<FileInfo> PluginLibraries() => new DirectoryInfo(Path.Combine(root, ProjectTemplate.PluginsFolder)) is { Exists: true } plugins
+        ? plugins.EnumerateDirectories().Select(plugin => new DirectoryInfo(Path.Combine(plugin.FullName, PluginParts.Engine))).Where(folder => folder.Exists)
+            .SelectMany(folder => folder.EnumerateFiles(Libraries, SearchOption.AllDirectories))
+        : [];
 
     private static IEnumerable<DirectoryInfo> UpFrom(string folder)
     {

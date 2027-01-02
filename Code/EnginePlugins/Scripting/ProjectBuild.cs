@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
+using Fluxion.Core.Project;
 using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
@@ -55,6 +56,9 @@ public static partial class ProjectBuild
     private const int TimesAgain = 3;
     private static readonly TimeSpan BeforeAgain = TimeSpan.FromSeconds(2);
 
+    /// <summary>What MSBuild reads in a build into a folder of its own, from this assembly.</summary>
+    private const string CodeFolderProps = "CodeFolder.props";
+
     /// <summary>The mutexes that are held while MSBuild builds a project, by whichever program of this person started it, in the order they are taken.</summary>
     public static IReadOnlyList<string> TurnsOf(string project) => SharedBuild.TurnsOf(project);
 
@@ -77,6 +81,19 @@ public static partial class ProjectBuild
         return (Read(project, output, succeeded), referenced.Succeeded ? referenced : null);
     }
 
+    /// <summary>Builds a project that refers to DLLs alone and to no other project, as a plugin for the editor. It waits for no build of a game, as none writes where this one
+    /// does, and ends with this program.</summary>
+    /// <param name="output">The folder for its DLL and what lies beside that.</param>
+    /// <param name="work">The folder for what the build keeps for itself, so that an IDE that builds the same project is not in its way.</param>
+    public static ProjectBuildResult RunAlone(string project, string output, string work, CancellationToken cancel = default)
+    {
+        project = Path.GetFullPath(project);
+        // Its own word for the output, -o, takes no folder with a comma.
+        var start = Starting(project, restore: true, "-c", "Release", "-p:OutputPath=" + BuildValue.OfFolder(output), "-p:BaseIntermediateOutputPath=" + BuildValue.OfFolder(work), "-nodeReuse:false");
+        var (said, succeeded) = RunPastHeldFiles(project, start, endsWithUs: true, follower: null, cancel);
+        return Read(project, said, succeeded);
+    }
+
     /// <summary>Has MSBuild build a game's program and write what the compilers of its project and of the project it references
     /// are given, each into a folder of its own in <paramref name="codeFolder"/>, where no other build reads
     /// or writes. The engine's projects are built as in any build, in the configuration the game is
@@ -87,19 +104,43 @@ public static partial class ProjectBuild
     /// <param name="tell">Is told how far it is, on this thread.</param>
     internal static (IReadOnlyList<Diagnostic> Said, bool Succeeded) BuildInto(string codeFolder, string project, bool inputsAlone, Action<BuildProgress>? tell = null)
     {
-        var folder = codeFolder.Replace('\\', '/').Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
-        var (output, succeeded) = Build(project, restore: true, default, Path.Combine(codeFolder, Path.GetFileNameWithoutExtension(project), "obj"), tell, inputsAlone ? "-t:Compile" : "-t:Build",
-            inputsAlone ? "-p:FluxionInputsAlone=true" : "-p:CopyRetryCount=2", "-p:Configuration=Release", "-nodeReuse:false", $"-p:SharedCompilationId=fluxion-{Guid.NewGuid():N}", "-p:FluxionCodeFolder=" + folder);
+        var (output, succeeded) = Build(project, restore: true, default, codeFolder, tell, inputsAlone ? "-t:Compile" : "-t:Build",
+            inputsAlone ? "-p:FluxionInputsAlone=true" : "-p:CopyRetryCount=2", "-p:Configuration=Release", "-nodeReuse:false", $"-p:SharedCompilationId=fluxion-{Guid.NewGuid():N}",
+            "-p:FluxionCodeFolder=" + BuildValue.Of(codeFolder.Replace('\\', '/')), "-p:FluxionCodeOf=" + BuildValue.Of(SharedBuild.GameOf(project) + Path.DirectorySeparatorChar),
+            "-p:CustomBeforeDirectoryBuildProps=" + BuildValue.Of(Given(CodeFolderProps, codeFolder)));
         return (Read(project, output, succeeded).Diagnostics, succeeded);
     }
 
-    /// <summary>What <c>dotnet build</c> says of a project, and whether it built.</summary>
-    /// <param name="intermediate">The folder of its own for intermediate files, where it is built beside others and ends with this program.</param>
-    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, string? intermediate = null, Action<BuildProgress>? tell = null, params ReadOnlySpan<string> options)
+    /// <summary>Writes a file that MSBuild is to read, which this assembly holds, into a folder, and gives its path. It is older than all that is built: the engine's projects
+    /// read it too, and MSBuild would compile each of them anew for a newer one.</summary>
+    internal static string Given(string file, string folder)
     {
-        var endsWithUs = intermediate is not null;
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, file);
+        using (var held = typeof(ProjectBuild).Assembly.GetManifestResourceStream(file)!)
+        using (var written = File.Create(path)) held.CopyTo(written);
+        File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
+        return path;
+    }
+
+    /// <summary>What <c>dotnet build</c> says of a project, and whether it built.</summary>
+    /// <param name="codeFolder">The folder of its own, where it is built beside others and ends with this program.</param>
+    /// <param name="tell">Is told how far it is: for a build with a folder of its own alone.</param>
+    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel, string? codeFolder = null, Action<BuildProgress>? tell = null, params ReadOnlySpan<string> options)
+    {
+        var endsWithUs = codeFolder is not null;
         project = Path.GetFullPath(project);
+        var intermediate = codeFolder is null ? null : Path.Combine(codeFolder, Path.GetFileNameWithoutExtension(project), "obj");
         var follower = tell is null ? null : new BuildFollower(SharedBuild.ProjectsOf(project, intermediate), tell);
+        var start = Starting(project, restore, options);
+        if (follower is not null)
+            foreach (var option in BuildFollower.OptionsFrom(codeFolder!)) start.ArgumentList.Add(option);
+        return SharedBuild.Run(project, intermediate, () => RunPastHeldFiles(project, start, endsWithUs, follower, cancel), cancel);
+    }
+
+    /// <summary>How <c>dotnet build</c> is started for a project, so that what it says can be read.</summary>
+    private static ProcessStartInfo Starting(string project, bool restore, params ReadOnlySpan<string> options)
+    {
         var start = new ProcessStartInfo("dotnet")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
@@ -111,11 +152,9 @@ public static partial class ProjectBuild
             start.ArgumentList.Add(argument);
         if (!restore) start.ArgumentList.Add("--no-restore");
         foreach (var option in options) start.ArgumentList.Add(option);
-        if (follower is not null)
-            foreach (var option in BuildFollower.OptionsOf(SharedBuild.EngineOf(project))) start.ArgumentList.Add(option);
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         start.Environment["DOTNET_NOLOGO"] = "1";
-        return SharedBuild.Run(project, intermediate, () => RunPastHeldFiles(project, start, endsWithUs, follower, cancel), cancel);
+        return start;
     }
 
     private static (string Output, bool Succeeded) RunPastHeldFiles(string project, ProcessStartInfo start, bool endsWithUs, BuildFollower? follower, CancellationToken cancel)

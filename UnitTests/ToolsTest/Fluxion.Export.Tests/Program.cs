@@ -11,7 +11,8 @@ using Fluxion.Core.Assets;
 using Fluxion.Core.Project;
 using Fluxion.Export;
 
-const string Hero = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e111", Lost = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e222", Main = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e333";
+const string Hero = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e111", Lost = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e222", Main = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e333",
+    Talk = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e444", Sign = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e555";
 const string Spare = "uid://6f1c7b52-9a3e-4d51-8c0f-2b7d6a90e444";
 
 // The exports below start this program as though it were the game.
@@ -85,7 +86,7 @@ static void MakeProject(string root)
     Put(root, "Game/Door.cs.uid", Lost);
     Put(root, "Game/obj/made.json", "");
     Put(root, "Game/bin/Release/Game.dll", "");
-    Put(root, "scenes/main.json", $$"""{ "fluxion_scene": 1, "entities": [ { "name": "Hero", "Sprite": { "picture": "{{Hero}}", "sound": "res://Assets/step.wav", "part": "{{Hero}}#mesh/0" } } ] }""");
+    Put(root, "scenes/main.json", $$"""{ "fluxion_scene": 1, "entities": [ { "name": "Hero", "Sprite": { "picture": "{{Hero}}", "sound": "res://Assets/step.wav", "part": "{{Hero}}#mesh/0" } }, { "name": "Sign", "Sprite": { "picture": "{{Sign}}" } } ] }""");
     Put(root, "scenes/main.json.uid", Main + "\n");
     Put(root, "Assets/hero.png", "a picture");
     Put(root, "Assets/hero.png.uid", Hero + "\n");
@@ -95,6 +96,12 @@ static void MakeProject(string root)
     Put(root, "Assets/hero.psd", "layers");
     Put(root, "Assets/hero.psd.uid", Lost);
     Put(root, "Assets/Drafts/old.png", "");
+    // A plugin that was given from another game.
+    foreach (var path in (string[])["package.json", "installed.json", "README.md", "LICENSE", "Engine/Talk.cs", "Engine/Talk.dll", "Editor/Talk.Editor.dll", "Editor/words/en.json", "Source/Engine/Talk.cs", "Assets/bubble.png", "Example/talk.png", "Example/sign.png"])
+        Put(root, "Plugins/Talk/" + path, "of the plugin");
+    // Of its example the game uses the sign alone.
+    Put(root, "Plugins/Talk/Example/talk.png.uid", Talk);
+    Put(root, "Plugins/Talk/Example/sign.png.uid", Sign);
 }
 
 static void MakeProgram(string root)
@@ -133,7 +140,7 @@ void CopiesWhatAGameReads(string project, string program, string copy)
     string[] wanted =
     [
         ".fluxion/secrets.json", "Assets/hero.png", "Assets/hero.png.import", "Assets/notes.md", "Assets/step.wav", "Fluxion.Image.dll",
-        "Night Flight.exe", "NightFlight.deps.json", "NightFlight.dll", "NightFlight.runtimeconfig.json", "System.Runtime.dll", "coreclr.dll", "dxil.dll", "fluxion-assets.list",
+        "Night Flight.exe", "NightFlight.deps.json", "NightFlight.dll", "NightFlight.runtimeconfig.json", "Plugins/Talk/Assets/bubble.png", "Plugins/Talk/Example/sign.png", "Plugins/Talk/LICENSE", "System.Runtime.dll", "coreclr.dll", "dxil.dll", "fluxion-assets.list",
         "fluxion-export.json", "project.fluxion", "scenes/main.json",
     ];
     var others = files.Where(file => !file.StartsWith("Licences/", StringComparison.Ordinal)).ToArray();
@@ -149,7 +156,7 @@ void CopiesWhatAGameReads(string project, string program, string copy)
     Check(result.HasSecrets, "it says that the secret settings are in the copy");
     Check(result is { NotMadeAhead.Count: 1 }, "a program that cannot make anything ahead is told, and the copy is made: " + string.Join(", ", result.NotMadeAhead));
     var (listed, inCopy) = (File.ReadAllText(Path.Combine(copy, AssetDatabase.ListFile)), new AssetDatabase(copy));
-    Check(listed.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).SequenceEqual([Hero + " Assets/hero.png", Main + " scenes/main.json"]) && inCopy.Count == 2
+    Check(listed.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).SequenceEqual([Hero + " Assets/hero.png", Main + " scenes/main.json", Sign + " Plugins/Talk/Example/sign.png"]) && inCopy.Count == 3
           && inCopy.PathOf(Hero) == "res://Assets/hero.png" && inCopy.TryFindId("res://scenes/main.json", out var main) && main.ToString() == Main, "the ids are in one list, without those of files that are not there: " + listed);
     Check(result is { Missing: [], OnlyHere: [] }, "nothing is missing: " + string.Join(", ", result.Missing));
     Check(steps.Distinct().SequenceEqual([ExportStep.Reading, ExportStep.MakingAhead, ExportStep.Copying, ExportStep.Checking]), "it tells its steps in order");
@@ -334,7 +341,7 @@ void RunsElsewhere()
     Directory.Delete(game, recursive: true);
     var start = new ProcessStartInfo(Path.Combine(moved, "Smallest.exe"), ["--headless", "--frames", "3", "--user", Path.Combine(folder.FullName, "user")])
         { UseShellExecute = false, WorkingDirectory = folder.FullName, RedirectStandardError = true, RedirectStandardOutput = true };
-    foreach (var name in (string[])["FluxionDeps", "FluxionEngine", "FLUXION_ENGINE"]) start.Environment.Remove(name);
+    foreach (var name in (string[])["FluxionDeps", "FluxionEngine", "FLUXION_ENGINE", "FluxionSource"]) start.Environment.Remove(name);
     using var run = Process.Start(start)!;
     var errors = run.StandardError.ReadToEndAsync();
     var output = run.StandardOutput.ReadToEnd();

@@ -1,0 +1,21 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project DefaultTargets="Make">
+  <!-- Packs many projects in one build, so that what they share is built once. Packed names them and Beside what lies in the package of another, each list parted by
+       semicolons; the rest stands in Package.targets. -->
+  <PropertyGroup>
+    <_All>Configuration=Release;CustomBeforeDirectoryBuildProps=$(MSBuildThisFileDirectory)Package.props;CustomAfterMicrosoftCommonTargets=$(MSBuildThisFileDirectory)Package.targets</_All>
+  </PropertyGroup>
+  <ItemGroup>
+    <_Packed Include="$(Packed)" AdditionalProperties="$(_All)" />
+    <_Beside Include="$(Beside)" AdditionalProperties="$(_All)" />
+    <!-- What the target Restore of NuGet's restores. -->
+    <RestoreGraphProjectInputItems Include="$(Packed);$(Beside)" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
+  <Target Name="Make">
+    <!-- One restore of all: each by itself would look over anew what they share. -->
+    <MSBuild Projects="$(MSBuildThisFileFullPath)" Targets="Restore" Properties="$(_All)" />
+    <MSBuild Projects="@(_Packed);@(_Beside)" Targets="Build" BuildInParallel="true" />
+    <MSBuild Projects="@(_Packed)" Targets="Pack" Properties="NoBuild=true" BuildInParallel="true" />
+  </Target>
+</Project>

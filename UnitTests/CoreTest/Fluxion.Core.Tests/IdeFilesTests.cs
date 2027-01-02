@@ -11,6 +11,7 @@ internal static partial class Program
         const string Profiles = "Game/Properties/launchSettings.json", Editor = ".vscode/launch.json", PlayJoin = "Fluxion.PlayJoin.csproj";
         var folder = NewFolder("for-ides");
         ProjectTemplate.Create(folder, "Older", EngineFolder());
+        MakeOlder(folder, new(EngineFolder()));
         string At(string path) => Path.Combine(folder, path);
         var solution = At("Older.slnx");
         Check(IdeFiles.Joins(folder) && File.Exists(At(Editor)) && File.ReadAllText(solution).Contains(PlayJoin), "a new project has it all");
@@ -58,6 +59,18 @@ internal static partial class Program
         File.WriteAllText(At("Directory.Build.props"), "<Project><PropertyGroup><FluxionEngine>$(MSBuildThisFileDirectory)gone</FluxionEngine></PropertyGroup></Project>");
         Check(Throws<DirectoryNotFoundException>(() => EngineFolders.EngineOf(folder)) || Environment.GetEnvironmentVariable("FLUXION_ENGINE") is not null, "an engine that is not there is not guessed");
         FindsLibraries();
+        FindsBuildFiles();
+    }
+
+    /// <summary>By these the editor knows that a game is to be built otherwise than it was.</summary>
+    private static void FindsBuildFiles()
+    {
+        var engine = NewFolder("engine-of-files");
+        Check(EngineFolders.BuildFilesOf(engine).Count == 0, "no source of an engine");
+        var shared = Directory.CreateDirectory(Path.Combine(engine, "Code", "Engine", "Core", "Package", "buildTransitive")).FullName;
+        foreach (var file in (string[])["Fluxion.props", "Fluxion.targets", "Fluxion.slnx", "README.md", Path.Combine(shared, "Game.props")]) File.WriteAllText(Path.Combine(engine, file), "<Project />");
+        var found = string.Join(' ', EngineFolders.BuildFilesOf(engine).Select(static file => file.Name).Order(StringComparer.Ordinal));
+        Check(found == "Fluxion.props Fluxion.targets Game.props", "what every game is built by: " + found);
     }
 
     /// <summary>A sort of file that the generators of an older engine did not read has no names in code until the game's project gives it them.</summary>

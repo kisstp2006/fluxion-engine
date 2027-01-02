@@ -42,9 +42,9 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
             "-p:CreateHardLinksForAdditionalFilesIfPossible=true", "-p:CreateHardLinksForPublishFilesIfPossible=true",
             "-p:DisableTransitiveFrameworkReferenceDownloads=true",
             // Fluxion.props reads these.
-            "-p:FluxionExport=true", "-p:FluxionExportName=" + Escaped(name), "-p:FluxionExportVersion=" + Escaped(settings.Version),
+            "-p:FluxionExport=true", "-p:FluxionExportName=" + BuildValue.Of(name), "-p:FluxionExportVersion=" + BuildValue.Of(settings.Version),
         ];
-        if (MakeIcon(settings.Icon) is { } icon) arguments.Add("-p:FluxionExportIcon=" + Escaped(icon));
+        if (MakeIcon(settings.Icon) is { } icon) arguments.Add("-p:FluxionExportIcon=" + BuildValue.Of(icon));
         // What the game's project or the caller says about it stands.
         if (compiler is { } ahead && !options.BuildArguments.Any(argument => argument.Contains(CompiledAhead) || argument.Contains(NativeAhead)))
         {
@@ -125,7 +125,14 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
                 // It compiles against the files of .NET itself, also for a game that goes without them.
                 compiler = hasRuntime ? ($"{name} {version}", IsHere(name, version)) : ($"the runtime pack of {BaseFramework}", false);
             }
-        return (Property("FluxionEngine") is { Length: > 0 } engine && ProjectCatalog.IsEngine(engine) ? engine : null, hasRuntime, compiler);
+        return (Property("FluxionEngine") is { Length: > 0 } engine && ProjectCatalog.IsEngine(engine) ? engine : Installed(), hasRuntime, compiler);
+    }
+
+    /// <summary>The installed engine that the project names; null where it names none, or one that is not on this computer.</summary>
+    private string? Installed()
+    {
+        try { return EngineFolders.EngineOf(projectRoot); }
+        catch (Exception unknown) when (unknown is IOException or InvalidDataException) { return null; }
     }
 
     /// <summary>The project's window icon as an icon file, for a program whose C# project names none; null where the
@@ -148,9 +155,6 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
             return null;
         }
     }
-
-    /// <summary>A value as MSBuild takes one that has its own signs in it.</summary>
-    private static string Escaped(string value) => value.Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C").Replace("$", "%24").Replace("@", "%40").Replace("\"", "%22");
 
     /// <summary>Runs <c>dotnet</c> and tells each line it says; ended with all it started when asked to stop.</summary>
     private int DotNet(IEnumerable<string> arguments, Action<string> line, CancellationToken stop)

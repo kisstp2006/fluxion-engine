@@ -69,6 +69,12 @@ public sealed class GameExport(ExportOptions options)
         }
 
         var all = ProjectFiles.Of(root, settings);
+        if (all.Where(ProjectFiles.IsExample).ToArray() is [_, ..] examples)
+        {
+            var notUsed = NotUsed(root, Path.Combine(root, WorkFolder, "index"), examples);
+            // What stands beside an asset begins with its path.
+            all = [.. all.Where(path => !ProjectFiles.IsExample(path) || !notUsed.Any(example => path.StartsWith(example, StringComparison.OrdinalIgnoreCase)))];
+        }
         // The ids are in one list, which a game reads at once.
         var game = all.Where(path => !path.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToList();
         List<ExportFile> assets = [new ExportFile(AssetDatabase.ListFile, null, AssetDatabase.ListOf(root, all))];

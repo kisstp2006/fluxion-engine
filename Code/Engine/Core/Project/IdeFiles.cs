@@ -16,7 +16,8 @@ public static class IdeFiles
     /// <summary>Taken from the files every new project gets.</summary>
     private static readonly string[] LaunchFiles = [LaunchProfiles, ".vscode/launch.json"];
     private const string Hook = "Fluxion.PlayJoin";
-    private const string EngineFolderName = "/Fluxion/";
+    internal const string Solutions = "*.slnx";
+    private const string EngineFolderName = "/Fluxion/", ForEditor = "/Editor/";
 
     /// <summary>Whether a game of the project joins the editor when an IDE starts it, by its launch profiles.</summary>
     public static bool Joins(string folder) =>
@@ -32,14 +33,18 @@ public static class IdeFiles
         var catalog = new ProjectCatalog(engineFolder ?? EngineFolders.EngineOf(folder));
         var done = new List<string>();
         // The solution first: a profile that joins needs the engine project the solution restores.
-        var solutions = Directory.GetFiles(folder, "*.slnx");
-        foreach (var solution in solutions) AddProjects(folder, solution, catalog, done);
+        foreach (var solution in SolutionsWith(folder, catalog, []))
+        {
+            XmlFileText.Replace(solution.Path, solution.After);
+            done.Add($"{Path.GetFileName(solution.Path)} lists all projects of the engine that the game is built with.");
+        }
         if (WithGenerated(folder, catalog, out var generated) is { } change)
         {
             XmlFileText.Replace(change.Path, change.After);
             done.Add($"{ProjectTemplate.GameProject} gives the generators {string.Join(", ", generated.Select(Path.GetFileName))} too: code has names for what is in them.");
         }
-        if (solutions.Length == 0) done.Add("There is no .slnx to look through: an IDE that restores only what a solution lists needs the engine's Code/Tools/PlayJoin/Fluxion.PlayJoin.csproj in it.");
+        if (catalog.IsSource && Directory.GetFiles(folder, Solutions).Length == 0)
+            done.Add("There is no .slnx to look through: an IDE that restores only what a solution lists needs the engine's Code/Tools/PlayJoin/Fluxion.PlayJoin.csproj in it.");
         foreach (var file in LaunchFiles)
         {
             var path = Path.Combine(folder, file);
@@ -50,13 +55,6 @@ public static class IdeFiles
         }
         if (!Joins(folder)) done.Add($"{LaunchProfiles} is your own and stays as it is: a profile joins the editor when its environmentVariables have \"DOTNET_STARTUP_HOOKS\": \"{Hook}\".");
         return done;
-    }
-
-    private static void AddProjects(string folder, string solution, ProjectCatalog catalog, List<string> done)
-    {
-        if (WithProjects(folder, solution, catalog, [], out var missing) is not { } change) return;
-        XmlFileText.Replace(solution, change.After);
-        done.Add($"{Path.GetFileName(solution)} lists {string.Join(", ", missing.Select(Path.GetFileNameWithoutExtension))} too.");
     }
 
     /// <summary>The game's project with every sort of file that a new one gives the generators; null where it has them. One that gives them nothing is its author's, and stays.</summary>
@@ -76,21 +74,34 @@ public static class IdeFiles
     }
 
     /// <summary>What a solution says of a project of the engine: it is built optimised whatever the game is built as, as Fluxion.props has a game take it.</summary>
-    internal static string LineOf(string folder, string project) =>
+    private static string LineOf(string folder, string project) =>
         $"<Project Path=\"{SecurityElement.Escape(Path.GetRelativePath(folder, project).Replace('\\', '/'))}\"><BuildType Project=\"Release\" /></Project>";
 
-    /// <summary>A solution with every engine project that the game is built with; null where it lists them.</summary>
-    internal static FileChange? WithProjects(string folder, string solution, ProjectCatalog catalog, IReadOnlyList<ProjectModule> modules) => WithProjects(folder, solution, catalog, modules, out _);
-
-    private static FileChange? WithProjects(string folder, string solution, ProjectCatalog catalog, IReadOnlyList<ProjectModule> modules, out string[] missing)
+    /// <summary>A solution with more of a project's own C# projects; null where it lists them.</summary>
+    /// <param name="projects">From the project's folder. A plugin's half for the editor is listed and not built with the game, as the editor does that.</param>
+    internal static FileChange? WithOwn(XmlFileText solution, IEnumerable<string> projects)
     {
-        var file = new XmlFileText(solution);
-        var listed = file.Root.Descendants("Project").Attributes("Path").Select(path => Path.GetFullPath(path.Value.Replace('\\', '/'), folder)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        missing = [.. catalog.SolutionProjects(modules, listed).Where(project => !listed.Contains(project))];
-        if (missing.Length == 0) return null;
-        var lines = missing.Select(project => LineOf(folder, project));
-        var within = file.Root.Elements("Folder").FirstOrDefault(each => (string?)each.Attribute("Name") == EngineFolderName);
-        return new(solution, file.Bytes, within is not null ? file.With(within, lines)
-            : file.With(file.Root, [$"<Folder Name=\"{EngineFolderName}\">", .. lines.Select(line => XmlFileText.Indent + line), "</Folder>"]));
+        var listed = solution.Root.Descendants("Project").Attributes("Path").Select(path => path.Value.Replace('\\', '/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string[] lines = [.. projects.Where(project => !listed.Contains(project)).Order(StringComparer.Ordinal).Select(project =>
+            $"<Project Path=\"{SecurityElement.Escape(project)}\"{(project.Contains(ForEditor, StringComparison.OrdinalIgnoreCase) ? "><Build Project=\"false\" /></Project>" : " />")}")];
+        return lines.Length == 0 ? null : new(solution.Path, solution.Bytes, solution.With(solution.Root, lines));
+    }
+
+    /// <summary>What the solutions of a project are to be, so that they list every project of the engine that the game is built with: those of its own, or for one that names
+    /// its engine by the number the ones beside them that go with the source.</summary>
+    /// <param name="modules">Modules that the game is to have, beside those that it has.</param>
+    internal static IEnumerable<FileChange> SolutionsWith(string folder, ProjectCatalog catalog, IReadOnlyList<ProjectModule> modules) =>
+        !catalog.IsSource ? [] : EngineFolders.VersionNamedBy(folder) is not null ? SourceUse.Solutions(folder, catalog, [.. ProjectModules.NamedIn(folder, catalog).Union(modules)])
+            : Directory.EnumerateFiles(folder, Solutions).Select(solution => WithProjects(folder, new(solution), catalog, modules)).OfType<FileChange>();
+
+    /// <summary>A solution with every engine project that the game is built with; null where it lists them.</summary>
+    internal static FileChange? WithProjects(string folder, XmlFileText solution, ProjectCatalog catalog, IReadOnlyList<ProjectModule> modules)
+    {
+        var listed = solution.Root.Descendants("Project").Attributes("Path").Select(path => Path.GetFullPath(path.Value.Replace('\\', '/'), folder)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var lines = catalog.SolutionProjects(modules, listed).Where(project => !listed.Contains(project)).Select(project => LineOf(folder, project)).ToArray();
+        if (lines.Length == 0) return null;
+        var within = solution.Root.Elements("Folder").FirstOrDefault(each => (string?)each.Attribute("Name") == EngineFolderName);
+        return new(solution.Path, solution.Bytes, within is not null ? solution.With(within, lines)
+            : solution.With(solution.Root, [$"<Folder Name=\"{EngineFolderName}\">", .. lines.Select(line => XmlFileText.Indent + line), "</Folder>"]));
     }
 }

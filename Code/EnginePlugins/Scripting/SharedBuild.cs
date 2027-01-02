@@ -26,23 +26,21 @@ internal static class SharedBuild
         try
         {
             var engine = EngineFolders.EngineOf(game);
-            var libraries = Directory.EnumerateDirectories(EngineFolders.LibrariesOf(engine), LibraryFolders).Where(folder => !EngineFolders.IsEngine(folder));
-            folders = [Real(engine), .. libraries.Select(library => Path.GetDirectoryName(Real(library))!)];
+            // No build writes into an engine that is installed.
+            if (!EngineFolders.IsSource(engine)) folders = [Real(game)];
+            else
+            {
+                var libraries = Directory.EnumerateDirectories(EngineFolders.LibrariesOf(engine), LibraryFolders).Where(folder => !EngineFolders.IsEngine(folder));
+                folders = [Real(engine), .. libraries.Select(library => Path.GetDirectoryName(Real(library))!)];
+            }
         }
         // It has no engine, and its build will say so.
         catch (Exception unknown) when (unknown is IOException or UnauthorizedAccessException or InvalidDataException) { folders = [Real(game)]; }
         return [.. folders.Distinct(StringComparer.OrdinalIgnoreCase).Select(NameOf).Order(StringComparer.Ordinal)];
     }
 
-    /// <summary>The folder of the engine that a project is built with; null where the game's folder says none.</summary>
-    public static string? EngineOf(string project)
-    {
-        try { return EngineFolders.EngineOf(GameOf(project)); }
-        catch (Exception unknown) when (unknown is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
-    }
-
     /// <summary>The nearest folder above a project that says what it is built with, or else the project's own.</summary>
-    private static string GameOf(string project)
+    internal static string GameOf(string project)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(project))!;
         for (var above = new DirectoryInfo(folder); above is not null; above = above.Parent)

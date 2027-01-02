@@ -130,7 +130,7 @@ internal static class GraphTests
         Directory.Delete(game, recursive: true);
         var start = new ProcessStartInfo(Path.Combine(copy, "Turning.exe"), ["--headless", "--frames", "3", "--user", Path.Combine(folder, "user of turning")])
             { UseShellExecute = false, WorkingDirectory = folder, RedirectStandardError = true, RedirectStandardOutput = true };
-        foreach (var name in (string[])["FluxionDeps", "FluxionEngine", "FLUXION_ENGINE"]) start.Environment.Remove(name);
+        foreach (var name in (string[])["FluxionDeps", "FluxionEngine", "FLUXION_ENGINE", "FluxionSource"]) start.Environment.Remove(name);
         using var run = Process.Start(start)!;
         var errors = run.StandardError.ReadToEndAsync();
         var output = run.StandardOutput.ReadToEnd();

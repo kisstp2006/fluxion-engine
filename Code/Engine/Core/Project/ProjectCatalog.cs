@@ -13,16 +13,39 @@ public sealed record ProjectStarter(string Id, string Name, string Description, 
 {
     /// <summary>The picture shown for it, which need not be there.</summary>
     public string Preview => Path.Combine(Folder, ProjectCatalog.PreviewFile);
-    /// <summary>Folders beside its own whose files it has as well, as several templates of one kind do. Its own go before them.</summary>
+    /// <summary>Folders beside its own, or of the engine's templates, whose files and settings it has as well, as several templates of one kind do. Its own go before them.</summary>
     public IReadOnlyList<string> Shares { get; init; } = [];
+    /// <summary>The ways it can be made, of which one is chosen; none where there is but one.</summary>
+    public IReadOnlyList<StarterOption> Options { get; init; } = [];
+
+    /// <summary>The folders whose files it is made of; what a later one has goes before the same of an earlier one.</summary>
+    /// <param name="option">The id of one of <see cref="Options"/>; the first where it is null.</param>
+    internal IEnumerable<string> FoldersWith(string? option)
+    {
+        var chosen = option is null ? Options.FirstOrDefault() : Options.FirstOrDefault(each => each.Id.Equals(option, StringComparison.OrdinalIgnoreCase))
+            ?? throw new ArgumentException(Options.Count == 0 ? $"The template '{Id}' has no options." : $"Unknown option '{option}'. Choose {string.Join(", ", Options.Select(each => each.Id))}.");
+        return [.. Shares, Folder, .. chosen?.Shares ?? []];
+    }
 }
 
+/// <summary>One way to make a <see cref="ProjectStarter"/>, as a plugin for the game alone.</summary>
+/// <param name="Shares">Folders whose files it has besides; they go before the template's own.</param>
+public sealed record StarterOption(string Id, string Name, IReadOnlyList<string> Shares);
+
 /// <summary>A plugin a project can turn on: an engine project whose <c>.csproj</c> names itself one.</summary>
+/// <param name="Project">Its <c>.csproj</c>, from the engine's folder; empty in an engine that is installed, which has packages alone.</param>
 /// <param name="Settings">The file of what a new project says of it, which need not be there: see <see cref="ProjectCatalog.ModuleSettingsFile"/>.</param>
-public sealed record ProjectModule(string Id, string Name, string Summary, string Group, string Project, string[] Requires, string Settings);
+public sealed record ProjectModule(string Id, string Name, string Summary, string Group, string Project, string[] Requires, string Settings)
+{
+    /// <summary>The package that it is in, which is called as its project is.</summary>
+    public string Package { get; init; } = Path.GetFileNameWithoutExtension(Project);
+    /// <summary>In an engine that is installed, the ids of the modules whose code its own is built with: a game that has it has those too.</summary>
+    internal IReadOnlyList<string> Brings { get; init; } = [];
+}
 
 /// <summary>What the selected engine offers a new project. Nothing is listed in one place: a template is found by its
-/// <c>template.xml</c> and a module by the <c>FluxionModule</c> properties of its <c>.csproj</c>.</summary>
+/// <c>template.xml</c> and a module by the <c>FluxionModule</c> properties of its <c>.csproj</c>. An engine that is installed
+/// has its modules in its <c>engine.json</c>.</summary>
 public sealed class ProjectCatalog
 {
     internal const string DescriptionFile = "template.xml", PreviewFile = "template.png";
@@ -33,15 +56,27 @@ public sealed class ProjectCatalog
     /// <summary>Beside a module's <c>.csproj</c>, the same for a new project that turns it on: what is better than a field's default, where a
     /// project that is there already has to stay as it is. What the template says of a section goes before it.</summary>
     internal const string ModuleSettingsFile = "module.settings.json";
+    private const string ToolFile = "fluxion.dll";
     private static readonly string[] ModuleFolders = ["Code/Engine", "Code/EnginePlugins"];
 
     public string EngineFolder { get; }
+    /// <summary>The engine's number, which a new project names.</summary>
+    public string Version { get; }
+    /// <summary>Whether it is the engine's source, which games are built with as projects, and not one that is installed.</summary>
+    public bool IsSource { get; }
     internal string Templates { get; }
     /// <summary>The templates in the order they are shown; the first is the default.</summary>
     public IReadOnlyList<ProjectStarter> Starters { get; }
     public IReadOnlyList<ProjectModule> Modules { get; }
 
     public static bool IsEngine(string folder) => EngineFolders.IsEngine(folder);
+    /// <summary>Whether a folder has an engine's source, and not one that is installed.</summary>
+    public static bool IsEngineSource(string folder) => EngineFolders.IsSource(folder);
+
+    /// <summary>Where an engine has its templates, and its tool <c>fluxion</c> once that is built.</summary>
+    public static (string Templates, string Tool) PlacesIn(string engine) => EngineFolders.IsSource(engine) || !EngineFolders.IsEngine(engine)
+        ? (Path.Combine(engine, "Code", "Tools", "ProjectTool", "Templates"), Path.Combine(engine, "Code", "Tools", "ProjectTool", "bin", "Release", "net10.0", ToolFile))
+        : (Path.Combine(engine, InstalledEngine.TemplatesFolder), Path.Combine(engine, InstalledEngine.EditorFolder, ToolFile));
 
     /// <summary>Where the libraries of an engine are, as its build finds them: where the computer says, else where the engine's tool noted it
     /// as it was built, else beside the engine.</summary>
@@ -67,20 +102,48 @@ public sealed class ProjectCatalog
         ArgumentException.ThrowIfNullOrWhiteSpace(engineFolder);
         EngineFolder = Path.GetFullPath(engineFolder);
         if (!IsEngine(EngineFolder))
-            throw new DirectoryNotFoundException($"Choose the engine folder containing {EngineFolders.EngineProps} or set FLUXION_ENGINE. Checked {EngineFolder}");
-        Templates = Path.Combine(EngineFolder, "Code", "Tools", "ProjectTool", "Templates");
+            throw new DirectoryNotFoundException($"Choose the engine folder containing {EngineFolders.EngineProps} or {InstalledEngine.FileName}, or set FLUXION_ENGINE. Checked {EngineFolder}");
+        IsSource = EngineFolders.IsSource(EngineFolder);
+        Templates = PlacesIn(EngineFolder).Templates;
         if (!Directory.Exists(Templates)) throw new DirectoryNotFoundException($"This engine has no templates: {Templates}");
         Starters = Directory.EnumerateDirectories(Templates).Select(folder => Path.Combine(folder, DescriptionFile)).Where(File.Exists)
             .Select(ReadStarter).OrderBy(found => found.Order).ThenBy(found => found.Starter.Id, StringComparer.Ordinal)
             .Select(found => found.Starter).ToArray();
         if (Starters.Count == 0) throw new InvalidDataException($"{Templates}: no folder has a {DescriptionFile}.");
+        if (!IsSource)
+        {
+            (Version, Modules) = InstalledEngine.Read(EngineFolder);
+            return;
+        }
+        Version = EngineFolders.NumberOf(EngineFolder);
         Modules = ModuleFolders.SelectMany(folder => EngineProjects(Path.Combine(EngineFolder, folder))).Select(ReadModule).OfType<ProjectModule>()
             .OrderBy(module => module.Group, StringComparer.Ordinal).ThenBy(module => module.Name, StringComparer.Ordinal).ToArray();
         if (Modules.GroupBy(module => module.Id, StringComparer.OrdinalIgnoreCase).FirstOrDefault(same => same.Count() > 1) is { } twice)
             throw new InvalidDataException($"Two modules are called '{twice.Key}': {string.Join(", ", twice.Select(module => module.Project))}.");
     }
 
-    private static (int Order, ProjectStarter Starter) ReadStarter(string path)
+    /// <summary>Writes what an engine that is installed has of this one's source beside its packages: its templates and its <c>engine.json</c>.</summary>
+    internal void WriteInstalled(string folder)
+    {
+        foreach (var file in Directory.EnumerateFiles(Templates, "*", SearchOption.AllDirectories))
+        {
+            var copy = Path.Combine(folder, InstalledEngine.TemplatesFolder, Path.GetRelativePath(Templates, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
+        }
+        new InstalledEngine(Version, [.. Modules.Select(module => module with { Brings = [.. BuiltWith([module]).Except([module.Id])] })]).Write(folder);
+    }
+
+    /// <summary>The ids of all modules that a game has which is built with these: they themselves, and those that their code is made with.</summary>
+    /// <param name="projects">Projects of the engine's source that the game names besides.</param>
+    internal IReadOnlySet<string> BuiltWith(IReadOnlyList<ProjectModule> modules, IEnumerable<string>? projects = null)
+    {
+        if (!IsSource) return modules.SelectMany(module => module.Brings.Prepend(module.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var built = SolutionProjects(modules, projects).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Modules.Where(module => built.Contains(Path.GetFullPath(module.Project, EngineFolder))).Select(module => module.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private (int Order, ProjectStarter Starter) ReadStarter(string path)
     {
         var entry = EngineFolders.Load(path);
         string Field(string field) => (string?)entry.Attribute(field) is { Length: > 0 } value
@@ -94,10 +157,15 @@ public sealed class ProjectCatalog
             "true" => true,
             _ => throw new InvalidDataException($"{path}: Application must be true or false."),
         };
+        // A starter of a plugin takes from one beside it, or from one of the engine's, which may have its own name.
+        string[] Shared(XElement of) => [.. Names((string?)of.Attribute("Shares")).Select(name => Path.Combine(Path.GetDirectoryName(folder)!, CheckId(name, path)) is var beside
+            && beside != folder && Directory.Exists(beside) ? beside : Path.Combine(Templates, name))];
+        string OptionField(XElement option, string field) => (string?)option.Attribute(field) ?? throw new InvalidDataException($"{path}: an Option is missing {field}.");
         return (order, new ProjectStarter(CheckId(Path.GetFileName(folder), path), Field("Name"), Field("Description"),
             Names((string?)entry.Attribute("Requires")), Field("Controls"), Field("Group"), Field("Title"), application, folder)
         {
-            Shares = [.. Names((string?)entry.Attribute("Shares")).Select(name => Path.Combine(Path.GetDirectoryName(folder)!, CheckId(name, path)))],
+            Shares = Shared(entry),
+            Options = [.. entry.Elements("Option").Select(option => new StarterOption(CheckId(OptionField(option, "Id"), path), OptionField(option, "Name"), Shared(option)))],
         });
     }
 
@@ -137,9 +205,11 @@ public sealed class ProjectCatalog
     // Cache the direct references per engine so typing a title does not re-read the graph.
     private readonly Dictionary<string, string[]> _references = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The projects of the engine's source that a game with these modules is built with, and all that they are made of; none for an engine that is installed.</summary>
     /// <param name="listed">Projects a solution has already: those of this engine bring what they need too.</param>
     internal IEnumerable<string> SolutionProjects(IReadOnlyList<ProjectModule> modules, IEnumerable<string>? listed = null)
     {
+        if (!IsSource) return [];
         var projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Include(string path)
         {

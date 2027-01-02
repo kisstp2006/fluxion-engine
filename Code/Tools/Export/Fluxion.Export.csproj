@@ -17,5 +17,6 @@
     <!-- Where in a graph's text a problem is; the plugin would bring the engine's running part of graphs with it. -->
     <Compile Include="../../EnginePlugins/Graphs/GraphText.cs" Link="GraphText.cs" />
     <InternalsVisibleTo Include="Fluxion.Export.Tests" />
+    <InternalsVisibleTo Include="Fluxion.Upgrades" />
   </ItemGroup>
 </Project>

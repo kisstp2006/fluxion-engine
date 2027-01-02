@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- What the DLL of this package calls lies beside the program, as where the project itself is built: some of it is loaded from there by name. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../native/win-x64/*" Link="%(Filename)%(Extension)" Visible="false" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

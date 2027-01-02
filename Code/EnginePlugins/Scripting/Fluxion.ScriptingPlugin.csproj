@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(FluxionExport)' != 'true'">
     <Compile Include="../../Engine/Core/Project/EngineFolders.cs" />
+    <!-- Read by MSBuild in a game's build, whichever engine that is built with. -->
+    <EmbeddedResource Include="Build/*" LogicalName="%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
   </ItemGroup>
   <!-- A game made when graphs came with it still names this project: a copy for players has nothing of it but the graphs. -->

@@ -5,7 +5,7 @@ using Fluxion.Plugins.Scripting;
 /// <summary>Which builds wait for each other: those that write into the same folders, and no others.</summary>
 static class TurnTests
 {
-    private static readonly string[] EngineVariables = ["FluxionEngine", "FluxionDeps", "FLUXION_ENGINE"];
+    private static readonly string[] EngineVariables = ["FluxionEngine", "FluxionDeps", "FLUXION_ENGINE", "FluxionSource", "FluxionEngines"];
 
     public static void Run(string folder, Action<bool, string> check)
     {
@@ -32,6 +32,13 @@ static class TurnTests
             check(SharedBuild.TurnsOf(At("fifth/Game/Game.csproj")) is [_], "and so does one whose files cannot be read");
 
             BuildsBesideAnother(first, second, Game("sixth", Engine("alone/engine")), check);
+
+            Environment.SetEnvironmentVariable("FluxionEngines", At("installed"));
+            Directory.CreateDirectory(At("installed/1.0.0"));
+            File.WriteAllText(At("installed/1.0.0/engine.json"), """{ "fluxion_engine": 1, "version": "1.0.0", "modules": [] }""");
+            check(WaitFor(first, Numbered("seventh", older)), "one that names its engine by the number waits for those of the source that is noted beside it");
+            check(!WaitFor(Numbered("eighth"), Numbered("ninth")), "games of an installed engine, which no build changes, do not wait for each other");
+            check(SharedBuild.TurnsOf(At("eighth/Game/Game.csproj")) is [_], "but two builds of one of them do");
         }
         finally
         {
@@ -52,6 +59,14 @@ static class TurnTests
             Directory.CreateDirectory(At(name + "/Game"));
             File.WriteAllText(At(name + "/Directory.Build.props"), $"<Project><PropertyGroup><FluxionEngine>{engine}</FluxionEngine></PropertyGroup></Project>");
             return At(name + "/Game/Game.csproj");
+        }
+
+        string Numbered(string name, string? source = null)
+        {
+            var game = Game(name, "");
+            File.WriteAllText(At(name + "/Directory.Build.props"), "<Project><PropertyGroup><FluxionVersion>1.0.0</FluxionVersion></PropertyGroup></Project>");
+            if (source is not null) File.WriteAllText(At(name + "/Fluxion.local.props"), $"<Project><PropertyGroup><FluxionSource>{source}</FluxionSource></PropertyGroup></Project>");
+            return game;
         }
 
         static bool WaitFor(string one, string other) => SharedBuild.TurnsOf(one).Intersect(SharedBuild.TurnsOf(other)).Any();

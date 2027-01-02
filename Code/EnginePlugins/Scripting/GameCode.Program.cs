@@ -13,7 +13,7 @@ internal sealed partial class GameCode
 
     /// <summary>What a project file has only MSBuild do: tasks of its own, files with more of it but for the engine's own, and warnings
     /// that are errors. A program compiled here would lack it.</summary>
-    [GeneratedRegex("""<UsingTask\s|<Target\s(?![^>]*Name="Fluxion)|<Import\s(?![^>]*Fluxion\.props")|BuildEvent>|WarningsAsErrors|CodeAnalysisRuleSet|[=:]\s*error\b""", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("""<UsingTask\s|<Target\s(?![^>]*Name="Fluxion)|<Import\s(?![^>]*Fluxion\.(?:local\.)?(?:props|targets)")|BuildEvent>|WarningsAsErrors|CodeAnalysisRuleSet|[=:]\s*error\b""", RegexOptions.IgnoreCase)]
     private static partial Regex OnlyByMSBuild();
 
     /// <summary>When MSBuild began with the program that is there, until that is known to be whole.</summary>

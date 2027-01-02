@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
 using System.Security;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using Fluxion.Core.Assets;
-using Fluxion.Core.Scenes;
 
 namespace Fluxion.Core.Project;
 
@@ -20,6 +18,7 @@ public static class ProjectTemplate
     public const string GameProject = GameFolder + "/" + GameFolder + ".csproj";
     public const string PluginsProject = PluginsFolder + "/" + PluginsFolder + ".csproj";
     public const string MainScenePath = "scenes/main.json";
+    private const string CorePackage = "Fluxion.Core";
 
     // Both output files are standalone UTF-8 text. Preserve readable titles in the C# and JSON.
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -68,14 +67,47 @@ public static class ProjectTemplate
         "CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9 LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9".Split(' '),
         StringComparer.OrdinalIgnoreCase);
 
-    public static ProjectPlan Plan(ProjectCatalog catalog, string folder, string title, string? template = null,
-        IEnumerable<string>? modules = null, string? projectName = null)
+    /// <summary>The title as it is kept, without spaces about it.</summary>
+    /// <exception cref="ArgumentException">It cannot be one.</exception>
+    internal static string CheckedTitle(string title)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
-        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         title = title.Trim();
-        if (!title.Any(char.IsLetterOrDigit) || title.Any(char.IsControl) || title.IndexOfAny(['/', '\\']) >= 0)
-            throw new ArgumentException("Enter a game title with letters or numbers, without path separators.");
+        return title.Any(char.IsLetterOrDigit) && !title.Any(char.IsControl) && title.IndexOfAny(['/', '\\']) < 0 ? title
+            : throw new ArgumentException("Enter a title with letters or numbers, without path separators.");
+    }
+
+    /// <summary>What a plugin of this name is known by until its author says otherwise: an id has only the letters a to z and numbers.</summary>
+    internal static string PluginIdFor(string name)
+    {
+        var plain = string.Concat(name.ToLowerInvariant().Select(letter => WithMarks.FirstOrDefault(letters => letters.Contains(letter))?[0] ?? letter).Where(char.IsAsciiLetterOrDigit));
+        return plain.Length > 0 ? plain : "plugin";
+    }
+
+    /// <summary>Each plain letter and those with a mark that it stands in for: a program without the data of languages cannot take a letter apart.</summary>
+    private static readonly string[] WithMarks =
+        ["aáàâäãåąăā", "cçćč", "dďđ", "eéèêëęěē", "iíìîïī", "lłľ", "nńňñ", "oóòôöõőøō", "rŕř", "sśšşș", "tťţț", "uúùûüűůū", "yýÿ", "zžźż"];
+
+    /// <summary>What the marks in a template's files stand for that go by the title and the engine alone.</summary>
+    internal static Dictionary<string, string> WordsFor(string title, string name, ProjectCatalog catalog) => new(TemplateFiles.SceneWords)
+    {
+        ["Title"] = title,
+        // JSON and C# write a text alike.
+        ["TitleLiteral"] = JsonValue.Create(title)!.ToJsonString(Json),
+        ["PluginId"] = PluginIdFor(name),
+        ["Year"] = DateTime.Now.Year.ToString(CultureInfo.InvariantCulture),
+        ["EngineVersion"] = SecurityElement.Escape(catalog.Version)!,
+    };
+
+    /// <summary>Where the class of a plugin lies that a template makes.</summary>
+    internal static string PluginCodeOf(string name) => $"{PluginsFolder}/{name}/Engine/{name}Plugin.cs";
+
+    /// <param name="option">One of the template's <see cref="ProjectStarter.Options"/>; the first where it is null.</param>
+    public static ProjectPlan Plan(ProjectCatalog catalog, string folder, string title, string? template = null,
+        IEnumerable<string>? modules = null, string? projectName = null, string? option = null)
+    {
+        title = CheckedTitle(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         var name = projectName ?? SuggestName(title);
         if (!IsName(name)) throw new ArgumentException($"'{name}' is not a valid game namespace. Try '{SuggestName(name)}'.");
         folder = Path.GetFullPath(folder);
@@ -83,95 +115,52 @@ public static class ProjectTemplate
 
         var starter = template is null ? catalog.Starters[0] : catalog.Starter(template);
         var enabled = catalog.Resolve(starter, modules ?? []);
-        var references = new XElement("ItemGroup");
-        var plugins = new JsonArray();
-        foreach (var module in enabled)
-        {
-            references.Add(new XElement("ProjectReference", new XAttribute("Include", "$(FluxionEngine)" + module.Project)));
-            plugins.Add((JsonNode?)JsonValue.Create(module.Id));
-        }
-
-        var projects = catalog.SolutionProjects(enabled).Select(path => IdeFiles.LineOf(folder, path));
+        var references = new XElement("ItemGroup", ProjectModules.ReferenceTo(CorePackage), enabled.Select(module => ProjectModules.ReferenceTo(module.Package)));
+        var plugins = new JsonArray([.. enabled.Select(module => JsonValue.Create(module.Id))]);
         var guide = Path.Combine(starter.Folder, ProjectCatalog.GuideFile);
-        var tokens = new Dictionary<string, string>
+        var words = new Dictionary<string, string>(WordsFor(title, name, catalog))
         {
-            ["Title"] = title,
             ["Guide"] = File.Exists(guide) ? "\n\n" + File.ReadAllText(guide).Trim() : "",
-            ["Namespace"] = name,
             ["OutputType"] = starter.Application ? "WinExe" : "Exe",
-            ["Engine"] = SecurityElement.Escape(EngineFolders.NameFor(folder, catalog.EngineFolder))!,
             ["ModuleReferences"] = references.ToString().ReplaceLineEndings("\n  "),
-            ["EngineProjects"] = string.Join("\n    ", projects),
-            ["SceneHeader"] = Scene.Header,
-            ["SceneVersion"] = Scene.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["Controls"] = starter.Controls,
             ["ControlsLiteral"] = JsonValue.Create(starter.Controls)!.ToJsonString(Json),
         };
-        var files = new Dictionary<string, Action<Stream>>(StringComparer.OrdinalIgnoreCase);
-        // The project's new assets by path: a scene names them as {{Asset:path}} and finds them wherever they move.
-        var ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string IdOf(string path) => ids.TryGetValue(path, out var id) ? id : ids[path] = AssetId.Scheme + Guid.NewGuid().ToString("D");
-        void WriteText(string path, string content)
-        {
-            files[path] = output => output.Write(Encoding.UTF8.GetBytes(content.TrimEnd().ReplaceLineEndings("\n") + "\n"));
-        }
-
-        foreach (var root in (string[])[Path.Combine(catalog.Templates, "common"), .. starter.Shares, starter.Folder])
-        {
-            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-            foreach (var source in Directory.EnumerateFiles(root, "*", options))
-            {
-                var path = Path.GetRelativePath(root, source).Replace('\\', '/').Replace("{{Namespace}}", name);
-                if (path is ProjectCatalog.DescriptionFile or ProjectCatalog.PreviewFile or ProjectCatalog.SettingsFile or ProjectCatalog.GuideFile) continue;
-                if (starter.Application && path == MainScenePath + ".tpl") continue;
-                if (path.EndsWith(".tpl", StringComparison.Ordinal))
-                {
-                    // Expand once. A title containing a token is literal user text.
-                    var text = Regex.Replace(File.ReadAllText(source), @"\{\{(?:Asset:([^{}]+)|(\w+))\}\}", match =>
-                        match.Groups[1].Success ? IdOf(match.Groups[1].Value) : tokens.TryGetValue(match.Groups[2].Value, out var value) ? value :
-                            throw new InvalidDataException($"Unknown placeholder {match.Value} in {path}."));
-                    WriteText(path[..^4], text);
-                }
-                else
-                {
-                    // A preview never has to read large textures or meshes.
-                    files[path] = output =>
-                    {
-                        using var input = File.OpenRead(source);
-                        input.CopyTo(output);
-                    };
-                }
-            }
-        }
+        var made = new TemplateFiles(name, words);
+        var files = made.Writers;
+        foreach (var root in (string[])[Path.Combine(catalog.Templates, "common"), .. starter.FoldersWith(option)])
+            made.Add(root, path => path is ProjectCatalog.DescriptionFile or ProjectCatalog.PreviewFile or ProjectCatalog.SettingsFile or ProjectCatalog.GuideFile
+                || starter.Application && path == MainScenePath + ".tpl");
         string[] gameFiles = starter.Application ? [] : [MainScenePath];
-        foreach (var required in (string[])[name + ".slnx", "Directory.Build.props", GameProject, GameFolder + "/Program.cs",
+        var solution = name + ".slnx";
+        foreach (var required in (string[])[solution, EngineFolders.BuildProps, EngineFolders.BuildTargets, GameProject, GameFolder + "/Program.cs",
                                            PluginsProject, .. gameFiles])
             if (!files.ContainsKey(required)) throw new InvalidDataException($"Template '{starter.Id}' is missing {required}.");
-
-        string AddId(string path)
+        if (files.ContainsKey(PluginCodeOf(name))) plugins.Add(name);
+        if (IdeFiles.WithOwn(new(Path.Combine(folder, solution), made.Read(solution)), files.Keys.Where(path => path.EndsWith(".csproj", StringComparison.Ordinal))) is { } listing)
+            files[solution] = output => output.Write(listing.After);
+        if (catalog.IsSource)
         {
-            var id = IdOf(path);
-            WriteText(path + AssetDatabase.UidExtension, id);
-            return id;
+            // Whoever has the engine's source builds with that, on this computer alone.
+            var withEngine = IdeFiles.WithProjects(folder, new(Path.Combine(folder, solution), made.Read(solution)), catalog, enabled)!.Value.After;
+            files[SourceUse.PathFor(solution)] = output => output.Write(withEngine);
+            files[EngineFolders.LocalProps] = output => output.Write(SourceUse.Note(folder, catalog.EngineFolder));
         }
-        // Those a scene names have one wherever they are, as a scene that others are made of.
-        foreach (var path in files.Keys.Where(p => (p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || ids.ContainsKey(p))
-                 && !p.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToArray())
-            if (!files.ContainsKey(path + AssetDatabase.UidExtension)) AddId(path);
+
         var application = new JsonObject { ["name"] = title };
-        if (!starter.Application) application["main_scene"] = AddId(MainScenePath);
+        if (!starter.Application) application["main_scene"] = made.AddId(MainScenePath);
         var project = new JsonObject
         {
             ["fluxion_project"] = ProjectFile.Version,
             ["application"] = application,
             ["plugins"] = new JsonObject { ["enabled"] = plugins },
         };
-        foreach (var settings in (string[])[.. enabled.Select(module => module.Settings), Path.Combine(starter.Folder, ProjectCatalog.SettingsFile)])
+        foreach (var settings in (string[])[.. enabled.Select(module => module.Settings), .. starter.FoldersWith(option).Select(root => Path.Combine(root, ProjectCatalog.SettingsFile))])
             if (File.Exists(settings))
                 foreach (var (section, values) in JsonNode.Parse(File.ReadAllText(settings))!.AsObject()) project[section] = values?.DeepClone();
-        if (ids.Keys.FirstOrDefault(path => !files.ContainsKey(path + AssetDatabase.UidExtension)) is { } missing)
+        if (made.AddIds() is { } missing)
             throw new InvalidDataException($"Template '{starter.Id}' names an asset it does not have: {missing}.");
-        WriteText(ProjectFile.FileName, project.ToJsonString(Json));
+        made.WriteText(ProjectFile.FileName, project.ToJsonString(Json));
         return new ProjectPlan(folder, name, starter, enabled, files);
     }
 }

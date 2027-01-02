@@ -25,7 +25,7 @@ With the Fluxion CLI on your PATH, `fluxion run .` also reloads C# changes while
 - `scenes/main.json` is the starting scene: open it in the Fluxion editor. Move each asset together with its `.uid` file.
 - `Game/Program.cs` only starts the game. What happens in it is in the other files of `Game/`. A class that is a `Script` says what a thing of a scene does: its public fields are set in the inspector, for each thing apart, and what it sends can be connected there to what another does. A class that is a `GameState` runs without a thing.
 - To change the Windows executable and window icons, replace `Game/icon.ico` with your own ICO file and rebuild the game. Restart `fluxion run` if it is open. Include 16, 32, 48 and 256 pixel sizes for sharp icons.
-- Put game-specific plugins in `Plugins/<Name>/` under the namespace `{{Namespace}}.Plugins.<Name>`.
+- Put game-specific plugins in `Plugins/<Name>/` under the namespace `{{Namespace}}.Plugins.<Name>`. To begin one that other projects can have too, run `fluxion plugin new "<Name>"` here.
 - `project.fluxion` selects the starting scene and enables plugins by name.
-- `Directory.Build.props` locates the engine. If it moves, set `FLUXION_ENGINE` to its absolute folder to build `Game/Game.csproj`.
-- The solution lists the engine projects that Visual Studio needs for restore. Keep the same relative folder layout or update the paths under `/Fluxion/` in `{{Namespace}}.slnx` after a move.
+- `Directory.Build.props` names the version of the engine, `FluxionVersion`. An installed engine of that version is found by itself.
+- To build with the engine's source instead, run `fluxion use source <engine folder>` here, and `fluxion use packages` to go back. The first writes `Fluxion.local.props` and `{{Namespace}}.Source.slnx`, which lists the engine's projects as well: open that one in an IDE then. Both are for this computer alone and stay out of Git.

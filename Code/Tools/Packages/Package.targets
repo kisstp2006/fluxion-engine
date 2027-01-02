@@ -1,0 +1,89 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- How each project of the engine and of its libraries becomes a package, behind its own content: given by CustomAfterMicrosoftCommonTargets. No project has to
+       know of it. One that has more to give than its DLL has a folder Package beside it: its files are in the package at the same places, and its Package.props,
+       which is not, may say
+
+       PackedBeside           projects whose DLLs are in the package too, in the folder that PackagePath names, and have none of their own
+       PackageHasGenerators   true: whoever has the package is compiled with the generators that the project is compiled with
+
+       Whoever packs says
+
+       PackagesEngine     the engine's folder, with a slash at its end
+       PackagesVersion    the engine's number, as 1.0.0-alpha.1; its libraries keep theirs, with what stands from the dash on
+       PackagesWork       the folder that all is built in -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>$(MSBuildProjectName)</PackageId>
+    <PackagesMark Condition="$(PackagesVersion.Contains('-'))">$(PackagesVersion.Substring($(PackagesVersion.IndexOf('-'))))</PackagesMark>
+    <PackageVersion>$(Version)$(PackagesMark)</PackageVersion>
+    <PackageVersion Condition="$(MSBuildProjectFullPath.StartsWith('$(PackagesEngine)', System.StringComparison.OrdinalIgnoreCase))">$(PackagesVersion)</PackageVersion>
+    <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
+    <Authors>Fluxion</Authors>
+    <PackageProjectUrl>https://github.com/kisstp2006/fluxion-engine</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- A fault tells its line, and an IDE steps through it: the symbols lie beside the DLL, with no folder of this computer in them. -->
+    <AllowedOutputExtensionsInPackageBuildOutputFolder>$(AllowedOutputExtensionsInPackageBuildOutputFolder);.pdb</AllowedOutputExtensionsInPackageBuildOutputFolder>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(PackagesWork)'))=/_/made,$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)'))=/_/$(MSBuildProjectName)</PathMap>
+    <PackageExtras>$(MSBuildProjectDirectory)/Package/</PackageExtras>
+  </PropertyGroup>
+  <Import Project="$(PackageExtras)Package.props" Condition="Exists('$(PackageExtras)Package.props')" />
+  <Import Project="$(MSBuildThisFileDirectory)../CompileAhead/CompileAhead.targets" />
+
+  <!-- Its DLL as the processor's code too: a game in the making starts with that (Fluxion.Core.targets). The plain one is what others are compiled with, and what a copy
+       for players is made of. -->
+  <Target Name="PackageAhead" DependsOnTargets="ResolveReferences;WriteAheadArguments" Inputs="@(IntermediateAssembly)" Outputs="@(PlainOwn->'%(AheadPath)')">
+    <PropertyGroup>
+      <_PlainDll>@(PlainOwn)</_PlainDll>
+      <_AheadDll>@(PlainOwn->'%(AheadPath)')</_AheadDll>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../CompileAhead/CompileOneAhead.proj" Targets="CompileShared"
+             Properties="Compiler=$(AheadCompiler);Runtime=$(AheadRuntime);Plain=$(_PlainDll);Shared=$(_AheadDll);Arguments=$(AheadArguments)" />
+  </Target>
+
+  <!-- What a place for packages shows of it: what the project says of itself. -->
+  <Target Name="PackageReadme" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <_Readme># $(PackageId)%0a%0a$(Description.Replace(';', '%3B'))%0a%0aA part of [Fluxion]($(PackageProjectUrl)), a game engine in C# for Windows. A project gets it from the engine that is installed.%0a%0aLicensed under MIT or Apache-2.0, as you like.</_Readme>
+      <_ReadmeFile>$(IntermediateOutputPath)$(PackageReadmeFile)</_ReadmeFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_ReadmeFile)" Lines="$(_Readme)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <None Include="$(_ReadmeFile)" Pack="true" PackagePath="$(PackageReadmeFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Before NuGet gathers what goes into the package, or it would hold the DLL alone. -->
+  <Target Name="PackageFiles" BeforeTargets="_GetPackageFiles" DependsOnTargets="PackageAhead">
+    <Error Condition="!Exists('@(PlainOwn->'%(AheadPath)')')" Text="$(MSBuildProjectName) is not compiled ahead: the compiler for it is not on this computer, or the DLL is none for it." />
+    <MSBuild Projects="@(PackedBeside)" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="_Beside" />
+    </MSBuild>
+    <ItemGroup>
+      <!-- Some libraries say what is in a package of their own, which is for more systems than this one. -->
+      <_ForItsOwn Include="@(None)" Condition="'%(None.Pack)' == 'true'" />
+      <None Remove="@(_ForItsOwn)" />
+      <!-- What its DLL calls lies beside the program, as a build of the project puts it there: Native.targets has a game's build do so. -->
+      <_Native Include="@(None)" Condition="'%(None.CopyToOutputDirectory)' != '' And '%(None.Extension)' == '.dll'" />
+      <None Remove="@(_Native)" />
+      <None Include="@(_Native)" Pack="true" PackagePath="native/win-x64/" />
+      <None Include="$(MSBuildThisFileDirectory)Native.targets" Pack="true" PackagePath="buildTransitive/$(PackageId).targets" Condition="'@(_Native)' != ''" />
+      <None Include="@(PlainOwn->'%(AheadPath)')" Pack="true" PackagePath="ahead/win-x64/" />
+      <None Include="@(_Beside)" Pack="true" PackagePath="%(_Beside.PackagePath)" />
+      <!-- No analyzers of the package, as those do not reach who has it through another. -->
+      <None Include="@(Analyzer)" Pack="true" PackagePath="generators/" Condition="'$(PackageHasGenerators)' == 'true' And '%(Analyzer.MSBuildSourceProjectFile)' != ''" />
+      <_Extra Include="$(PackageExtras)**" Exclude="$(PackageExtras)Package.props" />
+      <None Remove="@(_Extra)" />
+      <None Include="@(_Extra)" Pack="true" PackagePath="%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- A package goes with exactly the others that it was built with. -->
+  <Target Name="PackageExactly" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions>
+        <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+</Project>

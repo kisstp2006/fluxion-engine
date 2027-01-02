@@ -1,0 +1,12 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- What the package of the core has beside its own DLL; the files in this folder are in it too (Code/Tools/Packages/Package.targets). -->
+  <PropertyGroup>
+    <!-- Those that the core is compiled with write a game's code as well. -->
+    <PackageHasGenerators>true</PackageHasGenerators>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- No package of its own: every game has it in the making, and none that is given away. -->
+    <PackedBeside Include="$(MSBuildThisFileDirectory)../../../Tools/PlayJoin/Fluxion.PlayJoin.csproj" PackagePath="making/" />
+  </ItemGroup>
+</Project>

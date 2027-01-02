@@ -201,6 +201,11 @@ internal static partial class Program
         File.WriteAllText(Path.Combine(project, ProjectFile.FileName), """{ "fluxion_project": 1 }""");
         Check(Throws<FormatException>(() => new GameApplication(options).Dispose()), "a project file of another version is refused");
         Check(PluginCatalog.AtLeast("1.10", "1.9") && !PluginCatalog.AtLeast("1.2", "1.2.1") && PluginCatalog.AtLeast("2", ""), "versions held number by number");
+        string[] inOrder = ["0.9", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.2", "1.0.0-alpha.10", "1.0.0-alpha.next", "1.0.0-beta", "1.0", "1.0.1-alpha.1", "1.0.1", "1.10"];
+        for (var at = 1; at < inOrder.Length; at++)
+            Check(VersionNumber.Compare(inOrder[at - 1], inOrder[at]) < 0 && VersionNumber.Compare(inOrder[at], inOrder[at - 1]) > 0, $"{inOrder[at - 1]} comes before {inOrder[at]}");
+        Check(VersionNumber.Compare("1", "1.0.0") == 0 && VersionNumber.Compare("1.0.0+abc", "1.0.0") == 0, "noughts at the end and how it was built make no other version");
+        Check(GameApplication.EngineVersion == EngineFolders.NumberOf(EngineFolder()), "the engine knows its number: " + GameApplication.EngineVersion);
     }
 }
 
@@ -367,8 +372,8 @@ internal static partial class Program
         using (var tasks = ProjectFile.FromText(File.ReadAllText(Path.Combine(tool.Folder, ProjectFile.FileName))))
             Check(tasks.Settings<DisplaySettings>() is { Width: 780, Height: 580, MinWidth: 520, MinHeight: 400 } && !tool.Files.Any(p => p.Contains("template")),
                   "a template says how large its project's window is, in the project's file");
-        var refs = System.Xml.Linq.XDocument.Load(Path.Combine(folder, "Plugins/Plugins.csproj")).Descendants("ProjectReference");
-        Check(refs.Select(r => (string?)r.Attribute("Include")).SequenceEqual(plan.Modules.Select(m => "$(FluxionEngine)" + m.Project)),
+        var refs = System.Xml.Linq.XDocument.Load(Path.Combine(folder, "Plugins/Plugins.csproj")).Descendants("PackageReference");
+        Check(refs.Select(r => (string?)r.Attribute("Include")).SequenceEqual([.. plan.Modules.Select(m => m.Package).Prepend("Fluxion.Core")]),
               "each enabled plugin has its own build reference");
         Check(plan.Files.Contains("Assets/Balloon.png") && plan.Files.Where(p => p.EndsWith(".png")).All(p =>
               AssetId.TryParse(File.ReadAllText(Path.Combine(folder, p + ".uid")), out _)), "2D images have asset IDs");

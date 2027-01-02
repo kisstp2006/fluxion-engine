@@ -3,47 +3,15 @@
        core and its generators, the project's folder for them, and the engine's namespaces. -->
   <!-- Where the libraries are on this computer, when they are not beside the engine: noted as the engine's tool was built, so that
        a game opened in an IDE by itself finds them too. -->
-  <Import Project="$(MSBuildThisFileDirectory)Fluxion.local.props" Condition="Exists('$(MSBuildThisFileDirectory)Fluxion.local.props')" />
-  <!-- A game's project for a tool that follows its code: what it builds goes to a folder of its own, beside any build of
-       an IDE's. -->
-  <PropertyGroup Condition="'$(FluxionCodeFolder)' != '' and '$(FluxionProjectRoot)' != ''">
-    <BaseIntermediateOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath>
-    <BaseOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/bin/</BaseOutputPath>
-    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
-    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
-  </PropertyGroup>
-  <!-- One read only for what its compiler is given, which is then not run. -->
-  <PropertyGroup Condition="'$(FluxionCodeFolder)' != '' and '$(FluxionProjectRoot)' != '' and '$(FluxionInputsAlone)' == 'true'">
-    <SkipCopyBuildProduct>true</SkipCopyBuildProduct>
-    <UseCommonOutputDirectory>true</UseCommonOutputDirectory>
-    <SkipCompilerExecution>true</SkipCompilerExecution>
-    <ProvideCommandLineArgs>true</ProvideCommandLineArgs>
-  </PropertyGroup>
-  <!-- A copy for players, as Code/Tools/Export makes it: the program is called as the game is, and has the project's icon
-       where its C# project names none. -->
-  <PropertyGroup Condition="'$(FluxionExport)' == 'true'">
-    <Product>$(FluxionExportName)</Product>
-    <AssemblyTitle>$(FluxionExportName)</AssemblyTitle>
-    <InformationalVersion Condition="'$(FluxionExportVersion)' != ''">$(FluxionExportVersion)</InformationalVersion>
-    <ApplicationIcon>$(FluxionExportIcon)</ApplicationIcon>
-  </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)Fluxion.local.props" Condition="'$(FluxionLibrariesNoted)' == '' And Exists('$(MSBuildThisFileDirectory)Fluxion.local.props')" />
   <PropertyGroup>
     <FluxionEngine Condition="'$(FluxionEngine)' == ''">$(MSBuildThisFileDirectory)</FluxionEngine>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../</FluxionDeps>
-    <FluxionProjectRoot Condition="'$(FluxionProjectRoot)' == ''">$(MSBuildProjectDirectory)/</FluxionProjectRoot>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <IsAotCompatible>true</IsAotCompatible>
-    <InvariantGlobalization>true</InvariantGlobalization>
-    <!-- Desktop builds compiled ahead of time are for x86-64-v3. -->
-    <IlcInstructionSet Condition="'$(IlcInstructionSet)' == ''">x86-64-v3</IlcInstructionSet>
-    <!-- Whether the build is one to be given away: exported by the editor, or published by .NET's own command. -->
-    <FluxionGivenAway Condition="'$(FluxionExport)' == 'true' or '$(_IsPublishing)' == 'true'">true</FluxionGivenAway>
-    <!-- A game that is compiled ahead of time turns the hooks of .NET off, and could then not be started from its launch profiles. -->
-    <StartupHookSupport Condition="'$(FluxionGivenAway)' != 'true'">true</StartupHookSupport>
   </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)Code/Engine/Core/Package/buildTransitive/Game.props" />
   <ItemGroup>
     <ProjectReference Include="$(FluxionEngine)Code/Engine/Core/Fluxion.Core.csproj" />
     <!-- Joins a game started from an IDE to the editor. In every build but one to be given away, Release too: a launch profile that
@@ -53,27 +21,6 @@
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
-    <CompilerVisibleProperty Include="FluxionProjectRoot" />
-    <CompilerVisibleProperty Include="RootNamespace" />
-    <!-- Where a run from the build's folder finds the project: see GameApplicationOptions. -->
-    <AssemblyMetadata Include="FluxionProjectRoot" Value="$(FluxionProjectRoot)" Condition="'$(FluxionExport)' != 'true'" />
-    <Using Include="Fluxion.Core.Application" />
-    <Using Include="Fluxion.Core.Assets" />
-    <Using Include="Fluxion.Core.Graphics" />
-    <Using Include="Fluxion.Core.Input" />
-    <Using Include="Fluxion.Core.Messages" />
-    <Using Include="Fluxion.Core.Plugins" />
-    <Using Include="Fluxion.Core.Project" />
-    <Using Include="Fluxion.Core.Resources" />
-    <Using Include="Fluxion.Core.Scenes" />
-    <Using Include="Fluxion.Core.Scripting" />
-    <Using Include="Fluxion.Core.Spatial" />
-    <Using Include="Fluxion.Core.Time" />
-    <Using Include="Fluxion.Core.World" />
-    <Using Include="Fluxion.Ecs" />
-    <Using Include="System.Numerics" />
-    <!-- .NET has a Timer of its own among what every file sees. -->
-    <Using Include="Fluxion.Core.Time.Timer" Alias="Timer" />
   </ItemGroup>
 
   <Target Name="FluxionFindLibraries" Condition="!Exists('$(FluxionDeps)fluxion-ecs')">
@@ -82,9 +29,11 @@
 
   <!-- A game in the making runs on the same optimised engine as the one that is given away, whatever it is built as itself: it is as
        fast, and the engine is built once for both. Whoever steps through the engine's own code sets FluxionEngineConfiguration to
-       Debug. In a solution that names the engine's projects they are built as it says. -->
+       Debug. In a solution that names the engine's projects they are built as it says; of one that does not, MSBuild would build them
+       as they are by themselves, which is Debug. -->
   <PropertyGroup>
     <FluxionEngineConfiguration Condition="'$(FluxionEngineConfiguration)' == ''">Release</FluxionEngineConfiguration>
+    <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
     <_FluxionEngineFolder>$([MSBuild]::NormalizeDirectory('$(FluxionEngine)'))</_FluxionEngineFolder>
     <_FluxionLibraries>$([MSBuild]::NormalizeDirectory('$(FluxionDeps)'))</_FluxionLibraries>
   </PropertyGroup>
@@ -96,37 +45,16 @@
     <AheadLeaves>$(FluxionProjectRoot)</AheadLeaves>
   </PropertyGroup>
   <Import Project="$(MSBuildThisFileDirectory)Code/Tools/CompileAhead/CompileAhead.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)Code/Engine/Core/Package/buildTransitive/Game.targets" />
 
   <!-- After the references of the references were added. -->
   <Target Name="FluxionTakeEngine" BeforeTargets="AssignProjectConfiguration" DependsOnTargets="ResolvePackageDependenciesForBuild">
     <ItemGroup>
       <ProjectReference Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$(_FluxionEngineFolder)', System.StringComparison.OrdinalIgnoreCase))
                                    Or $([System.String]::Copy('%(FullPath)').StartsWith('$(_FluxionLibraries)', System.StringComparison.OrdinalIgnoreCase))">
-        <SetConfiguration>Configuration=$(FluxionEngineConfiguration)</SetConfiguration>
+        <!-- They build what they refer to the same way. -->
+        <SetConfiguration>Configuration=$(FluxionEngineConfiguration);ShouldUnsetParentConfigurationAndPlatform=false</SetConfiguration>
       </ProjectReference>
     </ItemGroup>
-  </Target>
-
-  <!-- What the tools keep in a project's folder is no part of it: a copy of a game that was made has its graphs there, compiled, and the editor its
-       older files. Done here, as the projects of games that are there already take in all files below their folder. -->
-  <Target Name="FluxionLeaveToolFiles" BeforeTargets="AssignProjectConfiguration">
-    <ItemGroup>
-      <AdditionalFiles Remove="%(AdditionalFiles.Identity)"
-                       Condition="$([System.String]::Copy('%(AdditionalFiles.FullPath)').StartsWith($([MSBuild]::NormalizeDirectory('$(FluxionProjectRoot)', '.fluxion')), System.StringComparison.OrdinalIgnoreCase))" />
-    </ItemGroup>
-  </Target>
-
-  <!-- What the compiler was given, for a development run to compile a saved change in its own process with the same
-       inputs: the sources, references, generators and their options, one "kind=value" a line. Then what else the program is
-       made of, by which a tool knows whether it is still that of these files: where the engine is, the projects of the generators,
-       what is put into the assembly and what is copied beside it. -->
-  <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true' and '$(DesignTimeBuild)' != 'true'">
-    <ItemGroup>
-      <_FluxionBeside Include="@(None->HasMetadata('CopyToOutputDirectory'));@(Content->HasMetadata('CopyToOutputDirectory'))" />
-      <_FluxionBeside Include="$(ApplicationIcon);$(ApplicationManifest);$(Win32Resource)" />
-    </ItemGroup>
-    <WriteLinesToFile File="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'fluxion-compile.txt'))"
-                      Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="assembly=$(AssemblyName);output=$(TargetPath);kind=$(OutputType);language=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);optimize=$(Optimize);checked=$(CheckForOverflowUnderflow);defines=$(DefineConstants.Replace(';', ','));nowarn=$(NoWarn.Replace(';', ','));@(Compile->'source=%(FullPath)');@(ReferencePathWithRefAssemblies->'reference=%(FullPath)');@(ReferencePath->'uses=%(FullPath)|%(MSBuildSourceProjectFile)');@(Analyzer->'generator=%(FullPath)');@(EditorConfigFiles->'options=%(FullPath)');@(AdditionalFiles->'additional=%(FullPath)');engine=$(FluxionEngine);libraries=$(FluxionDeps);@(Analyzer->'maker=%(MSBuildSourceProjectFile)');@(EmbeddedResource->'inside=%(FullPath)');@(_FluxionBeside->'beside=%(FullPath)')" />
   </Target>
 </Project>

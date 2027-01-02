@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Commands;
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Assets;
@@ -521,8 +522,8 @@ public partial class GameApplication : IDisposable
     /// <summary>The project's own actions, under those a state adds.</summary>
     internal IReadOnlyList<InputActionDefinition> InputActions { get; }
 
-    /// <summary>The engine's version, which a plugin's <c>MinimumEngine</c> is held against.</summary>
-    public const string EngineVersion = "1.0.0-alpha";
+    /// <summary>The engine's version, which a plugin's <c>MinimumEngine</c> is held against and a project names: <c>1.0.0-alpha.1</c>.</summary>
+    public static string EngineVersion { get; } = typeof(GameApplication).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
     /// <summary>The values in the player's files of settings and inputs that could not be taken, each said in words.</summary>
     public IReadOnlyList<string> SettingsProblems { get; }
 

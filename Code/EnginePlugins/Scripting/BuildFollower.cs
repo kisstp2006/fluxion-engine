@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
 using System.Text.Json;
+using Fluxion.Core.Project;
 
 namespace Fluxion.Plugins.Scripting;
 
-/// <summary>Follows a build by what it prints: <c>BuildProgress.targets</c> of the engine has each project say when the compiler begins with it and
-/// when it is done.</summary>
+/// <summary>Follows a build by what it prints: <c>BuildProgress.targets</c> has each project say when the compiler begins with it and when it is done.</summary>
 /// <param name="projectList">The file by which a restore says all the projects that are built; it need not be there before the build.</param>
 internal sealed class BuildFollower(string projectList, Action<BuildProgress> tell)
 {
-    private const string Mark = "@fluxion|", TargetsFile = "Code/Tools/BuildProgress/BuildProgress.targets";
+    private const string Mark = "@fluxion|", TargetsFile = "BuildProgress.targets";
     /// <summary>How much of the whole the C# compiler's part is; the rest is compiling ahead, which only a changed DLL needs.</summary>
     private const float CompilersPart = 0.7f;
     /// <summary>What a project takes beside its files, as many files' worth: its references are read, and its assembly is written.</summary>
@@ -23,10 +23,10 @@ internal sealed class BuildFollower(string projectList, Action<BuildProgress> te
     private int _aheadDone, _aheadCount;
     private float _part;
 
-    /// <summary>What MSBuild is told for the build to be followed; nothing where the engine is one that cannot.</summary>
-    public static IEnumerable<string> OptionsOf(string? engine) =>
-        engine is not null && Path.GetFullPath(TargetsFile, engine) is var targets && File.Exists(targets)
-            ? [$"-p:CustomAfterMicrosoftCommonTargets={targets}", "-p:FluxionTellsProgress=true"] : [];
+    /// <summary>What MSBuild is told for the build to be followed.</summary>
+    /// <param name="folder">Where the file that it reads for that may lie.</param>
+    public static IEnumerable<string> OptionsFrom(string folder) =>
+        ["-p:CustomAfterMicrosoftCommonTargets=" + BuildValue.Of(ProjectBuild.Given(TargetsFile, folder)), "-p:FluxionTellsProgress=true"];
 
     public void Begin() => tell(new(BuildStep.Reading));
 

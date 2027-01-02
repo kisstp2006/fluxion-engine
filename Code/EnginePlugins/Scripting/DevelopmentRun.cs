@@ -196,7 +196,7 @@ public sealed class DevelopmentRun : IDisposable
     {
         var extension = Path.GetExtension(path);
         var relative = Path.GetRelativePath(ProjectFolder, path).Replace('\\', '/');
-        if (relative.Contains("/bin/", StringComparison.Ordinal) || relative.Contains("/obj/", StringComparison.Ordinal)) return;
+        if (relative.Contains("/bin/", StringComparison.Ordinal) || relative.Contains("/obj/", StringComparison.Ordinal) || !PluginParts.IsForGame(relative)) return;
         if (extension.Equals(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase))
         {
             lock (_guard)

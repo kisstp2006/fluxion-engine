@@ -1,0 +1,19 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- The projects of a game for a tool that follows its code: what it builds goes to a folder of its own, beside any build of an IDE's. ProjectBuild.cs has a build
+       read this before the game's own Directory.Build.props, and says
+
+       FluxionCodeFolder   the folder that all is built into
+       FluxionCodeOf       the game's folder: the projects of its engine, and others outside, are built where they always are
+       FluxionInputsAlone  true: read only for what the compilers are given, which are then not run -->
+  <PropertyGroup Condition="$(MSBuildProjectFullPath.StartsWith('$(FluxionCodeOf)', System.StringComparison.OrdinalIgnoreCase))">
+    <BaseIntermediateOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(FluxionCodeFolder)/$(MSBuildProjectName)/bin/</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <SkipCopyBuildProduct Condition="'$(FluxionInputsAlone)' == 'true'">true</SkipCopyBuildProduct>
+    <UseCommonOutputDirectory Condition="'$(FluxionInputsAlone)' == 'true'">true</UseCommonOutputDirectory>
+    <SkipCompilerExecution Condition="'$(FluxionInputsAlone)' == 'true'">true</SkipCompilerExecution>
+    <ProvideCommandLineArgs Condition="'$(FluxionInputsAlone)' == 'true'">true</ProvideCommandLineArgs>
+  </PropertyGroup>
+</Project>

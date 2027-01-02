@@ -1,0 +1,19 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <Import Project="Game.targets" />
+  <!-- Joins a game started from an IDE to the editor. In every build but one to be given away, Release too: a launch profile that
+       names it ends a program that has it not. -->
+  <ItemGroup Condition="'$(FluxionGivenAway)' != 'true'">
+    <Reference Include="Fluxion.PlayJoin" HintPath="$(MSBuildThisFileDirectory)../making/Fluxion.PlayJoin.dll" Visible="false" />
+  </ItemGroup>
+
+  <!-- The engine's packages have each DLL as the processor's code too: a game in the making starts with those, without waiting for .NET to compile them. A copy to be given
+       away is compiled as a whole by its export, of the plain ones. -->
+  <Target Name="FluxionTakeAhead" AfterTargets="ResolveAssemblyReferences" Condition="'$(FluxionGivenAway)' != 'true' And '$(CompileAhead)' != 'false'">
+    <ItemGroup>
+      <_FluxionPlain Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' And '%(ReferenceCopyLocalPaths.NuGetPackageId)' != '' And Exists('%(RootDir)%(Directory)../../ahead/win-x64/%(Filename)%(Extension)')" />
+      <ReferenceCopyLocalPaths Remove="@(_FluxionPlain)" />
+      <ReferenceCopyLocalPaths Include="@(_FluxionPlain->'%(RootDir)%(Directory)../../ahead/win-x64/%(Filename)%(Extension)')" />
+    </ItemGroup>
+  </Target>
+</Project>

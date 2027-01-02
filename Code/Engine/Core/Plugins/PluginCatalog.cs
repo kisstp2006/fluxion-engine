@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Project;
 using Fluxion.Core.World;
 
 namespace Fluxion.Core.Plugins;
@@ -54,19 +55,6 @@ public static class PluginCatalog
         }
     }
 
-    /// <summary>Whether <paramref name="version"/> is <paramref name="minimum"/> or later, dotted number by number;
-    /// an empty minimum takes anything.</summary>
-    public static bool AtLeast(string version, string minimum)
-    {
-        if (minimum.Length == 0) return true;
-        var have = version.Split('.');
-        var want = minimum.Split('.');
-        for (var at = 0; at < Math.Max(have.Length, want.Length); at++)
-        {
-            var given = at < have.Length && int.TryParse(have[at], out var number) ? number : 0;
-            var needed = at < want.Length && int.TryParse(want[at], out var other) ? other : 0;
-            if (given != needed) return given > needed;
-        }
-        return true;
-    }
+    /// <summary>Whether <paramref name="version"/> is <paramref name="minimum"/> or later; an empty minimum takes anything.</summary>
+    public static bool AtLeast(string version, string minimum) => minimum.Length == 0 || VersionNumber.Compare(version, minimum) >= 0;
 }

@@ -33,6 +33,10 @@
     <EmbeddedResource Include="../../Tools/ProjectWizard/Fonts/Inter-OFL.txt" LogicalName="Fluxion.Core.Credits.Inter.txt" />
     <InternalsVisibleTo Include="Fluxion.Core.Tests" />
     <InternalsVisibleTo Include="Fluxion.Export" />
+    <InternalsVisibleTo Include="fluxion" />
+    <InternalsVisibleTo Include="make-engine" />
+    <InternalsVisibleTo Include="Fluxion.PluginPackages" />
+    <InternalsVisibleTo Include="Fluxion.Upgrades" />
     <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
   </ItemGroup>
 </Project>

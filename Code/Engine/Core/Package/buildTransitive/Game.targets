@@ -1,0 +1,25 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<Project>
+  <!-- What the tools keep in a project's folder is no part of it: a copy of a game that was made has its graphs there, compiled, and the editor its
+       older files. Done here, as the projects of games that are there already take in all files below their folder. -->
+  <Target Name="FluxionLeaveToolFiles" BeforeTargets="AssignProjectConfiguration">
+    <ItemGroup>
+      <AdditionalFiles Remove="%(AdditionalFiles.Identity)"
+                       Condition="$([System.String]::Copy('%(AdditionalFiles.FullPath)').StartsWith($([MSBuild]::NormalizeDirectory('$(FluxionProjectRoot)', '.fluxion')), System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+  </Target>
+
+  <!-- What the compiler was given, for a development run to compile a saved change in its own process with the same
+       inputs: the sources, references, generators and their options, one "kind=value" a line. Then what else the program is
+       made of, by which a tool knows whether it is still that of these files: where the engine is, the projects of the generators,
+       what is put into the assembly and what is copied beside it. -->
+  <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_FluxionBeside Include="@(None->HasMetadata('CopyToOutputDirectory'));@(Content->HasMetadata('CopyToOutputDirectory'))" />
+      <_FluxionBeside Include="$(ApplicationIcon);$(ApplicationManifest);$(Win32Resource)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'fluxion-compile.txt'))"
+                      Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="assembly=$(AssemblyName);output=$(TargetPath);kind=$(OutputType);language=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);optimize=$(Optimize);checked=$(CheckForOverflowUnderflow);defines=$(DefineConstants.Replace(';', ','));nowarn=$(NoWarn.Replace(';', ','));@(Compile->'source=%(FullPath)');@(ReferencePathWithRefAssemblies->'reference=%(FullPath)');@(ReferencePath->'uses=%(FullPath)|%(MSBuildSourceProjectFile)');@(Analyzer->'generator=%(FullPath)');@(EditorConfigFiles->'options=%(FullPath)');@(AdditionalFiles->'additional=%(FullPath)');engine=$(FluxionEngine);libraries=$(FluxionDeps);@(Analyzer->'maker=%(MSBuildSourceProjectFile)');@(EmbeddedResource->'inside=%(FullPath)');@(_FluxionBeside->'beside=%(FullPath)')" />
+  </Target>
+</Project>

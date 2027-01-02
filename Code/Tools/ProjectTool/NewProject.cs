@@ -10,6 +10,7 @@ internal static class NewProject
         fluxion new --list [--engine <folder>]
 
           --template <id>       Starter to use (see --list for the default), or the whole path of the folder of another one
+          --option <id>         One of the ways the template can be made (see --list)
           --modules <id,...>    Extra modules, including their required dependencies
           --namespace <name>    C# namespace and solution name (derived from the title by default)
           --engine <folder>     Engine containing Fluxion.props (overrides FLUXION_ENGINE)
@@ -41,7 +42,7 @@ internal static class NewProject
             }
             if (values.ContainsKey(key)) return Error($"Repeated option '{key}'.");
             if (key is "--list" or "--dry-run") values.Add(key, "");
-            else if (key is "--engine" or "--template" or "--namespace" or "--modules")
+            else if (key is "--engine" or "--template" or "--option" or "--namespace" or "--modules")
             {
                 if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith('-'))
                     return Error($"Expected a value after {key}.");
@@ -61,7 +62,11 @@ internal static class NewProject
             foreach (var group in catalog.Starters.GroupBy(s => s.Group))
             {
                 Console.WriteLine($"  {group.Key}");
-                foreach (var item in group) Console.WriteLine($"    {item.Id,-22} {item.Name,-16} {item.Description}");
+                foreach (var item in group)
+                {
+                    Console.WriteLine($"    {item.Id,-22} {item.Name,-16} {item.Description}");
+                    foreach (var option in item.Options) Console.WriteLine($"      --option {option.Id,-11} {option.Name}");
+                }
             }
             Console.WriteLine("Modules");
             foreach (var item in catalog.Modules)
@@ -76,7 +81,7 @@ internal static class NewProject
         var name = values.GetValueOrDefault("--namespace") ?? ProjectTemplate.SuggestName(title);
         var folder = positional.Count == 2 ? positional[1] : name;
         var modules = values.GetValueOrDefault("--modules")?.Split(',', StringSplitOptions.TrimEntries);
-        var plan = ProjectTemplate.Plan(catalog, folder, title, values.GetValueOrDefault("--template"), modules, name);
+        var plan = ProjectTemplate.Plan(catalog, folder, title, values.GetValueOrDefault("--template"), modules, name, values.GetValueOrDefault("--option"));
 
         var preview = values.ContainsKey("--dry-run");
         if (!preview) plan.Create();
