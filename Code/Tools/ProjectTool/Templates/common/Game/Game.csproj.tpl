@@ -11,6 +11,6 @@
     <None Include="../Assets/**/*" LinkBase="Assets" />
     <!-- GameActions, GameAssets, GameAnimators and GameGraphs are generated from these files. -->
     <AdditionalFiles Include="$(FluxionProjectRoot)project.fluxion;$(FluxionProjectRoot)**/*.uid;$(FluxionProjectRoot)**/*.animator;$(FluxionProjectRoot)**/*.fxgraph"
-                     Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />
+                     Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**;$(FluxionProjectRoot).fluxion/**" />
   </ItemGroup>
 </Project>

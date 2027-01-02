@@ -63,7 +63,7 @@ internal static partial class Program
     /// <summary>A sort of file that the generators of an older engine did not read has no names in code until the game's project gives it them.</summary>
     private static void OlderProjectsForGenerators(string folder)
     {
-        const string Graphs = ";$(FluxionProjectRoot)**/*.fxgraph", Line = """    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.fxgraph" Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />""";
+        const string Graphs = ";$(FluxionProjectRoot)**/*.fxgraph", Line = """    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.fxgraph" Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**;$(FluxionProjectRoot).fluxion/**" />""";
         var project = Path.Combine(folder, ProjectTemplate.GameProject);
         var made = File.ReadAllText(project);
         Check(made.Contains(Graphs), "a new project gives them the graphs");

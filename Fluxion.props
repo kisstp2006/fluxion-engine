@@ -107,6 +107,15 @@
     </ItemGroup>
   </Target>
 
+  <!-- What the tools keep in a project's folder is no part of it: a copy of a game that was made has its graphs there, compiled, and the editor its
+       older files. Done here, as the projects of games that are there already take in all files below their folder. -->
+  <Target Name="FluxionLeaveToolFiles" BeforeTargets="AssignProjectConfiguration">
+    <ItemGroup>
+      <AdditionalFiles Remove="%(AdditionalFiles.Identity)"
+                       Condition="$([System.String]::Copy('%(AdditionalFiles.FullPath)').StartsWith($([MSBuild]::NormalizeDirectory('$(FluxionProjectRoot)', '.fluxion')), System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+  </Target>
+
   <!-- What the compiler was given, for a development run to compile a saved change in its own process with the same
        inputs: the sources, references, generators and their options, one "kind=value" a line. Then what else the program is
        made of, by which a tool knows whether it is still that of these files: where the engine is, the projects of the generators,
