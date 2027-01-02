@@ -163,7 +163,8 @@ dotnet run --project Code/Tools/ProjectTool -c Release -- export ../MyGame-copy 
 
 The wizard makes a game from a window: pick a starter, a folder and the engine's modules. `new` does the same
 from the terminal, `new --list` naming the starters and modules. Both make the game's folder: its project file,
-main scene, solution, and Game and Plugins projects built against this engine. A starter is a scene
+main scene, solution, and Game and Plugins projects. They name the engine's version and its modules as packages;
+made from here they are built with this source, and `fluxion use` changes between the two. A starter is a scene
 with short scripts on the things in it, whose values and connections are changed in the editor. `run` builds and
 runs it, reloading its C# as it changes and reading pictures, sounds and every other asset again as they are saved.
 The engine and its libraries are built optimised even where the game is built to be debugged, so a game runs as fast

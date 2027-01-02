@@ -19,7 +19,9 @@
     <ProjectReference Include="../../EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
     <ProjectReference Include="../Export/Fluxion.Export.csproj" />
     <ProjectReference Include="../PluginKernel/Fluxion.Plugins.Kernel.csproj" />
+    <ProjectReference Include="../PluginPackages/Fluxion.PluginPackages.csproj" />
     <ProjectReference Include="../SceneText/Fluxion.SceneText.csproj" />
+    <ProjectReference Include="../Upgrades/Fluxion.Upgrades.csproj" />
   </ItemGroup>
 
   <!-- Whoever builds this tool says where the libraries are, when they are not beside the engine. The games it makes are then

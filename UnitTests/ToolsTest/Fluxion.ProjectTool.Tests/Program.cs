@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using Fluxion.Play;
 using Fluxion.Core.Project;
+using Fluxion.PluginPackages;
 using Fluxion.Plugins.Scripting;
 
 // Run the actual CLI outside the engine and the games, like a build agent would. FLUXION_TEST_STARTERS names the starters
@@ -22,11 +23,12 @@ try
         (2, ["describe", "--out", "a.json", "--out", "b.json"]), (1, ["describe", "missing"]), (1, ["run", "missing"]), (2, ["new", "Test", "--engine"]),
         (1, ["new", "Test", "--modules", "missing-module"]),
         (2, ["ide", "--unknown"]), (2, ["ide", "a", "b"]), (1, ["ide", "missing"]),
+        (2, ["use"]), (2, ["use", "source"]), (2, ["use", "packages", "1.0.0", "a", "b"]), (1, ["use", "source", "missing"]), (1, ["use", "packages", "missing"]),
         (2, ["scene"]), (2, ["scene", "list"]), (2, ["scene", "set", "a.json", "Lamp", "name"]), (1, ["scene", "list", "missing.json"]),
     ];
     var few = new ParallelOptions { MaxDegreeOfParallelism = CommandsAtOnce };
     Parallel.ForEach(wrong, few, each => Invoke(each.Expected, each.Command));
-    Parallel.ForEach(["new", "run", "describe", "scene", "ide"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
+    Parallel.ForEach(["new", "run", "describe", "scene", "ide", "use", "plugin", "upgrade"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
     Check(!work.EnumerateFileSystemInfos().Any(), "invalid commands wrote files");
 
     var list = Invoke(0, "new", "--list", "--engine", catalog.EngineFolder);
@@ -36,6 +38,7 @@ try
 
     EditScene();
     EditInsideInstances();
+    GivesAPlugin();
 
     var starters = catalog.Starters.ToArray();
     if (Environment.GetEnvironmentVariable("FLUXION_TEST_STARTERS") is { Length: > 0 } named)
@@ -64,6 +67,10 @@ try
     await JoinsTheEditor(everything);
     GivesAnOlderProjectWhatItLacks(everything);
     Said("a game started from an IDE joined the editor");
+    ChangesItsEngine(everything);
+    Said("a project given another engine");
+    IsUpgraded(everything);
+    Said("a project of an older engine upgraded and taken back");
     Parallel.ForEach(starters, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(Environment.ProcessorCount / ProcessorsPerGame, 1) }, starter =>
     {
         var folder = Path.Combine(work.FullName, starter.Id);
@@ -84,8 +91,9 @@ try
         Check(code.Problems.Count == 0 && code.Parts.Where(part => part.Fault is null).SelectMany(part => part.Fields).All(field => field.Default is not null), "each part of " + starter.Id + " is described with its defaults");
         Check(code.Api.Contains("\"functions\""), "its scripting API");
         var scenes = Path.GetDirectoryName(Path.Combine(folder, ProjectTemplate.MainScenePath))!;
-        var faults = Directory.Exists(scenes) ? SceneAndCode.Faults(scenes, Path.Combine(folder, "Game"), code) : [];
+        var faults = Directory.Exists(scenes) ? SceneAndCode.Faults(scenes, Path.Combine(folder, "Game"), code, Path.Combine(folder, "Plugins")) : [];
         Check(faults.Count == 0, $"the scenes of {starter.Id} fit its code: {string.Join("; ", faults)}");
+        if (Directory.Exists(Path.Combine(folder, "Tests"))) Dotnet(0, "run", "--project", Path.Combine(folder, "Tests"));
         Said(starter.Id + " made, built, run and described");
     });
     Console.WriteLine($"Fluxion CLI: {checks} checks passed");
@@ -94,6 +102,35 @@ finally
 {
     Dotnet(0, "build-server", "shutdown", "--msbuild");
     work.Delete(recursive: true);
+}
+
+// A plugin is begun in one project, made one file, and put into another without its example, from which it goes again.
+void GivesAPlugin()
+{
+    string Project(string title)
+    {
+        var folder = work.CreateSubdirectory(title).FullName;
+        File.WriteAllText(Path.Combine(folder, ProjectFile.FileName), "{}");
+        return folder;
+    }
+    var (from, to) = (Project("Ahonnan jön"), Project("Éjjel, nappal"));
+    Invoke(0, "plugin", "new", "Talk", "--project", from, "--option", "game");
+    Invoke(1, "plugin", "new", "Talk", "--project", from, "--option", "game");
+    Check(Invoke(0, "plugin", "list", from).Contains("made here"), "a plugin that was begun is listed");
+    var about = Path.Combine(from, "Plugins", "Talk", PackageDescription.FileName);
+    File.WriteAllText(about, File.ReadAllText(about).Replace("\"author\": \"\"", "\"author\": \"Somebody\""));
+    var made = Invoke(0, "plugin", "pack", Path.Combine(from, "Plugins", "Talk"), "--to", work.FullName, "--code", "source", "--nuget").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    Check(made is [var package, var forNuGet] && File.Exists(package) && File.Exists(forNuGet) && forNuGet.EndsWith(".nupkg", StringComparison.Ordinal), "it is packed twice: " + string.Join(", ", made));
+    Check(Invoke(0, "plugin", "look-into", made[0], "--project", to).Contains("Example/Turning.json  new"), "what is in it is listed");
+    Invoke(0, "plugin", "add", made[0], "--project", to, "--without", "Example");
+    var plugin = Path.Combine(to, "Plugins", "Talk");
+    Check(Directory.Exists(Path.Combine(plugin, PluginParts.Engine)) && !Directory.Exists(Path.Combine(plugin, PluginParts.Example)), "it is installed without what was left out");
+    Check(File.ReadAllText(Path.Combine(to, ProjectFile.FileName)).Contains("\"Talk\""), "and switched on");
+    Invoke(1, "plugin", "add", ProjectFile.FileName, "--project", to);
+    var id = Invoke(0, "plugin", "list", to).Split(' ')[0];
+    Invoke(0, "plugin", "remove", id, "--project", to);
+    Check(!Directory.Exists(plugin) && !File.ReadAllText(Path.Combine(to, ProjectFile.FileName)).Contains("Talk"), "and gone again");
+    Said("a plugin given from project to project");
 }
 
 // One value of a scene in a project is set: one line of the file is another, and the version before is kept.
@@ -200,17 +237,66 @@ async Task JoinsTheEditor(string project)
 // A copy of a project as an older engine made it.
 void GivesAnOlderProjectWhatItLacks(string project)
 {
-    var solution = Path.Combine(project, "Everything.slnx");
+    var solution = Path.Combine(project, "Everything.Source.slnx");
     var made = File.ReadAllText(solution);
     var line = made.Split('\n').Single(each => each.Contains("Fluxion.PlayJoin.csproj")) + "\n";
     File.WriteAllText(solution, made.Replace(line, ""));
     Directory.Delete(Path.Combine(project, ".vscode"), recursive: true);
     var game = Path.Combine(project, "Game", "Game.csproj");
     File.WriteAllText(game, File.ReadAllText(game).Replace(";$(FluxionProjectRoot)**/*.fxgraph", ""));
-    Check(Invoke(0, "ide", project) is var done && done.Contains("Fluxion.PlayJoin") && done.Contains("*.fxgraph"), "what was done is said: " + done);
+    Check(Invoke(0, "ide", project) is var done && done.Contains("Everything.Source.slnx") && done.Contains("*.fxgraph"), "what was done is said: " + done);
     Check(File.ReadAllText(game).Contains("Include=\"$(FluxionProjectRoot)**/*.fxgraph\""), "its graphs have names in code from now on");
-    Check(File.ReadAllText(solution).Replace(line, "") == made.Replace(line, "") && File.ReadAllText(solution).Contains(line), "one line is added to the solution");
+    Check(File.ReadAllText(solution) == made, "its solution lists all of the engine again");
     Check(Invoke(0, "ide", project).Contains("Nothing was missing") && File.Exists(Path.Combine(project, ".vscode", "launch.json")), "and nothing the second time");
+}
+
+// From the engine's source to an installed engine and back: for everybody the project says only the engine's number.
+void ChangesItsEngine(string project)
+{
+    const string Number = "9.0.0";
+    string[] ofSource = [Path.Combine(project, "Fluxion.local.props"), Path.Combine(project, "Everything.Source.slnx")];
+    string Props() => File.ReadAllText(Path.Combine(project, "Directory.Build.props"));
+    var (props, before) = (Props(), ofSource.Select(File.ReadAllText).ToArray());
+    Check(Invoke(1, "use", "packages", project) is var _ && ofSource.All(File.Exists), "one that is not installed is not taken");
+
+    // Enough of an engine for a project to name it.
+    var engines = work.CreateSubdirectory("Engines").FullName;
+    File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(engines, Number)).FullName, "engine.json"), $$"""{ "fluxion_engine": 1, "version": "{{Number}}", "modules": [] }""");
+    Environment.SetEnvironmentVariable("FluxionEngines", engines);
+    try
+    {
+        Check(Invoke(0, "use", "packages", Number, project).Contains(Number), "which engine it is now is said");
+        Check(Props() == props.Replace(catalog.Version, Number) && !ofSource.Any(File.Exists), "the number is another one, and what was for this computer alone is gone: " + Props());
+        Invoke(0, "use", "source", catalog.EngineFolder, project);
+        Check(Props() == props && ofSource.Select(File.ReadAllText).SequenceEqual(before), "and back all is as it was");
+    }
+    finally { Environment.SetEnvironmentVariable("FluxionEngines", null); }
+}
+
+// A project that says an older engine's number is listed, changed, built and opened, and then put back.
+void IsUpgraded(string project)
+{
+    const string Older = "0.9.0";
+    var numbers = Path.Combine(project, "Directory.Build.props");
+    var now = File.ReadAllText(numbers);
+    Check(Invoke(2, "upgrade", "--unknown").Length == 0 && Invoke(1, "upgrade", project).Length == 0 && Invoke(1, "upgrade", "back", project).Length == 0, "one of this engine is not upgraded, and nothing is taken back");
+    File.WriteAllText(numbers, now.Replace(catalog.Version, Older));
+    Check(Invoke(0, "upgrade", "list", project).Contains($"{Older} to {catalog.Version}") && File.ReadAllText(numbers).Contains(Older), "it is listed without being changed");
+    var list = JsonDocument.Parse(Invoke(0, "upgrade", "list", project, "--json")).RootElement;
+    Check(list.GetProperty("from").GetString() == Older && list.GetProperty("items").GetArrayLength() > 0, "the list for another program: " + list);
+
+    string[] said = [.. Invoke(0, "upgrade", project, "--json").Split('\n', StringSplitOptions.RemoveEmptyEntries)];
+    string[] steps = [.. said.Select(static line => JsonDocument.Parse(line).RootElement.GetProperty("step").GetString()!)];
+    Check(steps.Contains("copy") && steps.Contains("done") && steps.Contains("build") && steps.Contains("scene") && !steps.Contains("problem"), "each step is told: " + string.Join('\n', said));
+    Check(File.ReadAllText(numbers) == now && Directory.GetDirectories(Path.GetDirectoryName(project)!, "* backup *").Length == 1, "it is of this engine, with a copy of it beside it");
+
+    var script = Path.Combine(project, "Game", "Broken.cs");
+    File.WriteAllText(script, "class Broken { NoSuchType Field; }");
+    Check(Invoke(1, "upgrade", "check", project, "--json").Contains("Game/Broken.cs(1,16)"), "what does not build is told with its place");
+    File.Delete(script);
+    Invoke(0, "upgrade", "back", project);
+    Check(File.ReadAllText(numbers).Contains(Older), "and it is as it was");
+    File.WriteAllText(numbers, now);
 }
 
 void Check(bool ok, string detail)
@@ -226,7 +312,7 @@ string Invoke(int expected, params string[] arguments) => Dotnet(expected, [Path
 // Runs what is started meanwhile without the variables that say where the engine and its libraries are.
 static void IsToldNothing(Action act)
 {
-    var said = ((string[])["FluxionDeps", "FluxionEngine", "FLUXION_ENGINE"]).Select(name => (Name: name, Value: Environment.GetEnvironmentVariable(name))).ToArray();
+    var said = ((string[])["FluxionDeps", "FluxionEngine", "FLUXION_ENGINE", "FluxionSource"]).Select(name => (Name: name, Value: Environment.GetEnvironmentVariable(name))).ToArray();
     foreach (var (name, _) in said) Environment.SetEnvironmentVariable(name, null);
     try { act(); }
     finally { foreach (var (name, value) in said) Environment.SetEnvironmentVariable(name, value); }

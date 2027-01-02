@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.PluginPackages;
 using Fluxion.Plugins.Kernel;
 
 namespace Fluxion.ProjectTool;
 
-/// <summary><c>fluxion plugin</c>: the card of an editor plugin for its build, and why plugins are on or off.</summary>
+/// <summary><c>fluxion plugin</c>: plugins given from project to project (<see cref="PackageCommand"/>), the card of an editor plugin for its build, and why plugins are on or off.</summary>
 internal static class PluginCommand
 {
-    private const string Help = """
+    private const string Help = PackageCommand.Help + "\n" + """
         fluxion plugin card <dll> [--references <file>]
             Write the plugin's card, editor-plugin.json, beside its DLL. A build does it after each compile, and names
             in the file the DLLs the plugin was compiled against, one on each line.
@@ -21,6 +22,7 @@ internal static class PluginCommand
     {
         try
         {
+            if (PackageCommand.Run(arguments) is { } done) return done;
             switch (arguments)
             {
                 case ["--help" or "-h"]:
@@ -42,7 +44,7 @@ internal static class PluginCommand
                     return 2;
             }
         }
-        catch (PluginCardException error)
+        catch (Exception error) when (error is PluginCardException or PackageException)
         {
             Console.Error.WriteLine(error.Message);
             return 1;

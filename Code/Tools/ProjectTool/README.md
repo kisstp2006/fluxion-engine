@@ -20,7 +20,29 @@ With the CLI on your PATH, use `fluxion new --help` for all options. For example
 
 Each game has its own `Game/icon.ico`. Replace that file and rebuild to change the Windows executable and window icons for just that game. The wizard uses the original icon from the common template.
 
-Choose an engine with **Change engine** or `fluxion new --engine <folder>`. Otherwise both tools check `FLUXION_ENGINE`, then search for `Fluxion.props` above the tool and the current directory. If you copy a tool outside the checkout, run it from the engine directory or specify an engine. Visual Studio needs the engine and its dependencies on disk. The generated solution records their project paths at creation time. If you move the game separately, update those paths as described in the game's README.
+Choose an engine with **Change engine** or `fluxion new --engine <folder>`. Otherwise both tools check `FLUXION_ENGINE`, then search above the tool and the current directory for an engine: a folder of its source, with `Fluxion.props`, or an installed one, with `engine.json`. If you copy a tool outside the checkout, run it from the engine directory or specify an engine.
+
+## The engine of a project
+
+A project names the version of its engine, `FluxionVersion` in its `Directory.Build.props`, and the engine's modules by their packages, as `<PackageReference Include="Fluxion.Renderer2D" />`. An installed engine lies in `%LOCALAPPDATA%\Fluxion\Engines\<version>` and is found by that number; the variable `FluxionEngines` names another folder than `Engines`. Its packages are all in it, so a project builds without the internet.
+
+`fluxion use source <engine> [<project>]` has a project built with the engine's source, which can then be changed and stepped through. It writes two files that are for this computer alone and that the project's `.gitignore` names: `Fluxion.local.props` with the folder, and `<Name>.Source.slnx`, which lists the engine's projects beside the project's own. `fluxion use packages [<version>] [<project>]` goes back to an installed engine, of another version where one is named. A project that is made with the engine's source begins with both files.
+
+A project made before projects named a version has the engine's folder in its `Directory.Build.props` and is built as before.
+
+## Plugins of a project
+
+A plugin is a folder in the project's `Plugins`: `Engine` with code for the game, `Editor` with a project for the editor, `Assets`, and an `Example` that a game does not need. `fluxion new Turntable --template plugin` makes a project to write one in, with a room to try it, and `fluxion plugin new Talk --project <folder>` begins one in a project that is there. With `--option game` or `--option editor` it has one half only. A plugin needs no package: it runs where its folder is, and its folder can be copied.
+
+`fluxion plugin pack <folder>` makes one file of it to be given out, `<id>-<version>.fxpackage`, which is a zip. The `package.json` in the plugin's folder says its name, id, version, author, license and whether that must be accepted. Code goes along as source, compiled or both (`--code`), and `--without Example` leaves a file or folder out. Files that seem to hold a key or the path of your own folder are named, so that you can leave them out. With `--nuget` there is a package for nuget.org too, which you upload yourself.
+
+`fluxion plugin look-into <file>` lists what is in one without installing anything. `fluxion plugin add <file>` installs it, or what is not left out with `--without`, and switches it on. Where the project has another file of that name, yours stays unless `--if-other replace` or `keep-both` is said. `fluxion plugin remove <id>` takes out what was installed, and leaves what you changed since. A plugin's code can do whatever a program on your computer can: install only those whose author you trust.
+
+## Upgrading a project
+
+`fluxion upgrade list <project>` says what has to change for the engine that the tool belongs to: what is changed for you, what is left to do by hand with the file and line, and which plugins need a later version. `fluxion upgrade <project>` copies the project beside itself, changes its code, scenes and the engine's number, builds the game and opens each scene once. `fluxion upgrade back <project>` puts every file back as it was; files that are new since stay. `--without-check` runs no code of the project.
+
+A change of the engine that breaks games comes with a step that mends them: a class in `Code/Tools/Upgrades` that derives from `UpgradeStep`, listed in `UpgradeSteps.All`. It renames members and types by what C# code means, and components, fields and values in the scenes; `ByHand` names the lines that only a person can change.
 
 ## CLI checks
 

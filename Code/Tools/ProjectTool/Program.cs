@@ -10,6 +10,8 @@
 // ExportCommand.
 // fluxion ide [<folder>]: gives an older project what C# IDEs need to start its game
 // so that it joins the editor: see IdeCommand.
+// fluxion use source|packages …: whether a game is built with the engine's source or
+// with an installed engine: see UseCommand.
 // fluxion plugin card|why …: the card of a plugin for the tools, and why one is
 // on or off: see PluginCommand.
 using Fluxion.Core.Project;
@@ -17,8 +19,8 @@ using Fluxion.Plugins.Scripting;
 using Fluxion.ProjectTool;
 
 const string RunUsage = "fluxion run [<folder>] [-- <the game's arguments>]";
-const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       " + RunUsage + "\n       " + DescribeCommand.Usage + "\n       " + SceneCommand.Usage + "\n       " + ExportCommand.Usage + "\n       " + IdeCommand.Usage
-    + "\n       fluxion plugin card <dll> [--out <file>] | fluxion plugin why <folder> | fluxion plugin look <folder>";
+const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       " + RunUsage + "\n       " + DescribeCommand.Usage + "\n       " + SceneCommand.Usage + "\n       " + ExportCommand.Usage + "\n       " + IdeCommand.Usage + "\n       " + UseCommand.Usage + "\n       " + UpgradeCommand.Usage
+    + "\n       fluxion plugin new|list|pack|look-into|add|remove|card|why|look … (fluxion plugin --help)";
 
 if (args is ["--help" or "-h" or "help"])
 {
@@ -35,6 +37,8 @@ try
     if (args.Length >= 1 && args[0] == "plugin") return PluginCommand.Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "export") return ExportCommand.Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "ide") return IdeCommand.Run(args.AsSpan(1));
+    if (args.Length >= 1 && args[0] == "use") return UseCommand.Run(args.AsSpan(1));
+    if (args.Length >= 1 && args[0] == "upgrade") return UpgradeCommand.Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "scene") return SceneCommand.Run(args.AsSpan(1));
     Console.Error.WriteLine("usage: " + Usage);
     return 2;

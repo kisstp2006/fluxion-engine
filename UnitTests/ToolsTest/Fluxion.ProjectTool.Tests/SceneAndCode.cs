@@ -13,12 +13,13 @@ static class SceneAndCode
     /// <summary>What does not fit, each in a sentence; none for a good starter.</summary>
     /// <param name="sceneFolder">All its scenes: one stands in another as an instance.</param>
     /// <param name="scriptFolder">Where its scripts and graphs are.</param>
-    public static List<string> Faults(string sceneFolder, string scriptFolder, CodeDescription code)
+    /// <param name="pluginFolder">Where the project's own plugins are: a scene may have an instance of one of theirs.</param>
+    public static List<string> Faults(string sceneFolder, string scriptFolder, CodeDescription code, string? pluginFolder = null)
     {
         var faults = new List<string>();
         var used = new HashSet<string>();
         var graphs = Directory.GetFiles(scriptFolder, GraphFiles, SearchOption.AllDirectories).ToDictionary(file => File.ReadAllText(file + IdEnding).Trim(), GraphOf);
-        var scenes = Directory.GetFiles(sceneFolder, "*.json", SearchOption.AllDirectories).ToDictionary(file => file, EntitiesOf);
+        var scenes = Directory.GetFiles(sceneFolder, "*.json", SearchOption.AllDirectories).Concat(ScenesIn(pluginFolder)).ToDictionary(file => file, EntitiesOf);
         var byId = scenes.Where(scene => File.Exists(scene.Key + IdEnding)).ToDictionary(scene => File.ReadAllText(scene.Key + IdEnding).Trim(), scene => scene.Value);
         foreach (var (file, entities) in scenes)
         {
@@ -123,6 +124,13 @@ static class SceneAndCode
                         faults.Add($"{on} has no {from}");
         }
     }
+
+    /// <summary>A plugin has other files of JSON too: its description, its words.</summary>
+    private static IEnumerable<string> ScenesIn(string? folder) => !Directory.Exists(folder) ? [] : Directory.GetFiles(folder, "*.json", SearchOption.AllDirectories).Where(static file =>
+    {
+        using var read = JsonDocument.Parse(File.ReadAllText(file));
+        return read.RootElement.ValueKind == JsonValueKind.Object && read.RootElement.TryGetProperty("entities", out _);
+    });
 
     private static Dictionary<string, JsonElement> EntitiesOf(string sceneFile)
     {
