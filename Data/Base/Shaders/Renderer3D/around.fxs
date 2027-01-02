@@ -88,7 +88,9 @@ void gather_around(vec3 p, vec3 vertex_n, vec3 n, vec3 v, float roughness, bool 
         around_coat = mix(around_coat, probe_coat_sum * share, covered);
     }
     float open = figures_open(p, pixel);
-    around_specular = around_specular * specular_occlusion(max(dot(n, v), 0.0), open, roughness);
+    if (open < 1.0) {
+        around_specular = around_specular * specular_occlusion(max(dot(n, v), 0.0), open, roughness);
+    }
     // What the screen found for an opaque surface it saw: the light from nearby over how open the point is, and
     // what it reflects where it is sure, for a surface no rougher than the block lets.
     if (gi_on_screen != 0u) {
