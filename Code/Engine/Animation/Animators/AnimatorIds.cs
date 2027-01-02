@@ -38,14 +38,18 @@ public static class AnimatorHash
     private const uint OffsetBasis = 2166136261;
     private const uint Prime = 16777619;
 
-    public static int Of(ReadOnlySpan<char> text)
+    public static int Of(ReadOnlySpan<char> text) => unchecked((int)GoOn(OffsetBasis, text));
+
+    /// <summary>The hash of <c>layer/path</c>, which is not put together for it.</summary>
+    public static int Of(ReadOnlySpan<char> layer, ReadOnlySpan<char> path) => unchecked((int)GoOn(GoOn(GoOn(OffsetBasis, layer), "/"), path));
+
+    private static uint GoOn(uint hash, ReadOnlySpan<char> text)
     {
-        var hash = OffsetBasis;
         foreach (var letter in text)
         {
             hash ^= letter;
             hash *= Prime;
         }
-        return unchecked((int)hash);
+        return hash;
     }
 }

@@ -110,10 +110,18 @@ public static class AnimatorEntities
     [GraphNode("Reset animator trigger", Words = "reset parameter")]
     public static void ResetAnimatorTrigger(this Entity entity, string name) => SetAnimatorFloat(entity, name, 0);
 
-    /// <summary>Whether the animator's layer is in the state at <paramref name="path"/>, <c>Base/Airborne/Fall</c>.</summary>
+    /// <summary>The state that a script names: by its path from the layer on, or by the one within the layer, which has its number beside it.</summary>
+    private static AnimatorState StateAt(AnimatorInstance instance, string path, int layer)
+    {
+        var state = AnimatorState.Of(path);
+        var layers = instance.Graph.Layers;
+        return instance.Graph.StateIndex(state.Hash) >= 0 || (uint)layer >= (uint)layers.Length ? state : new(AnimatorHash.Of(layers[layer].Name, path));
+    }
+
+    /// <summary>Whether the animator's layer is in the state at <paramref name="path"/>, <c>Airborne/Fall</c> or with the layer's name <c>Base/Airborne/Fall</c>.</summary>
     [GraphNode("Animator is in state", Words = "playing current")]
     public static bool IsInAnimatorState(this Entity entity, string path, int layer) =>
-        InstanceOf(entity)?.IsInState(AnimatorState.Of(path), new AnimatorLayer(layer)) ?? false;
+        InstanceOf(entity) is { } instance && instance.IsInState(StateAt(instance, path, layer), new AnimatorLayer(layer));
 
     /// <summary>How far the animator's layer is through its state: one a cycle.</summary>
     [GraphNode("Animator state time", Words = "time progress")]
@@ -124,13 +132,17 @@ public static class AnimatorEntities
 
     /// <summary>The animator's layer goes into the state at <paramref name="path"/> at once.</summary>
     [GraphNode("Play animator state", Words = "play start animation")]
-    public static void PlayAnimatorState(this Entity entity, string path, int layer) =>
-        InstanceOf(entity)?.Play(AnimatorState.Of(path), new AnimatorLayer(layer));
+    public static void PlayAnimatorState(this Entity entity, string path, int layer)
+    {
+        if (InstanceOf(entity) is { } instance) instance.Play(StateAt(instance, path, layer), new AnimatorLayer(layer));
+    }
 
     /// <summary>The animator's layer fades into the state at <paramref name="path"/> over <paramref name="seconds"/>.</summary>
     [GraphNode("Cross-fade to animator state", Words = "cross fade blend animation")]
-    public static void CrossFadeAnimatorState(this Entity entity, string path, float seconds, int layer) =>
-        InstanceOf(entity)?.CrossFade(AnimatorState.Of(path), seconds, new AnimatorLayer(layer));
+    public static void CrossFadeAnimatorState(this Entity entity, string path, float seconds, int layer)
+    {
+        if (InstanceOf(entity) is { } instance) instance.CrossFade(StateAt(instance, path, layer), seconds, new AnimatorLayer(layer));
+    }
 
     [GraphNode("Set animator layer weight", Words = "weight blend")]
     public static void SetAnimatorLayerWeight(this Entity entity, int layer, float weight) =>

@@ -145,6 +145,15 @@ internal static class AnimatorCharacterTests
         Apps.Steps(it.World, 2);
         Check(it.Animator.IsInState(AnimatorState.Of("Base/Locomotion")), $"{what}: up and running");
         Near(0, it.Turned(HumanBone.Hips), $"{what}: the hips back at rest", Within);
+
+        var person = it.Animator.Entity;
+        Check(person.IsInAnimatorState("Base/Locomotion", 0) && person.IsInAnimatorState("Locomotion", 0), $"{what}: a script may leave out the name of the layer, whose number it gives");
+        Check(!person.IsInAnimatorState("Crouch", 0) && !person.IsInAnimatorState("Nowhere", 0) && !person.IsInAnimatorState("Locomotion", layer: 9), $"{what}: and is told no for any other");
+        person.PlayAnimatorState("Jump", 0);
+        it.World.Step();
+        Check(person.IsInAnimatorState("Jump", 0), $"{what}: played by that name too");
+        person.PlayAnimatorState("Base/Locomotion", 0);
+        it.World.Step();
     }
 
     /// <summary>The FBX of three bones, its <c>.import</c> making them a person's hips, spine and chest.</summary>
