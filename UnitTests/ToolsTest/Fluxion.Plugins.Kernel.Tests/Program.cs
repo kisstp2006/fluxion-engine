@@ -10,6 +10,7 @@ using Fluxion.Plugins.Kernel.Tests.Shared;
     ("cards", CardTests.Run),
     ("order", OrderTests.Run),
     ("rows", HostTests.Run),
+    ("places", PlaceTests.Run),
     ("faults", FaultTests.Run),
     ("calls", CallTests.Run),
     ("words", WordsTests.Run),

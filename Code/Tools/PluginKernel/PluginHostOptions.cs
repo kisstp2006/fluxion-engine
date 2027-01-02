@@ -20,7 +20,8 @@ public sealed record PluginHostOptions
 /// <param name="FromSource">Its plugins are being written: they are loaded from memory, so that no build finds its DLL held
 /// and Windows does not look each new one over first, and newer code can take the place of theirs.</param>
 /// <param name="Ours">Its plugins come with the program.</param>
-public sealed record PluginFolder(string Path, bool FromSource, bool Ours);
+/// <param name="IsAsked">Its plugins are from somebody else, and nothing of one is loaded before <see cref="PluginChoices.MayRun"/> says that it may.</param>
+public sealed record PluginFolder(string Path, bool FromSource, bool Ours, bool IsAsked = false);
 
 /// <summary>Something that went wrong in a plugin.</summary>
 /// <param name="Doing">What it was doing, as "starting".</param>

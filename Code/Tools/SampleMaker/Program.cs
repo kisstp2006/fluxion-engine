@@ -16,6 +16,7 @@ Dictionary<string, Func<IEnumerable<(string File, byte[] Bytes)>>> samples = new
     ["light"] = Fluxion.SampleMaker.Booths.BoothFiles.All,
     ["physics"] = Fluxion.SampleMaker.Playground.PlaygroundFiles.All,
     ["platformer"] = Fluxion.SampleMaker.Platformer.PlatformerFiles.All,
+    ["plugin"] = () => [("template.png", PluginPicture.Preview())],
     ["room"] = () => RoomSounds.All().Select(each => ($"Assets/Sounds/{each.Name}.wav", each.Sound.ToWav())),
     ["materials"] = () => [("Assets/Form.glb", GalleryForm.Make())],
     ["shaders"] = Fluxion.SampleMaker.Showcase.ShowcaseFiles.All,

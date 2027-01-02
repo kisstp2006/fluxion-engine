@@ -43,14 +43,13 @@ static class OrderTests
 
         check.Same(Started(Solve(AsTheyAre, "c 1.0", "a 1.0 needs c 1.0", "b 1.0 with a 1.0", "d 1.0 with gone 1.0")), "c a b d", "each after what it needs and works with, and else by id");
 
-        var order = Solve(new() { Off = new HashSet<string> { "a" }, Untrusted = new HashSet<string> { "new" } },
-            "a 1.0", "b 1.0 needs a 1.0", "c 1.0 needs b 1.0 gone 2.1", "d 1.2", "e 1.0 needs d 1.3", "new 1.0", "f 1.0");
+        var order = Solve(new() { Off = new HashSet<string> { "a" } },
+            "a 1.0", "b 1.0 needs a 1.0", "c 1.0 needs b 1.0 gone 2.1", "d 1.2", "e 1.0 needs d 1.3", "f 1.0");
         check.Same(Started(order), "d f", "what needs nothing that is off is on");
         Is(order, "a", PluginStatus.Off, "", "A is switched off");
         Is(order, "b", PluginStatus.Waiting, "a", "B waits", "A, which is off");
         Is(order, "c", PluginStatus.Waiting, "b gone", "B, which waits itself", "gone 2.1.0, which is not here");
         Is(order, "e", PluginStatus.Waiting, "d", "D 1.3.0, and this is D 1.2.0");
-        Is(order, "new", PluginStatus.NotTrusted, "", "trusted");
         Is(order, "f", PluginStatus.On, "", "F is on");
 
         order = Solve(AsTheyAre, "a 1.0 needs b 1.0", "b 1.0 needs c 1.0", "c 1.0 needs a 1.0", "d 1.0 needs c 1.0", "e 1.0");
@@ -76,6 +75,11 @@ static class OrderTests
         PluginCard Placed(string id, bool ours) => new() { Id = id, Folder = ours ? "ours" : "theirs", Place = new("", FromSource: false, ours) };
         order = PluginSolver.Solve([Placed("ours", true), Placed("theirs", false)], new() { OnlyOurs = true });
         check.Same(Started(order), "ours", "only those that come with the program");
+        PluginCard[] asked = [.. ((string[])["known", "new"]).Select(id => new PluginCard { Id = id, Place = new("", FromSource: false, Ours: false, IsAsked: true) }), Placed("here", false)];
+        order = PluginSolver.Solve(asked, new() { MayRun = card => card.Id == "known" });
+        check.Same(Started(order), "here known", "one from elsewhere waits until somebody says that it may run");
+        Is(order, "new", PluginStatus.NotTrusted, "", "trusted");
+        check.Same(Started(PluginSolver.Solve(asked, AsTheyAre)), "here", "and a program that does not say has none of them");
         order = PluginSolver.Solve([Placed("a", true), Placed("a", false)], AsTheyAre);
         check.That(order.Started.Single().Folder == "ours" && order.States["a"].Reason.Contains("theirs"), "of one id the first wins, and says so");
     }

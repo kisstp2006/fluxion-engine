@@ -17,7 +17,7 @@ public sealed partial class PluginHost : IDisposable
     /// <summary>How soon work beside the window that waits for a turn sees that it is to stop.</summary>
     private static readonly TimeSpan LooksUpEvery = TimeSpan.FromMilliseconds(20);
 
-    private readonly PluginHostOptions _options;
+    private PluginHostOptions _options;
     /// <summary>The window's thread; without one, plugins are started and closed on any but that of their own work.</summary>
     private readonly SynchronizationContext? _window = SynchronizationContext.Current;
     private readonly int _windowThread = Environment.CurrentManagedThreadId;
@@ -78,6 +78,11 @@ public sealed partial class PluginHost : IDisposable
     }
 
     public PluginOrder Order { get; private set; }
+
+    /// <summary>The places that plugins are looked for in now.</summary>
+    public IReadOnlyList<PluginFolder> Folders => _options.Folders;
+    /// <summary>Only the plugins that come with the program are started, whatever else there is.</summary>
+    public bool OnlyOurs => _options.Choices.OnlyOurs;
 
     /// <summary>The cards of all plugins there are, on or off, as they can be read: a state may be of one that cannot.</summary>
     public IReadOnlyList<PluginCard> All => InTurn(() => (PluginCard[])[.. Cards.DistinctBy(card => card.Id)]);
@@ -170,6 +175,42 @@ public sealed partial class PluginHost : IDisposable
         foreach (var card in Cards)
             if (_broken.ContainsKey(card.Id) && NeedsIt(card, id)) _broken.Remove(card.Id);
         return _unsettled = true;
+    });
+
+    /// <summary>Reads anew what lies in one of the places, as after a build into it: the plugin there is started with its newer code, whatever it is called now.</summary>
+    public void Renew(PluginFolder place) => InTurn(() =>
+    {
+        string[] known = [.. _found.Where(found => found.Place == place).Select(found => found.Id)];
+        foreach (var id in known) Reload(id);
+        if (known.Length == 0) LookIn(Folders);
+        return 0;
+    });
+
+    /// <summary>Looks for plugins in other places than before, as a project with some of its own is opened or closed: those in places that are no longer named go, and those
+    /// in new ones come. A plugin that stays is the one it was; <see cref="Reload"/> reads it again.</summary>
+    public void LookIn(IReadOnlyList<PluginFolder> folders) => InTurn(() =>
+    {
+        var known = _found.ToDictionary(found => (found.Place, found.File));
+        var before = Chosen();
+        _options = _options with { Folders = folders };
+        // What comes with the program is the same as long as it runs.
+        FoundPlugin[] now = [.. folders.SelectMany(place => place.Ours && _found.Exists(found => found.Place == place) ? _found.Where(found => found.Place == place)
+            : PluginFinder.Find(_options, place).Select(found => known.GetValueOrDefault((place, found.File), found)))];
+        _found.Clear();
+        _found.AddRange(now);
+        var after = Chosen();
+        foreach (var (id, file) in before)
+        {
+            if (after.GetValueOrDefault(id) == file) continue;
+            // Another one is called the same, or none any more: what is known of it is not of that one.
+            TryAgain(id);
+            _staying.Remove(id);
+            lock (_noting) _problems.RemoveAll(problem => problem.PluginId == id);
+            if (after.ContainsKey(id)) _again.Add(id);
+        }
+        return _unsettled = true;
+
+        Dictionary<string, string> Chosen() => _found.DistinctBy(found => found.Id).ToDictionary(found => found.Id, found => found.File);
     });
 
     public void Dispose() => InTurn(() =>

@@ -9,7 +9,7 @@
     <Description>Finds, orders, starts and guards the plugins a program is made of. It knows no window, scene or asset, and stands on .NET alone.</Description>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="build/EditorPlugin.targets" Pack="true" PackagePath="build" />
+    <None Include="build/*.targets" Pack="true" PackagePath="build" />
     <InternalsVisibleTo Include="Fluxion.Plugins.Kernel.Tests" />
   </ItemGroup>
 </Project>

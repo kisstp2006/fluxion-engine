@@ -31,7 +31,9 @@ public sealed record PluginState(PluginStatus Status, string Reason, IReadOnlyLi
 public sealed record PluginChoices
 {
     public IReadOnlySet<string> Off { get; init; } = NoIds;
-    public IReadOnlySet<string> Untrusted { get; init; } = NoIds;
+    /// <summary>Whether a plugin from a place where that is asked (<see cref="PluginFolder.IsAsked"/>) may run on this computer, by what somebody said of it. It is asked each time
+    /// that plugins are put in order, so a program that heard another answer has them looked for again (<see cref="PluginHost.LookIn"/>).</summary>
+    public Func<PluginCard, bool> MayRun { get; init; } = static _ => false;
     /// <summary>The version of the program's public library; while it is 0.0.0 no plugin is asked what it was written
     /// against.</summary>
     public PluginVersion EditorApi { get; init; }

@@ -13,11 +13,12 @@ internal static class PluginFinder
 
     /// <summary>All there are, those to be preferred first: by place, and in one place the newest version that fits the
     /// program, as programs of several ages may use the same installed plugins.</summary>
-    public static List<FoundPlugin> Find(PluginHostOptions options) =>
-        [.. options.Folders.SelectMany(place => In(place, place.Path, FoldersDeep)
-            .OrderBy(found => found.Id, StringComparer.Ordinal)
-            .ThenByDescending(found => found.Card is { } card && (card.EditorApi is not { } wanted || options.Choices.EditorApi == default || options.Choices.EditorApi.Serves(wanted)))
-            .ThenByDescending(found => found.Card?.Version))];
+    public static List<FoundPlugin> Find(PluginHostOptions options) => [.. options.Folders.SelectMany(place => Find(options, place))];
+
+    public static IEnumerable<FoundPlugin> Find(PluginHostOptions options, PluginFolder place) => In(place, place.Path, FoldersDeep)
+        .OrderBy(found => found.Id, StringComparer.Ordinal)
+        .ThenByDescending(found => found.Card is { } card && (card.EditorApi is not { } wanted || options.Choices.EditorApi == default || options.Choices.EditorApi.Serves(wanted)))
+        .ThenByDescending(found => found.Card?.Version);
 
     /// <param name="knownId">The plugin's id, where its card could be read before.</param>
     public static FoundPlugin Read(PluginFolder place, string file, string? knownId = null)

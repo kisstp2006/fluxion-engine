@@ -46,7 +46,7 @@ internal sealed class SolverAttempt
         PluginState Off(PluginStatus status, string reason) => new(status, $"{card.Title} {reason}.", []);
         if (choices.Off.Contains(card.Id)) return Off(PluginStatus.Off, "is switched off");
         if (choices.OnlyOurs && card.Place is not { Ours: true }) return Off(PluginStatus.Off, "is off, as only the plugins that come with the program are started this time");
-        if (choices.Untrusted.Contains(card.Id)) return Off(PluginStatus.NotTrusted, "has not been trusted to run yet");
+        if (card.Place is { IsAsked: true } && !choices.MayRun(card)) return Off(PluginStatus.NotTrusted, "has not been trusted to run yet");
         if (card.EditorApi is { } wanted && choices.EditorApi is var has && has != default && !has.Serves(wanted))
             return Off(wanted.CompareTo(has) > 0 ? PluginStatus.TooNew : PluginStatus.TooOld, $"is written for version {wanted} of the program, and this is {has}");
         return faults.GetValueOrDefault(card.Id);

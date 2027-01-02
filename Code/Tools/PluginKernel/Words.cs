@@ -22,7 +22,6 @@ public sealed class Words
     }
 
     private readonly PluginOrder _order;
-    private readonly string _language;
     private readonly string? _usersFile;
     private readonly List<PluginProblem> _problems = [];
     private readonly Dictionary<string, Word> _words;
@@ -30,7 +29,7 @@ public sealed class Words
 
     private Words(PluginOrder order, string language, string? usersFile)
     {
-        (_order, _language, _usersFile) = (order, language, usersFile);
+        (_order, Language, _usersFile) = (order, language, usersFile);
         _english = InEnglish();
         _words = In(language);
     }
@@ -38,6 +37,9 @@ public sealed class Words
     /// <summary>Reads the words of the plugins that are on, and the titles of the others.</summary>
     /// <param name="usersFile">Words of the user's own, by their whole ids, which win over all others.</param>
     public static Words Of(PluginOrder order, string language, string? usersFile) => new(order, language, usersFile);
+
+    /// <summary>The language that is asked for, as <c>en</c>: what is missing in it is in English.</summary>
+    public string Language { get; }
 
     /// <summary>The files that could not be read. Their texts are taken from what comes after them.</summary>
     public IReadOnlyList<PluginProblem> Problems => _problems;
@@ -64,7 +66,7 @@ public sealed class Words
     /// <summary>The ids that have a text in English and none in a language, for whoever translates.</summary>
     public IReadOnlyList<string> Missing(string language)
     {
-        var there = language == _language ? _words : In(language);
+        var there = language == Language ? _words : In(language);
         return [.. _english.Keys.Where(id => !there.ContainsKey(id)).Order(StringComparer.Ordinal)];
     }
 

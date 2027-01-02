@@ -1,0 +1,9 @@
+<!-- What the project wizard and the "new" command show. Shares names folders beside this one whose files the project has too, and each Option one way to have it made, the first
+     where none is chosen: what it shares goes before the template's own files. A plugin made in a project that is there is this one too, of which it takes the folder Plugins. -->
+<Template Name="Plugin" Description="A plugin for the game and the editor, with a room to try it in" Group="Plugins" Order="120"
+          Title="Turntable" Requires="Renderer3D" Shares="3d-basic"
+          Controls="Use the arrow keys to orbit the cube. Press Esc to quit.">
+  <Option Id="both" Name="Game and editor" Shares="plugin-for-game,plugin-for-editor" />
+  <Option Id="game" Name="Game only" Shares="plugin-for-game" />
+  <Option Id="editor" Name="Editor only" Shares="plugin-for-editor,plugin-for-editor-alone" />
+</Template>

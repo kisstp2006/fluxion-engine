@@ -40,6 +40,7 @@ static class WordsTests
             check.That(words.Missing("de").Contains("acme.a.one") && words.Missing("en").Count == 0 || words.Missing("en").All(id => id.EndsWith(".title")), "what another language lacks");
             check.Same($"{words["acme.off.title"]}, {words["acme.off.side.title"]}, {words["acme.off.last.title"]}, {words["acme.off.inner"]}", "Mellette, Oldalt, Utolsó, acme.off.inner", "one that is off has its titles, by which a person finds it, and nothing else");
             check.Same(host.Problems.Count, 0, "problems");
+            check.Same(words.Language, "hu", "the language they are in");
         }
 
         var english = Words.Of(PluginHost.Look(options), "en", null);
