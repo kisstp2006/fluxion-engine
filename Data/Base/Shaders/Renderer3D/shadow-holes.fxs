@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Where a shadow caster has holes. Leaves stand before each other in a shadow, and it has more pixels than the picture: each of them asked its
+// material again, which took longer than all else of the shadow. What the material says is the same all over a triangle, so the corners bring it
+// and the pixels only read its picture. Included after holes.fxs.
+
+// Its alpha cutoff, its colour's alpha, and how many texels its picture is across and down.
+varying vec4 caster_cut;
+varying int caster_material;
+// The code of its picture, its flags, and the number of its custom surface shader.
+varying int caster_picture;
+varying int caster_flags;
+varying int caster_shader;
+
+// Where a pixel's place is not yet moved, turned and scaled as the material says, its picture's code is below nought: it moves with time, as a mask
+// says at each pixel.
+int caster_picture_of(uint material) {
+    int picture = int(material_details(material).x + 0.5);
+    return material_at(material, material_texel_turn).w > 0.0 ? -1 - picture : picture;
+}
+
+vec2 caster_uv(uint material, int picture, vec2 picture_place) {
+    return picture < 0 ? picture_place : material_uv(material, picture_place);
+}
+
+vec4 caster_cut_of(uint material) {
+    return vec4(material_details(material).z, material_colour(material).a, material_at(material, material_texel_cut).xy);
+}
+
+bool caster_has_hole(uint material, int picture, int flags, int number, vec4 cut, vec2 corner_place, vec3 here, vec2 pixel) {
+    vec2 place = corner_place;
+    if (picture < 0) {
+        place = material_uv(material, animated_place(material, corner_place));
+    }
+    float code = float(picture < 0 ? -1 - picture : picture);
+    float grain = still_grain(pixel);
+    bool hole = false;
+    if (custom_shaders != 0u && cut.x < 0.0) {
+        vec4 details = vec4(code, material_details(material).y, cut.x, float(flags));
+        run_custom_surface_told(here, flat_normal(here), place, material, details, cut.y, uint(number), false);
+        hole = is_cut_by_shader(cut.x, grain);
+    } else {
+        hole = is_cut(cut.y * picture_colour(code, place).a, cut.x, place, cut.zw, grain);
+    }
+    return hole;
+}

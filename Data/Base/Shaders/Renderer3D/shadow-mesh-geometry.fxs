@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The mesh path's shadow casters of one job and kind: a task group of 32 for each of its work items, a thread for
-// each meshlet, choosing its level and testing it as the compute path's culling does; the mesh stage places each kept
-// meshlet's vertices through the job's matrix, every triangle kept, as both faces cast. Included after types.fxs,
-// placing.fxs and shadow-types.fxs by the shadow mesh passes, which add their fragment stage.
+// each meshlet, choosing its level and testing it as the compute path's culling does. The mesh stages are in the shadow mesh passes
+// that include this after types.fxs, placing.fxs and shadow-types.fxs: each places a kept meshlet's vertices through the job's matrix, every triangle
+// kept, as both faces cast, and brings what its fragment stage reads.
 
 readonly buffer Instance instances : 0;
 readonly buffer Meshlet meshlets : 1;
@@ -14,11 +14,6 @@ readonly buffer vec4 bounds : 6;
 readonly buffer ShadowJob jobs : 7;
 
 #include "shadow-culling.fxs"
-
-// Read where a custom surface shader says where the holes are.
-varying vec3 surface_place;
-varying vec2 uv;
-varying int material;
 
 // The meshlets kept, then their instance.
 payload uint chosen[33];
@@ -77,27 +72,27 @@ task(32) {
     dispatch_mesh(kept_count, 1u, 1u);
 }
 
-mesh(32) triangles(64, 124) {
-    uint meshlet = chosen[group_id.x];
-    uint instance = chosen[payload_instance];
-    uint counts = meshlets[meshlet].counts;
-    uint vertex_count = counts & 255u;
-    uint triangle_count = (counts >> 8u) & 255u;
-    uint drawn_material = instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
-    set_mesh_outputs(vertex_count, triangle_count);
-    for (uint corner = local_index; corner < vertex_count; corner += 32u) {
-        uint now = instances[instance].vertex_base + meshlet_data[meshlets[meshlet].vertex_offset + corner];
-        vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
-            vec3(pool[now].x, pool[now].y, pool[now].z));
-        vec4 whole = vec4(place, 1.0);
-        position[corner] = vec4(dot(drawn_x, whole), dot(drawn_y, whole), dot(drawn_z, whole), dot(drawn_w, whole));
-        surface_place[corner] = place;
-        uv[corner] = vec2(pool[now].u, pool[now].v);
-        material[corner] = int(drawn_material);
-    }
-    for (uint corner_set = local_index; corner_set < triangle_count; corner_set += 32u) {
-        uint corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
-        indices[corner_set] = uvec3(corners & 255u, (corners >> 8u) & 255u, (corners >> 16u) & 255u);
-        cull_primitive[corner_set] = false;
-    }
+// --- For the mesh stages: a caster's meshlet, and where its corners are
+
+uint caster_material_of(uint instance, uint meshlet) {
+    return instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
+}
+
+uint corner_vertex(uint instance, uint meshlet, uint corner) {
+    return instances[instance].vertex_base + meshlet_data[meshlets[meshlet].vertex_offset + corner];
+}
+
+vec3 corner_place(uint instance, uint vertex_number) {
+    return placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+        vec3(pool[vertex_number].x, pool[vertex_number].y, pool[vertex_number].z));
+}
+
+vec4 drawn_at(vec3 place) {
+    vec4 whole = vec4(place, 1.0);
+    return vec4(dot(drawn_x, whole), dot(drawn_y, whole), dot(drawn_z, whole), dot(drawn_w, whole));
+}
+
+uvec3 triangle_corners(uint meshlet, uint number) {
+    uint corners = meshlet_data[meshlets[meshlet].triangle_offset + number];
+    return uvec3(corners & 255u, (corners >> 8u) & 255u, (corners >> 16u) & 255u);
 }

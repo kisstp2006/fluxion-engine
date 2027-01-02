@@ -1,18 +1,52 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The mesh path's shadow casters of alpha-tested surfaces, leaving out the pixels in their holes (holes.fxs): their pictures from the table.
+// The mesh path's shadow casters of alpha-tested surfaces, culled by shadow-mesh-geometry.fxs, leaving out the pixels in their holes
+// (shadow-holes.fxs): their pictures from the table.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
 #include "look.fxs"
 #include "lighting.fxs"
+#include "pictures-table.fxs"
+#include "holes.fxs"
+#include "shadow-holes.fxs"
 #include "shadow-types.fxs"
 #include "shadow-mesh-geometry.fxs"
 
-#include "pictures-table.fxs"
-#include "holes.fxs"
+varying vec3 surface_place;
+varying vec2 uv;
+
+mesh(32) triangles(64, 124) {
+    uint meshlet = chosen[group_id.x];
+    uint instance = chosen[payload_instance];
+    uint counts = meshlets[meshlet].counts;
+    uint corner_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    uint material = caster_material_of(instance, meshlet);
+    vec4 cut = caster_cut_of(material);
+    int picture = caster_picture_of(material);
+    int flags = int(material_details(material).w + 0.5);
+    int shader = int(custom_number_of(material));
+    set_mesh_outputs(corner_count, triangle_count);
+    for (uint corner = local_index; corner < corner_count; corner += 32u) {
+        uint now = corner_vertex(instance, meshlet, corner);
+        vec3 place = corner_place(instance, now);
+        position[corner] = drawn_at(place);
+        surface_place[corner] = place;
+        uv[corner] = caster_uv(material, picture, vec2(pool[now].u, pool[now].v));
+        caster_cut[corner] = cut;
+        caster_material[corner] = int(material);
+        caster_picture[corner] = picture;
+        caster_flags[corner] = flags;
+        caster_shader[corner] = shader;
+    }
+    for (uint number = local_index; number < triangle_count; number += 32u) {
+        indices[number] = triangle_corners(meshlet, number);
+        cull_primitive[number] = false;
+    }
+}
 
 fragment {
-    if (has_hole(uint(material), uv, surface_place, flat_normal(surface_place), false, still_grain(frag_coord))) {
+    if (caster_has_hole(uint(caster_material), caster_picture, caster_flags, caster_shader, caster_cut, uv, surface_place, frag_coord)) {
         discard;
     }
 }

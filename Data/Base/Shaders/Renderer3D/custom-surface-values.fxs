@@ -10,17 +10,17 @@
 
 const vec3 flat_normal_texel = vec3(0.5, 0.5, 1.0);
 
-void run_custom_surface(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material, bool back_face) {
-    vec4 details = material_details(material);
+// uv is where its pictures are read, details as material_details has them, alpha its colour's, and number its shader's: whoever knows them already spares
+// reading them of the material.
+void run_custom_surface_told(vec3 here, vec3 smooth_normal, vec2 uv, uint material, vec4 details, float alpha, uint number, bool back_face) {
     uint flags = uint(details.w + 0.5);
-    vec2 uv = material_uv(material, animated_place(material, picture_place));
-    vec4 base = material_colour(material) * picture_colour(details.x, uv);
+    vec4 base = vec4(material_colour(material).rgb, alpha) * picture_colour(details.x, uv);
     vec3 n = normalize(smooth_normal);
     vec3 facing = back_face ? -n : n;
     find_frame(facing, ddx(here), ddy(here), ddx(uv), ddy(uv));
     mend_frame(facing);
     if ((flags & material_unlit) != 0u) {
-        custom_run(material, uv, here, n, frame_tangent, frame_bitangent, base, 0.0, 1.0, vec3(0.0), flat_normal_texel, 1.0);
+        custom_run_numbered(number, material, uv, here, n, frame_tangent, frame_bitangent, base, 0.0, 1.0, vec3(0.0), flat_normal_texel, 1.0);
     } else {
         vec4 metal_rough = material_at(material, material_texel_metal);
         vec4 surface_maps = material_at(material, material_texel_maps);
@@ -49,6 +49,11 @@ void run_custom_surface(vec3 here, vec3 smooth_normal, vec2 picture_place, uint 
         }
         vec3 normal_texel = metal_rough.w >= 0.0 ? picture_numbers(metal_rough.w, uv).xyz : flat_normal_texel;
         float occlusion = 1.0 + surface_maps.y * (number_or(surface_maps.z, uv, 1.0) - 1.0);
-        custom_run(material, uv, here, facing, frame_tangent, frame_bitangent, base, metallic, roughness, emitted, normal_texel, occlusion);
+        custom_run_numbered(number, material, uv, here, facing, frame_tangent, frame_bitangent, base, metallic, roughness, emitted, normal_texel, occlusion);
     }
+}
+
+void run_custom_surface(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material, bool back_face) {
+    run_custom_surface_told(here, smooth_normal, material_uv(material, animated_place(material, picture_place)), material, material_details(material),
+        material_colour(material).a, custom_number_of(material), back_face);
 }

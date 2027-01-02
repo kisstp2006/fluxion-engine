@@ -40,6 +40,15 @@ float drawn_share(float alpha, float cutoff, vec2 across, vec2 down) {
     return clamp((share - 0.5) * times + 0.5, 0.0, 1.0);
 }
 
+// Whether a place on a picture that has so much alpha is cut away, by a cutoff as the material's details have it. The picture is so many texels large.
+bool is_cut(float alpha, float cutoff, vec2 at, vec2 size, float grain) {
+    bool cut = alpha < cutoff;
+    if (cutoff >= soft_cutoff) {
+        cut = drawn_share(alpha, cutoff - soft_cutoff, ddx(at) * size, ddy(at) * size) <= fract(grain + dot(at, grain_by_place));
+    }
+    return cut;
+}
+
 float cut_alpha(uint material, float picture, vec2 at) {
     return material_colour(material).a * picture_colour(picture, at).a;
 }
@@ -49,13 +58,11 @@ bool cut_out(uint material, vec2 picture_place, float grain) {
     bool cut = false;
     if (details.z > 0.0) {
         vec2 at = material_uv(material, animated_place(material, picture_place));
-        float alpha = cut_alpha(material, details.x, at);
-        if (details.z < soft_cutoff) {
-            cut = alpha < details.z;
-        } else {
-            vec2 size = material_at(material, material_texel_cut).xy;
-            cut = drawn_share(alpha, details.z - soft_cutoff, ddx(at) * size, ddy(at) * size) <= fract(grain + dot(at, grain_by_place));
+        vec2 size = vec2(0.0);
+        if (details.z >= soft_cutoff) {
+            size = material_at(material, material_texel_cut).xy;
         }
+        cut = is_cut(cut_alpha(material, details.x, at), details.z, at, size, grain);
     }
     return cut;
 }

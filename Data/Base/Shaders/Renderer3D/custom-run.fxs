@@ -11,8 +11,8 @@ uint custom_number_of(uint material) {
     return uint(material_at(material, material_texel_surface).x);
 }
 
-void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec3 bitangent, vec4 base, float metallic, float roughness, vec3 emitted,
-                vec3 normal_texel, float occlusion) {
+void custom_run_numbered(uint number, uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec3 bitangent, vec4 base, float metallic, float roughness,
+                         vec3 emitted, vec3 normal_texel, float occlusion) {
     ALBEDO = base.rgb;
     ALPHA = base.a;
     METALLIC = metallic;
@@ -30,5 +30,10 @@ void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec3 bi
     CAMERA_POSITION = eye_place.xyz;
     TIME = clock.x;
     custom_material = material;
-    custom_surface(custom_number_of(material));
+    custom_surface(number);
+}
+
+void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec3 bitangent, vec4 base, float metallic, float roughness, vec3 emitted,
+                vec3 normal_texel, float occlusion) {
+    custom_run_numbered(custom_number_of(material), material, uv, here, n, tangent, bitangent, base, metallic, roughness, emitted, normal_texel, occlusion);
 }

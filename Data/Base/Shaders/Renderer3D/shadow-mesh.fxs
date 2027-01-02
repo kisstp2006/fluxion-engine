@@ -1,9 +1,25 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The mesh path's shadow casters of solid surfaces: culled and drawn by shadow-mesh-geometry.fxs, depth alone.
+// The mesh path's shadow casters of solid surfaces: culled by shadow-mesh-geometry.fxs, depth alone.
 #include "types.fxs"
 #include "placing.fxs"
 #include "shadow-types.fxs"
 #include "shadow-mesh-geometry.fxs"
+
+mesh(32) triangles(64, 124) {
+    uint meshlet = chosen[group_id.x];
+    uint instance = chosen[payload_instance];
+    uint counts = meshlets[meshlet].counts;
+    uint corner_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    set_mesh_outputs(corner_count, triangle_count);
+    for (uint corner = local_index; corner < corner_count; corner += 32u) {
+        position[corner] = drawn_at(corner_place(instance, corner_vertex(instance, meshlet, corner)));
+    }
+    for (uint number = local_index; number < triangle_count; number += 32u) {
+        indices[number] = triangle_corners(meshlet, number);
+        cull_primitive[number] = false;
+    }
+}
 
 fragment {
 }
