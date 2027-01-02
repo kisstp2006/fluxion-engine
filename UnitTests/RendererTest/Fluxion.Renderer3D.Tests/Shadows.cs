@@ -52,7 +52,9 @@ static class Shadows
         ContactOfAWire(graphics, files, path, check);
         Moving(graphics, files, path, check);
         RectanglesApart(path, check);
+        SquaresMarked(path, check);
         MovingApart(graphics, files, path, check);
+        ManyMoving(graphics, files, path, check);
         SlenderMoving(graphics, files, path, check, isSun: true);
         SlenderMoving(graphics, files, path, check, isSun: false);
         DustAlone(graphics, files, path, check);
@@ -63,6 +65,7 @@ static class Shadows
         ThroughGlass(graphics, files, path, check, "sun", new DirectionalLight3D { Illuminance = WideLux }, behind: -1.2f);
         TurnedDown(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
+        WalkedPast(graphics, files, path, check);
         DayPassing(graphics, files, path, check);
         SeenClose(graphics, files, path, check);
         FittedAfterTheFirst(graphics, files, path, check);
@@ -785,6 +788,80 @@ static class Shadows
         check(isSo, $"{path}, where things moved in a shadow is told by a few rectangles that do not meet");
     }
 
+    /// <summary>Rectangles marked by chance in a window that moves about: what is told of them holds each, meets nothing else that is told, and is hardly more than they are.</summary>
+    private static void SquaresMarked(GeometryPath3D path, Action<bool, string> check)
+    {
+        const int rounds = 300, added = 12, longest = 300, moves = 3, plenty = 4096;
+        var chance = new Random(2);
+        var (holds, apart, close) = (true, true, true);
+        for (var round = 0; round < rounds; round++)
+        {
+            var side = 256 << chance.Next(5);
+            // What leaves the window is forgotten; a square that it touched at the edge may still come back.
+            var (squares, all, unforgotten) = (new TexelSquares(), new List<TexelRect>(), new List<TexelRect>());
+            for (var at = 0; at < added; at++)
+            {
+                var (left, top) = (chance.Next(side), chance.Next(side));
+                all.Add(new TexelRect(left, top, left + chance.Next(1, longest), top + chance.Next(1, longest)).Within(side));
+                unforgotten.Add(all[^1]);
+                squares.Mark(all[^1], side);
+            }
+            for (var move = 0; move < moves; move++)
+            {
+                var (across, down) = (chance.Next(-side / 4, side / 4), chance.Next(-side / 4, side / 4));
+                squares.Shift(across, down, side);
+                TexelRect Moved(TexelRect rect) => new(rect.Left + across, rect.Top + down, rect.Right + across, rect.Bottom + down);
+                unforgotten = [.. unforgotten.Select(Moved)];
+                all = [.. all.Select(rect => Moved(rect).Within(side)).Where(static rect => !rect.IsEmpty)];
+            }
+            var pieces = new List<ShadowPiece>();
+            squares.AddTo(pieces, round, side, plenty);
+            holds &= all.All(rect => pieces.Sum(piece => piece.Rect.Shared(rect) is { IsEmpty: false } shared ? shared.Area : 0) == rect.Area);
+            apart &= !pieces.Any(one => pieces.Any(other => one != other && one.Rect.Meets(other.Rect)));
+            // A square, and one more for each time it moved by a part of one, on either side of what was marked.
+            var margin = Math.Max(side / 64, 16) * (1 + moves);
+            close &= pieces.All(piece => piece.View == round && unforgotten.Any(rect => new TexelRect(rect.Left - margin, rect.Top - margin, rect.Right + margin, rect.Bottom + margin).Meets(piece.Rect)));
+            pieces.Clear();
+            squares.AddTo(pieces, round, side, most: 1);
+            holds &= pieces.Count <= 1 && all.All(rect => pieces[0].Rect.Holds(rect));
+        }
+        check(holds && apart && close, $"{path}, where many things moved in a shadow is told by squares: they hold all of it {holds}, do not meet {apart}, are near it {close}");
+    }
+
+    /// <summary>A field of small boxes that all move under a sun: the shadow is copied about where they are and not all over, and the picture is that of boxes that stand there.</summary>
+    private static void ManyMoving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int across = 14, steps = 6, mostDiffering = 40;
+        const float lux = 100_000, apart = 1.5f, mostCopied = 0.3f;
+        Vector3 size = new(0.2f), step = new(0.02f, 0, 0.01f);
+        (Stage Stage, Entity[] Boxes) Placed(Vector3 from)
+        {
+            var made = Lit(graphics, files, path, SunCamera, SunTarget, lux * Grey / MathF.PI);
+            Ground(made);
+            var boxes = Enumerable.Range(0, across * across).Select(at => Box(made, size, from + new Vector3((at % across - across / 2) * apart, size.Y / 2, (at / across - across / 2) * apart))).ToArray();
+            Sun(made, lux, -Vector3.UnitY).Add(new Shadow3D());
+            made.Draw(StillFrames);
+            return (made, boxes);
+        }
+        var (stage, moving) = Placed(Vector3.Zero);
+        using var _ = stage;
+        var moved = Array.Empty<byte>();
+        for (var at = 0; at < steps; at++)
+        {
+            foreach (var box in moving) box.Get<Transform3D>().Value.Position += step;
+            moved = stage.Draw(1);
+        }
+        var drawn = stage.Renderer.ShadowStatistics;
+        var views = Enumerable.Range(0, drawn.Views).Sum(view => (long)stage.Renderer.ShadowViewSide(view) * stage.Renderer.ShadowViewSide(view));
+        check(drawn.CopiedTexels > 0 && Limit.AtMost(drawn.CopiedTexels, views * mostCopied), $"{path}, a field of {moving.Length} boxes that move: {drawn.CopiedTexels} of {views} texels of shadow are copied");
+        var (still, _) = Placed(steps * step);
+        using (still)
+        {
+            var differing = Pictures.Differing(moved, still.Draw(1));
+            check(Limit.AtMost(differing, mostDiffering), $"{path}, a field of boxes that moved has the shadows of boxes that stand there ({differing} pixels differ)");
+        }
+    }
+
     private const float WideLux = 1_000, WideHeight = 4, PlateHeight = 2;
 
     /// <summary>A place on the ground under a plate whose edge is over its middle, the light straight above the edge.</summary>
@@ -962,11 +1039,12 @@ static class Shadows
         }
     }
 
-    /// <summary>A pole that slides through the air: no more of the shadow is drawn than a slender box takes, and none of the pole is cut off.</summary>
+    /// <summary>A pole that slides through the air: no more of the shadow is copied than a slender box takes, and none of the pole is cut off.</summary>
     private static void SlenderMoving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, bool isSun)
     {
         const int mostDiffering = 20, steps = 6;
-        const float lux = 1_000, height = 3, mostOfCube = 0.5f;
+        // The ball round both is the same. Both are told in squares, of which a pole thinner than one takes more than its share.
+        const float lux = 1_000, height = 3, mostOfCube = 0.65f;
         Vector3 pole = new(0.1f, 0.1f, 2), place = new(0, 1, 0), step = new(0.07f, 0, 0);
         var cubeSide = pole.Length() / MathF.Sqrt(3);
         var light = isSun ? "sun" : "lamp";
@@ -993,7 +1071,7 @@ static class Shadows
                     thing.Get<Transform3D>().Value.Position = place + at * step;
                     picture = stage.Draw(1);
                 }
-                return stage.Renderer.ShadowStatistics.MoverTexels;
+                return stage.Renderer.ShadowStatistics.CopiedTexels;
             }
         }
         var cube = Drawn(new Vector3(cubeSide), out _);
@@ -1031,7 +1109,7 @@ static class Shadows
             if (isNear) near.Get<Transform3D>().Value.Position = one + at * step;
             if (isFar) far.Get<Transform3D>().Value.Position = other + at * step;
             stage.Draw(1);
-            return stage.Renderer.ShadowStatistics.MoverTexels;
+            return stage.Renderer.ShadowStatistics.CopiedTexels;
         }
         var (first, second, both) = (0L, 0L, 0L);
         for (var at = 1; at <= steps; at++) first = Drawn(true, false, at);
@@ -1251,5 +1329,39 @@ static class Shadows
         var with = stage.Draw(1);
         Compare(stage, without, with, [new(-2.5f, 0, 0), new(-1, 0, 1.5f), new(0, 0, 2), new(-1.5f, 0, -1.5f)], LitTolerance,
             [new(-1, 0, 0), new(-0.7f, 0, -0.3f)], Shadowed, $"{path}, cascades scrolled", check);
+    }
+
+    /// <summary>A walk past many posts under the sun: what came into the shadows on the way is as in a picture of a camera that was there from the start, also where the card
+    /// knows from afar which places are wholly lit or dark.</summary>
+    private static void WalkedPast(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int posts = 24, steps = 80, mostDiffering = 60;
+        const float lux = 100_000, apart = 1.3f, stride = 0.25f;
+        Vector3 size = new(0.15f, 1.5f, 0.15f);
+        Stage Placed()
+        {
+            var made = Lit(graphics, files, path, SunCamera, SunTarget, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+            Ground(made);
+            for (var at = 0; at < posts; at++) Box(made, size, new Vector3(at * apart, size.Y / 2, at % 3 - 1));
+            Sun(made, lux, Vector3.Normalize(new Vector3(-1, -1, 0))).Add(new Shadow3D());
+            return made;
+        }
+        static void Stand(Stage stage, int step)
+        {
+            var along = new Vector3(step * stride, 0, 0);
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(SunCamera + along) with { Rotation = DarkAndBright.Facing(SunTarget - SunCamera) };
+        }
+        using var walked = Placed();
+        walked.Draw(StillFrames);
+        for (var step = 1; step <= steps; step++)
+        {
+            Stand(walked, step);
+            walked.Draw(1);
+        }
+        using var stood = Placed();
+        Stand(stood, steps);
+        stood.Draw(StillFrames);
+        var differing = Pictures.Differing(walked.Draw(1), stood.Draw(1));
+        check(Limit.AtMost(differing, mostDiffering), $"{path}, after a walk past {posts} posts their shadows are those of a camera that stood there ({differing} pixels differ)");
     }
 }

@@ -29,8 +29,8 @@ internal struct ShadowView
     public int Turn;
     /// <summary>Its moments are kept for somebody who reads them, and whether they are made anew: nobody read them last frame.</summary>
     public bool HasMoments, MomentsAnew;
-    /// <summary>Glass colours its light.</summary>
-    public bool HasGlass;
+    /// <summary>Where in its window glass colours its light; empty where there is none.</summary>
+    public TexelRect Glass;
     public int Entry;
     /// <summary>A lamp view's place and axis, and how many texels a unit across covers a unit along it.</summary>
     public Vector3 Place, Axis;
@@ -118,8 +118,8 @@ internal sealed class ShadowPlanner
     private const int ScrollSteps = 32;
     /// <summary>The most views a sun's shadow is split into.</summary>
     public const int MostSunCascades = 4;
-    /// <summary>About so many rectangles the casters that move are drawn in, over all views.</summary>
-    private const int MostMoverPieces = 512;
+    /// <summary>In so many pieces the still casters are copied at most before each view's are one.</summary>
+    private const int MostCopyPieces = 2048;
     /// <summary>A caster counts as where it was while it moves by less than a texel of a view over this; where more than so many move, nobody asks.</summary>
     private const float StepsInTexel = 4;
     private const int MostWatched = 512;
@@ -148,8 +148,8 @@ internal sealed class ShadowPlanner
         public Vector4 SignatureA, SignatureB;
         public int OriginX, OriginY;
         public TexelRect Dirty, Rows;
-        /// <summary>Where those that move are drawn, and where they were last frame.</summary>
-        public TexelRects Moved, MovedBefore;
+        /// <summary>Where those that move are, and where they were last frame.</summary>
+        public TexelSquares Marked, MarkedBefore;
         /// <summary>How those that move stand in the view now, and how they stood as they were last drawn.</summary>
         public long Movers, MoversDrawn;
         /// <summary>Its moments are as what is drawn in it.</summary>
@@ -195,7 +195,7 @@ internal sealed class ShadowPlanner
     /// <summary>What to clear and draw again in the still atlas, and what to copy from it into the one the lit passes read.</summary>
     public List<ShadowPiece> StillPieces { get; } = new(64);
     public List<ShadowPiece> CopyPieces { get; } = new(64);
-    /// <summary>Where the casters that move are drawn this frame.</summary>
+    /// <summary>Where the casters that move are drawn this frame: one piece of a view holds all of them, as in two a caster may be drawn twice.</summary>
     public List<ShadowPiece> MoverPieces { get; } = new(64);
 
     /// <summary>Every view drawn again from nothing: the atlas was made anew, or a list overflowed.</summary>
@@ -454,7 +454,7 @@ internal sealed class ShadowPlanner
                 if (down > 0) entry.Rows = new TexelRect(left, 0, right, down);
                 else if (down < 0) entry.Rows = new TexelRect(left, side + down, right, side);
                 // Last frame's moving shadows have to be erased in the new window's coordinates.
-                entry.Moved.Shift(-across, down, side);
+                entry.Marked.Shift(-across, down, side);
             }
         }
         entry.OriginX = originX;
@@ -606,7 +606,6 @@ internal sealed class ShadowPlanner
     /// move are now and were last frame. A view that waits gathers what changes in it until its lamp lights something.</summary>
     private void MarkChanges(ShadowCasters casters, GpuScene scene)
     {
-        var most = Math.Clamp(MostMoverPieces / Math.Max(ViewCount, 1), 1, TexelRects.Most);
         var areWatched = casters.Moving.Count <= MostWatched;
         for (var at = 0; at < ViewCount; at++)
         {
@@ -623,8 +622,7 @@ internal sealed class ShadowPlanner
                 entry.MoversDrawn = NotDrawn;
                 continue;
             }
-            (entry.MovedBefore, entry.Movers) = (entry.Moved, 0);
-            entry.Moved.Clear();
+            (entry.MarkedBefore, entry.Marked, entry.Movers) = (entry.Marked, default, 0);
         }
         foreach (var slot in casters.Moving)
         {
@@ -632,45 +630,50 @@ internal sealed class ShadowPlanner
             if ((instance.Flags & (uint)InstanceFlags.CastsShadow) == 0 || instance.Layers == 0 || instance.Sphere.W <= 0) continue;
             var isNew = !areWatched || casters.LooksNew(scene, slot);
             var box = scene.BoxAt(slot);
+            var inSun = new BoxInSun();
             for (var at = 0; at < ViewCount; at++)
             {
-                if (_views[at].Waits || Behind(_views[at], instance.Sphere)) continue;
-                var rect = RectOf(_views[at], box, RectOf(_views[at], instance.Sphere, (int)_views[at].Info.X));
+                ref readonly var view = ref _views[at];
+                var side = (int)view.Info.X;
+                if (view.Waits || view.Perspective && Behind(view, instance.Sphere)) continue;
+                var rect = view.Perspective ? RectOf(view, box, RectOf(view, instance.Sphere, side)) : RectOf(view, inSun.Of(view, box), side);
                 if (rect.IsEmpty) continue;
-                ref var entry = ref _entryList[_views[at].Entry];
-                entry.Moved.Add(rect, most);
-                entry.Movers += isNew ? _frame : StandingOf(_views[at], slot, instance);
+                ref var entry = ref _entryList[view.Entry];
+                entry.Marked.Mark(rect, side);
+                entry.Movers += isNew ? _frame : StandingOf(view, slot, instance);
             }
         }
         for (var at = 0; at < ViewCount; at++)
         {
             if (_views[at].Waits) continue;
             ref var entry = ref _entryList[_views[at].Entry];
-            var whole = entry.Dirty == TexelRect.Whole((int)_views[at].Info.X);
+            var side = (int)_views[at].Info.X;
+            var whole = entry.Dirty == TexelRect.Whole(side);
+            var copied = new TexelSquares();
             // Where nothing moved as much as its shadow shows, what was drawn of it stays; in a plain shadow also until its turn comes.
             var isLeft = entry.Movers == entry.MoversDrawn || (_views[at].IsPlain && entry.MoversDrawn != NotDrawn && _frame % PlainTurns != _views[at].Turn);
             var isAsDrawn = isLeft && entry.Dirty.IsEmpty && entry.Rows.IsEmpty;
             if (!whole && !entry.Rows.IsEmpty)
             {
                 StillPieces.Add(new ShadowPiece(at, entry.Rows));
-                CopyPieces.Add(new ShadowPiece(at, entry.Rows));
+                copied.Mark(entry.Rows, side);
             }
             entry.Rows = TexelRect.Empty;
             if (!entry.Dirty.IsEmpty)
             {
                 StillPieces.Add(new ShadowPiece(at, entry.Dirty));
-                CopyPieces.Add(new ShadowPiece(at, entry.Dirty));
+                copied.Mark(entry.Dirty, side);
             }
-            if (isAsDrawn) entry.Moved = entry.MovedBefore;
+            if (isAsDrawn) entry.Marked = entry.MarkedBefore;
             else
             {
-                foreach (var rect in entry.Moved.All) MoverPieces.Add(new ShadowPiece(at, rect));
-                foreach (var rect in entry.Moved.All) entry.MovedBefore.Add(rect, most);
-                if (!whole)
-                    foreach (var rect in entry.MovedBefore.All) CopyPieces.Add(new ShadowPiece(at, rect));
+                if (entry.Marked.Round(side) is { IsEmpty: false } round) MoverPieces.Add(new ShadowPiece(at, round));
+                copied.Mark(entry.Marked);
+                copied.Mark(entry.MarkedBefore);
                 entry.MoversDrawn = entry.Movers;
             }
-            _views[at].Moves = !entry.Moved.IsEmpty;
+            copied.AddTo(CopyPieces, at, side, MostCopyPieces - CopyPieces.Count);
+            _views[at].Moves = !entry.Marked.IsEmpty;
             entry.Dirty = TexelRect.Empty;
             entry.Drawn = true;
         }
@@ -690,15 +693,47 @@ internal sealed class ShadowPlanner
         static int Stepped(Vector4 row, float steps) => HashCode.Combine((int)MathF.Round(row.X * steps), (int)MathF.Round(row.Y * steps), (int)MathF.Round(row.Z * steps));
     }
 
-    /// <summary>Whether a sphere is where a view that is drawn sees it.</summary>
-    public bool Holds(int view, Vector4 sphere) =>
-        !_views[view].Waits && !Behind(_views[view], sphere) && !RectOf(_views[view], sphere, (int)_views[view].Info.X).IsEmpty;
+    /// <summary>The texels of a view's window that a sphere covers; empty where the view does not see it, or is not drawn.</summary>
+    public TexelRect PlaceIn(int view, Vector4 sphere) =>
+        _views[view].Waits || Behind(_views[view], sphere) ? TexelRect.Empty : RectOf(_views[view], sphere, (int)_views[view].Info.X);
 
     /// <summary>How the glass drawn for a view looked when it was, nought for none: for who draws it to keep.</summary>
     public ref int GlassDrawnIn(int view) => ref _entryList[_views[view].Entry].GlassDrawn;
 
-    /// <summary>Says of a view that glass colours its light.</summary>
-    public void SetGlass(int view) => _views[view].HasGlass = true;
+    /// <summary>Says where in a view's window glass colours its light, so that nobody looks for glass beside that.</summary>
+    public void SetGlass(int view, TexelRect where) => _views[view].Glass = where;
+
+    /// <summary>A box as a sun sees it: how far across, up and along its light the middle is, and how far from there the box reaches. All views of a sun look the
+    /// same way, or nearly all, so that it is worked out once for them.</summary>
+    private struct BoxInSun
+    {
+        private Vector3 _way;
+        public Vector3 Middle { get; private set; }
+        public Vector3 Half { get; private set; }
+
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
+        public ref readonly BoxInSun Of(in ShadowView view, in PlacedBox box)
+        {
+            if (_way == view.Axis) return ref this;
+            _way = view.Axis;
+            Middle = Turned(box.Middle, view);
+            Half = Vector3.Abs(Turned(box.Across, view)) + Vector3.Abs(Turned(box.Up, view)) + Vector3.Abs(Turned(box.Along, view));
+            return ref this;
+        }
+
+        private static Vector3 Turned(Vector3 what, in ShadowView view) => new(Vector3.Dot(what, view.Right), Vector3.Dot(what, view.Up), Vector3.Dot(what, view.Axis));
+    }
+
+    /// <summary>The texels of a sun's view that a box covers, a texel more round; none where it is outside.</summary>
+    private static TexelRect RectOf(in ShadowView view, in BoxInSun box, int side)
+    {
+        if (box.Middle.Z - box.Half.Z > view.Info.W || box.Middle.Z + box.Half.Z < view.Info.Z) return TexelRect.Empty;
+        var (across, up) = (box.Middle.X / view.Texel - view.OriginX, box.Middle.Y / view.Texel - view.OriginY);
+        var (wide, high) = (box.Half.X / view.Texel, box.Half.Y / view.Texel);
+        var middle = side * 0.5f;
+        return new TexelRect((int)MathF.Floor(middle + across - wide) - 1, (int)MathF.Floor(middle - up - high) - 1, (int)MathF.Ceiling(middle + across + wide) + 1,
+            (int)MathF.Ceiling(middle - up + high) + 1).Within(side);
+    }
 
     /// <summary>Whether a sphere is wholly behind an area light, where it hides nothing from it.</summary>
     private static bool Behind(in ShadowView view, Vector4 sphere) =>
@@ -731,19 +766,19 @@ internal sealed class ShadowPlanner
             (int)MathF.Ceiling(v + half) + 1).Within(side);
     }
 
-    /// <summary>Where a box shows in a view's window, within where the sphere round it does.</summary>
+    /// <summary>Where a box shows in a lamp's view, within where the sphere round it does.</summary>
     private static TexelRect RectOf(in ShadowView view, in PlacedBox box, TexelRect round)
     {
         if (round.IsEmpty) return round;
         var middle = Vector4.Transform(new Vector4(box.Middle, 1), view.Lookup);
         var (across, up, along) = (Vector4.Transform(new Vector4(box.Across, 0), view.Lookup), Vector4.Transform(new Vector4(box.Up, 0), view.Lookup), Vector4.Transform(new Vector4(box.Along, 0), view.Lookup));
-        var (low, high) = (new Vector2(float.MaxValue), new Vector2(float.MinValue));
+        var half = Vector4.Abs(across) + Vector4.Abs(up) + Vector4.Abs(along);
+        if (middle.W - half.W <= view.Near) return round;
+        var (low, high) = (new Vector4(float.MaxValue), new Vector4(float.MinValue));
         for (var corner = 0; corner < BoxCorners; corner++)
         {
             var at = middle + ((corner & 1) != 0 ? across : -across) + ((corner & 2) != 0 ? up : -up) + ((corner & 4) != 0 ? along : -along);
-            if (view.Perspective && at.W <= view.Near) return round;
-            var place = new Vector2(at.X, at.Y) / at.W;
-            (low, high) = (Vector2.Min(low, place), Vector2.Max(high, place));
+            (low, high) = (Vector4.Min(low, at / at.W), Vector4.Max(high, at / at.W));
         }
         return round.Shared(new TexelRect((int)MathF.Floor(low.X) - 1, (int)MathF.Floor(low.Y) - 1, (int)MathF.Ceiling(high.X) + 1, (int)MathF.Ceiling(high.Y) + 1));
     }

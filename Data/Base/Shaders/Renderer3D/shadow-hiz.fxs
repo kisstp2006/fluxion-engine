@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The still casters' coarse depth where the still atlas was drawn this frame: each texel of its left half the farthest of
 // the eight by eight under it (the least, as depth is reversed), and of its right half the nearest, turned negative so that
-// the least is kept of it too; a layer of groups for each piece drawn. The levels above it are made by hiz-reduce.fxs.
+// the least is kept of it too; a layer of groups for each piece drawn. The levels above it are made by shadow-hiz-reduce.fxs, or by hiz-reduce.fxs where most changed.
 
 texture2d still_atlas : 0;
 image2d r32f coarse : 0;

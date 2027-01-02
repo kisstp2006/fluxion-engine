@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A level of the still casters' coarse depth above the finest, made of the level below it where the finest was made anew, a layer of groups for each piece of
+// that: each texel the least of the four under it, in the left half, which has the farthest, and in the right one, which has the nearest turned negative.
+// Every level has half the side of the one below, so that no texel is left over.
+
+// Read for its size alone, which says how many texels of the atlas one of this level covers.
+texture2d still_atlas : 0;
+image2d r32f finer : 0;
+image2d r32f coarser : 1;
+// Each piece's texels of the finest level: left, top, width, height.
+readonly buffer vec4 pieces : 0;
+
+// As in shadow-hiz.fxs.
+const int texels_under = 8;
+
+void reduce(ivec2 at) {
+    ivec2 first = at * 2;
+    coarser[at] = min(min(finer[first], finer[first + ivec2(1, 0)]), min(finer[first + ivec2(0, 1)], finer[first + ivec2(1, 1)]));
+}
+
+compute(8, 8) {
+    vec4 piece = pieces[group_id.z];
+    int side = image_size(coarser).y;
+    float covers = float(texture_size(still_atlas, 0).y / (side * texels_under));
+    ivec2 at = ivec2(floor(piece.xy / covers)) + ivec2(global_id.xy);
+    ivec2 end = ivec2(ceil((piece.xy + piece.zw) / covers));
+    if (at.x < end.x && at.y < end.y) {
+        reduce(at);
+        reduce(at + ivec2(side, 0));
+    }
+}

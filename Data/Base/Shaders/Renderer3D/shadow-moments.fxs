@@ -103,25 +103,29 @@ float map_moment_shadow(uint light, bool sun, vec3 p, vec3 l) {
     return result;
 }
 
-// What glass leaves of each colour of a view's light on its way to p: all of it where the glass is past p. The four texels round it mixed
-// by hand, as each says for itself whether its glass is nearer to the light than p.
-vec3 glass_of(uint view, bool perspective, vec3 p) {
-    vec4 seen = shadow_lookups[view] * vec4(p, 1.0);
+// What glass leaves of each colour of a view's light on its way to a place that the view sees there, in the texels of its window and the depth
+// drawn: all of it where the glass is past the place. Of the four texels round it each says for itself whether its glass is nearer to the
+// light, and those whose is are mixed by hand.
+vec3 glass_of(uint view, bool perspective, vec3 seen) {
     vec4 info = shadow_views[view];
     float side = info.x / moment_texels_under;
-    // Nearer to the glass than one of its texels is wide, p is taken for the glass itself.
-    float here = shadow_distance(info, perspective, seen.z / seen.w) - info.y * moment_texels_under * (perspective ? seen.w : 1.0);
-    vec2 place = clamp(seen.xy / seen.w / moment_texels_under, vec2(0.5), vec2(side - 0.5)) - vec2(0.5);
-    vec2 part = fract(place);
-    vec2 corner = shadow_tiles[view].xy / moment_texels_under + vec2(0.0, shadow_atlas.y / moment_texels_under);
-    vec3 result = vec3(0.0);
-    for (int row = 0; row < 2; row += 1) {
-        for (int column = 0; column < 2; column += 1) {
-            vec2 held = min(place - part + vec2(float(column), float(row)), vec2(side - 1.0));
-            vec4 glass = texel_fetch(shadow_moments, ivec2(corner + held + vec2(0.5)), 0);
-            float weight = (column == 1 ? part.x : 1.0 - part.x) * (row == 1 ? part.y : 1.0 - part.y);
-            result = result + (shadow_distance(info, perspective, glass.a) < here ? glass.rgb : vec3(1.0)) * weight;
-        }
+    float texels = shadow_atlas.y / moment_texels_under;
+    // Kept off the edges of what is the view's, so that no texel round it is of another.
+    vec2 place = shadow_tiles[view].xy / moment_texels_under + vec2(0.0, texels) + clamp(seen.xy / moment_texels_under, vec2(1.0), vec2(side - 1.0));
+    // Nearer to the glass than one of its texels is wide, the place is taken for the glass itself.
+    float away = shadow_distance(info, perspective, seen.z);
+    float here = away - info.y * moment_texels_under * (perspective ? away : 1.0);
+    vec3 result = vec3(1.0);
+    vec4 nearer = step(vec4(shadow_depth(info, perspective, here)), sample_gather_alpha(shadow_moments, place / vec2(texels, texels * 2.0)) - vec4(least_squared));
+    if (dot(nearer, vec4(1.0)) > 0.5) {
+        vec2 part = fract(place - vec2(0.5));
+        vec2 rest = vec2(1.0) - part;
+        ivec2 corner = ivec2(place - vec2(0.5));
+        // In the order that they are gathered in: round from the left one of the lower row.
+        vec4 weights = nearer * vec4(rest.x * part.y, part.x * part.y, part.x * rest.y, rest.x * rest.y);
+        result = vec3(1.0 - dot(weights, vec4(1.0)))
+            + texel_fetch(shadow_moments, corner + ivec2(0, 1), 0).rgb * weights.x + texel_fetch(shadow_moments, corner + ivec2(1, 1), 0).rgb * weights.y
+            + texel_fetch(shadow_moments, corner + ivec2(1, 0), 0).rgb * weights.z + texel_fetch(shadow_moments, corner, 0).rgb * weights.w;
     }
     return result;
 }
@@ -131,8 +135,12 @@ vec3 glass_light(uint light, bool sun, vec3 p, vec3 l) {
     vec3 result = vec3(1.0);
     if (shadow_atlas.z > 0.5) {
         uint view = view_of(light, sun, p, l);
-        if (view != no_view && glass_in(view)) {
-            result = mix(glass_of(view, !sun, p), vec3(1.0), shadow_through(light_at(light, light_texel_shadow)));
+        if (view != no_view) {
+            vec4 at = shadow_lookups[view] * vec4(p, 1.0);
+            vec3 seen = at.xyz / at.w;
+            if (glass_round(view, seen.xy)) {
+                result = mix(glass_of(view, !sun, seen), vec3(1.0), shadow_through(light_at(light, light_texel_shadow)));
+            }
         }
     }
     return result;

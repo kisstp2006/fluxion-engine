@@ -202,6 +202,11 @@ void count_casters(uint view, vec3 here, vec2 lean, vec2 offset, float away, vec
     casters_deep = casters_deep + dot(over, casters_drawn);
 }
 
+// The view that the last shadow was read in, and where it sees the point: where glass colours shadows what it does there is read by these
+// (light_toward).
+private uint read_view;
+private vec3 read_at;
+
 // How wide a pixel is at p, in the world.
 float pixel_width(vec3 p) {
     return (view_projection * vec4(p, 1.0)).w * contact_depth.w / screen.y * corners_a_side;
@@ -221,6 +226,10 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
     vec3 from = p + normal * (how.y * texel * aslant) + l * (how.x * texel);
     vec4 at = lookup * vec4(from, 1.0);
     vec3 here = at.xyz / at.w;
+    if (compiled(frame_glass)) {
+        read_view = view;
+        read_at = here;
+    }
     begin_lamp(info, here.xy, perspective);
     // How the depth of the surface's plane goes a texel across and down, no steeper than one nearly edge on to the light has it.
     vec4 axis = lookup * vec4(normal, 0.0);
@@ -503,6 +512,7 @@ float shadow_rising(vec3 face, vec3 l) {
 // by its moments where the filter says) and its contact shadow's.
 float shadow_toward(uint light, bool sun, vec3 flat_place, vec3 face, vec3 smooth_normal, vec3 l, float distance_to_light) {
     float result = 1.0;
+    read_view = no_view;
     float rising = shadow_rising(face, l);
     // A soft shadow is looked up along the surface too, so that two lit faces side by side would step where they meet.
     float roundness = max(rising, smoothstep(shadow_round.x, shadow_round.y, dot(face, smooth_normal)));
@@ -533,7 +543,11 @@ vec3 light_toward(uint light, bool sun, vec3 flat_place, vec3 face, vec3 smooth_
     float shadow = shadow_toward(light, sun, flat_place, face, smooth_normal, l, distance_to_light);
     vec3 result = vec3(shadow);
     if (compiled(frame_glass) && shadow > 0.0) {
-        result = result * glass_light(light, sun, flat_place, l);
+        if (shadow_atlas.w > moments_filter - 0.5) {
+            result = result * glass_light(light, sun, flat_place, l);
+        } else if (read_view != no_view && glass_round(read_view, read_at.xy)) {
+            result = result * mix(glass_of(read_view, !sun, read_at), vec3(1.0), shadow_through(light_at(light, light_texel_shadow)));
+        }
     }
     return result;
 }

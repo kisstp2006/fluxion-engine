@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// A piece of the still atlas copied into the atlas the surfaces read, texel for texel: what moves is drawn over it. Only
+// Pieces of the still atlas copied into the atlas the surfaces read, texel for texel: what moves is drawn over them. Only
 // the texels that differ are written (the pipeline's depth test): most do not, and what is not written stays fast to read.
 
 texture2d still_atlas : 0;
+// The left, top, right and bottom of a piece, as shares of the atlas: an instance each, a strip of four corners.
+attribute vec4 copied_piece : 0;
 
 vertex {
-    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
-    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+    vec2 corner = mix(copied_piece.xy, copied_piece.zw, vec2(float(vertex_index & 1), float(vertex_index >> 1)));
+    position = vec4(corner.x * 2.0 - 1.0, 1.0 - corner.y * 2.0, 0.0, 1.0);
 }
 
 fragment {

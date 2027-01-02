@@ -87,8 +87,13 @@ internal sealed class ShadowGlass3D(Device device, MaterialTable materials) : IT
         for (var view = 0; view < planner.ViewCount; view++)
         {
             _seen.Clear();
+            var where = TexelRect.Empty;
             for (var pane = 0; pane < _panes.Count; pane++)
-                if (planner.Holds(view, _panes[pane].Sphere)) _seen.Add(pane);
+            {
+                if (planner.PlaceIn(view, _panes[pane].Sphere) is not { IsEmpty: false } place) continue;
+                _seen.Add(pane);
+                where = where.Union(place);
+            }
             ref var drawn = ref planner.GlassDrawnIn(view);
             if (_seen.Count == 0)
             {
@@ -97,7 +102,7 @@ internal sealed class ShadowGlass3D(Device device, MaterialTable materials) : IT
             }
             ref readonly var into = ref planner.Views[view];
             var looks = LooksOf(into);
-            planner.SetGlass(view);
+            planner.SetGlass(view, where);
             if (looks == drawn && !isGone) continue;
             drawn = looks;
             var (left, top, side) = ((int)into.Tile.X >> ShadowAtlas3D.MomentShift, ((int)into.Tile.Y + planner.AtlasSide) >> ShadowAtlas3D.MomentShift, (int)into.Info.X >> ShadowAtlas3D.MomentShift);

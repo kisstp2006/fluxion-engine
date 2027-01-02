@@ -36,10 +36,10 @@ internal struct ShadowRoundBlock
 
 /// <summary>What the last frame's shadows drew that the GPU has told: views and pieces, meshlets tested and kept, and
 /// triangles, of the still casters and of those that move; the lamps the camera sees that ask for a shadow and went
-/// without one (the atlas had no room, or <see cref="SceneRenderer3D.MostShadowedLights"/> is nought), whose light goes through walls; in how many of the atlas's
-/// texels this frame drew what moves, and how many texels of the moments it made.</summary>
+/// without one (the atlas had no room, or <see cref="SceneRenderer3D.MostShadowedLights"/> is nought), whose light goes through walls; how many texels
+/// of the moments this frame made, and to how many of the atlas's it copied the still casters, to draw what moves over them.</summary>
 public readonly record struct ShadowStatistics3D(int Views, int LampsWithout, int StillPieces, int MoverPieces, uint StillMeshlets, uint StillKept, uint StillTriangles,
-                                                 uint MoverMeshlets, uint MoverKept, uint MoverTriangles, long MoverTexels, long MomentTexels);
+                                                 uint MoverMeshlets, uint MoverKept, uint MoverTriangles, long MomentTexels, long CopiedTexels);
 
 /// <summary>The 3D renderer's shadows: an atlas of every shadowed light's views (ShadowPlanner), its casters culled on
 /// the GPU against each piece's frustum and through its meshlets as the camera's view is, on the mesh shader path or the compute path,
@@ -54,17 +54,17 @@ internal sealed class ShadowRenderer3D : IDisposable
     private const int HizLast = (1 << HizShift) - 1;
     /// <summary>Where in a round's words its overflow and its counts are.</summary>
     private const int Overflowed = 3, MeshletsWord = 4, KeptWord = 5, TrianglesWord = 6;
-    private const int MostJobs = 1024, MostCopies = 2048, MostPieces = 4096, RoundCount = 2, UniformSlot = 256;
+    private const int MostJobs = 1024, MostCopies = 8192, MostPieces = 4096, RoundCount = 2, UniformSlot = 256;
+    /// <summary>The corners of a square as a strip, and the bytes of what it is told of: <see cref="_copyPlaces"/>.</summary>
+    private const int SquareCorners = 4, CopyBytes = 16;
     /// <summary>The coarse depth and the moments are made in squares of theirs at most so wide.</summary>
     private const int SquareSide = 64;
-    private const int ShadowsBlockFloats = ShadowPlanner.MostViews * 25 + 12, ShadowsBlockBytes = ShadowsBlockFloats * sizeof(float);
+    private const int ShadowsBlockFloats = ShadowPlanner.MostViews * 29 + 12, ShadowsBlockBytes = ShadowsBlockFloats * sizeof(float);
     /// <summary>Where the shaders find the Shadows block (shadow-views.fxs).</summary>
     private const uint ShadowsSlot = 3;
     private const int ShadowsBlockSlot = (ShadowsBlockBytes + UniformSlot - 1) / UniformSlot * UniformSlot;
     private const int LookupsAt = 0, TilesAt = ShadowPlanner.MostViews * 16, InfoAt = TilesAt + ShadowPlanner.MostViews * 4;
-    private const int AtlasAt = InfoAt + ShadowPlanner.MostViews * 4, FrameAt = AtlasAt + 4, ContactAt = FrameAt + 4, HoldsAt = ContactAt + 4;
-    /// <summary>What shadow-views.fxs reads of a view in shadow_holds.</summary>
-    internal const float HasMovers = 1, HasGlass = 2;
+    private const int GlassAt = InfoAt + ShadowPlanner.MostViews * 4, AtlasAt = GlassAt + ShadowPlanner.MostViews * 4, FrameAt = AtlasAt + 4, ContactAt = FrameAt + 4, MoversAt = ContactAt + 4;
     private const int RoundsAt = ShadowsBlockSlot, JobsAt = RoundsAt + RoundCount * UniformSlot;
     private const int UniformBytes = JobsAt + MostJobs * 2 * UniformSlot;
     private const uint CounterWords = 8224, ReadBackWords = 32, RoundWords = 8, SeenNearest = 16, SeenFarthest = 17;
@@ -91,10 +91,10 @@ internal sealed class ShadowRenderer3D : IDisposable
     private readonly MaterialTable _materials;
     private readonly CutOuts3D _cutOuts;
     private readonly Action<CommandList> _bindView, _bindLighting;
-    private readonly Pipeline _reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments;
+    private readonly Pipeline _reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _reducePieces, _frameDepthPipeline, _moments;
     private readonly Pipeline _cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy;
     private readonly Sampler _point, _compare;
-    private readonly GpuBuffer _uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces;
+    private readonly GpuBuffer _uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces, _copies;
     private GpuBuffer _items, _sorted, _clusters, _vertices, _indices, _moving;
     /// <summary>Its own, or the lender's.</summary>
     private ShadowAtlas3D _atlas = null!;
@@ -107,7 +107,10 @@ internal sealed class ShadowRenderer3D : IDisposable
     private readonly GpuShadowJob[] _jobList = new GpuShadowJob[MostJobs];
     private readonly (int View, TexelRect Atlas)[] _jobPlaces = new (int, TexelRect)[MostJobs];
     private readonly Vector4[] _hizPieceList = new Vector4[MostPieces], _momentPieceList = new Vector4[MostPieces * 2];
-    private readonly TexelRect[] _copyRects = new TexelRect[MostCopies], _clearRects = new TexelRect[MostJobs];
+    private readonly TexelRect[] _clearRects = new TexelRect[MostJobs];
+    /// <summary>Where the still casters are copied to: the left, top, right and bottom of each rectangle as shares of the atlas.</summary>
+    private readonly Vector4[] _copyPlaces = new Vector4[MostCopies];
+    private long _copiedTexels;
     /// <summary>Where the atlas was changed in each view, in texels of the moments, so that no two pieces write the same one.</summary>
     private readonly TexelRects[] _changed = new TexelRects[ShadowPlanner.MostViews];
     private readonly List<Vector4> _squares = [];
@@ -155,6 +158,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _jobs = device.CreateBuffer(BufferKind.Storage, (nuint)(MostJobs * Marshal.SizeOf<GpuShadowJob>()), false, "3D shadow jobs");
         _hizPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 16), false, "3D shadow coarse pieces");
         _momentPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 32), false, "3D shadow moment pieces");
+        _copies = device.CreateBuffer(BufferKind.Vertex, MostCopies * CopyBytes, true, "3D shadow copies");
         _moving = device.CreateBuffer(BufferKind.Storage, FirstMovingWords * sizeof(uint), false, "3D moving casters");
         _movingWords = FirstMovingWords;
         _planner = new ShadowPlanner(atlasSide);
@@ -162,8 +166,8 @@ internal sealed class ShadowRenderer3D : IDisposable
         _frameDepth = MakeFrameDepth(1, 1);
         if (lender is not null)
         {
-            (_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments) =
-                (lender._reset, lender._cullInstances, lender._arguments, lender._layout, lender._hiz, lender._reduce, lender._frameDepthPipeline, lender._moments);
+            (_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _reducePieces, _frameDepthPipeline, _moments) =
+                (lender._reset, lender._cullInstances, lender._arguments, lender._layout, lender._hiz, lender._reduce, lender._reducePieces, lender._frameDepthPipeline, lender._moments);
             (_cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy) =
                 (lender._cullMeshlets, lender._emit, lender._sort, lender._drawSolid, lender._drawMasked, lender._clear, lender._copy);
             TakeLent();
@@ -175,7 +179,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         _arguments = shaders.CreateCompute("shadow-arguments");
         _layout = shaders.CreateCompute("shadow-layout");
         _hiz = shaders.CreateCompute("shadow-hiz");
-        _reduce = shaders.CreateCompute("hiz-reduce");
+        (_reduce, _reducePieces) = (shaders.CreateCompute("hiz-reduce"), shaders.CreateCompute("shadow-hiz-reduce"));
         _frameDepthPipeline = shaders.CreateCompute("frame-depth");
         _moments = shaders.CreateCompute("shadow-moments-make");
         var always = new DepthState(true, true, Compare.Always);
@@ -192,7 +196,8 @@ internal sealed class ShadowRenderer3D : IDisposable
         }
         _drawMasked = _device.MakePipeline(MaskedSetup(shaders, path, materials.Bindless));
         _clear = Raster(shaders, "shadow-clear", always, []);
-        _copy = Raster(shaders, "shadow-copy", always with { Compare = Compare.NotEqual }, []);
+        _copy = device.MakePipeline(Setup(shaders, "shadow-copy", always with { Compare = Compare.NotEqual }, [new(0, VertexFormat.Float4)],
+            stream: new(CopyBytes, VertexStep.PerInstance), topology: Topology.TriangleStrip));
         MakeOwn();
         halfMade.IsWhole();
     }
@@ -279,14 +284,16 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     private Pipeline Raster(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes) => _device.MakePipeline(Setup(shaders, name, depth, attributes));
 
-    private static PipelineSetup Setup(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full)
+    private static PipelineSetup Setup(ShaderLibrary3D shaders, string name, DepthState depth, VertexAttribute[] attributes, string? surfaces = null, HlslOptimization optimization = HlslOptimization.Full,
+                                       VertexBufferLayout? stream = null, Topology topology = Topology.Triangles)
     {
         var (shader, _) = shaders.Create(name, surfaces: surfaces, depthOnly: true, optimization: optimization);
         return new PipelineSetup
         {
             Shader = shader,
             Attributes = attributes,
-            Buffers = attributes.Length > 0 ? [new VertexBufferLayout(VertexBytes)] : [],
+            Buffers = attributes.Length > 0 ? [stream ?? new VertexBufferLayout(VertexBytes)] : [],
+            Topology = topology,
             Depth = depth,
             Cull = Cull.None,
             ColorFormats = [],
@@ -435,7 +442,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         WriteShadowsBlock(views, camera, temporal, frame);
         _stillJobs = AddJobs(_planner.StillPieces, views, 0, _clearRects, out _clearCount);
         _moverJobs = AddJobs(_planner.MoverPieces, views, _stillJobs, null, out _);
-        _copyCount = 0;
+        (_copyCount, _copiedTexels) = (0, 0);
         for (var at = 0; at < views.Length; at++) _changed[at].Clear();
         Span<(TexelRect Window, TexelRect Atlas)> parts = stackalloc (TexelRect, TexelRect)[4];
         foreach (var piece in _planner.CopyPieces)
@@ -444,7 +451,8 @@ internal sealed class ShadowRenderer3D : IDisposable
             for (var at = 0; at < count && _copyCount < MostCopies; at++)
             {
                 var rect = parts[at].Atlas;
-                _copyRects[_copyCount++] = rect;
+                _copyPlaces[_copyCount++] = new Vector4(rect.Left, rect.Top, rect.Right, rect.Bottom) / _planner.AtlasSide;
+                _copiedTexels += rect.Area;
                 if (views[piece.View].HasMoments) _changed[piece.View].Add(Outward(rect, MomentShift), TexelRects.Most);
             }
         }
@@ -466,6 +474,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             else foreach (var rect in _changed[at].All) AddMomentPieces(rect, view);
         }
         _areMomentsGone = false;
+        if (_copyCount > 0) _device.UpdateBuffer<Vector4>(_copies, 0, _copyPlaces.AsSpan(0, _copyCount));
         if (_hizCount > 0) _device.UpdateBuffer<Vector4>(_hizPieces, 0, _hizPieceList.AsSpan(0, _hizCount));
         if (_momentCount > 0) _device.UpdateBuffer<Vector4>(_momentPieces, 0, _momentPieceList.AsSpan(0, _momentCount * 2));
         var jobs = _stillJobs + _moverJobs;
@@ -557,8 +566,12 @@ internal sealed class ShadowRenderer3D : IDisposable
             MemoryMarshal.Write(MemoryMarshal.AsBytes(block.Slice(LookupsAt + at * 16, 16)), in views[at].Lookup);
             Write(block, TilesAt + at * 4, views[at].Tile);
             Write(block, InfoAt + at * 4, views[at].Info);
-            block[HoldsAt + at] = (views[at].Moves ? HasMovers : 0) + (views[at].HasGlass ? HasGlass : 0);
-            if (views[at].HasGlass) Extras |= MaterialFeatures.FrameGlass;
+            block[MoversAt + at] = views[at].Moves ? 1 : 0;
+            var glass = views[at].Glass;
+            // What is mixed of four texels of the glass reaches one of them further than it is drawn.
+            const int round = 1 << MomentShift;
+            Write(block, GlassAt + at * 4, glass.IsEmpty ? default : new Vector4(glass.Left - round, glass.Top - round, glass.Right + round, glass.Bottom + round));
+            if (!glass.IsEmpty) Extras |= MaterialFeatures.FrameGlass;
             if (views[at].Perspective) Extras |= MaterialFeatures.FrameLampShadows;
         }
         // Gathered frames smooth what one leaves as grain, with fewer steps and readings each.
@@ -668,13 +681,12 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>After the frame is submitted: its counters asked back, every few frames.</summary>
     public void AfterFrame()
     {
-        long texels = 0;
-        foreach (var (_, place) in _jobPlaces.AsSpan(_stillJobs, _moverJobs)) texels += place.Area;
         long moments = 0;
         for (var at = 0; at < _momentCount; at++) moments += (long)(_momentPieceList[at * 2].Z * _momentPieceList[at * 2].W);
         Statistics = Statistics with
         {
-            Views = PlannedViews, LampsWithout = _planner.LampsWithout, StillPieces = _stillJobs, MoverPieces = _moverJobs, MoverTexels = texels, MomentTexels = moments,
+            Views = PlannedViews, LampsWithout = _planner.LampsWithout, StillPieces = _stillJobs, MoverPieces = _moverJobs, MomentTexels = moments,
+            CopiedTexels = _copyCount > 0 ? _copiedTexels : 0,
         };
         if (!Active) return;
         if (ReadBackDue)
@@ -966,12 +978,13 @@ internal sealed class ShadowRenderer3D : IDisposable
     private void RecordLive(CommandList list)
     {
         list.BeginPass(AtlasPass(_atlas.Live));
-        list.SetPipeline(_copy);
-        list.SetTexture(0, _atlas.Still, _point);
-        for (var at = 0; at < _copyCount; at++)
+        if (_copyCount > 0)
         {
-            Place(list, _copyRects[at]);
-            list.Draw(3);
+            Place(list, TexelRect.Whole(_planner.AtlasSide));
+            list.SetPipeline(_copy);
+            list.SetTexture(0, _atlas.Still, _point);
+            list.SetVertexBuffer(0, _copies);
+            list.Draw(SquareCorners, (uint)_copyCount);
         }
         DrawJobs(list, _stillJobs, _moverJobs);
         list.NoScissor();
@@ -1022,16 +1035,27 @@ internal sealed class ShadowRenderer3D : IDisposable
         for (var at = 0; at < _hizCount; at++) most = Math.Max(most, (uint)Math.Max(_hizPieceList[at].Z, _hizPieceList[at].W));
         list.Dispatch(ThreadGroups.For(most, ImageGroup), ThreadGroups.For(most, ImageGroup), (uint)_hizCount);
         var side = (uint)_planner.AtlasSide >> HizShift;
-        for (uint level = 1; level < _atlas.HizLevels; level++)
+        for (var level = 1; level < _atlas.HizLevels; level++)
         {
+            var size = Math.Max(side >> level, 1);
+            var (whole, across) = (ThreadGroups.For(size, ImageGroup), ThreadGroups.For(WidestAt(most, level), ImageGroup));
+            var isPieces = across * across * (uint)_hizCount < whole * whole * 2;
             list.Barrier(_atlas.Hiz, Access.Storage);
-            list.SetPipeline(_reduce);
-            list.SetStorageTexture(0, _atlas.Hiz, level - 1);
-            list.SetStorageTexture(1, _atlas.Hiz, level);
-            var size = Math.Max(side >> (int)level, 1);
-            list.Dispatch(ThreadGroups.For(size * 2, ImageGroup), ThreadGroups.For(size, ImageGroup));
+            list.SetPipeline(isPieces ? _reducePieces : _reduce);
+            list.SetStorageTexture(0, _atlas.Hiz, (uint)level - 1);
+            list.SetStorageTexture(1, _atlas.Hiz, (uint)level);
+            if (isPieces)
+            {
+                list.SetTexture(0, _atlas.Still, _point);
+                list.SetStorageBuffer(0, _hizPieces);
+                list.Dispatch(across, across, (uint)_hizCount);
+            }
+            else list.Dispatch(ThreadGroups.For(size * 2, ImageGroup), whole);
         }
     }
+
+    /// <summary>How many texels of a level a piece of the finest touches at most, wherever it begins.</summary>
+    private static uint WidestAt(uint side, int level) => (side >> level) + 2;
 
     private void RecordMoments(CommandList list)
     {
@@ -1050,13 +1074,13 @@ internal sealed class ShadowRenderer3D : IDisposable
         if (_reading) _device.Drop(_readBack);
         DestroyOwn();
         if (_lender is null)
-            foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments,
+            foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _reducePieces, _frameDepthPipeline, _moments,
                          _cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy])
                 if (!pipeline.IsNone) _device.Destroy(pipeline);
         _glass.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_compare);
-        foreach (var buffer in (ReadOnlySpan<GpuBuffer>)[_uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces, _moving])
+        foreach (var buffer in (ReadOnlySpan<GpuBuffer>)[_uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces, _copies, _moving])
             _device.Destroy(buffer);
         _device.Destroy(_frameDepth);
     }
