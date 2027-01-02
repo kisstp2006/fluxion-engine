@@ -41,8 +41,8 @@
              Properties="Compiler=$(AheadCompiler);Runtime=$(AheadRuntime);Plain=$(_PlainDll);Shared=$(_AheadDll);Arguments=$(AheadArguments)" />
   </Target>
 
-  <!-- What a place for packages shows of it: what the project says of itself. -->
-  <Target Name="PackageReadme" BeforeTargets="_GetPackageFiles">
+  <!-- What a place for packages shows of it: what the project says of itself. Behind PackageFiles, which takes out what others want to be packed. -->
+  <Target Name="PackageReadme" AfterTargets="PackageFiles">
     <PropertyGroup>
       <_Readme># $(PackageId)%0a%0a$(Description.Replace(';', '%3B'))%0a%0aA part of [Fluxion]($(PackageProjectUrl)), a game engine in C# for Windows. A project gets it from the engine that is installed.%0a%0aLicensed under MIT or Apache-2.0, as you like.</_Readme>
       <_ReadmeFile>$(IntermediateOutputPath)$(PackageReadmeFile)</_ReadmeFile>
