@@ -610,7 +610,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "cuts", "only-while-on", "settings", "looks", "past-the-limits", "mirrors", "lens", "transparency", "surfaces", "moved-corners", "shader-holes", "material-graphs", "picture-passes", "surface-materials", "own-values", "decals", "toon", "spheres", "openpbr", "matrix", "bodies", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "left-out", "placing", "editor-view", "closed-while-opening", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "relief", "soft-edges", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "left-out", "placing", "editor-view", "flat-scenes", "closed-while-opening", "letting-go", "growing", "read-again", "materials-followed", "sides-drawn", "picture-channels", "relief", "soft-edges", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
@@ -660,6 +660,7 @@ foreach (var (name, _, open) in setups)
                     () => Particles.Run(graphics, files, path, Check));
             run.Run("views", place, "a second camera's picture on a sprite, a 2D world's on a mesh, and the pointer through the mesh's UVs",
                     () => Views.Run(graphics, files, path, Check));
+            run.Run("flat-scenes", place, "a 2D scene in a game that has 3D ones", () => FlatScenes.Run(graphics.Device.Backend, path, Check));
             run.Run("editor-view", place, "any world drawn from outside it, settled, picked and outlined", () => EditorView.Run(graphics, files, path, Check));
             run.Run("closed-while-opening", place, "a renderer let go of while it is made is gone at once and leaves nothing", () => ClosedWhileOpening.Run(graphics, files, path, Check));
             run.Run("xr", place, "two eyes, each from its own place, with its depth, without depth of field, motion blur or a lens, the left mirrored in the window",

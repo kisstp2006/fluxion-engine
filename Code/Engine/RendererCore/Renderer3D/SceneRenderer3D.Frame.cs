@@ -132,7 +132,8 @@ public sealed partial class SceneRenderer3D
             frame.Camera = through.LooksLike;
             if (!frame.Camera.IsAlive || frame.Camera.World != world) scene.TryFindCamera(out frame.Camera, out _, out _);
         }
-        _background = through?.Backdrop?.Linear ?? scene?.Background ?? new Background3D().Color;
+        // Without a camera nothing of it is seen but what is behind: in a flat scene that is the 2D world's, which is drawn over it.
+        _background = through?.Backdrop?.Linear ?? scene?.Background ?? (hasCamera ? null : FlatBackground(world)) ?? new Background3D().Color;
         if (world is null || scene is null || !hasCamera) return false;
         (frame.Graphics, frame.World, frame.Scene) = (graphics, world, scene);
         (frame.Capturing, frame.Through, frame.InMirror, frame.IsMain) = (capturing, through, inMirror, main);
@@ -677,6 +678,8 @@ public sealed partial class SceneRenderer3D
             if (chunk.Length > 0) return chunk.Column<Environment3D>(0)[0];
         return new Environment3D();
     }
+
+    private static Vector4? FlatBackground(GameWorld? world) => world is not null && world.TryGetModule<Scene2D>(out var flat) ? flat.Background?.Linear : null;
 
     private void ClearOnly(in RenderTarget target)
     {
