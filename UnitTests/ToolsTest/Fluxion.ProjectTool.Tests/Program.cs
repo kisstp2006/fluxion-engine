@@ -130,6 +130,10 @@ void GivesAPlugin()
     var id = Invoke(0, "plugin", "list", to).Split(' ')[0];
     Invoke(0, "plugin", "remove", id, "--project", to);
     Check(!Directory.Exists(plugin) && !File.ReadAllText(Path.Combine(to, ProjectFile.FileName)).Contains("Talk"), "and gone again");
+
+    Invoke(0, "plugin", "new", "Tool", "--project", to, "--option", "editor");
+    var said = Dotnet(1, "build", Path.Combine(to, "Plugins", "Tool", PluginParts.Editor, "Tool.Editor.csproj"), "-v", "q", "-p:FluxionEditor=nowhere/");
+    Check(said.Contains("There is no Fluxion editor in nowhere/"), "whoever builds one for the editor by hand is told what is missing: " + said);
     Said("a plugin given from project to project");
 }
 
